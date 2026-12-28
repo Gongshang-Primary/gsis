@@ -13,13 +13,11 @@ async function blank(p) {
 }
 async function upload(p, tab) {
   await button(p, 'Excel').first().click();
-  await p
-    .getByLabel('Import Excel')
-    .setInputFiles({
-      name: 'Edited.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: Buffer.from(await tab.workbook.xlsx.writeBuffer()),
-    });
+  await p.getByLabel('Import Excel').setInputFiles({
+    name: 'Edited.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await tab.workbook.xlsx.writeBuffer()),
+  });
 }
 async function open(p, title) {
   await button(p, 'Menu').click();
@@ -107,4 +105,29 @@ test('plan notes and account additions need separate confirmation', async ({ pag
   await expect(p.locator('dialog[open] select')).toHaveValue('power');
   await button(p, 'Cancel').click();
   await expect(p.locator('tbody')).not.toContainText(['template.user@gsps.edu.sg']);
+});
+
+test('Fortnight Split template supports partial rows, a blank pattern and zero', async ({ page: p }) => {
+  await create(p);
+  await open(p, 'Fortnight Split');
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Level / Subject',
+    'Fortnight',
+    'Weekly Triple',
+    'Weekly Double',
+    'Weekly Single',
+    'Weekly Total',
+    'Fortnight Triple',
+    'Fortnight Double',
+    'Fortnight Single',
+    'Fortnight Total',
+    'Comments / Remarks',
+  ]);
+  tab.addRow(['P4 Math', 'On', '', 0, '', '', '', 2, '', '', 'Rotate']);
+  await apply(p, tab);
+  await expect(p.getByLabel('Weekly Double for P4 Math', { exact: true })).toHaveValue('0');
+  await expect(p.getByLabel('Fortnight Double for P4 Math', { exact: true })).toHaveValue('2');
+  await expect(p.getByLabel('Comments / Remarks for P4 Math', { exact: true })).toHaveValue('Rotate');
+  await expect(p.getByLabel('Weekly Triple for P4 Math', { exact: true })).toHaveValue('');
 });

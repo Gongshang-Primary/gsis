@@ -60,7 +60,12 @@ function matches(c, r, filter) {
 export function sheet(container, { key, columns, rows }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
-  const head = table.createTHead().insertRow();
+  const grouped = columns.some((c) => c.group);
+  const tracks = grouped ? table.appendChild(element('colgroup')) : null;
+  const header = table.createTHead();
+  const bands = grouped ? header.insertRow() : null;
+  const head = header.insertRow();
+  if (grouped) for (const c of columns) tracks.append(element('col'));
   const body = table.createTBody();
   const records = new Map();
   const headers = new Map();
@@ -132,6 +137,7 @@ export function sheet(container, { key, columns, rows }) {
     body.append(...displayed.map((r) => records.get(r)));
     headers.clear();
     head.replaceChildren();
+    bands?.replaceChildren();
     columns.forEach((c, i) => {
       const folded = hidden(c);
       const th = element('th');
@@ -141,7 +147,15 @@ export function sheet(container, { key, columns, rows }) {
       const sort = view.sort?.key === c.key ? view.sort : null;
       if (sort)
         th.setAttribute('aria-sort', sort.colour ? 'other' : sort.direction > 0 ? 'ascending' : 'descending');
-      const trigger = button(folded ? '▾' : c.label, () =>
+      if (bands) {
+        if (c.group && i && columns[i - 1].group === c.group) bands.lastElementChild.colSpan++;
+        else {
+          const band = element('th', c.group || '');
+          band.scope = 'colgroup';
+          bands.append(band);
+        }
+      }
+      const trigger = button(folded ? '▾' : (c.heading ?? c.label), () =>
         folded ? collapse(c, false) : filterMenu(trigger, c),
       );
       const title = (folded ? 'Show ' : 'Filter ') + c.label + (active ? ' (filtered)' : '');
@@ -158,6 +172,13 @@ export function sheet(container, { key, columns, rows }) {
       headers.set(c, th);
       head.append(th);
     });
+    if (bands)
+      for (const cell of bands.cells) {
+        const start = Array.from(bands.cells)
+          .slice(0, cell.cellIndex)
+          .reduce((n, t) => n + t.colSpan, 0);
+        if (columns.slice(start, start + cell.colSpan).every(hidden)) cell.textContent = '';
+      }
     compact();
     scroller.scrollLeft = left;
   }
@@ -167,9 +188,10 @@ export function sheet(container, { key, columns, rows }) {
     table.style.width = '';
     table.style.tableLayout = '';
     for (const th of headers.values()) th.style.width = '';
+    if (tracks) for (const col of tracks.children) col.style.width = '';
     const widths = [...head.cells].map((th) => Math.ceil(th.getBoundingClientRect().width));
     widths.forEach((w, i) => {
-      head.cells[i].style.width = w + 'px';
+      (tracks?.children[i] ?? head.cells[i]).style.width = w + 'px';
     });
     table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
     table.style.tableLayout = 'fixed';
@@ -186,6 +208,7 @@ export function sheet(container, { key, columns, rows }) {
       const left = pinned ? offset + 'px' : '';
       if (force || head.cells[i].style.left !== left) {
         for (const tr of table.rows) {
+          if (tr === bands) continue;
           tr.cells[i].classList.toggle('sheet-pin', !!pinned);
           tr.cells[i].style.left = left;
         }
@@ -199,8 +222,8 @@ export function sheet(container, { key, columns, rows }) {
   function followPage() {
     const { top, height } = table.getBoundingClientRect();
     const inset = parseFloat(getComputedStyle(scroller).getPropertyValue('--sheet-top')) || 0;
-    head.style.transform =
-      'translateY(' + Math.max(0, Math.min(inset - top, height - head.offsetHeight)) + 'px)';
+    header.style.transform =
+      'translateY(' + Math.max(0, Math.min(inset - top, height - header.offsetHeight)) + 'px)';
   }
 
   function persist() {

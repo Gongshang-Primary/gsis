@@ -107,3 +107,73 @@
   accent-color: #00706c;
   cursor: pointer;
 }
+.split-grid .sheet-grid thead tr:first-child th {
+  padding: 0.22rem 0.45rem;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.split-grid .sheet-grid td {
+  text-align: center;
+  padding-block: 0.18rem;
+}
+.split-grid .sheet-grid td[data-field='label'] {
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+.split-grid .sheet-grid .class-editor textarea {
+  min-width: 3ch;
+  text-align: center;
+  padding-inline: 0;
+}
+.split-grid .sheet-grid td[data-field='remarks'] textarea {
+  min-width: 21ch;
+  text-align: left;
+}
+.split-grid .sheet-grid [data-field='enabled'] .class-editor {
+  flex-direction: column;
+  gap: 0.05rem;
+}
+.split-grid [role='switch'][type='checkbox'] {
+  appearance: none;
+  width: 2.4rem;
+  height: 1.28rem;
+  border-radius: 2rem;
+  background: #8999a5;
+  cursor: pointer;
+  padding: 0.15rem;
+  border: 0;
+}
+.split-grid [role='switch']::before {
+  content: '';
+  display: block;
+  background: white;
+  width: 0.98rem;
+  height: 0.98rem;
+  border-radius: 50%;
+}
+.split-grid [role='switch']:checked {
+  background: #007593;
+}
+.split-grid [role='switch']:checked::before {
+  transform: translateX(1.12rem);
+}
+.split-grid [role='switch']:disabled {
+  opacity: 0.55;
+}
+.split-grid small {
+  font-size: 0.69rem;
+  white-space: nowrap;
+}
+.split-grid
+  .sheet-grid
+  tr.weekly-repeat
+  td:is([data-field='ft'], [data-field='fd'], [data-field='fs'], [data-field='fTotal']) {
+  background: #e7ebef;
+  color: #516578;
+  white-space: nowrap;
+}
+.split-grid .sheet-grid tr td.split-warning {
+  background: #ffedb8;
+  color: #6b4200;
+}

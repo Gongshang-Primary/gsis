@@ -39,3 +39,7 @@ Use the school Google web client ID as GOOGLE_CLIENT_ID. Its authorised JavaScri
 Keep gsis-v2-deploy on /deploy and /deploy/* with workers.dev disabled. Cloudflare Access must not intercept these paths. The School SQLite Durable Object is separate from V1. To roll back to an Access based version, reinstate its Access application and verify its audience and issuer before restoring the previous Worker. Never remove the School namespace.
 
 After npm run build, run node tests/google-session.mjs to verify login and revocation against the bundled Worker with synthetic identity keys. For production verification check the Google button, an authorised login, a saved plan reload and sign out.
+
+### Fortnight Split
+
+Each Plan lists every subject in saved order for P1 through P6. Weekly targets come from Subject Load. The fortnight target is twice the weekly load. Enter blank or 0 to 200 whole lesson blocks for Triple, Double and Single. An amber warning compares the weighted sum to the target. The two patterns are alternatives. Switching off preserves the independent fortnight pattern. Remarks allow 4000 characters. Excel identifies a row by Level / Subject, for example P1 EL. Use On or Off in Fortnight and leave the calculated totals blank when filling an empty template.

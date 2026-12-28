@@ -46,7 +46,7 @@ async function download(name, columns, rows, blank) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
-async function read(file, headers) {
+async function read(file, headers, maxRows) {
   if (file.size > 2_000_000) throw Error('Choose a workbook smaller than 2 MB.');
   const lib = await excel(),
     book = new lib.Workbook();
@@ -56,10 +56,10 @@ async function read(file, headers) {
     book.worksheets.length !== 1 ||
     !tab ||
     tab.rowCount < 1 ||
-    tab.rowCount > 501 ||
+    tab.rowCount > maxRows + 1 ||
     tab.columnCount !== headers.length
   )
-    throw Error('Use one sheet with the template columns and up to 500 rows.');
+    throw Error('Use one sheet with the template columns and up to ' + maxRows + ' rows.');
   const matrix = Array.from({ length: tab.rowCount }, (_, i) =>
     headers.map((_, j) => {
       const value = tab.getCell(i + 1, j + 1).value;
@@ -83,6 +83,7 @@ export function excelButton({
   hint,
   applyLabel,
   previewText,
+  maxRows = 500,
 }) {
   const sheetButton = button('Excel', () => {
     const m = modal(name + ' · Excel');
@@ -114,7 +115,7 @@ export function excelButton({
         try {
           const headers = cols.map((c) => c.label);
           const selected = file.files[0];
-          const matrix = await read(selected, headers);
+          const matrix = await read(selected, headers, maxRows);
           if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
           const previewRows = validate(matrix) ?? matrix;
           const preview = modal('Preview ' + name.toLowerCase(), true);

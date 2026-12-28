@@ -1,3 +1,4 @@
+import { mergeSplits } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
@@ -18,6 +19,7 @@ export const operations = [
   'subjects',
   'loads',
   'types',
+  'splits',
   'venues',
   'pal',
 ];
@@ -90,7 +92,7 @@ export class Store {
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
     if (
-      !['create', 'classes', 'subjects', 'loads', 'types', 'venues', 'note'].includes(action) &&
+      !['create', 'classes', 'subjects', 'loads', 'types', 'splits', 'venues', 'note'].includes(action) &&
       body.revision !== source.revision
     ) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
@@ -127,6 +129,7 @@ export class Store {
           palFormTeachers: original?.palFormTeachers ?? false,
           audit: [],
         };
+        plan.splits = original?.splits ?? {};
         plan.types = typeRows(plan.subjects, original?.types);
         plan.loads = loadRows(plan.subjects, original?.loads);
         if (original) {
@@ -166,9 +169,10 @@ export class Store {
         detail = changes.join('\n');
         break;
       }
+      case 'splits':
       case 'types':
       case 'loads': {
-        const merge = action === 'types' ? mergeTypes : mergeLoads;
+        const merge = { splits: mergeSplits, types: mergeTypes, loads: mergeLoads }[action];
         const { rows, changes } = merge(plan, body.edits, checkLock);
         if (!changes.length) return this.read(user);
         plan[action] = rows;

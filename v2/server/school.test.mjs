@@ -333,3 +333,24 @@ test('eligibility follows the subject setting and fails closed for unknown subje
     assert.equal(permitsSubject(plan, 'XX', 'tg'), false);
   }
 });
+
+test('fortnight edits are atomic, independent and follow the subject ID', async () => {
+  const { id, subjects, loads } = (await api('create', { name: 'Fortnight' })).plans.at(-1);
+  const el = subjects[1].id;
+  const key = 'P1:' + el;
+  const save = (values, status = 200) => api('splits', { id, edits: [{ id: key, values }] }, status, true);
+  await save({ wt: '2', wd: '2', ws: '5', enabled: true, fd: '1', remarks: 'LSP' });
+  for (const invalid of ['-1', '1.5', '201', 'abc']) await save({ remarks: 'bad', ws: invalid }, 400);
+  await save({ target: '99' }, 400);
+  await save({ enabled: false });
+  const updated = (await api('loads', { id, edits: [{ id: loads[0].id, values: { [el]: 15 } }] })).plans.at(
+    -1,
+  );
+  assert.equal(updated.splits[key].fd, '1');
+  assert.equal(updated.splits[key].remarks, 'LSP');
+  await api('duplicate', { id, revision: updated.revision, name: 'Fortnight copy' });
+  const after = await save({ fd: '', enabled: true });
+  assert.equal(after.plans.at(-1).splits[key].fd, '1');
+  assert.equal(after.plans.at(-1).splits[key].enabled ?? false, false);
+  assert.equal(after.plans.at(-2).splits[key].fd, undefined);
+});

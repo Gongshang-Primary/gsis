@@ -1,3 +1,5 @@
+import { splitRows, splitErrors, splitFields } from './split-policy.js';
+import { splitColumns, paintSplit, importSplits } from './split-ui.js';
 import { modes } from './type-policy.js';
 import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js';
 import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
@@ -66,6 +68,16 @@ export const types = (root, ctx) =>
         .filter((r) => !Object.hasOwn(modes, r.mode))
         .map((r) => ({ id: r.id, key: 'class', label: 'Choose one subject type.' })),
   });
+export const splits = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'splits',
+    title: 'Fortnight Split',
+    singular: 'fortnight split',
+    names: splitFields,
+    levels: [],
+    errors: splitErrors,
+    identifier: 'label',
+  });
 export const loads = (root, ctx) =>
   editSheet(root, ctx, {
     kind: 'loads',
@@ -88,6 +100,8 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isSplit = kind === 'splits';
+  const savedRows = () => (isSplit ? splitRows(ctx.plan) : ctx.plan[kind]);
   const isVenue = kind === 'venues';
   const isLoad = kind === 'loads';
   const isType = kind === 'types';
@@ -141,7 +155,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   const planId = ctx.plan.id;
   const key = 'gsis:' + kind + ':' + ctx.user.email + ':' + planId;
-  let base = structuredClone(ctx.plan[kind]);
+  let base = structuredClone(savedRows());
   let rows = structuredClone(base);
   let table,
     held,
@@ -187,6 +201,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
   function makeColumns() {
+    if (isSplit) return splitColumns(editor);
     const columns = [
       {
         key: 'order',
@@ -254,13 +269,20 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     return columns;
   }
   let columns = makeColumns();
+  if (isSplit) page.classList.add('split-grid');
   if (isLoad) page.classList.add('load-grid');
-  if (isLoad || isType) get('add').hidden = true;
+  if (isLoad || isType || isSplit) get('add').hidden = true;
   function editor(row, key) {
     const box = document.createElement('div');
-    const suffix = isLoad ? ' for ' + row.level : ' for row ' + order(row);
+    const suffix = isSplit ? ' for ' + row.label : isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
-    if (key in names) {
+    if (isSplit && key === 'enabled') {
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-label', 'Fortnight' + suffix);
+      box.append(toggle, document.createElement('small'));
+    } else if (key in names) {
       const input = document.createElement('textarea');
       input.rows = 1;
       input.spellcheck = false;
@@ -281,7 +303,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function syncEditor(box, value, disabled) {
     const control = box.firstElementChild;
-    if (control.type === 'radio') control.checked = control.value === value;
+    if (control.getAttribute('role') === 'switch') {
+      control.checked = value;
+      box.lastElementChild.textContent = value ? 'On · fortnight' : 'Off · weekly repeat';
+    } else if (control.type === 'radio') control.checked = control.value === value;
     else if (control.type === 'checkbox') {
       if (control.checked !== (value !== null)) control.checked = value !== null;
       const select = box.lastElementChild;
@@ -327,6 +352,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   grid.onkeydown = (event) => {
+    if (isSplit && event.target.closest('[data-field=remarks]')) return;
     if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
       event.preventDefault();
       event.target.blur();
@@ -343,7 +369,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       paint();
       return;
     }
-    const value = target.type === 'checkbox' ? (target.checked ? '' : null) : target.value;
+    const value =
+      isSplit && field === 'enabled'
+        ? target.checked
+        : target.type === 'checkbox'
+          ? target.checked
+            ? ''
+            : null
+          : target.value;
     write(row, field, value);
     changed(cell);
   };
@@ -402,7 +435,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const byId = new Map(rows.map((row) => [row.id, row]));
     // Only duplicate checks need to repaint other rows during input.
     let cells;
-    if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
+    if (isSplit) {
+      const affected = editedCell ? [editedCell.parentElement] : grid.querySelectorAll('tbody tr');
+      for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
+      cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
+    } else if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
     else if (isVenue && editedCell.dataset.field === 'unit')
       cells = grid.querySelectorAll('td[data-field="unit"]');
     else if (!isVenue && !isLoad && editedCell.dataset.field in names)
@@ -423,12 +460,19 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       box.title = error?.label || '';
       const value = read(byId.get(id), field);
       if (isLoad) cell.dataset.color = loadColour(value);
-      syncEditor(box, value, paused() || !!lock);
+      if (isSplit)
+        box.firstElementChild.setAttribute('aria-label', names[field] + ' for ' + byId.get(id).label);
+      syncEditor(
+        box,
+        value,
+        paused() || !!lock || (isSplit && field.startsWith('f') && !byId.get(id).enabled),
+      );
     }
   }
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isSplit) return importSplits(matrix, rows, columns, other);
     // Match submitted rows to the underlying sheet, independent of filters or view order.
     if (!isVenue) {
       const keyed = new Map();
@@ -556,14 +600,17 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('excel').replaceChildren(
       excelButton({
         name: title,
+        maxRows: isSplit ? 3000 : 500,
         hint:
-          (isType
-            ? 'Match Order and names. Enter Yes in one type column.'
-            : isLoad
-              ? 'Use P1 to P6 in Level.'
-              : isVenue
-                ? 'Match venues by unit number.'
-                : 'Use Order to match rows. Add new rows in sequence.') +
+          (isSplit
+            ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+            : isType
+              ? 'Match Order and names. Enter Yes in one type column.'
+              : isLoad
+                ? 'Use P1 to P6 in Level.'
+                : isVenue
+                  ? 'Match venues by unit number.'
+                  : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
@@ -598,7 +645,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   get('add').onclick = () => {
-    if (isLoad || isType || paused() || rows.length >= 500) return;
+    if (isLoad || isType || isSplit || paused() || rows.length >= 500) return;
     const row = blank();
     rows.push(row);
     table.append(row);
@@ -634,7 +681,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     recovery = null;
     edits = [];
     remember();
-    base = structuredClone(ctx.plan[kind]);
+    base = structuredClone(savedRows());
     if (isType) {
       catalogue = ctx.plan.subjects;
       columns = makeColumns();
@@ -654,7 +701,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     try {
       await ctx.mutate(kind, {
         id: planId,
-        ...(isVenue || isLoad || isType ? { edits } : { base, [kind]: rows }),
+        ...(isVenue || isLoad || isType || isSplit ? { edits } : { base, [kind]: rows }),
       });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
@@ -699,9 +746,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         return;
       }
     }
-    if (!busy && JSON.stringify(base) !== JSON.stringify(ctx.plan[kind])) {
-      const next = applyChanges(ctx.plan[kind], edits);
-      base = structuredClone(ctx.plan[kind]);
+    const current = savedRows();
+    if (!busy && JSON.stringify(base) !== JSON.stringify(current)) {
+      const next = applyChanges(current, edits);
+      base = structuredClone(savedRows());
       if (!edits.length && !held) {
         rows = next;
         mount();

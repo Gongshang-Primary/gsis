@@ -1,3 +1,4 @@
+import { splitFields } from '../public/split-policy.js';
 import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
@@ -222,13 +223,17 @@ export class School extends DurableObject {
     if (
       type !== 'lock' ||
       !uuid(planId) ||
-      !uuid(rowId) ||
       !(
-        fields.includes(field) ||
-        field === 'mode' ||
-        venueFields.includes(field) ||
-        (rowId.startsWith('da7a0003-') && uuid(field)) ||
-        (field === 'note' && rowId === planId)
+        (typeof rowId === 'string' &&
+          /^P[1-6]:/.test(rowId) &&
+          uuid(rowId.slice(3)) &&
+          Object.hasOwn(splitFields, field)) ||
+        (uuid(rowId) &&
+          (fields.includes(field) ||
+            field === 'mode' ||
+            venueFields.includes(field) ||
+            (rowId.startsWith('da7a0003-') && uuid(field)) ||
+            (field === 'note' && rowId === planId)))
       )
     )
       return;

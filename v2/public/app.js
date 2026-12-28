@@ -1,7 +1,7 @@
 import { users } from './users.js';
 import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
-import { classes, venues, subjects, loads, types } from './classes.js';
+import { classes, venues, subjects, loads, types, splits } from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -48,6 +48,7 @@ const pages = {
   Subjects: subjects,
   'Subject Load': loads,
   'Subject Type': types,
+  'Fortnight Split': splits,
   'Plan history': audit,
   Users: users,
 };
@@ -120,7 +121,7 @@ function refreshPending(dirty, scope) {
     const suffix = state.user.email + ':' + plan.id;
     const drafts = {};
     try {
-      for (const key of ['note', 'classes', 'venues', 'subjects', 'loads', 'types'])
+      for (const key of ['note', 'classes', 'venues', 'subjects', 'loads', 'types', 'splits'])
         drafts[key] = sessionStorage.getItem('gsis:' + key + ':' + suffix);
     } catch {
       // The active editor can still report private changes in memory.
@@ -132,6 +133,7 @@ function refreshPending(dirty, scope) {
       subjects: 'Subjects',
       loads: 'Subject Load',
       types: 'Subject Type',
+      splits: 'Fortnight Split',
       classes: 'Classes',
     }))
       if (drafts[key]) items.push(plan.name + ' · ' + label);
@@ -344,7 +346,8 @@ async function mutate(op, data) {
       const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
       if (created) load(created.id);
       else render();
-    } else if (!['classes', 'subjects', 'loads', 'types', 'venues', 'note', 'pal'].includes(op)) render();
+    } else if (!['classes', 'subjects', 'loads', 'types', 'splits', 'venues', 'note', 'pal'].includes(op))
+      render();
   } finally {
     writing = false;
     if (changed) {
