@@ -1,6 +1,4 @@
 import { programLists, listKeys } from './program-lists.js';
-import { emptySplit } from './split-policy.js';
-import { emptySpecific } from './specific-policy.js';
 import { button } from './ui.js';
 import { specificRows, specificFields, specificErrors } from './specific-policy.js';
 import { specificColumns, readSpecific, syncSpecific, importSpecifics } from './specific-ui.js';
@@ -663,25 +661,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function deleteRow(row) {
     if (paused() || rowLocked(row) || !rows.includes(row)) return;
     const label = row.label || row.level || row.unit || row.name || 'row ' + order(row);
-    const message = generated
-      ? 'Clear settings for ' + label + '? The source row will remain.'
-      : kind === 'subjects'
+    const message =
+      kind === 'subjects'
         ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
         : 'Delete ' + label + ' from this Plan?';
     if (!confirm(message + ' Save changes to confirm.')) return;
     unlock();
-    if (generated) {
-      Object.assign(
-        row,
-        isLoad
-          ? Object.fromEntries(fields.map((k) => [k, '']))
-          : isType
-            ? { mode: 'class' }
-            : isSplit
-              ? emptySplit
-              : emptySpecific,
-      );
-    } else rows.splice(rows.indexOf(row), 1);
+    rows.splice(rows.indexOf(row), 1);
     changedAfterRemoval();
   }
   function changedAfterRemoval() {
@@ -702,7 +688,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     unlock();
     table?.destroy();
     get('restore').hidden = true;
-    table = sheet(grid, { key, columns: [...columns, deleteColumn], rows });
+    table = sheet(grid, { key, columns: generated ? columns : [...columns, deleteColumn], rows });
     const mounted = table;
     let preview;
     get('excel').replaceChildren(

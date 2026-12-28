@@ -238,9 +238,7 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
   await expect(p.locator('tbody tr')).toHaveCount(1);
   await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue('Departments Two');
 });
-test('deleting a subject preserves other IDs and a recovered deletion can be discarded', async ({
-  page: p,
-}) => {
+test('source deletion preserves other subjects and generated tables have no Delete', async ({ page: p }) => {
   await create(p);
   await open(p, 'Subject Load');
   await p.getByLabel('EL for P1', { exact: true }).fill('15');
@@ -258,12 +256,11 @@ test('deleting a subject preserves other IDs and a recovered deletion can be dis
   await open(p, 'Subject Load');
   await expect(p.getByLabel('FT for P1', { exact: true })).toHaveCount(0);
   await expect(p.getByLabel('EL for P1', { exact: true })).toHaveValue('15');
-  p.once('dialog', (d) => d.accept());
-  await button(p, 'Delete').first().click();
-  await expect(p.getByLabel('EL for P1', { exact: true })).toHaveValue('');
-  await button(p, 'Save changes').click();
-  await expect(p.locator('#dirty')).toBeHidden();
-  await expect(p.locator('tbody tr')).toHaveCount(6);
+  for (const title of ['Subject Load', 'Subject Type', 'Subject Specifics', 'Fortnight Split']) {
+    await open(p, title);
+    await expect(p.locator('thead th[data-field=delete]')).toHaveCount(0);
+    await expect(button(p, 'Delete')).toHaveCount(0);
+  }
 });
 
 test('Classes and Venues delete only the selected record after Save', async ({ page: p }) => {
