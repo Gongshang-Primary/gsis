@@ -399,6 +399,7 @@
         @media(max-width:900px){#walkPanel button,#walkPanel select{min-height:36px}}
         #walkNotice{position:absolute;bottom:60px;left:50%;transform:translateX(-50%);max-width:min(80%,480px);width:max-content;
           border:1px solid var(--line);background:#fff;color:#63320e;padding:5px 8px;border-radius:6px;pointer-events:none;font-size:12px}
+        @media(max-height:380px){#walkNotice{bottom:6px;padding:3px 6px;font-size:11px}}
         #walkNotice:empty,#campusWalkOverlay[hidden]+#walkNotice{display:none}
         #walkPanel small{display:block;color:var(--muted);margin-top:6px;font-size:11px}
         #walkPanel ol{padding-left:20px;margin:5px 0}

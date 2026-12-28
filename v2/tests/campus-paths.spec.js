@@ -165,6 +165,15 @@ test('phone users can select a room, inspect a route and see missing access', as
   await expect(page.locator('#campusWalkOverlay')).toBeVisible();
   await page.locator('#menu').click();
   await expect(page.locator('#walkStatus')).toContainText('LAN Room 5');
+  await page.setViewportSize({ width: 640, height: 320 });
+  await page.locator('#walkFrom').selectOption('J4-ISH4');
+  await page.locator('#walkTo').selectOption('K4-02A');
+  await page.getByRole('button', { name: 'Show route' }).click();
+  await expect(page.locator('#walkNotice')).toBeVisible();
+  await expect(page.locator('#walkNotice')).toHaveCSS('bottom', '6px');
+  await page.setViewportSize({ width: 375, height: 600 });
+  await page.locator('#menu').click();
+  await page.locator('#walkFrom').selectOption('K2-01');
   await page.locator('#walkTo').selectOption('J-stair-top');
   await page.getByLabel('Avoid stairs').check();
   await page.getByRole('button', { name: 'Show route' }).click();
@@ -197,7 +206,12 @@ test('walk segments clear the static model at walking and head heights', async (
           matrix.premultiply(matrixWorld);
         } else matrix.copy(matrixWorld);
         const box = geometry.boundingBox.clone().applyMatrix4(matrix);
-        shapes.push({ geometry, matrix: matrix.clone(), box, name: mesh.parent.name || mesh.parent.userData.key });
+        shapes.push({
+          geometry,
+          matrix: matrix.clone(),
+          box,
+          name: mesh.parent.name || mesh.parent.userData.key,
+        });
       }
     });
     const world = (p) => new Vector3((p.x - 820) / 7.45, (p.level - 1) * 3.6, (p.z - 680) / 7.45);
@@ -224,7 +238,8 @@ test('walk segments clear the static model at walking and head heights', async (
               ray.set(origin, direction);
               const results = [];
               tester.raycast(ray, results);
-              if (results.length) hits.push({ name, level: points[i - 1].level, obstacle: shape.name, height, offset });
+              if (results.length)
+                hits.push({ name, level: points[i - 1].level, obstacle: shape.name, height, offset });
             }
           }
         }
