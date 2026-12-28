@@ -240,6 +240,7 @@ export class School extends DurableObject {
             Object.hasOwn(exclusionFields, field) ||
             Object.hasOwn(teacherFields, field) ||
             ['hod','sh','oic','second','members'].includes(field) ||
+            (typeof field === 'string' && /^safety(?:Edit|[0-4])$/.test(field)) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||

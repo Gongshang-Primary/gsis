@@ -1,3 +1,4 @@
+import { defaultSafety, saveSafety } from './safety.mjs';
 import { saveIP, reconcileIP } from './ip.mjs';
 import { officers, spanError } from '../public/span-policy.js';
 import { refreshTeachers, mergeTeachers } from './teachers.mjs';
@@ -40,6 +41,7 @@ export const operations = [
   'splits',
   'specifics',
   'venues',
+  'safety',
   'pdperiods',
   'pal',
 ];
@@ -90,6 +92,8 @@ function replacePlacements(plan, { kind, placements }, checkLock) {
 
 function checkPlacedTeachers(plan) {
   const eligible = new Set(plan.teachers.filter(canDeploy).map((t) => t.id));
+  if (plan.safety.some((d) => Object.values(d.teachers).some((id) => !eligible.has(id))))
+    throw new Problem('Remove safety duty assignments before deleting a teacher or changing Deploy status.', 409);
   for (const grid of Object.values(plan.placements)) {
     for (const roles of Object.values(grid)) {
       if (Object.values(roles).some((ids) => ids.some((id) => !eligible.has(id))))
@@ -150,6 +154,7 @@ export class Store {
       plan.teachers ??= [];
       plan.span ??= {};
       plan.placements ??= {};
+      plan.safety ??= defaultSafety();
       plan.pdPeriods ??= 2;
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
@@ -328,6 +333,7 @@ export class Store {
           exclusions: original?.exclusions ?? [],
           teachers: original?.teachers ?? [],
           span: original?.span ?? {},
+          safety: original?.safety ?? defaultSafety(),
           pdPeriods: original?.pdPeriods ?? 2,
           placements: original?.placements ?? {},
           ip: original?.ip ?? {},
@@ -391,6 +397,12 @@ export class Store {
         const changes = saveIP(plan, body.rows, user, checkLock);
         if (!changes.length && !initial) return this.read(user);
         detail = changes.join('\n') || 'Initialised IP assignments';
+        break;
+      }
+      case 'safety': {
+        const changes = saveSafety(plan, body.safety, checkLock);
+        if (!changes.length) return this.read(user);
+        detail = changes.join('\n');
         break;
       }
       case 'placements': {

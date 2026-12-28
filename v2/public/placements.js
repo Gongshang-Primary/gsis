@@ -68,6 +68,7 @@ export const placements = (kind) => (root, ctx) => {
     button('Compact', () => table?.compact()),
     button('Columns', (e) => table?.columnsMenu(e.currentTarget)),
     excel,
+    button('Edit headers', () => ctx.editHeaders(kind)),
     discard,
     save,
   );

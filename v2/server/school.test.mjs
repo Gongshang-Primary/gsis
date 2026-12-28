@@ -831,3 +831,29 @@ test('PD periods default to two and copy independently', async () => {
   assert.equal(result.plans.at(-1).pdPeriods, 3);
   assert.equal(result.plans.at(-2).pdPeriods, 0);
 });
+
+test('Safety duties count each occurrence, prevent overlaps and duplicate independently', async () => {
+  const { id } = (await api('create', { name: 'Safety' })).plans.at(-1);
+  const p = (
+    await api('teachers', {
+      id,
+      edits: [{ id: crypto.randomUUID(), added: true, values: { basicName: 'Lee', status: 'Deploy' } }],
+    })
+  ).plans.at(-1);
+  const teacher = p.teachers[0].id;
+  const list = p.safety;
+  assert.equal(list.flatMap((d) => d.days).length, 66);
+  const save = (status = 200) => api('safety', { id, revision: p.revision, safety: list }, status, true);
+  list[0].teachers[0] = teacher;
+  list[1].teachers[0] = teacher;
+  await save(400);
+  list[1].teachers = {};
+  list[2].teachers[0] = teacher;
+  const saved = (await save()).plans.at(-1);
+  await api('teachers', { id, edits: [{ id: teacher, values: { status: 'Inactive' } }] }, 409);
+  await api('duplicate', { id, revision: saved.revision, name: 'Safety copy' });
+  list[0].teachers = {};
+  const result = await api('safety', { id, revision: saved.revision, safety: list });
+  assert.equal(result.plans.at(-1).safety[0].teachers[0], teacher);
+  assert.equal(result.plans.at(-2).safety[0].teachers[0], undefined);
+});

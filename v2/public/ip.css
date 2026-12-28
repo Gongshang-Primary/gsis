@@ -198,3 +198,23 @@ dialog.tg-dialog {
     padding: 16px;
   }
 }
+
+.ip-exclusion {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid #d99c31;
+  background: #fff1cc;
+  color: #794300;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ip-grid .ip-editor button.danger {
+  min-width: 23px;
+  font-size: 16px;
+  line-height: 1;
+}
+.ip-grid .ip-editor button.danger:hover {
+  background: #ffe6e6;
+}

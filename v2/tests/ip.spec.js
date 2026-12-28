@@ -357,3 +357,95 @@ test('TG coverage follows class settings regardless of selection or venue order'
   expect(levels.get('P2').at(-2).coverage).toBe('2Z, 2A');
   expect(levels.get('P3')).toHaveLength(0);
 });
+
+test('IP exclusions are advisory and remove only the chosen teacher', async ({ page }) => {
+  const { id, post, first, ft } = await fixture(page);
+  const { emptyExclusion } = await import('../public/exclusions.js');
+  const plan = (await (await page.request.get('/deploy/api/state')).json()).plans.find((x) => x.id === id);
+  await post('exclusions', {
+    id,
+    base: [],
+    exclusions: [
+      {
+        ...emptyExclusion,
+        id: randomUUID(),
+        teacherId: plan.teachers.find((t) => t.basicName === 'Alex').id,
+        P1: true,
+        P2: true,
+      },
+    ],
+  });
+  await page.reload();
+  await open(page);
+  const cell = field(first, ft);
+  await assign(page, cell, 'Alex');
+  await assign(page, cell, 'Bea');
+  await expect(cell.locator('.ip-exclusion')).toHaveText('⚠ P1');
+  await save(page);
+  await button(cell, 'Remove Alex').click();
+  await expect(cell.locator('.ip-exclusion')).toHaveCount(0);
+  await expect(cell).toContainText('Bea');
+  await save(page);
+  await expect(cell).not.toContainText('Alex');
+});
+
+test('Safety Duties validates, saves and prints the weekly roster', async ({ page }, info) => {
+  await fixture(page);
+  async function go() {
+    await button(page, 'Menu').click();
+    const branch = page.locator('nav summary').getByText('Deploy', { exact: true });
+    if (!(await branch.evaluate((e) => e.parentElement.open))) await branch.click();
+    await page.locator('nav button[data-page="Safety Duties"]').click();
+  }
+  await go();
+  const slots = page.locator('.safety-grid select');
+  await expect(slots).toHaveCount(66);
+  const first = page.getByLabel('Mon D/A 0700–0730', { exact: true });
+  const second = page.getByLabel('Mon PUDO (AM) 0700–0730', { exact: true });
+  await first.selectOption({ label: 'Alex' });
+  await second.selectOption({ label: 'Alex' });
+  await expect(button(page, 'Save changes')).toBeDisabled();
+  await expect(first).toHaveAttribute('aria-invalid', 'true');
+  await second.selectOption({ label: 'Bea' });
+  await page.getByLabel('Mon LATE/C 0730–0800').selectOption({ label: 'Alex' });
+  await expect(first).toHaveAttribute('title', '2 duty periods per week');
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await page.reload();
+  await go();
+  await expect(first.locator('option:checked')).toHaveText('Alex');
+  await page.screenshot({ path: info.outputPath('safety.png') });
+  await page.pdf({ path: info.outputPath('safety.pdf'), preferCSSPageSize: true, printBackground: true });
+  await button(page, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const path = await (await download).path();
+  await first.selectOption('');
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)').setInputFiles(path);
+  await button(page, 'Apply to draft').click();
+  await expect(first.locator('option:checked')).toHaveText('Alex');
+  await page.locator('.safety summary').click();
+  await button(page, 'Add duty').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Duty name').fill('Car park');
+  for (const day of ['Mon', 'Tue', 'Thu', 'Fri']) await dialog.getByLabel(day).uncheck();
+  await button(dialog, 'Apply to draft').click();
+  await expect(slots).toHaveCount(67);
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await page.reload();
+  await go();
+  await expect(page.getByLabel('Wed Car park 0700–0730')).toBeVisible();
+});
+
+test('Recess groups weekday exceptions and preserves parallel slots', async () => {
+  const { recessColumns } = await import('../public/safety-policy.js');
+  const duty = { category: 'Recess', name: 'P2', start: '09:00', end: '09:30', days: [0, 1, 2, 3] };
+  const fri = { ...duty, days: [4], start: '10:00', end: '10:30' };
+  const cols = recessColumns([duty, fri, { ...fri }]);
+  expect(cols).toHaveLength(2);
+  expect(cols[0].slots[4]).toBe(fri);
+  expect(cols[0].times.size).toBe(2);
+  expect(cols[1].slots[0]).toBeUndefined();
+});

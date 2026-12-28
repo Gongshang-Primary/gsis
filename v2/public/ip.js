@@ -304,6 +304,14 @@ export function ip(root, ctx) {
     }
     return box;
   }
+  function showExclusion(line, row, id) {
+    const entry = plan.exclusions.find((e) => e.teacherId === id);
+    const affected = (row.levels ?? [row.level]).filter((level) => entry?.[level]);
+    if (!affected.length) return;
+    const tag = el('span', '⚠ ' + affected.join('/'), 'ip-exclusion');
+    tag.title = 'Excluded in Settings › HR › Exclusions';
+    line.append(tag);
+  }
   function choose(trigger, row, s) {
     close();
     if (!ctx.lock(row.id, s.id)) return;
@@ -318,7 +326,10 @@ export function ip(root, ctx) {
       list.replaceChildren();
       for (const t of staff())
         if (!(row.teachers[s.id] ?? []).includes(t.id) && normal(t.ttbName).includes(normal(search.value))) {
-          list.append(button(t.ttbName, () => change(row, s, [...(row.teachers[s.id] ?? []), t.id])));
+          const option = button(t.ttbName, () => change(row, s, [...(row.teachers[s.id] ?? []), t.id]));
+          option.setAttribute('aria-label', t.ttbName);
+          showExclusion(option, row, t.id);
+          list.append(option);
         }
       if (!list.children.length) list.append(el('p', 'No matching teachers', 'muted'));
     }
@@ -360,6 +371,7 @@ export function ip(root, ctx) {
       readonly = palSubject(s) && !admin;
     for (const id of ids) {
       const line = el('div', teacher(id));
+      showExclusion(line, r, id);
       if (!readonly) {
         const remove = button(
           '×',
@@ -372,6 +384,7 @@ export function ip(root, ctx) {
           'danger',
         );
         remove.setAttribute('aria-label', 'Remove ' + teacher(id));
+        remove.title = 'Remove ' + teacher(id);
         line.append(remove);
       }
       box.append(line);
@@ -379,7 +392,11 @@ export function ip(root, ctx) {
     if (palSubject(s) && r.classId && plan.palFormTeachers && ['P1', 'P2'].includes(r.level)) {
       for (const ft of plan.subjects.filter(ftSubject))
         for (const id of r.teachers[ft.id] ?? [])
-          if (!ids.includes(id)) box.append(el('small', teacher(id) + ' (FT)'));
+          if (!ids.includes(id)) {
+            const derived = el('small', teacher(id) + ' (FT)');
+            showExclusion(derived, r, id);
+            box.append(derived);
+          }
     }
     if (!readonly && allowed(plan, r, s))
       box.append(button('+ teacher', (e) => choose(e.currentTarget, r, s)));

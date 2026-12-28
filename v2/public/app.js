@@ -1,3 +1,4 @@
+import {safety} from './safety.js';
 import { classInfo } from './class-info.js';
 import { ip } from './ip.js';
 import { placements } from './placements.js';
@@ -23,7 +24,7 @@ import {
   programList,
 } from './classes.js';
 import { plans, audit } from './plans.js';
-import { el, modal, alias } from './ui.js';
+import { el, button, modal, alias } from './ui.js';
 const tree = {
   Plans: null,
   Settings: {
@@ -48,7 +49,7 @@ const tree = {
       'Span of Control',
     ],
   },
-  Deploy: ['IP', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
+  Deploy: ['IP', 'Safety Duties', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
   Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs'],
   Audit: ['Plan history', 'Users'],
 };
@@ -64,6 +65,7 @@ const pages = {
   PAL: pal,
   Plans: plans,
   IP: ip,
+  'Safety Duties': safety,
   Classes: classes,
   'Classes & TGs': classInfo,
   Appointments: appointments,
@@ -138,6 +140,15 @@ const ctx = {
   },
   mutate,
   load,
+  editHeaders(kind) {
+    const destination = programLists[kind];
+    const origin = 'assign-' + kind;
+    navigate(destination);
+    if (page === destination) {
+      const back = button('Back to ' + assignmentPages[origin], () => navigate(origin));
+      root.querySelector('[data-excel]').after(back);
+    }
+  },
   redraw: render,
   get selected() {
     return selected;
@@ -163,6 +174,7 @@ function refreshPending(dirty, scope) {
         'teachers',
         'span',
         'ip',
+        'safety',
         ...Object.keys(assignmentPages),
         'subjects',
         'loads',
@@ -187,6 +199,7 @@ function refreshPending(dirty, scope) {
       teachers: 'Teachers',
       span: 'Span of Control',
       ip: 'IP',
+      safety: 'Safety Duties',
       ...assignmentPages,
       subjects: 'Subjects',
       loads: 'Subject Load',
@@ -421,6 +434,7 @@ async function mutate(op, data) {
         'teachers',
         'span',
         'ip',
+        'safety',
         'placements',
         'subjects',
         'loads',

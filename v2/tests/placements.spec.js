@@ -165,13 +165,11 @@ test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft
   tab.getCell('C2').value = names[1];
   for (const accept of [false, true]) {
     await button(page, 'Import Excel').click();
-    await page
-      .getByLabel('Workbook (.xlsx)', { exact: true })
-      .setInputFiles({
-        name: 'Updated.xlsx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: Buffer.from(await book.xlsx.writeBuffer()),
-      });
+    await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
+      name: 'Updated.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(await book.xlsx.writeBuffer()),
+    });
     page.once('dialog', (d) => (accept ? d.accept() : d.dismiss()));
     await button(page, 'Apply to draft').click();
     if (!accept) {
@@ -206,4 +204,28 @@ test('PD counts distinct PLTs and follows the saved Plan rate', async ({ page })
   await expect(button(page, 'PD periods per week · 1.5')).toBeVisible();
   await reload(page, 'plts');
   await expect(teacher).toContainText('+3 PD');
+});
+
+test('Edit headers opens the matching Program list and returns with assignments intact', async ({ page }) => {
+  test.setTimeout(60000);
+  const { ids, red } = await fixture(page, 'departments');
+  await person(page, ids[0]).dragTo(cell(page, red, 'members'));
+  page.once('dialog', (d) => d.dismiss());
+  await button(page, 'Edit headers').click();
+  await expect(cell(page, red, 'members')).toContainText('Amara');
+  await save(page, 'departments');
+  for (const title of ['Departments', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties']) {
+    const kind = title.toLowerCase(),
+      label = kind === 'departments' ? 'Department' : title;
+    if (kind !== 'departments') await open(page, kind);
+    await button(page, 'Edit headers').click();
+    await expect(page.locator('#path')).toContainText('Settings › Program › ' + title);
+    if (kind !== 'departments') await button(page, 'Add row').click();
+    await page.getByLabel('Name for row 1', { exact: true }).fill('Changed ' + title);
+    await button(page, 'Save changes').click();
+    await expect(page.locator('#dirty')).toBeHidden();
+    await button(page, 'Back to ' + label).click();
+    await expect(page.locator('.placement-grid thead')).toContainText('Changed ' + title);
+    if (kind === 'departments') await expect(cell(page, red, 'members')).toContainText('Amara');
+  }
 });
