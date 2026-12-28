@@ -25,3 +25,23 @@ test('blank plan, independent copy, row note, and audit', async ({ page }) => {
   await page.locator('nav').getByText('Audit', { exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Audit' })).toBeVisible();
 });
+
+test('a remote save keeps the draft note and cursor in place', async ({ page, context }) => {
+  const name = 'Focus ' + Date.now();
+  await page.goto('/deploy');
+  await page.getByRole('button', { name: 'New plan' }).click();
+  await page.getByLabel('Plan name').fill(name);
+  await page.getByRole('button', { name: 'Create' }).click();
+  const note = page.getByLabel('Notes for ' + name);
+  await note.fill('abc');
+  await note.press('ArrowLeft');
+  const response = await context.request.post('/deploy/api/create', {
+    data: { name: name + ' remote', expectedActor: 'admin@gsps.edu.sg' },
+  });
+  expect(response.ok()).toBeTruthy();
+  await expect(page.getByLabel('Notes for ' + name + ' remote')).toBeVisible();
+  const active = page.getByLabel('Notes for ' + name, { exact: true });
+  await expect(active).toBeFocused();
+  await page.keyboard.type('x');
+  await expect(active).toHaveValue('abxc');
+});

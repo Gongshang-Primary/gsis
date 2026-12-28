@@ -115,6 +115,7 @@ export function plans(root, ctx) {
     const box = el('div', null, 'row-note'),
       area = el('textarea');
     area.rows = 2;
+    area.dataset.notePlan = p.id;
     area.maxLength = 10000;
     area.value = p.note;
     area.setAttribute('aria-label', 'Notes for ' + p.name);
@@ -254,8 +255,18 @@ export function plans(root, ctx) {
   const initial = stamp();
   return {
     update() {
-      if (initial !== stamp()) ctx.redraw();
-      else updateLocks();
+      if (initial === stamp()) return updateLocks();
+      const active = document.activeElement;
+      const id = active?.dataset.notePlan;
+      const selection = id && [active.selectionStart, active.selectionEnd, active.selectionDirection];
+      ctx.redraw();
+      if (!id) return;
+      const replacement = root.querySelector(`textarea[data-note-plan="${CSS.escape(id)}"]`);
+      if (replacement && !replacement.disabled) {
+        replacement.focus({ preventScroll: true });
+        replacement.setSelectionRange(...selection);
+        replacement.scrollTop = active.scrollTop;
+      }
     },
     destroy() {
       table?.destroy();
