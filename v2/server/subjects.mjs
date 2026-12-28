@@ -1,0 +1,40 @@
+// The stable row ID is independent of either editable label and scoped by Plan.
+const defaults = [
+  ['FT', 'Form Teacher'],
+  ['EL', 'English Language'],
+  ['LSP', 'Learning Support Programme'],
+  ['FEL', 'Foundation English Language'],
+  ['RRP', 'Reading Remediation Programme'],
+  ['SDR', 'School-based Dyslexia Remediation'],
+  ['Math', 'Mathematics'],
+  ['LSM', 'Learning Support for Mathematics'],
+  ['FMA', 'Foundation Mathematics'],
+  ['CL', 'Chinese Language'],
+  ['ML', 'Malay Language'],
+  ['TL', 'Tamil Language'],
+  ['CCE', 'Character and Citizenship Education'],
+  ['HCL', 'Higher Chinese Language'],
+  ['HML', 'Higher Malay Language'],
+  ['HTL', 'Higher Tamil Language'],
+  ['MTSP', 'Mother Tongue Support Programme'],
+  ['FCL', 'Foundation Chinese Language'],
+  ['FML', 'Foundation Malay Language'],
+  ['FTL', 'Foundation Tamil Language'],
+  ['Science', 'Science'],
+  ['FSC', 'Foundation Science'],
+  ['SS', 'Social Studies'],
+  ['PHE', 'Physical and Health Education'],
+  ['Art', 'Art'],
+  ['Music', 'Music'],
+  ['PAL', 'Programme for Active Learning'],
+  ['CCE EL', 'Character and Citizenship Education in English'],
+  ['E2K', 'Excellence 2000 Programme'],
+  ['PD', 'Professional Development'],
+];
+export function defaultSubjects() {
+  return defaults.map(([short, name], i) => ({
+    id: 'da7a0002-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+    name,
+    short,
+  }));
+}

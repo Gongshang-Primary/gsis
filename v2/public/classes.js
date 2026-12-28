@@ -6,9 +6,10 @@ import { excelButton } from './excel.js';
 const classLevels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 const ability = ['', 'HA', 'MA', 'LA'];
 const classNames = { name: 'Name', short: 'Short name' };
-function classErrors(rows) {
+const subjectNames = { name: 'Long name', short: 'Short name' };
+function nameErrors(rows, labels) {
   const found = [];
-  for (const [key, title] of Object.entries(classNames)) {
+  for (const [key, title] of Object.entries(labels)) {
     const groups = new Map();
     rows.forEach((row, index) => {
       if (row[key].length > 200 || row[key].includes('\0')) {
@@ -37,7 +38,17 @@ export const classes = (root, ctx) =>
     singular: 'class',
     names: classNames,
     levels: classLevels,
-    errors: classErrors,
+    errors: (rows) => nameErrors(rows, classNames),
+    identifier: 'name',
+  });
+export const subjects = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'subjects',
+    title: 'Subjects',
+    singular: 'subject',
+    names: subjectNames,
+    levels: [],
+    errors: (rows) => nameErrors(rows, subjectNames),
     identifier: 'name',
   });
 export const venues = (root, ctx) =>
@@ -56,7 +67,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const fields = [...Object.keys(names), ...levels];
   const blank = () => ({
     id: crypto.randomUUID(),
-    ...(isVenue ? venueValues([]) : { name: '', short: '', levels: levels.map(() => null) }),
+    ...(isVenue
+      ? venueValues([])
+      : { name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) }),
   });
   const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
   function write(row, key, value) {
@@ -133,7 +146,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const page = root.querySelector('.classes');
   const get = (attr) => page.querySelector('[data-' + attr + ']');
   const grid = get('grid');
-  if (isVenue) page.querySelector('.class-counts').remove();
+  if (!levels.length) page.querySelector('.class-counts').remove();
   const counts = levels.map((level) => {
     const label = document.createElement('span');
     label.textContent = level.toUpperCase() + ' ';
@@ -358,8 +371,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       return next;
     }
     if (matrix.length < rows.length)
-      throw new Error('Include every class row. Import cannot remove existing rows.');
-    if (matrix.length > 500) throw new Error('The class list can contain up to 500 rows.');
+      throw new Error('Include every ' + singular + ' row. Import cannot remove existing rows.');
+    if (matrix.length > 500) throw new Error('The ' + singular + ' list can contain up to 500 rows.');
     const next = matrix.map((cells, index) => {
       const [position, name, short, ...values] = cells;
       const label = 'Row ' + (index + 1);
@@ -370,13 +383,17 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         id: rows[index]?.id || crypto.randomUUID(),
         name,
         short,
-        levels: values.map((cell, i) => {
-          const value = String(cell).trim().toUpperCase();
-          if (!value) return null;
-          if (value === 'YES') return '';
-          if (ability.includes(value)) return value;
-          throw new Error(label + ', P' + (i + 1) + ' must be blank, Yes, HA, MA or LA.');
-        }),
+        ...(levels.length
+          ? {
+              levels: values.map((cell, i) => {
+                const value = String(cell).trim().toUpperCase();
+                if (!value) return null;
+                if (value === 'YES') return '';
+                if (ability.includes(value)) return value;
+                throw new Error(label + ', P' + (i + 1) + ' must be blank, Yes, HA, MA or LA.');
+              }),
+            }
+          : {}),
       };
       for (const field of fields) {
         const lock = other(result.id, field);
@@ -484,7 +501,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     unlock();
     paint();
     try {
-      await ctx.mutate(kind, { id: planId, ...(isVenue ? { edits } : { base, classes: rows }) });
+      await ctx.mutate(kind, { id: planId, ...(isVenue ? { edits } : { base, [kind]: rows }) });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
         try {

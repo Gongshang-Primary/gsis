@@ -235,3 +235,30 @@ test('PAL is admin only, plan specific and deduplicates form teachers in P1 and 
   assert.deepEqual(palTeachers(changed, 'P3', ['A']), []);
   assert.deepEqual(palTeachers(p, 'P1', ['A']), []);
 });
+
+test('subjects start in fixed order, merge by ID and belong to one draft only', async () => {
+  const first = (await api('create', { name: 'Subject plan' })).plans.at(-1);
+  const { id, subjects: base } = first;
+  assert.deepEqual(
+    base.map((r) => r.short),
+    'FT|EL|LSP|FEL|RRP|SDR|Math|LSM|FMA|CL|ML|TL|CCE|HCL|HML|HTL|MTSP|FCL|FML|FTL|Science|FSC|SS|PHE|Art|Music|PAL|CCE EL|E2K|PD'.split(
+      '|',
+    ),
+  );
+  assert.ok(base.every((r) => r.name && !('levels' in r)));
+  const save = (subjects, status = 200) => api('subjects', { id, base, subjects }, status, true);
+  await save([...base].reverse(), 400);
+  await save(base.slice(1), 400);
+  await save([{ ...base[0], short: ' el ' }, ...base.slice(1)], 400);
+  await save([{ ...base[0], name: 'Form time' }, ...base.slice(1)]);
+  const changed = (await save([{ ...base[0], short: 'Form' }, ...base.slice(1)])).plans.at(-1);
+  assert.deepEqual(changed.subjects[0], { ...base[0], name: 'Form time', short: 'Form' });
+  assert.equal(changed.audit[0].actor, kp);
+  const copy = (await api('duplicate', { id, revision: changed.revision, name: 'Subject copy' })).plans.at(
+    -1,
+  );
+  assert.deepEqual(copy.subjects, changed.subjects);
+  const saved = await save([{ ...base[0], short: 'FTime' }, ...base.slice(1)]);
+  assert.equal(saved.plans.at(-1).subjects[0].short, 'Form');
+  assert.equal((await api('create', { name: 'Fresh subjects' })).plans.at(-1).subjects[0].short, 'FT');
+});

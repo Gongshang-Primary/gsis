@@ -1,6 +1,7 @@
+import { defaultSubjects } from './subjects.mjs';
 import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
 import { requirePalAdmin } from './pal.mjs';
-import { mergeClasses, Problem, string } from './classes.mjs';
+import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
 const adminOnly = new Set(['publish', 'delete', 'refresh']);
 export const operations = [
@@ -12,6 +13,7 @@ export const operations = [
   'publish',
   'refresh',
   'classes',
+  'subjects',
   'venues',
   'pal',
 ];
@@ -54,7 +56,10 @@ export class Store {
 
   read(user) {
     const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
-    plans.forEach(initialise);
+    for (const plan of plans) {
+      initialise(plan);
+      plan.subjects ??= defaultSubjects();
+    }
     const byId = new Map(plans.map((p) => [p.id, p]));
     for (const record of this.sql.exec('SELECT plan, data FROM audit ORDER BY rowid DESC')) {
       byId.get(record.plan)?.audit.push(JSON.parse(record.data));
@@ -78,7 +83,10 @@ export class Store {
     const { plans, published } = this.read(user);
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
-    if (!['create', 'classes', 'venues', 'note'].includes(action) && body.revision !== source.revision) {
+    if (
+      !['create', 'classes', 'subjects', 'venues', 'note'].includes(action) &&
+      body.revision !== source.revision
+    ) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
     }
     const checkLock = (rowId, field) => {
@@ -107,6 +115,7 @@ export class Store {
           ...metadata(body, defaults, plans),
           note: original?.note ?? string(body.note ?? '', 10000),
           classes: original?.classes ?? [],
+          subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
           venueSchema: 1,
           palFormTeachers: original?.palFormTeachers ?? false,
@@ -137,10 +146,11 @@ export class Store {
         plan.note = string(body.note ?? '', 10000);
         detail += JSON.stringify(plan.note);
         break;
+      case 'subjects':
       case 'classes': {
-        const { rows, changes } = mergeClasses(plan.classes, body, checkLock);
+        const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);
         if (!changes.length) return this.read(user);
-        plan.classes = rows;
+        plan[action] = rows;
         detail = changes.join('\n');
         break;
       }

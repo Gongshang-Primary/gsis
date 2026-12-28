@@ -15,12 +15,13 @@ export function string(value, limit = 200) {
   return value.trim();
 }
 
-function parseRows(rows) {
-  if (!Array.isArray(rows) || rows.length > 500) throw new Problem('Invalid class list.');
+function parseRows(rows, kind) {
+  if (!Array.isArray(rows) || rows.length > 500) throw new Problem('Invalid ' + kind + ' list.');
   const seen = new Set();
   return rows.map((row) => {
-    if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated class ID.');
+    if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated ' + kind + ' ID.');
     seen.add(row.id);
+    if (kind === 'subject') return { id: row.id, name: string(row.name), short: string(row.short) };
     if (
       !Array.isArray(row.levels) ||
       row.levels.length !== 6 ||
@@ -32,11 +33,11 @@ function parseRows(rows) {
   });
 }
 
-function unique(rows, property, label) {
+function unique(rows, property, label, kind) {
   const seen = new Set();
   for (const row of rows) {
     const key = row[property].toLowerCase();
-    if (key && seen.has(key)) throw new Problem('Duplicate class ' + label + '.');
+    if (key && seen.has(key)) throw new Problem('Duplicate ' + kind + ' ' + label + '.');
     if (key) seen.add(key);
   }
 }
@@ -49,26 +50,30 @@ const put = (row, field, value) => {
 
 // Compare each submitted field to the editor's base. A stale untouched field
 // must never replace a later save. Concurrent new rows append in save order.
-export function mergeClasses(current, body, checkLock) {
-  const base = parseRows(body.base);
-  const draft = parseRows(body.classes);
+export function mergeOrderedRows(current, body, checkLock, action) {
+  const subject = action === 'subjects';
+  const kind = subject ? 'subject' : 'class';
+  const title = subject ? 'Subject' : 'Class';
+  const keys = subject ? ['name', 'short'] : fields;
+  const base = parseRows(body.base, kind);
+  const draft = parseRows(body[action], kind);
   const merged = structuredClone(current);
   const byId = new Map(merged.map((row) => [row.id, row]));
   const changes = [];
   if (draft.length < base.length || base.some((r, i) => draft[i].id !== r.id)) {
-    throw new Problem('Class order must be preserved.');
+    throw new Problem(title + ' order must be preserved.');
   }
   draft.forEach((row, i) => {
     const before = base[i];
     let target = byId.get(row.id);
     if (!before) {
-      if (target) throw new Problem('Class already exists. Refresh and try again.', 409);
-      target = { id: row.id, name: '', short: '', levels: Array(6).fill(null) };
+      if (target) throw new Problem(title + ' already exists. Refresh and try again.', 409);
+      target = { id: row.id, name: '', short: '', ...(subject ? {} : { levels: Array(6).fill(null) }) };
       merged.push(target);
       changes.push('Added row ' + merged.length);
     }
-    if (!target) throw new Problem('Class no longer exists. Refresh and try again.', 409);
-    for (const field of fields) {
+    if (!target) throw new Problem(title + ' no longer exists. Refresh and try again.', 409);
+    for (const field of keys) {
       const value = get(row, field);
       if (before && value === get(before, field)) continue;
       checkLock(row.id, field);
@@ -87,8 +92,8 @@ export function mergeClasses(current, body, checkLock) {
       put(target, field, value);
     }
   });
-  if (merged.length > 500) throw new Problem('Too many classes.');
-  unique(merged, 'name', 'name');
-  unique(merged, 'short', 'short name');
+  if (merged.length > 500) throw new Problem('Too many ' + action + '.');
+  unique(merged, 'name', subject ? 'long name' : 'name', kind);
+  unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };
 }

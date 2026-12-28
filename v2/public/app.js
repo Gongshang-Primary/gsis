@@ -1,7 +1,7 @@
 import { users } from './users.js';
 import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
-import { classes, venues } from './classes.js';
+import { classes, venues, subjects } from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -45,6 +45,7 @@ const pages = {
   PAL: pal,
   Plans: plans,
   Classes: classes,
+  Subjects: subjects,
   'Plan history': audit,
   Users: users,
 };
@@ -117,9 +118,11 @@ function refreshPending(dirty, scope) {
     const suffix = state.user.email + ':' + plan.id;
     let note = null,
       classesDraft = false,
-      venuesDraft = false;
+      venuesDraft = false,
+      subjectsDraft = false;
     try {
       note = sessionStorage.getItem('gsis:note:' + suffix);
+      subjectsDraft = !!sessionStorage.getItem('gsis:subjects:' + suffix);
       venuesDraft = !!sessionStorage.getItem('gsis:venues:' + suffix);
       classesDraft = !!sessionStorage.getItem('gsis:classes:' + suffix);
     } catch {
@@ -128,6 +131,8 @@ function refreshPending(dirty, scope) {
     if (note !== null && note !== plan.note) items.push(plan.name + ' · Notes');
     if (plan.id === selected && scope === 'classes') classesDraft = dirty;
     if (plan.id === selected && scope === 'venues') venuesDraft = dirty;
+    if (plan.id === selected && scope === 'subjects') subjectsDraft = dirty;
+    if (subjectsDraft) items.push(plan.name + ' · Subjects');
     if (venuesDraft) items.push(plan.name + ' · Venues');
     if (classesDraft) items.push(plan.name + ' · Classes');
   }
@@ -339,7 +344,7 @@ async function mutate(op, data) {
       const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
       if (created) load(created.id);
       else render();
-    } else if (!['classes', 'venues', 'note', 'pal'].includes(op)) render();
+    } else if (!['classes', 'subjects', 'venues', 'note', 'pal'].includes(op)) render();
   } finally {
     writing = false;
     if (changed) {
