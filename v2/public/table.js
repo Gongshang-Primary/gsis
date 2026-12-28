@@ -107,11 +107,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   }
   rows.forEach(append);
 
+  const matchesColumns = (row) => columns.every((c) => matches(c, row, view.filters[c.key]));
   function applyView() {
     temporary = null;
-    displayed = [...records.keys()].filter(
-      (r) => (!includeRow || includeRow(r)) && columns.every((c) => matches(c, r, view.filters[c.key])),
-    );
+    displayed = [...records.keys()].filter((r) => (!includeRow || includeRow(r)) && matchesColumns(r));
     const sort = view.sort;
     const c = columns.find((col) => col.key === sort?.key);
     displayed.sort((a, b) => {
@@ -418,6 +417,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   return {
     compact,
     refresh: applyView,
+    matchesColumns,
     reveal,
     restore,
     append,

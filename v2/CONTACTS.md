@@ -7,8 +7,14 @@ Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [T
 1. A Deploy administrator publishes a Plan. Contacts shows its Deploy and Active staff. Unpublished edits and Inactive staff stay out.
 2. A Contacts administrator opens **Edit Info** and fills in GSPS email for each person. Use the full address. To work in Excel, export all rows, keep TTb Name intact, import, review and save. Blank imported fields clear values. Use an exact, unique published TTb Name. Never infer an email address from a name.
 3. Staff sign in with their school account. Use **DIY edit** to set Statutory Name and Mobile No. Both DIY editing and **My signature** require exactly one linked profile. Supply a statutory name before downloading the PNG. Open the Outlook or Gmail guide below it.
-4. In Directory, tap a name for details and call options. The plus button creates a contact file. Filters combine categories. A combined subject and level must match the same teaching assignment. On phones, open Tools to select columns, copy a column, use Excel or change display density.
+4. In Directory, tap a name for details and call options. The plus button creates a contact file. On phones, open Tools to select columns, copy a column, use Excel or change display density.
 5. Select Refresh to pick up a newly published Plan. Profiles follow the staff ID across Plan duplication and renames. A newly created teacher has a fresh ID and needs a new link. Email, contact details and Contacts roles do not change the Plan.
+
+## Combine directory filters
+
+Choose **+ Add filter**, select a field and tick values. Repeat for each field. Contacts must match every field. Within a field, **Match ANY** accepts one or more selected values and **Match ALL** requires every selected value. For example, select P1 under Levels and EL and Science under Subjects with **Match ALL** to find teachers who teach both at P1. If both fields use **Match ALL**, each subject must be taught at every selected level.
+
+**Show contacts** displays the current count including search and sheet filters. Select it to apply. Tap a pill to change its choices or use × to remove it. **Close** discards pending choices. **Reset choices** clears the panel. **Clear filters** in the directory also clears search and sheet filters.
 
 ## Access and storage
 

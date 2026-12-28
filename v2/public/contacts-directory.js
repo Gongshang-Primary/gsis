@@ -143,21 +143,52 @@ function directoryRow(p, state, keys) {
 
 function matches(row, filters, available) {
   const { levels, subjects } = filters;
-  if (
-    (levels?.length || subjects?.length) &&
-    !row.teaching.some(
+  if (levels || subjects) {
+    // Only consider assignments that match both dimensions. With ALL on both,
+    // every selected subject must be taught at every selected level.
+    const eligible = row.teaching.filter(
       (a) =>
-        (a.subject !== 'FT' || subjects?.includes('FT')) &&
-        (!levels?.length || levels.includes(a.level)) &&
-        (!subjects?.length || subjects.includes(a.subject)),
-    )
-  )
-    return false;
-  return Object.entries(filters).every(
-    ([key, list]) =>
-      (!fromPlan.has(key) || available) &&
-      (key === 'levels' || key === 'subjects' || list.some((v) => row.values[key]?.includes(v))),
-  );
+        (subjects ? subjects.values.includes(a.subject) : a.subject !== 'FT') &&
+        (!levels || levels.values.includes(a.level)),
+    );
+    if (!eligible.length) return false;
+    if (levels?.all && subjects?.all) {
+      if (
+        !levels.values.every((level) =>
+          subjects.values.every((subject) =>
+            eligible.some((a) => a.level === level && a.subject === subject),
+          ),
+        )
+      )
+        return false;
+    } else {
+      if (levels?.all && !levels.values.every((level) => eligible.some((a) => a.level === level)))
+        return false;
+      if (subjects?.all && !subjects.values.every((subject) => eligible.some((a) => a.subject === subject)))
+        return false;
+    }
+  }
+  return Object.entries(filters).every(([key, { values, all }]) => {
+    if (fromPlan.has(key) && !available) return false;
+    if (key === 'levels' || key === 'subjects') return true;
+    const has = (value) => row.values[key]?.includes(value);
+    return all ? values.every(has) : values.some(has);
+  });
+}
+
+function filterPills(container, filters, edit, remove) {
+  container.replaceChildren();
+  for (const [key, { values, all }] of Object.entries(filters)) {
+    const pill = el('span', null, 'directory-pill');
+    const text = labels[key] + ' · ' + values.join(all ? ' AND ' : ' OR ');
+    const change = button(text, () => edit(key));
+    change.setAttribute('aria-label', 'Edit ' + labels[key]);
+    change.title = text;
+    const clear = button('×', () => remove(key));
+    clear.setAttribute('aria-label', 'Remove ' + labels[key]);
+    pill.append(change, clear);
+    container.append(pill);
+  }
 }
 
 function link(label, href) {
@@ -228,7 +259,7 @@ export function renderDirectory(root, state, { status }) {
   const grid = el('div');
   const empty = el('p', null, 'empty');
   const query = search('Search contacts', settings.query);
-  const filterButton = button('Filters', () => filtersDialog(), 'primary');
+  const filterButton = button('+ Add filter', () => filtersDialog(), 'primary');
   const more = button(
     'Tools',
     () => {
@@ -395,7 +426,10 @@ export function renderDirectory(root, state, { status }) {
     empty.hidden = displayed.length > 0;
     empty.textContent = total ? 'No matching contacts.' : 'No contacts available.';
     copyButton.disabled = !displayed.length;
-    chips.replaceChildren();
+    filterPills(chips, settings.filters, filtersDialog, (key) => {
+      delete settings.filters[key];
+      table.refresh();
+    });
     function chip(text, remove) {
       const b = button(text + ' ×', () => {
         remove();
@@ -404,12 +438,11 @@ export function renderDirectory(root, state, { status }) {
       b.setAttribute('aria-label', 'Remove ' + text);
       chips.append(b);
     }
-    for (const [key, list] of Object.entries(settings.filters))
-      chip(labels[key] + ' · ' + list.join(', '), () => delete settings.filters[key]);
+
     for (const key of Object.keys(view.filters))
       chip(labels[key] + ' · Sheet', () => delete view.filters[key]);
     const n = chips.childElementCount;
-    filterButton.textContent = 'Filters' + (n ? ' (' + n + ')' : '');
+
     clear.hidden = !settings.query && !n;
     area.classList.toggle(
       'directory-compact',
@@ -454,33 +487,37 @@ export function renderDirectory(root, state, { status }) {
     );
     dialog.showModal();
   }
-  function filtersDialog() {
+  let refreshFilters;
+  function filtersDialog(initialKey) {
     const { dialog, content, footer } = panel('Filters');
+    dialog.classList.add('directory-filters');
     const draft = structuredClone(settings.filters);
-    const select = el('select');
-    select.setAttribute('aria-label', 'Filter field');
-    select.className = 'directory-fields';
-    const order = [
-      'groups',
-      'role',
-      'levels',
-      'subjects',
-      'formTeacher',
-      ...organisationKeys,
-      'birthday',
-      'employment',
-      'subject',
-      'mk',
-    ];
-    const fields = [...new Set([...order, ...keys])].filter((k) => keys.includes(k));
-    for (const k of fields) {
-      const option = new Option(labels[k], k);
-      option.disabled = fromPlan.has(k) && !state.deploymentAvailable;
-      select.add(option);
-    }
+    const fields = [
+      ...new Set([
+        'levels',
+        'subjects',
+        'groups',
+        'formTeacher',
+        'role',
+        ...organisationKeys,
+        'employment',
+        'subject',
+        'mk',
+        'birthday',
+        ...keys,
+      ]),
+    ].filter((k) => keys.includes(k));
+    const summary = el('div', null, 'directory-chips');
+    const categories = el('div', null, 'directory-categories');
+    const title = el('h3');
+    const add = button('+ Add filter', () => choose());
+    const head = el('div', null, 'directory-filter-head');
+    head.append(title, add);
+    const modes = el('div', null, 'directory-modes');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Match within this filter');
     const find = search('Find a value');
     const list = el('div', null, 'directory-values');
-    const summary = el('div', null, 'directory-chips');
     const show = button(
       '',
       () => {
@@ -490,65 +527,95 @@ export function renderDirectory(root, state, { status }) {
       },
       'primary',
     );
+    show.setAttribute('aria-live', 'polite');
+    const reset = button('Reset choices', () => {
+      for (const key of Object.keys(draft)) delete draft[key];
+      choose();
+    });
+    const choices = new Map();
+    let key, all;
+    function setMode(useAll) {
+      all = useAll;
+      if (draft[key]) draft[key].all = all;
+      update();
+    }
+    const anyButton = button('Match ANY', () => setMode(false));
+    const allButton = button('Match ALL', () => setMode(true));
+    modes.append(anyButton, allButton);
     function update() {
-      summary.replaceChildren();
-      for (const [key, values] of Object.entries(draft)) {
-        const remove = button(labels[key] + ' · ' + values.join(', ') + ' ×', () => {
-          delete draft[key];
-          populate();
-        });
-        summary.append(remove);
+      filterPills(summary, draft, choose, (k) => {
+        delete draft[k];
+        if (k === key) choose(key);
+        else update();
+      });
+      for (const [k, b] of choices) {
+        b.disabled = fromPlan.has(k) && !state.deploymentAvailable;
+        b.classList.toggle('chosen', !!draft[k]);
       }
-      const n = rows.filter((r) => visible(r, draft)).length;
-      show.textContent = Object.keys(view.filters).length
-        ? 'Apply filters'
-        : 'Show ' + n + (n === 1 ? ' contact' : ' contacts');
+      anyButton.setAttribute('aria-pressed', String(!all));
+      allButton.setAttribute('aria-pressed', String(!!all));
+      const n = rows.filter((r) => visible(r, draft) && table.matchesColumns(r)).length;
+      show.textContent = 'Show ' + n + (n === 1 ? ' contact' : ' contacts');
+      reset.disabled = !Object.keys(draft).length;
     }
     function populate() {
-      const k = select.value;
       const options =
-        k === 'birthday'
+        key === 'birthday'
           ? months
-          : k === 'levels' || k === 'formTeacher'
+          : key === 'levels' || key === 'formTeacher'
             ? ['P1', 'P2', 'P3', 'P4', 'P5', 'P6']
             : unique([
-                ...rows.filter((r) => settings.inactive || !r.inactive).flatMap((r) => r.values[k]),
-                ...(k === 'subjects' ? (state.subjectHeaders || []).map(asSubject) : []),
-                ...(state.organisations?.[k] || []).map((g) => g.name),
-                ...(draft[k] || []),
+                ...rows.filter((r) => settings.inactive || !r.inactive).flatMap((r) => r.values[key]),
+                ...(key === 'subjects' ? (state.subjectHeaders || []).map(asSubject) : []),
+                ...(state.organisations?.[key] || []).map((g) => g.name),
+                ...(draft[key]?.values || []),
               ]);
       list.replaceChildren(
         ...options
           .filter((v) => normal(v).includes(normal(find.value)))
           .map((v) =>
-            check(v, draft[k]?.includes(v), (yes) => {
-              const chosen = new Set(draft[k]);
-              if (yes) chosen.add(v);
-              else chosen.delete(v);
-              if (chosen.size) draft[k] = [...chosen];
-              else delete draft[k];
+            check(v, draft[key]?.values.includes(v), (yes) => {
+              const values = new Set(draft[key]?.values);
+              if (yes) values.add(v);
+              else values.delete(v);
+              if (values.size) draft[key] = { values: [...values], all };
+              else delete draft[key];
               update();
             }),
           ),
       );
-      if (!list.childElementCount) list.append(el('p', 'No values available.', 'muted'));
+      if (!list.childElementCount) list.append(el('p', 'No matching values.', 'muted'));
+      list.scrollTop = 0;
       update();
     }
-    select.onchange = () => {
+    function choose(k) {
+      key = k;
+      all = draft[k]?.all ?? false;
+      title.textContent = k ? labels[k] : 'Choose a field';
+      add.hidden = !k;
+      categories.hidden = !!k;
+      modes.hidden = !k;
+      list.hidden = find.hidden = !k;
       find.value = '';
-      populate();
-    };
+      if (k) populate();
+      else update();
+      content.scrollTop = 0;
+      if (dialog.open) title.focus({ preventScroll: true });
+    }
+    title.tabIndex = -1;
+    for (const k of fields) {
+      const b = button(labels[k], () => choose(k));
+      categories.append(b);
+      choices.set(k, b);
+    }
     find.oninput = populate;
-    content.append(summary, select, find, list);
-    footer.append(
-      button('Reset choices', () => {
-        for (const k of Object.keys(draft)) delete draft[k];
-        find.value = '';
-        populate();
-      }),
-      show,
-    );
-    populate();
+    content.append(summary, head, categories, modes, find, list);
+    footer.append(reset, show);
+    refreshFilters = update;
+    dialog.addEventListener('close', () => {
+      if (refreshFilters === update) refreshFilters = null;
+    });
+    choose(initialKey);
     dialog.showModal();
   }
   function visible(r, filters) {
@@ -617,9 +684,7 @@ export function renderDirectory(root, state, { status }) {
         if (fromPlan.has(key)) cell.textContent = row.fields[key];
       }
     }
-    for (const option of area.querySelectorAll('.directory-fields option')) {
-      if (fromPlan.has(option.value)) option.disabled = !state.deploymentAvailable;
-    }
+    refreshFilters?.();
     table.refresh();
   }
   views.set(root, { state, refreshTeaching, destroy });

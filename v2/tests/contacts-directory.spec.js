@@ -26,7 +26,7 @@ async function openDirectory(page, prefix, width) {
           id: 'secret1',
           name: 'Alpha',
           active: 'Y',
-          groups: ['SL'],
+          groups: ['SL', 'SC'],
           emails: { gsps: 'alpha@example.test' },
           mobile: '88880001',
         },
@@ -67,16 +67,19 @@ test('phone filters stay open during teaching refresh and match one assignment a
   expect(await page.locator('.sheet-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy();
   const search = page.getByRole('searchbox', { name: 'Search contacts' });
   await search.fill('888800');
-  await button(page, 'Filters').click();
+  await button(page, '+ Add filter').click();
+  await button(page, 'Groups').click();
   const find = page.getByRole('searchbox', { name: 'Find a value' });
   await find.fill('SC');
   await page.evaluate(() => window.deploymentReady());
   await expect(find).toBeFocused();
   await expect(find).toHaveValue('SC');
-  const column = page.getByLabel('Filter field');
-  await column.selectOption('levels');
+  const dialog = page.getByRole('dialog');
+  await button(dialog, '+ Add filter').click();
+  await button(dialog, 'Levels').click();
   await page.getByLabel('P1', { exact: true }).check();
-  await column.selectOption('subjects');
+  await button(dialog, '+ Add filter').click();
+  await button(dialog, 'Subjects').click();
   await page.getByLabel('Science', { exact: true }).check();
   await button(page, 'Show 1 contact').click();
   await expect(search).toHaveValue('888800');
@@ -114,4 +117,62 @@ test('directory sheet filters stay private and visible export uses only selected
   const tab = workbook.worksheets[0];
   expect(tab.rowCount).toBe(2);
   expect(tab.getRow(2).values.slice(1)).toEqual(['Beta', 'beta@example.test', '', '8888 0002', '1A']);
+});
+
+for (const [prefix, width] of [
+  ['/temp/', 320],
+  ['/contacts/', 1200],
+]) {
+  test('editable pills and ANY or ALL keep teaching filters paired at ' + width, async ({ page }) => {
+    await openDirectory(page, prefix, width);
+    await page.evaluate(() => window.deploymentReady());
+    const dialog = page.getByRole('dialog');
+    const pick = async (name) => {
+      await button((await dialog.isVisible()) ? dialog : page, '+ Add filter').click();
+      await button(dialog, name).click();
+    };
+    const tick = (value) => dialog.getByLabel(value, { exact: true }).check();
+    await pick('Subjects');
+    await tick('Science');
+    await tick('EL');
+    await expect(button(dialog, 'Show 2 contacts')).toBeEnabled();
+    await button(dialog, 'Match ALL').click();
+    await expect(button(dialog, 'Show 1 contact')).toBeEnabled();
+    await pick('Levels');
+    await tick('P1');
+    await expect(button(dialog, 'Show 0 contacts')).toBeVisible();
+    await tick('P2');
+    await button(dialog, 'Show 1 contact').click();
+    await expect(page.locator('tbody tr:visible')).toContainText('Alpha');
+    await button(page, 'Edit Levels').click();
+    await button(dialog, 'Match ALL').click();
+    await expect(button(dialog, 'Show 0 contacts')).toBeVisible();
+    await button(dialog, 'Close').click();
+    await expect(page.locator('tbody tr:visible')).toHaveCount(1);
+    await button(page, 'Remove Levels').click();
+    await button(page, 'Edit Subjects').click();
+    await expect(button(dialog, 'Match ALL')).toHaveAttribute('aria-pressed', 'true');
+    await button(dialog, 'Match ANY').click();
+    await pick('Groups');
+    await tick('SL');
+    await tick('SC');
+    await button(dialog, 'Match ALL').click();
+    await expect(button(dialog, 'Show 1 contact')).toBeEnabled();
+    expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBeTruthy();
+    await button(dialog, 'Show 1 contact').click();
+    await button(page, 'Remove Groups').click();
+    await expect(page.locator('tbody tr:visible')).toHaveCount(2);
+    await button(page, 'Clear filters').click();
+    await expect(page.locator('.directory-chips button:visible')).toHaveCount(0);
+  });
+}
+test('live preview includes sheet filters', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await button(page, 'Filter TTb Name').click();
+  await page.getByLabel('Alpha', { exact: true }).uncheck();
+  await button(page, 'OK').click();
+  await button(page, '+ Add filter').click();
+  await button(page, 'Groups').click();
+  await page.getByLabel('SL', { exact: true }).check();
+  await expect(button(page, 'Show 0 contacts')).toBeVisible();
 });

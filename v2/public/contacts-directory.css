@@ -156,13 +156,6 @@
   padding: 14px 16px;
   overscroll-behavior: contain;
 }
-.directory-content > .directory-chips {
-  flex-wrap: nowrap;
-  overflow: auto;
-}
-.directory-content > .directory-chips button {
-  flex: none;
-}
 .directory-content > button {
   margin: 0 7px 7px 0;
 }
@@ -252,10 +245,6 @@
   .directory-clear {
     min-height: 36px;
   }
-  .directory-chips:not(:empty) {
-    flex-wrap: nowrap;
-    overflow: auto;
-  }
   .directory-chips button {
     flex: none;
     min-height: 36px;
@@ -331,5 +320,152 @@
   }
   .directory-content dl {
     gap: 9px 10px;
+  }
+}
+.directory-pill {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  background: #e4f3f1;
+  border: 1px solid #abd9d1;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.directory-pill button {
+  background: transparent;
+  white-space: nowrap;
+  border: none;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-radius: 0;
+  padding-inline: 12px;
+}
+.directory-pill button:last-child {
+  flex: 0 0 34px;
+  padding: 0;
+  font-size: 18px;
+  border-left: 1px solid #bdded9;
+}
+.directory-pill button:focus-visible {
+  outline-offset: -3px;
+}
+.directory-filters .directory-chips {
+  max-height: 22dvh;
+  overflow: auto;
+}
+.directory-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  margin-bottom: 9px;
+}
+.directory-filter-head h3 {
+  font-size: 16px;
+  margin: 0;
+  outline: none;
+}
+.directory-filter-head button {
+  color: #00635b;
+  border-color: #8abbba;
+  font-weight: 600;
+}
+.directory-categories,
+.directory-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.directory-categories button {
+  text-align: left;
+  min-height: 38px;
+}
+.directory-categories .chosen {
+  border-color: #80bcb5;
+  background: #e4f3f1;
+  color: #005950;
+  font-weight: 600;
+}
+.directory-categories .chosen::after {
+  content: '✓';
+  float: right;
+}
+.directory-modes {
+  gap: 0;
+  margin-bottom: 10px;
+}
+.directory-modes button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.directory-modes button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.directory-modes button[aria-pressed='true'] {
+  background: #16465d;
+  color: white;
+  border-color: #16465d;
+  font-weight: 650;
+}
+.directory-filters .directory-values {
+  max-height: none;
+  overflow: visible;
+}
+/* Keep the controls visible while scrolling long lists. When the keyboard
+   leaves little room, let the whole panel scroll above the action bar. */
+@media (min-height: 600px) {
+  .directory-filters .directory-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .directory-filters .directory-content > * {
+    flex: none;
+  }
+  .directory-filters .directory-categories,
+  .directory-filters .directory-values {
+    flex: 0 1 auto;
+    overflow: auto;
+    min-height: 60px;
+  }
+}
+.directory-values label:has(:checked) {
+  background: #eaf5f3;
+  color: #005a54;
+  font-weight: 600;
+}
+.directory-values label {
+  border-bottom: 1px solid #e1eaf0;
+  padding-inline: 9px;
+  gap: 10px;
+}
+.directory-filters footer {
+  justify-content: space-between;
+}
+@media (max-width: 660px), (max-height: 500px) and (max-width: 950px) {
+  .directory-filters .directory-content {
+    padding-top: 10px;
+  }
+  .directory-filters .directory-categories button,
+  .directory-filters footer button,
+  .directory-filters label {
+    min-height: 44px;
+  }
+  .directory-filters footer button {
+    padding-inline: 9px;
+  }
+  .directory-filters footer {
+    font-size: 14px;
+  }
+  .directory-filters .directory-chips {
+    max-height: 18dvh;
+  }
+  .directory-filters[open] {
+    height: min(88dvh, 660px);
+  }
+  .directory-filters .directory-content {
+    flex: 1;
+  }
+  .directory-bar button {
+    padding-inline: 7px;
   }
 }
