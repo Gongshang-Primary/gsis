@@ -208,3 +208,7 @@
   padding: 0.18rem 0.38rem;
   min-height: 1.65rem;
 }
+
+.classes [data-excel] {
+  display: contents;
+}

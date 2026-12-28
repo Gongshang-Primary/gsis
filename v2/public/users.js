@@ -1,6 +1,6 @@
 import { alias, button, el, modal } from './ui.js';
 import { sheet } from './table.js';
-import { excelButton } from './excel.js';
+import { excelButtons } from './excel.js';
 
 const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const roleName = (role) => roles[role] || 'No access';
@@ -27,7 +27,7 @@ function userTable(root, toolbar, options) {
   toolbar.append(
     button('Compact', () => table.compact(), 'push'),
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-    excelButton({ ...options, sheet: table }),
+    excelButtons({ ...options, sheet: table }),
   );
   return table;
 }

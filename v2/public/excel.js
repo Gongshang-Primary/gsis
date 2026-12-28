@@ -117,7 +117,7 @@ function compareHistory(name, cols, rows, matrix) {
   preview.show();
 }
 
-export function excelButton({
+export function excelButtons({
   name,
   rows,
   columns,
@@ -129,9 +129,9 @@ export function excelButton({
   previewText,
   maxRows = 500,
 }) {
-  const sheetButton = button('Excel', () => {
-    const m = modal(name + ' · Excel');
-    const cols = columns.filter((c) => c.value);
+  const cols = columns.filter((c) => c.value);
+  const exportButton = button('Export Excel', () => {
+    const m = modal(name + ' · Export Excel');
     function exportChoice(label, visible, blank = false) {
       m.add(
         button(label, async () => {
@@ -150,10 +150,14 @@ export function excelButton({
     exportChoice('Export All', false);
     exportChoice('Export Visible', true);
     exportChoice('Export Blank', false, true);
+    m.show();
+  });
+  const importButton = button('Import Excel', () => {
+    const m = modal(name + ' · Import Excel');
     if (!onImport)
       m.add(el('small', 'Import to compare with loaded history only. Saved records cannot be changed.'));
     if (hint) m.add(el('small', hint));
-    const file = m.field('Import Excel', '', 'file');
+    const file = m.field('Workbook (.xlsx)', '', 'file');
     file.accept = '.xlsx';
     file.onchange = async () => {
       if (!file.files.length) return;
@@ -162,7 +166,7 @@ export function excelButton({
         const selected = file.files[0];
         const matrix = await read(selected, headers, onImport ? maxRows : Math.max(maxRows, rows.length));
         if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
-        if (!sheetButton.isConnected) throw Error('Page changed. Reopen Excel.');
+        if (!importButton.isConnected) throw Error('Page changed. Reopen Excel.');
         if (!onImport) {
           m.close();
           compareHistory(name, cols, rows, matrix);
@@ -188,7 +192,7 @@ export function excelButton({
           box,
         );
         preview.submit(applyLabel || 'Apply to draft', () => {
-          if (!sheetButton.isConnected) throw Error('Page changed. Preview the workbook again.');
+          if (!importButton.isConnected) throw Error('Page changed. Preview the workbook again.');
           return onImport(matrix);
         });
         m.close();
@@ -200,5 +204,7 @@ export function excelButton({
     };
     m.show();
   });
-  return sheetButton;
+  const controls = document.createDocumentFragment();
+  controls.append(importButton, exportButton);
+  return controls;
 }

@@ -4,7 +4,7 @@ This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject T
 
 ## Excel templates
 
-On editable sheets, Export Blank creates a single worksheet with all headers, including collapsed columns, and no data. Export All includes data. Export Visible respects the current view. Fill in the template outside Deploy, import it on the intended page, review the highlights, then apply and save. Omitted rows remain untouched. Blank editable fields in supplied rows clear values where permitted.
+Each sheet toolbar has separate Import Excel and Export Excel buttons. Export Excel offers Export All, Export Visible and Export Blank. Import Excel opens the workbook picker and preview. Export Blank creates a single worksheet with all headers, including collapsed columns, and no data. Export All includes data. Export Visible respects the current view. Fill in the template outside Deploy, import it on the intended page, review the highlights, then apply and save. Omitted rows remain untouched. Blank editable fields in supplied rows clear values where permitted.
 
 Use fixed Order for Classes, Subjects and Subject Type. Use Level for Subject Load and unit number for Venues. New ordered rows must continue the sequence. Plans accepts notes for existing plans with Save note per row. Users accepts new accounts for one role per batch with administrator confirmation. Plan history and access history support local workbook comparisons that never write audit records. Layout is a spatial report, not a sheet editor.
 

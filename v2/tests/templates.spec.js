@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
 const button = (p, name) => p.getByRole('button', { name, exact: true });
 async function blank(p) {
-  await button(p, 'Excel').first().click();
+  await button(p, 'Export Excel').first().click();
   const event = p.waitForEvent('download');
   await button(p, 'Export Blank').click();
   const book = new ExcelJS.Workbook();
@@ -12,8 +12,8 @@ async function blank(p) {
   return tab;
 }
 async function upload(p, tab) {
-  await button(p, 'Excel').first().click();
-  await p.getByLabel('Import Excel').setInputFiles({
+  await button(p, 'Import Excel').first().click();
+  await p.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
     name: 'Edited.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(await tab.workbook.xlsx.writeBuffer()),
@@ -179,17 +179,19 @@ test('both history sheets compare imported workbooks without writing audit rows'
       if (!(await audit.evaluate((e) => e.parentElement.open))) await audit.click();
       await button(p, 'Plan history').click();
     }
-    const excel = button(p, 'Excel').nth(index);
+    const excel = button(p, 'Export Excel').nth(index);
     const count = await p.locator('tbody tr').count();
     await excel.click();
+    await expect(button(p, 'Export Blank')).toBeVisible();
+    await expect(p.locator('dialog[open] input[type=file]')).toHaveCount(0);
     const event = p.waitForEvent('download');
     await button(p, 'Export All').click();
     const book = new ExcelJS.Workbook();
     await book.xlsx.readFile(await (await event).path());
     book.worksheets[0].addRow(['Synthetic comparison row']);
-    await excel.click();
-    await expect(button(p, 'Export Blank')).toBeVisible();
-    await p.getByLabel('Import Excel').setInputFiles({
+    await button(p, 'Import Excel').nth(index).click();
+    await expect(button(p, 'Export Blank')).toHaveCount(0);
+    await p.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
       name: 'Audit.xlsx',
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: Buffer.from(await book.xlsx.writeBuffer()),

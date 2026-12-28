@@ -9,7 +9,7 @@ import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js
 import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
 import { sheet } from './table.js';
-import { excelButton } from './excel.js';
+import { excelButtons } from './excel.js';
 
 const classLevels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 const ability = ['', 'HA', 'MA', 'LA'];
@@ -692,7 +692,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const mounted = table;
     let preview;
     get('excel').replaceChildren(
-      excelButton({
+      excelButtons({
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:

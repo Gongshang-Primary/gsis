@@ -130,7 +130,7 @@ test('separate planners lock only the active cell and merge private edits', asyn
 });
 
 async function exportBook(page, mode) {
-  await button(page, 'Excel').click();
+  await button(page, 'Export Excel').click();
   const pending = page.waitForEvent('download');
   await button(page, mode).click();
   const download = await pending;
@@ -140,8 +140,8 @@ async function exportBook(page, mode) {
 }
 
 async function upload(page, workbook) {
-  await button(page, 'Excel').click();
-  await page.getByLabel('Import Excel').setInputFiles({
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
     name: 'Classes.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(await workbook.xlsx.writeBuffer()),

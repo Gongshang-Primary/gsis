@@ -62,7 +62,7 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   await expect(cell(page, 'LSP')).toHaveValue('n/a');
   await expect(page.locator('td[data-color=Grey]')).toHaveCount(1);
   await expect(cell(page, 'XYZ')).toHaveValue('');
-  await button(page, 'Excel').click();
+  await button(page, 'Export Excel').click();
   const event = page.waitForEvent('download');
   await button(page, 'Export All').click();
   const book = new ExcelJS.Workbook();
@@ -70,8 +70,8 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   const tab = book.worksheets[0];
   expect(tab.getRow(2).values.slice(1, 6)).toEqual(['P1', 0, 2.5, 'n/a', '']);
   tab.getCell('C2').value = 4.5;
-  await button(page, 'Excel').click();
-  await page.getByLabel('Import Excel').setInputFiles({
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
     name: 'Loads.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(await book.xlsx.writeBuffer()),
@@ -148,7 +148,7 @@ test('subject types share one lock and one choice per subject', async ({ browser
 test('subject type workbook uses saved order and stages one choice', async ({ page }) => {
   await start(page);
   await open(page, 'Subject Type');
-  await button(page, 'Excel').click();
+  await button(page, 'Export Excel').click();
   const download = page.waitForEvent('download');
   await button(page, 'Export All').click();
   const book = new ExcelJS.Workbook();
@@ -166,8 +166,8 @@ test('subject type workbook uses saved order and stages one choice', async ({ pa
   tab.getCell('D3').value = '';
   tab.getCell('E3').value = 'Yes';
   tab.getCell('F3').value = '';
-  await button(page, 'Excel').click();
-  await page.getByLabel('Import Excel').setInputFiles({
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
     name: 'Types.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(await book.xlsx.writeBuffer()),

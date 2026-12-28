@@ -1,5 +1,5 @@
 import { el, button, modal, alias } from './ui.js';
-import { excelButton } from './excel.js';
+import { excelButtons } from './excel.js';
 import { sheet } from './table.js';
 
 const dates = (p) => [p.start, p.end].filter(Boolean).join(' to ');
@@ -11,7 +11,7 @@ function tools(toolbar, options) {
   toolbar.append(
     compact,
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-    excelButton({ ...options, sheet: table }),
+    excelButtons({ ...options, sheet: table }),
   );
   return table;
 }
@@ -251,7 +251,7 @@ export function plans(root, ctx) {
       return name;
     }
     toolbar.append(
-      excelButton({
+      excelButtons({
         name: 'Plans',
         columns,
         rows,

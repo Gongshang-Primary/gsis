@@ -48,7 +48,7 @@ test('venue grid validates duplicate units, restores drafts, and exports all 143
   await page.reload();
   await visit(page, 'List');
   await expect(name).toHaveValue('Campus office');
-  await button(page, 'Excel').click();
+  await button(page, 'Export Excel').click();
   const tab = await download(page, 'Export All');
   expect(tab.rowCount).toBe(144);
   expect(tab.getCell('B2').value).toBe('Campus office');
@@ -156,14 +156,14 @@ test('two planners see only locks until a save and merge venue fields by Plan an
 test('reordered Excel preserves venue identity and validates before staging', async ({ page }) => {
   await create(page);
   await visit(page, 'List');
-  await button(page, 'Excel').click();
+  await button(page, 'Export Excel').click();
   const tab = await download(page, 'Export All');
   const first = tab.getRow(2).values;
   tab.getRow(2).values = tab.getRow(3).values;
   tab.getRow(3).values = first;
   const upload = async () => {
-    await button(page, 'Excel').click();
-    await page.getByLabel('Import Excel').setInputFiles({
+    await button(page, 'Import Excel').click();
+    await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
       name: 'Venues.xlsx',
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: Buffer.from(await tab.workbook.xlsx.writeBuffer()),
