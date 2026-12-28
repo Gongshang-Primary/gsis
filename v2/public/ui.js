@@ -63,5 +63,5 @@ export function alias(email) {
     .split('@')[0]
     .replaceAll('.', ' ')
     .toLowerCase();
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return name.replace(/(^| )\p{L}/gu, (initial) => initial.toUpperCase());
 }
