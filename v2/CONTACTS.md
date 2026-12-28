@@ -52,3 +52,5 @@ Route exactly contacts.gsps.edu.sg/ plus the existing /temp and /temp/* paths to
 ## Directory rollout for v0.9
 
 Codex owns the V2 viewer work on codex/v2-deploy-plans-classes from 5c756573. The owner requested the main v0.9 viewport and working edits. Scope is limited to the static Contacts viewer, a root route and tests. Keep the original Pages deployment, authenticated APIs, Apps Script, Google data and published V2 service intact. Check role restrictions, receipt handling, edits, the old admin tools, the mobile layout and sign in before release.
+
+Released 04d8232a on the v0.9 viewer as Worker version 33797ed0. The exact root route now serves the same assets as /temp/. All 17 Contacts browser tests passed with synthetic staff, including a failed save retry, conflicting edits, role restrictions, account switching, an Excel import and DIY. The live root and classic HTML and changed assets matched the build. Anonymous requests to session, data and DIY returned 401. Live Google sign in and a real staff save were not tested.
