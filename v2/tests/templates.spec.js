@@ -286,3 +286,43 @@ test('Classes and Venues delete only the selected record after Save', async ({ p
     await expect(p.locator('tbody tr')).toHaveCount(count);
   }
 });
+
+test('HR Appointments uses the shared sheet and allows the same formal role with different short names', async ({
+  page: p,
+}) => {
+  await create(p);
+  const openHR = async () => {
+    await button(p, 'Menu').click();
+    for (const name of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(name, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, 'Appointments').click();
+  };
+  await openHR();
+  await expect(p.locator('tbody tr')).toHaveCount(0);
+  await expect(p.locator('thead th')).toHaveCount(4);
+  await expect(p.locator('thead th').last()).toContainText('Delete');
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Formal Role Name', 'Short Name']);
+  tab.addRow([1, 'School Counsellor', 'Counsellor']);
+  tab.addRow([2, 'School Counsellor', 'SC']);
+  await apply(p, tab);
+  await p.reload();
+  await openHR();
+  const short = p.getByLabel('Short Name for row 2', { exact: true });
+  await expect(short).toHaveValue('SC');
+  await short.fill('counsellor');
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await short.fill('SC');
+  await button(p, 'Add row').click();
+  await p.getByLabel('Formal Role Name for row 3', { exact: true }).fill('Year Head');
+  await p.getByLabel('Short Name for row 3', { exact: true }).fill('YH');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  p.once('dialog', (d) => d.accept());
+  await button(p, 'Delete').last().click();
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await expect(p.locator('tbody tr')).toHaveCount(2);
+});

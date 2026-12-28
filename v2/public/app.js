@@ -2,7 +2,17 @@ import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
 import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
-import { classes, venues, subjects, loads, types, splits, specifics, programList } from './classes.js';
+import {
+  classes,
+  venues,
+  appointments,
+  subjects,
+  loads,
+  types,
+  splits,
+  specifics,
+  programList,
+} from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -47,6 +57,7 @@ const pages = {
   PAL: pal,
   Plans: plans,
   Classes: classes,
+  Appointments: appointments,
   Subjects: subjects,
   'Subject Load': loads,
   'Subject Type': types,
@@ -129,6 +140,7 @@ function refreshPending(dirty, scope) {
         'note',
         'classes',
         'venues',
+        'appointments',
         'subjects',
         'loads',
         'types',
@@ -144,6 +156,7 @@ function refreshPending(dirty, scope) {
     for (const [key, label] of Object.entries({
       ...programLists,
       venues: 'Venues',
+      appointments: 'Appointments',
       subjects: 'Subjects',
       loads: 'Subject Load',
       types: 'Subject Type',
@@ -366,6 +379,7 @@ async function mutate(op, data) {
       ![
         ...listKeys,
         'classes',
+        'appointments',
         'subjects',
         'loads',
         'types',

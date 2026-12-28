@@ -387,3 +387,23 @@ test('Program lists delete only explicit IDs, preserve order and copy independen
   const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Program copied' })).plans.at(-1);
   assert.deepEqual(copy.events, plan.events);
 });
+
+test('appointments allow shared formal names, keep unique short names and copy independently', async () => {
+  const { id, appointments: base } = (await api('create', { name: 'Appointments' })).plans.at(-1);
+  assert.deepEqual(base, []);
+  const rows = ['Counsellor', 'SC'].map((short) => ({
+    id: crypto.randomUUID(),
+    name: 'School Counsellor',
+    short,
+  }));
+  const save = (base, appointments, status = 200, removals = []) =>
+    api('appointments', { id, base, appointments, removals }, status, true);
+  const plan = (await save(base, rows)).plans.at(-1);
+  assert.deepEqual(plan.appointments, rows);
+  await save(rows, [rows[0], { ...rows[1], short: ' counsellor ' }], 400);
+  await save(rows, [...rows].reverse(), 400);
+  await api('duplicate', { id, revision: plan.revision, name: 'HR copy' });
+  const result = await save(rows, [rows[1]], 200, [{ id: rows[0].id, revision: plan.revision }]);
+  assert.deepEqual(result.plans.at(-1).appointments, rows);
+  assert.deepEqual(result.plans.at(-2).appointments, [rows[1]]);
+});

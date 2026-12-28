@@ -18,6 +18,7 @@ export const operations = [
   'publish',
   'refresh',
   'classes',
+  'appointments',
   'subjects',
   'loads',
   'types',
@@ -68,6 +69,7 @@ export class Store {
     for (const plan of plans) {
       initialise(plan);
       for (const key of listKeys) plan[key] ??= [];
+      plan.appointments ??= [];
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -100,6 +102,7 @@ export class Store {
         ...listKeys,
         'create',
         'classes',
+        'appointments',
         'subjects',
         'loads',
         'types',
@@ -130,7 +133,7 @@ export class Store {
     const removed = [];
     if (body.removals !== undefined) {
       if (
-        ![...listKeys, 'classes', 'venues', 'subjects'].includes(action) ||
+        ![...listKeys, 'classes', 'venues', 'appointments', 'subjects'].includes(action) ||
         !Array.isArray(body.removals) ||
         body.removals.length > 500
       )
@@ -180,6 +183,7 @@ export class Store {
           ...metadata(body, defaults, plans),
           note: original?.note ?? string(body.note ?? '', 10000),
           classes: original?.classes ?? [],
+          appointments: original?.appointments ?? [],
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
           venueSchema: 1,
@@ -217,6 +221,7 @@ export class Store {
         detail += JSON.stringify(plan.note);
         break;
       case 'programList':
+      case 'appointments':
       case 'subjects':
       case 'classes': {
         const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);

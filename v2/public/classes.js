@@ -15,7 +15,7 @@ const classLevels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 const ability = ['', 'HA', 'MA', 'LA'];
 const classNames = { name: 'Name', short: 'Short name' };
 const subjectNames = { name: 'Long name', short: 'Short name' };
-function nameErrors(rows, labels) {
+function nameErrors(rows, labels, uniqueKeys = Object.keys(labels)) {
   const found = [];
   for (const [key, title] of Object.entries(labels)) {
     const groups = new Map();
@@ -28,7 +28,7 @@ function nameErrors(rows, labels) {
         });
       }
       const value = row[key].trim().toLowerCase();
-      if (!value) return;
+      if (!value || !uniqueKeys.includes(key)) return;
       if (!groups.has(value)) groups.set(value, []);
       groups
         .get(value)
@@ -57,6 +57,16 @@ export const classes = (root, ctx) =>
     names: classNames,
     levels: classLevels,
     errors: (rows) => nameErrors(rows, classNames),
+    identifier: 'name',
+  });
+export const appointments = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'appointments',
+    title: 'Appointments',
+    singular: 'appointment',
+    names: { name: 'Formal Role Name', short: 'Short Name' },
+    levels: [],
+    errors: (rows, names) => nameErrors(rows, names, ['short']),
     identifier: 'name',
   });
 export const subjects = (root, ctx) =>

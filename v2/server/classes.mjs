@@ -22,7 +22,8 @@ function parseRows(rows, kind) {
     if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated ' + kind + ' ID.');
     seen.add(row.id);
     if (kind === 'entry') return { id: row.id, name: string(row.name) };
-    if (kind === 'subject') return { id: row.id, name: string(row.name), short: string(row.short) };
+    if (kind === 'subject' || kind === 'appointment')
+      return { id: row.id, name: string(row.name), short: string(row.short) };
     if (
       !Array.isArray(row.levels) ||
       row.levels.length !== 6 ||
@@ -53,10 +54,11 @@ const put = (row, field, value) => {
 // must never replace a later save. Concurrent new rows append in save order.
 export function mergeOrderedRows(current, body, checkLock, action) {
   const subject = action === 'subjects';
-  const simple = !subject && action !== 'classes';
-  const kind = simple ? 'entry' : subject ? 'subject' : 'class';
-  const title = simple ? 'Entry' : subject ? 'Subject' : 'Class';
-  const keys = simple ? ['name'] : subject ? ['name', 'short'] : fields;
+  const appointment = action === 'appointments';
+  const simple = !appointment && !subject && action !== 'classes';
+  const kind = appointment ? 'appointment' : simple ? 'entry' : subject ? 'subject' : 'class';
+  const title = kind[0].toUpperCase() + kind.slice(1);
+  const keys = simple ? ['name'] : appointment || subject ? ['name', 'short'] : fields;
   const base = parseRows(body.base, kind);
   const draft = parseRows(body[action], kind);
   const merged = structuredClone(current);
@@ -72,7 +74,12 @@ export function mergeOrderedRows(current, body, checkLock, action) {
       if (target) throw new Problem(title + ' already exists. Refresh and try again.', 409);
       target = simple
         ? { id: row.id, name: '' }
-        : { id: row.id, name: '', short: '', ...(subject ? {} : { levels: Array(6).fill(null) }) };
+        : {
+            id: row.id,
+            name: '',
+            short: '',
+            ...(appointment || subject ? {} : { levels: Array(6).fill(null) }),
+          };
       merged.push(target);
       changes.push('Added row ' + merged.length);
     }
@@ -97,7 +104,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     }
   });
   if (merged.length > 500) throw new Problem('Too many ' + action + '.');
-  unique(merged, 'name', subject ? 'long name' : 'name', kind);
+  if (!appointment) unique(merged, 'name', subject ? 'long name' : 'name', kind);
   if (!simple) unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };
 }
