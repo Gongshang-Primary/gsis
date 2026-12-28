@@ -1,0 +1,627 @@
+import { button, el } from './ui.js';
+import { sheet } from './table.js';
+import { excelButtons } from './excel.js';
+import { buildContactVCard } from './contacts-vcard.js';
+
+const labels = {
+  name: 'TTb Name',
+  statutoryName: 'Statutory Name',
+  gsps: 'GSPS Email',
+  icon: 'iCON Email',
+  ces: 'CES Email',
+  mobile: 'Mobile',
+  ext: 'Ext',
+  role: 'Roles',
+  formTeacher: 'FT',
+  birthday: 'Birthday',
+  groups: 'Groups',
+  employment: 'Employment',
+  subject: 'Specialism',
+  mk: 'School',
+  levels: 'Levels',
+  subjects: 'Subjects',
+  dept: 'Dept',
+  comm: 'Committees',
+  cca: 'CCAs',
+  plt: 'PLT',
+  events: 'Events',
+  duties: 'Duties',
+};
+const organisationKeys = ['dept', 'comm', 'cca', 'plt', 'events', 'duties'];
+const fromPlan = new Set(['levels', 'subjects', 'formTeacher', ...organisationKeys]);
+const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const compare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
+const mailKeys = ['gsps', 'icon', 'ces'];
+const validEmail = (s) => /^[^@\s,;<>?]+@[^@\s,;<>?]+\.[^@\s,;<>?]+$/.test(s);
+const tokens = (value) =>
+  String(value || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+const asLevel = (level) => 'P' + String(level).replace(/^P/i, '');
+const asSubject = (s) => (s === 'Sci' ? 'Science' : s);
+const unique = (a) => [...new Set(a.filter(Boolean))].sort(compare);
+const normal = (s) =>
+  String(s)
+    .trim()
+    .toLowerCase()
+    .replace(/(\d)\s+(?=\d)/g, '$1');
+const views = new WeakMap();
+function whatsapp(value) {
+  let s = String(value || '').replace(/[\s()+.-]/g, '');
+  if (s.startsWith('0065')) s = s.slice(4);
+  else if (s.length === 10 && s.startsWith('65')) s = s.slice(2);
+  return /^[89]\d{7}$/.test(s) ? 'https://wa.me/65' + s : '';
+}
+// Shared staff hierarchy. Role truth-table memberships take precedence over employment.
+function staffRank(p) {
+  return (p?.active === 'N' ? 1000 : 0) + appointmentRank(p);
+}
+function appointmentRank(p) {
+  if (!p) return 90; // Unmatched application accounts follow known primary staff, before MK.
+  const role = String(p.role || '').trim(),
+    groups = new Set(p.groups || []),
+    mods = new Set(tokens(p.employment));
+  const oso = role === 'OSO' || mods.has('OSO');
+  if (p.mk || groups.has('MK') || /^MK(?:\s|E$)/i.test(role)) {
+    if (/^(MK\s+)?(?:Ctr Hd|Centre Head)$/i.test(role)) return 100;
+    if (/^(MK\s+)?(?:Dy Ctr Hd|Deputy Centre Head)$/i.test(role)) return 101;
+    if (/^(MK\s+)?(?:LH|Level Head)(?:\s|$)/i.test(role)) return 102;
+    if (/^(MK\s+)?(?:ST|Senior Teacher)(?:\s|$)/i.test(role)) return 103;
+    if (oso) return 106;
+    if (mods.has('FAJT') || mods.has('CAJT')) return 105;
+    return 104;
+  }
+  for (const [i, g] of ['SL', 'SC', 'SMC', 'TL'].entries()) if (groups.has(g)) return i;
+  if (oso) return 8;
+  if (mods.has('FAJT') || mods.has('CAJT')) return 5;
+  if (mods.has('SRE')) return 6;
+  const support = ['SC', 'SENO', 'Dentist', 'Library', 'DE', 'Sci Lab', 'Security Guard', 'OSO'];
+  if (
+    groups.has('Support') ||
+    groups.has('SAT') ||
+    support.some((m) => mods.has(m)) ||
+    /^(AE|CSO|Recep|Counsellor|SC|(?:Snr )?SENO|Dentist|Library|DE|Sci Lab|Security)$/.test(role)
+  )
+    return 7;
+  return 4;
+}
+export function compareStaff(a, b) {
+  return (
+    staffRank(a) - staffRank(b) ||
+    String(a?.name || a?.email || '').localeCompare(String(b?.name || b?.email || ''), undefined, {
+      numeric: true,
+    }) ||
+    String(a?.id || a?.email || '').localeCompare(String(b?.id || b?.email || ''))
+  );
+}
+
+// Only directory fields appear in search, clipboard, exports and details.
+function directoryRow(p, state, keys) {
+  const teaching = (p.teachingAssignments || []).map((a) => ({
+    level: asLevel(a.level),
+    subject: asSubject(a.subject),
+  }));
+  const fields = {
+    ...Object.fromEntries(keys.map((key) => [key, String(p[key] ?? '')])),
+    ...Object.fromEntries(mailKeys.map((key) => [key, p.emails?.[key] || ''])),
+    mobile: String(p.mobile || '')
+      .replace(/\s/g, '')
+      .replace(/^(\d{4})(\d{4})$/, '$1 $2'),
+    groups: (p.groups || []).join(', '),
+    birthday: [p.dayOfBirth, months[Number(p.monthOfBirth) - 1]].filter(Boolean).join(' '),
+    mk: p.mk || p.groups?.includes('MK') ? 'MK' : 'Primary',
+    levels: unique(teaching.map((a) => a.level)).join(', '),
+    subjects: unique(teaching.map((a) => a.subject)).join(', '),
+  };
+  const values = {
+    groups: p.groups || [],
+    birthday: [months[Number(p.monthOfBirth) - 1]].filter(Boolean),
+    formTeacher: p.ftLevels || teaching.filter((a) => a.subject === 'FT').map((a) => a.level),
+  };
+  for (const key of organisationKeys) {
+    values[key] = (state.organisations?.[key] || [])
+      .filter((g) => p.memberships?.[key]?.includes(g.id))
+      .map((g) => g.name);
+    fields[key] = unique(values[key]).join(', ');
+  }
+  const text = normal(keys.map((k) => fields[k]).join(' | '));
+  if (!state.deploymentAvailable)
+    for (const key of fromPlan) fields[key] = state.deploymentPending ? 'Loading…' : 'Unavailable';
+  for (const key of keys) values[key] ??= tokens(fields[key]);
+  return {
+    id: p.id,
+    name: p.name,
+    person: p,
+    inactive: p.active === 'N' || p.status === 'Inactive',
+    teaching,
+    fields,
+    values,
+    text,
+  };
+}
+
+function matches(row, filters, available) {
+  const { levels, subjects } = filters;
+  if (
+    (levels?.length || subjects?.length) &&
+    !row.teaching.some(
+      (a) =>
+        (a.subject !== 'FT' || subjects?.includes('FT')) &&
+        (!levels?.length || levels.includes(a.level)) &&
+        (!subjects?.length || subjects.includes(a.subject)),
+    )
+  )
+    return false;
+  return Object.entries(filters).every(
+    ([key, list]) =>
+      (!fromPlan.has(key) || available) &&
+      (key === 'levels' || key === 'subjects' || list.some((v) => row.values[key]?.includes(v))),
+  );
+}
+
+function link(label, href) {
+  const a = el('a', label);
+  a.href = href;
+  return a;
+}
+function display(row, key) {
+  const value = row.fields[key];
+  if (mailKeys.includes(key) && validEmail(value)) return link(value, 'mailto:' + value);
+  if (key === 'mobile' && whatsapp(value)) {
+    const a = link(value, whatsapp(value));
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.title = 'WhatsApp ' + row.name;
+    return a;
+  }
+  return value;
+}
+const defaults = (phone) =>
+  phone ? ['name', 'mobile', 'formTeacher'] : ['name', 'gsps', 'ces', 'mobile', 'formTeacher'];
+function search(label, value = '') {
+  const field = el('input');
+  field.type = 'search';
+  field.autocomplete = 'off';
+  field.placeholder = label;
+  field.setAttribute('aria-label', label);
+  field.value = value;
+  return field;
+}
+function check(text, checked, onChange) {
+  const label = el('label');
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = checked;
+  input.onchange = () => onChange(input.checked);
+  label.append(input, text);
+  return label;
+}
+
+export function renderDirectory(root, state, { status }) {
+  const previous = views.get(root);
+  if (previous?.state === state) {
+    previous.refreshTeaching();
+    return previous.destroy;
+  }
+  previous?.destroy();
+  const keys = Object.keys(labels).filter((key) => key !== 'duties' || state.organisations?.duties);
+  const media = matchMedia('(max-width: 660px), (max-height: 500px) and (max-width: 950px)');
+  const initial = defaults(media.matches);
+  const settings = {
+    query: '',
+    inactive: false,
+    filters: {},
+    view: { hidden: keys.filter((k) => !initial.includes(k)), filters: {}, sort: null },
+  };
+  const { view } = settings;
+  const rows = (state.people || [])
+    .slice()
+    .sort(compareStaff)
+    .map((p) => directoryRow(p, state, keys));
+  const area = el('div', null, 'directory');
+  const bar = el('div', null, 'directory-bar');
+  const tools = el('div', null, 'directory-tools');
+  const chips = el('div', null, 'directory-chips');
+  const count = el('span', null, 'muted');
+  count.setAttribute('role', 'status');
+  const grid = el('div');
+  const empty = el('p', null, 'empty');
+  const query = search('Search contacts', settings.query);
+  const filterButton = button('Filters', () => filtersDialog(), 'primary');
+  const more = button(
+    'Tools',
+    () => {
+      tools.classList.toggle('open');
+      more.setAttribute('aria-expanded', String(tools.classList.contains('open')));
+    },
+    'directory-more',
+  );
+  more.setAttribute('aria-expanded', 'false');
+  const clear = button(
+    'Clear filters',
+    () => {
+      settings.query = query.value = '';
+      settings.filters = {};
+      view.filters = {};
+      table.refresh();
+    },
+    'directory-clear',
+  );
+  const fileNotice = el('div', null, 'directory-file');
+  fileNotice.setAttribute('role', 'status');
+  const urls = new Map();
+  function release(url) {
+    clearTimeout(urls.get(url));
+    URL.revokeObjectURL(url);
+    urls.delete(url);
+  }
+  function clearFiles() {
+    for (const url of urls.keys()) release(url);
+    fileNotice.replaceChildren();
+  }
+  function download(person) {
+    try {
+      const file = buildContactVCard(person);
+      const url = URL.createObjectURL(new Blob([file.text], { type: 'text/vcard;charset=utf-8' }));
+      for (const [old, timer] of urls)
+        if (!timer)
+          urls.set(
+            old,
+            setTimeout(() => release(old), 60000),
+          );
+      urls.set(url, null);
+      const retry = link('Download contact file', url);
+      retry.download = file.filename;
+      const help = el('details');
+      help.append(
+        el('summary', 'How to import'),
+        el(
+          'p',
+          'Android · Contacts › Organize › Import from file. On iPhone, open the .vcf attachment in Mail or Messages. This is a copy. Repeated imports may create duplicates.',
+        ),
+      );
+      fileNotice.replaceChildren(
+        button('Close', clearFiles),
+        retry,
+        ' · Open in Contacts to review and save.',
+        help,
+      );
+      retry.click();
+    } catch (e) {
+      status(e.message);
+    }
+  }
+  window.addEventListener('pagehide', clearFiles);
+  function panel(title) {
+    const dialog = el('dialog', null, 'directory-dialog');
+    const header = el('header');
+    const content = el('div', null, 'directory-content');
+    const footer = el('footer');
+    header.append(
+      el('h2', title),
+      button('Close', () => dialog.close()),
+    );
+    dialog.setAttribute('aria-label', title);
+    dialog.append(header, content, footer);
+    dialog.onclose = () => dialog.remove();
+    area.append(dialog);
+    return { dialog, content, footer };
+  }
+  function details(row) {
+    const { dialog, content, footer } = panel(row.name);
+    const list = el('dl');
+    for (const key of keys) {
+      if (key === 'name' || !row.fields[key] || (!state.deploymentAvailable && fromPlan.has(key))) continue;
+      const dd = el('dd');
+      dd.append(display(row, key));
+      list.append(el('dt', labels[key]), dd);
+    }
+    content.append(list);
+    const tel = whatsapp(row.fields.mobile)?.split('/').pop();
+    if (tel) footer.append(link('Call', 'tel:+' + tel));
+    footer.append(
+      button(
+        'Add contact',
+        () => {
+          dialog.close();
+          download(row.person);
+        },
+        'primary',
+      ),
+    );
+    dialog.showModal();
+  }
+  function cell(row, key) {
+    if (key !== 'name') return display(row, key);
+    const name = button(row.name, () => details(row), 'directory-name');
+    name.title = 'View contact details';
+    name.setAttribute('aria-haspopup', 'dialog');
+    if (row.inactive) name.append(el('small', 'Inactive', 'sub'));
+    else if (!['Y', 'N'].includes(row.person.active) && !row.person.status)
+      name.append(el('small', 'Status unknown', 'sub'));
+    return name;
+  }
+  const dataColumns = keys.map((key) => ({
+    key,
+    label: labels[key],
+    value: (r) => r.fields[key],
+    pin: key === 'name',
+    render: (r) => cell(r, key),
+  }));
+  const columns = [
+    {
+      key: 'add',
+      label: 'add',
+      pin: true,
+      render: (r) => {
+        const b = button('+', () => download(r.person), 'directory-add');
+        b.title = 'Add ' + r.name + ' to contacts';
+        b.setAttribute('aria-label', b.title);
+        return b;
+      },
+    },
+    ...dataColumns,
+  ];
+  const copyButton = button('Copy column', () => {
+    const { dialog, content } = panel('Copy column');
+    for (const c of table.visibleColumns().filter((c) => c.value))
+      content.append(
+        button(c.label, async () => {
+          const values = table.visibleRows().map(c.value).filter(Boolean);
+          const lines = mailKeys.includes(c.key) ? [...new Set(values.filter(validEmail))] : values;
+          try {
+            if (lines.length) await navigator.clipboard.writeText(lines.join('\n'));
+            status(lines.length ? 'Copied ' + lines.length + ' values.' : 'No values to copy.');
+          } catch {
+            status('Clipboard access blocked. Allow access and try again.');
+          }
+          dialog.close();
+        }),
+      );
+    dialog.showModal();
+  });
+  let records;
+  function afterLayout(displayed, byRow) {
+    records = byRow;
+    if (!state.deploymentAvailable)
+      for (const th of grid.querySelectorAll('th')) {
+        if (fromPlan.has(th.dataset.field)) th.firstChild.disabled = true;
+      }
+    const add = grid.querySelector('th[data-field="add"]');
+    add.textContent = 'add';
+    const total = rows.filter((r) => settings.inactive || !r.inactive).length;
+    count.textContent = displayed.length + ' of ' + total;
+    empty.hidden = displayed.length > 0;
+    empty.textContent = total ? 'No matching contacts.' : 'No contacts available.';
+    copyButton.disabled = !displayed.length;
+    chips.replaceChildren();
+    function chip(text, remove) {
+      const b = button(text + ' ×', () => {
+        remove();
+        table.refresh();
+      });
+      b.setAttribute('aria-label', 'Remove ' + text);
+      chips.append(b);
+    }
+    for (const [key, list] of Object.entries(settings.filters))
+      chip(labels[key] + ' · ' + list.join(', '), () => delete settings.filters[key]);
+    for (const key of Object.keys(view.filters))
+      chip(labels[key] + ' · Sheet', () => delete view.filters[key]);
+    const n = chips.childElementCount;
+    filterButton.textContent = 'Filters' + (n ? ' (' + n + ')' : '');
+    clear.hidden = !settings.query && !n;
+    area.classList.toggle(
+      'directory-compact',
+      keys.every((k) => view.hidden.includes(k) || ['name', 'mobile', 'formTeacher'].includes(k)),
+    );
+  }
+  function columnsDialog() {
+    const { dialog, content, footer } = panel('Columns');
+    const selected = new Set(keys.filter((k) => !view.hidden.includes(k)));
+    const choices = el('div', null, 'directory-choices');
+    function set(list) {
+      selected.clear();
+      list.forEach((k) => selected.add(k));
+      choices.replaceChildren(
+        ...keys.map((k) =>
+          check(labels[k], selected.has(k), (yes) => (yes ? selected.add(k) : selected.delete(k))),
+        ),
+      );
+    }
+    set([...selected]);
+    content.append(
+      button('Default', () => set(defaults(media.matches))),
+      button('All', () => set(keys)),
+      choices,
+    );
+    const error = el('span');
+    footer.append(
+      error,
+      button(
+        'Apply',
+        () => {
+          if (!selected.size) {
+            error.textContent = 'Choose a column.';
+            return;
+          }
+          view.hidden = keys.filter((k) => !selected.has(k));
+          dialog.close();
+          table.refresh();
+        },
+        'primary',
+      ),
+    );
+    dialog.showModal();
+  }
+  function filtersDialog() {
+    const { dialog, content, footer } = panel('Filters');
+    const draft = structuredClone(settings.filters);
+    const select = el('select');
+    select.setAttribute('aria-label', 'Filter field');
+    select.className = 'directory-fields';
+    const order = [
+      'groups',
+      'role',
+      'levels',
+      'subjects',
+      'formTeacher',
+      ...organisationKeys,
+      'birthday',
+      'employment',
+      'subject',
+      'mk',
+    ];
+    const fields = [...new Set([...order, ...keys])].filter((k) => keys.includes(k));
+    for (const k of fields) {
+      const option = new Option(labels[k], k);
+      option.disabled = fromPlan.has(k) && !state.deploymentAvailable;
+      select.add(option);
+    }
+    const find = search('Find a value');
+    const list = el('div', null, 'directory-values');
+    const summary = el('div', null, 'directory-chips');
+    const show = button(
+      '',
+      () => {
+        settings.filters = draft;
+        table.refresh();
+        dialog.close();
+      },
+      'primary',
+    );
+    function update() {
+      summary.replaceChildren();
+      for (const [key, values] of Object.entries(draft)) {
+        const remove = button(labels[key] + ' · ' + values.join(', ') + ' ×', () => {
+          delete draft[key];
+          populate();
+        });
+        summary.append(remove);
+      }
+      const n = rows.filter((r) => visible(r, draft)).length;
+      show.textContent = Object.keys(view.filters).length
+        ? 'Apply filters'
+        : 'Show ' + n + (n === 1 ? ' contact' : ' contacts');
+    }
+    function populate() {
+      const k = select.value;
+      const options =
+        k === 'birthday'
+          ? months
+          : k === 'levels' || k === 'formTeacher'
+            ? ['P1', 'P2', 'P3', 'P4', 'P5', 'P6']
+            : unique([
+                ...rows.filter((r) => settings.inactive || !r.inactive).flatMap((r) => r.values[k]),
+                ...(k === 'subjects' ? (state.subjectHeaders || []).map(asSubject) : []),
+                ...(state.organisations?.[k] || []).map((g) => g.name),
+                ...(draft[k] || []),
+              ]);
+      list.replaceChildren(
+        ...options
+          .filter((v) => normal(v).includes(normal(find.value)))
+          .map((v) =>
+            check(v, draft[k]?.includes(v), (yes) => {
+              const chosen = new Set(draft[k]);
+              if (yes) chosen.add(v);
+              else chosen.delete(v);
+              if (chosen.size) draft[k] = [...chosen];
+              else delete draft[k];
+              update();
+            }),
+          ),
+      );
+      if (!list.childElementCount) list.append(el('p', 'No values available.', 'muted'));
+      update();
+    }
+    select.onchange = () => {
+      find.value = '';
+      populate();
+    };
+    find.oninput = populate;
+    content.append(summary, select, find, list);
+    footer.append(
+      button('Reset choices', () => {
+        for (const k of Object.keys(draft)) delete draft[k];
+        find.value = '';
+        populate();
+      }),
+      show,
+    );
+    populate();
+    dialog.showModal();
+  }
+  function visible(r, filters) {
+    return (
+      (settings.inactive || !r.inactive) &&
+      r.text.includes(normal(settings.query)) &&
+      matches(r, filters, state.deploymentAvailable)
+    );
+  }
+  query.oninput = () => {
+    settings.query = query.value;
+    table.refresh();
+  };
+  bar.append(query, filterButton, more, tools);
+  const summary = el('div', null, 'directory-summary');
+  summary.append(count, clear);
+  const excelRows = rows.filter((r) => !r.inactive);
+  if (rows.some((r) => r.inactive))
+    summary.append(
+      check('Show inactive staff', settings.inactive, (v) => {
+        settings.inactive = v;
+        excelRows.splice(0, excelRows.length, ...rows.filter((r) => v || !r.inactive));
+        table.refresh();
+      }),
+    );
+  area.append(bar, summary, chips, fileNotice, grid, empty);
+  root.replaceChildren(area);
+  const table = sheet(grid, {
+    columns,
+    rows,
+    sessionView: view,
+    includeRow: (r) => visible(r, settings.filters),
+    afterLayout,
+  });
+  tools.append(
+    button('Compact', table.compact),
+    button('Columns', columnsDialog),
+    copyButton,
+    excelButtons({ name: 'Contacts', rows: excelRows, columns, sheet: table }),
+  );
+  // Adapt the default view on rotation without replacing custom column choices.
+  function resize() {
+    const before = defaults(!media.matches);
+    if (keys.every((k) => view.hidden.includes(k) === !before.includes(k))) {
+      const next = defaults(media.matches);
+      view.hidden = keys.filter((k) => !next.includes(k));
+    }
+    table.refresh();
+  }
+  media.addEventListener('change', resize);
+  function destroy() {
+    media.removeEventListener('change', resize);
+    table.destroy();
+    clearFiles();
+    window.removeEventListener('pagehide', clearFiles);
+    area.remove();
+    if (views.get(root)?.destroy === destroy) views.delete(root);
+  }
+  // v0.9 returns assignments after the directory. Keep typed filters, open dialogs
+  // and keyboard focus intact as that second request resolves.
+  function refreshTeaching() {
+    for (const [row, tr] of records) {
+      Object.assign(row, directoryRow(row.person, state, keys));
+      for (const cell of tr.cells) {
+        const key = cell.dataset.field;
+        if (fromPlan.has(key)) cell.textContent = row.fields[key];
+      }
+    }
+    for (const option of area.querySelectorAll('.directory-fields option')) {
+      if (fromPlan.has(option.value)) option.disabled = !state.deploymentAvailable;
+    }
+    table.refresh();
+  }
+  views.set(root, { state, refreshTeaching, destroy });
+  return destroy;
+}

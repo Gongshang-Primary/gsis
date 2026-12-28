@@ -5,7 +5,7 @@ import { excelButtons } from './excel.js';
 const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const roleName = (role) => roles[role] || 'No access';
 
-function rolePicker(dialog, current) {
+function rolePicker(dialog, current, contacts) {
   const label = el('label', current ? 'New role' : 'Role');
   const select = el('select');
   for (const [role, name] of Object.entries(roles)) {
@@ -15,7 +15,13 @@ function rolePicker(dialog, current) {
   label.append(select);
   dialog.add(
     label,
-    el('p', 'Only Admins and Power Users can open Deploy. The User role does not grant entry.', 'muted'),
+    el(
+      'p',
+      contacts
+        ? 'All school accounts can use Contacts. Power Users can view staff details.'
+        : 'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
+      'muted',
+    ),
   );
   return select;
 }
@@ -37,6 +43,7 @@ export function users(root, ctx) {
     root.append(el('p', 'Only admins can manage users.', 'muted'));
     return { update() {}, destroy() {} };
   }
+  const contacts = ctx.module === 'contacts';
   const { members, history, revision } = ctx.state.access;
   const admins = members.filter((m) => m.role === 'admin').length;
   const controls = [];
@@ -69,9 +76,17 @@ export function users(root, ctx) {
       );
     } else {
       m.add(el('strong', member.email, 'user-identity'), el('p', 'Current role · ' + roleName(member.role)));
-      if (remove) m.add(el('p', 'This user will lose access to Deploy.'));
+      if (remove)
+        m.add(
+          el(
+            'p',
+            contacts
+              ? 'This account will keep standard school access.'
+              : 'This user will lose access to Deploy.',
+          ),
+        );
     }
-    const picker = remove ? null : rolePicker(m, member?.role);
+    const picker = remove ? null : rolePicker(m, member?.role, contacts);
     if (imported) {
       emails.value = imported.emails.join('; ');
       picker.value = imported.role;
@@ -150,7 +165,7 @@ export function users(root, ctx) {
     onImport(matrix) {
       edit('add', null, additions(matrix));
     },
-    key: 'users:' + ctx.user.email,
+    key: (contacts ? 'contacts:' : '') + 'users:' + ctx.user.email,
     rows: members.map((m) => ({ ...m, id: m.email })),
     columns: [
       { key: 'name', label: 'User', pin: true, private: true, value: (r) => alias(r.email) },
@@ -171,7 +186,7 @@ export function users(root, ctx) {
   if (history.length === 100) auditBar.append(el('span', 'Latest 100 changes', 'muted'));
   const audit = userTable(root, auditBar, {
     name: 'Access history',
-    key: 'users-history:' + ctx.user.email,
+    key: (contacts ? 'contacts:' : '') + 'users-history:' + ctx.user.email,
     rows: history.map((entry, i) => ({ ...entry, id: String(i) })),
     columns: [
       {

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>GSiS Contacts</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./table.css" />
+    <link rel="stylesheet" href="./users.css" />
+    <link rel="stylesheet" href="./contacts.css" />
+    <link rel="stylesheet" href="./contacts-directory.css" />
+    <link rel="stylesheet" href="./contacts-personal.css" />
+    <script type="module" src="./contacts.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="crumbs">
+        <button id="menu" aria-label="Menu" aria-haspopup="dialog" disabled>☰</button>
+        <span id="path">GSiS › Contacts</span>
+        <button id="account" aria-haspopup="dialog" hidden></button>
+      </div>
+      <div class="bar">
+        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="#64d4c4" d="M2 10 18 2l16 8-16 8z" />
+          <path fill="#fff" d="M2 15l16 8 16-8v6l-16 8L2 21z" />
+          <path fill="#f6ba51" d="M2 25l16 8 16-8-16 11z" />
+        </svg>
+        <b>GSiS Contacts</b><small id="version">V2</small><strong id="plan"></strong
+        ><span id="history" role="status">Connecting…</span>
+      </div>
+    </header>
+    <dialog id="drawer" aria-label="Contacts menu">
+      <div class="drawer-head">Contacts<button aria-label="Close menu">×</button></div>
+      <nav></nav>
+    </dialog>
+    <main>
+      <div class="contact-heading">
+        <h1>Directory</h1>
+        <button id="refresh" hidden>Refresh</button>
+      </div>
+      <div id="page"></div>
+    </main>
+  </body>
+</html>

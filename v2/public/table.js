@@ -57,7 +57,7 @@ function matches(c, r, filter) {
 }
 
 // The caller supplies a user and table scoped key. Only view preferences persist.
-export function sheet(container, { key, columns, rows, defaultOrder, afterLayout }) {
+export function sheet(container, { key, columns, rows, defaultOrder, afterLayout, sessionView, includeRow }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
   const grouped = columns.some((c) => c.group);
@@ -71,9 +71,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   const headers = new Map();
   const storageKey = 'gsis.sheet.' + key;
   const previousLeft = container.querySelector('.sheet-scroll')?.scrollLeft || 0;
-  const view = { hidden: [], filters: {}, sort: null };
+  // A caller supplied view keeps private search terms in memory for this session only.
+  const view = sessionView ?? { hidden: [], filters: {}, sort: null };
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
+    const saved = !sessionView && JSON.parse(localStorage.getItem(storageKey));
     if (Array.isArray(saved?.hidden) && saved.filters) Object.assign(view, saved);
   } catch {
     /* Storage unavailable. Keep the view in memory. */
@@ -108,7 +109,9 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
 
   function applyView() {
     temporary = null;
-    displayed = [...records.keys()].filter((r) => columns.every((c) => matches(c, r, view.filters[c.key])));
+    displayed = [...records.keys()].filter(
+      (r) => (!includeRow || includeRow(r)) && columns.every((c) => matches(c, r, view.filters[c.key])),
+    );
     const sort = view.sort;
     const c = columns.find((col) => col.key === sort?.key);
     displayed.sort((a, b) => {
@@ -230,6 +233,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
 
   function persist() {
     popup?.close();
+    if (sessionView) return;
     try {
       const filters = { ...view.filters };
       for (const c of columns) if (c.private) delete filters[c.key];
@@ -292,8 +296,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   function filterMenu(anchor, c) {
     const panel = menu(anchor, c.label);
     const filter = view.filters[c.key] || {};
-    const source = [...records.keys()].filter((r) =>
-      columns.every((other) => other === c || matches(other, r, view.filters[other.key])),
+    const source = [...records.keys()].filter(
+      (r) =>
+        (!includeRow || includeRow(r)) &&
+        columns.every((other) => other === c || matches(other, r, view.filters[other.key])),
     );
     const colours = [...new Set(source.map((r) => colour(c, r)))];
     const sort = (options) => {
@@ -411,6 +417,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   window.addEventListener('scroll', followPage, { passive: true });
   return {
     compact,
+    refresh: applyView,
     reveal,
     restore,
     append,

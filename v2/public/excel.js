@@ -4,7 +4,7 @@ function excel() {
   if (!loader)
     loader = new Promise((resolve, reject) => {
       const script = el('script');
-      script.src = '/deploy/exceljs.min.js';
+      script.src = new URL('./exceljs.min.js', import.meta.url).href;
       script.onload = () => resolve(window.ExcelJS);
       script.onerror = () => {
         loader = null;

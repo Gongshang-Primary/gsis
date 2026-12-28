@@ -1,0 +1,124 @@
+import { ftSubject, rowName } from '../public/ip-policy.js';
+import { groupIds, ids, isActive, normal, shortName } from '../public/teacher-policy.js';
+
+const programmes = {
+  dept: 'departments',
+  comm: 'committees',
+  cca: 'ccas',
+  plt: 'plts',
+  events: 'events',
+  duties: 'duties',
+};
+
+// Match Store.read's single current publication. Never read editable plans or audit.
+function publication(store) {
+  const [snapshot] = store.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+  return snapshot ? JSON.parse(snapshot.data) : null;
+}
+
+// Server only. Use staffId as the private account link and id as the public row key.
+export function publishedTeachers(store) {
+  return (publication(store)?.teachers ?? [])
+    .filter(isActive)
+    .map(({ id, staffId, ttbName }) => ({ id, staffId, ttbName }));
+}
+
+function organisationMemberships(plan, people) {
+  const organisations = {};
+  for (const [key, kind] of Object.entries(programmes)) {
+    const groups = (plan[kind] ?? []).filter((g) => g.name);
+    organisations[key] = groups.map(({ id, name }) => ({ id, name }));
+    for (const person of people.values()) person.memberships[key] = [];
+    for (const group of groups) {
+      const roles = plan.placements?.[kind]?.[group.id] ?? {};
+      for (const id of new Set(Object.values(roles).flat())) {
+        people.get(id)?.memberships[key].push(group.id);
+      }
+    }
+  }
+  return organisations;
+}
+
+function teachingAssignments(plan, people) {
+  const subjects = new Map((plan.subjects ?? []).map((s) => [s.id, ftSubject(s) ? 'FT' : shortName(s)]));
+  const rows = new Map((plan.ip?.rows ?? []).map((row) => [row.id, rowName(plan, row)]));
+  // Use effective assignments, including automatic PAL. Expand shared TGs only for level filtering.
+  for (const a of plan.ip?.assignments ?? []) {
+    const person = people.get(a.teacherId);
+    const subject = subjects.get(a.subjectId);
+    const groupName = rows.get(a.rowId);
+    if (!person || !subject || !groupName) continue;
+    if (a.formTeacher) {
+      person.ftLevels.push(a.level);
+      person.formTeacher = groupName;
+    }
+    for (const level of a.levels ?? [a.level]) {
+      person.teachingAssignments.push({ level: Number(level.slice(1)), subject, groupName });
+    }
+  }
+  return [...new Set(subjects.values())].filter(Boolean);
+}
+
+function contact(teacher, plan, profile = {}) {
+  const appointment = plan.appointments?.find((row) => row.id === teacher.appointmentId);
+  const acting = teacher.acting && appointment ? 'Ag. ' : '';
+  const member = groupIds(teacher, plan);
+  const groups = (plan.groups ?? [])
+    .filter((g) => member.has(g.id))
+    .map(shortName)
+    .filter(Boolean);
+  const employment = ids(teacher.employmentIds);
+  const specialists = ids(teacher.subjectIds);
+  return {
+    id: teacher.id,
+    name: teacher.ttbName,
+    basicName: teacher.basicName,
+    status: teacher.status,
+    active: 'Y',
+    role: appointment ? acting + shortName(appointment) : '',
+    formalRole: appointment?.name ? acting + appointment.name : '',
+    groups,
+    mk: groups.some((g) => normal(g) === 'mk') ? 'MK' : '',
+    employment: (plan.groups ?? [])
+      .filter((g) => g.employment && employment.includes(g.id))
+      .map(shortName)
+      .join(', '),
+    subject: [
+      ...new Set(
+        (plan.subjects ?? [])
+          .filter((s) => specialists.includes(s.id))
+          .map((s) => plan.specifics?.[s.id]?.suffix || shortName(s))
+          .filter(Boolean),
+      ),
+    ].join(', '),
+    statutoryName: profile.statutoryName || '',
+    mobile: profile.mobile || '',
+    ext: profile.ext || '',
+    dayOfBirth: profile.dayOfBirth || '',
+    monthOfBirth: profile.monthOfBirth || '',
+    emails: { gsps: profile.email || '', icon: profile.icon || '', ces: profile.ces || '' },
+    memberships: {},
+    teachingAssignments: [],
+    ftLevels: [],
+    formTeacher: '',
+  };
+}
+
+export function projection(store, profiles = new Map()) {
+  const plan = publication(store);
+  const people = new Map();
+  for (const teacher of plan?.teachers ?? []) {
+    if (!isActive(teacher)) continue;
+    people.set(teacher.id, contact(teacher, plan, teacher.staffId && profiles.get(teacher.staffId)));
+  }
+  return {
+    planName: plan?.name ?? '',
+    publishedAt: plan?.publishedAt ?? '',
+    deploymentAvailable: !!plan,
+    deploymentPending: false,
+    groups: (plan?.groups ?? []).map(shortName).filter(Boolean),
+    subjectHeaders: teachingAssignments(plan ?? {}, people),
+    organisations: organisationMemberships(plan ?? {}, people),
+    people: [...people.values()],
+  };
+}

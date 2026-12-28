@@ -11,8 +11,11 @@ const hash = async (value) =>
   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
-const session = '__Host-gsis_v2';
-const challenge = '__Host-gsis_v2_login';
+function cookies(contacts) {
+  const session = contacts ? '__Host-gsis_contacts' : '__Host-gsis_v2';
+  return { session, challenge: session + '_login' };
+}
+const sessionKey = async (token, contacts) => (contacts ? 'contacts:' : '') + (await hash(token));
 const read = (req, name) =>
   (req.headers.get('Cookie') || '')
     .split(';')
@@ -23,24 +26,26 @@ const cookie = (name, value, seconds) =>
   name + '=' + value + '; Path=/; Max-Age=' + seconds + '; Secure; HttpOnly; SameSite=Lax';
 const store = (env) => env.SCHOOL.getByName('school');
 
-export async function authenticate(request, env) {
+export async function authenticate(request, env, contacts = false) {
+  const { session } = cookies(contacts);
   if (!env.GOOGLE_CLIENT_ID) {
     if (!env.LOCAL_EMAIL || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(request.url).hostname))
       return null;
     const email = normalize(read(request, 'gsis_local_role') === 'kp' ? env.KP_EMAILS : env.LOCAL_EMAIL);
-    const role = await store(env).entryRole(email);
+    const role = await store(env).entryRole(email, contacts);
     return role ? { user: { email, role }, exp: now() + 86400 } : null;
   }
   const token = read(request, session);
   if (!token) return null;
-  const sessionId = await hash(token);
-  const row = await store(env).lookupSession(sessionId);
+  const sessionId = await sessionKey(token, contacts);
+  const row = await store(env).lookupSession(sessionId, contacts);
   return row && row.exp > now() && row.role
     ? { user: { email: row.email, role: row.role }, exp: row.exp, sessionId }
     : null;
 }
 
-export async function loginAction(request, env, action) {
+export async function loginAction(request, env, action, contacts = false) {
+  const { session, challenge } = cookies(contacts);
   const headers = new Headers({ 'Cache-Control': 'private, no-store' });
   const reply = (status, error) => Response.json(error ? { error } : { ok: true }, { status, headers });
   if (
@@ -52,7 +57,7 @@ export async function loginAction(request, env, action) {
     return reply(403, 'Request rejected.');
   if (action === 'logout') {
     const token = read(request, session);
-    if (token) await store(env).endSession(await hash(token));
+    if (token) await store(env).endSession(await sessionKey(token, contacts));
     headers.append('Set-Cookie', cookie(session, '', 0));
     return reply(200);
   }
@@ -75,36 +80,45 @@ export async function loginAction(request, env, action) {
       payload.email_verified !== true ||
       payload.hd !== 'gsps.edu.sg' ||
       !email.endsWith('@gsps.edu.sg') ||
-      !(await store(env).entryRole(email))
+      !(await store(env).entryRole(email, contacts))
     )
       return reply(403, 'Use an authorised school account.');
   } catch {
     return reply(403, 'Google sign in failed. Reload and try again.');
   }
   const token = random();
-  const issued = await store(env).createSession(await hash(token), email, await hash(seed), now() + 28800);
+  const issued = await store(env).createSession(
+    await sessionKey(token, contacts),
+    email,
+    await hash(seed),
+    now() + 28800,
+    contacts,
+  );
   if (!issued) return reply(403, 'Reload to sign in again.');
   headers.append('Set-Cookie', cookie(session, token, 28800));
   headers.append('Set-Cookie', cookie(challenge, '', 0));
   return reply(200);
 }
 
-export async function signIn(env) {
+export async function signIn(env, contacts = false) {
+  const { challenge } = cookies(contacts);
+  const title = contacts ? 'Contacts' : 'Deploy',
+    path = contacts ? '/contacts/' : '/deploy/';
   const seed = random();
   const nonce = await hash(seed);
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · GSiS Deploy</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · GSiS ${title}</title>
 <style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(80vw,360px);padding:32px;background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
-<body><header>GSiS Deploy · V2</header><main><h1>Sign in to Deploy</h1><p>Use your @gsps.edu.sg Google account.</p>
+<body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1><p>Use your @gsps.edu.sg Google account.</p>
 <div id="googleButton"></div><p id="error" role="alert"></p></main>
 <script nonce="${nonce}">
 const error=document.getElementById('error');
 async function finish({credential}){
   try{
-    const response=await fetch('/deploy/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential})});
+    const response=await fetch('${path}api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential})});
     const result=await response.json();
-    if(response.ok&&result.ok)location.replace('/deploy/');
+    if(response.ok&&result.ok)location.replace('${path}');
     else error.textContent=result.error;
   }catch{error.textContent='Connection lost. Reload to try again.'}
 }

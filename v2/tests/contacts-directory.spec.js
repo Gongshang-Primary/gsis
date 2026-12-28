@@ -1,0 +1,117 @@
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+// Exercise both asset paths without resolving a school domain or loading staff data.
+async function openDirectory(page, prefix, width) {
+  const publicFile = (name) => fileURLToPath(new URL('../public/' + name, import.meta.url));
+  await page.setViewportSize({ width, height: 760 });
+  await page.route('https://directory.test/**', (route) => {
+    const name = new URL(route.request().url()).pathname.slice(prefix.length);
+    if (!name) return route.fulfill({ path: publicFile('contacts.html') });
+    if (name === 'contacts.js') return route.fulfill({ contentType: 'text/javascript', body: '' });
+    return route.fulfill({ path: publicFile(name) });
+  });
+  await page.goto('https://directory.test' + prefix);
+  await page.evaluate(async () => {
+    const { renderDirectory } = await import('./contacts-directory.js');
+    const state = {
+      user: { email: 'reader@example.test' },
+      deploymentPending: true,
+      people: [
+        {
+          id: 'secret1',
+          name: 'Alpha',
+          active: 'Y',
+          groups: ['SL'],
+          emails: { gsps: 'alpha@example.test' },
+          mobile: '88880001',
+        },
+        {
+          id: 'secret2',
+          name: 'Beta',
+          active: 'Y',
+          groups: ['SC'],
+          emails: { gsps: 'beta@example.test' },
+          mobile: '88880002',
+          statutoryName: 'Test Name',
+        },
+        { id: 'secret3', name: 'Old contact', active: 'N' },
+      ],
+    };
+    const show = () => renderDirectory(document.querySelector('#page'), state, { status: () => {} });
+    window.dispose = show();
+    window.deploymentReady = () => {
+      state.deploymentPending = false;
+      state.deploymentAvailable = true;
+      state.people[0].teachingAssignments = [
+        { subject: 'EL', level: 1 },
+        { subject: 'Sci', level: 2 },
+      ];
+      state.people[1].teachingAssignments = [{ subject: 'Sci', level: 1 }];
+      state.people[1].formTeacher = '1A';
+      state.people[1].ftLevels = ['P1'];
+      window.dispose = show();
+    };
+  });
+}
+test('phone filters stay open during teaching refresh and match one assignment across fields', async ({
+  page,
+}) => {
+  await openDirectory(page, '/temp/', 320);
+  const rows = page.locator('.sheet-grid tbody tr:visible');
+  await expect(rows).toHaveCount(2);
+  expect(await page.locator('.sheet-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+  const search = page.getByRole('searchbox', { name: 'Search contacts' });
+  await search.fill('888800');
+  await button(page, 'Filters').click();
+  const find = page.getByRole('searchbox', { name: 'Find a value' });
+  await find.fill('SC');
+  await page.evaluate(() => window.deploymentReady());
+  await expect(find).toBeFocused();
+  await expect(find).toHaveValue('SC');
+  const column = page.getByLabel('Filter field');
+  await column.selectOption('levels');
+  await page.getByLabel('P1', { exact: true }).check();
+  await column.selectOption('subjects');
+  await page.getByLabel('Science', { exact: true }).check();
+  await button(page, 'Show 1 contact').click();
+  await expect(search).toHaveValue('888800');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Beta');
+  await expect(rows).toContainText('1A');
+  await button(page, 'Beta').click();
+  await expect(page.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+6588880002');
+  const download = page.waitForEvent('download');
+  await button(page, 'Add contact').click();
+  const text = await readFile(await (await download).path(), 'utf8');
+  expect(text).toContain('N:Test Name;Beta;;GSPS;');
+  expect(text).not.toMatch(/secret2|Science|Alpha/);
+  await button(page, 'Clear filters').click();
+  await page.getByLabel('Show inactive staff').check();
+  await expect(rows).toHaveCount(3);
+  await page.evaluate(() => window.dispose());
+  await expect(page.getByText('Download contact file')).toHaveCount(0);
+});
+test('directory sheet filters stay private and visible export uses only selected contacts and columns', async ({
+  page,
+}) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await page.evaluate(() => window.deploymentReady());
+  await button(page, 'Filter TTb Name').click();
+  await page.getByLabel('Alpha', { exact: true }).uncheck();
+  await button(page, 'OK').click();
+  await expect(page.locator('.sheet-grid tbody tr:visible')).toHaveCount(1);
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  await button(page, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export Visible').click();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await (await download).path());
+  const tab = workbook.worksheets[0];
+  expect(tab.rowCount).toBe(2);
+  expect(tab.getRow(2).values.slice(1)).toEqual(['Beta', 'beta@example.test', '', '8888 0002', '1A']);
+});

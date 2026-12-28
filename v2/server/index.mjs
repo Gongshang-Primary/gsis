@@ -8,6 +8,7 @@ import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn } from './auth.mjs';
 import { Problem, fields, groupFields, uuid } from './classes.mjs';
+import { Contacts, contactsFetch } from './contacts.mjs';
 import { Store, operations } from './store.mjs';
 
 const json = (body, status = 200) =>
@@ -18,6 +19,8 @@ const prefix = '/deploy/api/';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/contacts' || url.pathname.startsWith('/contacts/'))
+      return contactsFetch(request, env);
     if (url.pathname !== '/deploy' && !url.pathname.startsWith('/deploy/')) return fail('Not found.', 404);
     if (url.pathname === prefix + 'login' || url.pathname === prefix + 'logout')
       return loginAction(request, env, url.pathname.slice(prefix.length));
@@ -69,17 +72,19 @@ export class School extends DurableObject {
     );
     this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
     this.store = new Store(ctx.storage.sql);
+    this.contacts = ctx.storage.transactionSync(() => new Contacts(this.sql, this.store, env));
   }
 
-  entryRole(email) {
+  entryRole(email, contacts = false) {
+    if (contacts) return this.contacts.role(email);
     const role = this.members.role(email);
     return mayEnter(role) ? role : null;
   }
   state(user, data = this.store.read(user)) {
     return user.role === 'admin' ? { ...data, access: this.members.read() } : data;
   }
-  createSession(id, email, challenge, exp) {
-    if (!this.entryRole(email)) return false;
+  createSession(id, email, challenge, exp, contacts = false) {
+    if (id.startsWith('contacts:') !== contacts || !this.entryRole(email, contacts)) return false;
     this.sql.exec('DELETE FROM auth_sessions WHERE exp <= ?', Math.floor(Date.now() / 1000));
     return (
       this.sql
@@ -93,7 +98,8 @@ export class School extends DurableObject {
         .toArray().length === 1
     );
   }
-  lookupSession(id) {
+  lookupSession(id, contacts = false) {
+    if (id.startsWith('contacts:') !== contacts) return null;
     const row =
       this.sql
         .exec(
@@ -102,7 +108,7 @@ export class School extends DurableObject {
           Math.floor(Date.now() / 1000),
         )
         .toArray()[0] ?? null;
-    const role = row && this.entryRole(row.email);
+    const role = row && this.entryRole(row.email, contacts);
     return role ? { ...row, role } : null;
   }
   endSession(id) {
@@ -115,6 +121,23 @@ export class School extends DurableObject {
   async fetch(request) {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/contacts/api/')) {
+      const action = url.pathname.slice('/contacts/api/'.length);
+      try {
+        const body = request.method === 'POST' ? await request.json() : null;
+        if (
+          this.entryRole(user.email, true) !== user.role ||
+          (sessionId && this.lookupSession(sessionId, true)?.email !== user.email)
+        )
+          return fail('Session expired.', 401);
+        return json(this.ctx.storage.transactionSync(() => this.contacts.run(user, action, body)));
+      } catch (error) {
+        if (error instanceof SyntaxError) return fail('Invalid request.', 400);
+        return error instanceof Problem
+          ? fail(error.message, error.status)
+          : fail('Contacts unavailable. Try again.', 500);
+      }
+    }
     const action = url.pathname.slice(prefix.length);
     if (this.entryRole(user.email) !== user.role || (sessionId && !this.lookupSession(sessionId)))
       return fail('Session expired.', 401);
@@ -153,7 +176,11 @@ export class School extends DurableObject {
       if (action === 'users') {
         const changed = this.ctx.storage.transactionSync(() => {
           const emails = this.members.apply(user.email, body);
-          for (const email of emails) this.sql.exec("UPDATE auth_sessions SET email='' WHERE email=?", email);
+          for (const email of emails)
+            this.sql.exec(
+              "UPDATE auth_sessions SET email='' WHERE email=? AND id NOT LIKE 'contacts:%'",
+              email,
+            );
           return emails;
         });
         for (const ws of this.ctx.getWebSockets()) {
@@ -239,7 +266,7 @@ export class School extends DurableObject {
             Object.hasOwn(offloadFields, field) ||
             Object.hasOwn(exclusionFields, field) ||
             Object.hasOwn(teacherFields, field) ||
-            ['hod','sh','oic','second','members'].includes(field) ||
+            ['hod', 'sh', 'oic', 'second', 'members'].includes(field) ||
             (typeof field === 'string' && /^safety(?:Edit|[0-4])$/.test(field)) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
