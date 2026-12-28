@@ -1,4 +1,4 @@
-import { el, button, modal } from './ui.js';
+import { el, button, modal, alias } from './ui.js';
 import { excelButton } from './excel.js';
 import { sheet } from './table.js';
 
@@ -82,14 +82,6 @@ function confirmPlan(ctx, action, plan) {
   });
   m.show();
 }
-function contacts(ctx) {
-  const m = modal('Review Contacts'),
-    p = ctx.state.published;
-  m.add(el('p', p ? 'V2 snapshot · ' + p.name + ' · r' + p.revision : 'No published V2 snapshot.'));
-  if (p) m.add(el('p', p.publishedBy + ' · ' + new Date(p.publishedAt).toLocaleString('en-SG')));
-  m.add(el('p', 'The live Contacts directory is not connected to this V2 build.', 'muted'));
-  m.show();
-}
 const openedNotes = new Set();
 export function plans(root, ctx) {
   let rows = ctx.state.plans,
@@ -107,7 +99,6 @@ export function plans(root, ctx) {
   if (rows.length) toolbar.append(duplicate);
   toolbar.append(create);
   if (admin && rows.length) toolbar.append(refresh);
-  toolbar.append(button('Review Contacts', () => contacts(ctx)));
   const notes = new Map();
   const noteKey = (p) => 'gsis:note:' + ctx.user.email + ':' + p.id;
   const controls = [];
@@ -221,10 +212,7 @@ export function plans(root, ctx) {
     root.append(pending);
   } else {
     const empty = el('div', null, 'empty');
-    empty.append(
-      el('h2', 'No plans yet'),
-      el('p', 'Choose New plan to start with a blank timetable.', 'muted'),
-    );
+    empty.append(el('h2', 'No plans yet'), el('p', 'Choose New plan to start.', 'muted'));
     root.append(empty);
   }
   function updateLocks() {
@@ -235,7 +223,7 @@ export function plans(root, ctx) {
         (l) => l.planId === p.id && l.field === 'note' && l.clientId !== ctx.clientId,
       );
       const cell = area.closest('td');
-      if (lock) cell.dataset.editor = lock.email.split('@')[0];
+      if (lock) cell.dataset.editor = alias(lock.email);
       else delete cell.dataset.editor;
       area.disabled = !!lock || !ctx.online || !recovery.hidden;
       save.disabled = area.readOnly || area.disabled || area.value === p.note;
@@ -284,7 +272,11 @@ export function audit(root, ctx) {
     sortValue: (r) => r[key],
     pin: !i,
     value: (r) =>
-      key === 'at' ? new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : r[key],
+      key === 'at'
+        ? new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })
+        : key === 'actor'
+          ? alias(r[key])
+          : r[key],
   }));
   const table = tools(toolbar, {
     name: 'Audit',

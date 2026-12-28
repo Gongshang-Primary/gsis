@@ -57,3 +57,11 @@ export function modal(title, wide = false) {
   }
   return { add, close, field, submit, error, show: () => dialog.showModal() };
 }
+
+export function alias(email) {
+  const name = String(email || '')
+    .split('@')[0]
+    .replaceAll('.', ' ')
+    .toLowerCase();
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}

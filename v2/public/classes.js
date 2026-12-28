@@ -1,3 +1,4 @@
+import { alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButton } from './excel.js';
 
@@ -291,7 +292,7 @@ export function classes(root, ctx) {
       const box = cell.firstElementChild;
       const { row: id, field } = cell.dataset;
       const lock = other(id, field);
-      if (lock) cell.dataset.editor = lock.email.split('@')[0];
+      if (lock) cell.dataset.editor = alias(lock.email);
       else delete cell.dataset.editor;
       const error = invalid.get(id + ':' + field);
       if (error) cell.setAttribute('aria-invalid', 'true');
@@ -328,7 +329,7 @@ export function classes(root, ctx) {
       for (const field of fields) {
         const lock = other(result.id, field);
         if (lock && read(result, field) !== read(rows[index], field)) {
-          throw new Error(label + ' is being edited by ' + lock.email + '. Try again after the edit.');
+          throw new Error(label + ' is being edited by ' + alias(lock.email) + '. Try again after the edit.');
         }
       }
       return result;

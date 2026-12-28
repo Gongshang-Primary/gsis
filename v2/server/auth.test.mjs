@@ -12,10 +12,11 @@ test('Google login, private session, replay rejection, origin and logout', async
     KP_EMAILS: 'kp@gsps.edu.sg',
     SCHOOL: {
       getByName: () => ({
+        entryRole: (email) => (email === 'admin@gsps.edu.sg' ? 'admin' : null),
         createSession(id, email, challenge, exp) {
           if (used.has(challenge)) return false;
           used.add(challenge);
-          sessions.set(id, { email, exp });
+          sessions.set(id, { email, exp, role: 'admin' });
           return true;
         },
         lookupSession: (id) => sessions.get(id),

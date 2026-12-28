@@ -1,6 +1,7 @@
+import { users } from './users.js';
 import { classes } from './classes.js';
 import { plans, audit } from './plans.js';
-import { el, modal } from './ui.js';
+import { el, modal, alias } from './ui.js';
 const tree = {
   Plans: null,
   Settings: {
@@ -33,9 +34,9 @@ const tree = {
   },
   Deploy: ['IP', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
   Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs', 'Layout'],
-  Audit: null,
+  Audit: ['Plan history', 'Users'],
 };
-const pages = { Plans: plans, Classes: classes, Audit: audit };
+const pages = { Plans: plans, Classes: classes, 'Plan history': audit, Users: users };
 const get = (id) => document.getElementById(id);
 const menu = get('drawer'),
   root = get('page'),
@@ -121,7 +122,7 @@ function navigate(next) {
     menu.close();
     return;
   }
-  if (next !== 'Plans' && !ctx.plan) {
+  if (!['Plans', 'Users'].includes(next) && !ctx.plan) {
     notice('Load a plan first.');
     menu.close();
     return;
@@ -142,6 +143,7 @@ function branches(parent, items, path = []) {
   for (const [title, children] of Object.entries(
     Array.isArray(items) ? Object.fromEntries(items.map((t) => [t, null])) : items,
   )) {
+    if (title === 'Users' && ctx.user.role !== 'admin') continue;
     const next = [...path, title];
     if (children) {
       const group = el('details');
@@ -160,7 +162,7 @@ function branches(parent, items, path = []) {
     }
   }
 }
-branches(menu.querySelector('nav'), tree);
+
 get('menu').onclick = () => {
   for (const item of menu.querySelectorAll('[data-page]')) {
     if (page === item.dataset.page) {
@@ -176,7 +178,11 @@ menu.onclick = (e) => {
 };
 get('account').onclick = () => {
   const m = modal('Account');
-  m.add(el('strong', ctx.user.email), el('span', ctx.user.role === 'admin' ? 'Administrator' : 'KP'));
+  m.add(
+    el('strong', alias(ctx.user.email)),
+    el('span', ctx.user.email),
+    el('span', { admin: 'Administrator', power: 'Power user', user: 'User' }[ctx.user.role]),
+  );
   if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
     const link = el('button', 'Sign out', 'account-link');
     link.onclick = async () => {
@@ -253,6 +259,11 @@ function accept(next) {
   }
   state = next;
   if (selected && !ctx.plan) {
+    if (page === 'Users') {
+      selected = null;
+      get('plan').textContent = '';
+      return;
+    }
     selected = null;
     page = 'Plans';
     notice('The loaded plan is no longer available.');
@@ -278,6 +289,10 @@ async function mutate(op, data) {
   const old = new Set(state.plans.map((p) => p.id));
   try {
     const next = await request(op, data);
+    if (next.signedOut) {
+      location.replace('/deploy/');
+      return;
+    }
     accept(next);
     notice();
     if (op === 'create' || op === 'duplicate') {
@@ -349,10 +364,11 @@ window.addEventListener('online', () => {
 async function start() {
   try {
     state = await request('state');
+    branches(menu.querySelector('nav'), tree);
     selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
     if (!ctx.plan) selected = null;
     get('account').disabled = false;
-    get('account').textContent = ctx.user.email + ' ▾';
+    get('account').textContent = alias(ctx.user.email) + ' ▾';
     ctx.status(ctx.plan ? 'Plan “' + ctx.plan.name + '” loaded' : 'Plans loaded');
     render();
     connect();

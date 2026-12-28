@@ -1,3 +1,4 @@
+import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn } from './auth.mjs';
 import { Problem, fields, uuid } from './classes.mjs';
@@ -58,10 +59,19 @@ export class School extends DurableObject {
     this.sql.exec(
       'CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL)',
     );
+    this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
     this.store = new Store(ctx.storage.sql, env.VENUES_JSON);
   }
 
+  entryRole(email) {
+    const role = this.members.role(email);
+    return mayEnter(role) ? role : null;
+  }
+  state(user, data = this.store.read(user)) {
+    return user.role === 'admin' ? { ...data, access: this.members.read() } : data;
+  }
   createSession(id, email, challenge, exp) {
+    if (!this.entryRole(email)) return false;
     this.sql.exec('DELETE FROM auth_sessions WHERE exp <= ?', Math.floor(Date.now() / 1000));
     return (
       this.sql
@@ -76,15 +86,16 @@ export class School extends DurableObject {
     );
   }
   lookupSession(id) {
-    return (
+    const row =
       this.sql
         .exec(
           "SELECT email,exp FROM auth_sessions WHERE id=? AND exp>? AND email<>''",
           id,
           Math.floor(Date.now() / 1000),
         )
-        .toArray()[0] ?? null
-    );
+        .toArray()[0] ?? null;
+    const role = row && this.entryRole(row.email);
+    return role ? { ...row, role } : null;
   }
   endSession(id) {
     // Retain the consumed challenge until expiry, including after sign out.
@@ -97,7 +108,8 @@ export class School extends DurableObject {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const action = url.pathname.slice(prefix.length);
-    if (sessionId && !this.lookupSession(sessionId)) return fail('Session expired.', 401);
+    if (this.entryRole(user.email) !== user.role || (sessionId && !this.lookupSession(sessionId)))
+      return fail('Session expired.', 401);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');
       if (!uuid(clientId) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -110,11 +122,11 @@ export class School extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
     if (action === 'state' && request.method === 'GET') {
-      const response = json(this.store.read(user));
+      const response = json(this.state(user));
       if (sessionId) response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;
     }
-    if (!operations.includes(action)) return fail('Not found.', 404);
+    if (action !== 'users' && !operations.includes(action)) return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
     if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')))
       return fail('JSON required.', 415);
@@ -128,11 +140,25 @@ export class School extends DurableObject {
       return fail('Invalid JSON.', 400);
     }
     try {
-      if (sessionId && !this.lookupSession(sessionId)) return fail('Session expired.', 401);
+      if (this.entryRole(user.email) !== user.role || (sessionId && !this.lookupSession(sessionId)))
+        return fail('Session expired.', 401);
+      if (action === 'users') {
+        const changed = this.ctx.storage.transactionSync(() => {
+          const emails = this.members.apply(user.email, body);
+          for (const email of emails) this.sql.exec("UPDATE auth_sessions SET email='' WHERE email=?", email);
+          return emails;
+        });
+        for (const ws of this.ctx.getWebSockets()) {
+          if (changed.includes(ws.deserializeAttachment()?.email)) ws.close(4001, 'Access changed');
+        }
+        this.send({ type: 'changed' });
+        if (changed.includes(user.email)) return json({ signedOut: true });
+        return json(this.state(user));
+      }
       const locks = this.locks();
       const state = this.ctx.storage.transactionSync(() => this.store.apply(user, action, body, locks));
       this.send({ type: 'changed' });
-      return json(state);
+      return json(this.state(user, state));
     } catch (error) {
       if (error instanceof Problem) return fail(error.message, error.status);
       throw error;

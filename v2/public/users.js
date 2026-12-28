@@ -1,0 +1,166 @@
+import { alias, button, el, modal } from './ui.js';
+import { sheet } from './table.js';
+import { excelButton } from './excel.js';
+
+const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
+const roleName = (role) => roles[role] || 'No access';
+
+function rolePicker(dialog, current) {
+  const label = el('label', current ? 'New role' : 'Role');
+  const select = el('select');
+  for (const [role, name] of Object.entries(roles)) {
+    select.add(new Option(name, role));
+  }
+  select.value = current || 'user';
+  label.append(select);
+  dialog.add(
+    label,
+    el(
+      'p',
+      'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
+      'muted',
+    ),
+  );
+  return select;
+}
+
+function userTable(root, toolbar, options) {
+  const grid = el('div');
+  root.append(toolbar, grid);
+  const table = sheet(grid, options);
+  toolbar.append(
+    button('Compact', () => table.compact(), 'push'),
+    button('Columns', (e) => table.columnsMenu(e.currentTarget)),
+    excelButton({ ...options, sheet: table }),
+  );
+  return table;
+}
+
+export function users(root, ctx) {
+  if (ctx.user.role !== 'admin' || !ctx.state.access) {
+    root.append(el('p', 'Only admins can manage users.', 'muted'));
+    return { update() {}, destroy() {} };
+  }
+  const { members, history, revision } = ctx.state.access;
+  const admins = members.filter((m) => m.role === 'admin').length;
+  const controls = [];
+  let dialog;
+  function action(label, click, restricted = false, cls = '') {
+    const control = button(label, click, cls);
+    if (restricted) control.title = 'Keep at least 2 admins.';
+    controls.push({ control, restricted });
+    return control;
+  }
+
+  function edit(operation, member) {
+    const add = operation === 'add';
+    const remove = operation === 'remove';
+    const title = add ? 'Add users' : remove ? 'Remove user' : 'Change role';
+    const m = modal(title);
+    dialog = m;
+    let emails;
+    if (add) {
+      emails = m.field('Email addresses');
+      emails.required = true;
+      emails.placeholder = 'name@gsps.edu.sg; other@gsps.edu.sg';
+      emails.autocomplete = 'off';
+      m.add(
+        el(
+          'p',
+          'Separate email addresses with semicolons. The same role applies to everyone in this list.',
+          'muted',
+        ),
+      );
+    } else {
+      m.add(
+        el('strong', member.email, 'user-identity'),
+        el('p', 'Current role · ' + roleName(member.role)),
+      );
+      if (remove) m.add(el('p', 'This user will lose access to Deploy.'));
+    }
+    const picker = remove ? null : rolePicker(m, member?.role);
+    m.submit(add ? title : remove ? 'Confirm removal' : 'Confirm change', async () => {
+      if (member && picker?.value === member.role) throw Error('Select a different role.');
+      const list = add
+        ? emails.value
+            .split(';')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : [member.email];
+      if (!list.length) throw Error('Enter at least one email address.');
+      await ctx.mutate('users', {
+        operation,
+        emails: list.join(';'),
+        role: picker?.value ?? member.role,
+        revision,
+      });
+    });
+    m.show();
+  }
+
+  function actions(member) {
+    const row = el('div', null, 'actions');
+    const required = member.role === 'admin' && admins <= 2;
+    row.append(
+      action('Change role', () => edit('change', member), required),
+      action('Remove', () => edit('remove', member), required, 'danger'),
+    );
+    return row;
+  }
+
+  const toolbar = el('div', null, 'toolbar');
+  toolbar.append(
+    action('Add users', () => edit('add'), false, 'primary'),
+    el('span', admins + ' admins · Minimum 2', 'users-minimum'),
+  );
+  const directory = userTable(root, toolbar, {
+    name: 'Users',
+    key: 'users:' + ctx.user.email,
+    rows: members.map((m) => ({ ...m, id: m.email })),
+    columns: [
+      { key: 'name', label: 'User', pin: true, private: true, value: (r) => alias(r.email) },
+      { key: 'email', label: 'Email', private: true, value: (r) => r.email },
+      { key: 'role', label: 'Role', value: (r) => roleName(r.role) },
+      { key: 'actions', label: 'Actions', render: actions },
+    ],
+  });
+
+  const auditBar = el('div', null, 'toolbar users-history');
+  auditBar.append(el('h2', 'Access history'));
+  if (history.length === 100) auditBar.append(el('span', 'Latest 100 changes', 'muted'));
+  let audit;
+  if (!history.length) root.append(auditBar, el('p', 'No access changes yet.', 'muted'));
+  else {
+    audit = userTable(root, auditBar, {
+      name: 'Access history',
+      key: 'users-history:' + ctx.user.email,
+      rows: history.map((entry, i) => ({ ...entry, id: String(i) })),
+      columns: [
+        {
+          key: 'at',
+          label: 'Time (SG)',
+          sortValue: (r) => r.at,
+          value: (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }),
+        },
+        { key: 'actor', label: 'Changed by', private: true, value: (r) => alias(r.actor) },
+        { key: 'email', label: 'User email', private: true, value: (r) => r.email },
+        { key: 'before', label: 'Before', value: (r) => roleName(r.before) },
+        { key: 'after', label: 'After', value: (r) => roleName(r.after) },
+      ],
+    });
+  }
+
+  function update() {
+    if (ctx.user.role !== 'admin' || ctx.state.access?.revision !== revision) return ctx.redraw();
+    for (const { control, restricted } of controls) control.disabled = restricted || !ctx.online;
+  }
+  update();
+  return {
+    update,
+    destroy() {
+      dialog?.close();
+      directory.destroy();
+      audit?.destroy();
+    },
+  };
+}

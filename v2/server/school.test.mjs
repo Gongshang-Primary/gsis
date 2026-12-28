@@ -5,7 +5,12 @@ import { authenticate } from './auth.mjs';
 
 const admin = 'test-admin@example.test',
   kp = 'test-planner@example.test';
-const vars = { ADMIN_EMAILS: admin, KP_EMAILS: kp, LOCAL_EMAIL: admin, VENUES_JSON: '["Room A"]' };
+const vars = {
+  ADMIN_EMAILS: admin + ',second@gsps.edu.sg',
+  KP_EMAILS: kp,
+  LOCAL_EMAIL: admin,
+  VENUES_JSON: '["Room A"]',
+};
 const blank = () => ({ id: crypto.randomUUID(), name: '', short: '', levels: Array(6).fill(null) });
 let worker, url;
 before(async () => {
@@ -153,4 +158,35 @@ test('a silent socket loses its lease and another user can save', async (t) => {
   });
   await expiry;
   await api('note', { ...p, note: 'After expiry' }, 200, true);
+});
+
+test('manual membership enforces admin floor, batch atomicity, scope and role changes', async () => {
+  const initial = (await api('state')).access;
+  const revision = initial.revision;
+  const add = {
+    operation: 'add',
+    emails: ' Third.Test@gsps.edu.sg ;fourth@gsps.edu.sg;third.test@gsps.edu.sg;',
+    role: 'admin',
+    revision,
+  };
+  assert.equal((await api('state', null, 200, true)).access, undefined);
+  await api('users', add, 403, true);
+  const second = { emails: 'second@gsps.edu.sg', revision };
+  await api('users', { ...second, operation: 'remove' }, 409);
+  await api('users', { ...second, operation: 'change', role: 'power' }, 409);
+  await api('users', { ...add, emails: 'good@gsps.edu.sg;bad@other.test' }, 400);
+  const added = (await api('users', add)).access;
+  assert.equal(added.members.length, initial.members.length + 2);
+  assert.equal(added.history[0].actor, admin);
+  await api('users', add, 409);
+  const changed = (
+    await api('users', { ...second, operation: 'change', role: 'power', revision: added.revision })
+  ).access;
+  assert.equal(changed.members.find((m) => m.email === second.emails).role, 'power');
+  const removed = (await api('users', { ...second, operation: 'remove', revision: changed.revision })).access;
+  assert.equal(
+    removed.members.some((m) => m.email === second.emails),
+    false,
+  );
+  assert.equal(removed.history[0].before, 'power');
 });

@@ -1,0 +1,21 @@
+import { test, expect } from '@playwright/test';
+test('admin manages users without a selected plan', async ({ page }) => {
+  await page.goto('/deploy');
+  await expect(page.locator('#account')).toContainText('Admin');
+  await expect(page.getByText('Review Contacts')).toHaveCount(0);
+  await page.locator('#menu').click();
+  await page.locator('nav').getByText('Audit', { exact: true }).click();
+  await page.locator('nav').getByText('Users', { exact: true }).click();
+  const table = page.locator('table').first();
+  await expect(table.getByRole('button', { name: 'Remove' }).first()).toBeDisabled();
+  await page.getByRole('button', { name: 'Add users' }).click();
+  await page.getByLabel('Email addresses').fill('SAMPLE.Person@gsps.edu.sg;another@gsps.edu.sg');
+  await page.locator('dialog[open] select').selectOption('admin');
+  await page.locator('dialog[open]').getByRole('button', { name: 'Add users' }).click();
+  await expect(table.getByText('Sample person', { exact: true })).toBeVisible();
+  const row = table.locator('tr').filter({ hasText: 'Sample person' });
+  await row.getByText('Remove').click();
+  await page.getByText('Confirm removal').click();
+  await expect(row).toHaveCount(0);
+  await expect(table.getByText('another@gsps.edu.sg')).toBeVisible();
+});

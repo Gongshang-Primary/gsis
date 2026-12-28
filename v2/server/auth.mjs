@@ -5,11 +5,6 @@ const normalize = (value) =>
   String(value || '')
     .trim()
     .toLowerCase();
-const listed = (list, email) =>
-  String(list || '')
-    .split(',')
-    .map(normalize)
-    .includes(email);
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => crypto.randomUUID() + crypto.randomUUID();
 const hash = async (value) =>
@@ -28,28 +23,21 @@ const cookie = (name, value, seconds) =>
   name + '=' + value + '; Path=/; Max-Age=' + seconds + '; Secure; HttpOnly; SameSite=Lax';
 const store = (env) => env.SCHOOL.getByName('school');
 
-function identity(email, exp, env) {
-  email = normalize(email);
-  if (!email || exp <= now()) return null;
-  const role = listed(env.ADMIN_EMAILS, email) ? 'admin' : listed(env.KP_EMAILS, email) ? 'kp' : null;
-  return role ? { user: { email, role }, exp } : null;
-}
 export async function authenticate(request, env) {
   if (!env.GOOGLE_CLIENT_ID) {
     if (!env.LOCAL_EMAIL || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(request.url).hostname))
       return null;
-    return identity(
-      read(request, 'gsis_local_role') === 'kp' ? env.KP_EMAILS?.split(',')[0] : env.LOCAL_EMAIL,
-      now() + 86400,
-      env,
-    );
+    const email = normalize(read(request, 'gsis_local_role') === 'kp' ? env.KP_EMAILS : env.LOCAL_EMAIL);
+    const role = await store(env).entryRole(email);
+    return role ? { user: { email, role }, exp: now() + 86400 } : null;
   }
   const token = read(request, session);
   if (!token) return null;
   const sessionId = await hash(token);
   const row = await store(env).lookupSession(sessionId);
-  const who = row && identity(row.email, row.exp, env);
-  return who ? { ...who, sessionId } : null;
+  return row && row.exp > now() && row.role
+    ? { user: { email: row.email, role: row.role }, exp: row.exp, sessionId }
+    : null;
 }
 
 export async function loginAction(request, env, action) {
@@ -87,7 +75,7 @@ export async function loginAction(request, env, action) {
       payload.email_verified !== true ||
       payload.hd !== 'gsps.edu.sg' ||
       !email.endsWith('@gsps.edu.sg') ||
-      !identity(email, payload.exp, env)
+      !(await store(env).entryRole(email))
     )
       return reply(403, 'Use an authorised school account.');
   } catch {

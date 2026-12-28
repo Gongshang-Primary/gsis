@@ -23,7 +23,8 @@ test('blank plan, independent copy, row note, and audit', async ({ page }) => {
   await expect(note).toHaveValue('second');
   await button('Menu').click();
   await page.locator('nav').getByText('Audit', { exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Audit' })).toBeVisible();
+  await page.locator('nav').getByText('Plan history', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Plan history' })).toBeVisible();
 });
 
 test('a remote save keeps the draft note and cursor in place', async ({ page, context }) => {

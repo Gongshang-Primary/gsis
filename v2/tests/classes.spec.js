@@ -102,13 +102,13 @@ test('separate planners lock only the active cell and merge private edits', asyn
     await second.addCookies([{ url: baseURL, name: 'gsis_local_role', value: 'kp' }]);
     const kp = await second.newPage();
     await kp.goto('/deploy');
-    await expect(kp.locator('#account')).toContainText('kp@');
+    await expect(kp.locator('#account')).toContainText('Kp');
     const row = kp.locator('tbody tr').filter({ hasText: plan });
     await button(row, 'Load').click();
     await openClasses(kp);
     await name(page, 1).fill('Juniper');
     await expect(name(kp, 1)).toBeDisabled();
-    await expect(kp.locator('td[data-editor="admin"]')).toHaveCount(1);
+    await expect(kp.locator('td[data-editor="Admin"]')).toHaveCount(1);
     await expect(name(kp, 1)).toHaveValue('Zephyr');
     await expect(name(kp, 2)).toBeEnabled();
     await name(page, 1).blur();
