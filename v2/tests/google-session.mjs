@@ -67,8 +67,8 @@ try {
     assert.equal(result.status, 200, await result.text());
   };
   const address = 'sample.person@gsps.edu.sg';
-  async function signAs() {
-    const doc = await get('/');
+  async function signAs(contacts = false) {
+    const doc = contacts ? await mf.dispatchFetch(origin + '/contacts/') : await get('/');
     const challenge = doc.headers.get('set-cookie').split(';')[0];
     const nonce = (await doc.text()).match(/nonce:'([a-f0-9]+)'/)[1];
     const token = await new SignJWT({
@@ -84,8 +84,28 @@ try {
       .setExpirationTime('5m')
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .sign(privateKey);
+    if (contacts)
+      return mf.dispatchFetch(origin + '/contacts/api/login', {
+        method: 'POST',
+        headers: { cookie: challenge, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ credential: token }),
+      });
     return post('login', challenge, token);
   }
+  const loginContacts = await signAs(true);
+  assert.equal(loginContacts.status, 200);
+  const contactCookie = loginContacts.headers.get('set-cookie').split(';')[0];
+  const contacts = () =>
+    mf.dispatchFetch(origin + '/contacts/api/bootstrap', { headers: { cookie: contactCookie } });
+  const directory = await (await contacts()).json();
+  assert.equal(directory.user.role, 'user');
+  assert.equal(directory.access, undefined);
+  assert.equal(directory.plans, undefined);
+  assert.equal((await get('/api/state', contactCookie)).status, 401);
+  assert.equal(
+    (await mf.dispatchFetch(origin + '/contacts/api/bootstrap', { headers: { cookie: auth } })).status,
+    401,
+  );
   assert.equal((await signAs()).status, 403);
   await change('add', 'user', address);
   assert.equal((await signAs()).status, 403);
@@ -99,6 +119,14 @@ try {
   await change('remove', 'power', address);
   assert.equal((await get('/api/state', powerCookie)).status, 401);
   assert.equal((await signAs()).status, 403);
+  assert.equal((await contacts()).status, 200);
+  const logout = await mf.dispatchFetch(origin + '/contacts/api/logout', {
+    method: 'POST',
+    headers: { cookie: contactCookie, origin, 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(logout.status, 200);
+  assert.equal((await contacts()).status, 401);
   assert.equal((await post('logout', auth)).status, 200);
   assert.equal((await post('login', cookie, jwt)).status, 403);
   assert.equal((await get('/api/state', auth)).status, 401);

@@ -26,10 +26,11 @@ Run from v2 with Node 24, dependencies installed and TZ set to Asia/Singapore.
 npm run build
 node contacts-temp/build.mjs
 node --test server/*.test.mjs
+node tests/google-session.mjs
 npm test -- tests/contacts-directory.spec.js tests/contacts.spec.js tests/users.spec.js
 npx wrangler dev --local --config contacts-temp/wrangler.jsonc --port 8800
 ```
 
 Use synthetic identities and fixtures for browser checks. Local Wrangler serves /contacts/ alongside /deploy/. The temporary static build requires the existing same origin /api service, mocked in browser tests. The fonts, image template and illustrated setup steps are copies of the school's signature assets. Keep contacts-OFL.txt with the fonts.
 
-Route gsis.gsps.edu.sg/contacts and gsis.gsps.edu.sg/contacts/* to gsis-v2-deploy. Route contacts.gsps.edu.sg/temp and contacts.gsps.edu.sg/temp/* only to gsis-v2-contacts-temp. The latter uses contacts-temp/wrangler.jsonc and a static asset binding. For rollback remove only the new routes. If reverting the shared Worker, verify the current version and restore the preceding deployment including assets, leaving stored records and the school object intact.
+Route gsis.gsps.edu.sg/contacts and gsis.gsps.edu.sg/contacts/* to gsis-v2-deploy. Route contacts.gsps.edu.sg/temp and contacts.gsps.edu.sg/temp/* only to gsis-v2-contacts-temp. The latter uses contacts-temp/wrangler.jsonc and a static asset binding. The zone rule named “GSiS V1 product links to gsis-v1” excludes /contacts and /contacts/* so those requests reach V2. For rollback restore just those two paths to the redirect and remove the two Contacts route pairs. Leave all other products in place. If reverting the shared Worker, verify the current version and restore the preceding deployment including assets, leaving stored records and the school object intact.
