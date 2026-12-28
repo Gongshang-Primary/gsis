@@ -1,4 +1,13 @@
-import { allowed, classRows, duplicateFT, ftSubject, palSubject, rowName } from '../public/ip-policy.js';
+import { normalLoad } from '../public/load-policy.js';
+import {
+  tgLoad,
+  allowed,
+  classRows,
+  duplicateFT,
+  ftSubject,
+  palSubject,
+  rowName,
+} from '../public/ip-policy.js';
 import { canDeploy, normal } from '../public/teacher-policy.js';
 import { Problem, string, uuid } from './classes.mjs';
 import { palTeachers, requirePalAdmin } from './pal.mjs';
@@ -6,12 +15,51 @@ import { palTeachers, requirePalAdmin } from './pal.mjs';
 const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+const scopeKeys = ['levels', 'allClasses', 'classKeys', 'subjectId', 'weeklyPeriods'];
+
+function teachingScope(raw, formed) {
+  const { levels, allClasses, classKeys, subjectId } = raw;
+  if (
+    !Array.isArray(levels) ||
+    levels[0] !== raw.level ||
+    new Set(levels).size !== levels.length ||
+    levels.some((level) => typeof level !== 'string' || !/^P[1-6]$/.test(level))
+  )
+    throw new Problem('Choose distinct levels from P1 to P6.');
+  if (
+    raw.classId ||
+    raw.classIds.length ||
+    typeof allClasses !== 'boolean' ||
+    !Array.isArray(classKeys) ||
+    new Set(classKeys).size !== classKeys.length
+  )
+    throw new Problem('Choose all classes or distinct individual classes for this TG.');
+  const selected = new Set(classKeys.map((key) => formed.get(key)?.level));
+  if (
+    allClasses
+      ? classKeys.length
+      : selected.size !== levels.length || levels.some((level) => !selected.has(level))
+  )
+    throw new Problem('Check the selected classes. Each TG level needs its own formed classes.');
+  const weeklyPeriods = normalLoad(raw.weeklyPeriods);
+  if (typeof raw.weeklyPeriods !== 'string' || weeklyPeriods === null || weeklyPeriods === 'n/a')
+    throw new Problem('Enter whole or half weekly periods, or leave blank to inherit.');
+  if (!subjectId && weeklyPeriods) throw new Problem('Choose a TG subject before setting weekly periods.');
+  return { levels, allClasses, classKeys, subjectId, weeklyPeriods };
+}
+
+function checkLoad(plan, row, subjectId) {
+  if (row.weeklyPeriods === '' && tgLoad(plan, row.levels, subjectId) === null)
+    throw new Problem(row.name + ' has different subject loads. Enter its actual weekly periods first.');
+}
+
 function validateRows(plan, input) {
   if (!Array.isArray(input)) throw new Problem('Expected IP rows.');
   const formed = byId(classRows(plan));
   const subjects = byId(plan.subjects);
   const staff = byId(plan.teachers.filter(canDeploy));
   const venues = byId(plan.venues);
+  const existing = byId(plan.ip?.rows ?? []);
   const seen = new Set(),
     names = new Set();
   const rows = input.map((raw) => {
@@ -35,6 +83,16 @@ function validateRows(plan, input) {
     if (!raw.teachers || typeof raw.teachers !== 'object' || Array.isArray(raw.teachers))
       throw new Problem('Expected teachers by subject.');
     const row = { id, level, classId, classIds, name, venueId, teachers: {} };
+    const previous = existing.get(id);
+    if (scopeKeys.some((key) => Object.hasOwn(raw, key))) {
+      Object.assign(row, teachingScope(raw, formed));
+      if (row.subjectId !== '') {
+        const subject = subjects.get(row.subjectId);
+        if (!subject || !allowed(plan, row, subject))
+          throw new Problem('Choose a TG subject offered at every selected level.');
+        checkLoad(plan, row, row.subjectId);
+      }
+    } else if (previous?.levels) throw new Problem('Reload IP to preserve the saved TG settings.', 409);
     const label = normal(rowName(plan, row));
     if (names.has(label)) throw new Problem('Choose distinct class and teaching group names.');
     names.add(label);
@@ -45,8 +103,17 @@ function validateRows(plan, input) {
       if (!allowed(plan, row, subject)) throw new Problem('Subject not available for this row.');
       if (new Set(ids).size !== ids.length || ids.some((teacher) => !staff.has(teacher)))
         throw new Problem('Choose distinct teachers with Deploy status from this Plan.');
+      if (row.levels && !row.subjectId) checkLoad(plan, row, key);
       row.teachers[key] = ids;
     }
+    if (
+      row.levels &&
+      !row.subjectId &&
+      (!previous || previous.subjectId) &&
+      Object.keys(row.teachers).length < 2 &&
+      plan.subjects.some((s) => allowed(plan, row, s))
+    )
+      throw new Problem('Choose a subject for this teaching group.');
     return row;
   });
   if ([...formed.keys()].some((id) => !seen.has(id))) throw new Problem('Include every formed class.');
@@ -85,6 +152,10 @@ function project(plan, rows) {
           rowId: id,
           level,
           classId,
+          ...(!classId && {
+            levels: row.levels ?? [level],
+            weeklyPeriods: row.weeklyPeriods || tgLoad(plan, row.levels ?? [level], subjectId),
+          }),
           subjectId,
           teacherId,
           formTeacher: ftSubject(subjects.get(subjectId)),
@@ -92,6 +163,27 @@ function project(plan, rows) {
     }
   }
   return { rows, assignments, venues };
+}
+
+function describe(row, source) {
+  if (!row) return 'None';
+  const labels = [rowName(source, row), ...(row.levels ?? [row.level])];
+  if (row.allClasses) labels.push('All classes');
+  else {
+    const keys = row.classKeys ?? row.classIds.map((id) => row.level + ':' + id);
+    for (const key of keys) {
+      const [level, classId] = key.split(':');
+      labels.push(rowName(source, { level, classId }));
+    }
+  }
+  if (row.levels) {
+    const subject = source.subjects.find((s) => s.id === row.subjectId);
+    labels.push(
+      subject?.short || subject?.name || 'No selected subject',
+      row.weeklyPeriods || 'Inherited load',
+    );
+  }
+  return labels.join(' ');
 }
 
 export function saveIP(plan, input, user, checkLock, prior = plan) {
@@ -107,17 +199,19 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
       after = next.get(id);
     if (!after) for (const subject of plan.subjects) checkLock(id, subject.id);
     const label = after ? rowName(plan, after) : rowName(prior, before);
-    const groupChanged = before?.level !== after?.level || !same(before?.classIds, after?.classIds);
+    const groupChanged = ['level', 'classIds', ...scopeKeys].some(
+      (key) => !same(before?.[key], after?.[key]),
+    );
+    if (
+      groupChanged &&
+      before &&
+      after &&
+      Object.keys(before.teachers).length &&
+      !Object.keys(after.teachers).length
+    )
+      throw new Problem('Remove and save existing teachers before changing the TG settings.', 409);
     if (!before || !after || groupChanged || before.name !== after.name) {
       checkLock(id, 'name');
-      const describe = (r, source) =>
-        r
-          ? [
-              rowName(source, r),
-              r.level,
-              ...r.classIds.map((key) => rowName(source, { classId: key, level: r.level })),
-            ].join(' ')
-          : 'None';
       changes.push(describe(before, prior) + ' → ' + describe(after, plan));
     }
     if (before?.venueId !== after?.venueId) {
@@ -128,7 +222,9 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
     }
     const old = before?.teachers ?? {},
       current = after?.teachers ?? {};
-    for (const key of new Set([...Object.keys(old), ...Object.keys(current)])) {
+    const affected = new Set([...Object.keys(old), ...Object.keys(current)]);
+    if (groupChanged) for (const key of [before?.subjectId, after?.subjectId]) if (key) affected.add(key);
+    for (const key of affected) {
       const subject = subjects.get(key);
       const changed = !same(old[key], current[key]);
       if ((changed || groupChanged) && palSubject(subject)) requirePalAdmin(user);
@@ -162,6 +258,18 @@ export function reconcileIP(plan, user, checkLock, prior) {
   const venues = byId(plan.venues);
   const saved = byId(plan.ip.rows);
   const retained = plan.ip.rows.filter((row) => !row.classId || formed.has(row.id));
+  for (const row of retained) {
+    if (row.classKeys?.some((key) => !formed.has(key)))
+      throw new Problem(
+        'Change the selected classes for ' + row.name + ' in IP before unforming a linked class.',
+        409,
+      );
+    if (row.subjectId && (!subjects.has(row.subjectId) || !allowed(plan, row, subjects.get(row.subjectId))))
+      throw new Problem(
+        'Update the TG subject for ' + row.name + ' in IP before changing these settings.',
+        409,
+      );
+  }
   for (const { rowId, subjectId, teacherId } of plan.ip.assignments) {
     const row = saved.get(rowId);
     if (row.classId && !formed.has(rowId)) continue;

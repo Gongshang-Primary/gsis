@@ -1,3 +1,4 @@
+import { groupDialog, tgSummary } from './tg.js';
 import { el, button, modal, alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
@@ -14,7 +15,10 @@ function savedRows(plan) {
   for (const c of named) {
     result.push(c);
     for (const tg of pending)
-      if (tg.level === c.level && tg.classIds[0] === c.classId) {
+      if (
+        tg.classKeys?.[0] === c.id ||
+        (!tg.levels && tg.level === c.level && tg.classIds[0] === c.classId)
+      ) {
         result.push(tg);
         pending.delete(tg);
       }
@@ -97,7 +101,9 @@ export function ip(root, ctx) {
     split = true;
     render();
   });
+  const addGroup = button('Add TG', () => details(null, true), 'primary');
   toolbar.append(
+    addGroup,
     edit,
     button('Compact', () => table.compact()),
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
@@ -140,6 +146,7 @@ export function ip(root, ctx) {
     errors.row = [...invalid][0];
     errors.field = plan.subjects.find(ftSubject)?.id;
     edit.disabled = split || paused;
+    addGroup.disabled = paused;
     for (const [row, tr] of records) {
       for (const s of plan.subjects.filter(ftSubject)) {
         const cell = tr.querySelector('[data-field="' + s.id + '"]');
@@ -233,52 +240,46 @@ export function ip(root, ctx) {
   function details(r, add = false) {
     close();
     if (!add && !ctx.lock(r.id, 'name')) return;
-    const tg = add || !r.classId;
-    const m = (dialog = modal(add ? 'Add TG' : tg ? 'Edit TG' : 'Rename class'));
-    const input = m.field(tg ? 'TG name' : 'Class name', add ? '' : title(r));
-    if (!add)
-      input.closest('dialog').addEventListener('close', () => ctx.unlock(r.id, 'name'), { once: true });
-    const checks = [];
-    if (tg) {
-      for (const source of rows.filter((x) => x.classId && x.level === r.level)) {
-        const label = el('label'),
-          check = el('input');
-        check.type = 'checkbox';
-        check.checked = add ? r.id === source.id : r.classIds.includes(source.classId);
-        check.value = source.classId;
-        label.append(check, ' ' + title(source));
-        checks.push(check);
-        m.add(label);
-      }
-      if (!add)
-        m.add(
-          button(
-            'Delete TG',
-            () => {
-              if (confirm('Delete ' + title(r) + ' and its assignments?')) {
-                rows.splice(rows.indexOf(r), 1);
-                m.close();
-                remember();
-                render();
-              }
-            },
-            'danger',
-          ),
-        );
-    }
-    m.submit('Apply', () => {
-      const name = input.value.trim();
-      if (!name || rows.some((x) => (add || x !== r) && normal(title(x)) === normal(name)))
-        throw Error('Enter a unique name.');
-      const next = add
-        ? { id: crypto.randomUUID(), level: r.level, classId: '', venueId: r.venueId, teachers: {} }
-        : r;
-      next.name = name;
-      next.classIds = checks.filter((x) => x.checked).map((x) => x.value);
-      if (add) rows.splice(rows.indexOf(r) + 1, 0, next);
+    const release = () => {
+      if (!add) ctx.unlock(r.id, 'name');
+    };
+    function stage() {
       split = true;
       remember();
       render();
+    }
+    if (add || !r.classId) {
+      dialog = groupDialog({
+        plan,
+        rows,
+        admin,
+        source: add ? r : null,
+        existing: add ? null : r,
+        release,
+        remove() {
+          rows.splice(rows.indexOf(r), 1);
+          stage();
+        },
+        apply(next) {
+          if (!ctx.online || busy) throw Error('Reconnect before applying changes.');
+          if (!add) rows[rows.indexOf(r)] = next;
+          else if (r) rows.splice(rows.indexOf(r) + 1, 0, next);
+          else rows.push(next);
+          stage();
+          if (add && !r) table.reveal(next.id, 'name');
+        },
+      });
+      return;
+    }
+    const m = (dialog = modal('Rename class')),
+      input = m.field('Class name', title(r));
+    input.closest('dialog').addEventListener('close', release, { once: true });
+    m.submit('Apply', () => {
+      const name = input.value.trim();
+      if (!name || rows.some((x) => x !== r && normal(title(x)) === normal(name)))
+        throw Error('Enter a unique name.');
+      r.name = name;
+      stage();
     });
     m.show();
   }
@@ -290,16 +291,11 @@ export function ip(root, ctx) {
       button(r.classId ? 'Rename' : 'Edit', () => details(r)),
     );
     if (r.classId) box.append(button('+ TG', () => details(r, true)));
-    else
-      box.append(
-        el(
-          'small',
-          rows
-            .filter((c) => c.level === r.level && r.classIds.includes(c.classId))
-            .map(title)
-            .join(', '),
-        ),
-      );
+    else {
+      const info = el('small', tgSummary(plan, rows, r));
+      info.title = info.textContent;
+      box.append(info);
+    }
     return box;
   }
   function choose(trigger, row, s) {
@@ -460,7 +456,8 @@ export function ip(root, ctx) {
         },
       }),
     );
-    if (!rows.length) grid.append(el('p', 'Form classes in Settings › Program › Classes first.', 'muted'));
+    if (!rows.length)
+      grid.append(el('p', 'Add a teaching group or form classes in Settings › Program › Classes.', 'muted'));
     controls();
   }
   // Reapply changed fields only. Never revive a deleted row or silently drop its edits.
@@ -481,7 +478,17 @@ export function ip(root, ctx) {
         merged.splice(merged.indexOf(current), 1);
         continue;
       }
-      for (const key of ['name', 'venueId', 'classIds']) {
+      for (const key of [
+        'name',
+        'venueId',
+        'classIds',
+        'level',
+        'levels',
+        'classKeys',
+        'allClasses',
+        'weeklyPeriods',
+        'subjectId',
+      ]) {
         if (!same(before[key], mine[key])) current[key] = mine[key];
       }
       for (const key of new Set([...Object.keys(before.teachers), ...Object.keys(mine.teachers)])) {

@@ -14,7 +14,7 @@ async function open(page) {
   await expect(venue(page).first()).toBeVisible();
 }
 
-async function fixture(page, { tg = false, tall = false } = {}) {
+async function fixture(page, { tg = false, tall = false, weekly = [] } = {}) {
   const request = page.request;
   const initial = await request.get('/deploy/api/state');
   expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(initial.url()).hostname);
@@ -28,7 +28,7 @@ async function fixture(page, { tg = false, tall = false } = {}) {
     return (await response.json()).plans.find((plan) => plan.name === name);
   }
 
-  const { id, subjects, venues } = await post('create', { name });
+  const { id, subjects, venues, loads } = await post('create', { name });
   const classes = ['Amber', 'Blue'].map((label) => ({
     id: randomUUID(),
     name: label,
@@ -40,6 +40,11 @@ async function fixture(page, { tg = false, tall = false } = {}) {
   const ft = subject('FT'),
     el = subject('EL');
   if (tg) await post('types', { id, edits: [{ id: el, values: { mode: 'both' } }] });
+  if (weekly.length)
+    await post('loads', {
+      id,
+      edits: weekly.map((value, i) => ({ id: loads[i].id, values: { [el]: value } })),
+    });
   await post('teachers', {
     id,
     edits: ['Alex', 'Bea', 'Chris'].map((basicName) => ({
@@ -189,4 +194,90 @@ test('IP can repair a newly unavailable subject while preserving the other draft
   await save(page);
   await expect(field(first, ft)).toContainText('Alex');
   await expect(field(first, el)).not.toContainText('Bea');
+});
+
+test('IP counts a multilevel TG once, keeps its period total and cancels class edits cleanly', async ({
+  page,
+}) => {
+  const { id, room, el } = await fixture(page, { tg: true, tall: true, weekly: ['2', '4'] });
+  const dialog = page.getByRole('dialog');
+  const input = (name) => dialog.getByLabel(name, { exact: true });
+  const check = (name) => dialog.getByRole('checkbox', { name, exact: true });
+  const all = dialog.getByRole('radio', { name: 'All classes', exact: true });
+  const choose = dialog.getByRole('radio', { name: 'Choose classes', exact: true });
+  const periods = input('Actual weekly periods');
+  const title = 'Reading Lab';
+  const group = page.locator('tbody tr').filter({ hasText: title });
+  const edit = button(group, 'Edit');
+
+  async function checkSaved(total) {
+    await expect(group).toHaveCount(1);
+    await expect(field(group, el)).toContainText('Chris');
+    const state = await (await page.request.get('/deploy/api/state')).json();
+    const plan = state.plans.find((p) => p.id === id);
+    const teacher = plan.teachers.find((t) => t.basicName === 'Chris');
+    const assigned = plan.ip.assignments.filter((a) => a.teacherId === teacher.id);
+    expect(assigned).toHaveLength(1);
+    expect(assigned[0].subjectId).toBe(el);
+    expect(assigned[0].levels).toEqual(['P1', 'P2']);
+    expect(assigned[0].weeklyPeriods).toBe(String(total));
+  }
+
+  async function chooseTwo() {
+    await choose.check();
+    for (const name of ['1A', '1B', '2A', '2B']) {
+      await check(name).setChecked(name.endsWith('A'));
+    }
+    await periods.fill('4');
+  }
+
+  await button(page, 'Add TG').click();
+  await expect(all).toBeChecked();
+  for (let level = 1; level <= 6; level++) await expect(check('P' + level)).not.toBeChecked();
+  await input('TG name').fill(title);
+  await check('P1').check();
+  await check('P2').check();
+  await input('Subject').selectOption(el);
+  await input('Venue').selectOption(room);
+  await expect(dialog).toContainText('P1 2 · P2 4');
+  await button(dialog, 'Apply').click();
+  await expect(dialog).toContainText('Enter actual weekly periods');
+  await periods.fill('3');
+  await button(dialog, 'Apply').click();
+  await expect(field(group, 'name')).toContainText('P1');
+  await expect(field(group, 'name')).toContainText('P2');
+  await assign(page, field(group, el), 'Chris');
+  await save(page);
+  await checkSaved(3);
+
+  await edit.click();
+  await expect(all).toBeChecked();
+  await expect(check('P1')).toBeChecked();
+  await expect(check('P2')).toBeChecked();
+  await expect(input('Subject')).toHaveValue(el);
+  await expect(input('Venue')).toHaveValue(room);
+  await expect(periods).toHaveValue('3');
+  await chooseTwo();
+  await button(dialog, 'Cancel').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await expect(button(page, 'Save changes')).toBeDisabled();
+  await checkSaved(3);
+
+  await edit.click();
+  await expect(all).toBeChecked();
+  await expect(periods).toHaveValue('3');
+  await chooseTwo();
+  await button(dialog, 'Apply').click();
+  await save(page);
+  await checkSaved(4);
+  await edit.click();
+  await expect(choose).toBeChecked();
+  await expect(check('1A')).toBeChecked();
+  await expect(check('1B')).not.toBeChecked();
+  await expect(check('2A')).toBeChecked();
+  await expect(check('2B')).not.toBeChecked();
+  await expect(input('Subject')).toHaveValue(el);
+  await expect(input('Venue')).toHaveValue(room);
+  await expect(periods).toHaveValue('4');
+  await button(dialog, 'Cancel').click();
 });

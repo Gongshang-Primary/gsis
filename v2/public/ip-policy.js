@@ -1,3 +1,4 @@
+import { normalLoad } from './load-policy.js';
 import { permitsSubject } from './type-policy.js';
 const special = (s, n, code) =>
   s.id === 'da7a0002-0000-4000-8000-' + String(n).padStart(12, '0') || s.short?.trim().toUpperCase() === code;
@@ -25,11 +26,20 @@ export function rowName(plan, row) {
   const c = plan.classes.find((c) => c.id === row.classId);
   return row.name || (c ? row.level.slice(1) + (c.short || c.name) : '');
 }
+// A shared TG teaches one weekly load. Blank is distinct from a planned zero.
+export function tgLoad(plan, levels, subjectId) {
+  const values = new Set(
+    levels.map((level) => normalLoad(plan.loads.find((r) => r.level === level)?.[subjectId] ?? '')),
+  );
+  return values.size === 1 ? [...values][0] : null;
+}
+
 export function allowed(plan, row, s) {
   return (
     (!ftSubject(s) || !!row.classId) &&
     permitsSubject(plan, s.id, row.classId ? 'class' : 'tg') &&
-    plan.loads.find((l) => l.level === row.level)?.[s.id] !== 'n/a'
+    (!row.subjectId || row.subjectId === s.id) &&
+    (row.levels ?? [row.level]).every((level) => plan.loads.find((l) => l.level === level)?.[s.id] !== 'n/a')
   );
 }
 export function duplicateFT(rows, subjects) {

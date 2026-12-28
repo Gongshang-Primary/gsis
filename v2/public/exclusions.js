@@ -35,13 +35,17 @@ export function exclusionStatus(row, plan) {
   if (!row.teacherId || !exclusionLevels.some((k) => row[k])) return '';
   const assignments = plan.ip?.assignments;
   if (!Array.isArray(assignments)) return 'Deployment info unavailable';
-  const matches = assignments.filter(
-    (a) => a.teacherId === row.teacherId && exclusionLevels.includes(a.level) && row[a.level] && a.subjectId,
-  );
+  // A shared TG is one assignment, even when more than one marked level matches.
+  const matches = [];
+  for (const a of assignments) {
+    if (a.teacherId !== row.teacherId || !a.subjectId) continue;
+    const levels = (a.levels ?? [a.level]).filter((level) => exclusionLevels.includes(level) && row[level]);
+    if (levels.length) matches.push({ subjectId: a.subjectId, levels });
+  }
   if (!matches.length) return '';
   const details = matches.map((a) => {
     const subject = plan.subjects?.find((s) => s.id === a.subjectId);
-    return a.level + ' ' + (subject?.short || subject?.name || 'subject');
+    return a.levels.join('/') + ' ' + (subject?.short || subject?.name || 'subject');
   });
   return (
     '⚠ ' +

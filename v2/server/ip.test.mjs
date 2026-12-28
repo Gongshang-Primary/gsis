@@ -223,3 +223,131 @@ test('unforming a class cannot bypass PAL permissions and updates its TG links o
   assert.deepEqual(f.plan.ip.rows.find((r) => r.id === group.id).classIds, []);
   assert.match(f.plan.audit[0].detail, /PAL/);
 });
+
+function teachingGroup(f) {
+  return {
+    ...f.group,
+    classIds: [],
+    levels: ['P1', 'P2'],
+    allClasses: true,
+    classKeys: [],
+    subjectId: f.el,
+    weeklyPeriods: '',
+  };
+}
+
+test('one multi level TG covers all selected levels once and inherits only a consistent weekly load', (t) => {
+  const f = fixture(t);
+  const { apply, rows, el, b } = f;
+  const group = teachingGroup(f);
+  const save = () => apply('ip', { rows: [...rows, group] });
+  const setLoads = (one, two) =>
+    apply('loads', {
+      edits: [one, two].map((value, i) => ({ id: f.plan.loads[i].id, values: { [el]: value } })),
+    });
+  const assignment = () => {
+    assert.equal(f.plan.ip.assignments.length, 1);
+    const [a] = f.plan.ip.assignments;
+    assert.equal(a.teacherId, b);
+    assert.deepEqual(a.levels, ['P1', 'P2']);
+    return a;
+  };
+  save();
+  assert.equal(assignment().weeklyPeriods, '');
+  assert.match(exclusionStatus({ teacherId: b, P2: true }, f.plan), /1 assignment · P2 EL/);
+  assert.match(exclusionStatus({ teacherId: b, P1: true, P2: true }, f.plan), /1 assignment · P1\/P2 EL/);
+  assert.equal(exclusionStatus({ teacherId: b, P3: true }, f.plan), '');
+  assert.throws(() => setLoads('0', ''), /different subject loads/);
+  setLoads('0', '0');
+  assert.equal(assignment().weeklyPeriods, '0');
+  setLoads('4.5', '4.50');
+  assert.equal(assignment().weeklyPeriods, '4.5');
+  assert.equal(f.plan.ip.rows.at(-1).weeklyPeriods, '');
+  assert.throws(() => setLoads('4', '5'), /different subject loads/);
+  group.weeklyPeriods = '3.5';
+  save();
+  setLoads('4', '5');
+  assert.equal(assignment().weeklyPeriods, '3.5');
+  group.weeklyPeriods = '';
+  assert.throws(save, /different subject loads/);
+  assert.throws(() => setLoads('4', 'n/a'), { status: 409 });
+  assert.equal(assignment().weeklyPeriods, '3.5');
+  const copy = apply('duplicate', { name: 'Teaching group copy' }).plans.at(-1);
+  assert.deepEqual(copy.ip, f.plan.ip);
+});
+
+test('TG scope checks formed class keys, every level, eligible subject, period units and links', (t) => {
+  const f = fixture(t);
+  const { apply, rows, el, ft, a, classes } = f;
+  const group = teachingGroup(f);
+  const save = (patch) => apply('ip', { rows: [...rows, { ...group, ...patch }] });
+  for (const patch of [
+    { levels: [] },
+    { levels: ['P1', 'P1'] },
+    { levels: ['P1', 'P7'] },
+    { levels: ['P2', 'P1'] },
+    { allClasses: false },
+    { allClasses: 1 },
+    { classKeys: [rows[0].id] },
+    { allClasses: false, classKeys: [rows[0].id, rows[1].id] },
+    { allClasses: false, classKeys: [rows[0].id, rows[2].id, rows[2].id] },
+    { allClasses: false, classKeys: [rows[0].id, 'P2:' + rows[0].classId] },
+    { classIds: [rows[0].classId] },
+    { subjectId: ft },
+    { subjectId: random() },
+    { subjectId: '' },
+    { teachers: { [f.pal]: [a] } },
+    { subjectId: f.plan.subjects[2].id, teachers: {} },
+    ...['n/a', '-1', '0.25', '%', '2 hours', 2].map((weeklyPeriods) => ({ weeklyPeriods })),
+  ])
+    assert.throws(() => save(patch), { status: 400 });
+  save({ levels: ['P1', 'P6'] });
+  const keys = [rows[0].id, rows[2].id];
+  save({ allClasses: false, classKeys: keys });
+  assert.deepEqual(f.plan.ip.rows.at(-1).classKeys, keys);
+  assert.throws(() => save({ teachers: {} }), { status: 409 });
+  assert.throws(() => apply('ip', { rows: [...rows, f.group] }), { status: 409 });
+  const next = structuredClone(classes);
+  next[0].levels[0] = null;
+  assert.throws(() => apply('classes', { base: classes, classes: next }), { status: 409 });
+  save({ allClasses: false, classKeys: keys, teachers: {} });
+  assert.throws(() => apply('types', { edits: [{ id: el, values: { mode: 'class' } }] }), { status: 409 });
+});
+
+test('changing a shared TG respects PAL permissions and locks even when assignments stay the same', (t) => {
+  const f = fixture(t);
+  const { apply, rows, pal, b } = f;
+  const group = { ...teachingGroup(f), subjectId: pal, teachers: { [pal]: [b] } };
+  const save = (user, locks) => apply('ip', { rows: [...rows, group] }, user, locks);
+  assert.throws(() => save(planner), { status: 403 });
+  save(admin);
+  group.weeklyPeriods = '2';
+  assert.throws(() => save(planner), { status: 403 });
+  for (const field of ['name', pal]) {
+    assert.throws(
+      () => save(admin, [{ planId: f.plan.id, rowId: group.id, field, email: 'peer@example.test' }]),
+      { status: 409 },
+    );
+  }
+  save(admin);
+  assert.equal(f.plan.ip.assignments[0].weeklyPeriods, '2');
+});
+
+test('legacy TG rows keep assignments and the all classes shortcut works before subjects are set up', (t) => {
+  const f = fixture(t);
+  const { apply, group, rows, el, pal } = f;
+  apply('ip', { rows: [...rows, group] });
+  assert.deepEqual(f.plan.ip.rows.at(-1), group);
+  const legacyEdit = { ...teachingGroup(f), subjectId: '', levels: ['P1'] };
+  apply('ip', { rows: [...rows, legacyEdit] });
+  assert.deepEqual(f.plan.ip.rows.at(-1).teachers, group.teachers);
+  apply('ip', { rows });
+  apply('types', { edits: [el, pal].map((id) => ({ id, values: { mode: 'class' } })) });
+  const empty = { ...legacyEdit, id: random(), teachers: {} };
+  apply('ip', { rows: [...rows, empty] });
+  assert.deepEqual(f.plan.ip.rows.at(-1), empty);
+  assert.throws(
+    () => apply('ip', { rows: [...rows, { ...empty, weeklyPeriods: '2' }] }),
+    /Choose a TG subject/,
+  );
+});
