@@ -7,12 +7,42 @@
 .ip-grid td[data-field='venue'] {
   min-width: 110px;
 }
-.ip-grid select {
+.ip-venue {
+  position: relative;
   width: 105px;
-  padding: 5px;
+  padding: 5px 20px 5px 5px;
   border: 1px solid #bed0dc;
   border-radius: 4px;
   background: white;
+}
+.ip-venue span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-height: 1.35em;
+}
+.ip-venue::before {
+  content: '';
+  position: absolute;
+  top: 38%;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.ip-venue:focus-within {
+  outline: 2px solid #0076bd;
+}
+.ip-venue select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 .ip-grid td:has(.unavailable) {
   background: #edf0f2 !important;

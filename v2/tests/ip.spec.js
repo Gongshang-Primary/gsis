@@ -449,3 +449,20 @@ test('Recess groups weekday exceptions and preserves parallel slots', async () =
   expect(cols[0].times.size).toBe(2);
   expect(cols[1].slots[0]).toBeUndefined();
 });
+
+test('IP venue options include descriptors while saved cells show only the unit', async ({ page }) => {
+  const { first, room } = await fixture(page);
+  const select = venue(first);
+  const display = first.locator('.ip-venue span');
+  await expect(display).toBeEmpty();
+  await expect(select.locator('option').nth(1)).toHaveText('A1-24 · General Office');
+  await expect(select.locator('option').filter({ hasText: ' · Classroom' }).first()).toBeAttached();
+  const width = (await select.boundingBox()).width;
+  await select.selectOption(room);
+  await expect(display).toHaveText('A1-24');
+  await save(page);
+  await expect(display).toHaveText('A1-24');
+  expect((await select.boundingBox()).width).toBe(width);
+  await select.selectOption('');
+  await expect(display).toBeEmpty();
+});

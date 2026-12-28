@@ -220,10 +220,15 @@ export function ip(root, ctx) {
       anchor = td;
       td.style.backgroundColor = r.venueId ? colors[levels.get(r.venueId).level[1]] : '';
       const select = el('select');
-      select.dataset.editor = 'venueId';
+      const choice = el('div', null, 'ip-venue');
+      choice.dataset.editor = 'venueId';
       select.setAttribute('aria-label', 'Venue for ' + title(r));
       select.add(new Option('', ''));
-      for (const v of plan.venues) if (v.unit) select.add(new Option(v.unit, v.id));
+      for (const v of plan.venues) {
+        if (!v.unit) continue;
+        const description = v.name.trim() || v.short.trim();
+        select.add(new Option(description ? v.unit + ' · ' + description : v.unit, v.id));
+      }
       select.value = r.venueId;
       select.onfocus = () => ctx.lock(r.id, 'venueId');
       select.onblur = () => ctx.unlock(r.id, 'venueId');
@@ -234,7 +239,8 @@ export function ip(root, ctx) {
         remember();
         render();
       };
-      td.append(select);
+      choice.append(el('span', unit(r)), select);
+      td.append(choice);
     }
   }
   function details(r, add = false) {
