@@ -262,3 +262,37 @@ test('subjects start in fixed order, merge by ID and belong to one draft only', 
   assert.equal(saved.plans.at(-1).subjects[0].short, 'Form');
   assert.equal((await api('create', { name: 'Fresh subjects' })).plans.at(-1).subjects[0].short, 'FT');
 });
+
+test('loads follow subject identity, stay independent and validate saves atomically', async () => {
+  const plan = (await api('create', { name: 'Load plan' })).plans.at(-1);
+  const { id, subjects, loads } = plan;
+  const [ft, el, lsp] = subjects.map((s) => s.id);
+  assert.deepEqual(
+    loads.map((r) => r.level),
+    ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'],
+  );
+  for (const r of loads) for (const s of subjects) assert.equal(r[s.id], '');
+  const save = (values, status = 200) =>
+    api('loads', { id, edits: [{ id: loads[0].id, values }] }, status, true);
+  for (const invalid of ['-1', '.25', '1.51', 'NaN', null, {}, 'abc'])
+    await save({ [ft]: '9', [el]: invalid }, 400);
+  await save({ Unknown: '2' }, 409);
+  assert.equal((await api('state')).plans.at(-1).loads[0][ft], '');
+  await save({ [ft]: 0, [el]: '.5', [lsp]: ' N/A ' });
+  const after = (await save({ [el]: 12.5 })).plans.at(-1);
+  assert.deepEqual(
+    [ft, el, lsp].map((k) => after.loads[0][k]),
+    ['0', '12.5', 'n/a'],
+  );
+  const renamed = structuredClone(subjects);
+  renamed[1].short = 'English';
+  renamed.push({ id: crypto.randomUUID(), short: 'ZZ', name: 'Extra' });
+  const updated = (await api('subjects', { id, base: subjects, subjects: renamed })).plans.at(-1);
+  assert.equal(updated.loads[0][el], '12.5');
+  assert.equal(updated.loads[0][renamed.at(-1).id], '');
+  const copy = (await api('duplicate', { id, revision: updated.revision, name: 'Load copy' })).plans.at(-1);
+  assert.deepEqual(copy.loads, updated.loads);
+  const cleared = await save({ [el]: '' });
+  assert.equal(cleared.plans.at(-2).loads[0][el], '');
+  assert.equal(cleared.plans.at(-1).loads[0][el], '12.5');
+});

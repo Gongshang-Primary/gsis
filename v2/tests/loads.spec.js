@@ -1,0 +1,112 @@
+import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
+const button = (p, name) => p.getByRole('button', { name, exact: true });
+const cell = (p, name) => p.getByLabel(name + ' for P1', { exact: true });
+async function open(page, title = 'Subject Load') {
+  await button(page, 'Menu').click();
+  for (const name of ['Settings', 'Program']) {
+    const header = page.locator('nav summary').getByText(name, { exact: true });
+    if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+  }
+  await button(page, title).click();
+}
+async function start(page) {
+  const name = 'Load ' + Date.now();
+  await page.goto('/deploy');
+  await button(page, 'New plan').click();
+  await page.getByLabel('Plan name').fill(name);
+  await button(page, 'Create').click();
+  await expect(page.locator('#plan')).toHaveText(name);
+  await open(page);
+  return name;
+}
+async function save(page) {
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await expect(page.locator('#notice')).toBeHidden();
+}
+test('all subject loads start blank, retain half periods and n/a, and survive subject changes', async ({
+  page,
+}) => {
+  await start(page);
+  await expect(page.locator('thead th')).toHaveCount(31);
+  await expect(page.locator('tbody tr')).toHaveCount(6);
+  await expect(page.locator('tbody textarea')).toHaveCount(180);
+  expect(
+    await page.locator('tbody textarea').evaluateAll((nodes) => nodes.every((n) => n.value === '')),
+  ).toBe(true);
+  await expect(button(page, 'Add row')).toBeHidden();
+  await cell(page, 'EL').fill('2.25');
+  await expect(cell(page, 'EL')).toHaveValue('2.25');
+  await expect(button(page, 'Save changes')).toBeDisabled();
+  await expect(page.locator('#drafts')).toContainText('Subject Load');
+  await page.reload();
+  await open(page);
+  await button(page, 'Restore').click();
+  await cell(page, 'EL').fill('2.5');
+  await cell(page, 'FT').fill('0');
+  await cell(page, 'LSP').fill('N/A');
+  await cell(page, 'PD').fill('.5');
+  await save(page);
+  await open(page, 'Subjects');
+  await page.getByLabel('Short name for row 2', { exact: true }).fill('English');
+  await button(page, 'Add row').click();
+  await page.getByLabel('Short name for row 31', { exact: true }).fill('XYZ');
+  await save(page);
+  await page.reload();
+  await open(page);
+  await expect(page.locator('thead th')).toHaveCount(32);
+  await expect(cell(page, 'English')).toHaveValue('2.5');
+  await expect(cell(page, 'FT')).toHaveValue('0');
+  await expect(cell(page, 'PD')).toHaveValue('0.5');
+  await expect(cell(page, 'LSP')).toHaveValue('n/a');
+  await expect(page.locator('td[data-color=Grey]')).toHaveCount(1);
+  await expect(cell(page, 'XYZ')).toHaveValue('');
+  await button(page, 'Excel').click();
+  const event = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await event).path());
+  const tab = book.worksheets[0];
+  expect(tab.getRow(2).values.slice(1, 6)).toEqual(['P1', 0, 2.5, 'n/a', '']);
+  tab.getCell('C2').value = 4.5;
+  await button(page, 'Excel').click();
+  await page
+    .getByLabel('Import Excel')
+    .setInputFiles({
+      name: 'Loads.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(await book.xlsx.writeBuffer()),
+    });
+  await button(page, 'Apply to draft').click();
+  await expect(cell(page, 'English')).toHaveValue('4.5');
+  await save(page);
+});
+test('lock is per cell, remote rename keeps the local draft', async ({ browser, page, baseURL }) => {
+  const name = await start(page);
+  const second = await browser.newContext({ baseURL });
+  try {
+    await second.addCookies([{ url: baseURL, name: 'gsis_local_role', value: 'kp' }]);
+    const kp = await second.newPage();
+    await kp.goto('/deploy');
+    await button(kp.locator('tbody tr').filter({ hasText: name }), 'Load').click();
+    await open(kp);
+    await cell(page, 'EL').fill('6.5');
+    await expect(cell(kp, 'EL')).toBeDisabled();
+    await expect(cell(kp, 'EL')).toHaveValue('');
+    await cell(page, 'EL').blur();
+    await expect(cell(kp, 'EL')).toBeEditable();
+    await cell(kp, 'Math').fill('7');
+    await save(kp);
+    await expect(cell(page, 'Math')).toHaveValue('7');
+    await open(kp, 'Subjects');
+    await kp.getByLabel('Short name for row 2', { exact: true }).fill('English');
+    await save(kp);
+    await expect(cell(page, 'English')).toHaveValue('6.5');
+    await save(page);
+    await open(kp);
+    await expect(cell(kp, 'English')).toHaveValue('6.5');
+  } finally {
+    await second.close();
+  }
+});

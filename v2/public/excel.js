@@ -23,7 +23,8 @@ async function download(name, columns, rows) {
     header: c.label,
     width: Math.min(60, Math.max(13, c.label.length + 3, ...rows.map((r) => String(c.value(r)).length + 3))),
   }));
-  for (const row of rows) tab.addRow(columns.map((c) => String(c.value(row) ?? '')));
+  for (const row of rows)
+    tab.addRow(columns.map((c) => (c.excel ? c.excel(row) : String(c.value(row) ?? ''))));
   tab.eachRow((row, i) =>
     row.eachCell((cell) => {
       cell.alignment = { wrapText: true, vertical: 'middle' };

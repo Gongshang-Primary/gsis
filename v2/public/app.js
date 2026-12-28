@@ -1,7 +1,7 @@
 import { users } from './users.js';
 import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
-import { classes, venues, subjects } from './classes.js';
+import { classes, venues, subjects, loads } from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -46,6 +46,7 @@ const pages = {
   Plans: plans,
   Classes: classes,
   Subjects: subjects,
+  'Subject Load': loads,
   'Plan history': audit,
   Users: users,
 };
@@ -116,25 +117,22 @@ function refreshPending(dirty, scope) {
   const items = [];
   for (const plan of state.plans) {
     const suffix = state.user.email + ':' + plan.id;
-    let note = null,
-      classesDraft = false,
-      venuesDraft = false,
-      subjectsDraft = false;
+    const drafts = {};
     try {
-      note = sessionStorage.getItem('gsis:note:' + suffix);
-      subjectsDraft = !!sessionStorage.getItem('gsis:subjects:' + suffix);
-      venuesDraft = !!sessionStorage.getItem('gsis:venues:' + suffix);
-      classesDraft = !!sessionStorage.getItem('gsis:classes:' + suffix);
+      for (const key of ['note', 'classes', 'venues', 'subjects', 'loads'])
+        drafts[key] = sessionStorage.getItem('gsis:' + key + ':' + suffix);
     } catch {
-      // Classes still reports in-memory edits when tab storage is unavailable.
+      // The active editor can still report private changes in memory.
     }
-    if (note !== null && note !== plan.note) items.push(plan.name + ' · Notes');
-    if (plan.id === selected && scope === 'classes') classesDraft = dirty;
-    if (plan.id === selected && scope === 'venues') venuesDraft = dirty;
-    if (plan.id === selected && scope === 'subjects') subjectsDraft = dirty;
-    if (subjectsDraft) items.push(plan.name + ' · Subjects');
-    if (venuesDraft) items.push(plan.name + ' · Venues');
-    if (classesDraft) items.push(plan.name + ' · Classes');
+    if (drafts.note != null && drafts.note !== plan.note) items.push(plan.name + ' · Notes');
+    if (plan.id === selected && scope) drafts[scope] = dirty;
+    for (const [key, label] of Object.entries({
+      venues: 'Venues',
+      subjects: 'Subjects',
+      loads: 'Subject Load',
+      classes: 'Classes',
+    }))
+      if (drafts[key]) items.push(plan.name + ' · ' + label);
   }
   const indicator = get('dirty'),
     details = get('drafts');
@@ -344,7 +342,7 @@ async function mutate(op, data) {
       const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
       if (created) load(created.id);
       else render();
-    } else if (!['classes', 'subjects', 'venues', 'note', 'pal'].includes(op)) render();
+    } else if (!['classes', 'subjects', 'loads', 'venues', 'note', 'pal'].includes(op)) render();
   } finally {
     writing = false;
     if (changed) {

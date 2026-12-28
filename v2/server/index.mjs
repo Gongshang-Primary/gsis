@@ -223,7 +223,12 @@ export class School extends DurableObject {
       type !== 'lock' ||
       !uuid(planId) ||
       !uuid(rowId) ||
-      !(fields.includes(field) || venueFields.includes(field) || (field === 'note' && rowId === planId))
+      !(
+        fields.includes(field) ||
+        venueFields.includes(field) ||
+        (rowId.startsWith('da7a0003-') && uuid(field)) ||
+        (field === 'note' && rowId === planId)
+      )
     )
       return;
     const conflict = this.ctx.getWebSockets().some((other) => {

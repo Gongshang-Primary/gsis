@@ -86,3 +86,14 @@
   background: white;
   outline: 2px solid #1673a6;
 }
+.classes.load-grid .sheet-grid .class-editor textarea {
+  min-width: 4ch;
+  text-align: center;
+  padding-inline: 0;
+}
+.load-grid .sheet-grid tbody tr td[data-color='Grey'] {
+  background: #e3e6e9;
+}
+.load-grid td[data-field='level'] {
+  font-weight: 600;
+}

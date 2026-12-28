@@ -1,3 +1,4 @@
+import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js';
 import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
 import { sheet } from './table.js';
@@ -51,6 +52,16 @@ export const subjects = (root, ctx) =>
     errors: (rows) => nameErrors(rows, subjectNames),
     identifier: 'name',
   });
+export const loads = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'loads',
+    title: 'Subject Load',
+    singular: 'subject load',
+    names: loadLabels(ctx.plan.subjects),
+    levels: [],
+    errors: loadErrors,
+    identifier: 'level',
+  });
 export const venues = (root, ctx) =>
   editSheet(root, ctx, {
     kind: 'venues',
@@ -64,7 +75,8 @@ export const venues = (root, ctx) =>
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
   const isVenue = kind === 'venues';
-  const fields = [...Object.keys(names), ...levels];
+  const isLoad = kind === 'loads';
+  let fields = [...Object.keys(names), ...levels];
   const blank = () => ({
     id: crypto.randomUUID(),
     ...(isVenue
@@ -157,30 +169,48 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   });
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
-  const columns = [
-    {
-      key: 'order',
-      label: 'Order',
-      value: (row) => String(order(row)),
-      render(row) {
-        const span = document.createElement('span');
-        span.textContent = order(row);
-        return span;
+  function makeColumns() {
+    const columns = [
+      {
+        key: 'order',
+        label: 'Order',
+        value: (row) => String(order(row)),
+        render(row) {
+          const span = document.createElement('span');
+          span.textContent = order(row);
+          return span;
+        },
       },
-    },
-    ...fields.map((key) => ({
-      key,
-      label: names[key] || key.toUpperCase(),
-      pin: key === identifier,
-      value: (row) => (key in names ? row[key] : read(row, key) === null ? '' : read(row, key) || 'Yes'),
-      render: (row) => editor(row, key),
-    })),
-  ];
+      ...fields.map((key) => ({
+        key,
+        label: names[key] || key.toUpperCase(),
+        pin: key === identifier,
+        ...(isLoad
+          ? {
+              colour: (row) => loadColour(row[key]),
+              excel: (row) => {
+                const value = normalLoad(row[key]);
+                return value === null ? row[key] : value === '' || value === 'n/a' ? value : Number(value);
+              },
+            }
+          : {}),
+        value: (row) => (key in names ? row[key] : read(row, key) === null ? '' : read(row, key) || 'Yes'),
+        render: (row) => editor(row, key),
+      })),
+    ];
 
-  if (isVenue) columns.shift();
+    if (isVenue) columns.shift();
+    if (isLoad) columns[0] = { key: 'level', label: 'Level', pin: true, value: (row) => row.level };
+    return columns;
+  }
+  let columns = makeColumns();
+  if (isLoad) {
+    page.classList.add('load-grid');
+    get('add').hidden = true;
+  }
   function editor(row, key) {
     const box = document.createElement('div');
-    const suffix = ' for row ' + order(row);
+    const suffix = isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
     if (key in names) {
       const input = document.createElement('textarea');
@@ -285,7 +315,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   function paint(editedCell) {
-    const issues = errors(rows);
+    const issues = errors(rows, names);
     const dirty = edits.length > 0;
     ctx.refreshPending(dirty || !!recovery, kind);
     counts.forEach((el, index) => {
@@ -320,16 +350,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       }),
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
-    // Local edits only affect one formation control or a set of duplicate names.
-    const cells = editedCell
-      ? isVenue
-        ? editedCell.dataset.field === 'unit'
-          ? grid.querySelectorAll('td[data-field="unit"]')
-          : [editedCell]
-        : editedCell.dataset.field in names
-          ? grid.querySelectorAll('td[data-field="name"],td[data-field="short"]')
-          : [editedCell]
-      : grid.querySelectorAll('td:has(> .class-editor)');
+    // Only duplicate checks need to repaint other rows during input.
+    let cells;
+    if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
+    else if (isVenue && editedCell.dataset.field === 'unit')
+      cells = grid.querySelectorAll('td[data-field="unit"]');
+    else if (!isVenue && !isLoad && editedCell.dataset.field in names)
+      cells = grid.querySelectorAll('td[data-field="name"],td[data-field="short"]');
+    else cells = [editedCell];
     const invalid = new Map(issues.map((item) => [item.id + ':' + item.key, item]));
     for (const cell of cells) {
       const box = cell.firstElementChild;
@@ -342,12 +370,34 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       else cell.removeAttribute('aria-invalid');
       box.firstElementChild.setAttribute('aria-invalid', String(!!error));
       box.title = error?.label || '';
-      syncEditor(box, read(byId.get(id), field), paused() || !!lock);
+      const value = read(byId.get(id), field);
+      if (isLoad) cell.dataset.color = loadColour(value);
+      syncEditor(box, value, paused() || !!lock);
     }
   }
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isLoad) {
+      if (matrix.length !== 6) throw Error('Include P1 through P6 once each.');
+      const next = rows.map((row) => {
+        const cells = matrix.find((c) => c[0] === row.level);
+        if (!cells) throw Error('Missing ' + row.level + '. Include P1 through P6 once each.');
+        const result = { ...row };
+        fields.forEach((field, i) => {
+          const value = normalLoad(cells[i + 1]);
+          if (value === null)
+            throw Error(
+              row.level + ' · ' + names[field] + ' · Enter a whole number, half period, n/a or blank.',
+            );
+          if (value !== row[field] && other(row.id, field))
+            throw Error(row.level + ' · ' + names[field] + ' is being edited.');
+          result[field] = value;
+        });
+        return result;
+      });
+      return next;
+    }
     if (isVenue) {
       // Match by unit, never by a sorted workbook's position.
       const imported = matrix.map(venueValues);
@@ -366,7 +416,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       });
       for (const row of imported)
         if (!existing.has(unitKey(row.unit))) next.push({ ...row, id: crypto.randomUUID() });
-      const [issue] = errors(next);
+      const [issue] = errors(next, names);
       if (issue) throw Error(issue.label);
       return next;
     }
@@ -403,7 +453,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       }
       return result;
     });
-    const invalid = errors(next);
+    const invalid = errors(next, names);
     if (invalid.length) throw new Error(invalid.map((item) => item.label).join('. '));
     return next;
   }
@@ -424,6 +474,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         validate(matrix) {
           const next = importRows(matrix);
           preview = JSON.stringify(rows);
+          if (isLoad) return next.map((row) => columns.map((c) => c.value(row)));
           if (isVenue) return next.map((row) => fields.map((field) => row[field]));
         },
         async onImport(matrix) {
@@ -451,7 +502,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   get('add').onclick = () => {
-    if (paused() || rows.length >= 500) return;
+    if (isLoad || paused() || rows.length >= 500) return;
     const row = blank();
     rows.push(row);
     table.append(row);
@@ -496,12 +547,12 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (!busy && confirm('Discard all your unsaved ' + singular + ' changes for this plan?')) reset();
   };
   get('save').onclick = async () => {
-    if (paused() || !edits.length || errors(rows).length) return;
+    if (paused() || !edits.length || errors(rows, names).length) return;
     busy = true;
     unlock();
     paint();
     try {
-      await ctx.mutate(kind, { id: planId, ...(isVenue ? { edits } : { base, [kind]: rows }) });
+      await ctx.mutate(kind, { id: planId, ...(isVenue || isLoad ? { edits } : { base, [kind]: rows }) });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
         try {
@@ -525,6 +576,18 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function update() {
     if (destroyed || ctx.plan?.id !== planId) return;
     if (!ctx.online) unlock();
+    if (isLoad && !busy) {
+      const labels = loadLabels(ctx.plan.subjects);
+      if (JSON.stringify(names) !== JSON.stringify(labels)) {
+        names = labels;
+        fields = Object.keys(names);
+        columns = makeColumns();
+        base = structuredClone(ctx.plan.loads);
+        rows = applyChanges(base, edits);
+        mount();
+        return;
+      }
+    }
     if (!busy && JSON.stringify(base) !== JSON.stringify(ctx.plan[kind])) {
       const next = applyChanges(ctx.plan[kind], edits);
       base = structuredClone(ctx.plan[kind]);
