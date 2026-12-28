@@ -1,5 +1,11 @@
-export const specificFields = { specialist: 'Specialist', suffix: 'Append to name', offload: 'Offload' };
-export const emptySpecific = { specialist: false, suffix: null, offload: null };
+export const specificFields = {
+  teaching: 'Teaching Subj?',
+  specialist: 'Specialist',
+  suffix: 'Append to name',
+  offload: 'Offload',
+};
+export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null };
+export const isSpecificFlag = (key) => typeof emptySpecific[key] === 'boolean';
 export function specificRows(plan) {
   return plan.subjects.map((s, i) => ({
     id: s.id,
@@ -11,7 +17,7 @@ export function specificRows(plan) {
   }));
 }
 export function specificError(field, value) {
-  if (field === 'specialist') return typeof value === 'boolean' ? '' : 'Choose Yes or No.';
+  if (isSpecificFlag(field)) return typeof value === 'boolean' ? '' : 'Choose Yes or No.';
   if (value === null) return '';
   if (typeof value !== 'string') return 'Enter a value.';
   if (field === 'suffix')

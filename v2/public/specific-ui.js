@@ -1,4 +1,4 @@
-import { specificFields, specificErrors, suffixLabel } from './specific-policy.js';
+import { specificFields, isSpecificFlag, specificErrors, suffixLabel } from './specific-policy.js';
 import { el } from './ui.js';
 
 export function specificColumns() {
@@ -19,8 +19,8 @@ export function specificColumns() {
       key,
       label,
       value: (r) =>
-        key === 'specialist'
-          ? r.specialist
+        isSpecificFlag(key)
+          ? r[key]
             ? 'Yes'
             : 'No'
           : key === 'suffix'
@@ -33,7 +33,7 @@ export function specificColumns() {
         toggle.setAttribute('role', 'switch');
         toggle.setAttribute('aria-label', label + ' for ' + row.label);
         box.append(toggle, el('small'));
-        if (key !== 'specialist') {
+        if (!isSpecificFlag(key)) {
           const detail = el('div', null, 'specific-detail');
           if (key === 'offload') {
             const select = el('select');
@@ -65,7 +65,7 @@ export function specificColumns() {
 }
 export function readSpecific(box, key) {
   const enabled = box.firstElementChild.checked;
-  if (key === 'specialist') return enabled;
+  if (isSpecificFlag(key)) return enabled;
   if (!enabled) return null;
   const input = box.querySelector('input[type=text]');
   return key === 'suffix'
@@ -95,14 +95,16 @@ export function syncSpecific(box, value, disabled) {
 export function importSpecifics(matrix, rows, other) {
   const next = rows.slice(),
     seen = new Set();
-  for (const [order, label, flag, suffix, offload] of matrix) {
+  for (const [order, label, teaching, flag, suffix, offload] of matrix) {
     const row = rows[Number(order) - 1];
     if (!row || row.order !== order || row.label !== label || seen.has(order))
       throw Error('Match each Order and Subject once.');
     seen.add(order);
+    if (!/^(yes|no)?$/i.test(teaching)) throw Error('Use Yes or No for Teaching Subj?');
     if (!/^(yes|no)?$/i.test(flag)) throw Error('Use Yes or No for Specialist.');
     const result = {
       ...row,
+      teaching: teaching ? teaching.toLowerCase() === 'yes' : row.teaching,
       specialist: flag.toLowerCase() === 'yes',
       suffix: suffix ? suffix.replace(/^\(([^()]*)\)$/, '$1') : null,
       offload: offload.toLowerCase() || null,

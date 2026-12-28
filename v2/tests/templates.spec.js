@@ -132,12 +132,16 @@ test('Fortnight Split template supports partial rows, a blank pattern and zero',
   await expect(p.getByLabel('Weekly Triple for P4 Math', { exact: true })).toHaveValue('');
 });
 
-test('Subject Specifics defaults to No and stores suffix, percentage or weekly cap', async ({ page: p }) => {
+test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, percentage or weekly cap', async ({
+  page: p,
+}) => {
   await create(p);
   await open(p, 'Subject Specifics');
   await expect(p.locator('tbody tr')).toHaveCount(30);
-  await expect(p.locator('tbody input:checked')).toHaveCount(0);
+  await expect(p.locator('tbody input:checked')).toHaveCount(30);
+  await expect(p.locator('tbody input[aria-label^="Teaching Subj?"]:checked')).toHaveCount(30);
   const field = (name) => p.getByLabel(name + ' for Art', { exact: true });
+  await field('Teaching Subj?').uncheck();
   await field('Specialist').check();
   await field('Append to name').check();
   await expect(button(p, 'Save changes')).toBeDisabled();
@@ -150,6 +154,7 @@ test('Subject Specifics defaults to No and stores suffix, percentage or weekly c
   await expect(p.locator('#dirty')).toBeHidden();
   await p.reload();
   await open(p, 'Subject Specifics');
+  await expect(field('Teaching Subj?')).not.toBeChecked();
   await expect(field('Suffix')).toHaveValue('Art');
   await expect(field('Offload value')).toHaveValue('20');
   await field('Offload method').focus();
@@ -159,9 +164,11 @@ test('Subject Specifics defaults to No and stores suffix, percentage or weekly c
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
   const tab = await blank(p);
-  tab.addRow([2, 'EL', 'Yes', 'MTL', 0.2]);
-  tab.getCell('E2').numFmt = '0%';
+  expect(tab.getCell('C1').value).toBe('Teaching Subj?');
+  tab.addRow([2, 'EL', 'No', 'Yes', 'MTL', 0.2]);
+  tab.getCell('F2').numFmt = '0%';
   await apply(p, tab);
+  await expect(p.getByLabel('Teaching Subj? for EL', { exact: true })).not.toBeChecked();
   await expect(p.getByLabel('Offload value for EL', { exact: true })).toHaveValue('20');
   await expect(p.getByLabel('Suffix for EL', { exact: true })).toHaveValue('MTL');
   await expect(field('Offload method')).toHaveValue(' periods');
@@ -591,7 +598,7 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   await apply(p, g);
   await open(p, 'Subject Specifics');
   const spec = await blank(p);
-  spec.addRow([2, 'EL', 'Yes', 'English', '']);
+  spec.addRow([2, 'EL', 'Yes', 'Yes', 'English', '']);
   await apply(p, spec);
   await hr('Teachers');
   const add = () => button(p, 'Add row').click();

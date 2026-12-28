@@ -972,7 +972,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
                   : isGroup
                     ? 'Use Order to match rows. Enter Yes or No for employment tag.'
                     : isSpecific
-                      ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                      ? 'Use Yes or No for Teaching Subj? and Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
                       : isSplit
                         ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
                         : isType

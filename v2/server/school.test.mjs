@@ -364,13 +364,17 @@ test('subject specifics validates and copies independent settings for power user
   const { id, subjects } = (await api('create', { name: 'Specifics' })).plans.at(-1);
   const save = (values, status = 200) =>
     api('specifics', { id, edits: [{ id: subjects[1].id, values }] }, status, true);
-  const before = (await save({ specialist: true, suffix: 'MTL', offload: '20%' })).plans.at(-1);
+  const before = (await save({ teaching: false, specialist: true, suffix: 'MTL', offload: '20%' })).plans.at(
+    -1,
+  );
   for (const offload of ['101%', '-1 periods', '3.25 periods', 'both', ''])
     await save({ suffix: 'new', offload }, 400);
   await save({ suffix: '(MTL)' }, 400);
   await save({ specialist: 'Yes' }, 400);
+  await save({ teaching: 'No' }, 400);
   await api('duplicate', { id, revision: before.revision, name: 'Specifics copy' });
-  const result = await save({ specialist: false, suffix: null, offload: '15.5 periods' });
+  const result = await save({ teaching: true, specialist: false, suffix: null, offload: '15.5 periods' });
+  assert.equal(result.plans.at(-1).specifics[subjects[1].id].teaching, false);
   assert.equal(result.plans.at(-1).specifics[subjects[1].id].suffix, 'MTL');
   assert.deepEqual(result.plans.at(-2).specifics[subjects[1].id], { offload: '15.5 periods' });
 });
