@@ -166,27 +166,23 @@ export function users(root, ctx) {
   const auditBar = el('div', null, 'toolbar users-history');
   auditBar.append(el('h2', 'Access history'));
   if (history.length === 100) auditBar.append(el('span', 'Latest 100 changes', 'muted'));
-  let audit;
-  if (!history.length) root.append(auditBar, el('p', 'No access changes yet.', 'muted'));
-  else {
-    audit = userTable(root, auditBar, {
-      name: 'Access history',
-      key: 'users-history:' + ctx.user.email,
-      rows: history.map((entry, i) => ({ ...entry, id: String(i) })),
-      columns: [
-        {
-          key: 'at',
-          label: 'Time (SG)',
-          sortValue: (r) => r.at,
-          value: (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }),
-        },
-        { key: 'actor', label: 'Changed by', private: true, value: (r) => alias(r.actor) },
-        { key: 'email', label: 'User email', private: true, value: (r) => r.email },
-        { key: 'before', label: 'Before', value: (r) => roleName(r.before) },
-        { key: 'after', label: 'After', value: (r) => roleName(r.after) },
-      ],
-    });
-  }
+  const audit = userTable(root, auditBar, {
+    name: 'Access history',
+    key: 'users-history:' + ctx.user.email,
+    rows: history.map((entry, i) => ({ ...entry, id: String(i) })),
+    columns: [
+      {
+        key: 'at',
+        label: 'Time (SG)',
+        sortValue: (r) => r.at,
+        value: (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }),
+      },
+      { key: 'actor', label: 'Changed by', private: true, value: (r) => alias(r.actor) },
+      { key: 'email', label: 'User email', private: true, value: (r) => r.email },
+      { key: 'before', label: 'Before', value: (r) => roleName(r.before) },
+      { key: 'after', label: 'After', value: (r) => roleName(r.after) },
+    ],
+  });
 
   function update() {
     if (ctx.user.role !== 'admin' || ctx.state.access?.revision !== revision) return ctx.redraw();
@@ -198,7 +194,7 @@ export function users(root, ctx) {
     destroy() {
       dialog?.close();
       directory.destroy();
-      audit?.destroy();
+      audit.destroy();
     },
   };
 }

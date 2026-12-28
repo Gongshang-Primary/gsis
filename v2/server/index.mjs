@@ -1,3 +1,4 @@
+import { specificFields } from '../public/specific-policy.js';
 import { splitFields } from '../public/split-policy.js';
 import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
@@ -231,6 +232,7 @@ export class School extends DurableObject {
         (uuid(rowId) &&
           (fields.includes(field) ||
             field === 'mode' ||
+            Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||
             (rowId.startsWith('da7a0003-') && uuid(field)) ||
             (field === 'note' && rowId === planId)))

@@ -134,7 +134,7 @@
   flex-direction: column;
   gap: 0.05rem;
 }
-.split-grid [role='switch'][type='checkbox'] {
+:is(.specific-grid, .split-grid) [role='switch'][type='checkbox'] {
   appearance: none;
   width: 2.4rem;
   height: 1.28rem;
@@ -144,7 +144,7 @@
   padding: 0.15rem;
   border: 0;
 }
-.split-grid [role='switch']::before {
+:is(.specific-grid, .split-grid) [role='switch']::before {
   content: '';
   display: block;
   background: white;
@@ -152,13 +152,13 @@
   height: 0.98rem;
   border-radius: 50%;
 }
-.split-grid [role='switch']:checked {
+:is(.specific-grid, .split-grid) [role='switch']:checked {
   background: #007593;
 }
-.split-grid [role='switch']:checked::before {
+:is(.specific-grid, .split-grid) [role='switch']:checked::before {
   transform: translateX(1.12rem);
 }
-.split-grid [role='switch']:disabled {
+:is(.specific-grid, .split-grid) [role='switch']:disabled {
   opacity: 0.55;
 }
 .split-grid small {
@@ -176,4 +176,30 @@
 .split-grid .sheet-grid tr td.split-warning {
   background: #ffedb8;
   color: #6b4200;
+}
+.specific-choice,
+.specific-detail:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+.specific-choice small {
+  min-width: 2em;
+}
+.specific-choice [role='switch'] {
+  flex-shrink: 0;
+}
+.specific-detail select {
+  width: auto;
+}
+.specific-detail input[type='text'] {
+  width: 8ch;
+  border: 1px solid #91acbf;
+  padding: 0.24rem;
+  border-radius: 4px;
+  background: white;
+}
+.specific-grid [data-field='label'] {
+  font-weight: 700;
 }

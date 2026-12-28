@@ -15,7 +15,7 @@ function tools(toolbar, options) {
   );
   return table;
 }
-function editPlan(ctx, action, plan) {
+function editPlan(ctx, action, plan, initialName = '') {
   const title = { create: 'New plan', duplicate: 'Duplicate', rename: 'Rename / dates' }[action];
   const m = modal(title);
   let source = plan;
@@ -40,7 +40,7 @@ function editPlan(ctx, action, plan) {
     }
     m.add(group);
   }
-  const name = m.field('Plan name', plan?.name),
+  const name = m.field('Plan name', plan?.name ?? initialName),
     start = m.field('Start date', plan?.start, 'date'),
     end = m.field('End date', plan?.end, 'date');
   name.required = true;
@@ -240,6 +240,29 @@ export function plans(root, ctx) {
       },
     });
   } else {
+    function firstPlan(matrix) {
+      const [name, status, note] = matrix[0];
+      if (matrix.length !== 1 || !name || name.length > 200 || status || note)
+        throw Error('Enter one Plan name only. Add notes after creation.');
+      return name;
+    }
+    toolbar.append(
+      excelButton({
+        name: 'Plans',
+        columns,
+        rows,
+        sheet: { visibleColumns: () => columns, visibleRows: () => rows },
+        hint: 'For the first Plan enter a name only.',
+        previewText: 'Review the name, then confirm in New plan.',
+        applyLabel: 'Review new plan',
+        validate(matrix) {
+          firstPlan(matrix);
+        },
+        onImport(matrix) {
+          editPlan(ctx, 'create', null, firstPlan(matrix));
+        },
+      }),
+    );
     const empty = el('div', null, 'empty');
     empty.append(el('h2', 'No plans yet'), el('p', 'Choose New plan to start.', 'muted'));
     root.append(empty);

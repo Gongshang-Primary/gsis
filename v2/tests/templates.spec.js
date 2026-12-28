@@ -131,3 +131,72 @@ test('Fortnight Split template supports partial rows, a blank pattern and zero',
   await expect(p.getByLabel('Comments / Remarks for P4 Math', { exact: true })).toHaveValue('Rotate');
   await expect(p.getByLabel('Weekly Triple for P4 Math', { exact: true })).toHaveValue('');
 });
+
+test('Subject Specifics defaults to No and stores suffix, percentage or weekly cap', async ({ page: p }) => {
+  await create(p);
+  await open(p, 'Subject Specifics');
+  await expect(p.locator('tbody tr')).toHaveCount(30);
+  await expect(p.locator('tbody input:checked')).toHaveCount(0);
+  const field = (name) => p.getByLabel(name + ' for Art', { exact: true });
+  await field('Specialist').check();
+  await field('Append to name').check();
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await field('Suffix').fill('Art');
+  await field('Offload').check();
+  await field('Offload value').fill('101');
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await field('Offload value').fill('20');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await open(p, 'Subject Specifics');
+  await expect(field('Suffix')).toHaveValue('Art');
+  await expect(field('Offload value')).toHaveValue('20');
+  await field('Offload method').focus();
+  await field('Offload method').selectOption({ label: 'Max weekly TTB periods' });
+  await expect(field('Offload method')).toHaveValue(' periods');
+  await field('Offload value').fill('15.5');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  const tab = await blank(p);
+  tab.addRow([2, 'EL', 'Yes', 'MTL', 0.2]);
+  tab.getCell('E2').numFmt = '0%';
+  await apply(p, tab);
+  await expect(p.getByLabel('Offload value for EL', { exact: true })).toHaveValue('20');
+  await expect(p.getByLabel('Suffix for EL', { exact: true })).toHaveValue('MTL');
+  await expect(field('Offload method')).toHaveValue(' periods');
+  await expect(field('Offload value')).toHaveValue('15.5');
+  await field('Specialist').scrollIntoViewIfNeeded();
+});
+
+test('both history sheets compare imported workbooks without writing audit rows', async ({ page: p }) => {
+  await create(p);
+  await open(p, 'Users');
+  for (const index of [1, 0]) {
+    if (!index) {
+      await button(p, 'Menu').click();
+      const audit = p.locator('nav summary').getByText('Audit', { exact: true });
+      if (!(await audit.evaluate((e) => e.parentElement.open))) await audit.click();
+      await button(p, 'Plan history').click();
+    }
+    const excel = button(p, 'Excel').nth(index);
+    const count = await p.locator('tbody tr').count();
+    await excel.click();
+    const event = p.waitForEvent('download');
+    await button(p, 'Export All').click();
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(await (await event).path());
+    book.worksheets[0].addRow(['Synthetic comparison row']);
+    await excel.click();
+    await expect(button(p, 'Export Blank')).toBeVisible();
+    await p.getByLabel('Import Excel').setInputFiles({
+      name: 'Audit.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(await book.xlsx.writeBuffer()),
+    });
+    await expect(p.locator('dialog[open]')).toContainText('1 unmatched');
+    await expect(button(p, 'Apply to draft')).toHaveCount(0);
+    await button(p, 'Close').click();
+    await expect(p.locator('tbody tr')).toHaveCount(count);
+  }
+});

@@ -1,12 +1,12 @@
 # GSiS Deploy V2
 
-This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject Type, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
+This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject Type, Subject Specifics, Fortnight Split, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
 
 ## Excel templates
 
 On editable sheets, Export Blank creates a single worksheet with all headers, including collapsed columns, and no data. Export All includes data. Export Visible respects the current view. Fill in the template outside Deploy, import it on the intended page, review the highlights, then apply and save. Omitted rows remain untouched. Blank editable fields in supplied rows clear values where permitted.
 
-Use fixed Order for Classes, Subjects and Subject Type. Use Level for Subject Load and unit number for Venues. New ordered rows must continue the sequence. Plans accepts notes for existing plans with Save note per row. Users accepts new accounts for one role per batch with administrator confirmation. Plan history, access history and the spatial Layout report remain read only.
+Use fixed Order for Classes, Subjects and Subject Type. Use Level for Subject Load and unit number for Venues. New ordered rows must continue the sequence. Plans accepts notes for existing plans with Save note per row. Users accepts new accounts for one role per batch with administrator confirmation. Plan history and access history support local workbook comparisons that never write audit records. Layout is a spatial report, not a sheet editor.
 
 ## Subjects
 
@@ -15,6 +15,10 @@ Each Plan owns the ordered subject rows. New Plans and drafts without a subject 
 ### Subject Type
 
 Power Users and Administrators can set Class only, TG only or Both for each subject. Unconfigured subjects default to Class only. All three buttons share one lock and one saved mode. Order and names follow Subjects. Excel import requires the original Order and names plus a single Yes per row. Use permitsSubject for the corresponding class or teaching group eligibility check when adding assignment flows.
+
+### Subject Specifics
+
+Each subject has independent Specialist, Append to name and Offload switches, initially off. Use a plain suffix such as MTL. The UI supplies parentheses. Offload uses a percentage from 0 through 100 or a nonnegative weekly TTB cap in whole or half periods. In Excel enter Yes or No for Specialist, a suffix or blank, and a percentage or a value such as 15.5 periods. Clearing a setting removes it on Save. These settings belong to the Plan and follow subject ID through renames.
 
 ### Subject Load
 

@@ -62,7 +62,10 @@ async function read(file, headers, maxRows) {
     throw Error('Use one sheet with the template columns and up to ' + maxRows + ' rows.');
   const matrix = Array.from({ length: tab.rowCount }, (_, i) =>
     headers.map((_, j) => {
-      const value = tab.getCell(i + 1, j + 1).value;
+      const cell = tab.getCell(i + 1, j + 1);
+      const value = cell.value;
+      if (i && headers[j] === 'Offload' && typeof value === 'number' && cell.numFmt?.includes('%'))
+        return Number((value * 100).toFixed(10)) + '%';
       if (value != null && !['number', 'string'].includes(typeof value))
         throw Error('Use plain values in row ' + (i + 1) + '.');
       return String(value ?? '').trim();
@@ -73,6 +76,47 @@ async function read(file, headers, maxRows) {
   if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
   return filled;
 }
+// History imports are local comparisons. Count duplicate rows independently of workbook order.
+function compareHistory(name, cols, rows, matrix) {
+  const counts = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify(cols.map((c) => String(c.value(row) ?? '').trim()));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let matched = 0;
+  const preview = modal('Compare ' + name.toLowerCase(), true);
+  const box = el('div', null, 'preview'),
+    table = el('table');
+  const header = el('tr');
+  header.append(el('th', 'Result'), ...cols.map((c) => el('th', c.label)));
+  table.append(header);
+  for (const cells of matrix) {
+    const key = JSON.stringify(cells);
+    const matches = counts.get(key) ?? 0;
+    if (matches) {
+      matched++;
+      counts.set(key, matches - 1);
+    }
+    const tr = el('tr');
+    tr.append(el('td', matches ? 'Match' : 'Unmatched'), ...cells.map((v) => el('td', v)));
+    table.append(tr);
+  }
+  box.append(table);
+  preview.add(
+    el(
+      'p',
+      matched +
+        ' matched · ' +
+        (matrix.length - matched) +
+        ' unmatched · ' +
+        (rows.length - matched) +
+        ' saved rows absent from workbook. History unchanged.',
+    ),
+    box,
+  );
+  preview.show();
+}
+
 export function excelButton({
   name,
   rows,
@@ -105,49 +149,55 @@ export function excelButton({
     }
     exportChoice('Export All', false);
     exportChoice('Export Visible', true);
-    if (onImport) {
-      exportChoice('Export Blank', false, true);
-      if (hint) m.add(el('small', hint));
-      const file = m.field('Import Excel', '', 'file');
-      file.accept = '.xlsx';
-      file.onchange = async () => {
-        if (!file.files.length) return;
-        try {
-          const headers = cols.map((c) => c.label);
-          const selected = file.files[0];
-          const matrix = await read(selected, headers, maxRows);
-          if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
-          const previewRows = validate(matrix) ?? matrix;
-          const preview = modal('Preview ' + name.toLowerCase(), true);
-          const box = el('div', null, 'preview'),
-            table = el('table');
-          for (const [i, row] of [headers, ...previewRows].entries()) {
-            const tr = el('tr');
-            row.forEach((v, j) => {
-              const td = el(i ? 'td' : 'th', v);
-              if (i && (!rows[i - 1] || String(cols[j].value(rows[i - 1])) !== v))
-                td.style.background = '#d4f5e9';
-              tr.append(td);
-            });
-            table.append(tr);
-          }
-          box.append(table);
-          preview.add(
-            el('p', previewText || 'Changes are highlighted. Apply to your draft, then Save changes.'),
-            box,
-          );
-          preview.submit(applyLabel || 'Apply to draft', () => {
-            if (!sheetButton.isConnected) throw Error('Page changed. Preview the workbook again.');
-            return onImport(matrix);
-          });
+    exportChoice('Export Blank', false, true);
+    if (!onImport)
+      m.add(el('small', 'Import to compare with loaded history only. Saved records cannot be changed.'));
+    if (hint) m.add(el('small', hint));
+    const file = m.field('Import Excel', '', 'file');
+    file.accept = '.xlsx';
+    file.onchange = async () => {
+      if (!file.files.length) return;
+      try {
+        const headers = cols.map((c) => c.label);
+        const selected = file.files[0];
+        const matrix = await read(selected, headers, onImport ? maxRows : Math.max(maxRows, rows.length));
+        if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
+        if (!sheetButton.isConnected) throw Error('Page changed. Reopen Excel.');
+        if (!onImport) {
           m.close();
-          preview.show();
-        } catch (e) {
-          m.error.textContent = e.message;
-          file.value = '';
+          compareHistory(name, cols, rows, matrix);
+          return;
         }
-      };
-    }
+        const previewRows = validate(matrix) ?? matrix;
+        const preview = modal('Preview ' + name.toLowerCase(), true);
+        const box = el('div', null, 'preview'),
+          table = el('table');
+        for (const [i, row] of [headers, ...previewRows].entries()) {
+          const tr = el('tr');
+          row.forEach((v, j) => {
+            const td = el(i ? 'td' : 'th', v);
+            if (i && (!rows[i - 1] || String(cols[j].value(rows[i - 1])) !== v))
+              td.style.background = '#d4f5e9';
+            tr.append(td);
+          });
+          table.append(tr);
+        }
+        box.append(table);
+        preview.add(
+          el('p', previewText || 'Changes are highlighted. Apply to your draft, then Save changes.'),
+          box,
+        );
+        preview.submit(applyLabel || 'Apply to draft', () => {
+          if (!sheetButton.isConnected) throw Error('Page changed. Preview the workbook again.');
+          return onImport(matrix);
+        });
+        m.close();
+        preview.show();
+      } catch (e) {
+        m.error.textContent = e.message;
+        file.value = '';
+      }
+    };
     m.show();
   });
   return sheetButton;
