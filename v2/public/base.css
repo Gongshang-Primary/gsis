@@ -1,0 +1,386 @@
+:root {
+  font:
+    14px/1.45 'Segoe UI',
+    Arial,
+    sans-serif;
+  color: #162f44;
+  background: #fff;
+  --navy: #12324b;
+  --accent: #006f69;
+  accent-color: var(--accent);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button,
+.account-link {
+  cursor: pointer;
+  border: 1px solid #bdceda;
+  background: #fff;
+  border-radius: 5px;
+  min-height: 32px;
+  padding: 5px 11px;
+  color: #18425d;
+  font-weight: 550;
+  white-space: nowrap;
+}
+button:hover:enabled,
+.account-link:hover {
+  background: #eaf4fa;
+  border-color: #6e98b4;
+}
+button:disabled {
+  opacity: 0.53;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+button.primary:hover:enabled {
+  background: #005f59;
+}
+button.danger {
+  color: #a12635;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #0778c6;
+  outline-offset: 1px;
+}
+[hidden] {
+  display: none !important;
+}
+.crumbs,
+.bar,
+.toolbar,
+.drawer-head,
+.buttons,
+.actions,
+.row-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.crumbs {
+  background: #f5f8fa;
+  padding: 0 16px 0 9px;
+  font-size: 13px;
+  color: #395771;
+  min-height: 34px;
+}
+.crumbs button,
+.drawer-head button {
+  border: 0;
+  background: transparent;
+}
+#menu,
+.drawer-head button {
+  font-size: 19px;
+  padding: 0 9px;
+  line-height: 1;
+}
+#path,
+#account,
+#plan,
+#history {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#account,
+.push {
+  margin-left: auto;
+}
+#account {
+  max-width: 48%;
+  flex-shrink: 0;
+}
+.bar {
+  padding: 6px 18px;
+  background: var(--navy);
+  color: white;
+  height: 48px;
+}
+.bar b {
+  white-space: nowrap;
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.bar svg,
+.bar small,
+.bar b,
+#dirty,
+#connection {
+  flex-shrink: 0;
+}
+.bar small {
+  color: #bdd3df;
+  letter-spacing: 1px;
+  font-weight: 600;
+}
+#plan:not(:empty) {
+  border-left: 1px solid #577289;
+  padding-left: 14px;
+  margin-left: 8px;
+  max-width: 40%;
+  flex-shrink: 0;
+}
+#connection,
+#dirty {
+  color: #ffe099;
+  font-weight: 600;
+  font-size: 13px;
+}
+#history {
+  color: #d4e5f0;
+  font-size: 13px;
+}
+main {
+  padding: 14px clamp(12px, 2vw, 30px) 48px;
+}
+h1 {
+  font-size: 23px;
+  letter-spacing: -0.5px;
+  margin-bottom: 9px;
+}
+h2 {
+  font-size: 19px;
+}
+.toolbar,
+.buttons,
+.actions {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.toolbar {
+  margin-bottom: 12px;
+}
+.actions button,
+.row-note button {
+  font-size: 13px;
+  padding: 4px 8px;
+}
+.row-note {
+  align-items: flex-end;
+}
+.row-note textarea {
+  resize: vertical;
+  min-width: 160px;
+  width: 17vw;
+  padding: 6px;
+  border: 1px solid #b6cad6;
+  border-radius: 4px;
+}
+.muted,
+.sub {
+  color: #526c7c;
+}
+.sub {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.selected {
+  color: #00675f;
+  font-size: 12px;
+  font-weight: 650;
+}
+.empty {
+  padding: 42px 20px;
+  background: #f5f9fb;
+  text-align: center;
+  border: 1px solid #dbe7ed;
+  margin-top: 10px;
+}
+.empty p {
+  margin: 6px 0 16px;
+}
+dialog {
+  border: 0;
+  border-radius: 10px;
+  padding: 22px;
+  width: min(445px, 94vw);
+  color: inherit;
+  box-shadow: 0 15px 68px #0927403d;
+  max-height: 90dvh;
+}
+dialog::backdrop {
+  background: #0d253d66;
+}
+dialog form {
+  display: grid;
+  gap: 14px;
+}
+dialog label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+dialog form :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  background: white;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+}
+.buttons {
+  justify-content: flex-end;
+}
+dialog.wide {
+  width: min(900px, 94vw);
+}
+#drawer {
+  margin: 0;
+  width: min(310px, 92vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0 10px 16px;
+  border-radius: 0;
+}
+.drawer-head {
+  justify-content: space-between;
+  padding: 12px;
+  font-weight: 650;
+  font-size: 18px;
+}
+nav details {
+  padding-left: 14px;
+}
+nav summary {
+  margin-left: -14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 7px 10px;
+}
+nav button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  font-weight: 450;
+}
+nav > button,
+nav > details > summary {
+  font-weight: 700;
+}
+nav button[aria-current] {
+  background: #dff4f0;
+  color: #005c55;
+}
+nav button:disabled {
+  opacity: 0.65;
+}
+nav button:disabled:after {
+  content: 'Soon';
+  float: right;
+  color: #476073;
+  font-size: 11px;
+}
+#notice,
+.error {
+  color: #942132;
+  background: #fff0ed;
+  padding: 10px;
+  border-left: 3px solid #ac3546;
+  margin-bottom: 8px;
+}
+.error:empty {
+  display: none;
+}
+.preview {
+  overflow: auto;
+  max-height: 50vh;
+}
+.preview table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.preview :is(th, td) {
+  padding: 6px 8px;
+  border: 1px solid #d3dee4;
+  text-align: left;
+}
+.preview th {
+  background: #154961;
+  color: white;
+}
+@media (max-width: 650px) {
+  .bar {
+    padding: 5px 10px;
+    gap: 5px;
+  }
+  .bar b {
+    font-size: 15px;
+  }
+  .bar svg {
+    width: 24px;
+  }
+  .bar small {
+    display: none;
+  }
+  #plan:not(:empty) {
+    padding-left: 6px;
+    margin-left: 2px;
+    max-width: 28%;
+    flex-shrink: 1;
+  }
+  .toolbar .push {
+    margin-left: 0;
+  }
+  .crumbs {
+    padding: 0 4px;
+  }
+  .bar:has(#dirty:not([hidden])) #history {
+    display: none;
+  }
+  #account {
+    max-width: 36%;
+  }
+  #connection {
+    font-size: 12px;
+  }
+}
+.sources {
+  border: 1px solid #bdceda;
+  max-height: 28vh;
+  overflow: auto;
+  min-width: 0;
+}
+.sources label,
+.recovery {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px;
+}
+.sources input[type='radio'] {
+  width: auto;
+}
+#page > details {
+  margin-top: 12px;
+  color: #34556b;
+}
+#page > details summary {
+  cursor: pointer;
+  font-weight: 600;
+}

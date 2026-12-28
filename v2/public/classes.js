@@ -1,0 +1,486 @@
+import { sheet } from './table.js';
+import { excelButton } from './excel.js';
+
+const levels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+const ability = ['', 'HA', 'MA', 'LA'];
+const names = { name: 'Name', short: 'Short name' };
+const fields = [...Object.keys(names), ...levels];
+const blank = () => ({ id: crypto.randomUUID(), name: '', short: '', levels: levels.map(() => null) });
+const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
+
+function write(row, key, value) {
+  if (key in names) row[key] = value;
+  else row.levels[levels.indexOf(key)] = value;
+}
+
+function errors(rows) {
+  const found = [];
+  for (const [key, title] of Object.entries(names)) {
+    const groups = new Map();
+    rows.forEach((row, index) => {
+      if (row[key].length > 200 || row[key].includes('\0')) {
+        found.push({
+          id: row.id,
+          key,
+          label: 'Row ' + (index + 1) + ' · Enter up to 200 characters for ' + title,
+        });
+      }
+      const value = row[key].trim().toLowerCase();
+      if (!value) return;
+      if (!groups.has(value)) groups.set(value, []);
+      groups
+        .get(value)
+        .push({ id: row.id, key, label: 'Row ' + (index + 1) + ' · Duplicate ' + title.toLowerCase() });
+    });
+    for (const group of groups.values()) if (group.length > 1) found.push(...group);
+  }
+  return found;
+}
+
+// Keep only private field changes so another planner's saved edits can pass through.
+function changes(base, rows) {
+  const saved = new Map(base.map((row) => [row.id, row]));
+  const result = [];
+  for (const row of rows) {
+    const prior = saved.get(row.id);
+    const keys = fields.filter((key) => !prior || read(row, key) !== read(prior, key));
+    if (keys.length)
+      result.push({
+        id: row.id,
+        added: !prior,
+        values: Object.fromEntries(keys.map((key) => [key, read(row, key)])),
+      });
+  }
+  return result;
+}
+
+function applyChanges(base, edits) {
+  const rows = structuredClone(base);
+  for (const { id, added, values } of edits) {
+    let row = rows.find((item) => item.id === id);
+    if (!row && added) {
+      row = { ...blank(), id };
+      rows.push(row);
+    }
+    if (!row)
+      throw new Error(
+        'A class in this draft is no longer available. Review the saved plan before continuing.',
+      );
+    for (const key of fields) if (Object.hasOwn(values, key)) write(row, key, values[key]);
+  }
+  return rows;
+}
+
+export function classes(root, ctx) {
+  const planId = ctx.plan.id;
+  const key = 'gsis:classes:' + ctx.user.email + ':' + planId;
+  let base = structuredClone(ctx.plan.classes);
+  let rows = structuredClone(base);
+  let table,
+    held,
+    recovery,
+    edits = [];
+  let busy = false,
+    destroyed = false,
+    storageWarning = false;
+  root.innerHTML = `
+    <section class="classes">
+      <div class="toolbar">
+        <button data-add>Add row</button>
+        <button data-compact>Compact</button>
+        <button data-columns>Columns</button>
+        <span data-excel></span>
+        <button data-restore hidden>Restore view</button>
+        <span class="classes-actions">
+          <button data-discard>Discard changes</button>
+          <button data-count hidden aria-expanded="false"></button>
+          <button class="primary" data-save>Save changes</button>
+        </span>
+      </div>
+      <div data-recovery hidden>Unsaved class changes were found for this plan.
+        <button data-resume>Restore</button> <button data-forget>Discard</button>
+      </div>
+      <div data-note role="status"></div>
+      <div data-errors hidden></div>
+      <div class="class-counts" aria-live="polite"><strong>Classes formed</strong></div>
+      <div data-grid></div>
+    </section>`;
+  const page = root.querySelector('.classes');
+  const get = (attr) => page.querySelector('[data-' + attr + ']');
+  const grid = get('grid');
+  const counts = levels.map((level) => {
+    const label = document.createElement('span');
+    label.textContent = level.toUpperCase() + ' ';
+    const total = document.createElement('b');
+    label.append(total);
+    page.querySelector('.class-counts').append(label);
+    return total;
+  });
+  const paused = () => busy || !!recovery || !ctx.online || destroyed;
+  const order = (row) => rows.indexOf(row) + 1;
+  const columns = [
+    {
+      key: 'order',
+      label: 'Order',
+      value: (row) => String(order(row)),
+      render(row) {
+        const span = document.createElement('span');
+        span.textContent = order(row);
+        return span;
+      },
+    },
+    ...fields.map((key) => ({
+      key,
+      label: names[key] || key.toUpperCase(),
+      pin: key === 'name',
+      value: (row) => (key in names ? row[key] : read(row, key) === null ? '' : read(row, key) || 'Yes'),
+      render: (row) => editor(row, key),
+    })),
+  ];
+
+  function editor(row, key) {
+    const box = document.createElement('div');
+    const suffix = ' for row ' + order(row);
+    box.className = 'class-editor';
+    if (key in names) {
+      const input = document.createElement('textarea');
+      input.rows = 1;
+      input.spellcheck = false;
+      input.setAttribute('aria-label', names[key] + suffix);
+      box.append(input);
+    } else {
+      const formed = document.createElement('input');
+      formed.type = 'checkbox';
+      formed.setAttribute('aria-label', key.toUpperCase() + ' formed' + suffix);
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', key.toUpperCase() + ' ability' + suffix);
+      for (const value of ability) select.add(new Option(value, value));
+      box.append(formed, select);
+    }
+    syncEditor(box, read(row, key), paused() || !!other(row.id, key));
+    return box;
+  }
+
+  function syncEditor(box, value, disabled) {
+    const control = box.firstElementChild;
+    if (control.type === 'checkbox') {
+      if (control.checked !== (value !== null)) control.checked = value !== null;
+      const select = box.lastElementChild;
+      if (select.value !== (value || '')) select.value = value || '';
+      select.disabled = disabled || !control.checked;
+    } else if (control.value !== value) control.value = value;
+    control.disabled = disabled;
+  }
+
+  function other(id, field) {
+    return ctx.locks.find(
+      (lock) =>
+        lock.planId === planId && lock.rowId === id && lock.field === field && lock.clientId !== ctx.clientId,
+    );
+  }
+
+  function unlock() {
+    if (!held) return;
+    const { row, field } = held;
+    held = null;
+    ctx.unlock(row, field);
+  }
+
+  grid.addEventListener('pointerdown', (event) => {
+    // Some browsers do not focus checkboxes on click. Always acquire the cell first.
+    if (event.target.matches('.class-editor input[type="checkbox"]'))
+      event.target.focus({ preventScroll: true });
+  });
+  grid.addEventListener('focusin', (event) => {
+    const cell = event.target.closest('td[data-row]');
+    if (!cell || !event.target.closest('.class-editor')) return;
+    const { row, field } = cell.dataset;
+    if (held?.row === row && held.field === field) return;
+    unlock();
+    if (paused() || other(row, field) || !ctx.lock(row, field)) {
+      event.target.blur();
+      return;
+    }
+    held = { row, field };
+  });
+  grid.addEventListener('focusout', (event) => {
+    const cell = event.target.closest('td[data-row]');
+    if (cell && !cell.contains(event.relatedTarget)) unlock();
+  });
+  grid.onkeydown = (event) => {
+    if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
+      event.preventDefault();
+      event.target.blur();
+    }
+  };
+  grid.oninput = (event) => {
+    const target = event.target;
+    const cell = target.closest('td[data-row]');
+    if (!cell || !target.closest('.class-editor')) return;
+    const { row: id, field } = cell.dataset;
+    const row = rows.find((item) => item.id === id);
+    if (paused() || other(id, field) || held?.row !== id || held.field !== field) {
+      paint();
+      return;
+    }
+    const value = target.type === 'checkbox' ? (target.checked ? '' : null) : target.value;
+    write(row, field, value);
+    changed(cell);
+  };
+
+  function remember() {
+    try {
+      if (edits.length) sessionStorage.setItem(key, JSON.stringify(edits));
+      else sessionStorage.removeItem(key);
+      storageWarning = false;
+    } catch {
+      storageWarning = true;
+    }
+  }
+
+  function changed(cell) {
+    edits = changes(base, rows);
+    remember();
+    paint(cell);
+  }
+
+  function paint(editedCell) {
+    const issues = errors(rows);
+    const dirty = edits.length > 0;
+    ctx.dirty(dirty || !!recovery);
+    counts.forEach((el, index) => {
+      const count = String(rows.filter((row) => row.levels[index] !== null).length);
+      if (el.textContent !== count) el.textContent = count;
+    });
+    get('recovery').hidden = !recovery;
+    get('save').disabled = paused() || !dirty || !!issues.length;
+    get('discard').disabled = !dirty || busy;
+    get('add').disabled = paused() || rows.length >= 500;
+    get('add').title = rows.length >= 500 ? 'Maximum of 500 class rows' : '';
+    get('count').hidden = !issues.length;
+    get('count').textContent = issues.length + (issues.length === 1 ? ' error' : ' errors');
+    get('note').textContent = !ctx.online
+      ? 'Connection lost. Editing and saving are paused.'
+      : storageWarning
+        ? 'Browser storage is unavailable. Keep this tab open to protect your edits.'
+        : '';
+    const list = get('errors');
+    if (!issues.length) list.hidden = true;
+    get('count').setAttribute('aria-expanded', String(!list.hidden));
+    list.replaceChildren(
+      ...issues.map((issue) => {
+        const button = document.createElement('button');
+        button.textContent = issue.label;
+        button.onclick = () => {
+          table.reveal(issue.id, issue.key);
+          get('restore').hidden = false;
+          paint();
+        };
+        return button;
+      }),
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    // Local edits only affect one formation control or a set of duplicate names.
+    const cells = editedCell
+      ? editedCell.dataset.field in names
+        ? grid.querySelectorAll('td[data-field="name"],td[data-field="short"]')
+        : [editedCell]
+      : grid.querySelectorAll('td:has(> .class-editor)');
+    const invalid = new Map(issues.map((item) => [item.id + ':' + item.key, item]));
+    for (const cell of cells) {
+      const box = cell.firstElementChild;
+      const { row: id, field } = cell.dataset;
+      const lock = other(id, field);
+      if (lock) cell.dataset.editor = lock.email.split('@')[0];
+      else delete cell.dataset.editor;
+      const error = invalid.get(id + ':' + field);
+      if (error) cell.setAttribute('aria-invalid', 'true');
+      else cell.removeAttribute('aria-invalid');
+      box.firstElementChild.setAttribute('aria-invalid', String(!!error));
+      box.title = error?.label || '';
+      syncEditor(box, read(byId.get(id), field), paused() || !!lock);
+    }
+  }
+
+  function importRows(matrix) {
+    if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (matrix.length < rows.length)
+      throw new Error('Include every class row. Import cannot remove existing rows.');
+    if (matrix.length > 500) throw new Error('The class list can contain up to 500 rows.');
+    const next = matrix.map((cells, index) => {
+      const [position, name, short, ...values] = cells;
+      const label = 'Row ' + (index + 1);
+      if (cells.length !== columns.length || String(position).trim() !== String(index + 1)) {
+        throw new Error(label + ' must match its fixed Order. Use Export All as the template.');
+      }
+      const result = {
+        id: rows[index]?.id || crypto.randomUUID(),
+        name,
+        short,
+        levels: values.map((cell, i) => {
+          const value = String(cell).trim().toUpperCase();
+          if (!value) return null;
+          if (value === 'YES') return '';
+          if (ability.includes(value)) return value;
+          throw new Error(label + ', P' + (i + 1) + ' must be blank, Yes, HA, MA or LA.');
+        }),
+      };
+      for (const field of fields) {
+        const lock = other(result.id, field);
+        if (lock && read(result, field) !== read(rows[index], field)) {
+          throw new Error(label + ' is being edited by ' + lock.email + '. Try again after the edit.');
+        }
+      }
+      return result;
+    });
+    const invalid = errors(next);
+    if (invalid.length) throw new Error(invalid.map((item) => item.label).join('. '));
+    return next;
+  }
+
+  function mount() {
+    unlock();
+    table?.destroy();
+    get('restore').hidden = true;
+    table = sheet(grid, { key, columns, rows });
+    const mounted = table;
+    let preview;
+    get('excel').replaceChildren(
+      excelButton({
+        name: 'Classes',
+        rows,
+        columns,
+        sheet: table,
+        validate(matrix) {
+          importRows(matrix);
+          preview = JSON.stringify(rows);
+        },
+        async onImport(matrix) {
+          if (mounted !== table || preview !== JSON.stringify(rows))
+            throw new Error('Classes changed. Preview the workbook again.');
+          const next = importRows(matrix);
+          replace(next);
+          ctx.status('Workbook applied to your draft. Save changes to confirm.');
+        },
+      }),
+    );
+    paint();
+  }
+
+  // Update existing controls in place so editing never reapplies a sort or filter.
+  function replace(next) {
+    for (let i = 0; i < rows.length; i++) Object.assign(rows[i], next[i]);
+    const refit = next.length > rows.length && !table.visibleRows().length;
+    for (const row of next.slice(rows.length)) {
+      rows.push(row);
+      table.append(row);
+    }
+    changed();
+    if (refit) table.compact();
+  }
+
+  get('add').onclick = () => {
+    if (paused() || rows.length >= 500) return;
+    const row = blank();
+    rows.push(row);
+    table.append(row);
+    if (table.visibleRows().length === 1) table.compact();
+    changed();
+    const input = [...grid.querySelectorAll('td[data-field="name"] textarea')].at(-1);
+    if (input?.closest('td').dataset.row === row.id) input.focus();
+  };
+  get('compact').onclick = () => table.compact();
+  get('columns').onclick = (event) => table.columnsMenu(event.currentTarget);
+  get('count').onclick = () => {
+    get('errors').hidden = !get('errors').hidden;
+    paint();
+  };
+  get('restore').onclick = () => {
+    table.restore();
+    get('restore').hidden = true;
+    paint();
+  };
+  get('resume').onclick = () => {
+    try {
+      const next = applyChanges(base, JSON.parse(recovery));
+      recovery = null;
+      replace(next);
+    } catch (error) {
+      ctx.alert('Could not restore these changes. ' + error.message);
+    }
+  };
+  function reset() {
+    ctx.alert?.();
+    recovery = null;
+    edits = [];
+    remember();
+    base = structuredClone(ctx.plan.classes);
+    rows = structuredClone(base);
+    mount();
+  }
+  get('forget').onclick = reset;
+  get('discard').onclick = () => {
+    if (!busy && confirm('Discard all your unsaved class changes for this plan?')) reset();
+  };
+  get('save').onclick = async () => {
+    if (paused() || !edits.length || errors(rows).length) return;
+    busy = true;
+    unlock();
+    paint();
+    try {
+      await ctx.save({ base: structuredClone(base), classes: structuredClone(rows) });
+      if (destroyed) {
+        // A user may have navigated away while the save completed. Only clear the submitted draft.
+        try {
+          if (sessionStorage.getItem(key) === JSON.stringify(edits)) sessionStorage.removeItem(key);
+        } catch {
+          /* Storage was unavailable. */
+        }
+        return;
+      }
+      reset();
+      ctx.status('Classes saved.');
+    } catch (error) {
+      if (!destroyed) ctx.alert('Classes were not saved. ' + error.message);
+    } finally {
+      busy = false;
+      if (!destroyed) update();
+    }
+  };
+
+  function update() {
+    if (destroyed || ctx.plan?.id !== planId) return;
+    if (!ctx.online) unlock();
+    if (!busy && JSON.stringify(base) !== JSON.stringify(ctx.plan.classes)) {
+      const next = applyChanges(ctx.plan.classes, edits);
+      base = structuredClone(ctx.plan.classes);
+      if (!edits.length && !held) {
+        rows = next;
+        mount();
+      } else if (rows.every((row, i) => row.id === next[i]?.id)) {
+        replace(next);
+      } else {
+        rows = next;
+        mount();
+        changed();
+      }
+    } else paint();
+  }
+
+  try {
+    recovery = sessionStorage.getItem(key);
+  } catch {
+    storageWarning = true;
+  }
+  mount();
+  return {
+    update,
+    dirty: () => !!recovery || !!edits.length,
+    destroy() {
+      destroyed = true;
+      unlock();
+      table.destroy();
+      page.remove();
+    },
+  };
+}

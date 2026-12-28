@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GSiS Deploy · Plans</title>
+    <link rel="stylesheet" href="/deploy/base.css" />
+    <link rel="stylesheet" href="/deploy/table.css" />
+    <link rel="stylesheet" href="/deploy/classes.css" />
+    <script type="module" src="/deploy/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="crumbs">
+        <button id="menu" aria-label="Menu" aria-haspopup="dialog">☰</button
+        ><span id="path">GSiS › Deploy</span>
+        <button id="account" aria-haspopup="dialog" disabled>Account ▾</button>
+      </div>
+      <div class="bar">
+        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="#64d4c4" d="M2 10 18 2l16 8-16 8z" />
+          <path fill="#fff" d="M2 15l16 8 16-8v6l-16 8L2 21z" />
+          <path fill="#f6ba51" d="M2 25l16 8 16-8-16 11z" />
+        </svg>
+        <b>GSiS Deploy</b><small>V2</small><strong id="plan"></strong
+        ><span id="connection" role="status">Connecting…</span><span id="dirty" hidden>Unsaved</span
+        ><span id="history" aria-live="polite"></span>
+      </div>
+    </header>
+    <dialog id="drawer" aria-label="Deploy menu">
+      <div class="drawer-head">Deploy<button aria-label="Close menu">×</button></div>
+      <nav></nav>
+    </dialog>
+    <main>
+      <div id="notice" role="alert" hidden></div>
+      <h1>Plans</h1>
+      <div id="page">Loading plans…</div>
+    </main>
+  </body>
+</html>

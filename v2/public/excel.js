@@ -1,0 +1,129 @@
+import { button, modal, el } from './ui.js';
+let loader;
+function excel() {
+  if (!loader)
+    loader = new Promise((resolve, reject) => {
+      const script = el('script');
+      script.src = '/deploy/exceljs.min.js';
+      script.onload = () => resolve(window.ExcelJS);
+      script.onerror = () => {
+        loader = null;
+        reject(Error('Excel tools unavailable. Try again.'));
+      };
+      document.head.append(script);
+    });
+  return loader;
+}
+async function download(name, columns, rows) {
+  const lib = await excel();
+  const book = new lib.Workbook(),
+    tab = book.addWorksheet(name);
+  tab.views = [{ state: 'frozen', ySplit: 1 }];
+  tab.columns = columns.map((c) => ({
+    header: c.label,
+    width: Math.min(60, Math.max(13, c.label.length + 3, ...rows.map((r) => String(c.value(r)).length + 3))),
+  }));
+  for (const row of rows) tab.addRow(columns.map((c) => String(c.value(row) ?? '')));
+  tab.eachRow((row, i) =>
+    row.eachCell((cell) => {
+      cell.alignment = { wrapText: true, vertical: 'middle' };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: i === 1 ? 'FF154961' : i % 2 ? 'FFEAF3F9' : 'FFFFFFFF' },
+      };
+      if (i === 1) cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    }),
+  );
+  const link = el('a');
+  link.href = URL.createObjectURL(
+    new Blob([await book.xlsx.writeBuffer()], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+  );
+  link.download = name + '.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+async function read(file, headers) {
+  if (file.size > 2_000_000) throw Error('Choose a workbook smaller than 2 MB.');
+  const lib = await excel(),
+    book = new lib.Workbook();
+  await book.xlsx.load(await file.arrayBuffer());
+  const tab = book.worksheets[0];
+  if (
+    book.worksheets.length !== 1 ||
+    !tab ||
+    tab.rowCount < 2 ||
+    tab.rowCount > 501 ||
+    tab.columnCount !== headers.length
+  )
+    throw Error('Use one sheet with the Export All columns and up to 500 rows.');
+  const matrix = Array.from({ length: tab.rowCount }, (_, i) =>
+    headers.map((_, j) => {
+      const value = tab.getCell(i + 1, j + 1).value;
+      if (value != null && !['number', 'string'].includes(typeof value))
+        throw Error('Use plain values in row ' + (i + 1) + '.');
+      return String(value ?? '').trim();
+    }),
+  );
+  if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match Export All.');
+  return matrix;
+}
+export function excelButton({ name, rows, columns, sheet, validate, onImport }) {
+  return button('Excel', () => {
+    const m = modal(name + ' · Excel');
+    const cols = columns.filter((c) => c.value);
+    function exportChoice(label, visible) {
+      m.add(
+        button(label, async () => {
+          try {
+            const chosen = visible ? sheet.visibleColumns().filter((c) => c.value) : cols;
+            const list = visible ? sheet.visibleRows() : rows;
+            if (!chosen.length || !list.length) throw Error('No data to export.');
+            await download(name, chosen, list);
+            m.close();
+          } catch (e) {
+            m.error.textContent = e.message;
+          }
+        }),
+      );
+    }
+    exportChoice('Export All', false);
+    exportChoice('Export Visible', true);
+    if (onImport) {
+      const file = m.field('Import Excel', '', 'file');
+      file.accept = '.xlsx';
+      file.onchange = async () => {
+        if (!file.files.length) return;
+        try {
+          const headers = cols.map((c) => c.label);
+          const matrix = await read(file.files[0], headers);
+          validate(matrix);
+          const preview = modal('Preview classes', true);
+          const box = el('div', null, 'preview'),
+            table = el('table');
+          for (const [i, row] of [headers, ...matrix].entries()) {
+            const tr = el('tr');
+            row.forEach((v, j) => {
+              const td = el(i ? 'td' : 'th', v);
+              if (i && (!rows[i - 1] || String(cols[j].value(rows[i - 1])) !== v))
+                td.style.background = '#d4f5e9';
+              tr.append(td);
+            });
+            table.append(tr);
+          }
+          box.append(table);
+          preview.add(el('p', 'Changes are highlighted. Apply to your draft, then Save changes.'), box);
+          preview.submit('Apply to draft', () => onImport(matrix));
+          m.close();
+          preview.show();
+        } catch (e) {
+          m.error.textContent = e.message;
+          file.value = '';
+        }
+      };
+    }
+    m.show();
+  });
+}

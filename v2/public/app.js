@@ -1,0 +1,334 @@
+import { classes } from './classes.js';
+import { plans, audit } from './plans.js';
+import { el, modal } from './ui.js';
+const tree = {
+  Plans: null,
+  Settings: {
+    Program: [
+      'Classes',
+      'Venues',
+      'PAL',
+      'Subjects',
+      'Subject Load',
+      'Subject Type',
+      'Subject-Specifics',
+      'Fortnight Split',
+      'Departments',
+      'Committees',
+      'CCAs',
+      'PLTs',
+      'Events',
+    ],
+    Relief: null,
+    HR: [
+      'Appointments',
+      'Groups',
+      'Group Memberships',
+      'Offload Factors',
+      'Exclusions',
+      'Teachers',
+      'Span of Control',
+      'HR Terms',
+    ],
+  },
+  Deploy: ['IP', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
+  Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs', 'Layout'],
+  Audit: null,
+};
+const pages = { Plans: plans, Classes: classes, Audit: audit };
+const get = (id) => document.getElementById(id);
+const menu = get('drawer'),
+  root = get('page'),
+  history = [];
+const paths = {};
+let state,
+  selected,
+  page = 'Plans',
+  view,
+  ws,
+  currentLock,
+  retry,
+  version = 0,
+  writing = false,
+  changed = false;
+const clientId = crypto.randomUUID();
+const ctx = {
+  clientId,
+  locks: [],
+  online: false,
+  get plan() {
+    return state?.plans.find((p) => p.id === selected);
+  },
+  get user() {
+    return state.user;
+  },
+  get state() {
+    return state;
+  },
+  dirty(value) {
+    get('dirty').hidden = !value;
+  },
+  status(message) {
+    history.unshift(message);
+    history.length = Math.min(4, history.length);
+    get('history').textContent = history.join('   ·   ');
+    get('history').title = history.join('\n');
+  },
+  lock(rowId, field, planId = selected) {
+    if (
+      !ctx.online ||
+      ctx.locks.some(
+        (l) => l.planId === planId && l.rowId === rowId && l.field === field && l.clientId !== clientId,
+      )
+    )
+      return false;
+    currentLock = { planId, rowId, field };
+    signal('lock');
+    return true;
+  },
+  unlock(rowId, field) {
+    if (currentLock && (!rowId || (currentLock.rowId === rowId && currentLock.field === field))) {
+      signal('unlock');
+      currentLock = null;
+    }
+  },
+  save: (payload) => mutate('classes', { id: selected, ...payload }),
+  mutate,
+  load,
+  redraw: render,
+  get selected() {
+    return selected;
+  },
+  alert: (message) => notice(message),
+};
+function signal(type) {
+  if (currentLock && ws?.readyState === 1) ws.send(JSON.stringify({ type, ...currentLock }));
+}
+setInterval(() => signal('lock'), 5000);
+window.addEventListener('pagehide', () => {
+  ctx.unlock();
+  ws?.close();
+});
+window.addEventListener('blur', () => {
+  if (currentLock) document.activeElement?.blur();
+});
+function notice(msg = '') {
+  get('notice').textContent = msg;
+  get('notice').hidden = !msg;
+}
+function navigate(next) {
+  if (page === next) {
+    menu.close();
+    return;
+  }
+  if (next !== 'Plans' && !ctx.plan) {
+    notice('Load a plan first.');
+    menu.close();
+    return;
+  }
+  if (
+    page !== next &&
+    view?.dirty?.() &&
+    !confirm('Leave this page? Your private draft will remain in this tab.')
+  )
+    return;
+  page = next;
+  menu.close();
+  notice();
+  render();
+  window.scrollTo(0, 0);
+}
+function branches(parent, items, path = []) {
+  for (const [title, children] of Object.entries(
+    Array.isArray(items) ? Object.fromEntries(items.map((t) => [t, null])) : items,
+  )) {
+    const next = [...path, title];
+    if (children) {
+      const group = el('details');
+      group.append(el('summary', title));
+      branches(group, children, next);
+      parent.append(group);
+    } else {
+      const b = el('button', title);
+      b.disabled = !Object.hasOwn(pages, title);
+      if (!b.disabled) {
+        paths[title] = next;
+        b.dataset.page = title;
+        b.onclick = () => navigate(title);
+      }
+      parent.append(b);
+    }
+  }
+}
+branches(menu.querySelector('nav'), tree);
+get('menu').onclick = () => {
+  for (const item of menu.querySelectorAll('[data-page]')) {
+    if (page === item.dataset.page) {
+      item.setAttribute('aria-current', 'page');
+      for (let p = item.parentElement; p.tagName === 'DETAILS'; p = p.parentElement) p.open = true;
+    } else item.removeAttribute('aria-current');
+  }
+  menu.showModal();
+};
+menu.querySelector('button').onclick = () => menu.close();
+menu.onclick = (e) => {
+  if (e.target === menu && e.clientX > menu.getBoundingClientRect().right) menu.close();
+};
+get('account').onclick = () => {
+  const m = modal('Account');
+  m.add(el('strong', ctx.user.email), el('span', ctx.user.role === 'admin' ? 'Administrator' : 'KP'));
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
+    const link = el('a', 'Sign out', 'account-link');
+    link.href = '/cdn-cgi/access/logout';
+    m.add(link);
+  } else m.add(el('p', 'Local test session', 'muted'));
+  m.show();
+};
+function load(id) {
+  selected = id;
+  sessionStorage.setItem('gsis.plan.' + ctx.user.email, id);
+  notice();
+  ctx.status('Plan “' + ctx.plan.name + '” loaded');
+  render();
+}
+function render() {
+  view?.destroy();
+  view = null;
+  ctx.unlock();
+  ctx.dirty(false);
+  root.replaceChildren();
+  get('plan').textContent = ctx.plan?.name || '';
+  get('path').textContent = ['GSiS', 'Deploy', ...paths[page]].join('  ›  ');
+  document.querySelector('h1').textContent = page;
+  document.title = page + ' · GSiS Deploy';
+  view = pages[page](root, ctx);
+}
+async function request(op, data) {
+  const r = await fetch(
+    '/deploy/api/' + op,
+    data
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...data, clientId, expectedActor: ctx.user.email }),
+        }
+      : { cache: 'no-store' },
+  );
+  if (!r.headers.get('content-type')?.includes('application/json'))
+    throw Error('Session interrupted. Reload to sign in again.');
+  const result = await r.json();
+  if (!r.ok) throw Error(result.error || 'Could not complete the request.');
+  return result;
+}
+function accept(next) {
+  if (state && state.user.email !== next.user.email) {
+    location.reload();
+    return;
+  }
+  state = next;
+  if (selected && !ctx.plan) {
+    selected = null;
+    page = 'Plans';
+    notice('The loaded plan is no longer available.');
+    render();
+  }
+  get('plan').textContent = ctx.plan?.name || '';
+}
+async function sync() {
+  if (writing) {
+    changed = true;
+    return;
+  }
+  const seq = ++version;
+  const next = await request('state');
+  if (seq !== version) return;
+  accept(next);
+  view?.update();
+}
+async function mutate(op, data) {
+  if (!ctx.online || writing) throw Error('Wait for the current operation or reconnect.');
+  writing = true;
+  version++;
+  const old = new Set(state.plans.map((p) => p.id));
+  try {
+    const next = await request(op, data);
+    accept(next);
+    notice();
+    if (op === 'create' || op === 'duplicate') {
+      const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
+      if (created) load(created.id);
+      else render();
+    } else if (op !== 'classes' && op !== 'note') render();
+  } finally {
+    writing = false;
+    if (changed) {
+      changed = false;
+      sync().catch((e) => notice(e.message));
+    }
+  }
+}
+function online(value) {
+  ctx.online = value;
+  get('connection').textContent = value ? '' : 'Offline';
+  view?.update();
+}
+function connect() {
+  let connected = false;
+  clearTimeout(retry);
+  const url = new URL('/deploy/api/live', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('clientId', clientId);
+  const socket = new WebSocket(url);
+  ws = socket;
+  socket.onmessage = async (e) => {
+    if (socket !== ws) return;
+    const message = JSON.parse(e.data);
+    try {
+      if (message.type === 'locks') {
+        ctx.locks = message.locks;
+        if (!connected) {
+          connected = true;
+          await sync();
+          if (ws === socket && socket.readyState === 1) online(true);
+        } else view?.update();
+      } else if (message.type === 'changed') await sync();
+    } catch (err) {
+      notice(err.message);
+      socket.close();
+    }
+  };
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    connected = false;
+    ctx.locks = [];
+    currentLock = null;
+    online(false);
+    retry = setTimeout(connect, 2000);
+  };
+}
+window.addEventListener('offline', () => {
+  ctx.locks = [];
+  currentLock = null;
+  online(false);
+  ws?.close();
+});
+window.addEventListener('online', () => {
+  if (!ws || ws.readyState >= 2) connect();
+});
+async function start() {
+  try {
+    state = await request('state');
+    selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
+    if (!ctx.plan) selected = null;
+    get('account').disabled = false;
+    get('account').textContent = ctx.user.email + ' ▾';
+    ctx.status(ctx.plan ? 'Plan “' + ctx.plan.name + '” loaded' : 'Plans loaded');
+    render();
+    connect();
+  } catch (e) {
+    notice(e.message);
+    root.replaceChildren();
+    get('connection').textContent = 'Unavailable';
+  }
+}
+start();

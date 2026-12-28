@@ -1,0 +1,222 @@
+.sheet-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  isolation: isolate;
+}
+.sheet-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  max-width: none;
+  color: #17324b;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.sheet-grid :is(td, th) {
+  position: relative;
+  box-sizing: border-box;
+  max-width: min(24rem, 80vw);
+  padding: 0.34rem 0.5rem;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  border: 0 solid #c7d7e3;
+  border-width: 0 1px 1px 0;
+  background: white;
+}
+.sheet-grid tr[hidden],
+.sheet-menu [hidden] {
+  display: none;
+}
+.sheet-grid tbody tr:nth-child(even of :not([hidden])) td {
+  background: #eaf3f9;
+}
+.sheet-grid tbody tr.sheet-inactive td {
+  color: #454b50;
+  background: #e2e5e8;
+}
+.sheet-grid .sheet-inactive :is(input, textarea, select) {
+  color: inherit;
+}
+.sheet-grid thead {
+  position: relative;
+  z-index: 4;
+}
+.sheet-grid th {
+  color: white;
+  background: #154961;
+  padding: 0;
+  border-color: #467185;
+  text-align: left;
+}
+.sheet-grid th button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 0.55rem;
+  padding: 0.5rem;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-weight: 700;
+  color: white;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sheet-grid th button:hover {
+  background: #246383;
+}
+.sheet-grid th button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -3px;
+}
+.sheet-grid th.sheet-filtered {
+  background: #076049;
+  box-shadow: inset 0 -3px #65f2bc;
+}
+.sheet-grid .sheet-pin {
+  position: sticky;
+  z-index: 2;
+  box-shadow: 2px 0 1px #15496129;
+}
+.sheet-grid .sheet-folded {
+  min-width: 20px;
+  max-width: 20px;
+  width: 20px;
+  padding: 0;
+  font-size: 0;
+  overflow: hidden;
+}
+.sheet-grid .sheet-folded button {
+  justify-content: center;
+  padding: 0;
+  min-width: 0;
+  height: 34px;
+  font-size: 14px;
+}
+.sheet-grid td.sheet-folded > * {
+  display: none;
+}
+.sheet-grid td :is(input:not([type='checkbox'], [type='radio']), textarea) {
+  field-sizing: content;
+  min-width: min(6ch, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+.sheet-grid td[data-warning] {
+  box-shadow: inset 0 0 0 2px #cd8c00;
+}
+.sheet-grid td[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 2px #cf142b;
+}
+.sheet-grid td[data-editor]:not(.sheet-folded) {
+  outline: 3px solid #eb742b;
+  outline-offset: -1px;
+  z-index: 3;
+}
+.sheet-grid td[data-editor]:not(.sheet-folded)::after {
+  content: attr(data-editor) ' is editing';
+  position: absolute;
+  inset: 1px 1px auto auto;
+  max-width: calc(100% - 2px);
+  color: white;
+  background: #b54708;
+  font:
+    bold 11px/1.15 system-ui,
+    sans-serif;
+  padding: 1px 3px;
+  pointer-events: none;
+}
+dialog.sheet-menu {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid #c9d6dc;
+  border-radius: 7px;
+  background: white;
+  color: #193344;
+  padding: 0;
+  width: min(300px, 96vw);
+  max-height: min(515px, 95dvh);
+  box-shadow: 0 5px 22px #122e432b;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+.sheet-menu::backdrop {
+  background: transparent;
+}
+.sheet-menu > div {
+  padding: 8px 12px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.sheet-menu :is(button, select, input:not([type='checkbox'])) {
+  font: inherit;
+  color: inherit;
+  background: white;
+  padding: 5px 6px;
+  border: 1px solid #b4c2cb;
+  border-radius: 4px;
+  min-width: 0;
+}
+.sheet-menu button,
+.sheet-menu select,
+.sheet-menu label {
+  cursor: pointer;
+}
+.sheet-menu > div > button {
+  border-color: transparent;
+  text-align: left;
+}
+.sheet-menu :is(button, label):hover {
+  background: #eaf3f9;
+}
+.sheet-menu label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px;
+  overflow-wrap: anywhere;
+}
+.sheet-values {
+  max-height: 145px;
+  overflow: auto;
+}
+.sheet-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sheet-tools button {
+  border: none;
+  color: #185ca5;
+  text-decoration: underline;
+}
+.sheet-tools small {
+  margin-left: auto;
+}
+.sheet-menu footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  background: white;
+  border-top: 1px solid #d7e0e6;
+  padding: 10px 0;
+}
+.sheet-menu footer button {
+  padding: 6px 16px;
+}
+.sheet-menu footer button:last-child {
+  background: #14663f;
+  color: white;
+}

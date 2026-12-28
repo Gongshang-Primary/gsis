@@ -1,0 +1,88 @@
+.classes {
+  min-width: 0;
+}
+.classes-actions,
+.class-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.classes-actions {
+  margin-inline-start: auto;
+}
+.class-counts {
+  margin: 0.85rem 0;
+  gap: 0.5rem 1rem;
+  font-variant-numeric: tabular-nums;
+  color: #38576a;
+}
+.class-counts b {
+  color: #103c59;
+  margin-inline-start: 0.2rem;
+}
+.classes [data-count],
+.classes [data-errors] button {
+  color: #a61d2e;
+  border-color: #c65a64;
+}
+.classes [data-errors]:not([hidden]) {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-block: 0.5rem;
+}
+.classes [data-recovery]:not([hidden]),
+.classes [data-note]:not(:empty) {
+  padding: 0.7rem;
+  margin-top: 0.5rem;
+  color: #6c4303;
+  background: #fff5dc;
+  border-inline-start: 3px solid #c87708;
+}
+.class-editor {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.class-editor textarea,
+.class-editor select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 0.2rem;
+  padding: 0.25rem;
+  min-height: 1.9rem;
+}
+.classes .sheet-grid .class-editor textarea {
+  field-sizing: content;
+  resize: none;
+  min-width: 8ch;
+  max-width: min(32ch, 100%);
+  flex: 1 0 auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.classes .sheet-grid td[data-field='name'] .class-editor textarea {
+  min-width: 13ch;
+}
+.class-editor select {
+  width: 4.2em;
+}
+.class-editor select:disabled {
+  opacity: 0.5;
+}
+.class-editor input[type='checkbox'] {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: #0c6181;
+}
+.class-editor :is(textarea, select):enabled:hover {
+  border-color: #8faec1;
+}
+.class-editor :is(textarea, select):focus {
+  background: white;
+  outline: 2px solid #1673a6;
+}

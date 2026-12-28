@@ -1,0 +1,198 @@
+import { mergeClasses, Problem, string } from './classes.mjs';
+
+const adminOnly = new Set(['publish', 'delete', 'refresh']);
+export const operations = [
+  'create',
+  'duplicate',
+  'rename',
+  'delete',
+  'note',
+  'publish',
+  'refresh',
+  'classes',
+];
+
+function date(value = '') {
+  if (value === '') return '';
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    !Number.isFinite(Date.parse(value)) ||
+    new Date(value).toISOString().slice(0, 10) !== value
+  ) {
+    throw new Problem('Enter a valid date.');
+  }
+  return value;
+}
+
+function metadata(body, fallback, plans) {
+  const name = string(body.name);
+  if (!name) throw new Problem('Enter a plan name.');
+  if (plans.some((p) => p.id !== fallback?.id && p.name.toLowerCase() === name.toLowerCase())) {
+    throw new Problem('This plan name already exists.');
+  }
+  const start = date(body.start ?? fallback?.start);
+  const end = date(body.end ?? fallback?.end);
+  if (start && end && end < start) throw new Problem('End date must be on or after start date.');
+  return { name, start, end };
+}
+
+// The caller holds a synchronous SQLite transaction throughout each mutation.
+// Audit lives separately so long histories do not expand a single plan row.
+export class Store {
+  constructor(sql, venuesJSON) {
+    this.venuesJSON = venuesJSON;
+    this.sql = sql;
+    sql.exec('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
+    sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
+    sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
+  }
+
+  sourceVenues() {
+    if (!this.venuesJSON) return null;
+    try {
+      const values = JSON.parse(this.venuesJSON);
+      if (
+        !Array.isArray(values) ||
+        !values.every((value) =>
+          typeof value === 'string' ? value.trim() : typeof value?.name === 'string' && value.name.trim(),
+        )
+      )
+        return null;
+      return values;
+    } catch {
+      return null;
+    }
+  }
+
+  read(user) {
+    const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
+    const byId = new Map(plans.map((p) => [p.id, p]));
+    for (const record of this.sql.exec('SELECT plan, data FROM audit ORDER BY rowid DESC')) {
+      byId.get(record.plan)?.audit.push(JSON.parse(record.data));
+    }
+    const [published] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+    return {
+      user,
+      plans,
+      published: published ? JSON.parse(published.data) : null,
+      venues: this.sourceVenues() ?? [],
+    };
+  }
+
+  apply(user, action, body, locks = []) {
+    if (!operations.includes(action)) throw new Problem('Unknown operation.', 404);
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw new Problem('Expected a JSON object.');
+    if (adminOnly.has(action) && user.role !== 'admin')
+      throw new Problem('Administrator access required.', 403);
+    if (body.expectedActor !== user.email) throw new Problem('Account changed. Reload before saving.', 403);
+    const { plans, published } = this.read(user);
+    const source = plans.find((p) => p.id === body.id);
+    if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
+    if (!['create', 'classes', 'note'].includes(action) && body.revision !== source.revision) {
+      throw new Problem('This plan has changed. Review the latest version and try again.', 409);
+    }
+    const checkLock = (rowId, field) => {
+      if (
+        locks.some(
+          (lock) =>
+            lock.planId === body.id &&
+            lock.rowId === rowId &&
+            lock.field === field &&
+            (lock.clientId !== body.clientId || lock.email !== user.email),
+        )
+      ) {
+        throw new Problem('Another user is editing this cell.', 409);
+      }
+    };
+    let plan = source;
+    let detail;
+    switch (action) {
+      case 'create':
+      case 'duplicate': {
+        const original = action === 'duplicate' ? source : null;
+        const defaults = original && { start: original.start, end: original.end };
+        plan = {
+          id: crypto.randomUUID(),
+          revision: 0,
+          ...metadata(body, defaults, plans),
+          note: original?.note ?? string(body.note ?? '', 10000),
+          classes: original?.classes ?? [],
+          venues: original?.venues ?? [],
+          audit: [],
+        };
+        if (original) {
+          this.sql.exec(
+            'INSERT INTO audit(plan, data) SELECT ?, data FROM audit WHERE plan=? ORDER BY rowid',
+            plan.id,
+            original.id,
+          );
+          detail = 'Copied ' + original.name + ' at revision ' + original.revision + ' as ' + plan.name;
+        } else detail = plan.name;
+        break;
+      }
+      case 'rename': {
+        const next = metadata(body, plan, plans);
+        detail =
+          JSON.stringify({ name: plan.name, start: plan.start, end: plan.end }) +
+          ' → ' +
+          JSON.stringify(next);
+        Object.assign(plan, next);
+        break;
+      }
+      case 'note':
+        checkLock(plan.id, 'note');
+        detail = JSON.stringify(plan.note) + ' → ';
+        plan.note = string(body.note ?? '', 10000);
+        detail += JSON.stringify(plan.note);
+        break;
+      case 'classes': {
+        const { rows, changes } = mergeClasses(plan.classes, body, checkLock);
+        if (!changes.length) return this.read(user);
+        plan.classes = rows;
+        detail = changes.join('\n');
+        break;
+      }
+      case 'refresh': {
+        const venues = this.sourceVenues();
+        if (!venues) throw new Problem('No valid venue source is configured. No changes were made.', 503);
+        plan.venues = venues;
+        detail = 'Refreshed ' + venues.length + ' venues';
+        break;
+      }
+      case 'publish':
+        detail = 'Published snapshot of ' + plan.name;
+        break;
+      case 'delete':
+        if (published?.id === plan.id) throw new Problem('Cannot delete the published plan.', 409);
+        if (locks.some((lock) => lock.planId === plan.id))
+          throw new Problem('This plan is being edited.', 409);
+        this.sql.exec('DELETE FROM plans WHERE id=?', plan.id);
+        this.sql.exec('DELETE FROM audit WHERE plan=?', plan.id);
+        return this.read(user);
+    }
+    plan.revision++;
+    const event = {
+      sourcePlanId: action === 'duplicate' ? source.id : plan.id,
+      at: new Date().toISOString(),
+      actor: user.email,
+      action,
+      detail,
+    };
+    this.sql.exec(
+      'INSERT INTO plans(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
+      plan.id,
+      JSON.stringify({ ...plan, audit: [] }),
+    );
+    this.sql.exec('INSERT INTO audit(plan,data) VALUES(?,?)', plan.id, JSON.stringify(event));
+    if (action === 'publish') {
+      this.sql.exec(
+        'INSERT INTO publications(data) VALUES(?)',
+        JSON.stringify({ ...plan, audit: [], publishedAt: event.at, publishedBy: user.email }),
+      );
+    }
+    return this.read(user);
+  }
+}
