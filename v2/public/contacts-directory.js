@@ -29,6 +29,7 @@ const labels = {
 };
 const organisationKeys = ['dept', 'comm', 'cca', 'plt', 'events', 'duties'];
 const fromPlan = new Set(['levels', 'subjects', 'formTeacher', ...organisationKeys]);
+const primaryLevels = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const compare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
 const mailKeys = ['gsps', 'icon', 'ces'];
@@ -96,6 +97,27 @@ export function compareStaff(a, b) {
   );
 }
 
+// Keep class names paired with their FT level. Other lessons and TGs do not confer form responsibility.
+function formOptions(person) {
+  const assignments = (person.teachingAssignments || []).filter((a) => a.subject === 'FT');
+  const levels = (person.ftLevels || []).map(asLevel);
+  const options = new Set(levels);
+  const names = tokens(person.formTeacher);
+  for (const [i, a] of assignments.entries()) {
+    const level = asLevel(a.level);
+    options.add(level);
+    const name = String(a.groupName ?? '').trim() || names[i];
+    if (name) options.add(level + ' · ' + name);
+  }
+  if (!assignments.length) {
+    names.forEach((name, i) => {
+      const level = levels.length === 1 ? levels[0] : levels[i];
+      if (level) options.add(level + ' · ' + name);
+    });
+  }
+  return [...options];
+}
+
 // Only directory fields appear in search, clipboard, exports and details.
 function directoryRow(p, state, keys) {
   const teaching = (p.teachingAssignments || []).map((a) => ({
@@ -117,7 +139,7 @@ function directoryRow(p, state, keys) {
   const values = {
     groups: p.groups || [],
     birthday: [months[Number(p.monthOfBirth) - 1]].filter(Boolean),
-    formTeacher: p.ftLevels || teaching.filter((a) => a.subject === 'FT').map((a) => a.level),
+    formTeacher: formOptions(p),
   };
   for (const key of organisationKeys) {
     values[key] = (state.organisations?.[key] || [])
@@ -558,32 +580,56 @@ export function renderDirectory(root, state, { status }) {
       show.textContent = 'Show ' + n + (n === 1 ? ' contact' : ' contacts');
       reset.disabled = !Object.keys(draft).length;
     }
+    function choice(value, label = value, level) {
+      const option = check(label, draft[key]?.values.includes(value), (yes) => {
+        const values = new Set(draft[key]?.values);
+        // A whole level and a narrower selection from that level are alternatives.
+        if (yes && level) {
+          if (value === level) {
+            for (const v of values) if (v.startsWith(level + ' · ')) values.delete(v);
+          } else values.delete(level);
+        }
+        if (yes) values.add(value);
+        else values.delete(value);
+        if (values.size) draft[key] = { values: [...values], all };
+        else delete draft[key];
+        if (level) {
+          for (const input of list.querySelectorAll('input')) input.checked = values.has(input.value);
+        }
+        update();
+      });
+      option.querySelector('input').value = value;
+      return option;
+    }
     function populate() {
       const options =
         key === 'birthday'
           ? months
-          : key === 'levels' || key === 'formTeacher'
-            ? ['P1', 'P2', 'P3', 'P4', 'P5', 'P6']
+          : key === 'levels'
+            ? primaryLevels
             : unique([
                 ...rows.filter((r) => settings.inactive || !r.inactive).flatMap((r) => r.values[key]),
                 ...(key === 'subjects' ? (state.subjectHeaders || []).map(asSubject) : []),
                 ...(state.organisations?.[key] || []).map((g) => g.name),
                 ...(draft[key]?.values || []),
               ]);
-      list.replaceChildren(
-        ...options
-          .filter((v) => normal(v).includes(normal(find.value)))
-          .map((v) =>
-            check(v, draft[key]?.values.includes(v), (yes) => {
-              const values = new Set(draft[key]?.values);
-              if (yes) values.add(v);
-              else values.delete(v);
-              if (values.size) draft[key] = { values: [...values], all };
-              else delete draft[key];
-              update();
-            }),
-          ),
-      );
+      const query = normal(find.value);
+      const results = options.filter((v) => normal(v).includes(query));
+      if (key === 'formTeacher') {
+        list.replaceChildren();
+        for (const level of primaryLevels) {
+          const prefix = level + ' · ';
+          const classes = results.filter((v) => v.startsWith(prefix));
+          const whole = 'All ' + level;
+          if (!classes.length && !normal(whole).includes(query)) continue;
+          const group = el('div', null, 'directory-form-level');
+          group.append(
+            choice(level, whole, level),
+            ...classes.map((v) => choice(v, v.slice(prefix.length), level)),
+          );
+          list.append(group);
+        }
+      } else list.replaceChildren(...results.map((v) => choice(v)));
       if (!list.childElementCount) list.append(el('p', 'No matching values.', 'muted'));
       list.scrollTop = 0;
       update();
@@ -596,6 +642,7 @@ export function renderDirectory(root, state, { status }) {
       categories.hidden = !!k;
       modes.hidden = !k;
       list.hidden = find.hidden = !k;
+      find.placeholder = k === 'formTeacher' ? 'Find a class or level' : 'Find a value';
       find.value = '';
       if (k) populate();
       else update();

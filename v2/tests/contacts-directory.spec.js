@@ -48,10 +48,16 @@ async function openDirectory(page, prefix, width) {
       state.deploymentPending = false;
       state.deploymentAvailable = true;
       state.people[0].teachingAssignments = [
-        { subject: 'EL', level: 1 },
+        { subject: 'EL', level: 1, groupName: '1C' },
+        { subject: 'FT', level: 1, groupName: '1B' },
         { subject: 'Sci', level: 2 },
       ];
-      state.people[1].teachingAssignments = [{ subject: 'Sci', level: 1 }];
+      state.people[0].formTeacher = '1B';
+      state.people[0].ftLevels = ['P1'];
+      state.people[1].teachingAssignments = [
+        { subject: 'Sci', level: 1 },
+        { subject: 'FT', level: 1, groupName: '1A' },
+      ];
       state.people[1].formTeacher = '1A';
       state.people[1].ftLevels = ['P1'];
       window.dispose = show();
@@ -176,3 +182,45 @@ test('live preview includes sheet filters', async ({ page }) => {
   await page.getByLabel('SL', { exact: true }).check();
   await expect(button(page, 'Show 0 contacts')).toBeVisible();
 });
+
+for (const [prefix, width] of [
+  ['/temp/', 360],
+  ['/contacts/', 1200],
+]) {
+  test('FT offers specific form classes and whole levels at ' + width, async ({ page }) => {
+    await openDirectory(page, prefix, width);
+    await page.evaluate(() => window.deploymentReady());
+    const dialog = page.getByRole('dialog');
+    const rows = page.locator('tbody tr:visible');
+    const option = (name) => dialog.getByRole('checkbox', { name, exact: true });
+    await button(page, '+ Add filter').click();
+    await button(dialog, 'FT').click();
+    await expect(option('1A')).toHaveCount(1);
+    await expect(option('1B')).toBeVisible();
+    await expect(option('1C')).toHaveCount(0);
+    await option('1B').check();
+    await button(dialog, 'Show 1 contact').click();
+    await expect(rows).toContainText('Alpha');
+    await button(page, 'Edit FT').click();
+    const find = dialog.getByRole('searchbox');
+    await find.fill('1a');
+    await expect(option('1B')).toHaveCount(0);
+    await option('1A').check();
+    await button(dialog, 'Show 2 contacts').click();
+    await button(page, 'Edit FT').click();
+    await button(dialog, 'Match ALL').click();
+    await expect(button(dialog, 'Show 0 contacts')).toBeVisible();
+    await option('1B').uncheck();
+    await option('All P1').check();
+    await expect(option('1A')).not.toBeChecked();
+    await expect(button(dialog, 'Show 2 contacts')).toBeVisible();
+    await option('1A').check();
+    await expect(option('All P1')).not.toBeChecked();
+    await button(dialog, 'Show 1 contact').click();
+    await expect(rows).toContainText('Beta');
+    await button(page, 'Edit FT').click();
+    await option('1A').uncheck();
+    await button(dialog, 'Show 2 contacts').click();
+    await expect(rows).toHaveCount(2);
+  });
+}

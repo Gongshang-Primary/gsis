@@ -438,6 +438,25 @@
   padding-inline: 9px;
   gap: 10px;
 }
+.directory-form-level {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.directory-form-level label {
+  border: 1px solid #dae3ea;
+  border-radius: 5px;
+  gap: 7px;
+}
+.directory-form-level label:first-child {
+  grid-column: 1 / -1;
+  background: #eaf3f9;
+  font-weight: 650;
+}
+.directory-form-level label:has(:checked) {
+  border-color: #69afa5;
+}
 .directory-filters footer {
   justify-content: space-between;
 }
