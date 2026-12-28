@@ -15,11 +15,7 @@ function rolePicker(dialog, current) {
   label.append(select);
   dialog.add(
     label,
-    el(
-      'p',
-      'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
-      'muted',
-    ),
+    el('p', 'Only Admins and Power Users can open Deploy. The User role does not grant entry.', 'muted'),
   );
   return select;
 }
@@ -52,7 +48,7 @@ export function users(root, ctx) {
     return control;
   }
 
-  function edit(operation, member) {
+  function edit(operation, member, imported) {
     const add = operation === 'add';
     const remove = operation === 'remove';
     const title = add ? 'Add users' : remove ? 'Remove user' : 'Change role';
@@ -72,13 +68,14 @@ export function users(root, ctx) {
         ),
       );
     } else {
-      m.add(
-        el('strong', member.email, 'user-identity'),
-        el('p', 'Current role · ' + roleName(member.role)),
-      );
+      m.add(el('strong', member.email, 'user-identity'), el('p', 'Current role · ' + roleName(member.role)));
       if (remove) m.add(el('p', 'This user will lose access to Deploy.'));
     }
     const picker = remove ? null : rolePicker(m, member?.role);
+    if (imported) {
+      emails.value = imported.emails.join('; ');
+      picker.value = imported.role;
+    }
     m.submit(add ? title : remove ? 'Confirm removal' : 'Confirm change', async () => {
       if (member && picker?.value === member.role) throw Error('Select a different role.');
       const list = add
@@ -113,8 +110,49 @@ export function users(root, ctx) {
     action('Add users', () => edit('add'), false, 'primary'),
     el('span', admins + ' admins · Minimum 2', 'users-minimum'),
   );
+  function additions(matrix) {
+    if (!ctx.online || ctx.state.access?.revision !== revision)
+      throw Error('Reconnect and check the current directory.');
+    const seen = new Set(),
+      emails = [];
+    let role;
+    for (const [name, raw, label] of matrix) {
+      const email = raw.toLowerCase();
+      if (
+        !/^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?@gsps\.edu\.sg$/.test(email) ||
+        email.includes('..') ||
+        email.length > 76 ||
+        seen.has(email)
+      )
+        throw Error('Use unique school email addresses.');
+      seen.add(email);
+      if (name && name !== alias(email)) throw Error('Leave User blank or match the email alias.');
+      const selected = Object.keys(roles).find((key) => roles[key].toLowerCase() === label.toLowerCase());
+      if (!selected) throw Error('Use User, Power User or Admin.');
+      const existing = members.find((m) => m.email === email);
+      if (existing) {
+        if (existing.role !== selected) throw Error('Use Change role to update an existing user.');
+        continue;
+      }
+      if (role && role !== selected) throw Error('Add one role per workbook.');
+      role = selected;
+      emails.push(email);
+    }
+    if (!emails.length) throw Error('No new users to add.');
+    return { role, emails };
+  }
   const directory = userTable(root, toolbar, {
     name: 'Users',
+    hint: 'Enter Email and Role for new users. Leave User blank. Add one role per import.',
+    previewText: 'Review new accounts. Access changes only after you confirm Add users.',
+    applyLabel: 'Review additions',
+    validate(matrix) {
+      const { emails, role } = additions(matrix);
+      return emails.map((email) => [alias(email), email, roleName(role)]);
+    },
+    onImport(matrix) {
+      edit('add', null, additions(matrix));
+    },
     key: 'users:' + ctx.user.email,
     rows: members.map((m) => ({ ...m, id: m.email })),
     columns: [

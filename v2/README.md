@@ -2,6 +2,12 @@
 
 This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject Type, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
 
+## Excel templates
+
+On editable sheets, Export Blank creates a single worksheet with all headers, including collapsed columns, and no data. Export All includes data. Export Visible respects the current view. Fill in the template outside Deploy, import it on the intended page, review the highlights, then apply and save. Omitted rows remain untouched. Blank editable fields in supplied rows clear values where permitted.
+
+Use fixed Order for Classes, Subjects and Subject Type. Use Level for Subject Load and unit number for Venues. New ordered rows must continue the sequence. Plans accepts notes for existing plans with Save note per row. Users accepts new accounts for one role per batch with administrator confirmation. Plan history, access history and the spatial Layout report remain read only.
+
 ## Subjects
 
 Each Plan owns the ordered subject rows. New Plans and drafts without a subject list start with the 30 suggestions in server/subjects.mjs. Editing the long or short name preserves the row ID. Use the ID for links and the saved row order for display. Sorting and filtering affect only the current user’s view. Duplicate copies the saved list independently.
@@ -12,7 +18,7 @@ Power Users and Administrators can set Class only, TG only or Both for each subj
 
 ### Subject Load
 
-The six rows P1 to P6 start blank. Columns follow saved Subjects in fixed order and use each subject ID for edits and locks. A new subject starts blank at every level. Renaming a subject keeps its values. Enter zero, whole periods, half periods or n/a. Clear the cell to return to blank. Duplicate copies the saved loads independently. Excel import checks the selected Plan’s headers and all six levels before staging changes.
+The six rows P1 to P6 start blank. Columns follow saved Subjects in fixed order and use each subject ID for edits and locks. A new subject starts blank at every level. Renaming a subject keeps its values. Enter zero, whole periods, half periods or n/a. Clear the cell to return to blank. Duplicate copies the saved loads independently. Excel import checks the selected Plan’s headers and supplied levels before staging changes.
 
 ## Venues and PAL
 

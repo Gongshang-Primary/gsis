@@ -204,7 +204,41 @@ export function plans(root, ctx) {
   ];
   let table;
   if (rows.length) {
-    table = tools(toolbar, { name: 'Plans', key: 'plans:' + ctx.user.email, rows, columns });
+    function noteUpdates(matrix) {
+      const changes = new Map();
+      for (const [label, state, value] of matrix) {
+        const matches = rows.filter((p) => columns[0].value(p) === label || p.name === label);
+        if (matches.length !== 1 || changes.has(matches[0].id))
+          throw Error('Use each existing Plan name once.');
+        const plan = matches[0];
+        if (state && state !== status(plan)) throw Error('Plan status is read only.');
+        if (value.length > 10000) throw Error('Notes must fit within 10000 characters.');
+        const { area } = notes.get(plan.id);
+        if (!ctx.online || area.disabled || area.readOnly || area.value !== plan.note)
+          throw Error('Finish edits to ' + plan.name + ' first.');
+        changes.set(plan.id, value);
+      }
+      return changes;
+    }
+    table = tools(toolbar, {
+      name: 'Plans',
+      key: 'plans:' + ctx.user.email,
+      rows,
+      columns,
+      hint: 'Use existing Plan names. Leave Status blank. Import updates notes only.',
+      previewText: 'Apply notes to your draft. Use Save note on each changed Plan.',
+      validate(matrix) {
+        const changes = noteUpdates(matrix);
+        return rows.map((p) => [columns[0].value(p), status(p), changes.get(p.id) ?? p.note]);
+      },
+      onImport(matrix) {
+        for (const [id, value] of noteUpdates(matrix)) {
+          const { area } = notes.get(id);
+          area.value = value;
+          area.oninput();
+        }
+      },
+    });
   } else {
     const empty = el('div', null, 'empty');
     empty.append(el('h2', 'No plans yet'), el('p', 'Choose New plan to start.', 'muted'));

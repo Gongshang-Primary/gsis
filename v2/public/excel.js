@@ -14,7 +14,7 @@ function excel() {
     });
   return loader;
 }
-async function download(name, columns, rows) {
+async function download(name, columns, rows, blank) {
   const lib = await excel();
   const book = new lib.Workbook(),
     tab = book.addWorksheet(name);
@@ -42,7 +42,7 @@ async function download(name, columns, rows) {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }),
   );
-  link.download = name + '.xlsx';
+  link.download = name + (blank ? ' Template' : '') + '.xlsx';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
@@ -55,11 +55,11 @@ async function read(file, headers) {
   if (
     book.worksheets.length !== 1 ||
     !tab ||
-    tab.rowCount < 2 ||
+    tab.rowCount < 1 ||
     tab.rowCount > 501 ||
     tab.columnCount !== headers.length
   )
-    throw Error('Use one sheet with the Export All columns and up to 500 rows.');
+    throw Error('Use one sheet with the template columns and up to 500 rows.');
   const matrix = Array.from({ length: tab.rowCount }, (_, i) =>
     headers.map((_, j) => {
       const value = tab.getCell(i + 1, j + 1).value;
@@ -68,21 +68,33 @@ async function read(file, headers) {
       return String(value ?? '').trim();
     }),
   );
-  if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match Export All.');
-  return matrix;
+  if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match the template.');
+  const filled = matrix.filter((row) => row.some(Boolean));
+  if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
+  return filled;
 }
-export function excelButton({ name, rows, columns, sheet, validate, onImport }) {
-  return button('Excel', () => {
+export function excelButton({
+  name,
+  rows,
+  columns,
+  sheet,
+  validate,
+  onImport,
+  hint,
+  applyLabel,
+  previewText,
+}) {
+  const sheetButton = button('Excel', () => {
     const m = modal(name + ' · Excel');
     const cols = columns.filter((c) => c.value);
-    function exportChoice(label, visible) {
+    function exportChoice(label, visible, blank = false) {
       m.add(
         button(label, async () => {
           try {
             const chosen = visible ? sheet.visibleColumns().filter((c) => c.value) : cols;
-            const list = visible ? sheet.visibleRows() : rows;
-            if (!chosen.length || !list.length) throw Error('No data to export.');
-            await download(name, chosen, list);
+            const list = blank ? [] : visible ? sheet.visibleRows() : rows;
+            if (!chosen.length || (visible && !list.length)) throw Error('No data to export.');
+            await download(name, chosen, list, blank);
             m.close();
           } catch (e) {
             m.error.textContent = e.message;
@@ -93,13 +105,17 @@ export function excelButton({ name, rows, columns, sheet, validate, onImport }) 
     exportChoice('Export All', false);
     exportChoice('Export Visible', true);
     if (onImport) {
+      exportChoice('Export Blank', false, true);
+      if (hint) m.add(el('small', hint));
       const file = m.field('Import Excel', '', 'file');
       file.accept = '.xlsx';
       file.onchange = async () => {
         if (!file.files.length) return;
         try {
           const headers = cols.map((c) => c.label);
-          const matrix = await read(file.files[0], headers);
+          const selected = file.files[0];
+          const matrix = await read(selected, headers);
+          if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
           const previewRows = validate(matrix) ?? matrix;
           const preview = modal('Preview ' + name.toLowerCase(), true);
           const box = el('div', null, 'preview'),
@@ -115,8 +131,14 @@ export function excelButton({ name, rows, columns, sheet, validate, onImport }) 
             table.append(tr);
           }
           box.append(table);
-          preview.add(el('p', 'Changes are highlighted. Apply to your draft, then Save changes.'), box);
-          preview.submit('Apply to draft', () => onImport(matrix));
+          preview.add(
+            el('p', previewText || 'Changes are highlighted. Apply to your draft, then Save changes.'),
+            box,
+          );
+          preview.submit(applyLabel || 'Apply to draft', () => {
+            if (!sheetButton.isConnected) throw Error('Page changed. Preview the workbook again.');
+            return onImport(matrix);
+          });
           m.close();
           preview.show();
         } catch (e) {
@@ -127,4 +149,5 @@ export function excelButton({ name, rows, columns, sheet, validate, onImport }) 
     }
     m.show();
   });
+  return sheetButton;
 }

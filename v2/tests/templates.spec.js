@@ -1,0 +1,110 @@
+import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
+const button = (p, name) => p.getByRole('button', { name, exact: true });
+async function blank(p) {
+  await button(p, 'Excel').first().click();
+  const event = p.waitForEvent('download');
+  await button(p, 'Export Blank').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await event).path());
+  const tab = book.worksheets[0];
+  expect(tab.rowCount).toBe(1);
+  return tab;
+}
+async function upload(p, tab) {
+  await button(p, 'Excel').first().click();
+  await p
+    .getByLabel('Import Excel')
+    .setInputFiles({
+      name: 'Edited.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from(await tab.workbook.xlsx.writeBuffer()),
+    });
+}
+async function open(p, title) {
+  await button(p, 'Menu').click();
+  for (const name of title === 'Users'
+    ? ['Audit']
+    : ['Settings', 'Program', ...(title === 'List' ? ['Venues'] : [])]) {
+    const header = p.locator('nav summary').getByText(name, { exact: true });
+    if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+  }
+  await button(p, title).click();
+}
+async function create(p) {
+  const plan = 'Template ' + Date.now();
+  await p.goto('/deploy');
+  await button(p, 'New plan').click();
+  await p.getByLabel('Plan name').fill(plan);
+  await button(p, 'Create').click();
+  await expect(p.locator('#plan')).toHaveText(plan);
+  return plan;
+}
+async function apply(p, tab) {
+  await upload(p, tab);
+  await button(p, 'Apply to draft').click();
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+}
+test('blank template includes hidden columns and merges subjects by Order without deleting rows', async ({
+  page: p,
+}) => {
+  await create(p);
+  await open(p, 'Subjects');
+  await button(p, 'Filter Short name').click();
+  await button(p, 'Hide column').click();
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Long name', 'Short name']);
+  await upload(p, tab);
+  await expect(p.locator('dialog[open] [role=alert]')).toContainText('Fill at least one row');
+  await button(p, 'Close').click();
+  tab.addRow([2, 'English test', 'EN']);
+  await upload(p, tab);
+  await button(p, 'Cancel').click();
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await apply(p, tab);
+  await p.reload();
+  await open(p, 'Subjects');
+  await expect(p.locator('tbody tr')).toHaveCount(30);
+  await expect(p.getByLabel('Long name for row 2', { exact: true })).toHaveValue('English test');
+  await expect(p.getByLabel('Long name for row 1', { exact: true })).toHaveValue('Form Teacher');
+});
+test('templates for loads, types and venues update only supplied rows', async ({ page: p }) => {
+  await create(p);
+  await open(p, 'Subject Load');
+  const loads = await blank(p);
+  loads.addRow(['P2', 0, 1.5, 'n/a']);
+  await apply(p, loads);
+  await expect(p.getByLabel('EL for P2', { exact: true })).toHaveValue('1.5');
+  await open(p, 'Subject Type');
+  const types = await blank(p);
+  types.addRow([2, 'English Language', 'EL', '', 'Yes', '']);
+  await apply(p, types);
+  await expect(p.getByRole('radio', { name: 'TG only for EL', exact: true })).toBeChecked();
+  await open(p, 'List');
+  const venues = await blank(p);
+  venues.addRow(['A1-24', 'Test room']);
+  await apply(p, venues);
+  await expect(p.getByLabel('Venue name for row 1', { exact: true })).toHaveValue('Test room');
+  await expect(p.locator('tbody tr')).toHaveCount(143);
+});
+test('plan notes and account additions need separate confirmation', async ({ page: p }) => {
+  const name = await create(p);
+  const plans = await blank(p);
+  plans.addRow([name, '', 'Imported note']);
+  await upload(p, plans);
+  await button(p, 'Apply to draft').click();
+  const row = p.locator('tbody tr').filter({ hasText: name });
+  await expect(row.locator('textarea')).toHaveValue('Imported note');
+  await button(row, 'Save note').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await open(p, 'Users');
+  const users = await blank(p);
+  users.addRow(['', 'template.user@gsps.edu.sg', 'Power User']);
+  await upload(p, users);
+  await button(p, 'Review additions').click();
+  await expect(p.getByLabel('Email addresses')).toHaveValue('template.user@gsps.edu.sg');
+  await expect(p.locator('dialog[open] select')).toHaveValue('power');
+  await button(p, 'Cancel').click();
+  await expect(p.locator('tbody')).not.toContainText(['template.user@gsps.edu.sg']);
+});

@@ -210,3 +210,29 @@ test('disconnect pauses editing without losing drafts and Discard restores the s
   await expect(name(page, 1)).toHaveValue('Zephyr');
   await expect(button(page, 'Save changes')).toBeDisabled();
 });
+
+test('empty Classes exports a header template and accepts an externally edited copy', async ({ page }) => {
+  await create(page);
+  const book = await exportBook(page, 'Export Blank');
+  const tab = book.worksheets[0];
+  expect(tab.rowCount).toBe(1);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Order',
+    'Name',
+    'Short name',
+    'P1',
+    'P2',
+    'P3',
+    'P4',
+    'P5',
+    'P6',
+  ]);
+  tab.addRow([1, 'Rose', 'R', 'Yes']);
+  await upload(page, book);
+  await button(page, 'Apply to draft').click();
+  await expect(name(page, 1)).toHaveValue('Rose');
+  await save(page);
+  await page.reload();
+  await openClasses(page);
+  await expect(name(page, 1)).toHaveValue('Rose');
+});

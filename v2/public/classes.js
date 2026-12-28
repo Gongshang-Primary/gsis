@@ -429,10 +429,34 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    // Match submitted rows to the underlying sheet, independent of filters or view order.
+    if (!isVenue) {
+      const keyed = new Map();
+      for (const cells of matrix) {
+        const key = cells[0];
+        if (keyed.has(key)) throw Error('Duplicate ' + columns[0].label + ' ' + key + '.');
+        if (
+          isLoad
+            ? !rows.some((r) => r.level === key)
+            : !/^[1-9]\d*$/.test(key) || Number(key) > (isType ? rows.length : 500)
+        )
+          throw Error('Check ' + columns[0].label + ' in the workbook.');
+        keyed.set(key, cells);
+      }
+      const count =
+        isType || isLoad ? rows.length : Math.max(rows.length, ...Array.from(keyed.keys(), Number));
+      matrix = Array.from({ length: count }, (_, i) => {
+        const row = rows[i];
+        const cells = keyed.get(isLoad ? row.level : String(i + 1));
+        if (cells) return cells;
+        if (!row) throw Error('Include Order ' + (i + 1) + ' before adding later rows.');
+        return null;
+      });
+    }
     if (isType) {
-      if (matrix.length !== rows.length) throw Error('Include all subjects.');
       return rows.map((row, i) => {
         const cells = matrix[i];
+        if (!cells) return row;
         if (columns.slice(0, 3).some((col, j) => cells[j] !== col.value(row)))
           throw Error('Check Order and subject names in row ' + (i + 1) + '.');
         const flags = cells.slice(3).map((v) => v.toLowerCase());
@@ -444,10 +468,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       });
     }
     if (isLoad) {
-      if (matrix.length !== 6) throw Error('Include P1 through P6 once each.');
-      const next = rows.map((row) => {
-        const cells = matrix.find((c) => c[0] === row.level);
-        if (!cells) throw Error('Missing ' + row.level + '. Include P1 through P6 once each.');
+      const next = rows.map((row, index) => {
+        const cells = matrix[index];
+        if (!cells) return row;
         const result = { ...row };
         fields.forEach((field, i) => {
           const value = normalLoad(cells[i + 1]);
@@ -472,8 +495,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       if (updates.size !== imported.length) throw Error('Duplicate unit number in the workbook.');
       const next = rows.map((row) => {
         const replacement = updates.get(unitKey(row.unit));
-        if (!replacement)
-          throw Error('Include ' + row.unit + ' in the workbook. Import cannot remove venues.');
+        if (!replacement) return row;
         for (const field of fields)
           if (row[field] !== replacement[field] && other(row.id, field))
             throw Error(row.unit + ' is being edited. Try again later.');
@@ -481,14 +503,15 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       });
       for (const row of imported)
         if (!existing.has(unitKey(row.unit))) next.push({ ...row, id: crypto.randomUUID() });
+      if (next.length > 500) throw Error('The venue list can contain up to 500 rows.');
       const [issue] = errors(next, names);
       if (issue) throw Error(issue.label);
       return next;
     }
-    if (matrix.length < rows.length)
-      throw new Error('Include every ' + singular + ' row. Import cannot remove existing rows.');
+
     if (matrix.length > 500) throw new Error('The ' + singular + ' list can contain up to 500 rows.');
     const next = matrix.map((cells, index) => {
+      if (!cells) return rows[index];
       const [position, name, short, ...values] = cells;
       const label = 'Row ' + (index + 1);
       if (cells.length !== columns.length || String(position).trim() !== String(index + 1)) {
@@ -533,14 +556,22 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('excel').replaceChildren(
       excelButton({
         name: title,
+        hint:
+          (isType
+            ? 'Match Order and names. Enter Yes in one type column.'
+            : isLoad
+              ? 'Use P1 to P6 in Level.'
+              : isVenue
+                ? 'Match venues by unit number.'
+                : 'Use Order to match rows. Add new rows in sequence.') +
+          ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
         sheet: table,
         validate(matrix) {
           const next = importRows(matrix);
           preview = JSON.stringify(rows);
-          if (isLoad) return next.map((row) => columns.map((c) => c.value(row)));
-          if (isVenue) return next.map((row) => fields.map((field) => row[field]));
+          return next.map((row, i) => columns.map((c) => (c.key === 'order' ? String(i + 1) : c.value(row))));
         },
         async onImport(matrix) {
           if (mounted !== table || preview !== JSON.stringify(rows))
