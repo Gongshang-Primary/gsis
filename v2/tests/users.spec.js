@@ -14,7 +14,7 @@ test('admin manages users without a selected plan', async ({ page }) => {
   await page.locator('nav').getByText('Audit', { exact: true }).click();
   await page.locator('nav').getByText('Users', { exact: true }).click();
   const table = page.locator('table').first();
-  await expect(table.getByRole('button', { name: 'Delete' }).first()).toBeDisabled();
+  await expect(table.getByRole('button', { name: 'Delete', exact: true }).first()).toBeDisabled();
   await page.getByRole('button', { name: 'Add users' }).click();
   await page.getByLabel('Email addresses').fill('SAMPLE.Person@gsps.edu.sg;another@gsps.edu.sg');
   await page.locator('dialog[open] select').selectOption('admin');
