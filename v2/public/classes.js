@@ -248,7 +248,7 @@ export function classes(root, ctx) {
   function paint(editedCell) {
     const issues = errors(rows);
     const dirty = edits.length > 0;
-    ctx.dirty(dirty || !!recovery);
+    ctx.refreshPending(dirty || !!recovery);
     counts.forEach((el, index) => {
       const count = String(rows.filter((row) => row.levels[index] !== null).length);
       if (el.textContent !== count) el.textContent = count;
@@ -434,6 +434,7 @@ export function classes(root, ctx) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
         try {
           if (sessionStorage.getItem(key) === JSON.stringify(edits)) sessionStorage.removeItem(key);
+          ctx.refreshPending();
         } catch {
           /* Storage was unavailable. */
         }

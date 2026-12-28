@@ -13,10 +13,18 @@ test('blank plan, independent copy, row note, and audit', async ({ page }) => {
   const row = page.locator('tbody tr').filter({ hasText: name + ' copy' });
   await expect(row).toHaveCount(1);
   const note = row.locator('textarea');
+  const pending = page.locator('header #dirty');
+  await expect(page.locator('main').getByText(/Pending changes/)).toHaveCount(0);
+  await expect(pending).toBeHidden();
   for (const value of ['first', 'second']) {
     await note.fill(value);
+    await expect(pending).toHaveText('Pending (1)');
+    await pending.click();
+    await expect(page.locator('#drafts')).toHaveText(name + ' copy · Notes');
+    await page.keyboard.press('Escape');
     await row.getByText('Save note').click();
     await expect(note).toBeEditable();
+    await expect(pending).toBeHidden();
     await expect(row.getByText('Save note')).toBeDisabled();
   }
   await page.reload();

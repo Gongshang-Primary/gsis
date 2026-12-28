@@ -60,6 +60,8 @@ test('fixed Order, blank rows, private recovery and level totals across filters'
   await expect(name(page, 1)).toBeHidden();
   await expect(page.locator('.class-counts b')).toHaveText(['1', '0', '0', '0', '0', '1']);
   await name(page, 2).fill(' zePHYR ');
+  await expect(page.locator('header #dirty')).toHaveText('Pending (1)');
+  await expect(page.locator('#drafts')).toContainText('· Classes');
   await expect(button(page, 'Save changes')).toBeDisabled();
   await button(page, '2 errors').click();
   await button(page, 'Row 1 · Duplicate name').click();

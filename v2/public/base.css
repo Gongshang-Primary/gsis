@@ -376,11 +376,37 @@ nav button:disabled:after {
 .sources input[type='radio'] {
   width: auto;
 }
-#page > details {
-  margin-top: 12px;
-  color: #34556b;
+#dirty {
+  background: transparent;
+  padding: 3px 5px;
+  border: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
 }
-#page > details summary {
-  cursor: pointer;
-  font-weight: 600;
+#dirty:hover:enabled {
+  background: #244962;
+}
+#drafts {
+  inset: 82px auto auto 12px;
+  margin: 0;
+  padding: 10px 14px;
+  max-width: calc(100vw - 24px);
+  max-height: 40vh;
+  overflow-wrap: anywhere;
+  border: 1px solid #bdceda;
+  border-radius: 6px;
+  color: var(--navy);
+  box-shadow: 0 4px 12px #12324b24;
+}
+@supports (position-area: bottom) {
+  #drafts {
+    inset: auto;
+    position-area: bottom;
+    position-try-fallbacks: flip-inline;
+  }
+}
+@media (max-width: 380px) {
+  .bar:has(#dirty:not([hidden])) svg {
+    display: none;
+  }
 }

@@ -24,9 +24,11 @@
           <path fill="#f6ba51" d="M2 25l16 8 16-8-16 11z" />
         </svg>
         <b>GSiS Deploy</b><small>V2</small><strong id="plan"></strong
-        ><span id="connection" role="status">Connecting…</span><span id="dirty" hidden>Unsaved</span
+        ><span id="connection" role="status">Connecting…</span
+        ><button id="dirty" popovertarget="drafts" aria-live="polite" hidden></button
         ><span id="history" aria-live="polite"></span>
       </div>
+      <div id="drafts" popover></div>
     </header>
     <dialog id="drawer" aria-label="Deploy menu">
       <div class="drawer-head">Deploy<button aria-label="Close menu">×</button></div>

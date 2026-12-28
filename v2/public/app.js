@@ -66,9 +66,8 @@ const ctx = {
   get state() {
     return state;
   },
-  dirty(value) {
-    get('dirty').hidden = !value;
-  },
+  refreshPending,
+
   status(message) {
     history.unshift(message);
     history.length = Math.min(4, history.length);
@@ -102,6 +101,30 @@ const ctx = {
   },
   alert: (message) => notice(message),
 };
+function refreshPending(activeClassesDirty) {
+  const items = [];
+  for (const plan of state.plans) {
+    const suffix = state.user.email + ':' + plan.id;
+    let note = null,
+      classesDraft = false;
+    try {
+      note = sessionStorage.getItem('gsis:note:' + suffix);
+      classesDraft = !!sessionStorage.getItem('gsis:classes:' + suffix);
+    } catch {
+      // Classes still reports in-memory edits when tab storage is unavailable.
+    }
+    if (note !== null && note !== plan.note) items.push(plan.name + ' · Notes');
+    if (plan.id === selected && activeClassesDirty !== undefined) classesDraft = activeClassesDirty;
+    if (classesDraft) items.push(plan.name + ' · Classes');
+  }
+  const indicator = get('dirty'),
+    details = get('drafts');
+  if (!items.length && details.matches(':popover-open')) details.hidePopover();
+  indicator.hidden = !items.length;
+  const label = items.length ? 'Pending (' + items.length + ')' : '';
+  if (indicator.textContent !== label) indicator.textContent = label;
+  if (details.textContent !== items.join('')) details.replaceChildren(...items.map((item) => el('p', item)));
+}
 function signal(type) {
   if (currentLock && ws?.readyState === 1) ws.send(JSON.stringify({ type, ...currentLock }));
 }
@@ -215,7 +238,7 @@ function render() {
   view?.destroy();
   view = null;
   ctx.unlock();
-  ctx.dirty(false);
+  refreshPending();
   root.replaceChildren();
   get('plan').textContent = ctx.plan?.name || '';
   get('path').textContent = ['GSiS', 'Deploy', ...paths[page]].join('  ›  ');
@@ -258,6 +281,7 @@ function accept(next) {
     return;
   }
   state = next;
+  refreshPending();
   if (selected && !ctx.plan) {
     if (page === 'Users') {
       selected = null;

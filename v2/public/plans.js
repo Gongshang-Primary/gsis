@@ -86,12 +86,8 @@ const openedNotes = new Set();
 export function plans(root, ctx) {
   let rows = ctx.state.plans,
     published = ctx.state.published;
-  const toolbar = el('div', null, 'toolbar'),
-    pending = el('details'),
-    summary = el('summary'),
-    list = el('div');
-  pending.append(summary, list);
-  root.append(toolbar, pending);
+  const toolbar = el('div', null, 'toolbar');
+  root.append(toolbar);
   const duplicate = button('Duplicate', () => editPlan(ctx, 'duplicate', ctx.plan || rows[0]), 'primary');
   const create = button('New plan', () => editPlan(ctx, 'create'), rows.length ? '' : 'primary');
   const refresh = button('Refresh venues', () => confirmPlan(ctx, 'refresh', ctx.plan));
@@ -209,14 +205,12 @@ export function plans(root, ctx) {
   let table;
   if (rows.length) {
     table = tools(toolbar, { name: 'Plans', key: 'plans:' + ctx.user.email, rows, columns });
-    root.append(pending);
   } else {
     const empty = el('div', null, 'empty');
     empty.append(el('h2', 'No plans yet'), el('p', 'Choose New plan to start.', 'muted'));
     root.append(empty);
   }
   function updateLocks() {
-    const drafts = [];
     for (const p of rows) {
       const { area, save, recovery } = notes.get(p.id);
       const lock = ctx.locks.find(
@@ -227,13 +221,8 @@ export function plans(root, ctx) {
       else delete cell.dataset.editor;
       area.disabled = !!lock || !ctx.online || !recovery.hidden;
       save.disabled = area.readOnly || area.disabled || area.value === p.note;
-      if (area.value !== p.note || !recovery.hidden) drafts.push(p.name + ' · note');
-      if (sessionStorage.getItem('gsis:classes:' + ctx.user.email + ':' + p.id))
-        drafts.push(p.name + ' · classes');
     }
-    summary.textContent = 'Pending changes (' + drafts.length + ')';
-    list.replaceChildren(...drafts.map((x) => el('p', x)));
-    ctx.dirty(!!drafts.length);
+    ctx.refreshPending();
     create.disabled = duplicate.disabled = !ctx.online;
     refresh.disabled = !ctx.plan || !ctx.online;
     for (const { b, disabled } of controls) b.disabled = disabled || !ctx.online;
