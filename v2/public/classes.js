@@ -1,4 +1,14 @@
 import {
+  exclusionConflict,
+  exclusionFields,
+  emptyExclusion,
+  exclusionLevels,
+  teacherOptions,
+  exclusionStatus,
+  exclusionErrors,
+  importExclusions,
+} from './exclusions.js';
+import {
   optionsFor,
   offloadFields,
   emptyFactor,
@@ -68,6 +78,16 @@ export const classes = (root, ctx) =>
     levels: classLevels,
     errors: (rows) => nameErrors(rows, classNames),
     identifier: 'name',
+  });
+export const exclusions = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'exclusions',
+    title: 'Exclusions',
+    singular: 'exclusion',
+    names: exclusionFields,
+    levels: [],
+    errors: (rows) => exclusionErrors(rows, ctx.plan),
+    identifier: 'teacherId',
   });
 export const offloads = (root, ctx) =>
   editSheet(root, ctx, {
@@ -190,6 +210,10 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isExclusion = kind === 'exclusions';
+  let teachers = isExclusion ? teacherOptions(ctx.plan) : [];
+  const teacherName = (row) => teachers.find((t) => t.id === row.teacherId)?.label || '';
+  const cross = (key) => isExclusion && exclusionLevels.includes(key);
   const isFactor = kind === 'offloads';
   let factorOptions = isFactor ? optionsFor(ctx.plan) : [];
   const isMembership = kind === 'memberships';
@@ -213,6 +237,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let fields = [...Object.keys(names), ...levels];
   const blank = () => {
     const id = crypto.randomUUID();
+    if (isExclusion) return { id, ...emptyExclusion };
     if (isFactor) return { id, ...emptyFactor };
     if (isGroup) return { id, name: '', short: '', employment: false, notes: '' };
     if (simple) return { id, name: '' };
@@ -245,6 +270,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         result.push({
           id: row.id,
           added: !prior,
+          ...(isExclusion && prior ? { original: prior } : {}),
           values: Object.fromEntries(keys.map((key) => [key, read(row, key)])),
         });
     }
@@ -257,7 +283,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       throw Error('A group in this draft was removed.');
     if (isLoad && edits.some((e) => Object.keys(e.values).some((k) => !fields.includes(k))))
       throw Error('A subject in this draft was removed.');
-    for (const { id, added, values, deleted, revision } of edits) {
+    for (const { id, added, values, deleted, revision, original } of edits) {
       if (deleted) {
         if (revision !== ctx.plan.revision)
           throw Error('Plan changed. Review the latest rows before deleting.');
@@ -274,6 +300,12 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         throw new Error(
           'A row in this draft is no longer available. Review the saved plan before continuing.',
         );
+      if (
+        isExclusion &&
+        !added &&
+        (!original || exclusionConflict(original, { ...original, ...values }, row))
+      )
+        throw Error('This exclusion changed. Review the teacher and levels before saving.');
       for (const key of fields) if (Object.hasOwn(values, key)) write(row, key, values[key]);
     }
     return rows;
@@ -327,6 +359,18 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
   function makeColumns() {
+    if (isExclusion)
+      return [
+        ...fields.map((key) => ({
+          key,
+          label: names[key],
+          pin: key === 'teacherId',
+          value: (row) =>
+            key === 'teacherId' ? teacherName(row) : cross(key) ? (row[key] ? 'X' : '') : row[key],
+          render: (row) => editor(row, key),
+        })),
+        { key: 'status', label: 'Status', value: (row) => exclusionStatus(row, ctx.plan) },
+      ];
     if (isFactor)
       return fields.map((key) => ({
         key,
@@ -424,6 +468,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   let columns = makeColumns();
   if (isSplit) page.classList.add('split-grid');
+  if (isExclusion) page.classList.add('exclusion-grid');
   if (isGroup) page.classList.add('group-grid');
   if (isSpecific) page.classList.add('specific-grid');
   if (isLoad) page.classList.add('load-grid');
@@ -432,7 +477,19 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const box = document.createElement('div');
     const suffix = isSplit ? ' for ' + row.label : isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
-    if (isFactor && key === 'targets') factorPicker(box, ctx.plan, suffix);
+    if (isExclusion && key === 'teacherId') {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'Teacher' + suffix);
+      select.add(new Option(teachers.length ? 'Choose…' : 'No teachers yet', ''));
+      for (const teacher of teachers) select.add(new Option(teacher.label, teacher.id));
+      box.append(select);
+    } else if (cross(key)) {
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'exclude-level';
+      input.setAttribute('aria-label', 'Exclude ' + key + suffix);
+      box.append(input);
+    } else if (isFactor && key === 'targets') factorPicker(box, ctx.plan, suffix);
     else if (isMembership) {
       const input = document.createElement('input');
       input.type = 'checkbox';
@@ -466,7 +523,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function syncEditor(box, value, disabled) {
     const control = box.firstElementChild;
     if (isSpecific) return syncSpecific(box, value, disabled);
-    if (isMembership) control.checked = value;
+    if (isMembership || control.classList.contains('exclude-level')) control.checked = value;
     else if (control.getAttribute('role') === 'switch') {
       control.checked = value;
       box.lastElementChild.textContent = isGroup
@@ -522,7 +579,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   grid.onkeydown = (event) => {
-    if ((isFactor || isGroup) && event.target.closest('[data-field=notes]')) return;
+    if ((isExclusion || isFactor || isGroup) && event.target.closest('[data-field=notes]')) return;
     if (isSplit && event.target.closest('[data-field=remarks]')) return;
     if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
       event.preventDefault();
@@ -542,7 +599,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
     const value = isSpecific
       ? readSpecific(cell.firstElementChild, field)
-      : isMembership || target.getAttribute('role') === 'switch'
+      : cross(field) || isMembership || target.getAttribute('role') === 'switch'
         ? target.checked
         : target.type === 'checkbox'
           ? target.checked
@@ -615,6 +672,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       const affected = editedCell ? [editedCell.parentElement] : grid.querySelectorAll('tbody tr');
       for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
       cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
+    } else if (isExclusion) {
+      cells = grid.querySelectorAll('td:has(> .class-editor)');
+      for (const cell of grid.querySelectorAll('td[data-field=status]')) {
+        const row = byId.get(cell.dataset.row);
+        const status = exclusionStatus(row, ctx.plan);
+        if (cell.textContent !== status) cell.textContent = status;
+      }
     } else if (isFactor || !editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
     else if (
       isMembership ||
@@ -654,6 +718,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isExclusion) return importExclusions(matrix, rows, ctx.plan, other);
     if (isFactor) return importFactors(matrix, rows, ctx.plan, other);
     if (isMembership) return importMemberships(matrix, rows, fields, other);
     if (isSpecific) return importSpecifics(matrix, rows, other);
@@ -792,9 +857,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   function deleteRow(row) {
     if (paused() || rowLocked(row) || !rows.includes(row)) return;
-    const label = isFactor
-      ? targetText(row.targets, factorOptions)
-      : row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
+    const label = isExclusion
+      ? teacherName(row) || 'row ' + order(row)
+      : isFactor
+        ? targetText(row.targets, factorOptions)
+        : row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
     const message =
       kind === 'subjects'
         ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
@@ -832,23 +899,25 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:
-          (isFactor
-            ? 'Use Appointment: AE or Group: SL. Percentages use 30 for 30%.'
-            : isMembership
-              ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
-              : isGroup
-                ? 'Use Order to match rows. Enter Yes or No for employment tag.'
-                : isSpecific
-                  ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
-                  : isSplit
-                    ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
-                    : isType
-                      ? 'Match Order and names. Enter Yes in one type column.'
-                      : isLoad
-                        ? 'Use P1 to P6 in Level.'
-                        : isVenue
-                          ? 'Match venues by unit number.'
-                          : 'Use Order to match rows. Add new rows in sequence.') +
+          (isExclusion
+            ? 'Match Teacher by timetable name. Use X to exclude, blank to clear. Status is calculated.'
+            : isFactor
+              ? 'Use Appointment: AE or Group: SL. Percentages use 30 for 30%.'
+              : isMembership
+                ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
+                : isGroup
+                  ? 'Use Order to match rows. Enter Yes or No for employment tag.'
+                  : isSpecific
+                    ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                    : isSplit
+                      ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+                      : isType
+                        ? 'Match Order and names. Enter Yes in one type column.'
+                        : isLoad
+                          ? 'Use P1 to P6 in Level.'
+                          : isVenue
+                            ? 'Match venues by unit number.'
+                            : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
@@ -921,6 +990,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     edits = [];
     remember();
     base = structuredClone(savedRows());
+    if (isExclusion) {
+      teachers = teacherOptions(ctx.plan);
+      columns = makeColumns();
+    }
     if (isFactor) {
       factorOptions = optionsFor(ctx.plan);
       columns = makeColumns();
@@ -987,6 +1060,15 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       catalogue = ctx.plan.subjects;
       base = structuredClone(savedRows());
       rows = applyChanges(base, edits);
+      columns = makeColumns();
+      mount();
+      return;
+    }
+    if (isExclusion && !busy && JSON.stringify(teachers) !== JSON.stringify(teacherOptions(ctx.plan))) {
+      const current = structuredClone(savedRows());
+      rows = applyChanges(current, edits);
+      base = current;
+      teachers = teacherOptions(ctx.plan);
       columns = makeColumns();
       mount();
       return;

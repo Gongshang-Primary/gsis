@@ -213,4 +213,42 @@
 .classes [data-excel] {
   display: contents;
 }
-.classes .class-editor .factor-select { width: min(30rem,65vw); }
+.classes .class-editor .factor-select {
+  width: min(30rem, 65vw);
+}
+.exclusion-grid .class-editor select {
+  width: auto;
+  min-width: 12ch;
+  max-width: 30ch;
+}
+.exclusion-grid .sheet-grid [data-field='notes'] textarea {
+  min-width: 21ch;
+  text-align: left;
+}
+.exclusion-grid .class-editor:has(.exclude-level) {
+  justify-content: center;
+}
+.exclusion-grid .class-editor input.exclude-level[type='checkbox'] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border: 1px solid #93afc2;
+  border-radius: 0.2rem;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+.exclusion-grid .class-editor input.exclude-level:checked {
+  background: #faedf2;
+  color: #a52a43;
+}
+.exclusion-grid .exclude-level:checked::after {
+  content: '×';
+  font: bold 1.35rem/1 sans-serif;
+}
+.exclusion-grid .exclude-level:disabled {
+  cursor: default;
+  opacity: 0.65;
+}

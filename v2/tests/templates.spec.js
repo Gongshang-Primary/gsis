@@ -479,3 +479,66 @@ test('Offload Factors separates role, group and employment targets, supports per
   await expect(p.locator('#dirty')).toBeHidden();
   await expect(p.locator('tbody tr')).toHaveCount(1);
 });
+
+test('Exclusions shows ten columns, empty teacher list and nonblocking cross warnings', async ({
+  page: p,
+}) => {
+  const hr = async () => {
+    await button(p, 'Menu').click();
+    for (const label of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(label, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, 'Exclusions').click();
+  };
+  await create(p);
+  await hr();
+  await expect(p.locator('thead th')).toHaveCount(10);
+  await expect(p.locator('thead th').last()).toContainText('Delete');
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Teacher',
+    'P1',
+    'P2',
+    'P3',
+    'P4',
+    'P5',
+    'P6',
+    'Notes',
+    'Status',
+  ]);
+  await button(p, 'Add row').click();
+  const teacher = p.getByLabel('Teacher for row 1', { exact: true });
+  await expect(teacher.locator('option')).toHaveText('No teachers yet');
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  p.once('dialog', (d) => d.accept());
+  await button(p, 'Delete').click();
+  await p.route('**/deploy/api/{create,state}', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const plan = json.plans.at(-1);
+    const teacherId = '88888888-1234-1234-1234-123456789abc';
+    plan.teachers = [{ id: teacherId, ttbName: 'Teacher A' }];
+    plan.ip = {
+      assignments: ['P1', 'P3'].map((level) => ({ teacherId, level, subjectId: plan.subjects[1].id })),
+    };
+    await route.fulfill({ response, json });
+  });
+  await create(p);
+  await hr();
+  await button(p, 'Add row').click();
+  await teacher.selectOption({ label: 'Teacher A' });
+  const p1 = p.getByLabel('Exclude P1 for row 1');
+  await p1.check();
+  await p.getByLabel('Exclude P6 for row 1').check();
+  await p.getByLabel('Notes for row 1').fill('Two\nlines');
+  const status = p.locator('tbody td[data-field=status]');
+  await expect(status).toHaveText('⚠ 1 assignment · P1 EL');
+  await expect(button(p, 'Save changes')).toBeEnabled();
+  expect(await p1.evaluate((e) => getComputedStyle(e, '::after').content)).toContain('×');
+  await p1.uncheck();
+  await expect(status).toHaveText('');
+  p.once('dialog', (d) => d.dismiss());
+  await button(p, 'Delete').click();
+  await expect(teacher).toBeVisible();
+});

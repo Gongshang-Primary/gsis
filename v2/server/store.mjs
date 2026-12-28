@@ -1,3 +1,4 @@
+import { exclusionErrors } from '../public/exclusions.js';
 import { factorErrors } from '../public/offloads.js';
 import { mergeMemberships, removeMemberships } from './memberships.mjs';
 import { listKeys } from '../public/program-lists.js';
@@ -24,6 +25,7 @@ export const operations = [
   'groups',
   'memberships',
   'offloads',
+  'exclusions',
   'subjects',
   'loads',
   'types',
@@ -78,6 +80,7 @@ export class Store {
       plan.groups ??= [];
       plan.memberships ??= {};
       plan.offloads ??= [];
+      plan.exclusions ??= [];
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -114,6 +117,7 @@ export class Store {
         'groups',
         'memberships',
         'offloads',
+        'exclusions',
         'subjects',
         'loads',
         'types',
@@ -144,9 +148,16 @@ export class Store {
     const removed = [];
     if (body.removals !== undefined) {
       if (
-        ![...listKeys, 'classes', 'venues', 'appointments', 'groups', 'offloads', 'subjects'].includes(
-          action,
-        ) ||
+        ![
+          ...listKeys,
+          'classes',
+          'venues',
+          'appointments',
+          'groups',
+          'offloads',
+          'exclusions',
+          'subjects',
+        ].includes(action) ||
         !Array.isArray(body.removals) ||
         body.removals.length > 500
       )
@@ -208,6 +219,9 @@ export class Store {
           groups: original?.groups ?? [],
           memberships: original?.memberships ?? {},
           offloads: original?.offloads ?? [],
+          exclusions: original?.exclusions ?? [],
+          teachers: original?.teachers ?? [],
+          ip: original?.ip ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
           venueSchema: 1,
@@ -246,6 +260,7 @@ export class Store {
         break;
       case 'programList':
       case 'appointments':
+      case 'exclusions':
       case 'offloads':
       case 'groups':
       case 'subjects':
@@ -253,6 +268,10 @@ export class Store {
         const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);
         changes.unshift(...removed);
         if (!changes.length) return this.read(user);
+        if (action === 'exclusions') {
+          const [problem] = exclusionErrors(rows, plan);
+          if (problem) throw new Problem(problem.label);
+        }
         if (action === 'offloads') {
           const [problem] = factorErrors(rows, plan);
           if (problem) throw new Problem(problem.label);
