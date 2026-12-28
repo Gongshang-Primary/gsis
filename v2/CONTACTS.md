@@ -1,6 +1,6 @@
 # GSiS Contacts V2
 
-Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Temp](https://contacts.gsps.edu.sg/temp/) for the current v0.9 directory. The original Contacts home page and its API stay in service. Each page shows its data source in the top bar.
+Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Contacts v0.9](https://contacts.gsps.edu.sg/) for current staff. The existing /temp/ bookmark also works. Each page shows its data source in the top bar.
 
 ## Getting started
 
@@ -24,7 +24,11 @@ Google verifies the hosted domain, email, nonce and audience. A separate login c
 
 The existing School object reads only the latest publication for the directory. Its projection omits staff IDs, private notes, draft Plans, audit and workload data. The contact_profiles, contact_receipts and contact_signature tables hold personal fields, save references and signature subject choices. Writes use the verified account and compare expected values in a transaction. Sensitive filters stay in memory. No automatic migration or sync from the old directory takes place.
 
-The temporary viewer uses the original host session, directory, teaching assignments, access list and personal edit API. **Save to v0.9** writes through that API. Administrative source sheets are read only there and link back to the source for management. School signature settings use the existing admin API. This viewer has no Deploy binding or API of its own. Removing its two routes leaves the original site intact.
+## Edit Contacts v0.9
+
+On the original host, choose **DIY edit** to update your own statutory name and mobile number. Use **Save to v0.9**. Administrators can open **Edit Info**, search by TTb Name, edit cells or add a row and select **Save changes**. TTb Name and EO Appt Level are calculated by the existing service. For Excel, start with Export All and match existing rows by unchanged, unique TTb Name. Blank editable cells clear the saved value. Changes are staged until Save changes. SMC members retain view access. Pending recovery blocks edits.
+
+The sheet sends the original staff ID, field, expected value and replacement for each edit. Additions use a stable ID. A save can include up to 300 cells, with each addition counting as 17. Retry save retains the same request while its outcome is uncertain. A confirmed save triggers a fresh load. Classic Contacts at /temp/classic retains the original user management, recalculation and recovery tools. This site uses the existing session and v0.9 API only.
 
 ## Verification and operations
 
@@ -35,10 +39,16 @@ npm run build
 node contacts-temp/build.mjs
 node --test server/*.test.mjs
 node tests/google-session.mjs
-npm test -- tests/contacts-directory.spec.js tests/contacts.spec.js tests/users.spec.js
+npm test -- tests/contacts*.spec.js tests/users.spec.js
 npx wrangler dev --local --config contacts-temp/wrangler.jsonc --port 8800
 ```
 
-Use synthetic identities and fixtures for browser checks. Local Wrangler serves /contacts/ alongside /deploy/. The temporary static build requires the existing same origin /api service, mocked in browser tests. The fonts, image template and illustrated setup steps are copies of the school's signature assets. Keep contacts-OFL.txt with the fonts.
+Use synthetic identities and fixtures for browser checks. Local Wrangler serves /contacts/ alongside /deploy/. The v0.9 static build requires the existing same origin /api service, mocked in browser tests. The fonts, image template and illustrated setup steps are copies of the school's signature assets. Keep contacts-OFL.txt with the fonts.
 
-Route gsis.gsps.edu.sg/contacts and gsis.gsps.edu.sg/contacts/* to gsis-v2-deploy. Route contacts.gsps.edu.sg/temp and contacts.gsps.edu.sg/temp/* only to gsis-v2-contacts-temp. The latter uses contacts-temp/wrangler.jsonc and a static asset binding. The zone rule named “GSiS V1 product links to gsis-v1” excludes /contacts and /contacts/* so those requests reach V2. For rollback restore just those two paths to the redirect and remove the two Contacts route pairs. Leave all other products in place. If reverting the shared Worker, verify the current version and restore the preceding deployment including assets, leaving stored records and the school object intact.
+The published V2 site uses gsis.gsps.edu.sg/contacts and gsis.gsps.edu.sg/contacts/* on gsis-v2-deploy. The V1 redirect excludes both paths. Neither route changes during the v0.9 rollout.
+
+Route exactly contacts.gsps.edu.sg/ plus the existing /temp and /temp/* paths to gsis-v2-contacts-temp. Leave /api/* and all original static paths with Pages. The old homepage is reconstructed from the identical original template stamped with the deployed Pages version 0.9.9o. Compare it with the original when the Pages version changes. To revert the homepage, remove only the exact root route. If the asset changes must also be reverted, restore the previous viewer Worker version 70e6b53d after removing that route. Confirm no newer updates first. No database or API rollback is required.
+
+## Directory rollout for v0.9
+
+Codex owns the V2 viewer work on codex/v2-deploy-plans-classes from 5c756573. The owner requested the main v0.9 viewport and working edits. Scope is limited to the static Contacts viewer, a root route and tests. Keep the original Pages deployment, authenticated APIs, Apps Script, Google data and published V2 service intact. Check role restrictions, receipt handling, edits, the old admin tools, the mobile layout and sign in before release.

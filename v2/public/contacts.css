@@ -114,3 +114,35 @@
     min-width: 0;
   }
 }
+.legacy-staff .sheet-grid td :is(input, select) {
+  box-sizing: border-box;
+  width: 12rem;
+  max-width: 46vw;
+  min-height: 34px;
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #b7ccdb;
+  border-radius: 4px;
+  padding: 5px 7px;
+  field-sizing: fixed;
+}
+.legacy-staff .sheet-grid td .changed {
+  border-color: #00736a;
+  background: #e1f6ef;
+}
+@media (max-width: 660px) {
+  .legacy-staff .sheet-grid td :is(input, select) {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .legacy-staff .sheet-grid td:first-child {
+    max-width: 34vw;
+  }
+}
+.legacy-staff {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}

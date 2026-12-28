@@ -76,7 +76,7 @@ test('temporary viewer uses legacy same origin session and DIY only, no V2 API',
       });
     calls.push(path);
     const respond = (data) => route.fulfill({ json: { ok: true, data } });
-    if (path === '/api/session') return respond({});
+    if (path === '/api/session') return respond({ user: { email: owner } });
     if (path === '/api/bootstrap')
       return respond({
         user: { email: owner, roles: ['Teacher'] },

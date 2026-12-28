@@ -8,7 +8,7 @@ import { renderProfiles, renderSettings } from './contacts-admin.js';
 const $ = (s) => document.querySelector(s),
   root = $('#page'),
   drawer = $('#drawer');
-const temp = location.pathname.startsWith('/temp/');
+const temp = location.pathname === '/' || location.pathname.startsWith('/temp/');
 const base = temp ? '/api/' : '/contacts/api/';
 const status = (message) => {
   $('#history').textContent = message;
@@ -26,9 +26,17 @@ let state,
   handle,
   epoch = 0,
   loading = false;
-if (temp) $('#version').textContent = 'V2 · Temp';
+if (temp) $('#version').textContent = 'v0.9';
 
 async function api(action, body, credential) {
+  // A different school account may have signed in on another tab.
+  if (temp && state && body && !['session', 'logout'].includes(action)) {
+    const session = await api('session');
+    if (!state || session?.user?.email !== state.user.email) {
+      clear('Account changed. Sign in again.');
+      throw Error('Account changed. Sign in again.');
+    }
+  }
   if (body && !temp && state) body = { ...body, expectedActor: state.user.email };
   const headers = body ? { 'Content-Type': 'application/json' } : {};
   if (credential) headers.Authorization = 'Bearer ' + credential;
@@ -92,7 +100,7 @@ function show(next) {
   $('.contact-heading').hidden = false;
   $('h1').textContent = title;
   $('#menu').disabled = $('#account').hidden = $('#refresh').hidden = false;
-  $('#plan').textContent = temp ? 'v0.9 data' : state.planName;
+  $('#plan').textContent = temp ? '' : state.planName;
   $('#account').textContent = alias(state.user.email) + ' ▾';
   $('nav').replaceChildren(
     ...allowed.map((key) => {
@@ -109,7 +117,7 @@ function show(next) {
   );
   dispose();
   $('#refresh').hidden = view === 'diy';
-  const ctx = { temp, api, status, refresh: () => load(true) };
+  const ctx = { temp, api, status, refresh: (saved = true) => load(saved) };
   if (view === 'directory') {
     if (!temp && !state.deploymentAvailable) {
       const empty = el('section', null, 'empty');
