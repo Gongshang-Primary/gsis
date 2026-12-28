@@ -1,3 +1,4 @@
+import { rowName } from './ip-policy.js';
 import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
 import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
 import {
@@ -1079,6 +1080,25 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   };
   get('save').onclick = async () => {
     if (paused() || !edits.length || errors(rows, names).length) return;
+    if (kind === 'classes') {
+      const affected = (ctx.plan.ip?.rows ?? []).filter(
+        (r) =>
+          r.classId &&
+          (r.venueId ||
+            Object.keys(r.teachers).length ||
+            ctx.plan.ip.rows.some((t) => t.level === r.level && t.classIds.includes(r.classId))) &&
+          rows.find((c) => c.id === r.classId)?.levels[Number(r.level[1]) - 1] == null,
+      );
+      if (
+        affected.length &&
+        !confirm(
+          'Remove IP assignments, venue and TG links for ' +
+            affected.map((r) => rowName(ctx.plan, r)).join(', ') +
+            '?',
+        )
+      )
+        return;
+    }
     busy = true;
     unlock();
     paint();

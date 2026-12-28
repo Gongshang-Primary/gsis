@@ -195,21 +195,6 @@ function build(template, snapshot) {
     );
     placed.push({ id: r.id, range: ref });
   }
-  // Unknown/ambiguous geometry remains visible on this same sheet, never discarded or guessed.
-  let lastRow = 72;
-  if (unmapped.length) {
-    text('B73', 'Venues without a unique map boundary');
-    merges.append(create(sheet, 'mergeCell', { ref: 'B73:Q73' }));
-    cell('B73').setAttribute('s', cell('A1').getAttribute('s'));
-    lastRow = 74;
-    for (const r of unmapped) {
-      const ref = 'B' + lastRow + ':Q' + (lastRow + 1);
-      merges.append(create(sheet, 'mergeCell', { ref }));
-      cell('B' + lastRow).setAttribute('s', cell('G4').getAttribute('s'));
-      put(ref, labels(r), colors[r.level] || '#ffffff');
-      lastRow += 2;
-    }
-  }
   text('A1', title + (version ? ' · ' + version : ''));
   text('O1', 'Updated ' + date);
   // Export literal strings consistently; discard cached formula-string types
@@ -240,10 +225,7 @@ function build(template, snapshot) {
     .sort((a, b) => Number(a.getAttribute('r')) - Number(b.getAttribute('r')))
     .forEach((r) => data.append(r));
   for (const n of children(sheet, 'dimension')) n.remove();
-  const end = Math.max(
-    unmapped.length ? lastRow - 1 : lastRow,
-    ...[...data.children].map((r) => Number(r.getAttribute('r'))),
-  );
+  const end = Math.max(72, ...[...data.children].map((r) => Number(r.getAttribute('r'))));
   sheet.documentElement.prepend(create(sheet, 'dimension', { ref: 'A1:R' + end }));
   setHeight(1, Math.max(30, wrap(title + (version ? ' · ' + version : ''), 860).length * 14 + 6));
   // Fit one page across while allowing more pages down for dense allocations.

@@ -1,3 +1,4 @@
+import { ip } from './ip.js';
 import { placements } from './placements.js';
 import { span } from './span.js';
 import { programLists, listKeys } from './program-lists.js';
@@ -44,7 +45,6 @@ const tree = {
       'Exclusions',
       'Teachers',
       'Span of Control',
-      'HR Terms',
     ],
   },
   Deploy: ['IP', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
@@ -62,6 +62,7 @@ const pages = {
   '3D': viewer,
   PAL: pal,
   Plans: plans,
+  IP: ip,
   Classes: classes,
   Appointments: appointments,
   Groups: groups,
@@ -159,6 +160,7 @@ function refreshPending(dirty, scope) {
         'exclusions',
         'teachers',
         'span',
+        'ip',
         ...Object.keys(assignmentPages),
         'subjects',
         'loads',
@@ -182,6 +184,7 @@ function refreshPending(dirty, scope) {
       exclusions: 'Exclusions',
       teachers: 'Teachers',
       span: 'Span of Control',
+      ip: 'IP',
       ...assignmentPages,
       subjects: 'Subjects',
       loads: 'Subject Load',
@@ -415,6 +418,7 @@ async function mutate(op, data) {
         'exclusions',
         'teachers',
         'span',
+        'ip',
         'placements',
         'subjects',
         'loads',

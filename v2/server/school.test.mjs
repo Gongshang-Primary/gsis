@@ -783,3 +783,34 @@ test('deployment grids validate Plan links and replace only the selected saved g
   assert.deepEqual(result.plans.at(-1).placements, copy.placements);
   assert.deepEqual(result.published.placements, copy.placements);
 });
+
+test('IP WebSocket locks protect class venue, name and subject while other fields remain editable', async (t) => {
+  const { classRows } = await import('../public/ip-policy.js');
+  const { id } = (await api('create', { name: 'IP locks' })).plans.at(-1);
+  const entry = { ...blank(), name: 'Ruby', short: 'R' };
+  entry.levels[0] = '';
+  await api('classes', { id, base: [], classes: [entry] });
+  let plan = (
+    await api('teachers', {
+      id,
+      edits: [{ id: crypto.randomUUID(), added: true, values: { basicName: 'Kim' } }],
+    })
+  ).plans.at(-1);
+  const { socket, receive } = await liveClient(t);
+  const rows = classRows(plan),
+    first = rows[0],
+    el = plan.subjects[1].id;
+  for (const field of ['name', 'venueId', el]) {
+    const target = { rowId: first.id, planId: id, field };
+    socket.send(JSON.stringify({ ...target, type: 'lock' }));
+    await receive((m) => m.locks?.some((l) => l.rowId === first.id && l.field === field));
+    if (field === el) first.teachers[el] = [plan.teachers[0].id];
+    else first[field] = field === 'name' ? '1 Ruby' : plan.venues[0].id;
+    const body = { id, revision: plan.revision, rows };
+    await api('ip', body, 409, true);
+    socket.send(JSON.stringify({ ...target, type: 'unlock' }));
+    await receive((m) => m.locks?.length === 0);
+    plan = (await api('ip', body, 200, true)).plans.at(-1);
+    assert.deepEqual(plan.ip.rows, rows);
+  }
+});

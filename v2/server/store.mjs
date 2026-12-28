@@ -1,3 +1,4 @@
+import { saveIP, reconcileIP } from './ip.mjs';
 import { officers, spanError } from '../public/span-policy.js';
 import { refreshTeachers, mergeTeachers } from './teachers.mjs';
 import { exclusionErrors } from '../public/exclusions.js';
@@ -32,6 +33,7 @@ export const operations = [
   'teachers',
   'span',
   'placements',
+  'ip',
   'subjects',
   'loads',
   'types',
@@ -221,6 +223,14 @@ export class Store {
     };
     let plan = source;
     let detail;
+    const reconcile =
+      plan?.ip?.rows &&
+      ['classes', 'subjects', 'types', 'loads', 'teachers', 'venues', 'pal'].includes(action);
+    const prior = reconcile && {
+      subjects: [...plan.subjects],
+      classes: [...plan.classes],
+      venues: [...plan.venues],
+    };
     const removed = [];
     if (body.removals !== undefined) {
       if (
@@ -373,6 +383,13 @@ export class Store {
         plan.span = body.span;
         break;
       }
+      case 'ip': {
+        const initial = !plan.ip?.rows;
+        const changes = saveIP(plan, body.rows, user, checkLock);
+        if (!changes.length && !initial) return this.read(user);
+        detail = changes.join('\n') || 'Initialised IP assignments';
+        break;
+      }
       case 'placements': {
         const changes = replacePlacements(plan, body, checkLock);
         if (!changes.length) return this.read(user);
@@ -469,6 +486,10 @@ export class Store {
     }
     if (['teachers', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
       refreshTeachers(plan, true);
+    if (reconcile) {
+      const changes = reconcileIP(plan, user, checkLock, prior);
+      if (changes.length) detail += '\nIP · ' + changes.join('\nIP · ');
+    }
     // A change of status or SL membership affects only the direct links concerned.
     if (
       ['teachers', 'groups', 'memberships', 'appointments'].includes(action) &&

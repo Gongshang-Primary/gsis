@@ -1,0 +1,541 @@
+import { el, button, modal, alias } from './ui.js';
+import { sheet } from './table.js';
+import { excelButtons } from './excel.js';
+import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject } from './ip-policy.js';
+import { canDeploy, normal } from './teacher-policy.js';
+import { colors } from './layout.js';
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function savedRows(plan) {
+  const saved = plan.ip?.rows ?? [];
+  const named = classRows(plan).map((r) => saved.find((x) => x.id === r.id) ?? r);
+  const result = [];
+  const pending = new Set(saved.filter((r) => !r.classId));
+  for (const c of named) {
+    result.push(c);
+    for (const tg of pending)
+      if (tg.level === c.level && tg.classIds[0] === c.classId) {
+        result.push(tg);
+        pending.delete(tg);
+      }
+  }
+  result.push(...pending);
+  const groups = new Map();
+  for (const row of result) {
+    const k = row.venueId || row.id;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(row);
+  }
+  return [...groups.values()].flat();
+}
+export function ip(root, ctx) {
+  let plan = ctx.plan,
+    base = savedRows(plan),
+    rows = structuredClone(base),
+    split = false,
+    busy = false,
+    table,
+    picker,
+    records,
+    dialog;
+  const key = 'gsis:ip:' + ctx.user.email + ':' + plan.id;
+  const dirty = () => !same(base, rows);
+  const title = (r) => rowName(plan, r);
+  const staff = () => plan.teachers.filter(canDeploy).sort((a, b) => a.ttbName.localeCompare(b.ttbName));
+  const teacher = (id) => plan.teachers.find((t) => t.id === id)?.ttbName ?? 'Unavailable';
+  const unit = (r) => plan.venues.find((v) => v.id === r.venueId)?.unit ?? '';
+  const admin = ctx.user.role === 'admin';
+  const toolbar = el('div', null, 'toolbar'),
+    grid = el('div', null, 'ip-grid'),
+    excel = el('div', null, 'buttons');
+  const discard = button('Discard changes', reset),
+    save = button('Save changes', submit, 'primary'),
+    errors = button('', () => table.reveal(errors.row, errors.field), 'danger');
+  const repair = button(
+    'Review changes',
+    () => {
+      const { issues, clean } = review();
+      if (confirm(issues.join('\n') + '\nRemove these unavailable entries from this draft?')) {
+        rows = clean;
+        remember();
+        render();
+      }
+    },
+    'danger',
+  );
+  function review() {
+    const issues = [],
+      clean = structuredClone(rows);
+    const subjects = new Map(plan.subjects.map((s) => [s.id, s]));
+    const eligible = new Set(plan.teachers.filter(canDeploy).map((t) => t.id));
+    for (const r of clean) {
+      if (r.venueId && !unit(r)) {
+        issues.push(title(r) + ' · venue removed');
+        r.venueId = '';
+      }
+      for (const [key, ids] of Object.entries(r.teachers)) {
+        const subject = subjects.get(key);
+        const keep = subject && allowed(plan, r, subject) ? ids.filter((id) => eligible.has(id)) : [];
+        if (keep.length === ids.length) continue;
+        issues.push(
+          title(r) +
+            ' · ' +
+            (subject?.short || 'removed subject') +
+            ' · ' +
+            ids
+              .filter((id) => !keep.includes(id))
+              .map(teacher)
+              .join(', '),
+        );
+        if (keep.length) r.teachers[key] = keep;
+        else delete r.teachers[key];
+      }
+    }
+    return { issues, clean };
+  }
+  const edit = button('Edit venues', () => {
+    split = true;
+    render();
+  });
+  toolbar.append(
+    edit,
+    button('Compact', () => table.compact()),
+    button('Columns', (e) => table.columnsMenu(e.currentTarget)),
+    excel,
+    el('span', null, 'push'),
+    repair,
+    errors,
+    discard,
+    save,
+  );
+  root.append(toolbar, grid);
+  function remember() {
+    try {
+      if (dirty()) sessionStorage.setItem(key, JSON.stringify({ base, rows }));
+      else sessionStorage.removeItem(key);
+    } catch {
+      ctx.status('Keep this tab open to retain your draft');
+    }
+    ctx.refreshPending(dirty(), 'ip');
+  }
+  const peer = (row, field) =>
+    ctx.locks.find(
+      (l) => l.planId === plan.id && l.rowId === row.id && l.field === field && l.clientId !== ctx.clientId,
+    );
+  function controls() {
+    const invalid = duplicateFT(rows, plan.subjects);
+    const stale = !same(base, savedRows(ctx.plan));
+    const paused = busy || !ctx.online || stale;
+    if (stale)
+      ctx.alert(
+        'IP changed elsewhere. Your draft remains visible. Discard changes to reload the saved rows.',
+      );
+    grid.inert = paused;
+    discard.disabled = busy || !dirty();
+    repair.hidden = !review().issues.length;
+    repair.disabled = paused;
+    save.disabled = paused || !dirty() || !!invalid.size || !repair.hidden;
+    errors.hidden = !invalid.size;
+    errors.textContent = invalid.size + ' FT conflicts';
+    errors.row = [...invalid][0];
+    errors.field = plan.subjects.find(ftSubject)?.id;
+    edit.disabled = split || paused;
+    for (const [row, tr] of records) {
+      for (const s of plan.subjects.filter(ftSubject)) {
+        const cell = tr.querySelector('[data-field="' + s.id + '"]');
+        cell.setAttribute('aria-invalid', String(invalid.has(row.id)));
+      }
+    }
+    for (const node of grid.querySelectorAll('[data-editor]')) {
+      const td = node.closest('td'),
+        lock = peer({ id: td.dataset.row }, node.dataset.editor);
+      node.inert = !!lock;
+      if (lock) node.dataset.lock = alias(lock.email) + ' is editing';
+      else delete node.dataset.lock;
+    }
+  }
+  function close() {
+    picker?.remove();
+    picker = null;
+    ctx.unlock();
+  }
+  function reset() {
+    plan = ctx.plan;
+    base = savedRows(plan);
+    rows = structuredClone(base);
+    split = false;
+    ctx.alert();
+    remember();
+    render();
+  }
+  async function submit() {
+    close();
+    busy = true;
+    controls();
+    const submitted = JSON.stringify({ base, rows });
+    try {
+      await ctx.mutate('ip', { id: plan.id, revision: plan.revision, rows });
+      if (toolbar.isConnected) {
+        reset();
+        ctx.status('IP saved');
+      } else {
+        if (sessionStorage.getItem(key) === submitted) sessionStorage.removeItem(key);
+        ctx.refreshPending();
+      }
+    } catch (e) {
+      ctx.alert(e.message);
+    } finally {
+      busy = false;
+      update();
+    }
+  }
+  function venues(displayed, map) {
+    records = map;
+    const levels = new Map();
+    for (const r of rows)
+      if (r.venueId && (!levels.has(r.venueId) || (r.classId && !levels.get(r.venueId).classId)))
+        levels.set(r.venueId, r);
+    for (const tr of map.values()) {
+      const td = tr.cells[0];
+      td.hidden = false;
+      td.rowSpan = 1;
+      td.replaceChildren();
+    }
+    let last, anchor;
+    for (const r of displayed) {
+      const td = map.get(r).cells[0];
+      if (!split && r.venueId && last === r.venueId) {
+        anchor.rowSpan++;
+        td.hidden = true;
+        continue;
+      }
+      last = r.venueId;
+      anchor = td;
+      td.style.backgroundColor = r.venueId ? colors[levels.get(r.venueId).level[1]] : '';
+      const select = el('select');
+      select.dataset.editor = 'venueId';
+      select.setAttribute('aria-label', 'Venue for ' + title(r));
+      select.add(new Option('', ''));
+      for (const v of plan.venues) if (v.unit) select.add(new Option(v.unit, v.id));
+      select.value = r.venueId;
+      select.onfocus = () => ctx.lock(r.id, 'venueId');
+      select.onblur = () => ctx.unlock(r.id, 'venueId');
+      select.onchange = () => {
+        if (peer(r, 'venueId')) return;
+        r.venueId = select.value;
+        split = true;
+        remember();
+        render();
+      };
+      td.append(select);
+    }
+  }
+  function details(r, add = false) {
+    close();
+    if (!add && !ctx.lock(r.id, 'name')) return;
+    const tg = add || !r.classId;
+    const m = (dialog = modal(add ? 'Add TG' : tg ? 'Edit TG' : 'Rename class'));
+    const input = m.field(tg ? 'TG name' : 'Class name', add ? '' : title(r));
+    if (!add)
+      input.closest('dialog').addEventListener('close', () => ctx.unlock(r.id, 'name'), { once: true });
+    const checks = [];
+    if (tg) {
+      for (const source of rows.filter((x) => x.classId && x.level === r.level)) {
+        const label = el('label'),
+          check = el('input');
+        check.type = 'checkbox';
+        check.checked = add ? r.id === source.id : r.classIds.includes(source.classId);
+        check.value = source.classId;
+        label.append(check, ' ' + title(source));
+        checks.push(check);
+        m.add(label);
+      }
+      if (!add)
+        m.add(
+          button(
+            'Delete TG',
+            () => {
+              if (confirm('Delete ' + title(r) + ' and its assignments?')) {
+                rows.splice(rows.indexOf(r), 1);
+                m.close();
+                remember();
+                render();
+              }
+            },
+            'danger',
+          ),
+        );
+    }
+    m.submit('Apply', () => {
+      const name = input.value.trim();
+      if (!name || rows.some((x) => (add || x !== r) && normal(title(x)) === normal(name)))
+        throw Error('Enter a unique name.');
+      const next = add
+        ? { id: crypto.randomUUID(), level: r.level, classId: '', venueId: r.venueId, teachers: {} }
+        : r;
+      next.name = name;
+      next.classIds = checks.filter((x) => x.checked).map((x) => x.value);
+      if (add) rows.splice(rows.indexOf(r) + 1, 0, next);
+      split = true;
+      remember();
+      render();
+    });
+    m.show();
+  }
+  function label(r) {
+    const box = el('div', null, 'ip-name');
+    box.dataset.editor = 'name';
+    box.append(
+      el(r.classId ? 'strong' : 'span', title(r)),
+      button(r.classId ? 'Rename' : 'Edit', () => details(r)),
+    );
+    if (r.classId) box.append(button('+ TG', () => details(r, true)));
+    else
+      box.append(
+        el(
+          'small',
+          rows
+            .filter((c) => c.level === r.level && r.classIds.includes(c.classId))
+            .map(title)
+            .join(', '),
+        ),
+      );
+    return box;
+  }
+  function choose(trigger, row, s) {
+    close();
+    if (!ctx.lock(row.id, s.id)) return;
+    const pop = (picker = el('div', null, 'ip-picker'));
+    pop.popover = 'auto';
+    const search = el('input'),
+      list = el('div');
+    search.type = 'search';
+    search.placeholder = 'Find a teacher';
+    search.setAttribute('aria-label', 'Find a teacher');
+    function filter() {
+      list.replaceChildren();
+      for (const t of staff())
+        if (!(row.teachers[s.id] ?? []).includes(t.id) && normal(t.ttbName).includes(normal(search.value))) {
+          list.append(button(t.ttbName, () => change(row, s, [...(row.teachers[s.id] ?? []), t.id])));
+        }
+      if (!list.children.length) list.append(el('p', 'No matching teachers', 'muted'));
+    }
+    search.oninput = filter;
+    filter();
+    pop.append(search, list);
+    document.body.append(pop);
+    pop.ontoggle = () => {
+      if (picker === pop && !pop.matches(':popover-open')) close();
+    };
+    const rect = trigger.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(rect.left, innerWidth - 240)) + 'px';
+    if (rect.bottom > innerHeight / 2) pop.style.bottom = innerHeight - rect.top + 'px';
+    else pop.style.top = rect.bottom + 'px';
+    pop.showPopover();
+    search.focus({ preventScroll: true });
+  }
+  function change(r, s, ids) {
+    close();
+    if (!ctx.online || busy || peer(r, s.id)) return;
+    if (ids.length) r.teachers[s.id] = ids;
+    else delete r.teachers[s.id];
+    const tr = records.get(r);
+    for (const subject of plan.subjects)
+      if (subject === s || palSubject(subject)) {
+        tr.querySelector('[data-field="' + subject.id + '"]').replaceChildren(editor(r, subject));
+      }
+    remember();
+    controls();
+  }
+  function editor(r, s) {
+    const box = el('div', null, 'ip-editor');
+    if (!allowed(plan, r, s) && !r.teachers[s.id]?.length) {
+      box.classList.add('unavailable');
+      return box;
+    }
+    box.dataset.editor = s.id;
+    const ids = r.teachers[s.id] ?? [],
+      readonly = palSubject(s) && !admin;
+    for (const id of ids) {
+      const line = el('div', teacher(id));
+      if (!readonly) {
+        const remove = button(
+          '×',
+          () =>
+            change(
+              r,
+              s,
+              ids.filter((x) => x !== id),
+            ),
+          'danger',
+        );
+        remove.setAttribute('aria-label', 'Remove ' + teacher(id));
+        line.append(remove);
+      }
+      box.append(line);
+    }
+    if (palSubject(s) && r.classId && plan.palFormTeachers && ['P1', 'P2'].includes(r.level)) {
+      for (const ft of plan.subjects.filter(ftSubject))
+        for (const id of r.teachers[ft.id] ?? [])
+          if (!ids.includes(id)) box.append(el('small', teacher(id) + ' (FT)'));
+    }
+    if (!readonly && allowed(plan, r, s))
+      box.append(button('+ teacher', (e) => choose(e.currentTarget, r, s)));
+    return box;
+  }
+  function imported(matrix) {
+    if (busy || !ctx.online || plan !== ctx.plan) throw Error('Reload the latest Plan before importing.');
+    const next = structuredClone(rows),
+      seen = new Set();
+    for (const [room, name, ...values] of matrix) {
+      const matches = next.filter((r) => normal(title(r)) === normal(name));
+      if (matches.length !== 1 || seen.has(matches[0].id)) throw Error('Check Class / TG: ' + name);
+      const r = matches[0];
+      seen.add(r.id);
+      const venue = plan.venues.find((v) => normal(v.unit) === normal(room));
+      if (room && !venue) throw Error('Unknown venue: ' + room);
+      r.venueId = room ? venue.id : '';
+      values.forEach((text, i) => {
+        const s = plan.subjects[i];
+        const ids = text
+          .split(/\r?\n/)
+          .filter((t) => t.trim())
+          .map((t) => {
+            const person = staff().find((x) => normal(x.ttbName) === normal(t));
+            if (!person) throw Error('Unknown teacher: ' + t);
+            return person.id;
+          });
+        if (same(ids, r.teachers[s.id] ?? [])) return;
+        if (
+          !allowed(plan, r, s) ||
+          (!admin && palSubject(s)) ||
+          peer(r, s.id) ||
+          new Set(ids).size !== ids.length
+        )
+          throw Error('Check ' + name + ' ' + s.short);
+        if (ids.length) r.teachers[s.id] = ids;
+        else delete r.teachers[s.id];
+      });
+    }
+    return next;
+  }
+  function render() {
+    close();
+    table?.destroy();
+    const columns = [
+      {
+        key: 'venue',
+        label: 'Venue',
+        pin: true,
+        value: unit,
+        render: () => '',
+        colour: (r) => (r.venueId ? r.level : 'No colour'),
+      },
+      { key: 'name', label: 'Class / TG', pin: true, value: title, render: label },
+      ...plan.subjects.map((s) => ({
+        key: s.id,
+        label: s.short || s.name,
+        value: (r) => (r.teachers[s.id] ?? []).map(teacher).join('\n'),
+        render: (r) => editor(r, s),
+        colour: (r) => (allowed(plan, r, s) ? 'No colour' : 'Grey'),
+      })),
+    ];
+    table = sheet(grid, { key, columns, rows, afterLayout: venues });
+    excel.replaceChildren(
+      excelButtons({
+        name: 'IP',
+        rows,
+        columns,
+        sheet: table,
+        hint: 'Match existing Class / TG names. Use one TTb Name per line. PAL includes manual assignments only.',
+        validate: (matrix) => {
+          imported(matrix);
+          return matrix;
+        },
+        onImport: (matrix) => {
+          rows = imported(matrix);
+          split = true;
+          remember();
+          render();
+        },
+      }),
+    );
+    if (!rows.length) grid.append(el('p', 'Form classes in Settings › Program › Classes first.', 'muted'));
+    controls();
+  }
+  // Reapply changed fields only. Never revive a deleted row or silently drop its edits.
+  function rebase() {
+    const next = savedRows(ctx.plan),
+      merged = structuredClone(next);
+    const local = new Map(rows.map((r) => [r.id, r]));
+    for (const before of base) {
+      const mine = local.get(before.id),
+        current = merged.find((r) => r.id === before.id);
+      if (same(before, mine)) continue;
+      if (!current) {
+        if (mine) return;
+        continue;
+      }
+      if (!mine) {
+        if (!same(current, before)) return;
+        merged.splice(merged.indexOf(current), 1);
+        continue;
+      }
+      for (const key of ['name', 'venueId', 'classIds']) {
+        if (!same(before[key], mine[key])) current[key] = mine[key];
+      }
+      for (const key of new Set([...Object.keys(before.teachers), ...Object.keys(mine.teachers)])) {
+        const old = before.teachers[key] ?? [],
+          draft = mine.teachers[key] ?? [],
+          latest = current.teachers[key] ?? [];
+        if (same(old, draft)) continue;
+        const ids = [
+          ...latest.filter((id) => !old.includes(id) || draft.includes(id)),
+          ...draft.filter((id) => !old.includes(id) && !latest.includes(id)),
+        ];
+        if (ids.length) current.teachers[key] = ids;
+        else delete current.teachers[key];
+      }
+    }
+    for (const r of rows)
+      if (!base.some((b) => b.id === r.id) && !merged.some((x) => x.id === r.id)) merged.push(r);
+    if (!same(base, next)) ctx.status('IP updated. Review your draft before saving.');
+    plan = ctx.plan;
+    base = next;
+    rows = merged;
+    remember();
+  }
+  function update() {
+    if (!busy && plan !== ctx.plan) {
+      close();
+      dialog?.close();
+      if (!dirty()) return reset();
+      rebase();
+      render();
+      return;
+    }
+    controls();
+  }
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(key));
+    if (draft && confirm('Restore your IP draft? Cancel discards it.')) {
+      base = draft.base;
+      rows = draft.rows;
+      rebase();
+      split = true;
+    }
+  } catch {
+    ctx.status('Could not read the IP draft');
+  }
+  remember();
+  render();
+  return {
+    dirty,
+    update,
+    destroy() {
+      close();
+      dialog?.close();
+      table.destroy();
+    },
+  };
+}

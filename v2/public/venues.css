@@ -67,7 +67,21 @@ body:has(.campus-viewer) main,
   height: 100%;
   border: none;
 }
+.layout-register {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 6px 18px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.layout-register h2 {
+  grid-column: 1 / -1;
+  font-size: 15px;
+}
 @media print {
+  .layout-register {
+    display: none;
+  }
   @page {
     size: A4 portrait;
     margin: 5mm;

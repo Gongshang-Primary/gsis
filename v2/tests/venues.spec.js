@@ -1,3 +1,4 @@
+import { positions } from '../public/room-positions.js';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +55,7 @@ test('venue grid validates duplicate units, restores drafts, and exports all 143
   expect(tab.getCell('B2').value).toBe('Campus office');
   expect(tab.getCell('H1').value).toBe('Notes');
 });
-test('layout shows selected plan, fits, prints as SVG and produces spatial Excel with every unit', async ({
+test('layout shows selected plan, fits, prints as SVG and exports only mapped units to PDF and Excel', async ({
   page,
 }, info) => {
   const name = await create(page);
@@ -63,7 +64,12 @@ test('layout shows selected plan, fits, prints as SVG and produces spatial Excel
   await expect(svg).toBeVisible();
   await expect(svg.locator('[data-unit]')).toHaveCount(130);
   await expect(svg).toContainText(name);
-  await expect(svg).toContainText('K2-01');
+  const register = page.locator('.layout-register');
+  await expect(register).toContainText('A1-28');
+  await expect(svg).not.toContainText('unique map boundary');
+  await expect(register).toContainText('K2-01');
+  await expect(svg).not.toContainText('K2-01');
+  await expect(svg).toContainText('E4-12');
   await expect(svg).not.toContainText('3LSM');
   await expect(svg).not.toContainText('3ML2');
   await expect(svg.locator('[data-unit="F4-13"]')).not.toContainText('2C');
@@ -75,7 +81,12 @@ test('layout shows selected plan, fits, prints as SVG and produces spatial Excel
   await page.evaluate(() => (window.print = () => (window.printRequested = true)));
   await button(page, 'Print / Save PDF').click();
   expect(await page.evaluate(() => window.printRequested)).toBe(true);
+  await page.emulateMedia({ media: 'print' });
+  await expect(register).toBeHidden();
+  await expect(svg).toBeVisible();
   await page.pdf({ path: info.outputPath('layout.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+  await expect(register).toBeVisible();
   const tab = await download(page, 'Export Excel');
   expect(tab.getCell('A1').text).toContain(name);
   const text = [];
@@ -85,11 +96,13 @@ test('layout shows selected plan, fits, prints as SVG and produces spatial Excel
     }),
   );
   const p = (await (await page.request.get('/deploy/api/state')).json()).plans.find((p) => p.name === name);
+  expect(text.join(' ')).not.toContain('unique map boundary');
+  const mapped = new Set(positions.map((p) => p.id));
   for (const venue of p.venues)
     expect(
       text.some((t) => t.split('\n').includes(venue.unit)),
       venue.unit,
-    ).toBeTruthy();
+    ).toBe(mapped.has(venue.unit));
 });
 test('PAL persists for Administrators and is read only for Power users', async ({ page }) => {
   await create(page);
@@ -187,7 +200,6 @@ test('reordered Excel preserves venue identity and validates before staging', as
 
 test('layout and workbook project IP from the loaded Plan only', async ({ page }) => {
   const name = await create(page);
-  // Exercise the projection contract until the IP editor is available.
   await page.route('**/deploy/api/state', async (route) => {
     const response = await route.fetch();
     const data = await response.json();

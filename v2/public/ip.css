@@ -1,0 +1,86 @@
+.ip-grid {
+  overflow-anchor: none;
+}
+.ip-grid td {
+  vertical-align: top;
+}
+.ip-grid td[data-field='venue'] {
+  min-width: 110px;
+}
+.ip-grid select {
+  width: 105px;
+  padding: 5px;
+  border: 1px solid #bed0dc;
+  border-radius: 4px;
+  background: white;
+}
+.ip-grid td:has(.unavailable) {
+  background: #edf0f2 !important;
+}
+.ip-grid td[aria-invalid='true'] {
+  outline: 2px solid #c42b37;
+  outline-offset: -2px;
+}
+.ip-grid button:not(th button) {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  min-height: 23px;
+  font-size: 13px;
+  color: #00618f;
+}
+.ip-grid button.danger {
+  color: #ad2631;
+}
+.ip-name {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  width: 158px;
+}
+.ip-name small {
+  color: #486678;
+}
+.ip-editor {
+  width: 156px;
+  min-height: 52px;
+}
+.ip-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 230px;
+  max-height: 44dvh;
+  border: 1px solid #b5cad9;
+  border-radius: 6px;
+  padding: 6px;
+  box-shadow: 0 4px 16px #17324b24;
+  background: white;
+}
+.ip-picker input,
+.ip-picker button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px;
+  border: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ip-picker input {
+  border: 1px solid #b5cad9;
+  position: sticky;
+  top: 0;
+  background: white;
+}
+.ip-grid [data-lock] {
+  outline: 2px solid #ef7624;
+}
+.ip-grid div[data-lock]:after {
+  display: block;
+  content: attr(data-lock);
+  background: #a0430d;
+  color: white;
+  padding: 2px;
+}

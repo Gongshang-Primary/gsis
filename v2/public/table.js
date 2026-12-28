@@ -57,7 +57,7 @@ function matches(c, r, filter) {
 }
 
 // The caller supplies a user and table scoped key. Only view preferences persist.
-export function sheet(container, { key, columns, rows, defaultOrder }) {
+export function sheet(container, { key, columns, rows, defaultOrder, afterLayout }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
   const grouped = columns.some((c) => c.group);
@@ -180,6 +180,7 @@ export function sheet(container, { key, columns, rows, defaultOrder }) {
           .reduce((n, t) => n + t.colSpan, 0);
         if (columns.slice(start, start + cell.colSpan).every(hidden)) cell.textContent = '';
       }
+    afterLayout?.(displayed, records);
     compact();
     scroller.scrollLeft = left;
   }

@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const field = (root, key) => root.locator('td[data-field="' + key + '"]');
+const venue = (root) => field(root, 'venue').locator('select');
+const picker = (page) => page.locator('.ip-picker:visible');
+
+async function open(page) {
+  await button(page, 'Menu').click();
+  const branch = page.locator('nav summary').getByText('Deploy', { exact: true });
+  if (!(await branch.evaluate((summary) => summary.parentElement.open))) await branch.click();
+  await page.locator('nav button[data-page="IP"]').click();
+  await expect(venue(page).first()).toBeVisible();
+}
+
+async function fixture(page, { tg = false, tall = false } = {}) {
+  const request = page.request;
+  const initial = await request.get('/deploy/api/state');
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(initial.url()).hostname);
+  const { user } = await initial.json();
+  const name = 'IP ' + randomUUID();
+  async function post(action, body) {
+    const response = await request.post('/deploy/api/' + action, {
+      data: { ...body, expectedActor: user.email },
+    });
+    expect(response.status(), (await response.text()).slice(0, 300)).toBe(200);
+    return (await response.json()).plans.find((plan) => plan.name === name);
+  }
+
+  const { id, subjects, venues } = await post('create', { name });
+  const classes = ['Amber', 'Blue'].map((label) => ({
+    id: randomUUID(),
+    name: label,
+    short: label[0],
+    levels: tall ? Array(6).fill('') : ['', null, null, null, null, null],
+  }));
+  await post('classes', { id, base: [], classes });
+  const subject = (code) => subjects.find((s) => s.short === code).id;
+  const ft = subject('FT'),
+    el = subject('EL');
+  if (tg) await post('types', { id, edits: [{ id: el, values: { mode: 'both' } }] });
+  await post('teachers', {
+    id,
+    edits: ['Alex', 'Bea', 'Chris'].map((basicName) => ({
+      id: randomUUID(),
+      added: true,
+      values: { basicName, status: 'Deploy' },
+    })),
+  });
+  await page.goto('/deploy');
+  await button(page.locator('tbody tr').filter({ hasText: name }), 'Load').click();
+  await expect(page.locator('#plan')).toHaveText(name);
+  await open(page);
+  const [first, second] = classes.map((c) => page.locator('tbody tr:has(td[data-row="P1:' + c.id + '"])'));
+  const room = venues.find((v) => v.unit).id;
+  return { id, post, first, second, room, ft, el, art: subject('Art') };
+}
+
+async function assign(page, target, teacher) {
+  await button(target, '+ teacher').click();
+  await button(picker(page), teacher).click();
+  await expect(target).toContainText(teacher);
+}
+
+async function save(page) {
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await page.reload();
+  await open(page);
+}
+
+test('IP flags both duplicate FT cells, permits corrections and merges only the saved venue', async ({
+  page,
+}) => {
+  const { first, second, room, ft } = await fixture(page);
+  const a = field(first, ft),
+    b = field(second, ft);
+  await venue(first).selectOption(room);
+  await venue(second).selectOption(room);
+  await expect(venue(page)).toHaveCount(2);
+  await assign(page, a, 'Alex');
+  await assign(page, b, 'Alex');
+  for (const target of [a, b]) {
+    await expect(target).toContainText('Alex');
+    await expect(target).toHaveAttribute('aria-invalid', 'true');
+  }
+  await expect(button(page, 'Save changes')).toBeDisabled();
+  await button(b, 'Remove Alex').click();
+  await expect(a).toContainText('Alex');
+  await expect(b).not.toContainText('Alex');
+  await assign(page, b, 'Bea');
+  await expect(page.locator('td[aria-invalid="true"]')).toHaveCount(0);
+  await expect(button(page, 'Save changes')).toBeEnabled();
+  await save(page);
+  await expect(first.locator('td[data-field="venue"][rowspan="2"] select')).toHaveValue(room);
+  await expect(venue(second)).toBeHidden();
+  await expect(a).toContainText('Alex');
+  await expect(b).toContainText('Bea');
+  await button(b, 'Remove Bea').click();
+  await save(page);
+  await expect(a).toContainText('Alex');
+  await expect(b).not.toContainText('Bea');
+});
+
+test('IP adds a TG in the same room without copying or linking the class teacher', async ({ page }) => {
+  const { first, second, room, el } = await fixture(page, { tg: true });
+  await venue(first).selectOption(room);
+  await assign(page, field(first, el), 'Alex');
+  await button(page, '+ TG').first().click();
+  await page.getByLabel('TG name', { exact: true }).fill('Reading');
+  await button(page, 'Apply').click();
+  const group = page.locator('tbody tr').filter({ hasText: 'Reading' });
+  await expect(field(group, el)).not.toContainText('Alex');
+  await assign(page, field(group, el), 'Chris');
+  await save(page);
+  await expect(first.locator('td[data-field="venue"][rowspan="2"] select')).toHaveValue(room);
+  await expect(field(first, el)).toContainText('Alex');
+  await expect(field(group, el)).toContainText('Chris');
+  await expect(field(second, el)).not.toContainText(/Alex|Chris/);
+  await button(field(group, el), 'Remove Chris').click();
+  await save(page);
+  await expect(field(group, el)).not.toContainText('Chris');
+  await expect(field(first, el)).toContainText('Alex');
+});
+
+test('IP opens a teacher picker without shifting a scrolled table or jumping to the page top', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 850, height: 430 });
+  const { art } = await fixture(page, { tall: true });
+  const target = field(page, art).nth(6);
+  const trigger = button(target, '+ teacher');
+  await trigger.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }));
+  const offsets = () =>
+    target.evaluate((cell) => {
+      let region = cell.parentElement;
+      while (region && !['auto', 'scroll'].includes(getComputedStyle(region).overflowX)) {
+        region = region.parentElement;
+      }
+      return { left: region?.scrollLeft || 0, top: window.scrollY };
+    });
+  const before = await offsets();
+  expect(before.left).toBeGreaterThan(0);
+  expect(before.top).toBeGreaterThan(0);
+  await trigger.click();
+  await expect(button(picker(page), 'Alex')).toBeVisible();
+  expect(await offsets()).toEqual(before);
+  await button(picker(page), 'Alex').click();
+  await expect(target).toContainText('Alex');
+  expect(await offsets()).toEqual(before);
+});
+
+test('IP splits a saved room without moving its other class, matches Layout colours and HR ends at Span', async ({
+  page,
+}) => {
+  const { first, second, room } = await fixture(page);
+  await venue(first).selectOption(room);
+  await venue(second).selectOption(room);
+  await save(page);
+  await expect(field(first, 'venue')).toHaveCSS('background-color', 'rgb(255, 255, 226)');
+  await button(page, 'Edit venues').click();
+  await expect(venue(second)).toHaveValue(room);
+  await venue(second).selectOption('');
+  await save(page);
+  await expect(venue(first)).toHaveValue(room);
+  await expect(venue(second)).toHaveValue('');
+  await button(page, 'Menu').click();
+  await expect(page.locator('nav')).not.toContainText('HR Terms');
+  await expect(
+    page
+      .locator('nav details')
+      .filter({ has: page.getByText('Span of Control', { exact: true }) })
+      .last()
+      .locator('button')
+      .last(),
+  ).toHaveText('Span of Control');
+});
+
+test('IP can repair a newly unavailable subject while preserving the other draft cells', async ({ page }) => {
+  const { id, post, first, ft, el } = await fixture(page);
+  await assign(page, field(first, ft), 'Alex');
+  await assign(page, field(first, el), 'Bea');
+  await post('types', { id, edits: [{ id: el, values: { mode: 'tg' } }] });
+  await expect(button(page, 'Review changes')).toBeVisible();
+  await expect(button(page, 'Save changes')).toBeDisabled();
+  page.once('dialog', (d) => d.accept());
+  await button(page, 'Review changes').click();
+  await save(page);
+  await expect(field(first, ft)).toContainText('Alex');
+  await expect(field(first, el)).not.toContainText('Bea');
+});

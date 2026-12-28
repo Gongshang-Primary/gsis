@@ -231,9 +231,10 @@ export class School extends DurableObject {
         (typeof rowId === 'string' &&
           /^P[1-6]:/.test(rowId) &&
           uuid(rowId.slice(3)) &&
-          Object.hasOwn(splitFields, field)) ||
+          (Object.hasOwn(splitFields, field) || field === 'name' || field === 'venueId' || uuid(field))) ||
         (uuid(rowId) &&
-          (fields.includes(field) ||
+          (field === 'venueId' ||
+            fields.includes(field) ||
             groupFields.includes(field) ||
             Object.hasOwn(offloadFields, field) ||
             Object.hasOwn(exclusionFields, field) ||

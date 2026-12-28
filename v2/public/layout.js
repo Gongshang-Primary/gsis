@@ -4,7 +4,7 @@ import { download } from './layout-excel.js';
 import { unitKey } from './venue-fields.js';
 import { el, button } from './ui.js';
 
-const colors = { 1: '#ffffe2', 2: '#ffc0cb', 3: '#fff1ae', 4: '#add8e6', 5: '#90ee90', 6: '#d7c7ed' };
+export const colors = { 1: '#ffffe2', 2: '#ffc0cb', 3: '#fff1ae', 4: '#add8e6', 5: '#90ee90', 6: '#d7c7ed' };
 const mapped = new Set(positions.map((p) => p.id));
 
 // The IP projection belongs to the saved Plan. Never infer a class from a room's floor.
@@ -30,36 +30,14 @@ export function layoutSnapshot(plan) {
   return { positions, rooms, colors, title: 'CLASSROOM LAYOUT · ' + plan.name, date };
 }
 
-// Keep rooms without boundaries in the vector printout, outside the campus geometry.
-function appendRegister(svg, rooms) {
-  if (!rooms.length) return;
-  const box = svg.viewBox.baseVal;
-  let y = box.height - 78;
-  function line(x, y, value, bold = false) {
-    const t = document.createElementNS(svg.namespaceURI, 'text');
-    t.setAttribute('x', x);
-    t.setAttribute('y', y);
-    t.setAttribute('font-family', 'Arial');
-    t.setAttribute('font-size', 8);
-    if (bold) t.setAttribute('font-weight', 'bold');
-    t.textContent = value;
-    svg.append(t);
+// Keep the register outside the exported campus drawing.
+function register(rooms) {
+  const section = el('section', null, 'layout-register');
+  section.append(el('h2', 'Venues without a unique map boundary'));
+  for (const room of rooms) {
+    section.append(el('p', [room.id, room.name, room.form, ...room.groups].filter(Boolean).join(' · ')));
   }
-  line(51, y, 'Venues without a unique map boundary', true);
-  for (let i = 0; i < rooms.length; i += 3) {
-    let height = 0;
-    rooms.slice(i, i + 3).forEach((room, j) => {
-      const text = [room.id, room.name, room.form, ...room.groups]
-        .filter(Boolean)
-        .join(' · ')
-        .replace(/\s+/g, ' ');
-      const chunks = text.match(/.{1,40}/gu) || [];
-      chunks.forEach((chunk, n) => line(51 + 246 * j, y + 12 + n * 10, chunk));
-      height = Math.max(height, chunks.length * 10 + 2);
-    });
-    y += height;
-  }
-  box.height = Math.max(box.height, y + 20);
+  return section;
 }
 
 let drawing;
@@ -130,11 +108,11 @@ export function layout(root, ctx) {
       const snapshot = layoutSnapshot(plan);
       renderLayout(next, snapshot);
       const extra = snapshot.rooms.filter((r) => !mapped.has(r.id));
-      appendRegister(next, extra);
       next.removeAttribute('width');
       next.removeAttribute('height');
       next.setAttribute('aria-label', snapshot.title);
       viewport.replaceChildren(next);
+      if (extra.length) viewport.append(register(extra));
       svg = next;
       print.disabled = excel.disabled = false;
       ctx.status(
