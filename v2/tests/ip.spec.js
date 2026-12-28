@@ -520,3 +520,64 @@ test('Duty Cards exclude Program roles, blank slots and unassigned teachers', as
   expect(report.duties.map((r) => r.staff)).toEqual(['', 'A × 2']);
   expect(report.totals).toEqual([{ id: 'a', teacher: 'A', total: 2, no: 1 }]);
 });
+
+test('School Stats shows five read only reports before IP is saved', async ({ page }) => {
+  await fixture(page, { weekly: ['5.5'] });
+  await button(page, 'Menu').click();
+  await page.locator('nav summary').getByText('Info', { exact: true }).click();
+  await page.locator('nav button[data-page="School Stats"]').click();
+  const stats = page.locator('.school-stats');
+  await expect(stats.locator('table')).toHaveCount(5);
+  await expect(stats.locator('dd')).toHaveText(['77', '0', '3', '0']);
+  await expect(stats.locator('td input,td button,td select')).toHaveCount(0);
+  await stats.getByRole('button', { name: 'Export Excel' }).first().click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  expect(await (await download).failure()).toBeNull();
+});
+
+test('School Stats counts Form, shared TG and duties once, skips PD and requires manual specialist selection', async () => {
+  const { schoolReport } = await import('../public/school-stats.js');
+  const subjects = ['FT', 'Art', 'PD', 'EL'].map((id) => ({ id, short: id }));
+  const teachers = ['a', 'b', 'c', 'd'].map((id, i) => ({
+    id,
+    ttbName: id,
+    status: 'Deploy',
+    appointmentId: i === 0 ? 'hod' : '',
+    employmentIds: ['', '', 'f', 'pt'][i],
+    subjectIds: i === 1 ? '' : 'Art',
+  }));
+  const rowId = 'P1:x';
+  const plan = {
+    teachers,
+    subjects,
+    appointments: [{ id: 'hod', short: 'HOD EL' }],
+    groups: [
+      { id: 'f', short: 'FAJT' },
+      { id: 'pt', short: '4/5' },
+    ],
+    offloads: [{ targets: 'a:hod', rate: '30', cap: '' }],
+    specifics: { Art: { specialist: true } },
+    classes: [{ id: 'x', levels: ['', null, null, null, null, null] }],
+    types: subjects.map((s) => ({ id: s.id, mode: s.id === 'EL' ? 'tg' : 'class' })),
+    loads: [{ level: 'P1', FT: '2', Art: '4', PD: '5' }],
+    safety: [{ days: [0, 1], teachers: { 0: 'b' } }],
+    ip: {
+      rows: [{ id: 'tg', subjectId: 'EL', levels: ['P1', 'P2'], weeklyPeriods: '2.5' }],
+      assignments: [
+        ...teachers.map((t) => ({ rowId, teacherId: t.id, subjectId: 'Art' })),
+        { rowId, teacherId: 'a', subjectId: 'FT' },
+        { rowId, teacherId: 'a', subjectId: 'PD' },
+        { rowId: 'tg', teacherId: 'b', subjectId: 'EL' },
+      ],
+    },
+  };
+  const r = schoolReport(plan);
+  expect([r.planned, r.actual, r.full, r.demand]).toEqual([22.5, 21.5, 2, 10.75]);
+  expect(r.reports[0][2].at(-1)).toEqual(['Total', 2, 16, 2.5]);
+  expect(r.reports[1][2][0]).toEqual(['Art', 8, 2, 4, '4 periods · 1 FAJT']);
+  expect(r.reports[2][2][0].slice(-2)).toEqual([1.8, 4]);
+  expect(r.reports[3][2].map((row) => row[0])).toEqual(['a', 'c', 'd']);
+  expect(r.reports[4][2][0][3]).toBe('9.53 – 9.53');
+  expect(r.reports[4][2][0].at(-1)).toBe('10.75 – 12.75');
+});

@@ -389,3 +389,25 @@
   color: #633c00;
   background: #ffdd87;
 }
+
+.school-stats dl {
+ display:flex;
+ flex-wrap:wrap;
+ gap:12px 32px;
+ margin:0;
+ padding:14px 18px;
+ background:#eaf3f9;
+ border-left:4px solid var(--accent);
+}
+.school-stats dt {color:#36576c;font-weight:600;}
+.school-stats dd {margin:0;font-size:23px;font-weight:700;}
+.school-stats section {margin-top:24px;}
+.school-stats .toolbar {flex-wrap:wrap;}
+.school-stats h2 {margin:0 8px 0 0;font-size:18px;}
+.school-stats td {font-variant-numeric:tabular-nums;text-align:center;}
+.school-stats td[data-field="c0"] {text-align:left;font-weight:600;}
+.school-stats .sheet-grid td.sheet-pin {background:#e2eff5;}
+.school-stats .sheet-scroll {max-height:60vh;}
+.school-stats .sheet-grid thead {position:sticky;top:0;}
+.school-stats summary {cursor:pointer;padding:6px 0;font-weight:600;}
+.school-stats details p {margin:0 0 8px 16px;}
