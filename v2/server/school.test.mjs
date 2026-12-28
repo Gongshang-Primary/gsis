@@ -296,3 +296,40 @@ test('loads follow subject identity, stay independent and validate saves atomica
   assert.equal(cleared.plans.at(-2).loads[0][el], '');
   assert.equal(cleared.plans.at(-1).loads[0][el], '12.5');
 });
+
+test('power users configure one subject type per subject independently for each plan', async () => {
+  const { id, subjects, types } = (await api('create', { name: 'Types' })).plans.at(-1);
+  assert.equal(types.length, subjects.length);
+  const change = (i, mode) => ({ id: subjects[i].id, values: { mode } });
+  const save = (edits, status = 200) => api('types', { id, edits }, status, true);
+  await save([change(0, 'tg'), change(1, 'other')], 400);
+  await save([{ ...change(0, 'tg'), id: crypto.randomUUID() }], 400);
+  await save([change(0, 'tg'), change(0, 'both')], 400);
+  await save([{ id: subjects[0].id, values: { name: 'Fake' } }], 400);
+  assert.deepEqual((await api('state')).plans.at(-1).types, types);
+  await save([change(1, 'tg')]);
+  const renamed = structuredClone(subjects);
+  renamed[1].short = 'English';
+  renamed.push({ id: crypto.randomUUID(), short: 'ZZ', name: 'Custom' });
+  const updated = (await api('subjects', { id, base: subjects, subjects: renamed })).plans.at(-1);
+  assert.equal(updated.types[1].mode, 'tg');
+  assert.equal(updated.types.at(-1).mode, types[0].mode);
+  await api('duplicate', { id, revision: updated.revision, name: 'Types copy' });
+  const result = await save([change(1, 'both')]);
+  assert.equal(result.plans.at(-2).types[1].mode, 'both');
+  assert.equal(result.plans.at(-1).types[1].mode, 'tg');
+});
+
+test('eligibility follows the subject setting and fails closed for unknown subjects', async () => {
+  const { permitsSubject } = await import('../public/type-policy.js');
+  for (const [mode, canClass, canTG] of [
+    ['class', true, false],
+    ['tg', false, true],
+    ['both', true, true],
+  ]) {
+    const plan = { types: [{ id: 'EL', mode }] };
+    assert.equal(permitsSubject(plan, 'EL', 'class'), canClass);
+    assert.equal(permitsSubject(plan, 'EL', 'tg'), canTG);
+    assert.equal(permitsSubject(plan, 'XX', 'tg'), false);
+  }
+});

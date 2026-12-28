@@ -71,13 +71,11 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   expect(tab.getRow(2).values.slice(1, 6)).toEqual(['P1', 0, 2.5, 'n/a', '']);
   tab.getCell('C2').value = 4.5;
   await button(page, 'Excel').click();
-  await page
-    .getByLabel('Import Excel')
-    .setInputFiles({
-      name: 'Loads.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: Buffer.from(await book.xlsx.writeBuffer()),
-    });
+  await page.getByLabel('Import Excel').setInputFiles({
+    name: 'Loads.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
   await button(page, 'Apply to draft').click();
   await expect(cell(page, 'English')).toHaveValue('4.5');
   await save(page);
@@ -109,4 +107,72 @@ test('lock is per cell, remote rename keeps the local draft', async ({ browser, 
   } finally {
     await second.close();
   }
+});
+
+test('subject types share one lock and one choice per subject', async ({ browser, page, baseURL }) => {
+  const name = await start(page);
+  await open(page, 'Subject Type');
+  await expect(page.locator('thead th')).toHaveCount(6);
+  await expect(page.locator('tbody tr')).toHaveCount(30);
+  await expect(page.locator('tbody textarea')).toHaveCount(0);
+  await expect(page.locator('tbody tr').nth(1)).toContainText('English Language');
+  const radio = (p, label) => p.getByRole('radio', { name: label + ' for EL', exact: true });
+  const second = await browser.newContext({ baseURL });
+  try {
+    await second.addCookies([{ url: baseURL, name: 'gsis_local_role', value: 'kp' }]);
+    const kp = await second.newPage();
+    await kp.goto('/deploy');
+    await button(kp.locator('tbody tr').filter({ hasText: name }), 'Load').click();
+    await open(kp, 'Subject Type');
+    await radio(kp, 'TG only').check();
+    await expect(radio(page, 'Both')).toBeDisabled();
+    await expect(radio(page, 'TG only')).not.toBeChecked();
+    await radio(kp, 'TG only').blur();
+    await expect(radio(page, 'Both')).toBeEnabled();
+    await save(kp);
+    await expect(radio(page, 'TG only')).toBeChecked();
+    await radio(page, 'Both').check();
+    await expect(radio(page, 'TG only')).not.toBeChecked();
+    await save(page);
+    await open(page, 'Subjects');
+    await page.getByLabel('Short name for row 2', { exact: true }).fill('English');
+    await save(page);
+    await expect(kp.getByRole('radio', { name: 'Both for English', exact: true })).toBeChecked();
+    await open(page, 'Subject Type');
+    await expect(page.getByRole('radio', { name: 'Both for English', exact: true })).toBeChecked();
+  } finally {
+    await second.close();
+  }
+});
+
+test('subject type workbook uses saved order and stages one choice', async ({ page }) => {
+  await start(page);
+  await open(page, 'Subject Type');
+  await button(page, 'Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await download).path());
+  const tab = book.worksheets[0];
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Order',
+    'Long name',
+    'Short name',
+    'Class only',
+    'TG only',
+    'Both',
+  ]);
+  expect(tab.getCell('C3').value).toBe('EL');
+  tab.getCell('D3').value = '';
+  tab.getCell('E3').value = 'Yes';
+  tab.getCell('F3').value = '';
+  await button(page, 'Excel').click();
+  await page.getByLabel('Import Excel').setInputFiles({
+    name: 'Types.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await button(page, 'Apply to draft').click();
+  await expect(page.getByRole('radio', { name: 'TG only for EL', exact: true })).toBeChecked();
+  await save(page);
 });

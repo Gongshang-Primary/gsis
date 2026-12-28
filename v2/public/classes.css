@@ -97,3 +97,13 @@
 .load-grid td[data-field='level'] {
   font-weight: 600;
 }
+.type-choice {
+  justify-content: center;
+}
+.type-choice input[type='radio'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0.2rem;
+  accent-color: #00706c;
+  cursor: pointer;
+}

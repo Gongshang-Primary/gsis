@@ -1,3 +1,4 @@
+import { modes } from './type-policy.js';
 import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js';
 import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
@@ -52,6 +53,19 @@ export const subjects = (root, ctx) =>
     errors: (rows) => nameErrors(rows, subjectNames),
     identifier: 'name',
   });
+export const types = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'types',
+    title: 'Subject Type',
+    singular: 'subject type',
+    names: { mode: 'Subject Type' },
+    levels: [],
+    identifier: 'name',
+    errors: (rows) =>
+      rows
+        .filter((r) => !Object.hasOwn(modes, r.mode))
+        .map((r) => ({ id: r.id, key: 'class', label: 'Choose one subject type.' })),
+  });
 export const loads = (root, ctx) =>
   editSheet(root, ctx, {
     kind: 'loads',
@@ -76,6 +90,9 @@ export const venues = (root, ctx) =>
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
   const isVenue = kind === 'venues';
   const isLoad = kind === 'loads';
+  const isType = kind === 'types';
+  let catalogue = ctx.plan.subjects;
+  const fieldOf = (cell) => (isType ? 'mode' : cell.dataset.field);
   let fields = [...Object.keys(names), ...levels];
   const blank = () => ({
     id: crypto.randomUUID(),
@@ -199,15 +216,46 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       })),
     ];
 
+    if (isType) {
+      const byId = new Map(catalogue.map((s) => [s.id, s]));
+      return [
+        columns[0],
+        ...Object.entries(subjectNames).map(([key, label]) => ({
+          key,
+          label,
+          pin: key === identifier,
+          value: (row) => byId.get(row.id)[key],
+        })),
+        ...Object.entries(modes).map(([key, label]) => ({
+          key,
+          label,
+          value: (row) => (row.mode === key ? 'Yes' : ''),
+          render(row) {
+            const box = document.createElement('div');
+            box.className = 'class-editor type-choice';
+            const input = document.createElement('input');
+            input.type = 'radio';
+            input.name = 'mode-' + row.id;
+            input.value = key;
+            const subject = byId.get(row.id);
+            input.setAttribute(
+              'aria-label',
+              label + ' for ' + (subject.short || subject.name || 'row ' + order(row)),
+            );
+            box.append(input);
+            syncEditor(box, row.mode, paused() || !!other(row.id, 'mode'));
+            return box;
+          },
+        })),
+      ];
+    }
     if (isVenue) columns.shift();
     if (isLoad) columns[0] = { key: 'level', label: 'Level', pin: true, value: (row) => row.level };
     return columns;
   }
   let columns = makeColumns();
-  if (isLoad) {
-    page.classList.add('load-grid');
-    get('add').hidden = true;
-  }
+  if (isLoad) page.classList.add('load-grid');
+  if (isLoad || isType) get('add').hidden = true;
   function editor(row, key) {
     const box = document.createElement('div');
     const suffix = isLoad ? ' for ' + row.level : ' for row ' + order(row);
@@ -233,7 +281,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function syncEditor(box, value, disabled) {
     const control = box.firstElementChild;
-    if (control.type === 'checkbox') {
+    if (control.type === 'radio') control.checked = control.value === value;
+    else if (control.type === 'checkbox') {
       if (control.checked !== (value !== null)) control.checked = value !== null;
       const select = box.lastElementChild;
       if (select.value !== (value || '')) select.value = value || '';
@@ -258,13 +307,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   grid.addEventListener('pointerdown', (event) => {
     // Some browsers do not focus checkboxes on click. Always acquire the cell first.
-    if (event.target.matches('.class-editor input[type="checkbox"]'))
-      event.target.focus({ preventScroll: true });
+    if (event.target.matches('.class-editor input')) event.target.focus({ preventScroll: true });
   });
   grid.addEventListener('focusin', (event) => {
     const cell = event.target.closest('td[data-row]');
     if (!cell || !event.target.closest('.class-editor')) return;
-    const { row, field } = cell.dataset;
+    const { row } = cell.dataset;
+    const field = fieldOf(cell);
     if (held?.row === row && held.field === field) return;
     unlock();
     if (paused() || other(row, field) || !ctx.lock(row, field)) {
@@ -287,7 +336,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const target = event.target;
     const cell = target.closest('td[data-row]');
     if (!cell || !target.closest('.class-editor')) return;
-    const { row: id, field } = cell.dataset;
+    const { row: id } = cell.dataset;
+    const field = fieldOf(cell);
     const row = rows.find((item) => item.id === id);
     if (paused() || other(id, field) || held?.row !== id || held.field !== field) {
       paint();
@@ -361,7 +411,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const invalid = new Map(issues.map((item) => [item.id + ':' + item.key, item]));
     for (const cell of cells) {
       const box = cell.firstElementChild;
-      const { row: id, field } = cell.dataset;
+      const { row: id } = cell.dataset;
+      const field = fieldOf(cell);
       const lock = other(id, field);
       if (lock) cell.dataset.editor = alias(lock.email);
       else delete cell.dataset.editor;
@@ -378,6 +429,20 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isType) {
+      if (matrix.length !== rows.length) throw Error('Include all subjects.');
+      return rows.map((row, i) => {
+        const cells = matrix[i];
+        if (columns.slice(0, 3).some((col, j) => cells[j] !== col.value(row)))
+          throw Error('Check Order and subject names in row ' + (i + 1) + '.');
+        const flags = cells.slice(3).map((v) => v.toLowerCase());
+        if (flags.some((v) => v && v !== 'yes') || flags.filter(Boolean).length !== 1)
+          throw Error('Enter Yes in exactly one type column for row ' + (i + 1) + '.');
+        const mode = Object.keys(modes)[flags.indexOf('yes')];
+        if (mode !== row.mode && other(row.id, 'mode')) throw Error('Row ' + (i + 1) + ' is being edited.');
+        return { ...row, mode };
+      });
+    }
     if (isLoad) {
       if (matrix.length !== 6) throw Error('Include P1 through P6 once each.');
       const next = rows.map((row) => {
@@ -502,7 +567,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   get('add').onclick = () => {
-    if (isLoad || paused() || rows.length >= 500) return;
+    if (isLoad || isType || paused() || rows.length >= 500) return;
     const row = blank();
     rows.push(row);
     table.append(row);
@@ -539,6 +604,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     edits = [];
     remember();
     base = structuredClone(ctx.plan[kind]);
+    if (isType) {
+      catalogue = ctx.plan.subjects;
+      columns = makeColumns();
+    }
     rows = structuredClone(base);
     mount();
   }
@@ -552,7 +621,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     unlock();
     paint();
     try {
-      await ctx.mutate(kind, { id: planId, ...(isVenue || isLoad ? { edits } : { base, [kind]: rows }) });
+      await ctx.mutate(kind, {
+        id: planId,
+        ...(isVenue || isLoad || isType ? { edits } : { base, [kind]: rows }),
+      });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
         try {
@@ -576,6 +648,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function update() {
     if (destroyed || ctx.plan?.id !== planId) return;
     if (!ctx.online) unlock();
+    if (isType && !busy && JSON.stringify(catalogue) !== JSON.stringify(ctx.plan.subjects)) {
+      catalogue = ctx.plan.subjects;
+      base = structuredClone(ctx.plan.types);
+      rows = applyChanges(base, edits);
+      columns = makeColumns();
+      mount();
+      return;
+    }
     if (isLoad && !busy) {
       const labels = loadLabels(ctx.plan.subjects);
       if (JSON.stringify(names) !== JSON.stringify(labels)) {

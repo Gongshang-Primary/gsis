@@ -225,6 +225,7 @@ export class School extends DurableObject {
       !uuid(rowId) ||
       !(
         fields.includes(field) ||
+        field === 'mode' ||
         venueFields.includes(field) ||
         (rowId.startsWith('da7a0003-') && uuid(field)) ||
         (field === 'note' && rowId === planId)

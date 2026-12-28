@@ -1,10 +1,14 @@
 # GSiS Deploy V2
 
-This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
+This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject Type, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
 
 ## Subjects
 
 Each Plan owns the ordered subject rows. New Plans and drafts without a subject list start with the 30 suggestions in server/subjects.mjs. Editing the long or short name preserves the row ID. Use the ID for links and the saved row order for display. Sorting and filtering affect only the current user’s view. Duplicate copies the saved list independently.
+
+### Subject Type
+
+Power Users and Administrators can set Class only, TG only or Both for each subject. Unconfigured subjects default to Class only. All three buttons share one lock and one saved mode. Order and names follow Subjects. Excel import requires the original Order and names plus a single Yes per row. Use permitsSubject for the corresponding class or teaching group eligibility check when adding assignment flows.
 
 ### Subject Load
 

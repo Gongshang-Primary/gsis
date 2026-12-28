@@ -1,3 +1,4 @@
+import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
 import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
@@ -16,6 +17,7 @@ export const operations = [
   'classes',
   'subjects',
   'loads',
+  'types',
   'venues',
   'pal',
 ];
@@ -61,6 +63,7 @@ export class Store {
     for (const plan of plans) {
       initialise(plan);
       plan.subjects ??= defaultSubjects();
+      plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
     }
     const byId = new Map(plans.map((p) => [p.id, p]));
@@ -87,7 +90,7 @@ export class Store {
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
     if (
-      !['create', 'classes', 'subjects', 'loads', 'venues', 'note'].includes(action) &&
+      !['create', 'classes', 'subjects', 'loads', 'types', 'venues', 'note'].includes(action) &&
       body.revision !== source.revision
     ) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
@@ -124,6 +127,7 @@ export class Store {
           palFormTeachers: original?.palFormTeachers ?? false,
           audit: [],
         };
+        plan.types = typeRows(plan.subjects, original?.types);
         plan.loads = loadRows(plan.subjects, original?.loads);
         if (original) {
           this.sql.exec(
@@ -155,14 +159,19 @@ export class Store {
         const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);
         if (!changes.length) return this.read(user);
         plan[action] = rows;
-        if (action === 'subjects') plan.loads = loadRows(rows, plan.loads);
+        if (action === 'subjects') {
+          plan.loads = loadRows(rows, plan.loads);
+          plan.types = typeRows(rows, plan.types);
+        }
         detail = changes.join('\n');
         break;
       }
+      case 'types':
       case 'loads': {
-        const { rows, changes } = mergeLoads(plan, body.edits, checkLock);
+        const merge = action === 'types' ? mergeTypes : mergeLoads;
+        const { rows, changes } = merge(plan, body.edits, checkLock);
         if (!changes.length) return this.read(user);
-        plan.loads = rows;
+        plan[action] = rows;
         detail = changes.join('\n');
         break;
       }
