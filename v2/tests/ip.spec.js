@@ -14,7 +14,7 @@ async function open(page) {
   await expect(venue(page).first()).toBeVisible();
 }
 
-async function fixture(page, { tg = false, tall = false, weekly = [] } = {}) {
+async function fixture(page, { tg = false, tall = false, weekly = [], abilities = false } = {}) {
   const request = page.request;
   const initial = await request.get('/deploy/api/state');
   expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(initial.url()).hostname);
@@ -29,11 +29,16 @@ async function fixture(page, { tg = false, tall = false, weekly = [] } = {}) {
   }
 
   const { id, subjects, venues, loads } = await post('create', { name });
-  const classes = ['Amber', 'Blue'].map((label) => ({
+  const classes = ['Amber', 'Blue'].map((label, index) => ({
     id: randomUUID(),
     name: label,
     short: label[0],
-    levels: tall ? Array(6).fill('') : ['', null, null, null, null, null],
+    levels:
+      abilities && index === 0
+        ? ['HA', 'MA', 'LA', '', '', '']
+        : tall
+          ? Array(6).fill('')
+          : ['', null, null, null, null, null],
   }));
   await post('classes', { id, base: [], classes });
   const subject = (code) => subjects.find((s) => s.short === code).id;
@@ -285,7 +290,7 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
 test('Info lists form classes in Settings order and repeats a shared TG under each level', async ({
   page,
 }) => {
-  const { first } = await fixture(page, { tg: true, tall: true });
+  const { first } = await fixture(page, { tg: true, tall: true, abilities: true });
   await button(first, 'Rename').click();
   await page.getByLabel('Class name', { exact: true }).fill('1Z');
   await button(page, 'Apply').click();
@@ -295,13 +300,16 @@ test('Info lists form classes in Settings order and repeats a shared TG under ea
   for (const l of ['P2', 'P1']) await dialog.getByLabel(l, { exact: true }).check();
   await button(dialog, 'Apply').click();
   await save(page);
+  await expect(first.locator('.class-ability')).toHaveText('HA');
+  await expect(page.locator('.ip-name .class-ability')).toHaveText(['HA', 'MA', 'LA']);
   await button(page, 'Menu').click();
   await page.locator('nav summary').getByText('Info', { exact: true }).click();
   await page.locator('nav button[data-page="Classes & TGs"]').click();
   const sheets = page.locator('.level-sheets section');
   await expect(sheets).toHaveCount(6);
   const one = sheets.first();
-  await expect(one.locator('tbody td[data-field=name]')).toHaveText(['1Z', '1B', 'Shared EL']);
+  await expect(sheets.locator('.class-ability')).toHaveText(['HA', 'MA', 'LA']);
+  await expect(one.locator('tbody td[data-field=name]')).toHaveText(['1Z HA', '1B', 'Shared EL']);
   await expect(one.locator('tbody td[data-field=detail]')).toHaveText([
     'Amber',
     'Blue',

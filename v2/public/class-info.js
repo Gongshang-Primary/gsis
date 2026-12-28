@@ -1,19 +1,22 @@
 import { classRows, rowName } from './ip-policy.js';
-import { button, el } from './ui.js';
+import { button, el, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 
 export function levelRows(plan) {
   const levels = new Map(Array.from({ length: 6 }, (_, i) => ['P' + (i + 1), []]));
   const saved = new Map((plan.ip?.rows ?? []).map((r) => [r.id, r]));
-  const names = new Map(plan.classes.map((c) => [c.id, c.name]));
+  const sources = new Map(plan.classes.map((c) => [c.id, c]));
   const subjects = new Map(plan.subjects.map((s) => [s.id, s.short || s.name]));
   const classes = new Map();
   // The source sheet's saved order also governs the class list under each TG.
   for (const c of classRows(plan)) {
     const name = rowName(plan, saved.get(c.id) ?? c);
     classes.set(c.id, name);
-    levels.get(c.level).push({ id: c.id, type: 'Form class', name, detail: names.get(c.classId) });
+    const source = sources.get(c.classId);
+    levels
+      .get(c.level)
+      .push({ id: c.id, type: 'Form class', name, detail: source.name, source, level: c.level });
   }
   const groups = [...saved.values()]
     .filter((r) => !r.classId)
@@ -46,7 +49,7 @@ const columns = [
     label: 'Class / TG',
     pin: true,
     value: (r) => r.name,
-    render: (r) => el(r.coverage ? 'span' : 'strong', r.name),
+    render: (r) => (r.source ? formClassLabel(r.name, r.source, r.level) : el('span', r.name)),
   },
   {
     key: 'detail',

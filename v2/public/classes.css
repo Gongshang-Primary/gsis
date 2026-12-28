@@ -368,3 +368,24 @@
 .level-sheets .sheet-grid .sheet-folded {
   width: 24px !important;
 }
+
+.class-ability {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 1em;
+  font-size: 12px;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.class-ability[data-ability='HA'] {
+  color: #115432;
+  background: #bceac5;
+}
+.class-ability[data-ability='MA'] {
+  color: #103f6a;
+  background: #bde1ff;
+}
+.class-ability[data-ability='LA'] {
+  color: #633c00;
+  background: #ffdd87;
+}

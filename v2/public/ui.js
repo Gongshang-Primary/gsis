@@ -65,3 +65,17 @@ export function alias(email) {
     .toLowerCase();
   return name.replace(/(^| )\p{L}/gu, (initial) => initial.toUpperCase());
 }
+
+const abilityNames = { HA: 'Higher Ability', MA: 'Middle Ability', LA: 'Lower Ability' };
+export function formClassLabel(name, source, level) {
+  const label = el('strong', name);
+  const code = source?.levels[Number(level.slice(1)) - 1];
+  if (Object.hasOwn(abilityNames, code)) {
+    const pill = el('span', code, 'class-ability');
+    pill.dataset.ability = code;
+    pill.title = abilityNames[code];
+    pill.setAttribute('aria-label', pill.title);
+    label.append(' ', pill);
+  }
+  return label;
+}

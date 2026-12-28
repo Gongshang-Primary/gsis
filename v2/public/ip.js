@@ -1,5 +1,5 @@
 import { groupDialog, tgSummary } from './tg.js';
-import { el, button, modal, alias } from './ui.js';
+import { el, button, modal, alias, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject } from './ip-policy.js';
@@ -287,7 +287,13 @@ export function ip(root, ctx) {
     const box = el('div', null, 'ip-name');
     box.dataset.editor = 'name';
     box.append(
-      el(r.classId ? 'strong' : 'span', title(r)),
+      r.classId
+        ? formClassLabel(
+            title(r),
+            plan.classes.find((c) => c.id === r.classId),
+            r.level,
+          )
+        : el('span', title(r)),
       button(r.classId ? 'Rename' : 'Edit', () => details(r)),
     );
     if (r.classId) box.append(button('+ TG', () => details(r, true)));
