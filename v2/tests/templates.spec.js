@@ -462,16 +462,38 @@ test('Offload Factors separates role, group and employment targets, supports per
   await expect(p.getByLabel('Offload % for row 1', { exact: true })).toHaveValue('30');
   await button(p, 'Add row').click();
   const target = p.getByLabel('Applies to for row 2');
+  const checkFit = async () => {
+    const space = await target.evaluate((select) => {
+      const cell = select.closest('td');
+      return Math.floor(
+        Math.min(cell.getBoundingClientRect().right, cell.nextElementSibling.getBoundingClientRect().left) -
+          select.getBoundingClientRect().right,
+      );
+    });
+    expect(space).toBeGreaterThanOrEqual(0);
+  };
+  await checkFit();
+  await p.setViewportSize({ width: 375, height: 760 });
+  await button(p, 'Compact').click();
+  await checkFit();
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await checkFit();
+  await button(p, 'Compact').click();
+  await checkFit();
+  await target.focus();
   await expect(target.locator('option')).toHaveCount(4);
-  await target.selectOption({ label: 'Group: SC · Steering Committee' });
+  await expect(target.locator('option')).toHaveText(['Choose…', 'SC (Appointment)', 'BT', 'SC (Group)']);
+  await target.selectOption({ label: 'SC (Group)' });
   await expect(button(p, 'Save changes')).toBeDisabled();
-  await target.selectOption({ label: 'Employment: BT · Beginning Teacher' });
+  await target.selectOption({ label: 'BT' });
   await p.getByLabel('Offload % for row 2', { exact: true }).fill('10');
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
   await p.reload();
   await hr('Offload Factors');
-  await expect(target.locator('option:checked')).toContainText('BT');
+  await expect(target.locator('option:checked')).toHaveText('BT');
+  await checkFit();
+  await expect(p.getByLabel('Applies to for row 1').locator('option:checked')).toHaveText('SC (Group)');
   await expect(p.getByLabel('Acting offload % for row 1')).toHaveValue('0');
   p.once('dialog', (d) => d.accept());
   await button(p, 'Delete').first().click();

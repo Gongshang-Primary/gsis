@@ -15,6 +15,7 @@ export function optionsFor(plan) {
     .map(([kind, r, prefix]) => ({
       key: prefix + r.id,
       kind,
+      short: r.short || r.name,
       label: kind + ': ' + (r.short || r.name),
       name: r.name,
     }));
