@@ -1,3 +1,4 @@
+import { officers, spanError } from '../public/span-policy.js';
 import { refreshTeachers, mergeTeachers } from './teachers.mjs';
 import { exclusionErrors } from '../public/exclusions.js';
 import { factorErrors } from '../public/offloads.js';
@@ -28,6 +29,7 @@ export const operations = [
   'offloads',
   'exclusions',
   'teachers',
+  'span',
   'subjects',
   'loads',
   'types',
@@ -84,6 +86,7 @@ export class Store {
       plan.offloads ??= [];
       plan.exclusions ??= [];
       plan.teachers ??= [];
+      plan.span ??= {};
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -224,14 +227,20 @@ export class Store {
           )
         )
           throw new Problem('Check the rows marked for deletion.');
-        body = { ...body, base: body.base.filter((r) => !body.removals.some((item) => item.id === r.id)) };
+        body = {
+          ...body,
+          base: body.base.filter((r) => !body.removals.some((item) => item.id === r.id)),
+        };
       }
     }
     switch (listKeys.includes(action) ? 'programList' : action) {
       case 'create':
       case 'duplicate': {
         const original = action === 'duplicate' ? source : null;
-        const defaults = original && { start: original.start, end: original.end };
+        const defaults = original && {
+          start: original.start,
+          end: original.end,
+        };
         plan = {
           id: crypto.randomUUID(),
           revision: 0,
@@ -244,6 +253,7 @@ export class Store {
           offloads: original?.offloads ?? [],
           exclusions: original?.exclusions ?? [],
           teachers: original?.teachers ?? [],
+          span: original?.span ?? {},
           ip: original?.ip ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
@@ -269,7 +279,11 @@ export class Store {
       case 'rename': {
         const next = metadata(body, plan, plans);
         detail =
-          JSON.stringify({ name: plan.name, start: plan.start, end: plan.end }) +
+          JSON.stringify({
+            name: plan.name,
+            start: plan.start,
+            end: plan.end,
+          }) +
           ' → ' +
           JSON.stringify(next);
         Object.assign(plan, next);
@@ -281,6 +295,21 @@ export class Store {
         plan.note = string(body.note ?? '', 10000);
         detail += JSON.stringify(plan.note);
         break;
+      case 'span': {
+        const staff = officers(plan);
+        const error = spanError(staff, body.span);
+        if (error) throw new Problem(error);
+        const changes = [];
+        for (const [id, person] of staff) {
+          if (plan.span[id] === body.span[id]) continue;
+          const label = (key) => staff.get(key)?.name || 'Unassigned';
+          changes.push(person.name + ' · ' + label(plan.span[id]) + ' → ' + label(body.span[id]));
+        }
+        if (!changes.length) return this.read(user);
+        detail = changes.join('\n');
+        plan.span = body.span;
+        break;
+      }
       case 'teachers': {
         const changes = mergeTeachers(plan, body.edits, checkLock);
         if (!removed.length && !changes.length) return this.read(user);
@@ -365,6 +394,22 @@ export class Store {
     }
     if (['teachers', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
       refreshTeachers(plan, true);
+    // A change of status or SL membership affects only the direct links concerned.
+    if (
+      ['teachers', 'groups', 'memberships', 'appointments'].includes(action) &&
+      Object.keys(plan.span).length
+    ) {
+      const staff = officers(plan);
+      for (const [id, ro] of Object.entries(plan.span)) {
+        if (staff.has(id) && !staff.get(id).leader && staff.has(ro)) continue;
+        detail +=
+          '\nReporting link removed: ' +
+          [id, ro]
+            .map((key) => plan.teachers.find((t) => t.id === key)?.ttbName || 'Deleted teacher')
+            .join(' → ');
+        delete plan.span[id];
+      }
+    }
     plan.revision++;
     const event = {
       sourcePlanId: action === 'duplicate' ? source.id : plan.id,
@@ -382,7 +427,12 @@ export class Store {
     if (action === 'publish') {
       this.sql.exec(
         'INSERT INTO publications(data) VALUES(?)',
-        JSON.stringify({ ...plan, audit: [], publishedAt: event.at, publishedBy: user.email }),
+        JSON.stringify({
+          ...plan,
+          audit: [],
+          publishedAt: event.at,
+          publishedBy: user.email,
+        }),
       );
     }
     return this.read(user);

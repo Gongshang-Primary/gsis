@@ -627,3 +627,59 @@ test('Teacher ordering uses form levels, Plan class order, active group priority
   assert.equal(rows.filter(isActive).length, 6);
   assert.equal(rows.filter(canDeploy).length, 4);
 });
+
+test('Span validates active links, revisions, team moves and Plan independence', async () => {
+  const { id } = (await api('create', { name: 'Reporting lines' })).plans.at(-1);
+  const group = {
+    id: crypto.randomUUID(),
+    name: 'School Leaders',
+    short: 'SL',
+    employment: false,
+    notes: '',
+  };
+  const role = { id: crypto.randomUUID(), name: 'Principal', short: 'P' };
+  await api('appointments', { id, base: [], appointments: [role] });
+  await api('groups', { id, base: [], groups: [group] });
+  await api('memberships', { id, edits: [{ id: role.id, values: { [group.id]: true } }] });
+  const plan = (
+    await api('teachers', {
+      id,
+      edits: ['A', 'B', 'C', 'D', 'E', 'F'].map((basicName, i) => ({
+        id: crypto.randomUUID(),
+        added: true,
+        values: {
+          basicName,
+          status: i === 5 ? 'Inactive' : i < 2 ? 'Active' : 'Deploy',
+          appointmentId: i < 2 ? role.id : '',
+        },
+      })),
+    })
+  ).plans.at(-1);
+  const [a, b, c, d, e, f] = plan.teachers.map((t) => t.id);
+  const save = (span, status = 200, revision = plan.revision) =>
+    api('span', { id, revision, span }, status, true);
+  for (const links of [
+    [],
+    null,
+    { [a]: b },
+    { [c]: c },
+    { [c]: d, [d]: e, [e]: c },
+    { [c]: f },
+    { [f]: a },
+    { [c]: crypto.randomUUID() },
+  ])
+    await save(links, 400);
+  const team = { [c]: a, [d]: c, [e]: d };
+  const saved = (await save(team)).plans.at(-1);
+  await save({}, 409);
+  const moved = (await save({ ...team, [c]: b }, 200, saved.revision)).plans.at(-1);
+  assert.deepEqual(moved.span, { ...team, [c]: b });
+  assert.equal(moved.audit[0].actor, kp);
+  const copy = (await api('duplicate', { id, revision: moved.revision, name: 'Reporting copy' })).plans.at(
+    -1,
+  );
+  assert.deepEqual(copy.span, moved.span);
+  const state = await api('teachers', { id: copy.id, edits: [{ id: c, values: { status: 'Inactive' } }] });
+  assert.deepEqual(state.plans.at(-1).span, { [e]: d });
+  assert.deepEqual(state.plans.at(-2).span, moved.span);
+});

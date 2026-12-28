@@ -1,3 +1,4 @@
+import { span } from './span.js';
 import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
 import { pal } from './pal.js';
@@ -67,6 +68,7 @@ const pages = {
   'Offload Factors': offloads,
   Exclusions: exclusions,
   Teachers: teachers,
+  'Span of Control': span,
   Subjects: subjects,
   'Subject Load': loads,
   'Subject Type': types,
@@ -155,6 +157,7 @@ function refreshPending(dirty, scope) {
         'offloads',
         'exclusions',
         'teachers',
+        'span',
         'subjects',
         'loads',
         'types',
@@ -176,6 +179,7 @@ function refreshPending(dirty, scope) {
       offloads: 'Offload Factors',
       exclusions: 'Exclusions',
       teachers: 'Teachers',
+      span: 'Span of Control',
       subjects: 'Subjects',
       loads: 'Subject Load',
       types: 'Subject Type',
@@ -404,6 +408,7 @@ async function mutate(op, data) {
         'offloads',
         'exclusions',
         'teachers',
+        'span',
         'subjects',
         'loads',
         'types',
