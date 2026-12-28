@@ -6,10 +6,10 @@ This first slice covers Plans, Classes and the audit view. Other menu destinatio
 
 Use Node 24 and Chromium. Set CHROMIUM if the browser is outside /usr/bin/chromium. Run npm ci, npm test, node --test server/*.test.mjs and npm run build sequentially with TZ=Asia/Singapore. The build is a dry run. Use npm run dev on loopback only. Never forward the local test server or configure LOCAL_EMAIL in production.
 
-## Production handover
+## Production sign in
 
-Use the school account and a dedicated gsis-v2-deploy Worker. Set ACCESS_ISSUER to the school Access team URL, ACCESS_AUD to the application audience and ADMIN_EMAILS and optional KP_EMAILS to explicit comma separated addresses. Verify the Access allow policy independently. Do not expose workers.dev. The School SQLite Durable Object is separate from V1. No V1 records are imported.
+Use the school Google web client ID as GOOGLE_CLIENT_ID. Its authorised JavaScript origins must include https://gsis.gsps.edu.sg. The Google Identity Services button returns a signed ID token for verification by the Worker. No client secret or Google Drive permissions are required. Configure ADMIN_EMAILS and optional KP_EMAILS explicitly. Only verified school accounts on these lists can enter. Sessions last eight hours. Sign out revokes the current session and closes its live connections.
 
-At preparation time Access covers gsis.gsps.edu.sg/deploy/api. The additional gsis-v1.gsps.edu.sg domain serves the V1 web Worker. Verify the new V1 Google origins, Drive callback, Core configuration, sign in and writes before moving traffic. Extend Access to /deploy and route /deploy and /deploy/* to the new Worker together. Check the login challenge, signed in access, saved plan reload and WebSocket connection. Keep unrelated paths unchanged during the switch.
+Keep gsis-v2-deploy on /deploy and /deploy/* with workers.dev disabled. Cloudflare Access must not intercept these paths. The School SQLite Durable Object is separate from V1. To roll back to an Access based version, reinstate its Access application and verify its audience and issuer before restoring the previous Worker. Never remove the School namespace.
 
-For rollback remove only the new Worker routes, restore the prior V1 origin and narrow the V2 Access path back to /deploy/api. Keep both data stores intact. Verify V1 sign in before retiring any host.
+After npm run build, run node tests/google-session.mjs to verify login and revocation against the bundled Worker with synthetic identity keys. For production verification check the Google button, an authorised login, a saved plan reload and sign out.

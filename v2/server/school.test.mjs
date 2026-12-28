@@ -44,7 +44,7 @@ test('local credentials and forged email headers fail away from loopback', async
     },
   });
   assert.equal(await authenticate(request, vars), null);
-  assert.equal(await authenticate(new Request(url), { ...vars, ACCESS_AUD: 'required' }), null);
+  assert.equal(await authenticate(new Request(url), { ...vars, GOOGLE_CLIENT_ID: 'required' }), null);
   assert.equal(
     (await fetch(url + 'create', { method: 'POST', headers: { Origin: 'https://example.test' } })).status,
     403,

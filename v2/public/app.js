@@ -178,8 +178,22 @@ get('account').onclick = () => {
   const m = modal('Account');
   m.add(el('strong', ctx.user.email), el('span', ctx.user.role === 'admin' ? 'Administrator' : 'KP'));
   if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
-    const link = el('a', 'Sign out', 'account-link');
-    link.href = '/cdn-cgi/access/logout';
+    const link = el('button', 'Sign out', 'account-link');
+    link.onclick = async () => {
+      link.disabled = true;
+      try {
+        const r = await fetch('/deploy/api/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        if (!r.ok) throw Error();
+        location.replace('/deploy/');
+      } catch {
+        link.disabled = false;
+        link.textContent = 'Sign out failed. Retry';
+      }
+    };
     m.add(link);
   } else m.add(el('p', 'Local test session', 'muted'));
   m.show();
@@ -203,6 +217,7 @@ function render() {
   document.title = page + ' · GSiS Deploy';
   view = pages[page](root, ctx);
 }
+let expireTimer;
 async function request(op, data) {
   const r = await fetch(
     '/deploy/api/' + op,
@@ -214,6 +229,17 @@ async function request(op, data) {
         }
       : { cache: 'no-store' },
   );
+  if (r.headers.has('X-Session-Seconds')) {
+    clearTimeout(expireTimer);
+    expireTimer = setTimeout(
+      () => location.reload(),
+      Math.max(1, Number(r.headers.get('X-Session-Seconds'))) * 1000,
+    );
+  }
+  if (r.status === 401) {
+    location.replace('/deploy/');
+    throw Error('Sign in again.');
+  }
   if (!r.headers.get('content-type')?.includes('application/json'))
     throw Error('Session interrupted. Reload to sign in again.');
   const result = await r.json();
@@ -297,12 +323,17 @@ function connect() {
       socket.close();
     }
   };
-  socket.onclose = () => {
+  socket.onclose = (event) => {
+    if (event.code === 4001 || event.code === 1008) {
+      location.reload();
+      return;
+    }
     if (ws !== socket) return;
     connected = false;
     ctx.locks = [];
     currentLock = null;
     online(false);
+    if (!event.wasClean && navigator.onLine) request('state').catch(() => {});
     retry = setTimeout(connect, 2000);
   };
 }
@@ -331,4 +362,7 @@ async function start() {
     get('connection').textContent = 'Unavailable';
   }
 }
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) location.reload();
+});
 start();

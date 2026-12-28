@@ -1,46 +1,82 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
-import { authenticate } from './auth.mjs';
+import { authenticate, loginAction, signIn } from './auth.mjs';
 
-test('Access verification requires the trusted key, audience, issuer, expiry and an assigned role', async (t) => {
+test('Google login, private session, replay rejection, origin and logout', async (t) => {
+  const sessions = new Map(),
+    used = new Set();
   const env = {
-    ACCESS_ISSUER: 'https://example-test.cloudflareaccess.com',
-    ACCESS_AUD: 'test-application',
-    ADMIN_EMAILS: 'admin@example.test',
-    KP_EMAILS: 'kp@example.test',
+    GOOGLE_CLIENT_ID: 'school.apps.googleusercontent.com',
+    ADMIN_EMAILS: 'admin@gsps.edu.sg',
+    KP_EMAILS: 'kp@gsps.edu.sg',
+    SCHOOL: {
+      getByName: () => ({
+        createSession(id, email, challenge, exp) {
+          if (used.has(challenge)) return false;
+          used.add(challenge);
+          sessions.set(id, { email, exp });
+          return true;
+        },
+        lookupSession: (id) => sessions.get(id),
+        endSession: (id) => sessions.delete(id),
+      }),
+    },
   };
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);
   t.mock.method(globalThis, 'fetch', async (url) => {
-    assert.equal(String(url), env.ACCESS_ISSUER + '/cdn-cgi/access/certs');
-    return Response.json({ keys: [jwk] });
+    assert.equal(String(url), 'https://www.googleapis.com/oauth2/v3/certs');
+    return Response.json({ keys: [{ ...jwk, kid: 'school' }] });
   });
-
-  async function verify(claims, key = privateKey) {
-    const assertion = await new SignJWT({
-      iss: env.ACCESS_ISSUER,
-      aud: env.ACCESS_AUD,
+  const doc = await signIn(env);
+  const cookie = doc.headers.get('set-cookie').split(';')[0];
+  const nonce = (await doc.text()).match(/nonce:'([a-f0-9]+)'/)[1];
+  const origin = 'https://gsis.gsps.edu.sg';
+  const request = (cookie, credential, source = origin) =>
+    new Request(origin + '/deploy/api/login', {
+      method: 'POST',
+      headers: { Origin: source, Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+  async function login(claims = {}, key = privateKey, source = origin) {
+    const token = await new SignJWT({
+      iss: 'https://accounts.google.com',
+      aud: env.GOOGLE_CLIENT_ID,
       exp: Math.floor(Date.now() / 1000) + 600,
-      email: env.KP_EMAILS,
+      sub: '123',
+      email: env.ADMIN_EMAILS,
+      email_verified: true,
+      hd: 'gsps.edu.sg',
+      nonce,
       ...claims,
     })
-      .setProtectedHeader({ alg: 'RS256' })
+      .setIssuedAt()
+      .setProtectedHeader({ alg: 'RS256', kid: 'school' })
       .sign(key);
-    const request = new Request('https://example.test/deploy', {
-      headers: {
-        'Cf-Access-Jwt-Assertion': assertion,
-        'Cf-Access-Authenticated-User-Email': env.ADMIN_EMAILS,
-      },
-    });
-    return authenticate(request, env);
+    return loginAction(request(cookie, token, source), env, 'login');
   }
-
-  assert.equal((await verify({})).user.role, 'kp');
-  assert.equal((await verify({ email: env.ADMIN_EMAILS })).user.role, 'admin');
-  for (const invalid of [{ email: 'other@example.test' }, { iss: 'other' }, { aud: 'other' }, { exp: 1 }]) {
-    assert.equal(await verify(invalid), null);
-  }
+  for (const claims of [
+    { email: 'other@gsps.edu.sg' },
+    { aud: 'wrong' },
+    { iss: 'other' },
+    { exp: 1 },
+    { email_verified: false },
+    { hd: 'other' },
+    { nonce: 'wrong' },
+  ])
+    assert.equal((await login(claims)).status, 403);
   const other = await generateKeyPair('RS256');
-  assert.equal(await verify({}, other.privateKey), null);
+  assert.equal((await login({}, other.privateKey)).status, 403);
+  assert.equal((await login({}, privateKey, 'https://other.test')).status, 403);
+  assert.equal(sessions.size, 0);
+  const response = await login();
+  assert.equal(response.status, 200);
+  assert.equal((await login()).status, 403);
+  const set = response.headers.getSetCookie()[0];
+  assert.match(set, /Secure; HttpOnly; SameSite=Lax/);
+  const req = request(set.split(';')[0]);
+  assert.equal((await authenticate(req, env)).user.role, 'admin');
+  assert.equal((await loginAction(req, env, 'logout')).status, 200);
+  assert.equal(await authenticate(req, env), null);
 });

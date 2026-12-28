@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { authenticate } from './auth.mjs';
+import { authenticate, loginAction, signIn } from './auth.mjs';
 import { Problem, fields, uuid } from './classes.mjs';
 import { Store, operations } from './store.mjs';
 
@@ -12,11 +12,24 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname !== '/deploy' && !url.pathname.startsWith('/deploy/')) return fail('Not found.', 404);
+    if (url.pathname === prefix + 'login' || url.pathname === prefix + 'logout')
+      return loginAction(request, env, url.pathname.slice(prefix.length));
     const identity = await authenticate(request, env);
-    if (!identity) return fail('Sign in with an authorised account.', 403);
+    if (
+      !identity &&
+      env.GOOGLE_CLIENT_ID &&
+      ['/deploy', '/deploy/'].includes(url.pathname) &&
+      ['GET', 'HEAD'].includes(request.method)
+    )
+      return signIn(env);
+    if (!identity) return fail('Sign in with an authorised account.', 401);
     if (url.pathname.startsWith(prefix)) {
       const origin = request.headers.get('Origin');
-      if (origin && origin !== url.origin) return fail('Origin rejected.', 403);
+      if (
+        (origin || (env.GOOGLE_CLIENT_ID && (request.method === 'POST' || request.headers.has('Upgrade')))) &&
+        origin !== url.origin
+      )
+        return fail('Origin rejected.', 403);
       const headers = new Headers(request.headers);
       headers.set('X-Verified-User', JSON.stringify(identity));
       return env.SCHOOL.getByName('school').fetch(new Request(request, { headers }));
@@ -41,13 +54,50 @@ const same = (a, b) => a.planId === b.planId && a.rowId === b.rowId && a.field =
 export class School extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(
+      'CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL)',
+    );
     this.store = new Store(ctx.storage.sql, env.VENUES_JSON);
   }
 
+  createSession(id, email, challenge, exp) {
+    this.sql.exec('DELETE FROM auth_sessions WHERE exp <= ?', Math.floor(Date.now() / 1000));
+    return (
+      this.sql
+        .exec(
+          'INSERT OR IGNORE INTO auth_sessions VALUES (?, ?, ?, ?) RETURNING id',
+          id,
+          email,
+          challenge,
+          exp,
+        )
+        .toArray().length === 1
+    );
+  }
+  lookupSession(id) {
+    return (
+      this.sql
+        .exec(
+          "SELECT email,exp FROM auth_sessions WHERE id=? AND exp>? AND email<>''",
+          id,
+          Math.floor(Date.now() / 1000),
+        )
+        .toArray()[0] ?? null
+    );
+  }
+  endSession(id) {
+    // Retain the consumed challenge until expiry, including after sign out.
+    this.sql.exec("UPDATE auth_sessions SET email='' WHERE id=?", id);
+    for (const ws of this.ctx.getWebSockets())
+      if (ws.deserializeAttachment()?.sessionId === id) ws.close(4001, 'Signed out');
+    this.sendLocks();
+  }
   async fetch(request) {
-    const { user, exp } = JSON.parse(request.headers.get('X-Verified-User'));
+    const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const action = url.pathname.slice(prefix.length);
+    if (sessionId && !this.lookupSession(sessionId)) return fail('Session expired.', 401);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');
       if (!uuid(clientId) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -55,11 +105,15 @@ export class School extends DurableObject {
       }
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ email: user.email, clientId, expires: exp * 1000 });
+      server.serializeAttachment({ sessionId, email: user.email, clientId, expires: exp * 1000 });
       this.sendLocks();
       return new Response(null, { status: 101, webSocket: client });
     }
-    if (action === 'state' && request.method === 'GET') return json(this.store.read(user));
+    if (action === 'state' && request.method === 'GET') {
+      const response = json(this.store.read(user));
+      if (sessionId) response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
+      return response;
+    }
     if (!operations.includes(action)) return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
     if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')))
@@ -74,6 +128,7 @@ export class School extends DurableObject {
       return fail('Invalid JSON.', 400);
     }
     try {
+      if (sessionId && !this.lookupSession(sessionId)) return fail('Session expired.', 401);
       const locks = this.locks();
       const state = this.ctx.storage.transactionSync(() => this.store.apply(user, action, body, locks));
       this.send({ type: 'changed' });
