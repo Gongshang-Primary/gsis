@@ -64,6 +64,13 @@ async function read(file, headers, maxRows) {
     headers.map((_, j) => {
       const cell = tab.getCell(i + 1, j + 1);
       const value = cell.value;
+      if (
+        i &&
+        ['Offload %', 'Acting offload %'].includes(headers[j]) &&
+        typeof value === 'number' &&
+        cell.numFmt?.includes('%')
+      )
+        return String(Number((value * 100).toFixed(10)));
       if (i && headers[j] === 'Offload' && typeof value === 'number' && cell.numFmt?.includes('%'))
         return Number((value * 100).toFixed(10)) + '%';
       if (value != null && !['number', 'string'].includes(typeof value))

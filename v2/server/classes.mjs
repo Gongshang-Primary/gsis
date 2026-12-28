@@ -1,3 +1,4 @@
+import { emptyFactor, offloadFields } from '../public/offloads.js';
 export class Problem extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -23,6 +24,13 @@ function parseRows(rows, kind) {
   return rows.map((row) => {
     if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated ' + kind + ' ID.');
     seen.add(row.id);
+    if (kind === 'factor')
+      return {
+        id: row.id,
+        ...Object.fromEntries(
+          Object.keys(offloadFields).map((key) => [key, string(row[key], key === 'notes' ? 4000 : 200)]),
+        ),
+      };
     if (kind === 'entry') return { id: row.id, name: string(row.name) };
     if (kind === 'group') {
       if (typeof row.employment !== 'boolean') throw new Problem('Choose Yes or No for employment tag.');
@@ -66,10 +74,17 @@ const put = (row, field, value) => {
 // must never replace a later save. Concurrent new rows append in save order.
 export function mergeOrderedRows(current, body, checkLock, action) {
   const kind =
-    { subjects: 'subject', appointments: 'appointment', groups: 'group', classes: 'class' }[action] ??
-    'entry';
+    {
+      offloads: 'factor',
+      subjects: 'subject',
+      appointments: 'appointment',
+      groups: 'group',
+      classes: 'class',
+    }[action] ?? 'entry';
   const title = kind[0].toUpperCase() + kind.slice(1);
-  const keys = { group: groupFields, entry: ['name'], class: fields }[kind] ?? ['name', 'short'];
+  const keys = { factor: Object.keys(offloadFields), group: groupFields, entry: ['name'], class: fields }[
+    kind
+  ] ?? ['name', 'short'];
   const base = parseRows(body.base, kind);
   const draft = parseRows(body[action], kind);
   const merged = structuredClone(current);
@@ -83,8 +98,8 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     let target = byId.get(row.id);
     if (!before) {
       if (target) throw new Problem(title + ' already exists. Refresh and try again.', 409);
-      target = { id: row.id, name: '' };
-      if (kind !== 'entry') target.short = '';
+      target = kind === 'factor' ? { id: row.id, ...emptyFactor } : { id: row.id, name: '' };
+      if (kind !== 'factor' && kind !== 'entry') target.short = '';
       if (kind === 'group') Object.assign(target, { employment: false, notes: '' });
       if (kind === 'class') target.levels = Array(6).fill(null);
       merged.push(target);
@@ -111,6 +126,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     }
   });
   if (merged.length > 500) throw new Problem('Too many ' + action + '.');
+  if (kind === 'factor') return { rows: merged, changes };
   if (kind !== 'appointment') unique(merged, 'name', kind === 'subject' ? 'long name' : 'name', kind);
   if (kind !== 'entry') unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };

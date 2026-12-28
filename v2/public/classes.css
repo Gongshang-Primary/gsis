@@ -213,3 +213,4 @@
 .classes [data-excel] {
   display: contents;
 }
+.classes .class-editor .factor-select { width: min(30rem,65vw); }

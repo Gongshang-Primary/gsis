@@ -1,3 +1,12 @@
+import {
+  optionsFor,
+  offloadFields,
+  emptyFactor,
+  factorErrors,
+  importFactors,
+  targetText,
+} from './offloads.js';
+import { factorPicker } from './factor-picker.js';
 import { membershipRows, groupLabels, importMemberships } from './memberships.js';
 import { programLists, listKeys } from './program-lists.js';
 import { button } from './ui.js';
@@ -59,6 +68,16 @@ export const classes = (root, ctx) =>
     levels: classLevels,
     errors: (rows) => nameErrors(rows, classNames),
     identifier: 'name',
+  });
+export const offloads = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'offloads',
+    title: 'Offload Factors',
+    singular: 'offload factor',
+    names: offloadFields,
+    levels: [],
+    errors: (rows) => factorErrors(rows, ctx.plan),
+    identifier: 'targets',
   });
 export const memberships = (root, ctx) =>
   editSheet(root, ctx, {
@@ -171,6 +190,8 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isFactor = kind === 'offloads';
+  let factorOptions = isFactor ? optionsFor(ctx.plan) : [];
   const isMembership = kind === 'memberships';
   const isGroup = kind === 'groups';
   const simple = listKeys.includes(kind);
@@ -192,6 +213,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let fields = [...Object.keys(names), ...levels];
   const blank = () => {
     const id = crypto.randomUUID();
+    if (isFactor) return { id, ...emptyFactor };
     if (isGroup) return { id, name: '', short: '', employment: false, notes: '' };
     if (simple) return { id, name: '' };
     if (isVenue) return { id, ...venueValues([]) };
@@ -305,6 +327,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
   function makeColumns() {
+    if (isFactor)
+      return fields.map((key) => ({
+        key,
+        label: names[key],
+        pin: key === 'targets',
+        value: (row) => (key === 'targets' ? targetText(row.targets, factorOptions) : row[key]),
+        render: (row) => editor(row, key),
+      }));
     if (isMembership)
       return [
         { key: 'label', label: 'Appointment Shortform', pin: true, value: (row) => row.label },
@@ -402,7 +432,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const box = document.createElement('div');
     const suffix = isSplit ? ' for ' + row.label : isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
-    if (isMembership) {
+    if (isFactor && key === 'targets') factorPicker(box, ctx.plan, suffix);
+    else if (isMembership) {
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.setAttribute('aria-label', row.label + ' · ' + names[key]);
@@ -491,7 +522,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   grid.onkeydown = (event) => {
-    if (isGroup && event.target.closest('[data-field=notes]')) return;
+    if ((isFactor || isGroup) && event.target.closest('[data-field=notes]')) return;
     if (isSplit && event.target.closest('[data-field=remarks]')) return;
     if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
       event.preventDefault();
@@ -584,7 +615,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       const affected = editedCell ? [editedCell.parentElement] : grid.querySelectorAll('tbody tr');
       for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
       cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
-    } else if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
+    } else if (isFactor || !editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
     else if (
       isMembership ||
       isSpecific ||
@@ -623,6 +654,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isFactor) return importFactors(matrix, rows, ctx.plan, other);
     if (isMembership) return importMemberships(matrix, rows, fields, other);
     if (isSpecific) return importSpecifics(matrix, rows, other);
     if (isSplit) return importSplits(matrix, rows, columns, other);
@@ -760,7 +792,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   function deleteRow(row) {
     if (paused() || rowLocked(row) || !rows.includes(row)) return;
-    const label = row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
+    const label = isFactor
+      ? targetText(row.targets, factorOptions)
+      : row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
     const message =
       kind === 'subjects'
         ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
@@ -798,21 +832,23 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:
-          (isMembership
-            ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
-            : isGroup
-              ? 'Use Order to match rows. Enter Yes or No for employment tag.'
-              : isSpecific
-                ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
-                : isSplit
-                  ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
-                  : isType
-                    ? 'Match Order and names. Enter Yes in one type column.'
-                    : isLoad
-                      ? 'Use P1 to P6 in Level.'
-                      : isVenue
-                        ? 'Match venues by unit number.'
-                        : 'Use Order to match rows. Add new rows in sequence.') +
+          (isFactor
+            ? 'Use Appointment: AE or Group: SL. Percentages use 30 for 30%.'
+            : isMembership
+              ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
+              : isGroup
+                ? 'Use Order to match rows. Enter Yes or No for employment tag.'
+                : isSpecific
+                  ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                  : isSplit
+                    ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+                    : isType
+                      ? 'Match Order and names. Enter Yes in one type column.'
+                      : isLoad
+                        ? 'Use P1 to P6 in Level.'
+                        : isVenue
+                          ? 'Match venues by unit number.'
+                          : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
@@ -854,7 +890,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (table.visibleRows().length === 1) table.compact();
     changed();
     const input = grid.querySelector(
-      'td[data-row="' + row.id + '"][data-field="' + identifier + '"] textarea',
+      'td[data-row="' + row.id + '"][data-field="' + identifier + '"] :is(textarea,select)',
     );
     if (input?.closest('td').dataset.row === row.id) input.focus();
   };
@@ -885,6 +921,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     edits = [];
     remember();
     base = structuredClone(savedRows());
+    if (isFactor) {
+      factorOptions = optionsFor(ctx.plan);
+      columns = makeColumns();
+    }
     if (isMembership || isLoad) {
       names = isMembership ? groupLabels(ctx.plan) : loadLabels(ctx.plan.subjects);
       fields = Object.keys(names);
@@ -945,6 +985,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (!ctx.online) unlock();
     if ((isType || isSpecific) && !busy && JSON.stringify(catalogue) !== JSON.stringify(ctx.plan.subjects)) {
       catalogue = ctx.plan.subjects;
+      base = structuredClone(savedRows());
+      rows = applyChanges(base, edits);
+      columns = makeColumns();
+      mount();
+      return;
+    }
+    if (isFactor && !busy && JSON.stringify(factorOptions) !== JSON.stringify(optionsFor(ctx.plan))) {
+      factorOptions = optionsFor(ctx.plan);
       base = structuredClone(savedRows());
       rows = applyChanges(base, edits);
       columns = makeColumns();

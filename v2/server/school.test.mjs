@@ -468,3 +468,54 @@ test('membership saves merge by IDs, isolate copies and remove stale links', asy
   await save({ [one]: true }, 400);
   assert.deepEqual((await save({ [two]: false })).plans.at(-2).memberships, {});
 });
+
+test('HR offload rules stack once per group, support caps and allow custom values', async () => {
+  const { teacherOffload } = await import('../public/offloads.js');
+  const { id } = (await api('create', { name: 'Offload rules' })).plans.at(-1);
+  const a = { id: crypto.randomUUID(), name: 'Role', short: 'SC' };
+  const groups = ['SC', 'BT'].map((short) => ({
+    id: crypto.randomUUID(),
+    name: short,
+    short,
+    employment: short === 'BT',
+    notes: '',
+  }));
+  const [one, two] = groups.map((g) => g.id);
+  await api('appointments', { id, base: [], appointments: [a] });
+  await api('groups', { id, base: [], groups });
+  await api('memberships', { id, edits: [{ id: a.id, values: { [one]: true } }] });
+  const rules = ['a:' + a.id, 'g:' + one, 'g:' + two].map((targets, i) => ({
+    id: crypto.randomUUID(),
+    targets,
+    rate: '10',
+    acting: '0',
+    cap: ['', '18', '15.5'][i],
+    notes: '',
+  }));
+  const save = (offloads, status = 200) => api('offloads', { id, base: [], offloads }, status, true);
+  for (const patch of [{ rate: '101' }, { acting: '-1' }, { cap: '1.25' }, { targets: 'g:' + a.id }])
+    await save([{ ...rules[0], ...patch }], 400);
+  await save([...rules, { ...rules[0], id: crypto.randomUUID() }], 400);
+  const plan = (await save(rules)).plans.at(-1);
+  const teacher = { appointments: [a.id], groups: [one, two] };
+  assert.deepEqual(teacherOffload(plan, teacher), { percent: 30, cap: 15.5, custom: false });
+  assert.equal(teacherOffload(plan, { acting: [a.id] }).percent, 0);
+  assert.equal(teacherOffload(plan, { acting: [a.id], groups: [one] }).percent, 10);
+  const actingPlan = structuredClone(plan);
+  actingPlan.offloads[1].acting = '5';
+  assert.equal(teacherOffload(actingPlan, { acting: [a.id] }).percent, 5);
+  actingPlan.offloads[1].acting = '';
+  assert.equal(teacherOffload(actingPlan, { acting: [a.id] }).percent, 10);
+  assert.deepEqual(teacherOffload(plan, { ...teacher, custom: { percent: 0, cap: null } }), {
+    percent: 0,
+    cap: null,
+    custom: true,
+  });
+  await api(
+    'groups',
+    { id, base: groups, groups: groups.slice(1), removals: [{ id: one, revision: plan.revision }] },
+    409,
+  );
+  const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Offload copy' })).plans.at(-1);
+  assert.deepEqual(copy.offloads, rules);
+});

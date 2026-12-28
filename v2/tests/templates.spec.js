@@ -425,3 +425,57 @@ test('Group Membership uses both saved lists, supports Excel and has no Settings
   await expect(cell(1, 2)).toBeChecked();
   await expect(cell(59, 22)).toBeChecked();
 });
+
+test('Offload Factors separates role, group and employment targets, supports percentages and deletion', async ({
+  page: p,
+}) => {
+  await create(p);
+  const hr = async (name) => {
+    await button(p, 'Menu').click();
+    for (const label of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(label, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, name).click();
+  };
+  await hr('Appointments');
+  const a = await blank(p);
+  a.addRow([1, 'School Counsellor', 'SC']);
+  await apply(p, a);
+  await hr('Groups');
+  const g = await blank(p);
+  g.addRow([1, 'Steering Committee', 'SC', 'No', '']);
+  g.addRow([2, 'Beginning Teacher', 'BT', 'Yes', '']);
+  await apply(p, g);
+  await hr('Offload Factors');
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Applies to',
+    'Offload %',
+    'Acting offload %',
+    'Weekly cap',
+    'Notes',
+  ]);
+  tab.addRow(['Group: SC', 0.3, 0, 18.5, 'Example']);
+  tab.getCell('B2').numFmt = '0%';
+  await apply(p, tab);
+  await expect(p.getByLabel('Offload % for row 1', { exact: true })).toHaveValue('30');
+  await button(p, 'Add row').click();
+  const target = p.getByLabel('Applies to for row 2');
+  await expect(target.locator('option')).toHaveCount(4);
+  await target.selectOption({ label: 'Group: SC · Steering Committee' });
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await target.selectOption({ label: 'Employment: BT · Beginning Teacher' });
+  await p.getByLabel('Offload % for row 2', { exact: true }).fill('10');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await hr('Offload Factors');
+  await expect(target.locator('option:checked')).toContainText('BT');
+  await expect(p.getByLabel('Acting offload % for row 1')).toHaveValue('0');
+  p.once('dialog', (d) => d.accept());
+  await button(p, 'Delete').first().click();
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await expect(p.locator('tbody tr')).toHaveCount(1);
+});

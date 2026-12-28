@@ -59,3 +59,7 @@ Settings › HR › Appointments uses the shared source sheet with fixed Order, 
 Settings › HR › Groups uses fixed Order, Formal Group Name, Short Name, Is employment tag?, Notes and Delete. The switch defaults to No. Excel accepts Yes, No or blank (No). Group names and short names are unique within this list. Groups belong to the Plan and grant no account privileges.
 
 Settings › HR › Group Membership is a generated checkbox sheet. Saved appointment IDs identify rows and saved group IDs identify columns. Each Plan stores only checked links. New intersections start unchecked. Renaming either source preserves links. Deleting a source removes only its links. Excel matches appointment short names and group headers. Yes checks a cell and No or blank clears it in a supplied row. Omitted rows are unchanged. This sheet grants no application privileges.
+
+Settings › HR › Offload Factors maps one rule to each selected appointment or group. Groups marked as employment tags appear under Employment. The selector separates matching short names by source. Enter 30 for 30% or import Excel percentages. Weekly caps allow half periods. A referenced appointment or group must be removed from the rules before deletion.
+
+The calculation helper adds matching percentages once per rule, including memberships from appointments. The lowest stated weekly cap applies. Acting alone uses the acting rate, falling back to the regular rate if blank. Direct or substantive matches use the regular rate. An explicit teacher override takes priority. Teachers UI integration remains pending.

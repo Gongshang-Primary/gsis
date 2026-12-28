@@ -1,3 +1,4 @@
+import { factorErrors } from '../public/offloads.js';
 import { mergeMemberships, removeMemberships } from './memberships.mjs';
 import { listKeys } from '../public/program-lists.js';
 import { mergeSplits, mergeSpecifics } from './splits.mjs';
@@ -22,6 +23,7 @@ export const operations = [
   'appointments',
   'groups',
   'memberships',
+  'offloads',
   'subjects',
   'loads',
   'types',
@@ -75,6 +77,7 @@ export class Store {
       plan.appointments ??= [];
       plan.groups ??= [];
       plan.memberships ??= {};
+      plan.offloads ??= [];
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -110,6 +113,7 @@ export class Store {
         'appointments',
         'groups',
         'memberships',
+        'offloads',
         'subjects',
         'loads',
         'types',
@@ -140,7 +144,9 @@ export class Store {
     const removed = [];
     if (body.removals !== undefined) {
       if (
-        ![...listKeys, 'classes', 'venues', 'appointments', 'groups', 'subjects'].includes(action) ||
+        ![...listKeys, 'classes', 'venues', 'appointments', 'groups', 'offloads', 'subjects'].includes(
+          action,
+        ) ||
         !Array.isArray(body.removals) ||
         body.removals.length > 500
       )
@@ -160,6 +166,11 @@ export class Store {
           )
         )
           throw new Problem('A planner is editing this row.', 409);
+        if (
+          ['groups', 'appointments'].includes(action) &&
+          plan.offloads.some((r) => r.targets === (action === 'groups' ? 'g:' : 'a:') + id)
+        )
+          throw new Problem('Remove the linked Offload Factor first.', 409);
         const [row] = plan[action].splice(index, 1);
         removeMemberships(plan, action, id, removed);
         removed.push('Deleted ' + action + ' row ' + JSON.stringify(row));
@@ -196,6 +207,7 @@ export class Store {
           appointments: original?.appointments ?? [],
           groups: original?.groups ?? [],
           memberships: original?.memberships ?? {},
+          offloads: original?.offloads ?? [],
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
           venueSchema: 1,
@@ -234,12 +246,17 @@ export class Store {
         break;
       case 'programList':
       case 'appointments':
+      case 'offloads':
       case 'groups':
       case 'subjects':
       case 'classes': {
         const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);
         changes.unshift(...removed);
         if (!changes.length) return this.read(user);
+        if (action === 'offloads') {
+          const [problem] = factorErrors(rows, plan);
+          if (problem) throw new Problem(problem.label);
+        }
         plan[action] = rows;
         if (action === 'subjects') {
           plan.loads = loadRows(rows, plan.loads);
