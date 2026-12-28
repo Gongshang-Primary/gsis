@@ -1,3 +1,4 @@
+import { classInfo } from './class-info.js';
 import { ip } from './ip.js';
 import { placements } from './placements.js';
 import { span } from './span.js';
@@ -64,6 +65,7 @@ const pages = {
   Plans: plans,
   IP: ip,
   Classes: classes,
+  'Classes & TGs': classInfo,
   Appointments: appointments,
   Groups: groups,
   'Group Membership': memberships,
@@ -427,6 +429,7 @@ async function mutate(op, data) {
         'specifics',
         'venues',
         'note',
+        'pdperiods',
         'pal',
       ].includes(op)
     )

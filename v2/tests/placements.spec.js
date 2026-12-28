@@ -183,3 +183,27 @@ test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft
   await expect(cell(page, blue, 'hod')).toContainText(names[1]);
   await expect(hod.locator('button')).toHaveCount(1);
 });
+
+test('PD counts distinct PLTs and follows the saved Plan rate', async ({ page }) => {
+  const { red, blue, ids } = await fixture(page, 'plts');
+  const teacher = person(page, ids[0]);
+  await teacher.dragTo(cell(page, red, 'members'));
+  await expect(teacher).toContainText('+2 PD');
+  await teacher.dragTo(cell(page, red, 'hod'));
+  await expect(teacher).toContainText('+2 PD');
+  await teacher.dragTo(cell(page, blue, 'members'));
+  await save(page, 'plts');
+  await expect(teacher).toContainText('+4 PD');
+  await button(page, 'Menu').click();
+  for (const label of ['Settings', 'Program']) {
+    const header = page.locator('nav summary').getByText(label, { exact: true });
+    if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+  }
+  await page.locator('nav button[data-page="PLTs"]').click();
+  await button(page, 'PD periods per week · 2').click();
+  await page.getByLabel('Periods per PLT').fill('1.5');
+  await button(page.getByRole('dialog'), 'Save').click();
+  await expect(button(page, 'PD periods per week · 1.5')).toBeVisible();
+  await reload(page, 'plts');
+  await expect(teacher).toContainText('+3 PD');
+});

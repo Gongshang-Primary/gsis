@@ -40,6 +40,7 @@ export const operations = [
   'splits',
   'specifics',
   'venues',
+  'pdperiods',
   'pal',
 ];
 
@@ -149,6 +150,7 @@ export class Store {
       plan.teachers ??= [];
       plan.span ??= {};
       plan.placements ??= {};
+      plan.pdPeriods ??= 2;
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -326,6 +328,7 @@ export class Store {
           exclusions: original?.exclusions ?? [],
           teachers: original?.teachers ?? [],
           span: original?.span ?? {},
+          pdPeriods: original?.pdPeriods ?? 2,
           placements: original?.placements ?? {},
           ip: original?.ip ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
@@ -458,6 +461,15 @@ export class Store {
         if (!changes.length) return this.read(user);
         plan.venues = rows;
         detail = changes.join('\n');
+        break;
+      }
+      case 'pdperiods': {
+        const value = body.periods;
+        if (typeof value !== 'number' || value < 0 || !Number.isSafeInteger(value * 2))
+          throw new Problem('Enter zero or a positive number in half period steps.');
+        if (value === plan.pdPeriods) return this.read(user);
+        detail = 'Weekly PD periods per PLT · ' + plan.pdPeriods + ' → ' + value;
+        plan.pdPeriods = value;
         break;
       }
       case 'pal': {

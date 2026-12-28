@@ -22,7 +22,7 @@ import {
 import { factorPicker } from './factor-picker.js';
 import { membershipRows, groupLabels, importMemberships } from './memberships.js';
 import { programLists, listKeys } from './program-lists.js';
-import { button } from './ui.js';
+import { button, modal, el } from './ui.js';
 import { specificRows, specificFields, specificErrors } from './specific-policy.js';
 import { specificColumns, readSpecific, syncSpecific, importSpecifics } from './specific-ui.js';
 import { splitRows, splitErrors, splitFields } from './split-policy.js';
@@ -501,6 +501,32 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   if (isTeacher) page.classList.add('teacher-grid');
   if (isExclusion) page.classList.add('exclusion-grid');
   if (isGroup) page.classList.add('group-grid');
+  const pdButton = kind === 'plts' ? button('', editPD) : null;
+  if (pdButton) get('add').after(pdButton);
+  function editPD() {
+    const { id, revision, pdPeriods } = ctx.plan;
+    const dialog = modal('PD periods per week');
+    const input = dialog.field('Periods per PLT', pdPeriods, 'number');
+    input.min = '0';
+    input.step = '0.5';
+    input.required = true;
+    const hint = el('small');
+    input.oninput = () => {
+      hint.textContent = input.validity.valid
+        ? 'Two PLTs add ' + 2 * input.valueAsNumber + ' periods per week. Each PLT counts once.'
+        : '';
+    };
+    input.oninput();
+    dialog.add(hint);
+    dialog.submit('Save', async () => {
+      if (destroyed || ctx.plan?.id !== id) throw Error('Reopen the Plan.');
+      await ctx.mutate('pdperiods', { id, revision, periods: input.valueAsNumber });
+      syncRows();
+      ctx.status('PD periods saved');
+    });
+    dialog.show();
+    input.select();
+  }
   if (isSpecific) page.classList.add('specific-grid');
   if (isLoad) page.classList.add('load-grid');
   if (isMembership || isLoad || isType || isSplit || isSpecific) get('add').hidden = true;
@@ -678,6 +704,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('recovery').hidden = !recovery;
     get('save').disabled = paused() || !dirty || !!issues.length;
     get('discard').disabled = !dirty || busy;
+    if (pdButton) {
+      pdButton.disabled = paused();
+      pdButton.textContent = 'PD periods per week · ' + ctx.plan.pdPeriods;
+    }
     get('add').disabled = paused() || rows.length >= 500;
     get('add').title = rows.length >= 500 ? 'Maximum of 500 rows' : '';
     get('count').hidden = !issues.length;

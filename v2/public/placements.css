@@ -93,6 +93,11 @@
   font-weight: 500;
   min-height: 30px;
 }
+.placement-pool button small {
+  float: right;
+  margin-left: 6px;
+  font-weight: 600;
+}
 .placement-pool button {
   margin-bottom: 3px;
   cursor: grab;

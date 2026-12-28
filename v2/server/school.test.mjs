@@ -818,3 +818,16 @@ test('IP WebSocket locks protect class venue, name and subject while other field
     assert.deepEqual(plan.ip.rows, rows);
   }
 });
+
+test('PD periods default to two and copy independently', async () => {
+  const p = (await api('create', { name: 'PD settings' })).plans.at(-1);
+  assert.equal(p.pdPeriods, 2);
+  const save = (periods, revision, status = 200) =>
+    api('pdperiods', { id: p.id, revision, periods }, status, true);
+  for (const bad of [-1, 1.25, null, '2']) await save(bad, p.revision, 400);
+  const updated = (await save(3, p.revision)).plans.at(-1);
+  await api('duplicate', { id: p.id, revision: updated.revision, name: 'PD copy' });
+  const result = await save(0, updated.revision);
+  assert.equal(result.plans.at(-1).pdPeriods, 3);
+  assert.equal(result.plans.at(-2).pdPeriods, 0);
+});

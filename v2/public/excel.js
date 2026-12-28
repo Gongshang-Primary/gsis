@@ -83,8 +83,8 @@ async function read(file, headers, maxRows) {
   if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
   return filled;
 }
-// History imports are local comparisons. Count duplicate rows independently of workbook order.
-function compareHistory(name, cols, rows, matrix) {
+// Read only imports are local comparisons. Count duplicate rows independently of workbook order.
+function compareRows(name, cols, rows, matrix) {
   const counts = new Map();
   for (const row of rows) {
     const key = JSON.stringify(cols.map((c) => String(c.value(row) ?? '').trim()));
@@ -117,7 +117,7 @@ function compareHistory(name, cols, rows, matrix) {
         (matrix.length - matched) +
         ' unmatched · ' +
         (rows.length - matched) +
-        ' saved rows absent from workbook. History unchanged.',
+        ' saved rows absent from workbook. Saved data unchanged.',
     ),
     box,
   );
@@ -162,7 +162,7 @@ export function excelButtons({
   const importButton = button('Import Excel', () => {
     const m = modal(name + ' · Import Excel');
     if (!onImport)
-      m.add(el('small', 'Import to compare with loaded history only. Saved records cannot be changed.'));
+      m.add(el('small', 'Import to compare with the current sheet only. Saved records cannot be changed.'));
     if (hint) m.add(el('small', hint));
     const file = m.field('Workbook (.xlsx)', '', 'file');
     file.accept = '.xlsx';
@@ -176,7 +176,7 @@ export function excelButtons({
         if (!importButton.isConnected) throw Error('Page changed. Reopen Excel.');
         if (!onImport) {
           m.close();
-          compareHistory(name, cols, rows, matrix);
+          compareRows(name, cols, rows, matrix);
           return;
         }
         const previewRows = validate(matrix) ?? matrix;

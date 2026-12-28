@@ -310,3 +310,61 @@
 .teacher-choices label:hover {
   background: #eaf3f9;
 }
+
+.level-sheets {
+  display: flex;
+  gap: 12px;
+  overflow: auto;
+  max-height: max(260px, calc(100dvh - 170px));
+  align-items: flex-start;
+}
+.level-sheets section {
+  flex: 1 0 min(100%, 370px);
+  min-width: 0;
+}
+.level-sheets .toolbar {
+  height: 42px;
+  margin-bottom: 0;
+  flex-wrap: nowrap;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: #eaf3f9;
+  padding: 5px;
+  gap: 4px;
+}
+.level-sheets h2 {
+  font-size: 16px;
+  margin: 0 auto 0 2px;
+}
+.level-sheets .toolbar button {
+  font-size: 13px;
+  padding: 5px;
+}
+.level-sheets .sheet-scroll {
+  overflow: visible;
+}
+.level-sheets .sheet-grid {
+  width: 100% !important;
+  table-layout: auto !important;
+}
+.level-sheets .sheet-grid thead {
+  position: sticky;
+  top: 42px;
+  transform: none !important;
+}
+.level-sheets .sheet-grid :is(th,td) {
+  width: auto !important;
+  max-width: 10rem;
+}
+.level-sheets .sheet-grid small {
+  display: block;
+  color: #48647b;
+}
+.level-sheets .sheet-grid th button {
+  white-space: normal;
+  text-align: left;
+}
+.level-sheets .sheet-grid .sheet-folded {
+  width: 24px !important;
+}

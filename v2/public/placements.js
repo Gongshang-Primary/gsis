@@ -223,6 +223,12 @@ export const placements = (kind) => (root, ctx) => {
           renderPool();
           ctx.status(selected ? 'Choose a role for ' + name : 'Selection cleared');
         });
+        if (kind === 'plts' && assigned) {
+          const total = index.get(x).size * plan.pdPeriods;
+          const load = el('small', '+' + total + ' PD');
+          load.title = 'PD periods per week';
+          b.append(load);
+        }
         b.dataset.person = x;
         b.draggable = true;
         b.setAttribute('aria-pressed', String(selected === x));

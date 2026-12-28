@@ -281,3 +281,71 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
   await expect(periods).toHaveValue('4');
   await button(dialog, 'Cancel').click();
 });
+
+test('Info lists form classes in Settings order and repeats a shared TG under each level', async ({
+  page,
+}) => {
+  const { first } = await fixture(page, { tg: true, tall: true });
+  await button(first, 'Rename').click();
+  await page.getByLabel('Class name', { exact: true }).fill('1Z');
+  await button(page, 'Apply').click();
+  await button(page, 'Add TG').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('TG name', { exact: true }).fill('Shared EL');
+  for (const l of ['P2', 'P1']) await dialog.getByLabel(l, { exact: true }).check();
+  await button(dialog, 'Apply').click();
+  await save(page);
+  await button(page, 'Menu').click();
+  await page.locator('nav summary').getByText('Info', { exact: true }).click();
+  await page.locator('nav button[data-page="Classes & TGs"]').click();
+  const sheets = page.locator('.level-sheets section');
+  await expect(sheets).toHaveCount(6);
+  const one = sheets.first();
+  await expect(one.locator('tbody td[data-field=name]')).toHaveText(['1Z', '1B', 'Shared EL']);
+  await expect(one.locator('tbody td[data-field=detail]')).toHaveText([
+    'Amber',
+    'Blue',
+    'ELWhole levels · P1, P2',
+  ]);
+  await expect(sheets.nth(1)).toContainText('Shared EL');
+  await expect(sheets.nth(2)).not.toContainText('Shared EL');
+  await expect(sheets.last()).toContainText('6B');
+  await button(one, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const path = await (await download).path();
+  await button(one, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles(path);
+  await expect(page.getByRole('dialog')).toContainText('3 matched · 0 unmatched');
+  await button(page, 'Close').click();
+});
+
+test('TG coverage follows class settings regardless of selection or venue order', async () => {
+  const { levelRows } = await import('../public/class-info.js');
+  const plan = {
+    classes: ['Z', 'A', 'B'].map((short) => ({
+      id: short,
+      short,
+      name: short,
+      levels: ['', '', null, null, null, null],
+    })),
+    subjects: [{ id: 'el', short: 'EL' }],
+    ip: {
+      rows: [
+        {
+          id: 'tg',
+          levels: ['P1', 'P2'],
+          allClasses: false,
+          classKeys: ['P2:A', 'P1:B', 'P1:Z'],
+          subjectId: 'el',
+          name: 'Reading',
+        },
+        { id: 'legacy', level: 'P2', classIds: ['A', 'Z'], teachers: { el: ['teacher'] }, name: 'English' },
+      ],
+    },
+  };
+  const levels = levelRows(plan);
+  expect(levels.get('P1').at(-1).coverage).toBe('1Z, 1B, 2A');
+  expect(levels.get('P2').at(-2).coverage).toBe('2Z, 2A');
+  expect(levels.get('P3')).toHaveLength(0);
+});
