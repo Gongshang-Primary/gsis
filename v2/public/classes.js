@@ -1,3 +1,5 @@
+import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
+import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
 import {
   exclusionConflict,
   exclusionFields,
@@ -78,6 +80,16 @@ export const classes = (root, ctx) =>
     levels: classLevels,
     errors: (rows) => nameErrors(rows, classNames),
     identifier: 'name',
+  });
+export const teachers = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'teachers',
+    title: 'Teachers',
+    singular: 'teacher',
+    names: teacherFields,
+    levels: [],
+    errors: (rows) => teacherErrors(rows, ctx.plan),
+    identifier: 'basicName',
   });
 export const exclusions = (root, ctx) =>
   editSheet(root, ctx, {
@@ -210,6 +222,19 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isTeacher = kind === 'teachers';
+  const teacherSources = () =>
+    JSON.stringify([
+      ctx.user.role,
+      ctx.plan.appointments,
+      ctx.plan.groups,
+      ctx.plan.memberships,
+      ctx.plan.subjects,
+      ctx.plan.specifics,
+      ctx.plan.classes,
+      ctx.plan.ip?.assignments,
+    ]);
+  let teacherStamp = isTeacher ? teacherSources() : '';
   const isExclusion = kind === 'exclusions';
   let teachers = isExclusion ? teacherOptions(ctx.plan) : [];
   const teacherName = (row) => teachers.find((t) => t.id === row.teacherId)?.label || '';
@@ -222,13 +247,15 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const isSpecific = kind === 'specifics';
   const isSplit = kind === 'splits';
   const savedRows = () =>
-    isMembership
-      ? membershipRows(ctx.plan)
-      : isSpecific
-        ? specificRows(ctx.plan)
-        : isSplit
-          ? splitRows(ctx.plan)
-          : ctx.plan[kind];
+    isTeacher
+      ? teacherRows(ctx.plan)
+      : isMembership
+        ? membershipRows(ctx.plan)
+        : isSpecific
+          ? specificRows(ctx.plan)
+          : isSplit
+            ? splitRows(ctx.plan)
+            : ctx.plan[kind];
   const isVenue = kind === 'venues';
   const isLoad = kind === 'loads';
   const isType = kind === 'types';
@@ -237,6 +264,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let fields = [...Object.keys(names), ...levels];
   const blank = () => {
     const id = crypto.randomUUID();
+    if (isTeacher) return { id, ...emptyTeacher, ttbName: '' };
     if (isExclusion) return { id, ...emptyExclusion };
     if (isFactor) return { id, ...emptyFactor };
     if (isGroup) return { id, name: '', short: '', employment: false, notes: '' };
@@ -359,6 +387,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
   function makeColumns() {
+    if (isTeacher) return teacherColumns(ctx, order);
     if (isExclusion)
       return [
         ...fields.map((key) => ({
@@ -468,6 +497,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   let columns = makeColumns();
   if (isSplit) page.classList.add('split-grid');
+  if (isTeacher) page.classList.add('teacher-grid');
   if (isExclusion) page.classList.add('exclusion-grid');
   if (isGroup) page.classList.add('group-grid');
   if (isSpecific) page.classList.add('specific-grid');
@@ -579,7 +609,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   grid.onkeydown = (event) => {
-    if ((isExclusion || isFactor || isGroup) && event.target.closest('[data-field=notes]')) return;
+    if ((isTeacher || isExclusion || isFactor || isGroup) && event.target.closest('[data-field=notes]'))
+      return;
     if (isSplit && event.target.closest('[data-field=remarks]')) return;
     if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
       event.preventDefault();
@@ -595,6 +626,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const row = rows.find((item) => item.id === id);
     if (paused() || other(id, field) || held?.row !== id || held.field !== field) {
       paint();
+      return;
+    }
+    if (isTeacher) {
+      const box = cell.firstElementChild;
+      if (field === 'appointmentId' && target.type === 'checkbox') row.acting = target.checked;
+      else write(row, field, box.read ? box.read() : target.value);
+      changed(cell);
       return;
     }
     const value = isSpecific
@@ -628,6 +666,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   function paint(editedCell) {
+    if (isTeacher) refreshNames(rows, ctx.plan);
     const issues = errors(rows, names);
     const dirty = edits.length > 0;
     ctx.refreshPending(dirty || !!recovery, kind);
@@ -672,6 +711,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       const affected = editedCell ? [editedCell.parentElement] : grid.querySelectorAll('tbody tr');
       for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
       cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
+    } else if (isTeacher) {
+      cells = grid.querySelectorAll('td:has(> .class-editor)');
+      const duplicates = new Set(issues.filter((e) => e.key === 'ttbName').map((e) => e.id));
+      for (const cell of grid.querySelectorAll('td[data-field=ttbName]')) {
+        const r = byId.get(cell.dataset.row);
+        if (cell.textContent !== r.ttbName) cell.textContent = r.ttbName;
+        cell.setAttribute('aria-invalid', String(duplicates.has(r.id)));
+      }
     } else if (isExclusion) {
       cells = grid.querySelectorAll('td:has(> .class-editor)');
       for (const cell of grid.querySelectorAll('td[data-field=status]')) {
@@ -705,6 +752,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       box.firstElementChild.setAttribute('aria-invalid', String(!!error));
       box.title = error?.label || '';
       const value = read(byId.get(id), field);
+      if (box.sync) {
+        box.sync(value, paused() || !!lock, byId.get(id));
+        continue;
+      }
       if (isLoad) cell.dataset.color = loadColour(value);
       if (isSplit)
         box.firstElementChild.setAttribute('aria-label', names[field] + ' for ' + byId.get(id).label);
@@ -718,6 +769,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isTeacher) return importTeachers(matrix, rows, ctx, other);
     if (isExclusion) return importExclusions(matrix, rows, ctx.plan, other);
     if (isFactor) return importFactors(matrix, rows, ctx.plan, other);
     if (isMembership) return importMemberships(matrix, rows, fields, other);
@@ -857,11 +909,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   function deleteRow(row) {
     if (paused() || rowLocked(row) || !rows.includes(row)) return;
-    const label = isExclusion
-      ? teacherName(row) || 'row ' + order(row)
-      : isFactor
-        ? targetText(row.targets, factorOptions)
-        : row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
+    const label = isTeacher
+      ? row.ttbName || 'new teacher'
+      : isExclusion
+        ? teacherName(row) || 'row ' + order(row)
+        : isFactor
+          ? targetText(row.targets, factorOptions)
+          : row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
     const message =
       kind === 'subjects'
         ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
@@ -891,7 +945,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     unlock();
     table?.destroy();
     get('restore').hidden = true;
-    table = sheet(grid, { key, columns: generated ? columns : [...columns, deleteColumn], rows });
+    if (isTeacher) refreshNames(rows, ctx.plan);
+    const canDelete = !generated && (!isTeacher || ctx.user.role === 'admin');
+    table = sheet(grid, {
+      key,
+      columns: canDelete ? [...columns, deleteColumn] : columns,
+      rows,
+      defaultOrder: isTeacher ? teacherOrder(ctx.plan) : undefined,
+    });
     const mounted = table;
     let preview;
     get('excel').replaceChildren(
@@ -899,25 +960,27 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:
-          (isExclusion
-            ? 'Match Teacher by timetable name. Use X to exclude, blank to clear. Status is calculated.'
-            : isFactor
-              ? 'Use Appointment: AE or Group: SL. Percentages use 30 for 30%.'
-              : isMembership
-                ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
-                : isGroup
-                  ? 'Use Order to match rows. Enter Yes or No for employment tag.'
-                  : isSpecific
-                    ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
-                    : isSplit
-                      ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
-                      : isType
-                        ? 'Match Order and names. Enter Yes in one type column.'
-                        : isLoad
-                          ? 'Use P1 to P6 in Level.'
-                          : isVenue
-                            ? 'Match venues by unit number.'
-                            : 'Use Order to match rows. Add new rows in sequence.') +
+          (isTeacher
+            ? 'Leave TTb Name and any ID blank for new teachers. Use Ag. before an acting appointment and semicolons for multiple choices.'
+            : isExclusion
+              ? 'Match Teacher by timetable name. Use X to exclude, blank to clear. Status is calculated.'
+              : isFactor
+                ? 'Use Appointment: AE or Group: SL. Percentages use 30 for 30%.'
+                : isMembership
+                  ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
+                  : isGroup
+                    ? 'Use Order to match rows. Enter Yes or No for employment tag.'
+                    : isSpecific
+                      ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                      : isSplit
+                        ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+                        : isType
+                          ? 'Match Order and names. Enter Yes in one type column.'
+                          : isLoad
+                            ? 'Use P1 to P6 in Level.'
+                            : isVenue
+                              ? 'Match venues by unit number.'
+                              : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
@@ -1023,7 +1086,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       await ctx.mutate(kind, {
         id: planId,
         ...(!generated ? { removals: edits.filter((e) => e.deleted) } : {}),
-        ...(isVenue || generated ? { edits: edits.filter((e) => !e.deleted) } : { base, [kind]: rows }),
+        ...(isTeacher || isVenue || generated
+          ? { edits: edits.filter((e) => !e.deleted) }
+          : { base, [kind]: rows }),
       });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
@@ -1060,6 +1125,15 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       catalogue = ctx.plan.subjects;
       base = structuredClone(savedRows());
       rows = applyChanges(base, edits);
+      columns = makeColumns();
+      mount();
+      return;
+    }
+    if (isTeacher && !busy && teacherStamp !== teacherSources()) {
+      const current = savedRows();
+      rows = applyChanges(current, edits);
+      base = current;
+      teacherStamp = teacherSources();
       columns = makeColumns();
       mount();
       return;

@@ -1,3 +1,4 @@
+import { teacherFields } from '../public/teacher-policy.js';
 import { exclusionFields } from '../public/exclusions.js';
 import { offloadFields } from '../public/offloads.js';
 import { specificFields } from '../public/specific-policy.js';
@@ -236,6 +237,7 @@ export class School extends DurableObject {
             groupFields.includes(field) ||
             Object.hasOwn(offloadFields, field) ||
             Object.hasOwn(exclusionFields, field) ||
+            Object.hasOwn(teacherFields, field) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||

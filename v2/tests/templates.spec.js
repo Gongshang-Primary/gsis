@@ -564,3 +564,113 @@ test('Exclusions shows ten columns, empty teacher list and nonblocking cross war
   await button(p, 'Delete').click();
   await expect(teacher).toBeVisible();
 });
+
+test('Teachers sheet previews names, marks duplicates, preserves Notes and restricts ID and Delete', async ({
+  page: p,
+}) => {
+  const name = await create(p);
+  const hr = async (title) => {
+    await button(p, 'Menu').click();
+    for (const label of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(label, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, title).click();
+  };
+  await hr('Appointments');
+  const a = await blank(p);
+  a.addRow([1, 'Head of Department', 'HOD']);
+  await apply(p, a);
+  await hr('Groups');
+  const g = await blank(p);
+  g.addRow([1, 'Beginning Teacher', 'BT', 'Yes', '']);
+  g.addRow([2, 'Team', 'Team', 'No', '']);
+  g.addRow([3, 'Part time', '4/5', 'Yes', '']);
+  await apply(p, g);
+  await open(p, 'Subject Specifics');
+  const spec = await blank(p);
+  spec.addRow([2, 'EL', 'Yes', 'English', '']);
+  await apply(p, spec);
+  await hr('Teachers');
+  const add = () => button(p, 'Add row').click();
+  await add();
+  await expect(p.getByLabel('Status for row 1')).toHaveValue('Deploy');
+  await expect(p.locator('th[data-field=status] button')).toHaveAttribute(
+    'title',
+    /Deploy.*Active.*Inactive/,
+  );
+  await p.getByLabel('Basic Name for row 1').fill('Alex');
+  await add();
+  await p.getByLabel('Basic Name for row 2').fill('alex');
+  await expect(p.locator('td[data-field=ttbName][aria-invalid=true]')).toHaveCount(2);
+  await expect(button(p, 'Save changes')).toBeDisabled();
+  await p.getByLabel('Basic Name for row 2').fill('Alex');
+  await p.getByLabel('Appointment for row 2').focus();
+  await p.getByLabel('Appointment for row 2').selectOption({ label: 'HOD' });
+  await p.getByLabel('Ag. for row 2').check();
+  await p.getByLabel('Employment for row 2').click();
+  await expect(p.locator('.teacher-choices:popover-open input')).toHaveCount(2);
+  await p.getByRole('checkbox', { name: 'BT', exact: true }).check();
+  await p.getByRole('checkbox', { name: '4/5', exact: true }).check();
+  await p.keyboard.press('Escape');
+  await expect(p.locator('td[data-field=ttbName]').last()).toHaveText('Alex (BT) (4/5)');
+  await p.getByLabel('Subj modifier for row 2').click();
+  await p.getByRole('checkbox', { name: 'EL', exact: true }).check();
+  await p.keyboard.press('Escape');
+  await p.getByLabel('Modifiers for row 2').fill('Mentor');
+  await p.getByLabel('Notes for row 2').fill('First\nSecond');
+  await expect(p.locator('td[data-field=ttbName]').last()).toHaveText('Alex (BT) (4/5) (English) (Mentor)');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await hr('Teachers');
+  await expect(p.getByLabel('Notes for row 2')).toHaveValue('First\nSecond');
+  await expect(p.getByLabel('Ag. for row 2')).toBeChecked();
+  await expect(p.locator('td[data-field=id]').first()).toHaveText(/^[0-9a-f-]{36}$/);
+  await expect(button(p, 'Delete')).toHaveCount(2);
+  const id = await p.locator('td[data-field=id]').first().textContent();
+  await button(p, 'Export Excel').click();
+  const download = p.waitForEvent('download');
+  await button(p, 'Export All').click();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await (await download).path());
+  const sheet = workbook.worksheets[0];
+  expect(sheet.getCell('H3').value).toBe('First\nSecond');
+  sheet.getCell('H3').value = 'Updated\nNotes';
+  await apply(p, sheet);
+  await expect(p.getByLabel('Notes for row 2')).toHaveValue('Updated\nNotes');
+  const original = await blank(p);
+  original.addRow(['Alex', '', 'Alex', '', '', '', 'Inactive', 'Historic', id]);
+  await apply(p, original);
+  await expect(p.locator('tr.sheet-inactive td[data-field=ttbName]')).toHaveText('Alex');
+  await expect(p.locator('td[data-field=ttbName]').first()).toHaveText('Alex (BT) (4/5) (English) (Mentor)');
+  await hr('Exclusions');
+  await add();
+  await expect(p.getByLabel('Teacher for row 1').locator('option')).toHaveText([
+    'Choose…',
+    'Alex',
+    'Alex (BT) (4/5) (English) (Mentor)',
+  ]);
+  await p.context().addCookies([{ name: 'gsis_local_role', value: 'kp', url: 'http://127.0.0.1:8791' }]);
+  await p.reload();
+  await p
+    .getByRole('row')
+    .filter({ hasText: name })
+    .getByRole('button', { name: 'Load', exact: true })
+    .click();
+  await expect(p.locator('#plan')).toHaveText(name);
+  await hr('Teachers');
+  await expect(p.locator('td[data-field=id]')).toHaveCount(0);
+  await expect(button(p, 'Delete')).toHaveCount(0);
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'TTb Name',
+    'Modifiers',
+    'Basic Name',
+    'Appointment',
+    'Employment',
+    'Subj modifier',
+    'Status',
+    'Notes',
+  ]);
+});

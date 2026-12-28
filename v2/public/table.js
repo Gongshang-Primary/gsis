@@ -57,7 +57,7 @@ function matches(c, r, filter) {
 }
 
 // The caller supplies a user and table scoped key. Only view preferences persist.
-export function sheet(container, { key, columns, rows }) {
+export function sheet(container, { key, columns, rows, defaultOrder }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
   const grouped = columns.some((c) => c.group);
@@ -114,7 +114,7 @@ export function sheet(container, { key, columns, rows }) {
     displayed.sort((a, b) => {
       if (!!a.inactive !== !!b.inactive) return a.inactive ? 1 : -1;
       if (a.inactive) return compare(a.name ?? '', b.name ?? '');
-      if (!c) return 0;
+      if (!c) return defaultOrder?.(a, b) ?? 0;
       if (sort.colour) return Number(colour(c, b) === sort.colour) - Number(colour(c, a) === sort.colour);
       return compare(c.sortValue?.(a) ?? value(c, a), c.sortValue?.(b) ?? value(c, b)) * sort.direction;
     });
@@ -159,7 +159,8 @@ export function sheet(container, { key, columns, rows }) {
         folded ? collapse(c, false) : filterMenu(trigger, c),
       );
       const title = (folded ? 'Show ' : 'Filter ') + c.label + (active ? ' (filtered)' : '');
-      trigger.title = title;
+      trigger.title = c.tooltip ?? title;
+      if (c.tooltip) trigger.setAttribute('aria-description', c.tooltip);
       trigger.setAttribute('aria-label', title);
       if (!folded) {
         trigger.setAttribute('aria-haspopup', 'dialog');

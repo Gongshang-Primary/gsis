@@ -519,3 +519,111 @@ test('HR offload rules stack once per group, support caps and allow custom value
   const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Offload copy' })).plans.at(-1);
   assert.deepEqual(copy.offloads, rules);
 });
+
+test('Teachers generate unique names on the server, retain identity and restrict deletion', async () => {
+  const { id, subjects } = (await api('create', { name: 'Teachers register' })).plans.at(-1);
+  const role = { id: crypto.randomUUID(), name: 'Teacher', short: 'T' };
+  const groups = ['BT', 'FAJT', 'MK'].map((short) => ({
+    id: crypto.randomUUID(),
+    name: short,
+    short,
+    employment: short !== 'MK',
+    notes: '',
+  }));
+  await api('appointments', { id, base: [], appointments: [role] });
+  await api('groups', { id, base: [], groups });
+  await api('memberships', { id, edits: [{ id: role.id, values: { [groups[2].id]: true } }] });
+  await api('specifics', {
+    id,
+    edits: subjects
+      .slice(0, 2)
+      .map((s, i) => ({ id: s.id, values: { specialist: true, suffix: i ? 'Music' : 'PE' } })),
+  });
+  const add = (values) => ({ id: crypto.randomUUID(), added: true, values });
+  const save = (edits, status = 200) => api('teachers', { id, edits }, status, true);
+  const one = add({
+    basicName: 'Alex',
+    notes: 'First\nSecond',
+    appointmentId: role.id,
+    acting: true,
+    employmentIds: groups
+      .slice(0, 2)
+      .map((g) => g.id)
+      .join(','),
+    subjectIds: subjects
+      .slice(0, 2)
+      .map((s) => s.id)
+      .join(','),
+    custom: 'PE, Mentor',
+  });
+  const two = add({ basicName: 'Alex' });
+  await save([two, add({ basicName: ' alex ', status: 'Inactive' })], 400);
+  await save([add({ basicName: 'Alex', ttbName: 'Forged' })], 400);
+  await save([add({ basicName: 'Alex', employmentIds: groups[2].id })], 400);
+  await save([add({ basicName: 'Alex', subjectIds: subjects[2].id })], 400);
+  const saved = (await save([one, two])).plans.at(-1);
+  const [a, b] = saved.teachers;
+  assert.equal(a.staffId, undefined);
+  const staffId = (await api('state')).plans.at(-1).teachers[0].staffId;
+  assert.match(staffId, /^[a-f0-9-]{36}$/);
+  assert.notEqual(a.id, one.id);
+  assert.notEqual(a.id, b.id);
+  assert.equal(a.ttbName, 'Alex (BT) (FAJT) (PE) (Music) (MK) (Mentor)');
+  assert.equal(b.ttbName, 'Alex');
+  assert.equal(b.status, 'Deploy');
+  assert.equal(a.notes, 'First\nSecond');
+  const del = { id, edits: [], removals: [{ id: b.id, revision: saved.revision }] };
+  await api('teachers', del, 403, true);
+  await api('duplicate', { id, revision: saved.revision, name: 'Teachers copy' });
+  const { emptyExclusion } = await import('../public/exclusions.js');
+  await api('exclusions', {
+    id,
+    base: [],
+    exclusions: [{ ...emptyExclusion, id: crypto.randomUUID(), teacherId: a.id, P1: true }],
+  });
+  const result = await save([{ id: a.id, values: { basicName: 'Robin' } }]);
+  const original = result.plans.at(-2);
+  assert.equal((await api('state')).plans.at(-2).teachers[0].staffId, staffId);
+  assert.ok(!JSON.stringify(result).includes(staffId));
+  assert.ok(!original.audit.find((e) => e.action === 'exclusions').detail.includes(a.id));
+  assert.equal(original.teachers[0].id, a.id);
+  assert.equal(original.exclusions[0].teacherId, a.id);
+  assert.equal(result.plans.at(-1).teachers[0].basicName, 'Alex');
+  await api('teachers', { id, edits: [], removals: [{ id: a.id, revision: original.revision }] }, 409);
+  const deleted = await api('teachers', {
+    id,
+    edits: [],
+    removals: [{ id: b.id, revision: original.revision }],
+  });
+  assert.deepEqual(
+    deleted.plans.at(-2).teachers.map((t) => t.id),
+    [a.id],
+  );
+});
+test('Teacher ordering uses form levels, Plan class order, active group priority and inactive names', async () => {
+  const { teacherOrder, canDeploy, isActive } = await import('../public/teacher-policy.js');
+  const plan = {
+    classes: [{ id: 'z' }, { id: 'a' }],
+    groups: [{ id: '2' }, { id: '1' }],
+    memberships: { x: ['1'], y: ['2', '1'] },
+    ip: {
+      assignments: [
+        ['B', 'P1', 'a'],
+        ['Z', 'P1', 'z'],
+        ['C', 'P2', 'z'],
+      ].map(([teacherId, level, classId]) => ({ teacherId, level, classId, formTeacher: true })),
+    },
+  };
+  const rows = ['A', 'C', 'B', 'Z', 'E', 'D', 'G', 'F'].map((id, i) => ({
+    id,
+    ttbName: id,
+    status: i < 4 ? 'Deploy' : i < 6 ? 'Active' : 'Inactive',
+    appointmentId: id === 'D' ? 'x' : 'y',
+  }));
+  assert.deepEqual(
+    rows.sort(teacherOrder(plan)).map((r) => r.id),
+    ['Z', 'B', 'C', 'A', 'E', 'D', 'F', 'G'],
+  );
+  assert.equal(rows.filter(isActive).length, 6);
+  assert.equal(rows.filter(canDeploy).length, 4);
+});

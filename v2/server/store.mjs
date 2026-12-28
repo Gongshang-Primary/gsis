@@ -1,3 +1,4 @@
+import { refreshTeachers, mergeTeachers } from './teachers.mjs';
 import { exclusionErrors } from '../public/exclusions.js';
 import { factorErrors } from '../public/offloads.js';
 import { mergeMemberships, removeMemberships } from './memberships.mjs';
@@ -26,6 +27,7 @@ export const operations = [
   'memberships',
   'offloads',
   'exclusions',
+  'teachers',
   'subjects',
   'loads',
   'types',
@@ -71,7 +73,7 @@ export class Store {
     sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
   }
 
-  read(user) {
+  read(user, internal = false) {
     const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
     for (const plan of plans) {
       initialise(plan);
@@ -81,6 +83,7 @@ export class Store {
       plan.memberships ??= {};
       plan.offloads ??= [];
       plan.exclusions ??= [];
+      plan.teachers ??= [];
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -89,11 +92,20 @@ export class Store {
     for (const record of this.sql.exec('SELECT plan, data FROM audit ORDER BY rowid DESC')) {
       byId.get(record.plan)?.audit.push(JSON.parse(record.data));
     }
-    const [published] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+    const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+    const published = snapshot ? JSON.parse(snapshot.data) : null;
+    if (!internal && user.role !== 'admin') {
+      for (const plan of [...plans, published]) {
+        for (const t of plan?.teachers ?? []) delete t.staffId;
+        for (const e of plan?.audit ?? [])
+          if (e.action === 'exclusions')
+            e.detail = e.detail.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, '[record]');
+      }
+    }
     return {
       user,
       plans,
-      published: published ? JSON.parse(published.data) : null,
+      published,
     };
   }
 
@@ -105,7 +117,7 @@ export class Store {
     if (adminOnly.has(action) && user.role !== 'admin')
       throw new Problem('Administrator access required.', 403);
     if (body.expectedActor !== user.email) throw new Problem('Account changed. Reload before saving.', 403);
-    const { plans, published } = this.read(user);
+    const { plans, published } = this.read(user, true);
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
     if (
@@ -118,6 +130,7 @@ export class Store {
         'memberships',
         'offloads',
         'exclusions',
+        'teachers',
         'subjects',
         'loads',
         'types',
@@ -156,12 +169,15 @@ export class Store {
           'groups',
           'offloads',
           'exclusions',
+          'teachers',
           'subjects',
         ].includes(action) ||
         !Array.isArray(body.removals) ||
         body.removals.length > 500
       )
         throw new Problem('Invalid row deletions.');
+      if (action === 'teachers' && body.removals.length && user.role !== 'admin')
+        throw new Problem('Only administrators can delete teachers.', 403);
       for (const item of body.removals) {
         const index = plan[action].findIndex((r) => r.id === item?.id);
         if (index < 0 || item.revision !== plan.revision)
@@ -182,16 +198,23 @@ export class Store {
           plan.offloads.some((r) => r.targets === (action === 'groups' ? 'g:' : 'a:') + id)
         )
           throw new Problem('Remove the linked Offload Factor first.', 409);
+        if (
+          action === 'teachers' &&
+          (plan.exclusions.some((e) => e.teacherId === id) ||
+            plan.ip?.assignments?.some((a) => a.teacherId === id))
+        )
+          throw new Problem('Remove linked exclusions and assignments first.', 409);
         const [row] = plan[action].splice(index, 1);
         removeMemberships(plan, action, id, removed);
-        removed.push('Deleted ' + action + ' row ' + JSON.stringify(row));
+        if (action === 'teachers') removed.push('Deleted teacher ' + row.ttbName);
+        else removed.push('Deleted ' + action + ' row ' + JSON.stringify(row));
         if (action === 'subjects') {
           delete plan.specifics?.[id];
           for (const level of plan.loads) delete plan.splits?.[level.level + ':' + id];
         }
         if (action === 'venues' && plan.ip?.venues) delete plan.ip.venues[id];
       }
-      if (removed.length && action !== 'venues') {
+      if (removed.length && action !== 'venues' && action !== 'teachers') {
         if (
           !Array.isArray(body[action]) ||
           !Array.isArray(body.base) ||
@@ -258,6 +281,12 @@ export class Store {
         plan.note = string(body.note ?? '', 10000);
         detail += JSON.stringify(plan.note);
         break;
+      case 'teachers': {
+        const changes = mergeTeachers(plan, body.edits, checkLock);
+        if (!removed.length && !changes.length) return this.read(user);
+        detail = [...removed, ...changes].join('\n');
+        break;
+      }
       case 'programList':
       case 'appointments':
       case 'exclusions':
@@ -334,6 +363,8 @@ export class Store {
         this.sql.exec('DELETE FROM audit WHERE plan=?', plan.id);
         return this.read(user);
     }
+    if (['teachers', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
+      refreshTeachers(plan, true);
     plan.revision++;
     const event = {
       sourcePlanId: action === 'duplicate' ? source.id : plan.id,
