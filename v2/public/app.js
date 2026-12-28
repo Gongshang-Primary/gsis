@@ -1,3 +1,4 @@
+import { placements } from './placements.js';
 import { span } from './span.js';
 import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
@@ -50,7 +51,11 @@ const tree = {
   Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs'],
   Audit: ['Plan history', 'Users'],
 };
+const assignmentPages = Object.fromEntries(
+  listKeys.map((k) => ['assign-' + k, k === 'departments' ? 'Department' : programLists[k]]),
+);
 const pages = {
+  ...Object.fromEntries(listKeys.map((k) => ['assign-' + k, placements(k)])),
   ...Object.fromEntries(listKeys.map((k) => [programLists[k], programList(k)])),
   List: venues,
   Layout: layout,
@@ -154,6 +159,7 @@ function refreshPending(dirty, scope) {
         'exclusions',
         'teachers',
         'span',
+        ...Object.keys(assignmentPages),
         'subjects',
         'loads',
         'types',
@@ -176,6 +182,7 @@ function refreshPending(dirty, scope) {
       exclusions: 'Exclusions',
       teachers: 'Teachers',
       span: 'Span of Control',
+      ...assignmentPages,
       subjects: 'Subjects',
       loads: 'Subject Load',
       types: 'Subject Type',
@@ -245,12 +252,15 @@ function branches(parent, items, path = []) {
       parent.append(group);
     } else {
       const b = el('button', title);
-      b.disabled =
-        !Object.hasOwn(pages, title) || (path[0] === 'Deploy' && Object.values(programLists).includes(title));
+      const route =
+        path[0] === 'Deploy'
+          ? (Object.keys(assignmentPages).find((k) => assignmentPages[k] === title) ?? title)
+          : title;
+      b.disabled = !Object.hasOwn(pages, route);
       if (!b.disabled) {
-        paths[title] = next;
-        b.dataset.page = title;
-        b.onclick = () => navigate(title);
+        paths[route] = next;
+        b.dataset.page = route;
+        b.onclick = () => navigate(route);
       }
       parent.append(b);
     }
@@ -313,8 +323,8 @@ function render() {
   root.replaceChildren();
   get('plan').textContent = ctx.plan?.name || '';
   get('path').textContent = ['GSiS', 'Deploy', ...paths[page]].join('  ›  ');
-  document.querySelector('h1').textContent = page;
-  document.title = page + ' · GSiS Deploy';
+  document.querySelector('h1').textContent = assignmentPages[page] ?? page;
+  document.title = (assignmentPages[page] ?? page) + ' · GSiS Deploy';
   view = pages[page](root, ctx);
 }
 let expireTimer;
@@ -405,6 +415,7 @@ async function mutate(op, data) {
         'exclusions',
         'teachers',
         'span',
+        'placements',
         'subjects',
         'loads',
         'types',

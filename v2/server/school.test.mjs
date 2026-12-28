@@ -104,8 +104,7 @@ test('shared edits preserve order, trim names, revalidate all rows and unform a 
   assert.equal((await save(merged, two))[0].levels[0], null);
 });
 
-test('another actor cannot write a locked cell even with the same client ID', async (t) => {
-  const p = (await api('create', { name: 'Locks' })).plans.at(-1);
+async function liveClient(t) {
   const clientId = crypto.randomUUID();
   const socket = new WebSocket(url.replace('http:', 'ws:') + 'live?clientId=' + clientId);
   t.after(() => socket.close());
@@ -123,6 +122,12 @@ test('another actor cannot write a locked cell even with the same client ID', as
     });
   }
   await receive((m) => m.type === 'locks');
+  return { clientId, socket, receive };
+}
+
+test('another actor cannot write a locked cell even with the same client ID', async (t) => {
+  const p = (await api('create', { name: 'Locks' })).plans.at(-1);
+  const { clientId, socket, receive } = await liveClient(t);
   const target = { planId: p.id, rowId: p.id, field: 'note' };
   socket.send(JSON.stringify({ ...target, type: 'lock' }));
   const event = await receive((m) => m.locks?.length === 1);
@@ -692,4 +697,89 @@ test('Span validates active links, revisions, team moves and Plan independence',
   const state = await api('teachers', { id: copy.id, edits: [{ id: c, values: { status: 'Inactive' } }] });
   assert.deepEqual(state.plans.at(-1).span, { [e]: d });
   assert.deepEqual(state.plans.at(-2).span, moved.span);
+});
+
+test('deployment grids validate Plan links and replace only the selected saved grid', async (t) => {
+  const { listKeys } = await import('../public/program-lists.js');
+  const { id } = (await api('create', { name: 'Deployment' })).plans.at(-1);
+  for (const kind of listKeys) {
+    const rows = ['Red', 'Blue'].map((name) => ({ id: crypto.randomUUID(), name }));
+    await api(kind, { id, base: [], [kind]: rows });
+  }
+  let plan = (
+    await api('teachers', {
+      id,
+      edits: ['Deploy', 'Deploy', 'Active', 'Inactive'].map((status, i) => ({
+        id: crypto.randomUUID(),
+        added: true,
+        values: { basicName: 'Officer ' + i, status },
+      })),
+    })
+  ).plans.at(-1);
+  const [a, b, active, inactive] = plan.teachers.map((row) => row.id);
+  const [red, blue] = plan.departments.map((row) => row.id);
+  const save = async (kind, placements, status = 200, revision = plan.revision) => {
+    const result = await api('placements', { id, revision, kind, placements }, status, true);
+    if (status === 200) plan = result.plans.find((p) => p.id === id);
+  };
+  await save('span', {}, 400);
+  for (const invalid of [
+    [],
+    null,
+    { [red]: null },
+    { [red]: { typo: [] } },
+    { [red]: { members: a } },
+    { [red]: { members: [a, a] } },
+    { [plan.committees[0].id]: { members: [a] } },
+    { [red]: { hod: [a] }, [blue]: { members: [a] } },
+    ...[active, inactive, crypto.randomUUID()].map((teacher) => ({ [red]: { members: [teacher] } })),
+  ])
+    await save('departments', invalid, 400);
+  const initial = plan.revision;
+  const dept = { [red]: { hod: [a], sh: [b], members: [a] } };
+  await save('departments', dept);
+  await api(
+    'departments',
+    { id, base: plan.departments, departments: [{ id: red, name: '' }, plan.departments[1]] },
+    409,
+  );
+  assert.equal(plan.revision, initial + 1);
+  assert.equal(plan.audit[0].actor, kp);
+  assert.match(plan.audit[0].detail, /Officer 0/);
+  await save('departments', {}, 409, initial);
+  const { socket, receive } = await liveClient(t);
+  const cell = { planId: id, rowId: red, field: 'hod' };
+  socket.send(JSON.stringify({ ...cell, type: 'lock' }));
+  await receive((message) => message.locks?.some((lock) => lock.rowId === red && lock.field === 'hod'));
+  await save('departments', {}, 409);
+  await save('departments', { [red]: { ...dept[red], sh: [] } });
+  socket.send(JSON.stringify({ ...cell, type: 'unlock' }));
+  await receive((message) => message.locks?.length === 0);
+  await save('departments', dept);
+  for (const kind of listKeys.filter((key) => key !== 'departments')) {
+    const grid = { [plan[kind][0].id]: { oic: [a], second: [b] }, [plan[kind][1].id]: { members: [a] } };
+    await save(kind, grid);
+    assert.deepEqual(plan.placements[kind], grid);
+  }
+  assert.deepEqual(plan.placements.departments, dept);
+  const revision = plan.revision;
+  await api(
+    'departments',
+    { id, base: plan.departments, departments: [plan.departments[1]], removals: [{ id: red, revision }] },
+    409,
+  );
+  await api('teachers', { id, edits: [], removals: [{ id: a, revision }] }, 409);
+  for (const status of ['Active', 'Inactive'])
+    await api('teachers', { id, edits: [{ id: a, values: { status } }] }, 409);
+  const copy = (await api('duplicate', { id, revision, name: 'Deployment copy' })).plans.at(-1);
+  assert.deepEqual(copy.placements, plan.placements);
+  plan = (await api('publish', { id, revision })).plans.at(-2);
+  assert.deepEqual(plan.placements, copy.placements);
+  await save('departments', { [blue]: { members: [a] } });
+  assert.deepEqual(plan.placements.departments, { [blue]: { members: [a] } });
+  for (const kind of listKeys) await save(kind, {});
+  const result = await api('teachers', { id, edits: [{ id: a, values: { status: 'Inactive' } }] });
+  assert.equal(result.plans.at(-2).teachers[0].status, 'Inactive');
+  assert.deepEqual(result.plans.at(-1).placements, copy.placements);
+  assert.deepEqual(result.published.placements, copy.placements);
 });

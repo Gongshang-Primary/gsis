@@ -238,6 +238,7 @@ export class School extends DurableObject {
             Object.hasOwn(offloadFields, field) ||
             Object.hasOwn(exclusionFields, field) ||
             Object.hasOwn(teacherFields, field) ||
+            ['hod','sh','oic','second','members'].includes(field) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||

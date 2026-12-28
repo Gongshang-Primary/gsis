@@ -1,0 +1,123 @@
+.placement-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(190px, 19vw, 280px);
+  gap: 12px;
+  align-items: start;
+}
+.placement-grid {
+  min-width: 0;
+}
+.placement-grid td[data-field='role'] {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.placement-grid td:not([data-field='role']) {
+  padding: 4px;
+  vertical-align: top;
+}
+.placement-grid .sheet-grid th button {
+  white-space: normal;
+  text-align: left;
+}
+.placement-cell {
+  min-width: 155px;
+  max-width: 230px;
+  min-height: 36px;
+  border: 1px dashed #a5bdcc;
+  border-radius: 5px;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 2px;
+  cursor: pointer;
+}
+.placement-cell.over,
+.placement-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  background: #def5ef;
+}
+.placement-cell.locked {
+  outline: 2px solid #ed712a;
+}
+.placement-cell.locked:after {
+  content: attr(data-editor);
+  background: #a0430d;
+  color: white;
+  padding: 3px;
+}
+.placement-pool {
+  position: sticky;
+  top: 8px;
+  max-height: max(210px, calc(100dvh - 185px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #c6d6e0;
+  background: #f2f7fa;
+  border-radius: 6px;
+  padding: 8px;
+  gap: 6px;
+}
+.placement-pool input {
+  padding: 6px;
+  border: 1px solid #b6cad6;
+  border-radius: 4px;
+  width: 100%;
+}
+.placement-lists {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 5px;
+}
+.placement-lists section {
+  min-height: 32px;
+  overflow: auto;
+}
+.placement-lists section:has(button) {
+  min-height: clamp(66px, 18dvh, 145px);
+}
+.placement-lists h2 {
+  font-size: 15px;
+  position: sticky;
+  top: 0;
+  background: #f2f7fa;
+  padding: 5px 0;
+  margin: 0;
+}
+.placement-area button[data-person] {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 4px 7px;
+  font-weight: 500;
+  min-height: 30px;
+}
+.placement-pool button {
+  margin-bottom: 3px;
+  cursor: grab;
+}
+.placement-area button.multiple {
+  background: #ffe3bf;
+  color: #753803;
+  border-color: #efa961;
+}
+.placement-area button.conflict {
+  outline: 2px solid #b32636;
+}
+.placement-pool button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@media (max-width: 670px) {
+  .placement-lists section:has(button) {
+    min-height: 66px;
+  }
+  .placement-area {
+    grid-template-columns: 1fr;
+  }
+  .placement-pool {
+    grid-row: 1;
+    position: static;
+    max-height: 32dvh;
+  }
+}

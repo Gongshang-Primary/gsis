@@ -3,7 +3,8 @@ import { refreshTeachers, mergeTeachers } from './teachers.mjs';
 import { exclusionErrors } from '../public/exclusions.js';
 import { factorErrors } from '../public/offloads.js';
 import { mergeMemberships, removeMemberships } from './memberships.mjs';
-import { listKeys } from '../public/program-lists.js';
+import { canDeploy } from '../public/teacher-policy.js';
+import { listKeys, programLists } from '../public/program-lists.js';
 import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
@@ -30,6 +31,7 @@ export const operations = [
   'exclusions',
   'teachers',
   'span',
+  'placements',
   'subjects',
   'loads',
   'types',
@@ -38,6 +40,63 @@ export const operations = [
   'venues',
   'pal',
 ];
+
+const roleLabels = { hod: 'HOD', sh: 'SH', oic: 'OIC', second: '2IC', members: 'Members' };
+const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function replacePlacements(plan, { kind, placements }, checkLock) {
+  if (!listKeys.includes(kind) || !isMap(placements)) throw new Problem('Invalid deployment grid.');
+  const groups = new Map(plan[kind].map((row) => [row.id, row.name]));
+  const staff = new Map(plan.teachers.filter(canDeploy).map((row) => [row.id, row.ttbName]));
+  const departments = new Map();
+  const next = {};
+  for (const [group, roles] of Object.entries(placements)) {
+    if (!groups.get(group)?.trim() || !isMap(roles)) throw new Problem('Choose a saved group in this Plan.');
+    for (const [role, ids] of Object.entries(roles)) {
+      if (!Object.hasOwn(roleLabels, role) || !Array.isArray(ids))
+        throw new Problem('Invalid deployment role.');
+      if (new Set(ids).size !== ids.length) throw new Problem('A teacher appears twice in the same role.');
+      for (const id of ids) {
+        if (!staff.has(id)) throw new Problem('Choose teachers with Deploy status in this Plan.');
+        if (kind === 'departments') {
+          if (departments.has(id) && departments.get(id) !== group)
+            throw new Problem('Each officer may belong to only one department.');
+          departments.set(id, group);
+        }
+      }
+      if (ids.length) (next[group] ??= {})[role] = ids;
+    }
+  }
+  const previous = plan.placements[kind] ?? {};
+  const changes = [];
+  for (const group of new Set([...Object.keys(previous), ...Object.keys(next)])) {
+    for (const [role, title] of Object.entries(roleLabels)) {
+      const before = previous[group]?.[role] ?? [];
+      const after = next[group]?.[role] ?? [];
+      if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      checkLock(group, role);
+      const names = (ids) => ids.map((id) => staff.get(id)).join(', ') || 'None';
+      changes.push(
+        [programLists[kind], groups.get(group), title, names(before) + ' → ' + names(after)].join(' · '),
+      );
+    }
+  }
+  plan.placements[kind] = next;
+  return changes;
+}
+
+function checkPlacedTeachers(plan) {
+  const eligible = new Set(plan.teachers.filter(canDeploy).map((t) => t.id));
+  for (const grid of Object.values(plan.placements)) {
+    for (const roles of Object.values(grid)) {
+      if (Object.values(roles).some((ids) => ids.some((id) => !eligible.has(id))))
+        throw new Problem(
+          'Remove deployment assignments before deleting a teacher or changing Deploy status.',
+          409,
+        );
+    }
+  }
+}
 
 function date(value = '') {
   if (value === '') return '';
@@ -87,6 +146,7 @@ export class Store {
       plan.exclusions ??= [];
       plan.teachers ??= [];
       plan.span ??= {};
+      plan.placements ??= {};
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -207,6 +267,8 @@ export class Store {
             plan.ip?.assignments?.some((a) => a.teacherId === id))
         )
           throw new Problem('Remove linked exclusions and assignments first.', 409);
+        if (listKeys.includes(action) && plan.placements[action]?.[id])
+          throw new Problem('Remove assignments from this group before deleting it.', 409);
         const [row] = plan[action].splice(index, 1);
         removeMemberships(plan, action, id, removed);
         if (action === 'teachers') removed.push('Deleted teacher ' + row.ttbName);
@@ -254,6 +316,7 @@ export class Store {
           exclusions: original?.exclusions ?? [],
           teachers: original?.teachers ?? [],
           span: original?.span ?? {},
+          placements: original?.placements ?? {},
           ip: original?.ip ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
@@ -310,8 +373,15 @@ export class Store {
         plan.span = body.span;
         break;
       }
+      case 'placements': {
+        const changes = replacePlacements(plan, body, checkLock);
+        if (!changes.length) return this.read(user);
+        detail = changes.join('\n');
+        break;
+      }
       case 'teachers': {
         const changes = mergeTeachers(plan, body.edits, checkLock);
+        checkPlacedTeachers(plan);
         if (!removed.length && !changes.length) return this.read(user);
         detail = [...removed, ...changes].join('\n');
         break;
@@ -334,6 +404,11 @@ export class Store {
           const [problem] = factorErrors(rows, plan);
           if (problem) throw new Problem(problem.label);
         }
+        if (
+          listKeys.includes(action) &&
+          rows.some((row) => !row.name.trim() && plan.placements[action]?.[row.id])
+        )
+          throw new Problem('Remove assignments before clearing the group name.', 409);
         plan[action] = rows;
         if (action === 'subjects') {
           plan.loads = loadRows(rows, plan.loads);

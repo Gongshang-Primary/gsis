@@ -1,0 +1,185 @@
+import ExcelJS from 'exceljs';
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+const roles = ['hod', 'sh', 'oic', 'second', 'members'];
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const person = (page, id) => page.locator('.placement-pool button[data-person="' + id + '"]');
+const cell = (page, group, role) =>
+  page.locator('.placement-cell[data-group="' + group + '"][data-role="' + role + '"]');
+
+async function open(page, kind) {
+  await button(page, 'Menu').click();
+  const branch = page.locator('nav summary').getByText('Deploy', { exact: true });
+  if (!(await branch.evaluate((summary) => summary.parentElement.open))) await branch.click();
+  await page.locator('nav button[data-page="assign-' + kind + '"]').click();
+  await expect(page.locator('.placement-pool')).toBeVisible();
+}
+
+async function fixture(page, kind) {
+  const request = page.request;
+  const initial = await request.get('/deploy/api/state');
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(initial.url()).hostname);
+  const { user } = await initial.json();
+  const name = 'Placements ' + randomUUID();
+  async function post(action, body) {
+    const response = await request.post('/deploy/api/' + action, {
+      data: { ...body, expectedActor: user.email },
+    });
+    expect(response.status(), (await response.text()).slice(0, 300)).toBe(200);
+    return (await response.json()).plans.find((plan) => plan.name === name);
+  }
+
+  const { id } = await post('create', { name });
+  const groups = ['Red', 'Blue'].map((name) => ({ id: randomUUID(), name }));
+  await post(kind, { id, base: [], [kind]: groups });
+  const names = ['Amara', 'Basil', 'Cleo', 'Dinesh', 'Elise'];
+  const staff = [...names.map((n) => [n, 'Deploy']), ['Farah', 'Active'], ['Gavin', 'Inactive']];
+  const { teachers } = await post('teachers', {
+    id,
+    edits: staff.map(([basicName, status]) => ({
+      id: randomUUID(),
+      added: true,
+      values: { basicName, status },
+    })),
+  });
+  await page.goto('/deploy');
+  await button(page.locator('tbody tr').filter({ hasText: name }), 'Load').click();
+  await expect(page.locator('#plan')).toHaveText(name);
+  await open(page, kind);
+  for (const teacher of teachers) {
+    const entry = person(page, teacher.id);
+    if (teacher.status === 'Deploy') await expect(entry).toBeVisible();
+    else await expect(entry).toHaveCount(0);
+  }
+  const ids = names.map((name) => teachers.find((teacher) => teacher.basicName === name).id);
+  return { red: groups[0].id, blue: groups[1].id, ids, names };
+}
+
+async function reload(page, kind) {
+  await page.reload();
+  await open(page, kind);
+}
+
+async function save(page, kind) {
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await reload(page, kind);
+}
+
+async function assignRoles(page, kind) {
+  const { red, blue, ids, names } = await fixture(page, kind);
+  for (const [index, role] of roles.entries()) {
+    await person(page, ids[index]).dragTo(cell(page, red, role));
+    await expect(cell(page, red, role)).toContainText(names[index]);
+  }
+  await save(page, kind);
+  for (const [index, role] of roles.entries()) {
+    await expect(cell(page, red, role)).toContainText(names[index]);
+    await expect(cell(page, blue, role)).not.toContainText(names[index]);
+  }
+  return {
+    source: person(page, ids.at(-1)),
+    member: names.at(-1),
+    first: cell(page, red, 'members'),
+    second: cell(page, blue, 'members'),
+  };
+}
+
+test('Department cancels without staging, discards a move and saves only the confirmed department', async ({
+  page,
+}) => {
+  const kind = 'departments';
+  const { source, first, second, member } = await assignRoles(page, kind);
+  async function move(accept) {
+    const [type] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5000 }).then(async (dialog) => {
+        if (accept) await dialog.accept();
+        else await dialog.dismiss();
+        return dialog.type();
+      }),
+      source.dragTo(second),
+    ]);
+    expect(type).toBe('confirm');
+  }
+  async function original() {
+    await expect(first).toContainText(member);
+    await expect(second).not.toContainText(member);
+    await expect(page.locator('#dirty')).toBeHidden();
+    await expect(button(page, 'Save changes')).toBeDisabled();
+  }
+
+  await move(false);
+  await original();
+  await reload(page, kind);
+  await original();
+  await move(true);
+  await expect(first).not.toContainText(member);
+  await expect(second).toContainText(member);
+  await button(page, 'Discard changes').click();
+  await original();
+  await move(true);
+  await save(page, kind);
+  await expect(first).not.toContainText(member);
+  await expect(second).toContainText(member);
+});
+
+for (const kind of ['committees', 'ccas', 'plts', 'events', 'duties']) {
+  test(kind + ' keeps all roles and flags multiple assignments without blocking Save', async ({ page }) => {
+    const { source, first, second, member } = await assignRoles(page, kind);
+    async function multiple() {
+      for (const group of [first, second]) {
+        await expect(group.locator('.multiple').filter({ hasText: member })).toBeVisible();
+      }
+    }
+    await source.dragTo(second);
+    await multiple();
+    await expect(button(page, 'Save changes')).toBeEnabled();
+    await button(page, 'Discard changes').click();
+    await expect(first).toContainText(member);
+    await expect(first.locator('.multiple')).toHaveCount(0);
+    await expect(second).not.toContainText(member);
+    await source.dragTo(second);
+    await save(page, kind);
+    await multiple();
+  });
+}
+
+test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft', async ({ page }) => {
+  const kind = 'departments';
+  const { red, blue, ids, names } = await fixture(page, kind);
+  const hod = cell(page, red, 'hod');
+  await person(page, ids[0]).dragTo(hod);
+  await person(page, ids[1]).click();
+  await hod.click();
+  await expect(hod.locator('button')).toHaveCount(2);
+  await save(page, kind);
+  await button(page, 'Export Excel').click();
+  const event = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await event).path());
+  const tab = book.worksheets[0];
+  expect(tab.getCell('B2').value).toBe(names.slice(0, 2).join('\n'));
+  tab.getCell('B2').value = names[0];
+  tab.getCell('C2').value = names[1];
+  for (const accept of [false, true]) {
+    await button(page, 'Import Excel').click();
+    await page
+      .getByLabel('Workbook (.xlsx)', { exact: true })
+      .setInputFiles({
+        name: 'Updated.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: Buffer.from(await book.xlsx.writeBuffer()),
+      });
+    page.once('dialog', (d) => (accept ? d.accept() : d.dismiss()));
+    await button(page, 'Apply to draft').click();
+    if (!accept) {
+      await expect(page.locator('#dirty')).toBeHidden();
+      await expect(hod.locator('button')).toHaveCount(2);
+    }
+  }
+  await save(page, kind);
+  await expect(cell(page, blue, 'hod')).toContainText(names[1]);
+  await expect(hod.locator('button')).toHaveCount(1);
+});
