@@ -208,7 +208,7 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
 }) => {
   test.setTimeout(60000);
   await create(p);
-  for (const title of ['Departments', 'Committees', 'CCAs', 'PLTs', 'Events']) {
+  for (const title of ['Departments', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties']) {
     await open(p, title);
     await expect(p.locator('#path')).toContainText('Settings  ›  Program'.replaceAll('  ', ' '));
     await expect(p.locator('thead th')).toHaveCount(3);
@@ -236,9 +236,11 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
     await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue(title + ' Two');
   }
   await p.reload();
-  await open(p, 'Departments');
-  await expect(p.locator('tbody tr')).toHaveCount(1);
-  await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue('Departments Two');
+  for (const title of ['Departments', 'Events', 'Duties']) {
+    await open(p, title);
+    await expect(p.locator('tbody tr')).toHaveCount(1);
+    await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue(title + ' Two');
+  }
 });
 test('source deletion preserves other subjects and generated tables have no Delete', async ({ page: p }) => {
   await create(p);

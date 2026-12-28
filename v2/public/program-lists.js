@@ -4,5 +4,6 @@ export const programLists = {
   ccas: 'CCAs',
   plts: 'PLTs',
   events: 'Events',
+  duties: 'Duties',
 };
 export const listKeys = Object.keys(programLists);

@@ -33,11 +33,7 @@ const tree = {
       'Subject Type',
       'Subject Specifics',
       'Fortnight Split',
-      'Departments',
-      'Committees',
-      'CCAs',
-      'PLTs',
-      'Events',
+      ...Object.values(programLists),
     ],
     HR: [
       'Appointments',

@@ -50,7 +50,7 @@ Each Plan lists every subject in saved order for P1 through P6. Weekly targets c
 
 ## Program lists and row deletion
 
-Departments, Committees, CCAs, PLTs and Events start empty in a new Plan. Each uses fixed Order, editable Name and a final Delete action. Duplicating a Plan copies all five saved lists. Delete is excluded from Excel data. Settings deletions require confirmation and Save changes. Discard restores saved rows. Stale deletions and locked records are rejected.
+Departments, Committees, CCAs, PLTs, Events and Duties start empty in a new Plan. Each uses fixed Order, editable Name and a final Delete action. Duplicating a Plan copies all six saved lists. Delete is excluded from Excel data. Settings deletions require confirmation and Save changes. Discard restores saved rows. Stale deletions and locked records are rejected.
 
 Only source tables offer Delete. Generated rows on Subject Load, Subject Type, Subject Specifics and Fortnight Split have no Delete action. On Subjects, deleting the source also removes its associated loads, type, specifics and split patterns in this Plan. On Venues it clears the corresponding Plan allocation. The explicit venue refresh can restore missing defaults. Plans and Users retain their own administrator confirmations and restrictions. Audit histories remain immutable.
 

@@ -373,7 +373,7 @@ test('subject specifics validates and copies independent settings for power user
 test('Program lists delete only explicit IDs, preserve order and copy independently', async () => {
   const { id } = (await api('create', { name: 'Program lists' })).plans.at(-1);
   let plan;
-  for (const kind of ['departments', 'committees', 'ccas', 'plts', 'events']) {
+  for (const kind of ['departments', 'committees', 'ccas', 'plts', 'events', 'duties']) {
     const rows = ['One', 'Two'].map((name) => ({ id: crypto.randomUUID(), name }));
     const submit = (base, draft, removals = [], status = 200) =>
       api(kind, { id, base, [kind]: draft, removals }, status, true);
@@ -386,6 +386,16 @@ test('Program lists delete only explicit IDs, preserve order and copy independen
   }
   const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Program copied' })).plans.at(-1);
   assert.deepEqual(copy.events, plan.events);
+  assert.deepEqual(copy.duties, plan.duties);
+  assert.notEqual(copy.duties[0].id, copy.events[0].id);
+  const edited = await api('duties', {
+    id: copy.id,
+    base: copy.duties,
+    duties: [{ ...copy.duties[0], name: 'Gate duty' }],
+  });
+  assert.equal(edited.plans.at(-1).duties[0].name, 'Gate duty');
+  assert.deepEqual(edited.plans.at(-1).events, plan.events);
+  assert.deepEqual(edited.plans.at(-2).duties, plan.duties);
 });
 
 test('appointments allow shared formal names, keep unique short names and copy independently', async () => {
