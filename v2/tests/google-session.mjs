@@ -27,6 +27,15 @@ try {
       headers: { cookie, origin, 'content-type': 'application/json' },
       body: JSON.stringify({ credential }),
     });
+  for (const route of [
+    '/landmark',
+    '/campus-model.js',
+    '/classroom.svg',
+    '/layout-excel-template.json',
+    '/api/state',
+  ]) {
+    assert.equal((await get(route)).status, 401, route);
+  }
   const page = await get('/');
   const cookie = page.headers.get('set-cookie').split(';')[0];
   const nonce = (await page.text()).match(/nonce:'([a-f0-9]+)'/)[1];

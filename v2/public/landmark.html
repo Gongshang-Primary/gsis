@@ -1,0 +1,902 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GSiS · 3D campus</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #243b4b;
+        --muted: #53636d;
+        --paper: #fff;
+        --line: #dce2e3;
+        --accent: #8c3449;
+        --soft: #f3f5f4;
+        --navy: #203d50;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font:
+          13px/1.45 system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        color: var(--ink);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        color: var(--ink);
+        border: 1px solid var(--line);
+        background: white;
+        border-radius: 8px;
+        padding: 8px 11px;
+      }
+      button:hover {
+        background: #edf2f3;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #66a5bf;
+        outline-offset: 2px;
+      }
+      button.active {
+        background: var(--navy);
+        border-color: var(--navy);
+        color: white;
+      }
+      .sidebar {
+        padding: 20px 18px 12px;
+        border-right: 1px solid var(--line);
+        background: #fff;
+        display: flex;
+        flex-direction: column;
+        gap: 17px;
+        min-height: 0;
+        z-index: 2;
+      }
+      .eyebrow {
+        text-transform: uppercase;
+        letter-spacing: 1.5px;
+        font-size: 10px;
+        font-weight: 700;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .wide {
+        width: 100%;
+      }
+      .campus {
+        font-weight: 600;
+      }
+      .levelstrip {
+        display: flex;
+        gap: 5px;
+        margin: 9px 0;
+      }
+      .levelstrip button {
+        flex: 1;
+        padding: 8px 0;
+        font-weight: 650;
+      }
+      .floorhead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .floorhead strong {
+        font-size: 13px;
+      }
+      .floorhead span {
+        font-size: 10px;
+        color: var(--muted);
+      }
+      input[type='range'] {
+        width: 100%;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      select,
+      input[type='search'] {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: white;
+        padding: 9px 10px;
+        color: var(--ink);
+      }
+      .switches {
+        display: grid;
+        gap: 8px;
+      }
+      .check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .check input {
+        accent-color: var(--accent);
+        width: 14px;
+        height: 14px;
+        margin: 0;
+      }
+      .searchwrap {
+        position: relative;
+      }
+      .searchwrap input {
+        padding-left: 31px;
+      }
+      .searchicon {
+        position: absolute;
+        top: 9px;
+        left: 11px;
+        color: var(--muted);
+      }
+      .resultshead {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        color: var(--muted);
+        margin: 9px 0 5px;
+      }
+      .room-list {
+        min-height: 0;
+        overflow: auto;
+        flex: 1;
+        padding-right: 3px;
+      }
+      .room-item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-bottom: 1px solid #eef0f0;
+        border-radius: 0;
+        padding: 9px 6px;
+        background: white;
+      }
+      .room-item:hover {
+        background: #f3f6f6;
+      }
+      .room-item.selected {
+        background: #f6edef;
+        box-shadow: inset 3px 0 0 var(--accent);
+      }
+      .room-item .ri-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .room-item strong {
+        font-size: 12px;
+      }
+      .room-item .ri-name {
+        display: block;
+        color: #63727a;
+        font-size: 11px;
+        margin-top: 2px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sidebar-footer {
+        font-size: 10px;
+        color: var(--muted);
+        border-top: 1px solid var(--line);
+        padding-top: 10px;
+      }
+      .viewport {
+        position: relative;
+        background: #eef0ec;
+        min-width: 0;
+        overflow: hidden;
+      }
+      #canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        outline: none;
+      }
+      .view-tools {
+        position: absolute;
+        right: 18px;
+        top: 18px;
+        display: flex;
+        gap: 6px;
+      }
+      .view-tools button.active {
+        background: var(--navy);
+        color: #fff;
+        border-color: var(--navy);
+      }
+      .view-tools button {
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 1px 3px #23374408;
+        font-size: 11px;
+        padding: 8px 10px;
+      }
+      .labels {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .map-label {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        color: #294252;
+        white-space: nowrap;
+        text-align: center;
+        pointer-events: auto;
+        cursor: pointer;
+        border: 1px solid #ffffffbb;
+        background: #ffffffdd;
+        backdrop-filter: blur(3px);
+        padding: 4px 7px;
+        box-shadow: 0 2px 5px #24333a13;
+        border-radius: 5px;
+        font-size: 11px;
+        line-height: 1.25;
+      }
+      .map-label.block {
+        font-weight: 650;
+        font-size: 11px;
+        border-color: #dfe5e5;
+        border-bottom: 2px solid #8c3449;
+        padding: 5px 9px;
+      }
+      .map-label.room {
+        font-size: 10px;
+        padding: 3px 5px;
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .map-label.selected {
+        color: white;
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+      .map-label small {
+        display: block;
+        font-size: 9px;
+        font-weight: 400;
+        opacity: 0.8;
+      }
+      .scene-bottom {
+        position: absolute;
+        bottom: 18px;
+        left: 22px;
+        right: 20px;
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        gap: 15px;
+        pointer-events: none;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        color: #355061;
+        font-size: 10px;
+        background: #ffffffd9;
+        border: 1px solid #fff;
+        border-radius: 7px;
+        padding: 8px 10px;
+        max-width: 540px;
+      }
+      .legend span {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      .dot {
+        height: 7px;
+        width: 7px;
+        border-radius: 2px;
+        box-shadow: 0 0 0 1px #203d5033;
+        display: inline-block;
+      }
+      .hint {
+        font-size: 10px;
+        color: #355061;
+        background: #ffffffe6;
+        padding: 5px 9px;
+        border-radius: 7px;
+        text-align: right;
+        line-height: 1.65;
+      }
+      .detail {
+        position: absolute;
+        bottom: 71px;
+        left: 22px;
+        width: 306px;
+        max-height: 53%;
+        overflow: auto;
+        padding: 16px 17px 14px;
+        border: 1px solid #e4e8e6;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.97);
+        box-shadow: 0 8px 32px #2a404917;
+        z-index: 2;
+      }
+      .detail[hidden] {
+        display: none;
+      }
+      .detail-close {
+        position: absolute;
+        right: 9px;
+        top: 9px;
+        border: 0;
+        background: none;
+        padding: 4px 7px;
+        font-size: 18px;
+        color: var(--muted);
+      }
+      .detail h2 {
+        font-size: 21px;
+        line-height: 1.2;
+        letter-spacing: -0.5px;
+        margin: 4px 0;
+      }
+      .detail .name {
+        font-size: 12px;
+        color: var(--muted);
+        margin: 3px 0 13px;
+      }
+      .detail-note {
+        font-size: 10px;
+        color: #56656f;
+        margin: 11px 0 0;
+      }
+      .detail .row {
+        margin-top: 13px;
+      }
+      .detail .row button {
+        font-size: 11px;
+        flex: 1;
+      }
+      .info-toggle {
+        border: 0;
+        background: none;
+        color: var(--muted);
+        padding: 0;
+        font-size: 10px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .info-panel {
+        position: absolute;
+        right: 18px;
+        top: 61px;
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 18px;
+        width: min(400px, calc(100% - 36px));
+        font-size: 12px;
+        box-shadow: 0 8px 40px #27394320;
+        z-index: 5;
+        max-height: 80%;
+        overflow: auto;
+      }
+      .info-panel h2 {
+        font-size: 16px;
+        margin: 0 0 10px;
+      }
+      .info-panel p {
+        color: #687780;
+        margin: 9px 0;
+      }
+      .info-panel strong {
+        color: var(--ink);
+      }
+      .info-panel ul {
+        padding-left: 18px;
+        color: #687780;
+        font-size: 11px;
+      }
+      .info-panel[hidden] {
+        display: none;
+      }
+      .empty {
+        padding: 15px 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .compass {
+        position: absolute;
+        bottom: 90px;
+        right: 24px;
+        width: 43px;
+        height: 57px;
+        color: #203d50;
+        padding-top: 3px;
+        background: #ffffffe6;
+        border-radius: 10px;
+        text-align: center;
+        pointer-events: none;
+      }
+      .compass b {
+        font-size: 11px;
+        font-weight: 650;
+      }
+      .compass-arrow {
+        display: block;
+        margin: 3px auto;
+        width: 0;
+        height: 0;
+        border-left: 5px solid transparent;
+        border-right: 5px solid transparent;
+        border-bottom: 22px solid #203d50;
+        transform-origin: 50% 70%;
+      }
+      .error {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 40px;
+        text-align: center;
+        background: #f4f5f2;
+      }
+      .error[hidden] {
+        display: none;
+      }
+      .error h2 {
+        font-size: 20px;
+      }
+      @media (max-width: 900px) {
+        .hint {
+          display: none;
+        }
+        .detail {
+          left: 15px;
+          width: 280px;
+        }
+        .legend {
+          gap: 8px;
+          font-size: 9px;
+        }
+        .scene-bottom {
+          left: 15px;
+          right: 12px;
+        }
+      }
+      @media (max-width: 620px) {
+        .detail {
+          bottom: 62px;
+          max-height: 44%;
+        }
+        .compass {
+          bottom: 70px;
+        }
+        .legend span:nth-child(n + 4) {
+          display: none;
+        }
+      }
+      /* Embedded GSiS viewport: model first, compact optional controls. */
+      .app {
+        display: block;
+        height: 100%;
+        position: relative;
+      }
+      .scene-top {
+        position: absolute;
+        overflow: hidden;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+      }
+      .viewport {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+      }
+      .sidebar {
+        display: none;
+        position: absolute;
+        z-index: 30;
+        left: 8px;
+        top: 8px;
+        bottom: 8px;
+        width: 265px;
+        max-width: calc(100% - 16px);
+        overflow: auto;
+        padding: 12px;
+        border: 1px solid #dce2e3;
+        border-radius: 7px;
+        box-shadow: 0 4px 18px #1233;
+        background: white;
+        transform: none;
+      }
+      .sidebar.open {
+        display: flex;
+      }
+      .view-tools {
+        top: 8px;
+        right: 8px;
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        max-width: calc(100% - 16px);
+      }
+      .view-tools button,
+      .view-tools select {
+        padding: 6px 9px;
+        min-height: 32px;
+        font-size: 13px;
+      }
+      .view-tools #menu {
+        display: block;
+      }
+      .sidebar section {
+        margin-bottom: 12px;
+      }
+      .sidebar-footer {
+        font-size: 11px;
+      }
+      .sidebar .levelstrip {
+        gap: 3px;
+      }
+      .sidebar .levelstrip button {
+        padding: 5px;
+      }
+      .legend {
+        font-size: 11px;
+      }
+
+      #showcaseStatus {
+        position: absolute;
+        top: 50px;
+        right: 9px;
+        max-width: calc(100% - 18px);
+        font-size: 11px;
+        background: #ffffffe8;
+        color: #243b4b;
+        border-radius: 5px;
+        padding: 4px 7px;
+        pointer-events: none;
+      }
+      #showcaseStatus:empty {
+        display: none;
+      }
+      @media (max-width: 620px) {
+        #showcaseStatus {
+          top: 88px;
+        }
+      }
+
+      /* Preserve a usable search list in a short embedded viewport. */
+      .sidebar {
+        gap: 10px;
+        overscroll-behavior: contain;
+      }
+      .sidebar section {
+        margin: 0;
+      }
+      .sidebar > *,
+      .sidebar .levelstrip {
+        flex-shrink: 0;
+      }
+      .sidebar .eyebrow {
+        margin-bottom: 4px;
+        display: block;
+      }
+      .controls-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      #closeControls {
+        font-size: 21px;
+        line-height: 1;
+        padding: 0 5px 4px;
+        border: 0;
+      }
+      #closeControls:focus-visible {
+        outline-offset: 0;
+      }
+      .sidebar .floorhead {
+        margin-top: 9px;
+      }
+      .sidebar .levelstrip {
+        margin: 5px 0;
+      }
+      .sidebar .switches {
+        gap: 6px;
+      }
+      .sidebar select,
+      .sidebar input[type='search'] {
+        padding-block: 6px;
+      }
+      .sidebar .searchicon {
+        top: 7px;
+      }
+      .sidebar .resultshead {
+        margin-top: 5px;
+      }
+      .unit-search {
+        flex: 1 0 165px;
+        display: flex;
+        flex-direction: column;
+        min-height: 165px;
+      }
+      .sidebar .room-item {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 6px;
+      }
+      .ri-top {
+        flex: none;
+      }
+      .room-item .ri-name {
+        margin-top: 0;
+      }
+      .sidebar-footer {
+        padding-top: 6px;
+      }
+      #canvas:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: -3px;
+      }
+      @media (min-width: 901px) {
+        .sidebar.open + .viewport {
+          left: 273px;
+          width: calc(100% - 273px);
+        }
+      }
+      @media (max-width: 900px) {
+        .sidebar {
+          width: 310px;
+        }
+        .sidebar .switches {
+          gap: 9px;
+        }
+        .sidebar .levelstrip button,
+        .view-tools button {
+          min-height: 37px;
+        }
+        .sidebar .room-item {
+          padding-block: 10px;
+        }
+        .info-panel {
+          z-index: 35;
+        }
+      }
+      @media (max-width: 580px) {
+        .view-tools {
+          justify-content: flex-end;
+        }
+        .view-tools button {
+          font-size: 12px;
+          padding-inline: 7px;
+        }
+        .detail {
+          max-height: 34%;
+          bottom: 45px;
+          left: 8px;
+          max-width: calc(100% - 16px);
+          padding: 12px;
+        }
+        .detail h2 {
+          font-size: 17px;
+        }
+        .detail .name,
+        .detail .detail-note {
+          margin: 3px 0;
+        }
+        .detail .row {
+          margin-top: 6px;
+        }
+        .info-panel {
+          max-height: calc(100% - 80px);
+        }
+      }
+      @media (max-height: 420px) {
+        .scene-bottom {
+          display: none;
+        }
+        .info-panel {
+          max-height: calc(100% - 70px);
+        }
+      }
+      .unavailable .sidebar,
+      .unavailable .viewport > :not(.error) {
+        display: none;
+      }
+      .unavailable .viewport {
+        inset: 0;
+        width: 100%;
+      }
+      .map-label.block {
+        padding: 3px 5px;
+        font-size: 11px;
+      }
+      .labels.compact .block {
+        padding: 4px;
+        min-width: 24px;
+      }
+      .labels.compact .block small,
+      .labels.initials .block span {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="Campus controls">
+        <section>
+          <div class="controls-heading">
+            <div class="eyebrow">Explore the school</div>
+            <button id="closeControls" aria-label="Close campus controls">×</button>
+          </div>
+          <button class="wide campus active" id="campus">⌂ &nbsp; Whole campus</button>
+          <div class="floorhead"><strong id="floorCaption">Choose a level</strong><span>1–6</span></div>
+          <div class="levelstrip" role="group" aria-label="Levels" id="levels">
+            <button data-floor="1">1</button><button data-floor="2">2</button><button data-floor="3">3</button
+            ><button data-floor="4">4</button><button data-floor="5">5</button
+            ><button data-floor="6">6</button>
+          </div>
+          <input
+            type="range"
+            min="1"
+            max="6"
+            step="1"
+            value="1"
+            id="levelSlider"
+            aria-label="Building level"
+          />
+        </section>
+        <section>
+          <label class="eyebrow" for="block" style="display: block">Block focus</label
+          ><select id="block">
+            <option value="all">All blocks</option>
+            <option value="A">A · Canteen & main hall</option>
+            <option value="B">B · Classrooms & learning spaces</option>
+            <option value="C">C · Staff, library & specialist rooms</option>
+            <option value="D">D · North classroom wing</option>
+            <option value="E">E · Science, music & classrooms</option>
+            <option value="F">F · South classroom wing</option>
+            <option value="G">G · North service core</option>
+            <option value="H">H · South service core</option>
+            <option value="J">J · Indoor sports halls</option>
+            <option value="K">K · MK & specialist spaces</option>
+          </select>
+        </section>
+        <section class="switches">
+          <label class="check"><input type="checkbox" id="cutaway" />Cut away roofs & upper walls</label
+          ><label class="check"><input type="checkbox" id="labelsToggle" checked />Show labels</label
+          ><label class="check"><input type="checkbox" id="context" checked />Show campus grounds</label
+          ><label class="check"
+            ><input type="checkbox" id="invertVertical" checked />Invert vertical orbit</label
+          >
+        </section>
+        <section>
+          <label class="eyebrow" for="visualQuality">Graphics</label
+          ><select id="visualQuality">
+            <option value="cinematic">Cinematic</option>
+            <option value="balanced">Original viewer</option>
+            <option value="lite">Lighter · faster navigation</option>
+          </select>
+        </section>
+        <div class="unit-search">
+          <label class="eyebrow" for="search">Find a unit</label>
+          <div class="searchwrap">
+            <span class="searchicon">⌕</span
+            ><input type="search" id="search" placeholder="Try B3-05 or Pump Room" autocomplete="off" />
+          </div>
+          <div class="resultshead"><span id="resultCount"></span><span id="filterNote">All levels</span></div>
+          <div class="room-list" id="roomList" role="group" aria-label="Rooms"></div>
+        </div>
+        <div class="sidebar-footer">
+          <button id="infoButton" class="info-toggle" aria-controls="infoPanel" aria-expanded="false">
+            Sources & model notes
+          </button>
+        </div>
+      </aside>
+      <main class="viewport" id="viewport">
+        <canvas
+          id="canvas"
+          tabindex="0"
+          aria-label="Interactive 3D campus. Drag to rotate, right drag to pan, scroll to zoom. Use arrow keys to orbit and plus or minus to zoom. Use controls to choose rooms."
+        ></canvas>
+        <div class="labels" id="labels"></div>
+        <div class="scene-top" aria-live="polite">
+          <h1 id="sceneTitle">A school, in perspective.</h1>
+          <p id="sceneSubtitle">Whole campus · Select a block or choose a level</p>
+        </div>
+        <div class="view-tools" role="group" aria-label="View options">
+          <button id="menu" aria-label="Toggle campus controls" aria-controls="sidebar" aria-expanded="false">
+            ☰ Controls</button
+          ><button id="showcase" title="Exterior tour. Move the mouse to take control." aria-pressed="false">
+            ▶ Showcase</button
+          ><button id="perspective" aria-pressed="true" class="active" title="Angled 3D view">3D view</button
+          ><button id="plan" aria-pressed="false" title="Top-down view, north up">Top view</button
+          ><button id="reset" title="Fit current view">Fit view</button>
+        </div>
+        <div id="showcaseStatus" role="status" aria-live="polite"></div>
+        <div class="compass"><b>N</b><i class="compass-arrow" id="northArrow"></i></div>
+        <section class="detail" id="detail" aria-live="polite" hidden></section>
+        <div class="scene-bottom">
+          <div class="legend">
+            <span><i class="dot" style="background: #cddbe2"></i>Learning</span
+            ><span><i class="dot" style="background: #c5d5cb"></i>Specialist / staff</span
+            ><span><i class="dot" style="background: #d4bac3"></i>Halls</span
+            ><span><i class="dot" style="background: #e4d3ba"></i>MK</span
+            ><span><i class="dot" style="background: #969fa3"></i>Circulation</span>
+          </div>
+          <div class="hint">
+            Drag to orbit · Right-drag to pan · Scroll to zoom<br />1–6: level &nbsp; C: campus &nbsp; F: fit
+            view
+          </div>
+        </div>
+        <section class="info-panel" id="infoPanel" aria-label="Sources and model notes" hidden>
+          <button class="detail-close" id="closeInfo" aria-label="Close source notes">×</button>
+          <h2>Campus model sources</h2>
+          <p>
+            Landmark v0.9.9 uses the P5041 plans for levels 1 to 6, school maps, layout slides and reference
+            photos. It uses a common floor interval of 3.6 m.
+          </p>
+          <ul>
+            <li>
+              Unit names come from the September 2026 layout workbook. Class assignments and private plans do
+              not appear in this view.
+            </li>
+            <li>
+              The covered link to the Indoor Sports Hall is on Level 4. B3-02A and B3-02B are separate
+              partitions.
+            </li>
+            <li>
+              Grounds and façades use supplied photos and map images as references. The viewer loads no
+              external maps.
+            </li>
+          </ul>
+          <p>
+            <strong>Locations and routes are approximate.</strong> Check paths on site. Do not use this model
+            for evacuation, accessibility clearance or construction.
+          </p>
+          <p>Three.js r160 · MIT licence</p>
+        </section>
+        <div class="error" id="error" role="alert" hidden>
+          <div>
+            <h2>3D graphics could not start</h2>
+            <p>Enable hardware acceleration in your browser, then reload the page.</p>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script src="./campus-three.js"></script>
+    <script src="./campus-render.js"></script>
+    <script src="./campus-paths.js"></script>
+    <script src="./campus-model.js"></script>
+  </body>
+</html>

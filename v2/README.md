@@ -1,6 +1,14 @@
 # GSiS Deploy V2
 
-This first slice covers Plans, Classes and the audit view. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. Venue refresh requires a configured VENUES_JSON source.
+This slice covers Plans, Classes, Venues, PAL, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
+
+## Venues and PAL
+
+The [school register](https://docs.google.com/spreadsheets/d/1rea9YQxeEHqCORQz-lzaS8puIr6Dt24fsu6CkyyeHwc/edit?gid=0) is a snapshot of Venues!A2:H144 in server/venue-seed.json. It has 143 unique unit numbers. Keep seed row IDs stable when updating this snapshot. The seed is independent of the signed in planner’s Google Drive access. Refresh adds missing defaults to the selected Plan, preserving edits. Existing Plans without an initialised register receive their default rows when read. Their next explicit mutation saves the snapshot. Published snapshots remain unchanged.
+
+Layout uses the original campus SVG and workbook geometry in layout-update/public. Historical classroom assignments, example dates, group labels in the TL room and legacy conditional formatting are excluded. The drawing has 130 registered boundaries. Both exports list the other 13 units separately. The 3D viewer uses local assets and no Plan data. Modelled routes need physical confirmation before wayfinding use.
+
+The future IP editor must project saved assignments into plan.ip.venues keyed by venue row ID, with form, groups and pupil level. The room floor is a different field. Apply requirePalAdmin to all changes to PAL assignments, including imports, and use palTeachers for each class. The switch only adds that class’s P1 or P2 form teachers, preserving manual assignments. No IP editing endpoint exists in this slice.
 
 ## Local checks
 

@@ -1,22 +1,14 @@
+import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButton } from './excel.js';
 
-const levels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+const classLevels = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 const ability = ['', 'HA', 'MA', 'LA'];
-const names = { name: 'Name', short: 'Short name' };
-const fields = [...Object.keys(names), ...levels];
-const blank = () => ({ id: crypto.randomUUID(), name: '', short: '', levels: levels.map(() => null) });
-const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
-
-function write(row, key, value) {
-  if (key in names) row[key] = value;
-  else row.levels[levels.indexOf(key)] = value;
-}
-
-function errors(rows) {
+const classNames = { name: 'Name', short: 'Short name' };
+function classErrors(rows) {
   const found = [];
-  for (const [key, title] of Object.entries(names)) {
+  for (const [key, title] of Object.entries(classNames)) {
     const groups = new Map();
     rows.forEach((row, index) => {
       if (row[key].length > 200 || row[key].includes('\0')) {
@@ -38,44 +30,76 @@ function errors(rows) {
   return found;
 }
 
-// Keep only private field changes so another planner's saved edits can pass through.
-function changes(base, rows) {
-  const saved = new Map(base.map((row) => [row.id, row]));
-  const result = [];
-  for (const row of rows) {
-    const prior = saved.get(row.id);
-    const keys = fields.filter((key) => !prior || read(row, key) !== read(prior, key));
-    if (keys.length)
-      result.push({
-        id: row.id,
-        added: !prior,
-        values: Object.fromEntries(keys.map((key) => [key, read(row, key)])),
-      });
-  }
-  return result;
-}
+export const classes = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'classes',
+    title: 'Classes',
+    singular: 'class',
+    names: classNames,
+    levels: classLevels,
+    errors: classErrors,
+    identifier: 'name',
+  });
+export const venues = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'venues',
+    title: 'Venues',
+    singular: 'venue',
+    names: venueLabels,
+    levels: [],
+    errors: venueErrors,
+    identifier: 'unit',
+  });
 
-function applyChanges(base, edits) {
-  const rows = structuredClone(base);
-  for (const { id, added, values } of edits) {
-    let row = rows.find((item) => item.id === id);
-    if (!row && added) {
-      row = { ...blank(), id };
-      rows.push(row);
+function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isVenue = kind === 'venues';
+  const fields = [...Object.keys(names), ...levels];
+  const blank = () => ({
+    id: crypto.randomUUID(),
+    ...(isVenue ? venueValues([]) : { name: '', short: '', levels: levels.map(() => null) }),
+  });
+  const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
+  function write(row, key, value) {
+    if (key in names) row[key] = value;
+    else row.levels[levels.indexOf(key)] = value;
+  }
+  // Keep only private field changes so another planner's saved edits can pass through.
+  function changes(base, rows) {
+    const saved = new Map(base.map((row) => [row.id, row]));
+    const result = [];
+    for (const row of rows) {
+      const prior = saved.get(row.id);
+      const keys = fields.filter((key) => !prior || read(row, key) !== read(prior, key));
+      if (keys.length)
+        result.push({
+          id: row.id,
+          added: !prior,
+          values: Object.fromEntries(keys.map((key) => [key, read(row, key)])),
+        });
     }
-    if (!row)
-      throw new Error(
-        'A class in this draft is no longer available. Review the saved plan before continuing.',
-      );
-    for (const key of fields) if (Object.hasOwn(values, key)) write(row, key, values[key]);
+    return result;
   }
-  return rows;
-}
 
-export function classes(root, ctx) {
+  function applyChanges(base, edits) {
+    const rows = structuredClone(base);
+    for (const { id, added, values } of edits) {
+      let row = rows.find((item) => item.id === id);
+      if (!row && added) {
+        row = { ...blank(), id };
+        rows.push(row);
+      }
+      if (!row)
+        throw new Error(
+          'A row in this draft is no longer available. Review the saved plan before continuing.',
+        );
+      for (const key of fields) if (Object.hasOwn(values, key)) write(row, key, values[key]);
+    }
+    return rows;
+  }
+
   const planId = ctx.plan.id;
-  const key = 'gsis:classes:' + ctx.user.email + ':' + planId;
-  let base = structuredClone(ctx.plan.classes);
+  const key = 'gsis:' + kind + ':' + ctx.user.email + ':' + planId;
+  let base = structuredClone(ctx.plan[kind]);
   let rows = structuredClone(base);
   let table,
     held,
@@ -98,7 +122,7 @@ export function classes(root, ctx) {
           <button class="primary" data-save>Save changes</button>
         </span>
       </div>
-      <div data-recovery hidden>Unsaved class changes were found for this plan.
+      <div data-recovery hidden>Unsaved ${singular} changes were found for this plan.
         <button data-resume>Restore</button> <button data-forget>Discard</button>
       </div>
       <div data-note role="status"></div>
@@ -109,6 +133,7 @@ export function classes(root, ctx) {
   const page = root.querySelector('.classes');
   const get = (attr) => page.querySelector('[data-' + attr + ']');
   const grid = get('grid');
+  if (isVenue) page.querySelector('.class-counts').remove();
   const counts = levels.map((level) => {
     const label = document.createElement('span');
     label.textContent = level.toUpperCase() + ' ';
@@ -133,12 +158,13 @@ export function classes(root, ctx) {
     ...fields.map((key) => ({
       key,
       label: names[key] || key.toUpperCase(),
-      pin: key === 'name',
+      pin: key === identifier,
       value: (row) => (key in names ? row[key] : read(row, key) === null ? '' : read(row, key) || 'Yes'),
       render: (row) => editor(row, key),
     })),
   ];
 
+  if (isVenue) columns.shift();
   function editor(row, key) {
     const box = document.createElement('div');
     const suffix = ' for row ' + order(row);
@@ -248,7 +274,7 @@ export function classes(root, ctx) {
   function paint(editedCell) {
     const issues = errors(rows);
     const dirty = edits.length > 0;
-    ctx.refreshPending(dirty || !!recovery);
+    ctx.refreshPending(dirty || !!recovery, kind);
     counts.forEach((el, index) => {
       const count = String(rows.filter((row) => row.levels[index] !== null).length);
       if (el.textContent !== count) el.textContent = count;
@@ -257,7 +283,7 @@ export function classes(root, ctx) {
     get('save').disabled = paused() || !dirty || !!issues.length;
     get('discard').disabled = !dirty || busy;
     get('add').disabled = paused() || rows.length >= 500;
-    get('add').title = rows.length >= 500 ? 'Maximum of 500 class rows' : '';
+    get('add').title = rows.length >= 500 ? 'Maximum of 500 rows' : '';
     get('count').hidden = !issues.length;
     get('count').textContent = issues.length + (issues.length === 1 ? ' error' : ' errors');
     get('note').textContent = !ctx.online
@@ -283,9 +309,13 @@ export function classes(root, ctx) {
     const byId = new Map(rows.map((row) => [row.id, row]));
     // Local edits only affect one formation control or a set of duplicate names.
     const cells = editedCell
-      ? editedCell.dataset.field in names
-        ? grid.querySelectorAll('td[data-field="name"],td[data-field="short"]')
-        : [editedCell]
+      ? isVenue
+        ? editedCell.dataset.field === 'unit'
+          ? grid.querySelectorAll('td[data-field="unit"]')
+          : [editedCell]
+        : editedCell.dataset.field in names
+          ? grid.querySelectorAll('td[data-field="name"],td[data-field="short"]')
+          : [editedCell]
       : grid.querySelectorAll('td:has(> .class-editor)');
     const invalid = new Map(issues.map((item) => [item.id + ':' + item.key, item]));
     for (const cell of cells) {
@@ -305,6 +335,28 @@ export function classes(root, ctx) {
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isVenue) {
+      // Match by unit, never by a sorted workbook's position.
+      const imported = matrix.map(venueValues);
+      const existing = new Map(rows.map((r) => [unitKey(r.unit), r]));
+      if (existing.size !== rows.length) throw Error('Resolve duplicate unit numbers first.');
+      const updates = new Map(imported.map((r) => [unitKey(r.unit), r]));
+      if (updates.size !== imported.length) throw Error('Duplicate unit number in the workbook.');
+      const next = rows.map((row) => {
+        const replacement = updates.get(unitKey(row.unit));
+        if (!replacement)
+          throw Error('Include ' + row.unit + ' in the workbook. Import cannot remove venues.');
+        for (const field of fields)
+          if (row[field] !== replacement[field] && other(row.id, field))
+            throw Error(row.unit + ' is being edited. Try again later.');
+        return { ...replacement, id: row.id };
+      });
+      for (const row of imported)
+        if (!existing.has(unitKey(row.unit))) next.push({ ...row, id: crypto.randomUUID() });
+      const [issue] = errors(next);
+      if (issue) throw Error(issue.label);
+      return next;
+    }
     if (matrix.length < rows.length)
       throw new Error('Include every class row. Import cannot remove existing rows.');
     if (matrix.length > 500) throw new Error('The class list can contain up to 500 rows.');
@@ -348,17 +400,18 @@ export function classes(root, ctx) {
     let preview;
     get('excel').replaceChildren(
       excelButton({
-        name: 'Classes',
+        name: title,
         rows,
         columns,
         sheet: table,
         validate(matrix) {
-          importRows(matrix);
+          const next = importRows(matrix);
           preview = JSON.stringify(rows);
+          if (isVenue) return next.map((row) => fields.map((field) => row[field]));
         },
         async onImport(matrix) {
           if (mounted !== table || preview !== JSON.stringify(rows))
-            throw new Error('Classes changed. Preview the workbook again.');
+            throw new Error(title + ' changed. Preview the workbook again.');
           const next = importRows(matrix);
           replace(next);
           ctx.status('Workbook applied to your draft. Save changes to confirm.');
@@ -387,7 +440,9 @@ export function classes(root, ctx) {
     table.append(row);
     if (table.visibleRows().length === 1) table.compact();
     changed();
-    const input = [...grid.querySelectorAll('td[data-field="name"] textarea')].at(-1);
+    const input = grid.querySelector(
+      'td[data-row="' + row.id + '"][data-field="' + identifier + '"] textarea',
+    );
     if (input?.closest('td').dataset.row === row.id) input.focus();
   };
   get('compact').onclick = () => table.compact();
@@ -415,13 +470,13 @@ export function classes(root, ctx) {
     recovery = null;
     edits = [];
     remember();
-    base = structuredClone(ctx.plan.classes);
+    base = structuredClone(ctx.plan[kind]);
     rows = structuredClone(base);
     mount();
   }
   get('forget').onclick = reset;
   get('discard').onclick = () => {
-    if (!busy && confirm('Discard all your unsaved class changes for this plan?')) reset();
+    if (!busy && confirm('Discard all your unsaved ' + singular + ' changes for this plan?')) reset();
   };
   get('save').onclick = async () => {
     if (paused() || !edits.length || errors(rows).length) return;
@@ -429,7 +484,7 @@ export function classes(root, ctx) {
     unlock();
     paint();
     try {
-      await ctx.save({ base: structuredClone(base), classes: structuredClone(rows) });
+      await ctx.mutate(kind, { id: planId, ...(isVenue ? { edits } : { base, classes: rows }) });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
         try {
@@ -441,9 +496,9 @@ export function classes(root, ctx) {
         return;
       }
       reset();
-      ctx.status('Classes saved.');
+      ctx.status(title + ' saved.');
     } catch (error) {
-      if (!destroyed) ctx.alert('Classes were not saved. ' + error.message);
+      if (!destroyed) ctx.alert(title + ' were not saved. ' + error.message);
     } finally {
       busy = false;
       if (!destroyed) update();
@@ -453,9 +508,9 @@ export function classes(root, ctx) {
   function update() {
     if (destroyed || ctx.plan?.id !== planId) return;
     if (!ctx.online) unlock();
-    if (!busy && JSON.stringify(base) !== JSON.stringify(ctx.plan.classes)) {
-      const next = applyChanges(ctx.plan.classes, edits);
-      base = structuredClone(ctx.plan.classes);
+    if (!busy && JSON.stringify(base) !== JSON.stringify(ctx.plan[kind])) {
+      const next = applyChanges(ctx.plan[kind], edits);
+      base = structuredClone(ctx.plan[kind]);
       if (!edits.length && !held) {
         rows = next;
         mount();

@@ -70,7 +70,7 @@ function confirmPlan(ctx, action, plan) {
         publish:
           'Publish the saved version to the V2 snapshot? Unsaved edits are excluded. Live V1 Contacts will stay unchanged.',
         delete: 'Delete this plan and its local history? Independent copies will remain.',
-        refresh: 'Replace this plan’s venue metadata from the configured register?',
+        refresh: 'Add missing default venues? Existing entries will be kept.',
       }[action],
     ),
   );

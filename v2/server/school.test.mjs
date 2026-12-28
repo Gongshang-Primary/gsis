@@ -9,7 +9,6 @@ const vars = {
   ADMIN_EMAILS: admin + ',second@gsps.edu.sg',
   KP_EMAILS: kp,
   LOCAL_EMAIL: admin,
-  VENUES_JSON: '["Room A"]',
 };
 const blank = () => ({ id: crypto.randomUUID(), name: '', short: '', levels: Array(6).fill(null) });
 let worker, url;
@@ -60,12 +59,12 @@ test('permissions, version conflicts, copied audit, venue snapshot and frozen pu
   await api('create', { name: 'Wrong account', expectedActor: kp }, 403);
   const [p] = (await api('create', { name: 'First', start: '2027-01-02', note: 'Hello' }, 200, true)).plans;
   assert.equal(p.audit[0].actor, kp);
-  assert.deepEqual(p.venues, []);
+  assert.equal(p.venues.length, 143);
   await api('create', { name: ' first ' }, 400);
   await api('create', { name: 'Other', start: '2027-02-29' }, 400);
   for (const op of ['publish', 'refresh', 'delete']) await api(op, p, 403, true);
   const [fresh] = (await api('refresh', p)).plans;
-  assert.deepEqual(fresh.venues, ['Room A']);
+  assert.deepEqual(fresh.venues, p.venues);
   await api('rename', { ...p, name: 'Stale' }, 409);
   const [original, copied] = (await api('duplicate', { ...fresh, name: 'Copy' })).plans;
   assert.equal(copied.note, 'Hello');
@@ -189,4 +188,50 @@ test('manual membership enforces admin floor, batch atomicity, scope and role ch
     false,
   );
   assert.equal(removed.history[0].before, 'power');
+});
+
+test('Venue snapshot is independent, editable by planners and rejects invalid or forged fields', async () => {
+  const plan = (await api('create', { name: 'Venue test' })).plans.at(-1);
+  const id = plan.id,
+    first = plan.venues[0].id;
+  const edit = (values, status = 200) => api('venues', { id, edits: [{ id: first, values }] }, status, true);
+  assert.equal(new Set(plan.venues.map((v) => v.unit)).size, 143);
+  assert.equal(plan.venues.filter((v) => v.name === 'Utility Room').length, 6);
+  await edit({ unit: '  a1 -24a' }, 400);
+  await edit({ capacity: 'thirty' }, 400);
+  await edit({ palFormTeachers: true }, 400);
+  await edit({ name: 'Changed' });
+  const current = (await edit({ capacity: '40' })).plans.at(-1);
+  assert.equal(current.venues[0].name, 'Changed');
+  assert.equal(current.venues[0].capacity, '40');
+  const refreshed = (await api('refresh', { id, revision: current.revision })).plans.at(-1);
+  assert.deepEqual(refreshed.venues, current.venues);
+  const copied = (await api('duplicate', { id, revision: refreshed.revision, name: 'Venues copy' })).plans.at(
+    -1,
+  );
+  assert.deepEqual(copied.venues, current.venues);
+  const after = await edit({ name: 'New name' });
+  assert.equal(after.plans.at(-1).venues[0].name, 'Changed');
+  assert.equal(after.plans.at(-2).audit[0].actor, kp);
+});
+test('PAL is admin only, plan specific and deduplicates form teachers in P1 and P2 only', async () => {
+  const { palTeachers, requirePalAdmin } = await import('./pal.mjs');
+  const p = (await api('create', { name: 'PAL', palFormTeachers: true })).plans.at(-1);
+  assert.equal(p.palFormTeachers, false);
+  const body = { id: p.id, revision: p.revision, enabled: true };
+  await api('pal', body, 403, true);
+  await api('pal', { ...body, enabled: 'true' }, 400);
+  const changed = (await api('pal', body)).plans.at(-1);
+  assert.equal(changed.palFormTeachers, true);
+  assert.equal(changed.audit[0].actor, admin);
+  await api('pal', { ...body, enabled: false }, 409);
+  const copy = (await api('duplicate', { id: p.id, revision: changed.revision, name: 'PAL copy' })).plans.at(
+    -1,
+  );
+  assert.equal(copy.palFormTeachers, true);
+  assert.throws(() => requirePalAdmin({ role: 'power' }));
+  for (const level of ['P1', 'P2'])
+    assert.deepEqual(palTeachers(changed, level, ['A', 'B'], ['B', 'C']), ['B', 'C', 'A']);
+  assert.deepEqual(palTeachers(changed, 'P3', ['A']), []);
+  assert.deepEqual(palTeachers(p, 'P1', ['A']), []);
 });

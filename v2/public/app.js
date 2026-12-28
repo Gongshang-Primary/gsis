@@ -1,5 +1,7 @@
 import { users } from './users.js';
-import { classes } from './classes.js';
+import { pal } from './pal.js';
+import { layout, viewer } from './layout.js';
+import { classes, venues } from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -33,10 +35,19 @@ const tree = {
     ],
   },
   Deploy: ['IP', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
-  Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs', 'Layout'],
+  Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs'],
   Audit: ['Plan history', 'Users'],
 };
-const pages = { Plans: plans, Classes: classes, 'Plan history': audit, Users: users };
+const pages = {
+  List: venues,
+  Layout: layout,
+  '3D': viewer,
+  PAL: pal,
+  Plans: plans,
+  Classes: classes,
+  'Plan history': audit,
+  Users: users,
+};
 const get = (id) => document.getElementById(id);
 const menu = get('drawer'),
   root = get('page'),
@@ -92,7 +103,6 @@ const ctx = {
       currentLock = null;
     }
   },
-  save: (payload) => mutate('classes', { id: selected, ...payload }),
   mutate,
   load,
   redraw: render,
@@ -101,20 +111,24 @@ const ctx = {
   },
   alert: (message) => notice(message),
 };
-function refreshPending(activeClassesDirty) {
+function refreshPending(dirty, scope) {
   const items = [];
   for (const plan of state.plans) {
     const suffix = state.user.email + ':' + plan.id;
     let note = null,
-      classesDraft = false;
+      classesDraft = false,
+      venuesDraft = false;
     try {
       note = sessionStorage.getItem('gsis:note:' + suffix);
+      venuesDraft = !!sessionStorage.getItem('gsis:venues:' + suffix);
       classesDraft = !!sessionStorage.getItem('gsis:classes:' + suffix);
     } catch {
       // Classes still reports in-memory edits when tab storage is unavailable.
     }
     if (note !== null && note !== plan.note) items.push(plan.name + ' · Notes');
-    if (plan.id === selected && activeClassesDirty !== undefined) classesDraft = activeClassesDirty;
+    if (plan.id === selected && scope === 'classes') classesDraft = dirty;
+    if (plan.id === selected && scope === 'venues') venuesDraft = dirty;
+    if (venuesDraft) items.push(plan.name + ' · Venues');
     if (classesDraft) items.push(plan.name + ' · Classes');
   }
   const indicator = get('dirty'),
@@ -164,7 +178,9 @@ function navigate(next) {
 }
 function branches(parent, items, path = []) {
   for (const [title, children] of Object.entries(
-    Array.isArray(items) ? Object.fromEntries(items.map((t) => [t, null])) : items,
+    Array.isArray(items)
+      ? Object.fromEntries(items.map((t) => [t, t === 'Venues' ? ['List', 'Layout', '3D'] : null]))
+      : items,
   )) {
     if (title === 'Users' && ctx.user.role !== 'admin') continue;
     const next = [...path, title];
@@ -323,7 +339,7 @@ async function mutate(op, data) {
       const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
       if (created) load(created.id);
       else render();
-    } else if (op !== 'classes' && op !== 'note') render();
+    } else if (!['classes', 'venues', 'note', 'pal'].includes(op)) render();
   } finally {
     writing = false;
     if (changed) {

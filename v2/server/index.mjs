@@ -1,3 +1,4 @@
+import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn } from './auth.mjs';
@@ -43,7 +44,9 @@ export default {
     response.headers.set('X-Content-Type-Options', 'nosniff');
     response.headers.set(
       'Content-Security-Policy',
-      "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+      url.pathname === '/landmark'
+        ? "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+        : "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
     );
     return response;
   },
@@ -60,7 +63,7 @@ export class School extends DurableObject {
       'CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL)',
     );
     this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
-    this.store = new Store(ctx.storage.sql, env.VENUES_JSON);
+    this.store = new Store(ctx.storage.sql);
   }
 
   entryRole(email) {
@@ -220,7 +223,7 @@ export class School extends DurableObject {
       type !== 'lock' ||
       !uuid(planId) ||
       !uuid(rowId) ||
-      !(fields.includes(field) || (field === 'note' && rowId === planId))
+      !(fields.includes(field) || venueFields.includes(field) || (field === 'note' && rowId === planId))
     )
       return;
     const conflict = this.ctx.getWebSockets().some((other) => {

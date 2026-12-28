@@ -99,11 +99,11 @@ export function excelButton({ name, rows, columns, sheet, validate, onImport }) 
         try {
           const headers = cols.map((c) => c.label);
           const matrix = await read(file.files[0], headers);
-          validate(matrix);
-          const preview = modal('Preview classes', true);
+          const previewRows = validate(matrix) ?? matrix;
+          const preview = modal('Preview ' + name.toLowerCase(), true);
           const box = el('div', null, 'preview'),
             table = el('table');
-          for (const [i, row] of [headers, ...matrix].entries()) {
+          for (const [i, row] of [headers, ...previewRows].entries()) {
             const tr = el('tr');
             row.forEach((v, j) => {
               const td = el(i ? 'td' : 'th', v);

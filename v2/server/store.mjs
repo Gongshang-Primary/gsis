@@ -1,3 +1,5 @@
+import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
+import { requirePalAdmin } from './pal.mjs';
 import { mergeClasses, Problem, string } from './classes.mjs';
 
 const adminOnly = new Set(['publish', 'delete', 'refresh']);
@@ -10,6 +12,8 @@ export const operations = [
   'publish',
   'refresh',
   'classes',
+  'venues',
+  'pal',
 ];
 
 function date(value = '') {
@@ -40,8 +44,7 @@ function metadata(body, fallback, plans) {
 // The caller holds a synchronous SQLite transaction throughout each mutation.
 // Audit lives separately so long histories do not expand a single plan row.
 export class Store {
-  constructor(sql, venuesJSON) {
-    this.venuesJSON = venuesJSON;
+  constructor(sql) {
     this.sql = sql;
     sql.exec('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
@@ -49,25 +52,9 @@ export class Store {
     sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
   }
 
-  sourceVenues() {
-    if (!this.venuesJSON) return null;
-    try {
-      const values = JSON.parse(this.venuesJSON);
-      if (
-        !Array.isArray(values) ||
-        !values.every((value) =>
-          typeof value === 'string' ? value.trim() : typeof value?.name === 'string' && value.name.trim(),
-        )
-      )
-        return null;
-      return values;
-    } catch {
-      return null;
-    }
-  }
-
   read(user) {
     const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
+    plans.forEach(initialise);
     const byId = new Map(plans.map((p) => [p.id, p]));
     for (const record of this.sql.exec('SELECT plan, data FROM audit ORDER BY rowid DESC')) {
       byId.get(record.plan)?.audit.push(JSON.parse(record.data));
@@ -77,7 +64,6 @@ export class Store {
       user,
       plans,
       published: published ? JSON.parse(published.data) : null,
-      venues: this.sourceVenues() ?? [],
     };
   }
 
@@ -85,13 +71,14 @@ export class Store {
     if (!operations.includes(action)) throw new Problem('Unknown operation.', 404);
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new Problem('Expected a JSON object.');
+    if (action === 'pal') requirePalAdmin(user);
     if (adminOnly.has(action) && user.role !== 'admin')
       throw new Problem('Administrator access required.', 403);
     if (body.expectedActor !== user.email) throw new Problem('Account changed. Reload before saving.', 403);
     const { plans, published } = this.read(user);
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
-    if (!['create', 'classes', 'note'].includes(action) && body.revision !== source.revision) {
+    if (!['create', 'classes', 'venues', 'note'].includes(action) && body.revision !== source.revision) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
     }
     const checkLock = (rowId, field) => {
@@ -120,7 +107,9 @@ export class Store {
           ...metadata(body, defaults, plans),
           note: original?.note ?? string(body.note ?? '', 10000),
           classes: original?.classes ?? [],
-          venues: original?.venues ?? [],
+          venues: original?.venues ?? defaultVenues(),
+          venueSchema: 1,
+          palFormTeachers: original?.palFormTeachers ?? false,
           audit: [],
         };
         if (original) {
@@ -155,11 +144,24 @@ export class Store {
         detail = changes.join('\n');
         break;
       }
+      case 'venues': {
+        const { rows, changes } = mergeVenues(plan.venues, body.edits, checkLock);
+        if (!changes.length) return this.read(user);
+        plan.venues = rows;
+        detail = changes.join('\n');
+        break;
+      }
+      case 'pal': {
+        if (typeof body.enabled !== 'boolean') throw new Problem('Choose on or off.');
+        if (plan.palFormTeachers === body.enabled) return this.read(user);
+        plan.palFormTeachers = body.enabled;
+        detail = 'Include P1 and P2 form teachers in PAL · ' + (body.enabled ? 'On' : 'Off');
+        break;
+      }
       case 'refresh': {
-        const venues = this.sourceVenues();
-        if (!venues) throw new Problem('No valid venue source is configured. No changes were made.', 503);
+        const venues = refreshVenues(plan.venues);
+        detail = 'Added ' + (venues.length - plan.venues.length) + ' missing venues';
         plan.venues = venues;
-        detail = 'Refreshed ' + venues.length + ' venues';
         break;
       }
       case 'publish':
