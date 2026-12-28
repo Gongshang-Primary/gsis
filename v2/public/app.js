@@ -1,3 +1,4 @@
+import { dutyCards } from './duty-cards.js';
 import {safety} from './safety.js';
 import { classInfo } from './class-info.js';
 import { ip } from './ip.js';
@@ -67,6 +68,7 @@ const pages = {
   IP: ip,
   'Safety Duties': safety,
   Classes: classes,
+  'Duty Cards': dutyCards,
   'Classes & TGs': classInfo,
   Appointments: appointments,
   Groups: groups,

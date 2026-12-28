@@ -466,3 +466,57 @@ test('IP venue options include descriptors while saved cells show only the unit'
   await select.selectOption('');
   await expect(display).toBeEmpty();
 });
+
+test('Duty Cards count saved Safety Duties, grouping recess and ignoring Program Duties', async ({
+  page,
+}) => {
+  await fixture(page);
+  await button(page, 'Menu').click();
+  await page.locator('nav button[data-page="Safety Duties"]').click();
+  for (const [slot, name] of [
+    ['Mon D/A 0700–0730', 'Bea'],
+    ['Tue D/A 0700–0730', 'Alex'],
+    ['Mon P1 0830–0900', 'Alex'],
+    ['Mon P2 0900–0930', 'Alex'],
+  ]) {
+    await page.getByLabel(slot, { exact: true }).selectOption({ label: name });
+  }
+  await button(page, 'Save changes').click();
+  await expect(page.locator('#dirty')).toBeHidden();
+  await button(page, 'Menu').click();
+  await page.locator('nav summary').getByText('Info', { exact: true }).click();
+  await page.locator('nav button[data-page="Duty Cards"]').click();
+  const cards = page.locator('.duty-cards');
+  await expect(cards.locator('table')).toHaveCount(2);
+  const left = cards.locator('section').first(),
+    right = cards.locator('section').last();
+  await expect(field(left, 'staff').first()).toHaveText('Alex × 1\nBea × 1');
+  await expect(left.locator('tbody tr').filter({ hasText: 'RECESS' })).toContainText('Alex × 2');
+  await expect(field(right, 'teacher')).toHaveText(['Alex', 'Bea']);
+  await expect(field(right, 'total')).toHaveText(['3', '1']);
+  await expect(cards.locator('td input, td button, td select, td textarea')).toHaveCount(0);
+  await button(right, 'Export Excel').click();
+  const file = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await file).path());
+  expect(book.worksheets[0].getRow(2).values.slice(1)).toEqual([1, 'Alex', 3]);
+});
+
+test('Duty Cards exclude Program roles, blank slots and unassigned teachers', async () => {
+  const { cardRows } = await import('../public/duty-cards.js');
+  const report = cardRows({
+    teachers: [
+      { id: 'a', ttbName: 'A' },
+      { id: 'b', ttbName: 'B' },
+    ],
+    safety: [
+      { name: 'Gate', teachers: {} },
+      { name: 'Hall', teachers: { 0: 'a', 1: 'a' } },
+    ],
+    duties: [{ name: 'Programme', teachers: { 0: 'b' } }],
+  });
+  expect(report.duties.map((r) => r.staff)).toEqual(['', 'A × 2']);
+  expect(report.totals).toEqual([{ id: 'a', teacher: 'A', total: 2, no: 1 }]);
+});

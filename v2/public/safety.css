@@ -206,3 +206,44 @@
     margin: 4px 0;
   }
 }
+
+.duty-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.duty-cards section {
+  min-width: 0;
+}
+.duty-cards .toolbar {
+  flex-wrap: wrap;
+}
+.duty-cards h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.duty-cards .sheet-scroll {
+  max-height: max(18rem, calc(100dvh - 215px));
+}
+.duty-cards .sheet-grid thead {
+  position: sticky;
+  top: 0;
+}
+.duty-cards td {
+  vertical-align: top;
+}
+.duty-cards td[data-field='staff'] {
+  white-space: pre-line;
+  line-height: 1.55;
+}
+.duty-cards td:is([data-field='no'], [data-field='total']) {
+  text-align: center;
+}
+@media (max-width: 940px) {
+  .duty-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duty-cards .sheet-scroll {
+    max-height: 50vh;
+  }
+}
