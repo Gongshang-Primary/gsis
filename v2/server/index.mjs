@@ -4,7 +4,7 @@ import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn } from './auth.mjs';
-import { Problem, fields, uuid } from './classes.mjs';
+import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Store, operations } from './store.mjs';
 
 const json = (body, status = 200) =>
@@ -231,6 +231,7 @@ export class School extends DurableObject {
           Object.hasOwn(splitFields, field)) ||
         (uuid(rowId) &&
           (fields.includes(field) ||
+            groupFields.includes(field) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||

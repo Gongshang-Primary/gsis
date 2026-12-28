@@ -326,3 +326,55 @@ test('HR Appointments uses the shared sheet and allows the same formal role with
   await expect(p.locator('#dirty')).toBeHidden();
   await expect(p.locator('tbody tr')).toHaveCount(2);
 });
+
+test('HR Groups keeps text short names, employment switches and free notes through Excel and Save', async ({
+  page: p,
+}) => {
+  await create(p);
+  const open = async () => {
+    await button(p, 'Menu').click();
+    for (const name of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(name, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, 'Groups').click();
+  };
+  await open();
+  const tab = await blank(p);
+  expect(tab.getRow(1).values.slice(1)).toEqual([
+    'Order',
+    'Formal Group Name',
+    'Short Name',
+    'Is employment tag?',
+    'Notes',
+  ]);
+  tab.addRow([1, 'Part time', '4/5', 'Yes', 'Line one\nLine two']);
+  await apply(p, tab);
+  await button(p, 'Add row').click();
+  const toggle = p.getByRole('switch', { name: 'Is employment tag? for row 2' });
+  await expect(toggle).not.toBeChecked();
+  await p.getByLabel('Formal Group Name for row 2').fill('School Leaders');
+  await p.getByLabel('Short Name for row 2').fill('SL');
+  await toggle.click();
+  await p.getByLabel('Notes for row 2').fill('Free text');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await open();
+  await expect(toggle).toBeChecked();
+  await expect(p.getByLabel('Short Name for row 1')).toHaveValue('4/5');
+  await expect(p.getByLabel('Notes for row 1')).toHaveValue('Line one\nLine two');
+  await expect(p.getByLabel('Notes for row 2')).toHaveValue('Free text');
+  await expect(p.locator('thead th').last()).toContainText('Delete');
+  await button(p, 'Export Excel').first().click();
+  const download = p.waitForEvent('download');
+  await button(p, 'Export All').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await download).path());
+  expect(book.worksheets[0].getRow(2).values.slice(2)).toEqual([
+    'Part time',
+    '4/5',
+    'Yes',
+    'Line one\nLine two',
+  ]);
+});

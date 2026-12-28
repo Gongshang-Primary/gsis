@@ -407,3 +407,29 @@ test('appointments allow shared formal names, keep unique short names and copy i
   assert.deepEqual(result.plans.at(-1).appointments, rows);
   assert.deepEqual(result.plans.at(-2).appointments, [rows[1]]);
 });
+
+test('HR groups keep boolean tags and notes within the Plan', async () => {
+  const { id, groups: base } = (await api('create', { name: 'HR groups' })).plans.at(-1);
+  assert.deepEqual(base, []);
+  const row = {
+    id: crypto.randomUUID(),
+    name: 'School Leaders',
+    short: 'SL',
+    employment: false,
+    notes: 'One\nTwo',
+  };
+  const save = (groups, status = 200) => api('groups', { id, base, groups }, status, true);
+  await save([{ ...row, employment: 'No' }], 400);
+  await save([row, { ...row, id: crypto.randomUUID(), name: 'Other', short: 'sl' }], 400);
+  const plan = (await save([row])).plans.at(-1);
+  assert.deepEqual(plan.groups, [row]);
+  await api('duplicate', { id, revision: plan.revision, name: 'Groups copy' });
+  const result = await api(
+    'groups',
+    { id, base: [row], groups: [], removals: [{ id: row.id, revision: plan.revision }] },
+    200,
+    true,
+  );
+  assert.deepEqual(result.plans.at(-1).groups, [row]);
+  assert.deepEqual(result.plans.at(-2).groups, []);
+});

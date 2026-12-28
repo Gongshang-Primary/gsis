@@ -59,6 +59,32 @@ export const classes = (root, ctx) =>
     errors: (rows) => nameErrors(rows, classNames),
     identifier: 'name',
   });
+export const groups = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'groups',
+    title: 'Groups',
+    singular: 'group',
+    names: {
+      name: 'Formal Group Name',
+      short: 'Short Name',
+      employment: 'Is employment tag?',
+      notes: 'Notes',
+    },
+    levels: [],
+    errors: (rows, { name, short }) => {
+      const issues = nameErrors(rows, { name, short });
+      rows.forEach(({ id, notes }, i) => {
+        if (notes.length > 4000 || notes.includes('\0'))
+          issues.push({
+            id,
+            key: 'notes',
+            label: 'Row ' + (i + 1) + ' · Enter up to 4000 characters for Notes',
+          });
+      });
+      return issues;
+    },
+    identifier: 'name',
+  });
 export const appointments = (root, ctx) =>
   editSheet(root, ctx, {
     kind: 'appointments',
@@ -134,6 +160,7 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isGroup = kind === 'groups';
   const simple = listKeys.includes(kind);
   const isSpecific = kind === 'specifics';
   const isSplit = kind === 'splits';
@@ -145,14 +172,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let catalogue = ctx.plan.subjects;
   const fieldOf = (cell) => (isType ? 'mode' : cell.dataset.field);
   let fields = [...Object.keys(names), ...levels];
-  const blank = () => ({
-    id: crypto.randomUUID(),
-    ...(simple
-      ? { name: '' }
-      : isVenue
-        ? venueValues([])
-        : { name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) }),
-  });
+  const blank = () => {
+    const id = crypto.randomUUID();
+    if (isGroup) return { id, name: '', short: '', employment: false, notes: '' };
+    if (simple) return { id, name: '' };
+    if (isVenue) return { id, ...venueValues([]) };
+    return { id, name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) };
+  };
   const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
   function write(row, key, value) {
     if (key in names) row[key] = value;
@@ -285,7 +311,16 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
               },
             }
           : {}),
-        value: (row) => (key in names ? row[key] : read(row, key) === null ? '' : read(row, key) || 'Yes'),
+        value: (row) =>
+          key === 'employment'
+            ? row.employment
+              ? 'Yes'
+              : 'No'
+            : key in names
+              ? row[key]
+              : read(row, key) === null
+                ? ''
+                : read(row, key) || 'Yes',
         render: (row) => editor(row, key),
       })),
     ];
@@ -329,6 +364,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
   let columns = makeColumns();
   if (isSplit) page.classList.add('split-grid');
+  if (isGroup) page.classList.add('group-grid');
   if (isSpecific) page.classList.add('specific-grid');
   if (isLoad) page.classList.add('load-grid');
   if (isLoad || isType || isSplit || isSpecific) get('add').hidden = true;
@@ -336,11 +372,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const box = document.createElement('div');
     const suffix = isSplit ? ' for ' + row.label : isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
-    if (isSplit && key === 'enabled') {
+    if ((isSplit && key === 'enabled') || key === 'employment') {
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
       toggle.setAttribute('role', 'switch');
-      toggle.setAttribute('aria-label', 'Fortnight' + suffix);
+      toggle.setAttribute('aria-label', (isGroup ? names[key] : 'Fortnight') + suffix);
       box.append(toggle, document.createElement('small'));
     } else if (key in names) {
       const input = document.createElement('textarea');
@@ -366,7 +402,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (isSpecific) return syncSpecific(box, value, disabled);
     if (control.getAttribute('role') === 'switch') {
       control.checked = value;
-      box.lastElementChild.textContent = value ? 'On · fortnight' : 'Off · weekly repeat';
+      box.lastElementChild.textContent = isGroup
+        ? value
+          ? 'Yes'
+          : 'No'
+        : value
+          ? 'On · fortnight'
+          : 'Off · weekly repeat';
     } else if (control.type === 'radio') control.checked = control.value === value;
     else if (control.type === 'checkbox') {
       if (control.checked !== (value !== null)) control.checked = value !== null;
@@ -432,7 +474,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
     const value = isSpecific
       ? readSpecific(cell.firstElementChild, field)
-      : isSplit && field === 'enabled'
+      : target.getAttribute('role') === 'switch'
         ? target.checked
         : target.type === 'checkbox'
           ? target.checked
@@ -506,7 +548,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
       cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
     } else if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
-    else if (isSpecific) cells = [editedCell];
+    else if (isSpecific || (isGroup && ['employment', 'notes'].includes(editedCell.dataset.field)))
+      cells = [editedCell];
     else if (isVenue && editedCell.dataset.field === 'unit')
       cells = grid.querySelectorAll('td[data-field="unit"]');
     else if (!isVenue && !isLoad && editedCell.dataset.field in names)
@@ -629,7 +672,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       if (cells.length !== columns.length || String(position).trim() !== String(index + 1)) {
         throw new Error(label + ' must match its fixed Order. Use Export All as the template.');
       }
+      const tag = isGroup ? values[0].trim().toLowerCase() : '';
+      if (isGroup && !['', 'yes', 'no'].includes(tag))
+        throw Error(label + ' · Enter Yes or No for employment tag.');
       const result = {
+        ...(isGroup ? { employment: tag === 'yes', notes: values[1] } : {}),
         id: rows[index]?.id || crypto.randomUUID(),
         name,
         short,
@@ -706,17 +753,19 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:
-          (isSpecific
-            ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
-            : isSplit
-              ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
-              : isType
-                ? 'Match Order and names. Enter Yes in one type column.'
-                : isLoad
-                  ? 'Use P1 to P6 in Level.'
-                  : isVenue
-                    ? 'Match venues by unit number.'
-                    : 'Use Order to match rows. Add new rows in sequence.') +
+          (isGroup
+            ? 'Use Order to match rows. Enter Yes or No for employment tag.'
+            : isSpecific
+              ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+              : isSplit
+                ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+                : isType
+                  ? 'Match Order and names. Enter Yes in one type column.'
+                  : isLoad
+                    ? 'Use P1 to P6 in Level.'
+                    : isVenue
+                      ? 'Match venues by unit number.'
+                      : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,

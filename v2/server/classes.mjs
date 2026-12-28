@@ -15,6 +15,8 @@ export function string(value, limit = 200) {
   return value.trim();
 }
 
+export const groupFields = ['name', 'short', 'employment', 'notes'];
+
 function parseRows(rows, kind) {
   if (!Array.isArray(rows) || rows.length > 500) throw new Problem('Invalid ' + kind + ' list.');
   const seen = new Set();
@@ -22,6 +24,16 @@ function parseRows(rows, kind) {
     if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated ' + kind + ' ID.');
     seen.add(row.id);
     if (kind === 'entry') return { id: row.id, name: string(row.name) };
+    if (kind === 'group') {
+      if (typeof row.employment !== 'boolean') throw new Problem('Choose Yes or No for employment tag.');
+      return {
+        id: row.id,
+        name: string(row.name),
+        short: string(row.short),
+        employment: row.employment,
+        notes: string(row.notes, 4000),
+      };
+    }
     if (kind === 'subject' || kind === 'appointment')
       return { id: row.id, name: string(row.name), short: string(row.short) };
     if (
@@ -53,12 +65,11 @@ const put = (row, field, value) => {
 // Compare each submitted field to the editor's base. A stale untouched field
 // must never replace a later save. Concurrent new rows append in save order.
 export function mergeOrderedRows(current, body, checkLock, action) {
-  const subject = action === 'subjects';
-  const appointment = action === 'appointments';
-  const simple = !appointment && !subject && action !== 'classes';
-  const kind = appointment ? 'appointment' : simple ? 'entry' : subject ? 'subject' : 'class';
+  const kind =
+    { subjects: 'subject', appointments: 'appointment', groups: 'group', classes: 'class' }[action] ??
+    'entry';
   const title = kind[0].toUpperCase() + kind.slice(1);
-  const keys = simple ? ['name'] : appointment || subject ? ['name', 'short'] : fields;
+  const keys = { group: groupFields, entry: ['name'], class: fields }[kind] ?? ['name', 'short'];
   const base = parseRows(body.base, kind);
   const draft = parseRows(body[action], kind);
   const merged = structuredClone(current);
@@ -72,14 +83,10 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     let target = byId.get(row.id);
     if (!before) {
       if (target) throw new Problem(title + ' already exists. Refresh and try again.', 409);
-      target = simple
-        ? { id: row.id, name: '' }
-        : {
-            id: row.id,
-            name: '',
-            short: '',
-            ...(appointment || subject ? {} : { levels: Array(6).fill(null) }),
-          };
+      target = { id: row.id, name: '' };
+      if (kind !== 'entry') target.short = '';
+      if (kind === 'group') Object.assign(target, { employment: false, notes: '' });
+      if (kind === 'class') target.levels = Array(6).fill(null);
       merged.push(target);
       changes.push('Added row ' + merged.length);
     }
@@ -104,7 +111,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     }
   });
   if (merged.length > 500) throw new Problem('Too many ' + action + '.');
-  if (!appointment) unique(merged, 'name', subject ? 'long name' : 'name', kind);
-  if (!simple) unique(merged, 'short', 'short name', kind);
+  if (kind !== 'appointment') unique(merged, 'name', kind === 'subject' ? 'long name' : 'name', kind);
+  if (kind !== 'entry') unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };
 }
