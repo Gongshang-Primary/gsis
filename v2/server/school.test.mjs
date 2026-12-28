@@ -433,3 +433,38 @@ test('HR groups keep boolean tags and notes within the Plan', async () => {
   assert.deepEqual(result.plans.at(-1).groups, [row]);
   assert.deepEqual(result.plans.at(-2).groups, []);
 });
+
+test('membership saves merge by IDs, isolate copies and remove stale links', async () => {
+  const { id } = (await api('create', { name: 'Memberships' })).plans.at(-1);
+  const a = { id: crypto.randomUUID(), name: 'Role', short: 'R' };
+  const groups = ['One', 'Two'].map((short) => ({
+    id: crypto.randomUUID(),
+    name: short,
+    short,
+    employment: false,
+    notes: '',
+  }));
+  const [one, two] = groups.map((g) => g.id);
+  await api('appointments', { id, base: [], appointments: [a] });
+  await api('groups', { id, base: [], groups });
+  const save = (values, status = 200) =>
+    api('memberships', { id, edits: [{ id: a.id, values }] }, status, true);
+  await save({ [one]: true });
+  await save({ [two]: true });
+  await save({ [one]: false, [two]: 'Yes' }, 400);
+  const plan = (
+    await api('appointments', { id, base: [a], appointments: [{ ...a, short: 'Updated' }] })
+  ).plans.at(-1);
+  assert.deepEqual(plan.memberships[a.id], [one, two]);
+  await api('duplicate', { id, revision: plan.revision, name: 'Memberships copy' });
+  const result = await api('groups', {
+    id,
+    base: groups,
+    groups: groups.slice(1),
+    removals: [{ id: one, revision: plan.revision }],
+  });
+  assert.deepEqual(result.plans.at(-1).memberships[a.id], [one, two]);
+  assert.deepEqual(result.plans.at(-2).memberships[a.id], [two]);
+  await save({ [one]: true }, 400);
+  assert.deepEqual((await save({ [two]: false })).plans.at(-2).memberships, {});
+});

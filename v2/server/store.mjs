@@ -1,3 +1,4 @@
+import { mergeMemberships, removeMemberships } from './memberships.mjs';
 import { listKeys } from '../public/program-lists.js';
 import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
@@ -20,6 +21,7 @@ export const operations = [
   'classes',
   'appointments',
   'groups',
+  'memberships',
   'subjects',
   'loads',
   'types',
@@ -72,6 +74,7 @@ export class Store {
       for (const key of listKeys) plan[key] ??= [];
       plan.appointments ??= [];
       plan.groups ??= [];
+      plan.memberships ??= {};
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -106,6 +109,7 @@ export class Store {
         'classes',
         'appointments',
         'groups',
+        'memberships',
         'subjects',
         'loads',
         'types',
@@ -150,11 +154,14 @@ export class Store {
           locks.some(
             (l) =>
               l.planId === plan.id &&
-              (l.rowId === id || (action === 'subjects' && (l.field === id || l.rowId.endsWith(':' + id)))),
+              (l.rowId === id ||
+                (action === 'groups' && l.field === id) ||
+                (action === 'subjects' && (l.field === id || l.rowId.endsWith(':' + id)))),
           )
         )
           throw new Problem('A planner is editing this row.', 409);
         const [row] = plan[action].splice(index, 1);
+        removeMemberships(plan, action, id, removed);
         removed.push('Deleted ' + action + ' row ' + JSON.stringify(row));
         if (action === 'subjects') {
           delete plan.specifics?.[id];
@@ -188,6 +195,7 @@ export class Store {
           classes: original?.classes ?? [],
           appointments: original?.appointments ?? [],
           groups: original?.groups ?? [],
+          memberships: original?.memberships ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
           venues: original?.venues ?? defaultVenues(),
           venueSchema: 1,
@@ -243,12 +251,14 @@ export class Store {
       case 'specifics':
       case 'splits':
       case 'types':
+      case 'memberships':
       case 'loads': {
         const merge = {
           specifics: mergeSpecifics,
           splits: mergeSplits,
           types: mergeTypes,
           loads: mergeLoads,
+          memberships: mergeMemberships,
         }[action];
         const { rows, changes } = merge(plan, body.edits, checkLock);
         if (!changes.length) return this.read(user);

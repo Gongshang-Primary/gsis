@@ -378,3 +378,50 @@ test('HR Groups keeps text short names, employment switches and free notes throu
     'Line one\nLine two',
   ]);
 });
+
+test('Group Membership uses both saved lists, supports Excel and has no Settings Relief', async ({
+  page: p,
+}) => {
+  await create(p);
+  const hr = async (name) => {
+    await button(p, 'Menu').click();
+    for (const label of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(label, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await expect(p.locator('nav').getByText('Relief', { exact: true })).toHaveCount(0);
+    await button(p, name).click();
+  };
+  await hr('Appointments');
+  const a = await blank(p);
+  for (let i = 1; i <= 59; i++) a.addRow([i, 'Role', 'A' + i]);
+  await apply(p, a);
+  await hr('Groups');
+  const g = await blank(p);
+  for (let i = 1; i <= 22; i++) g.addRow([i, 'Group ' + i, 'G' + i, 'No', '']);
+  await apply(p, g);
+  await hr('Group Membership');
+  await expect(p.locator('tbody input[type=checkbox]')).toHaveCount(1298);
+  await expect(p.locator('thead th')).toHaveCount(23);
+  await expect(button(p, 'Add row')).toBeHidden();
+  await expect(button(p, 'Delete')).toHaveCount(0);
+  const cell = (r, c) => p.getByLabel('A' + r + ' · G' + c, { exact: true });
+  await expect(cell(1, 1)).not.toBeChecked();
+  await cell(1, 1).check();
+  await cell(1, 2).check();
+  await cell(59, 22).check();
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await hr('Group Membership');
+  await expect(cell(59, 22)).toBeChecked();
+  await expect(cell(1, 1)).toBeChecked();
+  await expect(cell(1, 2)).toBeChecked();
+  const m = await blank(p);
+  expect(m.getRow(1).values.slice(1, 4)).toEqual(['Appointment Shortform', 'G1', 'G2']);
+  m.addRow(['A1', 'No', 'Yes']);
+  await apply(p, m);
+  await expect(cell(1, 1)).not.toBeChecked();
+  await expect(cell(1, 2)).toBeChecked();
+  await expect(cell(59, 22)).toBeChecked();
+});

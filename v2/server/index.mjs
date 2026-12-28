@@ -235,7 +235,7 @@ export class School extends DurableObject {
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||
-            (rowId.startsWith('da7a0003-') && uuid(field)) ||
+            uuid(field) ||
             (field === 'note' && rowId === planId)))
       )
     )

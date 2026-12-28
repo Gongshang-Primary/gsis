@@ -1,3 +1,4 @@
+import { membershipRows, groupLabels, importMemberships } from './memberships.js';
 import { programLists, listKeys } from './program-lists.js';
 import { button } from './ui.js';
 import { specificRows, specificFields, specificErrors } from './specific-policy.js';
@@ -58,6 +59,16 @@ export const classes = (root, ctx) =>
     levels: classLevels,
     errors: (rows) => nameErrors(rows, classNames),
     identifier: 'name',
+  });
+export const memberships = (root, ctx) =>
+  editSheet(root, ctx, {
+    kind: 'memberships',
+    title: 'Group Membership',
+    singular: 'membership',
+    names: groupLabels(ctx.plan),
+    levels: [],
+    errors: () => [],
+    identifier: 'label',
   });
 export const groups = (root, ctx) =>
   editSheet(root, ctx, {
@@ -160,12 +171,19 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const isMembership = kind === 'memberships';
   const isGroup = kind === 'groups';
   const simple = listKeys.includes(kind);
   const isSpecific = kind === 'specifics';
   const isSplit = kind === 'splits';
   const savedRows = () =>
-    isSpecific ? specificRows(ctx.plan) : isSplit ? splitRows(ctx.plan) : ctx.plan[kind];
+    isMembership
+      ? membershipRows(ctx.plan)
+      : isSpecific
+        ? specificRows(ctx.plan)
+        : isSplit
+          ? splitRows(ctx.plan)
+          : ctx.plan[kind];
   const isVenue = kind === 'venues';
   const isLoad = kind === 'loads';
   const isType = kind === 'types';
@@ -213,6 +231,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function applyChanges(base, edits) {
     const rows = structuredClone(base);
+    if (isMembership && edits.some((e) => Object.keys(e.values).some((k) => !fields.includes(k))))
+      throw Error('A group in this draft was removed.');
     if (isLoad && edits.some((e) => Object.keys(e.values).some((k) => !fields.includes(k))))
       throw Error('A subject in this draft was removed.');
     for (const { id, added, values, deleted, revision } of edits) {
@@ -285,6 +305,16 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   const paused = () => busy || !!recovery || !ctx.online || destroyed;
   const order = (row) => rows.indexOf(row) + 1;
   function makeColumns() {
+    if (isMembership)
+      return [
+        { key: 'label', label: 'Appointment Shortform', pin: true, value: (row) => row.label },
+        ...fields.map((key) => ({
+          key,
+          label: names[key],
+          value: (row) => (row[key] ? 'Yes' : 'No'),
+          render: (row) => editor(row, key),
+        })),
+      ];
     if (isSpecific) return specificColumns();
     if (isSplit) return splitColumns(editor);
     const columns = [
@@ -367,12 +397,17 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   if (isGroup) page.classList.add('group-grid');
   if (isSpecific) page.classList.add('specific-grid');
   if (isLoad) page.classList.add('load-grid');
-  if (isLoad || isType || isSplit || isSpecific) get('add').hidden = true;
+  if (isMembership || isLoad || isType || isSplit || isSpecific) get('add').hidden = true;
   function editor(row, key) {
     const box = document.createElement('div');
     const suffix = isSplit ? ' for ' + row.label : isLoad ? ' for ' + row.level : ' for row ' + order(row);
     box.className = 'class-editor';
-    if ((isSplit && key === 'enabled') || key === 'employment') {
+    if (isMembership) {
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('aria-label', row.label + ' · ' + names[key]);
+      box.append(input);
+    } else if ((isSplit && key === 'enabled') || key === 'employment') {
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
       toggle.setAttribute('role', 'switch');
@@ -400,7 +435,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function syncEditor(box, value, disabled) {
     const control = box.firstElementChild;
     if (isSpecific) return syncSpecific(box, value, disabled);
-    if (control.getAttribute('role') === 'switch') {
+    if (isMembership) control.checked = value;
+    else if (control.getAttribute('role') === 'switch') {
       control.checked = value;
       box.lastElementChild.textContent = isGroup
         ? value
@@ -455,6 +491,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   grid.onkeydown = (event) => {
+    if (isGroup && event.target.closest('[data-field=notes]')) return;
     if (isSplit && event.target.closest('[data-field=remarks]')) return;
     if (event.key === 'Enter' && !event.isComposing && event.target.matches('textarea')) {
       event.preventDefault();
@@ -474,7 +511,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
     const value = isSpecific
       ? readSpecific(cell.firstElementChild, field)
-      : target.getAttribute('role') === 'switch'
+      : isMembership || target.getAttribute('role') === 'switch'
         ? target.checked
         : target.type === 'checkbox'
           ? target.checked
@@ -548,7 +585,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       for (const tr of affected) paintSplit(tr, byId.get(tr.cells[0].dataset.row));
       cells = (editedCell?.parentElement ?? grid).querySelectorAll('td:has(> .class-editor)');
     } else if (!editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
-    else if (isSpecific || (isGroup && ['employment', 'notes'].includes(editedCell.dataset.field)))
+    else if (
+      isMembership ||
+      isSpecific ||
+      (isGroup && ['employment', 'notes'].includes(editedCell.dataset.field))
+    )
       cells = [editedCell];
     else if (isVenue && editedCell.dataset.field === 'unit')
       cells = grid.querySelectorAll('td[data-field="unit"]');
@@ -582,6 +623,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function importRows(matrix) {
     if (paused()) throw new Error('Reconnect and finish draft recovery before importing.');
+    if (isMembership) return importMemberships(matrix, rows, fields, other);
     if (isSpecific) return importSpecifics(matrix, rows, other);
     if (isSplit) return importSplits(matrix, rows, columns, other);
     // Match submitted rows to the underlying sheet, independent of filters or view order.
@@ -705,23 +747,26 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     return next;
   }
 
-  const generated = isLoad || isType || isSplit || isSpecific;
+  const generated = isMembership || isLoad || isType || isSplit || isSpecific;
   function rowLocked(row) {
     return ctx.locks.some(
       (l) =>
         l.planId === planId &&
         l.clientId !== ctx.clientId &&
         (l.rowId === row.id ||
+          (kind === 'groups' && l.field === row.id) ||
           (kind === 'subjects' && (l.field === row.id || l.rowId.endsWith(':' + row.id)))),
     );
   }
   function deleteRow(row) {
     if (paused() || rowLocked(row) || !rows.includes(row)) return;
-    const label = row.label || row.level || row.unit || row.name || 'row ' + order(row);
+    const label = row.label || row.level || row.unit || row.short || row.name || 'row ' + order(row);
     const message =
       kind === 'subjects'
         ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
-        : 'Delete ' + label + ' from this Plan?';
+        : isGroup || kind === 'appointments'
+          ? 'Delete ' + label + ' and its group memberships from this Plan?'
+          : 'Delete ' + label + ' from this Plan?';
     if (!confirm(message + ' Save changes to confirm.')) return;
     unlock();
     rows.splice(rows.indexOf(row), 1);
@@ -753,19 +798,21 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         name: title,
         maxRows: isSplit ? 3000 : 500,
         hint:
-          (isGroup
-            ? 'Use Order to match rows. Enter Yes or No for employment tag.'
-            : isSpecific
-              ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
-              : isSplit
-                ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
-                : isType
-                  ? 'Match Order and names. Enter Yes in one type column.'
-                  : isLoad
-                    ? 'Use P1 to P6 in Level.'
-                    : isVenue
-                      ? 'Match venues by unit number.'
-                      : 'Use Order to match rows. Add new rows in sequence.') +
+          (isMembership
+            ? 'Match appointment short names. Use Yes to check, No or blank to clear.'
+            : isGroup
+              ? 'Use Order to match rows. Enter Yes or No for employment tag.'
+              : isSpecific
+                ? 'Use Yes or No for Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                : isSplit
+                  ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
+                  : isType
+                    ? 'Match Order and names. Enter Yes in one type column.'
+                    : isLoad
+                      ? 'Use P1 to P6 in Level.'
+                      : isVenue
+                        ? 'Match venues by unit number.'
+                        : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,
@@ -800,7 +847,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   }
 
   get('add').onclick = () => {
-    if (isLoad || isType || isSplit || isSpecific || paused() || rows.length >= 500) return;
+    if (isMembership || isLoad || isType || isSplit || isSpecific || paused() || rows.length >= 500) return;
     const row = blank();
     rows.push(row);
     table.append(row);
@@ -838,8 +885,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     edits = [];
     remember();
     base = structuredClone(savedRows());
-    if (isLoad) {
-      names = loadLabels(ctx.plan.subjects);
+    if (isMembership || isLoad) {
+      names = isMembership ? groupLabels(ctx.plan) : loadLabels(ctx.plan.subjects);
       fields = Object.keys(names);
       columns = makeColumns();
     }
@@ -904,13 +951,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       mount();
       return;
     }
-    if (isLoad && !busy) {
-      const labels = loadLabels(ctx.plan.subjects);
+    if ((isMembership || isLoad) && !busy) {
+      const labels = isMembership ? groupLabels(ctx.plan) : loadLabels(ctx.plan.subjects);
       if (JSON.stringify(names) !== JSON.stringify(labels)) {
         names = labels;
         fields = Object.keys(names);
         columns = makeColumns();
-        base = structuredClone(ctx.plan.loads);
+        base = structuredClone(savedRows());
         rows = applyChanges(base, edits);
         mount();
         return;
@@ -920,7 +967,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (!busy && JSON.stringify(base) !== JSON.stringify(current)) {
       const next = applyChanges(current, edits);
       base = structuredClone(savedRows());
-      if (!edits.length && !held) {
+      if ((!edits.length && !held) || (isMembership && rows.some((row, i) => row.label !== next[i]?.label))) {
         rows = next;
         mount();
       } else if (rows.every((row, i) => row.id === next[i]?.id)) {
