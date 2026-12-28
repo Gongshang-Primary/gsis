@@ -369,3 +369,21 @@ test('subject specifics validates and copies independent settings for power user
   assert.equal(result.plans.at(-1).specifics[subjects[1].id].suffix, 'MTL');
   assert.deepEqual(result.plans.at(-2).specifics[subjects[1].id], { offload: '15.5 periods' });
 });
+
+test('Program lists delete only explicit IDs, preserve order and copy independently', async () => {
+  const { id } = (await api('create', { name: 'Program lists' })).plans.at(-1);
+  let plan;
+  for (const kind of ['departments', 'committees', 'ccas', 'plts', 'events']) {
+    const rows = ['One', 'Two'].map((name) => ({ id: crypto.randomUUID(), name }));
+    const submit = (base, draft, removals = [], status = 200) =>
+      api(kind, { id, base, [kind]: draft, removals }, status, true);
+    plan = (await submit([], rows)).plans.at(-1);
+    await submit(rows, rows.slice(1), [], 400);
+    await submit(rows, [...rows].reverse(), [], 400);
+    await submit(rows, rows.slice(1), [{ id: rows[0].id, revision: plan.revision - 1 }], 409);
+    plan = (await submit(rows, rows.slice(1), [{ id: rows[0].id, revision: plan.revision }])).plans.at(-1);
+    assert.deepEqual(plan[kind], [rows[1]]);
+  }
+  const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Program copied' })).plans.at(-1);
+  assert.deepEqual(copy.events, plan.events);
+});

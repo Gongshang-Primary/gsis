@@ -1,3 +1,7 @@
+import { programLists, listKeys } from './program-lists.js';
+import { emptySplit } from './split-policy.js';
+import { emptySpecific } from './specific-policy.js';
+import { button } from './ui.js';
 import { specificRows, specificFields, specificErrors } from './specific-policy.js';
 import { specificColumns, readSpecific, syncSpecific, importSpecifics } from './specific-ui.js';
 import { splitRows, splitErrors, splitFields } from './split-policy.js';
@@ -37,6 +41,16 @@ function nameErrors(rows, labels) {
   return found;
 }
 
+export const programList = (kind) => (root, ctx) =>
+  editSheet(root, ctx, {
+    kind,
+    title: programLists[kind],
+    singular: 'entry',
+    names: { name: 'Name' },
+    levels: [],
+    identifier: 'name',
+    errors: (rows, names) => nameErrors(rows, names),
+  });
 export const classes = (root, ctx) =>
   editSheet(root, ctx, {
     kind: 'classes',
@@ -112,6 +126,7 @@ export const venues = (root, ctx) =>
   });
 
 function editSheet(root, ctx, { kind, title, singular, names, levels, errors, identifier }) {
+  const simple = listKeys.includes(kind);
   const isSpecific = kind === 'specifics';
   const isSplit = kind === 'splits';
   const savedRows = () =>
@@ -124,9 +139,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let fields = [...Object.keys(names), ...levels];
   const blank = () => ({
     id: crypto.randomUUID(),
-    ...(isVenue
-      ? venueValues([])
-      : { name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) }),
+    ...(simple
+      ? { name: '' }
+      : isVenue
+        ? venueValues([])
+        : { name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) }),
   });
   const read = (row, key) => (key in names ? row[key] : row.levels[levels.indexOf(key)]);
   function write(row, key, value) {
@@ -136,7 +153,17 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   // Keep only private field changes so another planner's saved edits can pass through.
   function changes(base, rows) {
     const saved = new Map(base.map((row) => [row.id, row]));
-    const result = [];
+    const kept = new Set(rows.map((r) => r.id));
+    const result = base
+      .filter((r) => !kept.has(r.id))
+      .map(
+        (r) =>
+          edits.find((e) => e.deleted && e.id === r.id) ?? {
+            id: r.id,
+            deleted: true,
+            revision: ctx.plan.revision,
+          },
+      );
     for (const row of rows) {
       const prior = saved.get(row.id);
       const keys = fields.filter((key) => !prior || read(row, key) !== read(prior, key));
@@ -152,7 +179,16 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
 
   function applyChanges(base, edits) {
     const rows = structuredClone(base);
-    for (const { id, added, values } of edits) {
+    if (isLoad && edits.some((e) => Object.keys(e.values).some((k) => !fields.includes(k))))
+      throw Error('A subject in this draft was removed.');
+    for (const { id, added, values, deleted, revision } of edits) {
+      if (deleted) {
+        if (revision !== ctx.plan.revision)
+          throw Error('Plan changed. Review the latest rows before deleting.');
+        const i = rows.findIndex((r) => r.id === id);
+        if (i !== -1) rows.splice(i, 1);
+        continue;
+      }
       let row = rows.find((item) => item.id === id);
       if (!row && added) {
         row = { ...blank(), id };
@@ -452,6 +488,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       }),
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
+    if (!editedCell)
+      for (const b of grid.querySelectorAll('[data-remove]'))
+        b.disabled = paused() || rowLocked(byId.get(b.dataset.remove));
     // Only duplicate checks need to repaint other rows during input.
     let cells;
     if (isSplit) {
@@ -611,11 +650,59 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     return next;
   }
 
+  const generated = isLoad || isType || isSplit || isSpecific;
+  function rowLocked(row) {
+    return ctx.locks.some(
+      (l) =>
+        l.planId === planId &&
+        l.clientId !== ctx.clientId &&
+        (l.rowId === row.id ||
+          (kind === 'subjects' && (l.field === row.id || l.rowId.endsWith(':' + row.id)))),
+    );
+  }
+  function deleteRow(row) {
+    if (paused() || rowLocked(row) || !rows.includes(row)) return;
+    const label = row.label || row.level || row.unit || row.name || 'row ' + order(row);
+    const message = generated
+      ? 'Clear settings for ' + label + '? The source row will remain.'
+      : kind === 'subjects'
+        ? 'Delete ' + label + ' and its loads, type, specifics and fortnight settings from this Plan?'
+        : 'Delete ' + label + ' from this Plan?';
+    if (!confirm(message + ' Save changes to confirm.')) return;
+    unlock();
+    if (generated) {
+      Object.assign(
+        row,
+        isLoad
+          ? Object.fromEntries(fields.map((k) => [k, '']))
+          : isType
+            ? { mode: 'class' }
+            : isSplit
+              ? emptySplit
+              : emptySpecific,
+      );
+    } else rows.splice(rows.indexOf(row), 1);
+    changedAfterRemoval();
+  }
+  function changedAfterRemoval() {
+    edits = changes(base, rows);
+    remember();
+    mount();
+  }
+  const deleteColumn = {
+    key: 'delete',
+    label: 'Delete',
+    render(row) {
+      const b = button('Delete', () => deleteRow(row), 'danger');
+      b.dataset.remove = row.id;
+      return b;
+    },
+  };
   function mount() {
     unlock();
     table?.destroy();
     get('restore').hidden = true;
-    table = sheet(grid, { key, columns, rows });
+    table = sheet(grid, { key, columns: [...columns, deleteColumn], rows });
     const mounted = table;
     let preview;
     get('excel').replaceChildren(
@@ -694,7 +781,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     try {
       const next = applyChanges(base, JSON.parse(recovery));
       recovery = null;
-      replace(next);
+      rows = next;
+      changedAfterRemoval();
     } catch (error) {
       ctx.alert('Could not restore these changes. ' + error.message);
     }
@@ -705,7 +793,12 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     edits = [];
     remember();
     base = structuredClone(savedRows());
-    if (isType) {
+    if (isLoad) {
+      names = loadLabels(ctx.plan.subjects);
+      fields = Object.keys(names);
+      columns = makeColumns();
+    }
+    if (isType || isSpecific) {
       catalogue = ctx.plan.subjects;
       columns = makeColumns();
     }
@@ -724,7 +817,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     try {
       await ctx.mutate(kind, {
         id: planId,
-        ...(isVenue || isLoad || isType || isSplit || isSpecific ? { edits } : { base, [kind]: rows }),
+        ...(!generated ? { removals: edits.filter((e) => e.deleted) } : {}),
+        ...(isVenue || generated ? { edits: edits.filter((e) => !e.deleted) } : { base, [kind]: rows }),
       });
       if (destroyed) {
         // A user may have navigated away while the save completed. Only clear the submitted draft.
@@ -747,6 +841,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   };
 
   function update() {
+    try {
+      syncRows();
+    } catch (error) {
+      get('save').disabled = true;
+      ctx.alert(error.message + ' Your draft remains in this tab. Discard changes to reload.');
+    }
+  }
+  function syncRows() {
     if (destroyed || ctx.plan?.id !== planId) return;
     if (!ctx.online) unlock();
     if ((isType || isSpecific) && !busy && JSON.stringify(catalogue) !== JSON.stringify(ctx.plan.subjects)) {

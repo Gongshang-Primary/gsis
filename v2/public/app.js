@@ -1,7 +1,8 @@
+import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
 import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
-import { classes, venues, subjects, loads, types, splits, specifics } from './classes.js';
+import { classes, venues, subjects, loads, types, splits, specifics, programList } from './classes.js';
 import { plans, audit } from './plans.js';
 import { el, modal, alias } from './ui.js';
 const tree = {
@@ -39,6 +40,7 @@ const tree = {
   Audit: ['Plan history', 'Users'],
 };
 const pages = {
+  ...Object.fromEntries(listKeys.map((k) => [programLists[k], programList(k)])),
   List: venues,
   Layout: layout,
   '3D': viewer,
@@ -122,7 +124,17 @@ function refreshPending(dirty, scope) {
     const suffix = state.user.email + ':' + plan.id;
     const drafts = {};
     try {
-      for (const key of ['note', 'classes', 'venues', 'subjects', 'loads', 'types', 'splits', 'specifics'])
+      for (const key of [
+        ...listKeys,
+        'note',
+        'classes',
+        'venues',
+        'subjects',
+        'loads',
+        'types',
+        'splits',
+        'specifics',
+      ])
         drafts[key] = sessionStorage.getItem('gsis:' + key + ':' + suffix);
     } catch {
       // The active editor can still report private changes in memory.
@@ -130,6 +142,7 @@ function refreshPending(dirty, scope) {
     if (drafts.note != null && drafts.note !== plan.note) items.push(plan.name + ' · Notes');
     if (plan.id === selected && scope) drafts[scope] = dirty;
     for (const [key, label] of Object.entries({
+      ...programLists,
       venues: 'Venues',
       subjects: 'Subjects',
       loads: 'Subject Load',
@@ -200,7 +213,8 @@ function branches(parent, items, path = []) {
       parent.append(group);
     } else {
       const b = el('button', title);
-      b.disabled = !Object.hasOwn(pages, title);
+      b.disabled =
+        !Object.hasOwn(pages, title) || (path[0] === 'Deploy' && Object.values(programLists).includes(title));
       if (!b.disabled) {
         paths[title] = next;
         b.dataset.page = title;
@@ -349,7 +363,18 @@ async function mutate(op, data) {
       if (created) load(created.id);
       else render();
     } else if (
-      !['classes', 'subjects', 'loads', 'types', 'splits', 'specifics', 'venues', 'note', 'pal'].includes(op)
+      ![
+        ...listKeys,
+        'classes',
+        'subjects',
+        'loads',
+        'types',
+        'splits',
+        'specifics',
+        'venues',
+        'note',
+        'pal',
+      ].includes(op)
     )
       render();
   } finally {

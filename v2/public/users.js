@@ -98,10 +98,7 @@ export function users(root, ctx) {
   function actions(member) {
     const row = el('div', null, 'actions');
     const required = member.role === 'admin' && admins <= 2;
-    row.append(
-      action('Change role', () => edit('change', member), required),
-      action('Remove', () => edit('remove', member), required, 'danger'),
-    );
+    row.append(action('Change role', () => edit('change', member), required));
     return row;
   }
 
@@ -160,6 +157,12 @@ export function users(root, ctx) {
       { key: 'email', label: 'Email', private: true, value: (r) => r.email },
       { key: 'role', label: 'Role', value: (r) => roleName(r.role) },
       { key: 'actions', label: 'Actions', render: actions },
+      {
+        key: 'delete',
+        label: 'Delete',
+        render: (member) =>
+          action('Delete', () => edit('remove', member), member.role === 'admin' && admins <= 2, 'danger'),
+      },
     ],
   });
 

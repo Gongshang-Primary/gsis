@@ -29,7 +29,7 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   page,
 }) => {
   await start(page);
-  await expect(page.locator('thead th')).toHaveCount(31);
+  await expect(page.locator('thead th')).toHaveCount(32);
   await expect(page.locator('tbody tr')).toHaveCount(6);
   await expect(page.locator('tbody textarea')).toHaveCount(180);
   expect(
@@ -55,7 +55,7 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   await save(page);
   await page.reload();
   await open(page);
-  await expect(page.locator('thead th')).toHaveCount(32);
+  await expect(page.locator('thead th')).toHaveCount(33);
   await expect(cell(page, 'English')).toHaveValue('2.5');
   await expect(cell(page, 'FT')).toHaveValue('0');
   await expect(cell(page, 'PD')).toHaveValue('0.5');
@@ -112,7 +112,7 @@ test('lock is per cell, remote rename keeps the local draft', async ({ browser, 
 test('subject types share one lock and one choice per subject', async ({ browser, page, baseURL }) => {
   const name = await start(page);
   await open(page, 'Subject Type');
-  await expect(page.locator('thead th')).toHaveCount(6);
+  await expect(page.locator('thead th')).toHaveCount(7);
   await expect(page.locator('tbody tr')).toHaveCount(30);
   await expect(page.locator('tbody textarea')).toHaveCount(0);
   await expect(page.locator('tbody tr').nth(1)).toContainText('English Language');

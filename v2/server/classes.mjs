@@ -21,6 +21,7 @@ function parseRows(rows, kind) {
   return rows.map((row) => {
     if (!uuid(row?.id) || seen.has(row.id)) throw new Problem('Invalid or repeated ' + kind + ' ID.');
     seen.add(row.id);
+    if (kind === 'entry') return { id: row.id, name: string(row.name) };
     if (kind === 'subject') return { id: row.id, name: string(row.name), short: string(row.short) };
     if (
       !Array.isArray(row.levels) ||
@@ -52,9 +53,10 @@ const put = (row, field, value) => {
 // must never replace a later save. Concurrent new rows append in save order.
 export function mergeOrderedRows(current, body, checkLock, action) {
   const subject = action === 'subjects';
-  const kind = subject ? 'subject' : 'class';
-  const title = subject ? 'Subject' : 'Class';
-  const keys = subject ? ['name', 'short'] : fields;
+  const simple = !subject && action !== 'classes';
+  const kind = simple ? 'entry' : subject ? 'subject' : 'class';
+  const title = simple ? 'Entry' : subject ? 'Subject' : 'Class';
+  const keys = simple ? ['name'] : subject ? ['name', 'short'] : fields;
   const base = parseRows(body.base, kind);
   const draft = parseRows(body[action], kind);
   const merged = structuredClone(current);
@@ -68,7 +70,9 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     let target = byId.get(row.id);
     if (!before) {
       if (target) throw new Problem(title + ' already exists. Refresh and try again.', 409);
-      target = { id: row.id, name: '', short: '', ...(subject ? {} : { levels: Array(6).fill(null) }) };
+      target = simple
+        ? { id: row.id, name: '' }
+        : { id: row.id, name: '', short: '', ...(subject ? {} : { levels: Array(6).fill(null) }) };
       merged.push(target);
       changes.push('Added row ' + merged.length);
     }
@@ -94,6 +98,6 @@ export function mergeOrderedRows(current, body, checkLock, action) {
   });
   if (merged.length > 500) throw new Problem('Too many ' + action + '.');
   unique(merged, 'name', subject ? 'long name' : 'name', kind);
-  unique(merged, 'short', 'short name', kind);
+  if (!simple) unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };
 }

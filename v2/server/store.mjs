@@ -1,3 +1,4 @@
+import { listKeys } from '../public/program-lists.js';
 import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
@@ -8,6 +9,7 @@ import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
 const adminOnly = new Set(['publish', 'delete', 'refresh']);
 export const operations = [
+  ...listKeys,
   'create',
   'duplicate',
   'rename',
@@ -65,6 +67,7 @@ export class Store {
     const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
     for (const plan of plans) {
       initialise(plan);
+      for (const key of listKeys) plan[key] ??= [];
       plan.subjects ??= defaultSubjects();
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
@@ -93,9 +96,18 @@ export class Store {
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
     if (
-      !['create', 'classes', 'subjects', 'loads', 'types', 'splits', 'specifics', 'venues', 'note'].includes(
-        action,
-      ) &&
+      ![
+        ...listKeys,
+        'create',
+        'classes',
+        'subjects',
+        'loads',
+        'types',
+        'splits',
+        'specifics',
+        'venues',
+        'note',
+      ].includes(action) &&
       body.revision !== source.revision
     ) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
@@ -115,7 +127,49 @@ export class Store {
     };
     let plan = source;
     let detail;
-    switch (action) {
+    const removed = [];
+    if (body.removals !== undefined) {
+      if (
+        ![...listKeys, 'classes', 'venues', 'subjects'].includes(action) ||
+        !Array.isArray(body.removals) ||
+        body.removals.length > 500
+      )
+        throw new Problem('Invalid row deletions.');
+      for (const item of body.removals) {
+        const index = plan[action].findIndex((r) => r.id === item?.id);
+        if (index < 0 || item.revision !== plan.revision)
+          throw new Problem('The Plan changed. Review the latest rows before deleting.', 409);
+        const { id } = item;
+        if (
+          locks.some(
+            (l) =>
+              l.planId === plan.id &&
+              (l.rowId === id || (action === 'subjects' && (l.field === id || l.rowId.endsWith(':' + id)))),
+          )
+        )
+          throw new Problem('A planner is editing this row.', 409);
+        const [row] = plan[action].splice(index, 1);
+        removed.push('Deleted ' + action + ' row ' + JSON.stringify(row));
+        if (action === 'subjects') {
+          delete plan.specifics?.[id];
+          for (const level of plan.loads) delete plan.splits?.[level.level + ':' + id];
+        }
+        if (action === 'venues' && plan.ip?.venues) delete plan.ip.venues[id];
+      }
+      if (removed.length && action !== 'venues') {
+        if (
+          !Array.isArray(body[action]) ||
+          !Array.isArray(body.base) ||
+          body.removals.some(
+            (item) =>
+              !body.base.some((r) => r?.id === item.id) || body[action]?.some((r) => r?.id === item.id),
+          )
+        )
+          throw new Problem('Check the rows marked for deletion.');
+        body = { ...body, base: body.base.filter((r) => !body.removals.some((item) => item.id === r.id)) };
+      }
+    }
+    switch (listKeys.includes(action) ? 'programList' : action) {
       case 'create':
       case 'duplicate': {
         const original = action === 'duplicate' ? source : null;
@@ -132,6 +186,7 @@ export class Store {
           palFormTeachers: original?.palFormTeachers ?? false,
           audit: [],
         };
+        for (const key of listKeys) plan[key] = original?.[key] ?? [];
         plan.specifics = original?.specifics ?? {};
         plan.splits = original?.splits ?? {};
         plan.types = typeRows(plan.subjects, original?.types);
@@ -161,9 +216,11 @@ export class Store {
         plan.note = string(body.note ?? '', 10000);
         detail += JSON.stringify(plan.note);
         break;
+      case 'programList':
       case 'subjects':
       case 'classes': {
         const { rows, changes } = mergeOrderedRows(plan[action], body, checkLock, action);
+        changes.unshift(...removed);
         if (!changes.length) return this.read(user);
         plan[action] = rows;
         if (action === 'subjects') {
@@ -191,6 +248,7 @@ export class Store {
       }
       case 'venues': {
         const { rows, changes } = mergeVenues(plan.venues, body.edits, checkLock);
+        changes.unshift(...removed);
         if (!changes.length) return this.read(user);
         plan.venues = rows;
         detail = changes.join('\n');

@@ -47,3 +47,9 @@ After npm run build, run node tests/google-session.mjs to verify login and revoc
 ### Fortnight Split
 
 Each Plan lists every subject in saved order for P1 through P6. Weekly targets come from Subject Load. The fortnight target is twice the weekly load. Enter blank or 0 to 200 whole lesson blocks for Triple, Double and Single. An amber warning compares the weighted sum to the target. The two patterns are alternatives. Switching off preserves the independent fortnight pattern. Remarks allow 4000 characters. Excel identifies a row by Level / Subject, for example P1 EL. Use On or Off in Fortnight and leave the calculated totals blank when filling an empty template.
+
+## Program lists and row deletion
+
+Departments, Committees, CCAs, PLTs and Events start empty in a new Plan. Each uses fixed Order, editable Name and a final Delete action. Duplicating a Plan copies all five saved lists. Delete is excluded from Excel data. Settings deletions require confirmation and Save changes. Discard restores saved rows. Stale deletions and locked records are rejected.
+
+On generated settings, Delete resets the row to defaults. It keeps the source subject or level. On Subjects, deleting the source also removes its associated loads, type, specifics and split patterns in this Plan. On Venues it clears the corresponding Plan allocation. The explicit venue refresh can restore missing defaults. Plans and Users retain their own administrator confirmations and restrictions. Audit histories remain immutable.

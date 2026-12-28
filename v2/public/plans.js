@@ -171,12 +171,6 @@ export function plans(root, ctx) {
     add('Rename / dates', () => editPlan(ctx, 'rename', p));
     if (admin) {
       add(
-        'Delete',
-        () => confirmPlan(ctx, 'delete', p),
-        p.id === ctx.selected || p.id === published?.id,
-        'danger',
-      );
-      add(
         'Publish',
         () => confirmPlan(ctx, 'publish', p),
         p.id === published?.id && p.revision === published.revision,
@@ -202,6 +196,16 @@ export function plans(root, ctx) {
     { key: 'actions', label: 'Actions', render: actions },
     { key: 'note', label: 'Notes', private: true, value: (p) => p.note, render: note },
   ];
+  if (admin)
+    columns.push({
+      key: 'delete',
+      label: 'Delete',
+      render(p) {
+        const b = button('Delete', () => confirmPlan(ctx, 'delete', p), 'danger');
+        controls.push({ b, disabled: p.id === ctx.selected || p.id === published?.id });
+        return b;
+      },
+    });
   let table;
   if (rows.length) {
     function noteUpdates(matrix) {

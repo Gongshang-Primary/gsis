@@ -200,3 +200,90 @@ test('both history sheets compare imported workbooks without writing audit rows'
     await expect(p.locator('tbody tr')).toHaveCount(count);
   }
 });
+
+test('Program lists support template, fixed order, Cancel, Discard and saved deletion', async ({
+  page: p,
+}) => {
+  test.setTimeout(60000);
+  await create(p);
+  for (const title of ['Departments', 'Committees', 'CCAs', 'PLTs', 'Events']) {
+    await open(p, title);
+    await expect(p.locator('#path')).toContainText('Settings  ›  Program'.replaceAll('  ', ' '));
+    await expect(p.locator('thead th')).toHaveCount(3);
+    await expect(p.locator('thead th').last()).toContainText('Delete');
+    const tab = await blank(p);
+    expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Name']);
+    tab.addRow([1, title + ' One']);
+    tab.addRow([2, title + ' Two']);
+    await apply(p, tab);
+    const del = button(p, 'Delete').first();
+    p.once('dialog', (d) => d.dismiss());
+    await del.click();
+    await expect(p.locator('tbody tr')).toHaveCount(2);
+    await expect(button(p, 'Save changes')).toBeDisabled();
+    p.once('dialog', (d) => d.accept());
+    await del.click();
+    await expect(p.locator('tbody tr')).toHaveCount(1);
+    p.once('dialog', (d) => d.accept());
+    await button(p, 'Discard changes').click();
+    await expect(p.locator('tbody tr')).toHaveCount(2);
+    p.once('dialog', (d) => d.accept());
+    await del.click();
+    await button(p, 'Save changes').click();
+    await expect(p.locator('#dirty')).toBeHidden();
+    await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue(title + ' Two');
+  }
+  await p.reload();
+  await open(p, 'Departments');
+  await expect(p.locator('tbody tr')).toHaveCount(1);
+  await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue('Departments Two');
+});
+test('deleting a subject preserves other IDs and a recovered deletion can be discarded', async ({
+  page: p,
+}) => {
+  await create(p);
+  await open(p, 'Subject Load');
+  await p.getByLabel('EL for P1', { exact: true }).fill('15');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await open(p, 'Subjects');
+  p.once('dialog', (d) => d.accept());
+  await button(p, 'Delete').first().click();
+  await p.reload();
+  await open(p, 'Subjects');
+  await button(p, 'Restore').click();
+  await expect(p.locator('tbody tr')).toHaveCount(29);
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await open(p, 'Subject Load');
+  await expect(p.getByLabel('FT for P1', { exact: true })).toHaveCount(0);
+  await expect(p.getByLabel('EL for P1', { exact: true })).toHaveValue('15');
+  p.once('dialog', (d) => d.accept());
+  await button(p, 'Delete').first().click();
+  await expect(p.getByLabel('EL for P1', { exact: true })).toHaveValue('');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await expect(p.locator('tbody tr')).toHaveCount(6);
+});
+
+test('Classes and Venues delete only the selected record after Save', async ({ page: p }) => {
+  await create(p);
+  await open(p, 'Classes');
+  await button(p, 'Add row').click();
+  await p.getByLabel('Name for row 1', { exact: true }).fill('Sample');
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  for (const [title, count] of [
+    ['Classes', 0],
+    ['List', 142],
+  ]) {
+    await open(p, title);
+    p.once('dialog', (d) => d.accept());
+    await button(p, 'Delete').first().click();
+    await button(p, 'Save changes').click();
+    await expect(p.locator('#dirty')).toBeHidden();
+    await p.reload();
+    await open(p, title);
+    await expect(p.locator('tbody tr')).toHaveCount(count);
+  }
+});

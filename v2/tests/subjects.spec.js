@@ -16,7 +16,7 @@ test('editable subject names, fixed order, drafts, filtering and Excel', async (
   await button(page, 'Create').click();
   await expect(page.locator('#plan')).toHaveText(plan);
   await open(page);
-  await expect(page.locator('thead th')).toHaveCount(3);
+  await expect(page.locator('thead th')).toHaveCount(4);
   await expect(page.locator('td[data-field="order"] textarea')).toHaveCount(0);
   const long = page.getByLabel('Long name for row 1', { exact: true });
   const short = page.getByLabel('Short name for row 1', { exact: true });

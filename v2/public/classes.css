@@ -203,3 +203,8 @@
 .specific-grid [data-field='label'] {
   font-weight: 700;
 }
+.classes td[data-field='delete'] button {
+  font-size: 0.85rem;
+  padding: 0.18rem 0.38rem;
+  min-height: 1.65rem;
+}
