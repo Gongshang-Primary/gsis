@@ -1,3 +1,4 @@
+import { bookingEmail, custodyPhotos, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
 import { loanReference, landing, loanList, bookingForm } from './suite-lord.js';
@@ -168,6 +169,11 @@ export function mount(root, ctx) {
       cancel: 'Booking cancelled.',
       item: 'Inventory saved.',
     }[action];
+    if (action === 'collect' || action === 'return') {
+      const receipt = ctx.data.bookings.find((b) => b.id === values.id);
+      const state = proofLabel(receipt?.proofStatus);
+      if (state) status.textContent += ' Photos · ' + state;
+    }
   }
   function edit(row = {}) {
     form(
@@ -195,13 +201,17 @@ export function mount(root, ctx) {
         remaining -= defaults[i.id];
         return [i.id, i.name + ' · up to ' + max, 'number', { min: 0, max, required: true }];
       });
-    form(
+    let photos;
+    const inputs = form(
       label + ' · ' + b.name + ' · ' + loanReference(b),
       fields,
       defaults,
-      (v) => save(collect ? 'collect' : 'return', { ...v, id: b.id }),
+      (v) => save(collect ? 'collect' : 'return', {
+        ...v, id: b.id, ...(photos ? { proofs: photos(v) } : {}),
+      }),
       label,
     );
+    if (ctx.proofEnabled === true && fields.length) photos = custodyPhotos(b.items, inputs);
   }
   function controls(b) {
     if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
@@ -314,8 +324,11 @@ export function mount(root, ctx) {
         (b) => b.items?.map((i) => i.name + ' × ' + (i.out - i.returned)).join('\n') || '',
       ],
       ['notes', 'Notes'],
+      ...(ctx.proofEnabled || ctx.data.bookings.some((b) => b.proofStatus)
+        ? [['proof', 'Photos', null, (b) => proofLabel(b.proofStatus)]]
+        : []),
       ...(manager ? [
-        ['receipt', 'Booking email', null, b => b.notice ? 'Not sent · ' + b.notice.email : 'No record'],
+        ['receipt', 'Booking email', null, b => b.notice ? bookingEmail(b.notice) : 'No record'],
         ['waReceipt', 'Booking WhatsApp', null, b => b.notice ? 'Skipped · ' + b.notice.whatsapp : 'No record'],
       ] : []),
       ['actions', '', controls],

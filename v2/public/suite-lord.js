@@ -1,3 +1,4 @@
+import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { alias, button, el, modal } from './ui.js';
 import { actions, pick } from './suite-calendar-ui.js';
 
@@ -144,8 +145,10 @@ export function loanList(area, ctx, { tab, controls, go }) {
         );
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
+      if (proofLabel(b.proofStatus)) row.append(el('span', 'Photos · ' + proofLabel(b.proofStatus)));
       if (manage && b.notice) {
-        row.append(el('span', 'Email not sent · ' + b.notice.email),
+        const email = bookingEmail(b.notice);
+        row.append(el('span', email.startsWith('Skipped') ? 'Email not sent · ' + b.notice.email : 'Email · ' + email),
           el('span', 'WhatsApp skipped · ' + b.notice.whatsapp));
         if (b.notice.preview) row.append(button('View original receipt', () => {
           const dialog = modal('Original booking receipt');

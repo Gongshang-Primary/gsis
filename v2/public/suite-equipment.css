@@ -876,3 +876,30 @@ body.overlord {
     flex-direction: column;
   }
 }
+.equipment .proof-help {
+  margin: 0;
+  color: #405369;
+  font-size: .9rem;
+}
+.equipment .custody-photo:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .6rem;
+  background: #f3f7fa;
+  border: 1px solid #d7e0ea;
+  border-radius: .65rem;
+}
+.equipment .custody-photo img {
+  width: 100%;
+  max-height: 11rem;
+  object-fit: contain;
+}
+.equipment .custody-photo small {
+  width: 100%;
+  color: #405369;
+}
+.equipment .custody-photo [hidden] {
+  display: none;
+}

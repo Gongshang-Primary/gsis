@@ -1,3 +1,4 @@
+import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
 import { loanReference } from './suite-lord.js';
@@ -76,6 +77,8 @@ function selected(body, b, controls) {
     ['Borrower', b.owner],
     ['Booking', b.date + ' · ' + b.from + ' to ' + b.to],
     ['Status', b.status],
+    ['Photos', proofLabel(b.proofStatus)],
+    ['Booking email', b.notice && bookingEmail(b.notice)],
     ['Requested', b.requested],
     ['Collected', b.collectedAt && stamp(b.collectedAt)],
     ['Returned', b.returnedAt && stamp(b.returnedAt)],

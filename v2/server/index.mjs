@@ -1,3 +1,5 @@
+import { lordRelayRequest } from './lord-relay.mjs';
+import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
 import { nextDraftAlarm, runScheduledDraft } from './suite-roster-scheduler.mjs';
 import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
@@ -37,6 +39,7 @@ const workspaceAssets = new Map([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/v2/lord-relay') return lordRelayRequest(request, env, relay);
     if (url.pathname === '/v2/roster/api/whatsapp/webhook') return schoolStore(env).fetch(request);
     if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
     if (url.pathname === '/v2/api/login' || url.pathname === '/v2/api/logout')

@@ -3,9 +3,11 @@
 import { contacts } from './wa.mjs';
 import { lordNotices } from './lord-notices.mjs';
 import { Problem } from './classes.mjs';
+import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
 import { apply, view } from './suite-equipment.mjs';
 
 const schema = [
+  ...outboxSchema,
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
@@ -55,13 +57,15 @@ function ensureReady(school) {
 }
 async function read(db, app, user) {
   const manager = user.role !== 'user' && app !== 'starlord';
-  const [version, items, bookings, events] = await db.batch([
+  const [version, items, bookings, events, summary] = await db.batch([
     db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
     db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
     db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid'),
     db.prepare('SELECT record FROM equipment_events WHERE ?=1 ORDER BY rowid').bind(Number(manager)),
+    summaries(db),
   ]);
   return {
+    summary: summary.results,
     revision: version.results[0].revision,
     data: {
       items: records(items),
@@ -73,7 +77,7 @@ async function read(db, app, user) {
 
 // D1 batch is atomic. All row changes depend on winning the same compare and
 // swap, including the append-only audit event. A concurrent writer gets 409.
-export async function commit(db, app, revision, command, data) {
+export async function commit(db, app, revision, command, data, jobs = []) {
   const event = data.events.at(-1);
   const operation = crypto.randomUUID();
   const version = db
@@ -104,9 +108,21 @@ export async function commit(db, app, revision, command, data) {
   const audit = db
     .prepare('INSERT INTO equipment_events(id,module,revision,record) SELECT ?,?,?,?' + guard)
     .bind(event.id, app, revision + 1, JSON.stringify(event), operation);
-  const [result] = await db.batch([version, write, audit]);
+  const statements = [version, write, audit, ...outboxWrites(db, jobs, operation)];
+  if (command.action === 'cancel') {
+    statements.push(
+      db
+        .prepare(
+          "UPDATE lord_outbox SET status='cancelled', payload=NULL WHERE booking=? AND type='mail' AND status='queued' AND (SELECT operation FROM equipment_version WHERE id=1)=?",
+        )
+        .bind(command.id, operation),
+    );
+  }
+  const resultSet = await db.batch([...statements, summaries(db)]);
+  const result = resultSet[0];
   if (result.meta.changes !== 1)
     throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+  return resultSet.at(-1).results;
 }
 
 // STARLORD reads only today's public fields. No account, free text notes,
@@ -182,7 +198,9 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     const { bookings } = await board(db);
     return { user, data: { items: [], bookings, events: [] } };
   }
-  const { revision, data } = await read(db, app, user);
+  const { revision, data, summary } = await read(db, app, user);
+  const proofEnabled =
+    !!(school.env.LORD_SCRIPT_AUDIENCE && school.env.LORD_SCRIPT_EMAIL) && app !== 'starlord';
   checkAccess();
   if (body) {
     if (body.revision !== revision)
@@ -194,16 +212,34 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     } catch (err) {
       throw new Problem(err.message);
     }
+    const jobs = [];
+    const custody = ['collect', 'return'].includes(body.data.action);
+    if (custody && proofEnabled) {
+      const booking = data.bookings.find((b) => b.id === body.data.id);
+      jobs.push(...(await photoJobs(body.data, booking, data.events.at(-1))));
+    } else if (body.data.proofs != null) {
+      throw new Problem('Photo requirements changed. Reload before continuing.', 409);
+    }
     if (body.data.action === 'book') {
       const booking = data.bookings.at(-1);
       // Store the initial outcome with the booking. Do not persist phone numbers,
       // secondary addresses, provider payloads or an actionable cancellation token.
       try {
-        const notices = lordNotices({ booking, actor: email, contacts: contacts(school.sql, { includeCes: true }) });
-        const borrower = notices.find(n => n.key.includes(':borrower:email'));
-        const whatsapp = notices.find(n => n.channel === 'whatsapp');
+        const notices = lordNotices({
+          booking,
+          actor: email,
+          contacts: contacts(school.sql, { includeCes: true }),
+        });
+        const borrower = notices.find((n) => n.key.includes(':borrower:email'));
+        const whatsapp = notices.find((n) => n.channel === 'whatsapp');
+        if (proofEnabled) {
+          for (const { channel, skipped, to, subject, text } of notices) {
+            if (channel === 'email' && !skipped)
+              jobs.push({ type: 'mail', booking: booking.id, payload: { to, subject, text } });
+          }
+        }
         booking.notice = {
-          email: borrower?.skipped || 'Sender not configured',
+          email: borrower?.skipped || (proofEnabled ? 'Queued' : 'Sender not configured'),
           whatsapp: whatsapp?.skipped || 'No approved V2 template',
           preview: borrower?.text || '',
         };
@@ -211,15 +247,17 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
         booking.notice = { email: 'Receipt unavailable', whatsapp: 'Contact lookup unavailable' };
       }
     }
-    await commit(db, app, revision, body.data, data);
     checkAccess();
-    return { revision: revision + 1, data: view(data, user, app) };
+    const updated = await commit(db, app, revision, body.data, data, jobs);
+    checkAccess();
+    return { revision: revision + 1, proofEnabled, data: view(decorate(data, updated), user, app) };
   }
   const result = {
     user,
     revision,
     googleClientId: school.suite.client,
-    data: view(data, user, app),
+    proofEnabled,
+    data: view(decorate(data, summary), user, app),
   };
   if (role === 'admin') {
     if (app === 'overlord') {

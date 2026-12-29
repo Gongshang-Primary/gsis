@@ -76,6 +76,7 @@ async function start() {
           data,
         });
         ctx.data = saved.data;
+        if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
           ctx.waDuties = saved.waDuties;
           ctx.exchange = saved.exchange;
