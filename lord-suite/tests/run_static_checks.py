@@ -36,7 +36,7 @@ check('Backend credentials are Script Properties, not embedded literals',
 check('All external configuration names are retained',all('LORD_'+key in text for key in ['SPREADSHEET_ID','REFERENCE_SPREADSHEET_ID','PHOTO_FOLDER_ID','REIGN_ARCHIVE_FOLDER_ID']))
 check('Runtime schema assertion is non-mutating','insertColumnsAfter' not in re.search(r'function assertSessionSchema_\(.*?\n\}',text,re.S).group(0) and '.setValues' not in re.search(r'function assertSessionSchema_\(.*?\n\}',text,re.S).group(0))
 check('Recoverable collection state retained','PENDING_COLLECTION' in text)
-check('REIGN safety guard retained','assertReignCloseSafe_' in text and 'REIGN_CLOSE_HOUR: 18' in text)
+check('REIGN safety guard retained','assertReignCloseSafe_' in text and 'REIGN_CLOSE_HOUR' not in text)
 check('Secondary queue one-minute trigger retained','everyMinutes(1)' in text and 'processSecondaryQueueTrigger' in text)
 check('Photo filename helper defined','function sanitiseFileName_(' in text)
 

@@ -36,6 +36,41 @@ test('REIGN atomic compaction retains consent, archives incidents and advances e
 test('Rescheduling before dispatch creates a fresh reminder revision',()=>{const h=fixture();ready(h);h.now=Date.parse('2026-10-09T00:25:00Z');schedule(h);assert(h.post(adminRequest({action:'bookingUpdate',clientRequestId:'reschedule',bookingId:h.id,teacher:'Staff',startPeriod:'3',endPeriod:'4'})).ok);deliver(h);h.now=Date.parse('2026-10-09T00:55:00Z');schedule(h);deliver(h);assert.equal(h.messages.filter(m=>m.kind==='collectReminder').length,1);});
 test('A GSPS-looking CES value cannot become booking ownership',()=>{const h=harness();h.contacts.data[2][2]='other@gsps.edu.sg';h.contacts.data[2][3]='';assert(!h.post(adminRequest({bookingForTtbName:'Staff'})).ok);h.reset();assert.equal(h.ctx.getGspsEmailForTtbName_('Staff'),'');});
 test('Typed consent read does not transfer unrelated Event Log payloads',()=>{const h=fixture();ready(h);const events=h.sheets['Event Log'];for(let i=0;i<10000;i++)events.data.push(['other-'+i,'','OTHER',new h.Clock(),'','{}']);h.reads=[];assert(h.get(request({action:'notificationPreferences'})).ok);const cells=h.reads.filter(x=>x.sheet==='Event Log').reduce((sum,x)=>sum+x.n*x.w,0);assert(cells<100,cells+' cells');});
+for (const time of ['00:00','09:15','17:59','18:00','23:59']) {
+  test('REIGN admin close at '+time+' Singapore time',()=>{
+    const h=fixture();
+    h.now=Date.parse('2026-10-09T'+time+':00+08:00');
+    const bookings=h.sheets.Bookings.data;
+    const yesterday=bookings[1].slice();
+    yesterday[0]='previous';
+    yesterday[6]='2026-10-08';
+    bookings.push(yesterday);
+    h.reset();
+    h.ss.getName=()=> 'fixture';
+    let verified=false;
+    h.ctx.createReignArchiveFiles_=snapshot=>{
+      const ids=plain(snapshot.sheets.Bookings.rows.map(row=>row[0]));
+      assert(ids.includes('previous'));
+      assert.equal(ids.includes(h.id),time>='18:00');
+      return {files:[]};
+    };
+    h.ctx.verifyReignArchiveFiles_=()=>{verified=true;};
+    const preview=h.ctx.previewReignClose_(adminRequest());
+    const result=h.post(adminRequest({action:'reignClose',clientRequestId:'close',confirmation:preview.confirmationText}));
+    assert(result.ok,result.error);
+    assert(verified);
+    assert.equal(h.sheets.Bookings.data.some(row=>row[0]===h.id),time<'18:00');
+  });
+}
+test('Daytime REIGN still blocks unresolved custody',()=>{
+  const h=fixture();
+  assert(h.collect().ok);
+  h.reset();
+  for(const status of ['OPEN','PENDING_COLLECTION','PENDING_RETURN']){
+    h.sheets.Sessions.data[1][1]=status;
+    assert.throws(()=>h.ctx.closeReignPeriod_(adminRequest()),/physical custody remains unresolved/);
+  }
+});
 test('Period marker remains small with 100 incidents',()=>{const h=fixture(),c=h.collect();h.now=Date.parse('2026-10-09T10:01:00Z');assert(h.respond('returned',{sessionId:c.result.sessionId}).ok);const events=h.sheets['Event Log'],base=incidents(h)[0];for(let i=0;i<100;i++){const row=base.slice(),p=JSON.parse(row[5]);row[0]='X'+i;p.bookingId='X'+i;row[5]=JSON.stringify(p);events.data.push(row);}h.reset();h.ss.getName=()=> 'fixture';h.ctx.createReignArchiveFiles_=()=>({files:[]});h.ctx.verifyReignArchiveFiles_=()=>{};const preview=h.ctx.previewReignClose_(adminRequest());const result=h.post(adminRequest({action:'reignClose',clientRequestId:'close',confirmation:preview.confirmationText}));assert(result.ok,result.error);const marker=h.ctx.eventRowsOfType_('REIGN_PERIOD_CLOSED').at(-1);assert(marker[5].length<5000);assert.equal(JSON.parse(marker[5]).compliance.total,102);});
 test('Historical declaration and correction use trusted archive, current period and no custody mutation',()=>{const h=fixture(),c=h.collect();h.now=Date.parse('2026-10-09T10:01:00Z');assert(h.respond('returned',{sessionId:c.result.sessionId}).ok);const incident=incidents(h)[1],archive={provenance:{sourceSpreadsheetId:h.ctx.LORD_CONFIG.SPREADSHEET_ID},sheets:{}};for(const name of ['Bookings','Sessions','Session Trolleys','Event Log'])archive.sheets[name]={rows:plain(h.sheets[name].data.slice(1))};h.ctx.DriveApp.getFileById=id=>{assert.equal(id,'trusted-file');return{getBlob:()=>({getDataAsString:()=>JSON.stringify(archive)})};};for(const name of ['Bookings','Sessions','Session Trolleys','Event Log'])h.sheets[name].data=h.sheets[name].data.slice(0,1);h.sheets['Event Log'].data.push(['R1','','REIGN_PERIOD_CLOSED',new h.Clock(),'Admin',JSON.stringify({periodId:'R1',closedPeriodId:'INITIAL',archivedAt:new h.Clock().toISOString(),archiveFiles:[{name:'LORD_Archive_fixture.json',id:'trusted-file'}]})]);h.reset();const context=h.get(request({action:'bookingActionContext',bookingId:h.id}));assert(context.ok,context.error);assert(context.data.archived);assert(h.post(adminRequest({action:'incidentResolve',incidentId:incident[0],note:'Historical review'})).ok);assert.equal(h.ctx.complianceIncidents_().historicalReviews.length,1);assert(h.respond('historical_return').result.alreadyRecorded);assert.equal(h.sheets.Sessions.data.length,1);assert.equal(h.ctx.complianceIncidents_().total,0);archive.sheets['Event Log'].rows=archive.sheets['Event Log'].rows.filter(row=>row[0]!==incident[0]);h.reset();assert(h.respond('historical_return').ok);assert.equal(h.ctx.complianceIncidents_().total,1);assert.equal(h.ctx.complianceIncidents_().incidents[0].periodId,'R1');assert.equal(h.sheets.Sessions.data.length,1);});
 test('REIGN movement between prefetch and lock rejects stale archive misses',()=>{const h=fixture();const original=h.ctx.withWriteLock_;h.ctx.withWriteLock_=fn=>{h.sheets['Event Log'].data.push(['RACE','','REIGN_PERIOD_CLOSED',new h.Clock(),'Admin',JSON.stringify({periodId:'RACE',archivedAt:new h.Clock().toISOString()})]);return original(fn);};const result=h.collect();assert(!result.ok);assert.match(result.error,/REIGN period changed/);assert.equal(incidents(h).length,0);assert.equal(h.sheets.Sessions.data.length,1);});

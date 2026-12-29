@@ -56,7 +56,6 @@ var LORD_CONFIG = Object.freeze({
   // ---- Operational policy ----
   TIME_ZONE: 'Asia/Singapore',
   REFERENCE_CACHE_SECONDS: 3600,
-  REIGN_CLOSE_HOUR: 18,
   SHEETS: Object.freeze({
     SESSIONS: 'Sessions',
     TROLLEYS: 'Session Trolleys',
@@ -4879,16 +4878,6 @@ function closeReignPeriod_(request) {
 }
 
 function assertReignCloseSafe_() {
-  var now = new Date();
-  var hour = Number(Utilities.formatDate(now, LORD_CONFIG.TIME_ZONE, 'H'));
-  if (hour < LORD_CONFIG.REIGN_CLOSE_HOUR) {
-    throw new Error(
-      'REIGN cannot close the current logging period before ' +
-      padNumber_(LORD_CONFIG.REIGN_CLOSE_HOUR, 2) +
-      ':00. This prevents same-day bookings from being archived while operations are still active.'
-    );
-  }
-
   var spreadsheet = getTransactionSpreadsheet_();
   assertSessionSchema_(spreadsheet);
   var sheet = getRequiredSheet_(spreadsheet, LORD_CONFIG.SHEETS.SESSIONS);
@@ -4924,7 +4913,8 @@ function requireReignAdmin_(request) {
 
 function buildReignSnapshot_() {
   var spreadsheet = getTransactionSpreadsheet_();
-  var todayKey = Utilities.formatDate(new Date(), LORD_CONFIG.TIME_ZONE, 'yyyy-MM-dd');
+  var generatedAt = new Date();
+  var todayKey = Utilities.formatDate(generatedAt, LORD_CONFIG.TIME_ZONE, 'yyyy-MM-dd');
   var raw = {};
   for (var i = 0; i < REIGN_CONFIG.TRANSACTION_SHEETS.length; i++) {
     var name = REIGN_CONFIG.TRANSACTION_SHEETS[i];
@@ -4945,7 +4935,7 @@ function buildReignSnapshot_() {
     spreadsheet: spreadsheet,
     spreadsheetId: LORD_CONFIG.SPREADSHEET_ID,
     spreadsheetName: spreadsheet.getName(),
-    generatedAt: new Date(),
+    generatedAt: generatedAt,
     cutoffDate: todayKey,
     sheets: {},
     totalDataRows: 0,
@@ -4975,11 +4965,15 @@ function partitionReignSnapshot_(raw, snapshot) {
   var bi = reignHeaderIndex_(b.headers, 'Booking ID');
   var bd = reignHeaderIndex_(b.headers, 'Booking Date');
   var bsession = reignHeaderIndex_(b.headers, 'Collected Session ID');
+  // Keep today's uncollected bookings and linked events available during operations.
+  var statusIndex = reignHeaderIndex_(b.headers, 'Status');
+  var beforeSweep = Number(Utilities.formatDate(snapshot.generatedAt, LORD_CONFIG.TIME_ZONE, 'H')) < OVERLORD_CONFIG.FORCE_RETURN_HOUR;
   var archiveBookings = [], preserveBookings = [];
   b.rows.forEach(function(row) {
     var id = bi >= 0 ? String(row[bi] || '') : '';
-    var future = bd >= 0 ? reignIsFuture_(row[bd], cutoff) : null;
-    if (future === false) { archiveBookings.push(row); if (id) archivedBookingIds[id] = true; }
+    var date = bd >= 0 ? reignRowKey_(row[bd]) : null;
+    var keepToday = beforeSweep && date === cutoff && (statusIndex < 0 || row[statusIndex] === 'BOOKED');
+    if (date && date <= cutoff && !keepToday) { archiveBookings.push(row); if (id) archivedBookingIds[id] = true; }
     else {
       preserveBookings.push(row); if (id) preservedBookingIds[id] = true;
       if (bsession >= 0 && row[bsession]) preservedSessionIds[String(row[bsession])] = true;
