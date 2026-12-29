@@ -2,11 +2,11 @@ import { Problem } from './classes.mjs';
 import { sanitizeTemplates } from './wa-catalog.mjs';
 
 // Pin the account and sender to Gongshang Primary. Never forward a token to a pagination URL.
-const graph = 'https://graph.facebook.com/v23.0/';
-const account = '971916692625997',
+export const graph = 'https://graph.facebook.com/v23.0/';
+export const account = '971916692625997',
   sender = '1330932803442822';
 export const ready = (env) => Boolean(env.WHATSAPP_ACCESS_TOKEN?.trim());
-function options(env) {
+export function options(env) {
   return {
     redirect: 'error',
     signal: AbortSignal.timeout(10000),
@@ -52,7 +52,58 @@ export async function retrieve(env, send = fetch) {
     502,
   );
 }
-export async function submit(env, to, template, send = fetch) {
+export const schoolMenu = {
+  type: 'list',
+  body: {
+    text: '*This number is no longer actively manned by staff member*\n\nGongshang Primary WhatsApp Notifier. Please select an action:',
+  },
+  action: {
+    button: 'School contact menu',
+    sections: [
+      {
+        title: 'School services',
+        rows: [
+          {
+            id: 'gsis_report_absence',
+            title: '1. Report Absence',
+            description: 'Open the current relief system',
+          },
+          {
+            id: 'gsis_urgent',
+            title: '2. Urgent Message',
+            description: 'Type a message for the Relief Team',
+          },
+          { id: 'gsis_layout', title: '3. School Layout' },
+          {
+            id: 'gsis_devices',
+            title: '4. Collect / Return ICT',
+            description: 'Open the LORD device portal',
+          },
+          {
+            id: 'gsis_office',
+            title: '5. Call General Office',
+            description: 'Use the ordinary telephone number',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+export function submitMenu(env, to, office, send = fetch) {
+  if (!office) return sendMessage(env, to, { type: 'interactive', interactive: schoolMenu }, send);
+  const contact = {
+    name: { formatted_name: 'Gongshang Primary General Office', first_name: 'General Office' },
+    org: { company: 'Gongshang Primary School' },
+    phones: [{ phone: office, type: 'WORK' }],
+  };
+  return sendMessage(env, to, { type: 'contacts', contacts: [contact] }, send);
+}
+
+export function submit(env, to, template, send = fetch) {
+  return sendMessage(env, to, { type: 'template', template }, send);
+}
+async function sendMessage(env, to, payload, send) {
   try {
     const response = await send(graph + sender + '/messages', {
       ...options(env),
@@ -61,8 +112,7 @@ export async function submit(env, to, template, send = fetch) {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
         to,
-        type: 'template',
-        template,
+        ...payload,
       }),
     });
     const result = await response.json();

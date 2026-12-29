@@ -1,0 +1,102 @@
+// The latest visible revision for each date anchors acknowledgement and reminder identity.
+// Hidden edits cannot invalidate an acknowledgement for an unchanged set of duties.
+import { rowKey, startFor } from './wa-roster.mjs';
+import { preferences } from './wa-settings.mjs';
+import { noticeRoster } from './suite-roster-storage.mjs';
+import { Problem } from './classes.mjs';
+
+export function setupAcknowledgements(sql) {
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS roster_duty_basis(day TEXT PRIMARY KEY, publication TEXT, origins TEXT)',
+  );
+}
+
+function published(data) {
+  return new Map((data.archive || []).map((record) => [record.date, record]));
+}
+
+function duties(rows) {
+  const grouped = new Map();
+  for (const row of rows || []) {
+    if (!row.coverStaffId) continue;
+    if (!grouped.has(row.coverStaffId)) grouped.set(row.coverStaffId, []);
+    grouped.get(row.coverStaffId).push(rowKey(row));
+  }
+  return new Map([...grouped].map(([id, keys]) => [id, JSON.stringify(keys.sort())]));
+}
+
+function basis(sql, date) {
+  const [record] = sql.exec('SELECT publication,origins FROM roster_duty_basis WHERE day=?', date);
+  return {
+    publication: record?.publication,
+    origins: new Map(record ? JSON.parse(record.origins) : []),
+  };
+}
+
+export function dutyOrigins(sql, date, publication) {
+  const saved = basis(sql, date);
+  return saved.publication === publication ? saved.origins : new Map();
+}
+
+// Runs in the Roster save transaction, including while WhatsApp is switched off.
+export function carryAcknowledgements(sql, previous, next) {
+  const old = published(previous);
+  for (const [date, record] of published(next)) {
+    const before = old.get(date);
+    if (
+      next.visibility?.[date] !== true ||
+      (previous.visibility?.[date] === true && before?.id === record.id)
+    )
+      continue;
+    const saved = basis(sql, date);
+    if (saved.publication === record.id) continue;
+    const last = saved.publication
+      ? previous.archive?.find((r) => r.date === date && r.id === saved.publication)
+      : previous.visibility?.[date]
+        ? before
+        : null;
+    const prior = duties(last?.rows);
+    const origins = [];
+    for (const [staff, signature] of duties(next.published?.[date])) {
+      const same = prior.get(staff) === signature;
+      if (same)
+        sql.exec(
+          'INSERT OR IGNORE INTO wa_ack(publication,staff,at) SELECT ?,staff,at FROM wa_ack WHERE publication=? AND staff=?',
+          record.id,
+          last.id,
+          staff,
+        );
+      const origin = same ? saved.origins.get(staff) || last : record;
+      origins.push([staff, { id: origin.id, at: origin.at }]);
+    }
+    sql.exec(
+      'INSERT OR REPLACE INTO roster_duty_basis VALUES(?,?,?)',
+      date,
+      record.id,
+      JSON.stringify(origins),
+    );
+  }
+}
+
+// Only today's visible, imminent, unacknowledged relief. Never inspect draft assignments.
+export function rosterWarnings(sql, user, now = Date.now()) {
+  const date = new Date(now + 480 * 60000).toISOString().slice(0, 10);
+  const data = noticeRoster(sql, date, date);
+  if (!['admin', 'power'].includes(user.role) && !data.onDuty?.[date]?.includes(user.email))
+    throw new Problem('Only managers or today’s duty officers can review reminders.', 403);
+  const publication = published(data).get(date);
+  const pending = [];
+  if (data.visibility?.[date] === true && publication) {
+    const { periodStarts, escalationMinutes } = preferences(sql).timing;
+    const ack = new Set(
+      [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?', publication.id)].map((r) => r.staff),
+    );
+    for (const row of data.published?.[date] || []) {
+      if (!row.coverStaffId || ack.has(row.coverStaffId)) continue;
+      const start = startFor(row, date, periodStarts);
+      if (start > now && start - now <= escalationMinutes * 60000)
+        pending.push({ name: row.cover, period: row.period, minutes: Math.ceil((start - now) / 60000) });
+    }
+  }
+  return { date, pending };
+}

@@ -15,6 +15,7 @@ function fixture(t) {
     },
   };
   sql.exec('CREATE TABLE publications(data TEXT NOT NULL)');
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
   return new Suite(sql, {
     ADMIN_EMAILS: 'admin@gsps.edu.sg,second@gsps.edu.sg',
   });

@@ -40,6 +40,7 @@ async function api(action, body) {
     clearSession();
     throw Error('Sign in again.');
   }
+  if (res.ok && action==='whatsapp' && body?.operation==='inboxMedia') return res.blob();
   const result = await res.json();
   if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), { status: res.status });
   return result;
@@ -77,9 +78,13 @@ async function start() {
         ctx.data = saved.data;
         if (app === 'roster') {
           ctx.waDuties = saved.waDuties;
+          ctx.exchange = saved.exchange;
+          ctx.timetableAbsences = saved.timetableAbsences;
+          ctx.rosterInbox = saved.rosterInbox;
           ctx.rosterSummary = saved.rosterSummary;
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
+          ctx.adHocContacts = saved.adHocContacts || [];
         }
         ctx.revision = saved.revision;
         status('Saved');

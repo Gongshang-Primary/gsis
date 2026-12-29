@@ -1,3 +1,4 @@
+import { configuredSchoolDay } from './suite-roster-days.mjs';
 // Pure notification planning. No provider calls, writes or tokens generated here.
 // Timing follows shared/roster-operations.js and the V1 final run split.
 import { display, schedule, inspectCapacity, periods } from '../public/suite-roster-policy.js';
@@ -34,9 +35,13 @@ const startMinutes = (raw) => {
     return Number(raw.slice(0, 2)) * 60 + Number(raw.slice(3));
   return null;
 };
-function startFor(r, date, starts) {
+export function startFor(r, date, starts) {
   const n = startMinutes(
-    starts?.[r.period] ?? r.startMinutes ?? r.timeStart ?? defaultPeriodStarts[r.period],
+    starts?.[r.period] ??
+      starts?.['P' + r.period] ??
+      r.startMinutes ??
+      r.timeStart ??
+      defaultPeriodStarts[r.period],
   );
   return n === null ? null : dayStart(date) + n * minute;
 }
@@ -46,7 +51,13 @@ const sorted = (rows) =>
 function line(r, date, starts) {
   const at = startFor(r, date, starts);
   return clean(
-    ['P' + r.period, at === null ? '' : time(at), r.subject, r.className, r.venue && 'at ' + r.venue]
+    [
+      'P' + r.period,
+      at === null ? '' : time(at),
+      r.subject,
+      r.className,
+      r.venue && 'at ' + r.venue,
+    ]
       .filter(Boolean)
       .join(' '),
   );
@@ -58,8 +69,24 @@ function summary(values) {
 }
 // A renamed teacher or an operational note does not change an assignment.
 // A new class, time, subject, venue or teacher does.
-const rowKey = (r) => JSON.stringify([r.period, r.subject, r.className, r.venue || '', r.coverStaffId]);
+export const rowKey = (r) =>
+  JSON.stringify([r.period, r.subject, r.className, r.venue || '', r.coverStaffId]);
 const keyFor = (...parts) => parts.map((x) => encodeURIComponent(String(x))).join(':');
+export function rosterChangeDates(data, previous, today) {
+  const dates = new Set();
+  const latest = new Map((data.archive || []).map((r) => [r.date, r.id]));
+  const prior = new Map((previous.archive || []).map((r) => [r.date, r.id]));
+  for (const date of Object.keys(data.days || {})) {
+    if (
+      date >= today &&
+      (data.visibility?.[date] !== previous.visibility?.[date] ||
+        latest.get(date) !== prior.get(date) ||
+        JSON.stringify(data.days[date]) !== JSON.stringify(previous.days?.[date]))
+    )
+      dates.add(date);
+  }
+  return [...dates].sort();
+}
 
 export function noticeDirectory(contacts) {
   const records =
@@ -79,8 +106,17 @@ export function noticeDirectory(contacts) {
     const id = p.staffId || p.id,
       mail = email(p.email || p.emails?.gsps);
     const phone = clean(p.mobile).replace(/[ +()-]/g, '');
-    const mobile = /^[89]\d{7}$/.test(phone) ? '65' + phone : /^65[89]\d{7}$/.test(phone) ? phone : '';
-    const r = { id: id || mail, email: mail, mobile, name: clean(p.ttbName || p.name || p.statutoryName) };
+    const mobile = /^[89]\d{7}$/.test(phone)
+      ? '65' + phone
+      : /^65[89]\d{7}$/.test(phone)
+        ? phone
+        : '';
+    const r = {
+      id: id || mail,
+      email: mail,
+      mobile,
+      name: clean(p.ttbName || p.name || p.statutoryName),
+    };
     put(byStaff, id, r);
     put(byEmail, mail, r);
     put(byMobile, mobile, r);
@@ -98,6 +134,8 @@ function context(o) {
     previous = {},
     baseUrl = 'https://gsis.gsps.edu.sg/v2/roster/',
     periodStarts,
+    reminderMinutes = 20,
+    escalationMinutes = 10,
     contacts,
   } = o;
   if (
@@ -121,19 +159,27 @@ function context(o) {
     throw Error('A secure Roster URL is required.');
   url.searchParams.set('date', date);
   const records = (data.archive || []).filter((x) => x.date === date);
-  if (records.length && data.visibility?.[date]) url.searchParams.set('publication', records.at(-1).id);
+  if (records.length && data.visibility?.[date])
+    url.searchParams.set('publication', records.at(-1).id);
   const link = url.href;
   const emit = (templateKey, id, detail, identity, options = {}) => {
     const recipient = resolver(id, options.smc);
     if (!recipient) {
-      o.onBlocked?.({ date, templateKey, id, reason: 'Missing, inactive or ambiguous contact or mobile.' });
+      o.onBlocked?.({
+        date,
+        templateKey,
+        id,
+        reason: 'Missing, inactive or ambiguous contact or mobile.',
+      });
       return;
     }
     const key = keyFor('roster', date, identity, recipient.id);
     if (used.has(key)) return;
     const quiet = clock >= 1290 || clock < 345;
     const dueAt =
-      quiet && !options.urgent ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute : now;
+      quiet && !options.urgent
+        ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute
+        : now;
     const expiresAt = options.expiresAt ?? start + 1440 * minute;
     if (expiresAt <= dueAt) return;
     used.add(key);
@@ -151,7 +197,11 @@ function context(o) {
       dueAt,
       expiresAt,
       urgent: !!options.urgent,
-      ...(options.ackStaffId ? { ackStaffId: options.ackStaffId } : {}),
+
+      ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
+      ...(options.ackStaffId
+        ? { ackStaffId: options.ackStaffId, dutyOrigin: options.dutyOrigin }
+        : {}),
     });
   };
   const smc = (templateKey, detail, identity, options = {}) => {
@@ -168,6 +218,8 @@ function context(o) {
     start,
     day,
     starts,
+    reminderMinutes,
+    escalationMinutes,
     jobs,
     emit,
     smc,
@@ -198,7 +250,7 @@ function publication(c, o) {
       .sort((a, b) => a - b)[0];
     const changed = removed.length > 0;
     const peer = removed.some((r) => r.origin === 'peer');
-    const urgent = !changed && first > now && minutes(now, first) <= 20;
+    const urgent = !changed && first > now && minutes(now, first) <= c.reminderMinutes;
     const text = summary([
       ...removed.map((r) => 'Cancelled ' + line(r, date, starts)),
       ...added.map((r) => (changed ? 'Added ' : '') + line(r, date, starts)),
@@ -241,7 +293,8 @@ function currentDay(c) {
   const health = !capacity.usable
     ? 'Capacity not verified. Check weekly R.'
     : low.length
-      ? 'Eligible choices by period: ' + summary(low.map((x) => 'P' + x.period + ' = ' + x.green.length))
+      ? 'Eligible choices by period: ' +
+        summary(low.map((x) => 'P' + x.period + ' = ' + x.green.length))
       : 'No low capacity periods.';
   const totals =
     new Set(c.day.absences.map((a) => a.staff)).size +
@@ -270,13 +323,18 @@ function rosterChange(c) {
     const published = !!previous.published?.[date];
     const emergency = !old && published && clock < 840;
     const started = periods(a.periods).some((period) => startFor({ period }, date, starts) <= now);
-    if (!emergency && ((!old && published) || !((clock >= 390 && clock <= 450) || started))) continue;
+    if (!emergency && ((!old && published) || !((clock >= 390 && clock <= 450) || started)))
+      continue;
     if (old)
       smc(
         'smc_attention',
         {
           attention_details:
-            'Absence periods changed for ' + clean(staff?.name) + '. Review cover for P' + a.periods + '.',
+            'Absence periods changed for ' +
+            clean(staff?.name) +
+            '. Review cover for P' +
+            a.periods +
+            '.',
           roster_status_url: link,
         },
         'absence-edit:' + a.id + ':' + a.staff + ':' + a.periods,
@@ -289,8 +347,9 @@ function rosterChange(c) {
       {
         new_absence_count: alerts.length,
         additional_periods_allocation_summary:
-          summary(alerts.map((a) => day.staff.find((p) => p.id === a.staff)?.name + ' P' + a.periods)) +
-          ' needs review.',
+          summary(
+            alerts.map((a) => day.staff.find((p) => p.id === a.staff)?.name + ' P' + a.periods),
+          ) + ' needs review.',
         roster_plan_url: link,
       },
       'absences:' +
@@ -328,21 +387,36 @@ function rosterChange(c) {
 }
 function scheduled(c, o) {
   const { data, date, day, now, today, clock, latest, start, link, starts, smc, emit } = c;
-  if (!day || o.schoolDay === false) return;
-  if (date === today && latest && data.visibility?.[date] === true) {
+  const { reminderMinutes, escalationMinutes } = c;
+  if (o.schoolDay === false) return;
+  if (!day) return;
+  if (day && date === today && latest && data.visibility?.[date] === true) {
     const ack = (o.acknowledgements || data.acknowledgements || {})[latest.id] || {};
     for (const row of data.published[date] || []) {
       const id = row.coverStaffId;
-      if (!id || ack[id] === true || Number.isFinite(ack[id]) || Number.isFinite(Date.parse(ack[id])))
+      if (
+        !id ||
+        ack[id] === true ||
+        Number.isFinite(ack[id]) ||
+        Number.isFinite(Date.parse(ack[id]))
+      )
         continue;
       const at = startFor(row, date, starts);
-      if (at === null || at <= now || at - now > 20 * minute) continue;
+      if (
+        at === null ||
+        at <= now ||
+        at - now > Math.max(reminderMinutes, escalationMinutes) * minute
+      )
+        continue;
       const left = minutes(now, at),
         detail = line(row, date, starts),
-        identity = latest.id + ':' + row.id + ':' + id;
+        origin = o.origins?.get(id) || latest,
+        identity = origin.id + ':' + row.period + ':' + id;
       // Keep one deduplication key across the normal and urgent windows.
       // The first publication itself may already have been an urgent alert.
-      if (Date.parse(latest.at) < at - 20 * minute)
+      // Approved fixed templates say "20 minutes" and "10 minutes" literally.
+      // Other times need the dynamic template under the same reminder setting.
+      if (left <= reminderMinutes && Date.parse(origin.at) < at - reminderMinutes * minute)
         emit(
           left === 20 ? 'relief_reminder' : 'relief_urgent',
           id,
@@ -353,23 +427,28 @@ function scheduled(c, o) {
               : { lesson_period_start_venue: detail, minutes_remaining: left }),
           },
           'reminder:' + identity,
-          { expiresAt: at, ackStaffId: id },
+          { expiresAt: at, ackStaffId: id, dutyOrigin: origin.id, ruleKey: 'relief_reminder' },
         );
-      if (left <= 10)
+      if (left <= escalationMinutes)
         smc(
           left === 10 ? 'relief_unacknowledged' : 'relief_urgent_smc',
           {
             assigned_teacher_name: row.cover,
             lesson_period_start_venue: detail,
             roster_status_url: link,
-            ...(left < 10 ? { minutes_remaining: left } : {}),
+            ...(left !== 10 ? { minutes_remaining: left } : {}),
           },
           'escalation:' + identity,
-          { expiresAt: at, ackStaffId: id },
+          {
+            expiresAt: at,
+            ackStaffId: id,
+            dutyOrigin: origin.id,
+            ruleKey: 'relief_unacknowledged',
+          },
         );
     }
   }
-  if (date === today && clock === 390) {
+  if (configuredSchoolDay(day) && date === today && clock === 390) {
     const final = (data.runs || []).some(
       (r) =>
         r.date === date &&
@@ -398,7 +477,11 @@ function scheduled(c, o) {
     else
       smc(
         'relief_final',
-        { allocation_summary: state.totals, relief_health_summary: state.health, roster_plan_url: link },
+        {
+          allocation_summary: state.totals,
+          relief_health_summary: state.health,
+          roster_plan_url: link,
+        },
         'final-outcome',
       );
     return;
@@ -410,20 +493,24 @@ function scheduled(c, o) {
     clock % 30 === 0;
   const morning = date === today && [345, 360, 375].includes(clock);
   if (!evening && !morning) return;
-  const state = currentDay(c);
-  const key = (evening ? 'evening' : 'morning') + ':' + state.totals + ':' + state.health;
+  const { totals = '', health } = currentDay(c);
+  const report = totals;
+  const key = (evening ? 'evening' : 'morning') + ':' + totals + ':' + health;
   if (evening)
     smc(
       'relief_evening',
-      { absence_allocation_uncovered_summary: state.totals + ' ' + state.health, roster_plan_url: link },
+      {
+        absence_allocation_uncovered_summary: report + ' ' + health,
+        roster_plan_url: link,
+      },
       key,
     );
   else
     smc(
       'relief_morning',
       {
-        overnight_absence_allocation_summary: state.totals,
-        relief_health_summary: state.health,
+        overnight_absence_allocation_summary: report,
+        relief_health_summary: health,
         roster_plan_url: link,
       },
       key,
@@ -458,7 +545,13 @@ function eventNotice(c, o) {
     case 'absence_on_behalf_request': {
       if (e.status !== 'pending' || !Number.isFinite(e.expiresAt) || e.expiresAt <= c.now) return;
       const requester = resolver(e.requesterId);
-      if (!requester) return;
+      if (!requester)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.requesterId,
+          reason: 'Check requesting teacher contact.',
+        });
       const field = e.type === 'mutual_request' ? 'lessons_and_periods' : 'absence_details';
       recipients(
         { requesting_teacher_name: requester.name, [field]: text('summary'), ...privateLink() },
@@ -481,17 +574,28 @@ function eventNotice(c, o) {
       if (!latest || latest.id !== e.publicationId || !data.visibility?.[date]) return;
       const row = latest.rows.find((r) => r.id === e.rowId);
       const teacher = resolver(e.absentStaffId);
+      if (!teacher?.email)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.absentStaffId,
+          reason: 'Check absent teacher contact.',
+        });
       const demand = c.day && schedule(c.day).demands.find((d) => d.id === e.rowId);
-      if (!row?.coverStaffId || !teacher || !demand?.absentStaffIds.includes(e.absentStaffId)) return;
+      if (!row?.coverStaffId || !teacher || !demand?.absentStaffIds.includes(e.absentStaffId))
+        return;
       const at = startFor(row, date, starts);
       if (at !== null && at <= c.now) return;
       recipients(
         {
           class: row.className,
-          period_and_time: 'P' + row.period + (at === null ? '' : ' ' + time(at)),
+          period_and_time:
+            (e.rowIds || [row.id])
+              .map((id) => 'P' + latest.rows.find((r) => r.id === id).period)
+              .join(', ') + (at === null ? '' : ' · ' + time(at)),
           conditional_instruction: text('instruction'),
           absent_teacher_name: teacher.name,
-          absent_teacher_contact: teacher.mobile,
+          absent_teacher_contact: link + '#Duties',
         },
         [row.coverStaffId],
         { expiresAt: at ?? undefined },
@@ -535,9 +639,16 @@ function eventNotice(c, o) {
     case 'stapler_request':
     case 'stapler_decision': {
       const requester = resolver(e.requesterId);
-      if (!requester) return;
+      if (!requester)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.requesterId,
+          reason: 'Check requesting teacher contact.',
+        });
       const ask = e.type === 'stapler_request';
-      if (ask ? e.status !== 'pending' : !['approved', 'declined', 'rejected'].includes(e.status)) return;
+      if (ask ? e.status !== 'pending' : !['approved', 'declined', 'rejected'].includes(e.status))
+        return;
       recipients(
         {
           requesting_teacher_name: requester.name,
@@ -567,6 +678,7 @@ export function rosterNotices(options) {
       (!c.previous.visibility?.[c.date] || !c.previous.archive?.some((r) => r.id === c.latest.id))
     )
       publication(c, options);
+
     rosterChange(c);
   } else throw Error('Unknown roster notification mode.');
   return c.jobs;

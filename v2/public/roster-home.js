@@ -10,6 +10,8 @@ const tasks = [
   ['Absences', 'Absences by date', 'absences-date', 'Absences', 'manage'],
   ['Manage ad hoc relief', 'Manage ad hoc relief', 'relief-adhoc', 'Relief', 'duty'],
   ['Download', 'Download STAPLER', 'stapler', 'Timetable'],
+  ['WhatsApp Inbox', 'WhatsApp Inbox', 'whatsapp-inbox', 'WhatsApp', 'inbox'],
+  ['WhatsApp settings', 'WhatsApp settings', 'system-config', 'WhatsApp', 'power'],
   ['WhatsApp dispatch', 'WhatsApp dispatch', 'whatsapp-inbox', 'WhatsApp', 'power'],
   ['Capacity', 'Check availability', 'availability', 'Relief', 'duty'],
   ['Timetable', 'Timetable', 'timetable', 'Timetable', 'duty'],
@@ -17,6 +19,7 @@ const tasks = [
   ['Workload', 'Workload', 'statistics', 'Relief', 'duty'],
   ['Staff', 'Staff', 'baseline', 'Timetable', 'duty'],
   ['Duties', 'My Relief Duties', 'relief-duties', 'Relief'],
+  ['Lesson cover', 'Lesson cover', 'custom-notifications', 'Relief'],
   ['Relief calculations', 'Relief calculations', 'allocation-learning', 'Relief'],
   ['Duty roster', 'SMC Duty Roster', 'smc-duty', 'Relief', 'power'],
   ['Settings', 'System config', 'system-config', 'Settings'],
@@ -28,7 +31,7 @@ const tasks = [
   ['WhatsApp testing', 'WhatsApp testing', 'whatsapp-readiness', 'WhatsApp', 'power'],
 ];
 
-export function pages(editor, manager) {
+export function pages(editor, manager, inbox = manager, exchange = false) {
   return tasks
     .map(([key, label, icon, section, access], index) => ({
       key,
@@ -38,9 +41,17 @@ export function pages(editor, manager) {
       access,
       primary: index < 8,
     }))
+    .filter(({ key }) => key !== 'Lesson cover' || exchange)
     .filter(
       ({ access }) =>
-        !access || (access === 'duty' ? editor : access === 'power' ? manager : manager || editor),
+        !access ||
+        (access === 'inbox'
+          ? inbox
+          : access === 'duty'
+            ? editor
+            : access === 'power'
+              ? manager
+              : manager || editor),
     );
 }
 
@@ -52,13 +63,16 @@ const descriptions = {
   Absences: 'Review school absences by date range',
   'Manage ad hoc relief': 'Select external relief teachers for a date',
   Download: 'Suspended Timetable Advance PLannER',
+  'WhatsApp Inbox': 'Read, assign and reply to messages',
+  'WhatsApp settings': 'Set message rules and school links',
   'WhatsApp dispatch': 'Review school messages and delivery status',
   Capacity: 'Find available relief teachers by period',
   Timetable: 'View and export teacher, class or TG timetables',
   Updates: 'View published relief for a school day',
   Workload: 'Explore and export relief statistics',
   Staff: 'Manage your teachers, availability and opening balances',
-  Duties: 'Your published duties and colleague requests',
+  Duties: 'Your published relief and lesson instructions',
+  'Lesson cover': 'Ask a colleague, reply to requests or leave instructions',
   'Relief calculations': 'Your calculations and current business rules',
   'Duty roster': 'Choose duty members and duty dates',
   Settings: 'View subject rules and automatic allocation settings',
@@ -124,22 +138,25 @@ export function home(ui, ctx, items, go, date, day, editor) {
   } else mine.textContent = 'You have no relief duty ' + when + '.';
   const duty = el('p', null, 'home-duty');
   const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
-  duty.append(
-    officers.length
-      ? 'SMC doing Relief Allocation: ' + officers.join(', ') + '. '
-      : 'No SMC assigned to Relief Allocation ' + when + '. ',
-  );
+  duty.append('SMC doing Relief Allocation: ' + officers.join(', ') + '. ');
   const contacts = el('a', 'Contacts');
   contacts.href = '/contacts/';
   contacts.target = '_blank';
   contacts.rel = 'noopener';
-  duty.append('Visit ', contacts, ' for ', officers.length ? 'their' : 'staff', ' contact numbers.');
+  duty.append('Visit ', contacts, ' for their contact numbers.');
   page.append(heading, mine);
-  if (state?.officers || officers.length) page.append(duty);
+  if (officers.length) page.append(duty);
   page.append(...ui.tools.children);
   for (const primary of [true, false]) {
-    const grid = el('div', null, 'function-grid roster-grid' + (primary ? ' priority-functions' : ''));
-    grid.setAttribute('aria-label', primary ? 'Primary Roster functions' : 'Other Roster functions');
+    const grid = el(
+      'div',
+      null,
+      'function-grid roster-grid' + (primary ? ' priority-functions' : ''),
+    );
+    grid.setAttribute(
+      'aria-label',
+      primary ? 'Primary Roster functions' : 'Other Roster functions',
+    );
     for (const item of items.filter((i) => i.primary === primary && i.key !== 'Lessons')) {
       const tile = button(
         '',
@@ -164,7 +181,11 @@ export function home(ui, ctx, items, go, date, day, editor) {
         tile.append(
           el(
             'span',
-            item.access === 'duty' ? 'SMC' : item.access === 'power' ? 'Power / Admin' : 'SMC / Power',
+            item.access === 'duty'
+              ? 'SMC'
+              : item.access === 'power'
+                ? 'Power / Admin'
+                : 'SMC / Power',
             'access-label',
           ),
         );
@@ -182,7 +203,8 @@ export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
   const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
   if (!nav.isConnected) ui.tabs.append(nav);
-  if (!['Report', 'Mine', 'Absences', 'Timetable'].includes(tab)) ui.tabs.append(el('h2', item.label));
+  if (!['Report', 'Mine', 'Absences', 'Timetable'].includes(tab))
+    ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],
     Mine: ['Report', 'Absences'],
@@ -190,9 +212,12 @@ export function breadcrumb(ui, items, tab, go) {
     Relief: ['Relief periods', 'Manage ad hoc relief', 'Notify'],
     Notify: ['Relief', 'Archive'],
     Updates: ['Duties', 'Requests'],
-    Duties: ['Updates', 'Requests'],
-    'WhatsApp dispatch': ['WhatsApp testing'],
-    'WhatsApp testing': ['WhatsApp dispatch'],
+    Duties: ['Lesson cover', 'Updates', 'Requests'],
+    Requests: ['Lesson cover'],
+    'Lesson cover': ['Duties', 'Requests'],
+    ...(tab.startsWith('WhatsApp ')
+      ? { [tab]: items.filter((i) => i.section === 'WhatsApp' && i.key !== tab).map((i) => i.key) }
+      : {}),
     Timetable: ['Staff', 'Relief periods'],
     Staff: ['Timetable'],
     Lessons: ['Timetable', 'Staff', 'Relief periods'],

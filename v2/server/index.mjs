@@ -1,4 +1,6 @@
-import { nextDispatch, dispatch } from './wa.mjs';
+import { webhook } from './wa-inbox.mjs';
+import { nextDraftAlarm, runScheduledDraft } from './suite-roster-scheduler.mjs';
+import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
 import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
@@ -26,14 +28,15 @@ const workspaceAssets = new Map([
   ['/', '/home'],
   ['/v2/', '/home'],
   ['/v2/home.js', '/home.js'],
-  ['/v2/roster-classic.css','/roster-classic.css'],
-  ['/v2/roster-logo.png','/roster-logo.png'],
+  ['/v2/roster-classic.css', '/roster-classic.css'],
+  ['/v2/roster-logo.png', '/roster-logo.png'],
   ['/v2/gsps-calendar-logo.png', '/gsps-calendar-logo.png'],
 ]);
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/v2/roster/api/whatsapp/webhook') return schoolStore(env).fetch(request);
     if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
     if (url.pathname === '/v2/api/login' || url.pathname === '/v2/api/logout')
       return loginAction(request, env, url.pathname.split('/').at(-1), 'home');
@@ -70,8 +73,14 @@ export default {
       );
       return response;
     }
-    if (/^\/v2\/(contacts|deploy)\/?$/.test(url.pathname) && ['GET', 'HEAD'].includes(request.method))
-      return Response.redirect(url.origin + '/' + url.pathname.split('/')[2] + '/' + url.search, 302);
+    if (
+      /^\/v2\/(contacts|deploy)\/?$/.test(url.pathname) &&
+      ['GET', 'HEAD'].includes(request.method)
+    )
+      return Response.redirect(
+        url.origin + '/' + url.pathname.split('/')[2] + '/' + url.search,
+        302,
+      );
     if (url.pathname.startsWith('/v2/')) {
       url.pathname = url.pathname.slice(3);
       const name = url.pathname.split('/')[1];
@@ -82,7 +91,8 @@ export default {
     if (isApp(app)) return suiteFetch(request, env, app);
     if (url.pathname === '/contacts' || url.pathname.startsWith('/contacts/'))
       return contactsFetch(request, env);
-    if (url.pathname !== '/deploy' && !url.pathname.startsWith('/deploy/')) return fail('Not found.', 404);
+    if (url.pathname !== '/deploy' && !url.pathname.startsWith('/deploy/'))
+      return fail('Not found.', 404);
     if (url.pathname === prefix + 'login' || url.pathname === prefix + 'logout')
       return loginAction(request, env, url.pathname.slice(prefix.length));
     const identity = await authenticate(request, env);
@@ -97,7 +107,9 @@ export default {
     if (url.pathname.startsWith(prefix)) {
       const origin = request.headers.get('Origin');
       if (
-        (origin || (env.GOOGLE_CLIENT_ID && (request.method === 'POST' || request.headers.has('Upgrade')))) &&
+        (origin ||
+          (env.GOOGLE_CLIENT_ID &&
+            (request.method === 'POST' || request.headers.has('Upgrade')))) &&
         origin !== url.origin
       )
         return fail('Origin rejected.', 403);
@@ -136,20 +148,31 @@ export class School extends DurableObject {
     this.suite = ctx.storage.transactionSync(() => new Suite(this.sql, env));
     this.store = new Store(ctx.storage.sql);
     this.contacts = ctx.storage.transactionSync(() => new Contacts(this.sql, this.store, env));
-    this.uat =
-      !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') &&
-      ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
+    this.v2Workspace = ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
+    this.uat = !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') && this.v2Workspace;
     if (this.uat) ctx.storage.transactionSync(() => prepareWorkspace(this.store));
+    // Existing V2 workspaces also need a first wake after the upgrade. Preserve
+    // an earlier alarm for editing locks or the dispatch queue.
+    if (this.v2Workspace)
+      ctx.blockConcurrencyWhile(async () => {
+        const next = nextDraftAlarm(this.sql);
+        if (Number.isFinite(next) && next < ((await ctx.storage.getAlarm()) ?? Infinity))
+          await ctx.storage.setAlarm(next);
+      });
   }
 
   // Internal binding RPC only. Never exposed by the HTTP router.
   priorDrafts() {
-    if (!this.ctx.id.equals(this.env.SCHOOL.idFromName('school'))) throw Error('Invalid migration source.');
-    return [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
+    if (!this.ctx.id.equals(this.env.SCHOOL.idFromName('school')))
+      throw Error('Invalid migration source.');
+    return [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) =>
+      JSON.parse(r.data),
+    );
   }
 
   async archiveOldWorkspace() {
-    if (this.sql.exec("SELECT step FROM workspace_setup WHERE step='prior plans'").toArray().length) return;
+    if (this.sql.exec("SELECT step FROM workspace_setup WHERE step='prior plans'").toArray().length)
+      return;
     const plans = await this.env.SCHOOL.getByName('school').priorDrafts();
     this.ctx.storage.transactionSync(() => saveEarlierPlans(this.sql, plans));
   }
@@ -215,7 +238,18 @@ export class School extends DurableObject {
     }
     this.sendLocks();
   }
+  rosterInbox(email) {
+    return rosterInbox(this.sql, this.suite.role('roster', email), email);
+  }
+  inboxAlert(event) {
+    return inboxAlert(this, event);
+  }
   async fetch(request) {
+    if (new URL(request.url).pathname === '/v2/roster/api/whatsapp/webhook') {
+      const response = await webhook(this, request);
+      if (request.method === 'POST' && response.ok) await this.scheduleExpiry();
+      return response;
+    }
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const [, app, api, op] = url.pathname.split('/');
@@ -233,12 +267,18 @@ export class School extends DurableObject {
         return fail('Session expired.', 401);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, ['calendar']);
-      server.serializeAttachment({ module: app, sessionId, email: user.email, expires: exp * 1000 });
+      server.serializeAttachment({
+        module: app,
+        sessionId,
+        email: user.email,
+        expires: exp * 1000,
+      });
       const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='calendar'");
       server.send(JSON.stringify({ type: 'calendar', revision: row?.revision || 0 }));
       return new Response(null, { status: 101, webSocket: client });
     }
-    if (isApp(app) && api === 'api') return suiteRequest(this, request, { user, sessionId }, app, op);
+    if (isApp(app) && api === 'api')
+      return suiteRequest(this, request, { user, sessionId }, app, op);
     if (url.pathname.startsWith('/contacts/api/')) {
       const action = url.pathname.slice('/contacts/api/'.length);
       try {
@@ -292,15 +332,18 @@ export class School extends DurableObject {
           return fail('Session expired.', 401);
       }
       const response = json(this.state(user));
-      if (sessionId) response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
+      if (sessionId)
+        response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;
     }
     const lookup = ['older', 'details', 'points', 'backup', 'editions'].includes(action);
-    if (!lookup && action !== 'users' && !operations.includes(action)) return fail('Not found.', 404);
+    if (!lookup && action !== 'users' && !operations.includes(action))
+      return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
     if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')))
       return fail('JSON required.', 415);
-    if (Number(request.headers.get('Content-Length')) > 2_000_000) return fail('Request too large.', 413);
+    if (Number(request.headers.get('Content-Length')) > 2_000_000)
+      return fail('Request too large.', 413);
     let body;
     try {
       const raw = await request.text();
@@ -316,15 +359,23 @@ export class School extends DurableObject {
       )
         return fail('Session expired.', 401);
       if (action === 'users') {
-        const changed = this.ctx.storage.transactionSync(() => this.members.apply(user.email, body));
-        this.closeSessions((session) => !session.module && changed.includes(session.email), 'Access changed');
+        const changed = this.ctx.storage.transactionSync(() =>
+          this.members.apply(user.email, body),
+        );
+        this.closeSessions(
+          (session) => !session.module && changed.includes(session.email),
+          'Access changed',
+        );
         this.send({ type: 'changed' });
         if (changed.includes(user.email)) return json({ signedOut: true });
         return json(this.state(user));
       }
-      if (lookup) return json(this.ctx.storage.transactionSync(() => extra(this.sql, user, action, body)));
+      if (lookup)
+        return json(this.ctx.storage.transactionSync(() => extra(this.sql, user, action, body)));
       const locks = this.locks();
-      const state = this.ctx.storage.transactionSync(() => this.store.apply(user, action, body, locks));
+      const state = this.ctx.storage.transactionSync(() =>
+        this.store.apply(user, action, body, locks),
+      );
       this.send({ type: 'changed' });
       return json(this.state(user, state));
     } catch (error) {
@@ -336,7 +387,8 @@ export class School extends DurableObject {
   // A hibernated socket can outlive the Worker version that created it.
   activeSocket(session) {
     return (
-      session?.expires > Date.now() && (!this.env.GOOGLE_CLIENT_ID || isSchoolSession(session.sessionId))
+      session?.expires > Date.now() &&
+      (!this.env.GOOGLE_CLIENT_ID || isSchoolSession(session.sessionId))
     );
   }
   // Socket attachments survive hibernation and contain no draft values.
@@ -426,7 +478,10 @@ export class School extends DurableObject {
         (typeof rowId === 'string' &&
           /^P[1-6]:/.test(rowId) &&
           uuid(rowId.slice(3)) &&
-          (Object.hasOwn(splitFields, field) || field === 'name' || field === 'venueId' || uuid(field))) ||
+          (Object.hasOwn(splitFields, field) ||
+            field === 'name' ||
+            field === 'venueId' ||
+            uuid(field))) ||
         (uuid(rowId) &&
           (field === 'venueId' ||
             fields.includes(field) ||
@@ -460,6 +515,7 @@ export class School extends DurableObject {
 
   async scheduleExpiry() {
     let next = nextDispatch(this.sql, this.env);
+    if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql));
     for (const ws of this.ctx.getWebSockets()) {
       const s = ws.deserializeAttachment();
       if (s?.lock && s.until > Date.now()) next = Math.min(next, s.until);
@@ -470,6 +526,7 @@ export class School extends DurableObject {
   async alarm() {
     this.sendLocks();
     try {
+      if (this.v2Workspace) this.ctx.storage.transactionSync(() => runScheduledDraft(this.sql));
       await dispatch(this);
     } finally {
       await this.scheduleExpiry();

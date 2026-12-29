@@ -37,9 +37,8 @@ export function readRoster(sql) {
     runs: runs.map((id) => get('run/' + id)),
   };
 }
-export function writeRoster(sql, data) {
-  const records = stored(sql);
-  const write = (part, value) => {
+function writer(sql, records) {
+  return (part, value) => {
     const text = JSON.stringify(value);
     if (typeof text !== 'string') throw Error('Invalid Roster record.');
     const old = records.get(part) || [];
@@ -61,6 +60,11 @@ export function writeRoster(sql, data) {
     }
     if (old.length > seq) sql.exec('DELETE FROM suite_roster_data WHERE part=? AND seq>=?', part, seq);
   };
+}
+
+export function writeRoster(sql, data) {
+  const records = stored(sql);
+  const write = writer(sql, records);
   const { days = {}, published = {}, runs = [], archive, ...other } = data;
   const ids = runs.map((r) => r.id);
   const publications = archive?.map((r) => r.id);
@@ -117,4 +121,33 @@ export function noticeRoster(sql, from, until, headersOnly = false) {
     if (index.published.includes(date)) data.published[date] = part('publish/' + date);
   }
   return data;
+}
+
+// A daily alarm must not load or reserialise the school's historical reports.
+// The caller holds the same transaction as the revision and audit updates.
+export function appendDraft(sql, day, report) {
+  const key = 'day/' + day.date;
+  const parts = new Map([['index', []], [key, []]]);
+  for (const { part, content, seq } of sql.exec(
+    "SELECT part,content,seq FROM suite_roster_data WHERE part IN ('index',?) ORDER BY part,seq", key,
+  )) {
+    const chunks = parts.get(part);
+    if (chunks.length !== seq) throw Error('Missing Roster chunk.');
+    chunks.push(content);
+  }
+  const index = JSON.parse(parts.get('index').join(''));
+  if (index.runs.includes(report.id) || !index.days.includes(day.date) || day.date !== report.date)
+    throw Error('Invalid scheduled draft.');
+  if (!index.noticeIndex) {
+    const data = readRoster(sql);
+    data.days[day.date] = day;
+    data.runs.push(report);
+    return writeRoster(sql, data);
+  }
+  index.runs.push(report.id);
+  index.noticeIndex.runs.push({ date: report.date, at: report.at });
+  const write = writer(sql, parts);
+  write(key, day);
+  write('run/' + report.id, report);
+  write('index', index);
 }

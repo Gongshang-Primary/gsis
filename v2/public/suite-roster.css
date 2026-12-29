@@ -364,3 +364,30 @@ body:has(#rosterHome) button.primary:hover:enabled {
     width: 100%;
   }
 }
+.daily-messages {
+  max-height: 58dvh;
+  overflow: auto;
+}
+.daily-messages > div {
+  display: grid;
+  gap: 4px;
+  padding: 10px 6px;
+  border-top: 1px solid #cddce7;
+  overflow-wrap: anywhere;
+}
+.daily-messages button {
+  justify-self: start;
+}
+@media (min-width: 650px) {
+  .daily-messages > div {
+    grid-template-columns: 1fr auto;
+  }
+  .daily-messages > div > :is(span, small) {
+    grid-column: 1;
+  }
+  .daily-messages button {
+    grid-column: 2;
+    grid-row: 1/4;
+    align-self: center;
+  }
+}

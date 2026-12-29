@@ -2,7 +2,7 @@ import test from 'node:test';
 import { templateFor, snapshotTemplates } from '../server/wa-catalog.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { rosterNotices, defaultPeriodStarts } from '../server/wa-roster.mjs';
+import { rosterNotices, defaultPeriodStarts, rosterChangeDates } from '../server/wa-roster.mjs';
 import { emptyDay, schedule, display } from '../public/suite-roster-policy.js';
 const contracts = JSON.parse(
   readFileSync(new URL('../../notification-worker/template-contracts.json', import.meta.url)),
@@ -20,10 +20,16 @@ function fixture(cover = 'B', origin = 'manual', id = 'first') {
   day.staff = contacts
     .slice(0, 3)
     .map(({ id, name }) => ({ id, name, group: 'EO', quota: '3', available: '0-16' }));
-  day.lessons = [{ id: 'M', subject: 'EL', venue: 'F1', periods: '2-3', className: '1P', teachers: ['A'] }];
+  day.lessons = [
+    { id: 'M', subject: 'EL', venue: 'F1', periods: '2-3', className: '1P', teachers: ['A'] },
+  ];
   day.absences = [{ id: 'abs1', staff: 'A', periods: '2-3', note: 'Private reason' }];
   if (cover)
-    day.assignments = schedule(day).demands.map((d) => ({ demandId: d.id, staffId: cover, origin }));
+    day.assignments = schedule(day).demands.map((d) => ({
+      demandId: d.id,
+      staffId: cover,
+      origin,
+    }));
   const rows = display(day);
   return {
     days: { [date]: day },
@@ -160,8 +166,14 @@ test('Explicit peer, contact, timetable and inbound event contracts use verified
   assert.deepEqual(event('mutual_request', { ...request, status: 'accepted' }), []);
   assert.throws(() => event('mutual_request', { ...request, linkToken: 'bad token' }));
   assert.equal(event('contact_review', { reviewerIds: ['S', 'T', 'T'] }).length, 2);
-  assert.equal(event('stapler_request', { sponsorId: 'S', status: 'pending' })[0].recipient.id, 'S');
-  assert.equal(event('stapler_decision', { sponsorId: 'S', actorId: 'T', status: 'approved' }).length, 2);
+  assert.equal(
+    event('stapler_request', { sponsorId: 'S', status: 'pending' })[0].recipient.id,
+    'S',
+  );
+  assert.equal(
+    event('stapler_decision', { sponsorId: 'S', actorId: 'T', status: 'approved' }).length,
+    2,
+  );
   assert.equal(event('stapler_timetable', { publicationId: 'first' })[0].recipient.id, 'B');
   assert.equal(event('stapler_timetable', { publicationId: 'old' }).length, 0);
   assert.deepEqual(event('inbox_alert', { menuResponse: true, senderId: 'S' }), []);
@@ -173,11 +185,92 @@ test('Explicit peer, contact, timetable and inbound event contracts use verified
     absentStaffId: 'A',
   };
   assert.equal(event('conditional_relief_instruction', instruction)[0].recipient.id, 'B');
-  assert.equal(event('conditional_relief_instruction', { ...instruction, absentStaffId: 'C' }).length, 0);
+  assert.equal(
+    event('conditional_relief_instruction', { ...instruction, absentStaffId: 'C' }).length,
+    0,
+  );
   assert.equal(
     event('urgent_forward', { message: 'Need assistance at hall', senderId: 'A' })[0].recipient.id,
     'S',
   );
   assert.equal(event('inbox_alert', { senderId: 'A' })[0].recipient.id, 'S');
   assert.throws(() => event('system_alert'));
+});
+
+const tomorrow = '2027-01-05';
+const duty = contacts[3].email;
+const nextDuty = contacts[4].email;
+const calendarEntry = {
+  id: 'a1',
+  email: 'alias@gsps.edu.sg',
+  date,
+  start: '',
+  end: '',
+  by: 'recorder@gsps.edu.sg',
+  note: 'Private reason',
+};
+const calendar = (...rows) => ({
+  onDuty: { [date]: [duty], [tomorrow]: [nextDuty] },
+  absenceCalendar: rows,
+});
+test('Standalone calendar changes and SMC membership never generate WhatsApp notices', () => {
+  const saved = calendar(calendarEntry);
+  const changed = { ...saved, onDuty: { [date]: [nextDuty] }, absenceCalendar: [] };
+  assert.deepEqual(rosterChangeDates(saved, changed, date), []);
+  assert.deepEqual(plan(saved, 'diff', '07:00', { previous: changed }), []);
+  assert.deepEqual(plan(changed, 'diff', '07:00', { previous: saved }), []);
+  for (const t of ['05:45', '06:30', '16:00']) assert.deepEqual(plan(saved, 'scheduled', t), []);
+  const data = fixture();
+  assert.deepEqual(
+    plan({ ...data, ...saved }, 'scheduled', '05:45'),
+    plan(data, 'scheduled', '05:45'),
+  );
+  for (const previous of [
+    { ...data, archive: [] },
+    { ...data, visibility: {} },
+    { ...data, days: {} },
+  ])
+    assert.deepEqual(rosterChangeDates(data, previous, date), [date]);
+});
+test('Custom period times and thresholds use dynamic approved text and the correct settings switches', () => {
+  const data = fixture();
+  const settings = { reminderMinutes: 15, escalationMinutes: 7, periodStarts: { P2: '08:15' } };
+  const scheduled = (t) => plan(data, 'scheduled', t, settings);
+  assert.deepEqual(scheduled('07:59'), []);
+  const [teacher] = scheduled('08:00');
+  assert.equal(teacher.templateKey, 'relief_urgent');
+  assert.equal(teacher.fields.minutes_remaining, 15);
+  assert.match(teacher.fields.lesson_period_start_venue, /P2 08:15/);
+  assert.equal(teacher.ruleKey, 'relief_reminder');
+  assert.equal(teacher.ackStaffId, 'B');
+  assert.equal(teacher.expiresAt, at('08:15'));
+  assert.deepEqual(keys(scheduled('08:07')), ['relief_urgent']);
+  const [late, smc] = scheduled('08:08');
+  assert.equal(late.ruleKey, teacher.ruleKey);
+  assert.equal(late.key, teacher.key);
+  assert.equal(smc.templateKey, 'relief_urgent_smc');
+  assert.equal(smc.ruleKey, 'relief_unacknowledged');
+  assert.equal(smc.fields.minutes_remaining, 7);
+  assert.equal(smc.ackStaffId, 'B');
+  assert.equal(smc.expiresAt, teacher.expiresAt);
+  assert.equal(scheduled('08:09')[1].ruleKey, smc.ruleKey);
+  const [urgent] = plan(data, 'publish', '08:00', settings);
+  assert.equal(urgent.templateKey, 'relief_urgent');
+  assert.equal(urgent.fields.minutes_remaining, 15);
+  assert.ok(!urgent.ruleKey);
+  data.archive[0].at = new Date(at('08:00')).toISOString();
+  assert.deepEqual(keys(scheduled('08:08')), ['relief_urgent_smc']);
+  const earlier = plan(fixture(), 'scheduled', '07:45', {
+    reminderMinutes: 30,
+    escalationMinutes: 25,
+    periodStarts: { [date]: { 2: '08:10' } },
+  });
+  assert.deepEqual(
+    earlier.map((job) => job.fields.minutes_remaining),
+    [25, 25],
+  );
+  assert.deepEqual(
+    earlier.map((job) => job.ruleKey),
+    ['relief_reminder', 'relief_unacknowledged'],
+  );
 });

@@ -1,5 +1,7 @@
 import { button, el, modal } from './ui.js';
-import { actions, pick } from './suite-calendar-ui.js';
+import { whatsappInbox } from './suite-whatsapp-inbox.js';
+import { dispatchSettings, previewNotices, readiness } from './suite-whatsapp-settings.js';
+import { actions, pick, today } from './suite-calendar-ui.js';
 
 const columns = [
   ['name', 'Template'],
@@ -10,6 +12,7 @@ const columns = [
 ];
 const historyColumns = [
   ['time', 'When (SGT)'],
+  ['scheduled', 'Due (SGT)'],
   ['status', 'Status'],
   ['name', 'Template'],
   ['recipient', 'Recipient'],
@@ -32,8 +35,9 @@ function phone(text) {
 export function previewMessage(t, values) {
   const parts = [];
   const binding = (type, index) =>
-    t.bindings?.find((b) => b.type === type && (index === undefined || String(b.index) === String(index)))
-      ?.fields ?? [];
+    t.bindings?.find(
+      (b) => b.type === type && (index === undefined || String(b.index) === String(index)),
+    )?.fields ?? [];
   const fill = (type, text = '') => {
     const slots = binding(type);
     return text.replace(/\{\{([^{}]+)\}\}/g, (marker, n) => {
@@ -76,13 +80,15 @@ function invalidMediaUrl(fields) {
   }
 }
 
-function editor(state, onSubmit) {
+function editor(state, onSubmit, recipient = '') {
   const box = el('div', null, 'wa-editor'),
     form = el('div'),
     output = el('div');
   const templates = state.templates;
   const chosen =
-    templates.find((t) => !blocked(t) && t.preferred) || templates.find((t) => !blocked(t)) || templates[0];
+    templates.find((t) => !blocked(t) && t.preferred) ||
+    templates.find((t) => !blocked(t)) ||
+    templates[0];
   const selector = pick(
     'Template',
     templates.map((t) => [identity(t), t.name + ' · ' + t.language + ' · ' + t.status]),
@@ -108,10 +114,11 @@ function editor(state, onSubmit) {
   link.href = '/contacts/';
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  form.append(header, mobile.label, link, params);
+  mobile.field.value = recipient ? '+' + recipient : '';
+  form.append(header, ...(recipient ? [] : [mobile.label, link]), params);
   const preview = el('div', null, 'wa-preview'),
     warning = el('p');
-  const review = button('Review test', confirm, 'primary');
+  const review = button(recipient ? 'Review reply' : 'Review test', confirm, 'primary');
   output.append(el('strong', 'Message preview'), preview, warning, review);
   box.append(form, output);
   let template, inputs, fields;
@@ -129,13 +136,14 @@ function editor(state, onSubmit) {
     const reason =
       blocked(template) ||
       (!state.ready && 'Preview only. The WhatsApp connection is unavailable.') ||
-      (!phone(mobile.field.value) && 'Enter a valid mobile number.') ||
+      (!recipient && !phone(mobile.field.value) && 'Enter a valid mobile number.') ||
       (Object.values(fields).some((v) => !v) && 'Complete all message fields.') ||
       (invalidMediaUrl(fields) && 'Use an HTTPS media URL without credentials.') ||
       (Object.hasOwn(fields, 'linkToken') &&
         !/^[A-Za-z0-9._~-]{1,256}$/.test(fields.linkToken) &&
         'Enter only the private link token.');
-    warning.textContent = reason || 'This test sends a real WhatsApp message to one number.';
+    warning.textContent =
+      reason || (recipient ? 'Reply to +' + recipient : 'This test sends one real WhatsApp message.');
     review.disabled = !!reason;
   }
   function confirm() {
@@ -146,17 +154,20 @@ function editor(state, onSubmit) {
       name: template.name,
       language: template.language,
       fields,
-      mobile: phone(mobile.field.value),
+      ...(recipient ? { phone: recipient } : { mobile: phone(mobile.field.value) }),
     };
-    const dialog = modal('Confirm WhatsApp test');
+    const dialog = modal(recipient ? 'Confirm template reply' : 'Confirm WhatsApp test');
     dialog.add(
-      el('strong', 'Send one real message to ' + payload.mobile + '?'),
+      el('strong', 'Send one real message to ' + (payload.mobile || '+' + recipient) + '?'),
       el('p', payload.name + ' · ' + payload.language),
       el('div', preview.textContent, 'wa-preview'),
-      el('p', 'Check the number and any private links. Only use an authorised test recipient.'),
+      el(
+        'p',
+        recipient ? 'Confirm the recipient and any private links.' : 'Use an authorised test recipient.',
+      ),
     );
-    dialog.submit('Send test', async () => {
-      if (!box.isConnected) throw Error('This preview has expired. Open WhatsApp testing again.');
+    dialog.submit(recipient ? 'Send reply' : 'Send test', async () => {
+      if (!box.isConnected) throw Error('Preview expired. Review the message again.');
       await onSubmit({ ...payload, requestId: crypto.randomUUID() });
     });
     dialog.show();
@@ -166,9 +177,11 @@ function editor(state, onSubmit) {
   return box;
 }
 
-export function whatsappView({ ctx, ui, tab }) {
+export function whatsappView({ ctx, ui, tab, date = today() }) {
   const admin = ctx.user.role === 'admin';
-  if (!admin && ctx.user.role !== 'power') return;
+  const inbox = tab === 'WhatsApp Inbox';
+  const settings = tab === 'WhatsApp settings';
+  if (!admin && ctx.user.role !== 'power' && !(inbox && ctx.rosterInbox === true)) return;
   const testing = tab === 'WhatsApp testing';
   if (!document.querySelector('link[data-whatsapp]')) {
     const link = el('link');
@@ -177,14 +190,40 @@ export function whatsappView({ ctx, ui, tab }) {
     link.href = new URL('./suite-whatsapp.css', import.meta.url);
     document.head.append(link);
   }
-  const host = el('section', null, 'wa-panel'),
+  const host = el('div', null, 'wa-panel'),
     notice = el('p'),
     content = el('div');
   notice.setAttribute('role', 'status');
   host.append(notice, content);
   ui.tools.append(host);
+  if (inbox) return whatsappInbox({ ctx, host, notice, content, editor });
   const tableName = testing ? 'WhatsApp templates' : 'WhatsApp dispatch history';
-  const table = (rows) => ui.render(tableName, rows, testing ? columns : historyColumns);
+  const table = (rows) => {
+    if (settings) {
+      if (!rows.length) ui.render('WhatsApp notice categories', [], [['label', 'Notice']]);
+      return;
+    }
+    const fields = testing
+      ? [
+          ...columns,
+          [
+            'actions',
+            'Preview',
+            (t) =>
+              button('Select', () => {
+                const picker = content.querySelector('.wa-editor select');
+                if (!picker) return;
+                picker.value = identity(t);
+                picker.onchange();
+                picker.focus();
+              }),
+          ],
+        ]
+      : [...historyColumns];
+    if (!testing && admin)
+      fields.push(['actions', 'Action', (r) => (r.retryable ? button('Retry', () => retry(r)) : '')]);
+    ui.render(tableName, rows, fields);
+  };
   table([]);
   let busy = false;
   async function load(action = 'state', params, message = '') {
@@ -207,6 +246,13 @@ export function whatsappView({ ctx, ui, tab }) {
       notice.textContent = message;
     } catch (error) {
       if (!host.isConnected) return;
+      if (
+        action === 'categories' &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        ![401, 403].includes(error.status)
+      )
+        throw error;
       notice.textContent = [message, error.message].filter(Boolean).join(' ');
       // A failed reload can mean the account has lost access. Discard private previews.
       content.replaceChildren(button('Reload WhatsApp', () => load()));
@@ -240,6 +286,16 @@ export function whatsappView({ ctx, ui, tab }) {
     content.replaceChildren();
     await load('state', undefined, [summary, result?.detail].filter(Boolean).join(' '));
   }
+  function retry(row) {
+    const dialog = modal('Retry notification?');
+    dialog.add(
+      el('p', row.name + ' · ' + row.recipient),
+      el('p', row.detail || ''),
+      el('strong', 'This can send a real WhatsApp message.'),
+    );
+    dialog.submit('Retry message', () => load('retry', { id: row.id, requestId: crypto.randomUUID() }));
+    dialog.show();
+  }
   function configure(enabled) {
     const dialog = modal(enabled ? 'Enable WhatsApp dispatch?' : 'Disable WhatsApp dispatch?');
     dialog.add(
@@ -250,7 +306,9 @@ export function whatsappView({ ctx, ui, tab }) {
           : 'Cancel queued messages and stop new live notifications. Messages already sent cannot be recalled. Tests remain available.',
       ),
     );
-    dialog.submit(enabled ? 'Enable dispatch' : 'Disable dispatch', () => load('configure', { enabled }));
+    dialog.submit(enabled ? 'Enable dispatch' : 'Disable dispatch', () =>
+      load('configure', { enabled }),
+    );
     dialog.show();
   }
   function draw(state) {
@@ -262,7 +320,7 @@ export function whatsappView({ ctx, ui, tab }) {
       refresh,
     );
     const status = el('strong', 'WhatsApp dispatch is ' + (enabled ? 'on' : 'off'));
-    if (!testing && admin) {
+    if (!testing && !settings && admin) {
       const toggle = button(
         enabled ? 'Disable dispatch' : 'Enable dispatch',
         () => configure(!enabled),
@@ -288,6 +346,9 @@ export function whatsappView({ ctx, ui, tab }) {
           'Preview only. An administrator must configure the WHATSAPP_ACCESS_TOKEN worker secret and check the connection.',
         ),
       );
+    if (!testing) content.append(readiness(state));
+    if (settings)
+      return dispatchSettings({ state, ui, admin, content, save: (body) => load('categories', body) });
     if (testing) {
       content.append(el('p', 'Manual tests are independent of dispatch. Use test data only.'));
       if (templates.length) content.append(editor(state, send));
@@ -302,13 +363,20 @@ export function whatsappView({ ctx, ui, tab }) {
         })),
       );
     } else {
-      if (!admin) content.append(el('p', 'Only administrators can change dispatch settings.'));
+      content.append(previewNotices({ ctx, date, state, previewMessage }));
       content.append(
         el('h3', 'Dispatch history · ' + history.length),
         el('p', 'Up to 100 recent entries. Accepted messages may still be awaiting delivery.'),
       );
       if (!history.length) content.append(el('p', 'No messages recorded.'));
-      table(history.map((r, i) => ({ ...r, id: String(i), time: stamp(r.at) })));
+      table(
+        history.map((r, i) => ({
+          ...r,
+          id: r.id || String(i),
+          time: stamp(r.at),
+          scheduled: stamp(r.due),
+        })),
+      );
     }
   }
   return load();

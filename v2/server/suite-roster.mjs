@@ -1,3 +1,4 @@
+import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
@@ -50,7 +51,10 @@ function recordAbsence(input, previous, user) {
       !email.includes('.@'),
     'Enter a school alias or @gsps.edu.sg email.',
   );
-  requireThat(mayRecord(user, previous, email, date), 'You can only record your own absence on this date.');
+  requireThat(
+    mayRecord(user, previous, email, date),
+    'You can only record your own absence on this date.',
+  );
   const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
   requireThat(
     (start === '' && end === '') || (time(start) && time(end) && start < end),
@@ -89,7 +93,15 @@ export function reports(data) {
 export function dashboard(data, user) {
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const manage = user.role === 'admin' || user.role === 'power';
-  const dates = new Set([today, ...Object.keys(data.published || {}), ...Object.keys(data.onDuty || {})]);
+  const dates = new Set([
+    today,
+    ...Object.keys(data.published || {}),
+    ...Object.keys(data.onDuty || {}),
+  ]);
+  if (manage)
+    for (const [date, day] of Object.entries(data.days || {})) {
+      if (configuredSchoolDay(day)) dates.add(date);
+    }
   const result = {};
   for (const date of dates) {
     const published = data.visibility?.[date] === true && !!data.published?.[date];
@@ -98,6 +110,9 @@ export function dashboard(data, user) {
     if (!manage && !duty && !published && date !== today) continue;
     result[date] = {
       published,
+      ...(manage && !staff.length && configuredSchoolDay(data.days?.[date])
+        ? { missingDuty: true }
+        : {}),
       officers:
         manage || duty
           ? (manage ? staff : [user.email]).map((email) =>
@@ -167,7 +182,9 @@ function requestChanges(next, previous, user, scope = 'full') {
   const old = previous.requests || [],
     editor = scope !== 'own';
   const prior =
-      scope === 'full' ? old : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
+      scope === 'full'
+        ? old
+        : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
     requests = next.requests || [];
   requireThat(
     Array.isArray(requests) && requests.length >= prior.length && requests.length <= prior.length + 1,
@@ -189,7 +206,9 @@ function requestChanges(next, previous, user, scope = 'full') {
           row.periods.length <= 160 &&
           typeof (row.note ?? '') === 'string' &&
           (row.note || '').length <= 120 &&
-          Object.keys(row).every((k) => ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k)),
+          Object.keys(row).every((k) =>
+            ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k),
+          ),
         'Invalid personal request.',
       );
       periods(row.periods, false);
@@ -275,7 +294,10 @@ export function apply(next, previous = {}, user) {
     );
   }
   if (keys.length === 1 && keys[0] === 'onDuty') {
-    requireThat(['admin', 'power'].includes(user.role), 'Scheduling requires administrator or power access.');
+    requireThat(
+      ['admin', 'power'].includes(user.role),
+      'Scheduling requires administrator or power access.',
+    );
     const merged = { ...previous, onDuty: next.onDuty };
     visibility(merged, previous, user);
     return merged;
@@ -297,7 +319,8 @@ export function apply(next, previous = {}, user) {
   }
   if (user.role === 'power' || user.role === 'user') {
     requireThat(
-      user.role === 'power' || Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+      user.role === 'power' ||
+        Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
       'Only assigned SMC staff can edit a roster.',
     );
     next = mergeDuty(next, previous, user);
@@ -437,7 +460,8 @@ export function validate(next, previous = {}, user) {
       'Editing this date requires the on duty SMC or an administrator.',
     );
     requireThat(
-      user.role === 'admin' || same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),
+      user.role === 'admin' ||
+        same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),
       'Only administrators can edit business rules.',
     );
     if (added?.date !== date)

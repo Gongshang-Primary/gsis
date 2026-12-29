@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { emptyDay, schedule } from '../public/suite-roster-policy.js';
+import { readRoster, writeRoster, noticeRoster } from '../server/suite-roster-storage.mjs';
+import { runScheduledDraft, nextDraftAlarm } from '../server/suite-roster-scheduler.mjs';
+const date = '2027-01-04',
+  slot = Date.parse(date + 'T06:29:00+08:00');
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sql = { exec: (q, ...args) => db.prepare(q).all(...args) };
+  db.exec(
+    "CREATE TABLE suite_documents(module TEXT PRIMARY KEY,revision INTEGER,data TEXT); CREATE TABLE suite_history(module TEXT, revision INTEGER, actor TEXT, at INTEGER, action TEXT); INSERT INTO suite_documents VALUES('roster', 8, '{}')",
+  );
+  const day = emptyDay(date);
+  day.staff = ['A', 'B', 'C'].map((id) => ({
+    id,
+    name: 'Example ' + id,
+    group: 'EO',
+    available: '0-16',
+    quota: '6',
+  }));
+  day.lessons = [{ id: 'lesson', subject: 'EL', periods: '2-4', className: '1P', teachers: ['A'] }];
+  day.absences = [{ id: 'a', staff: 'A', periods: '2-4' }];
+  day.assignments = schedule(day)
+    .demands.slice(0, 2)
+    .map((d, i) => ({
+      demandId: d.id,
+      staffId: i ? 'B' : 'C',
+      origin: i ? 'automatic' : 'manual',
+      marker: i,
+    }));
+  const saved = {
+    days: { [date]: day },
+    visibility: { [date]: true },
+    published: { [date]: [] },
+    archive: [{ date, id: 'prior', rows: [] }],
+    runs: [],
+    absenceCalendar: [{ id: 'absence', date, email: 'unrelated@gsps.edu.sg' }],
+  };
+  writeRoster(sql, saved);
+  return { sql, day, saved, db };
+}
+test('06:29 SGT alarm is independent of WhatsApp and does not backfill late', (t) => {
+  const { sql } = fixture(t);
+  assert.equal(nextDraftAlarm(sql, slot - 1), slot);
+  assert.equal(nextDraftAlarm(sql, slot), slot + 86400000);
+  assert.equal(runScheduledDraft(sql, slot - 1), false);
+  assert.equal(runScheduledDraft(sql, slot + 60000), false);
+  assert.equal(readRoster(sql).runs.length, 0);
+});
+test('Scheduled draft retains all cover and metadata, fills only gaps, logs once and never publishes', (t) => {
+  const { sql, day, saved } = fixture(t);
+  assert.equal(runScheduledDraft(sql, slot + 1234), true);
+  assert.equal(runScheduledDraft(sql, slot + 59999), false);
+  const data = readRoster(sql);
+  assert.equal(data.runs.length, 1);
+  assert.equal(data.runs[0].mode, 'fill-only');
+  assert.match(data.runs[0].text, /06:29/);
+  assert.doesNotMatch(data.runs[0].text, /unrelated/);
+  assert.deepEqual(data.days[date].assignments.slice(0, 2), day.assignments);
+  assert.equal(data.days[date].assignments.length, 3);
+  for (const key of ['published', 'archive', 'visibility', 'absenceCalendar'])
+    assert.deepEqual(data[key], saved[key]);
+  assert.equal(sql.exec('SELECT revision FROM suite_documents')[0].revision, 9);
+  assert.equal(sql.exec('SELECT * FROM suite_history').length, 1);
+  assert.equal(noticeRoster(sql, date, date).runs[0].at, data.runs[0].at);
+});
+test('No run for an empty, suspended, or explicitly closed date', (t) => {
+  const { sql, saved, day } = fixture(t);
+  day.assignments = [];
+  for (const d of [
+    emptyDay(date),
+    { ...day, schoolDay: false },
+    { ...day, lessons: day.lessons.map((l) => ({ ...l, suspended: true })) },
+  ]) {
+    writeRoster(sql, { ...saved, days: { [date]: d } });
+    assert.equal(runScheduledDraft(sql, slot), false);
+    assert.equal(readRoster(sql).runs.length, 0);
+  }
+});
+test('Configured school day without lesson gaps records a successful empty review', (t) => {
+  const { sql, saved, day } = fixture(t);
+  day.assignments = [];
+  day.absences = [];
+  writeRoster(sql, saved);
+  assert.equal(runScheduledDraft(sql, slot), true);
+  const data = readRoster(sql);
+  assert.match(data.runs[0].text, /No lessons need cover/);
+  assert.deepEqual(data.days[date], day);
+});
