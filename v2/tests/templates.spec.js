@@ -568,23 +568,29 @@ test('Exclusions shows ten columns, empty teacher list and nonblocking cross war
     };
     await route.fulfill({ response, json });
   });
-  await create(p);
-  await hr();
-  await button(p, 'Add row').click();
-  await teacher.selectOption({ label: 'Teacher A' });
-  const p1 = p.getByLabel('Exclude P1 for row 1');
-  await p1.check();
-  await p.getByLabel('Exclude P6 for row 1').check();
-  await p.getByLabel('Notes for row 1').fill('Two\nlines');
-  const status = p.locator('tbody td[data-field=status]');
-  await expect(status).toHaveText('⚠ 1 assignment · P1 EL');
-  await expect(button(p, 'Save changes')).toBeEnabled();
-  expect(await p1.evaluate((e) => getComputedStyle(e, '::after').content)).toContain('×');
-  await p1.uncheck();
-  await expect(status).toHaveText('');
-  p.once('dialog', (d) => d.dismiss());
-  await button(p, 'Delete').click();
-  await expect(teacher).toBeVisible();
+  try {
+    await create(p);
+    await hr();
+    await button(p, 'Add row').click();
+    await teacher.selectOption({ label: 'Teacher A' });
+    const p1 = p.getByLabel('Exclude P1 for row 1');
+    await p1.check();
+    await p.getByLabel('Exclude P6 for row 1').check();
+    await p.getByLabel('Notes for row 1').fill('Two\nlines');
+    const status = p.locator('tbody td[data-field=status]');
+    await expect(status).toHaveText('⚠ 1 assignment · P1 EL');
+    await expect(button(p, 'Save changes')).toBeEnabled();
+    expect(await p1.evaluate((e) => getComputedStyle(e, '::after').content)).toContain('×');
+    await p1.uncheck();
+    await expect(status).toHaveText('');
+    p.once('dialog', (d) => d.dismiss());
+    await button(p, 'Delete').click();
+    await expect(teacher).toBeVisible();
+  } finally {
+    // A background state refresh can still be using the Exclusions fixture.
+    // Finish its response before Playwright tears down the page.
+    await p.unrouteAll({ behavior: 'wait' });
+  }
 });
 
 test('Teachers sheet previews names, marks duplicates, preserves Notes and restricts ID and Delete', async ({
