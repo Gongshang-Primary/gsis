@@ -74,6 +74,10 @@ const fields = {
   'Day of Birth': 'dayOfBirth',
   'Month of birth': 'monthOfBirth',
 };
+function directoryStatus(value) {
+  if (value !== 'Active' && value !== 'Inactive') throw new Problem('Choose Active or Inactive.');
+  return value;
+}
 const diyFields = ['Statutory Name', 'Mobile No'];
 const emailPattern = /^[a-z0-9][a-z0-9._+-]*@gsps\.edu\.sg$/;
 const codes = ['Art', 'CL', 'TL', 'ML', 'SS', 'Sci', 'Music', 'EL', 'Math', 'PHE'];
@@ -164,7 +168,8 @@ export class Contacts {
         id: p.directoryId,
         ttbName: p.directoryName,
         basicName: p.directoryName,
-        status: 'Active',
+        status: p.directoryStatus ?? 'Active',
+        directoryOnly: true,
       }));
     if (action === 'bootstrap')
       return {
@@ -188,21 +193,32 @@ export class Contacts {
     const diy = action.endsWith('diy');
     if (!diy && !admin && (action !== 'data' || role !== 'power'))
       throw new Problem('Administrator access required.', 403);
-    const current = [...publishedTeachers(this.store), ...extra];
+    // Only administrative profile operations may see or reserve inactive identities.
+    const includeInactive = admin && !diy;
+    const current = [
+      ...publishedTeachers(this.store, { includeInactive }),
+      ...extra.filter((t) => includeInactive || t.status === 'Active'),
+    ];
     if (action === 'add-contact') {
       const name = string(body.name, 80).trim(),
-        address = validated('email', body.email);
-      if (!name || !address) throw new Problem('Name and school email required.');
+        address = validated('email', body.email ?? ''),
+        status = directoryStatus(body.status ?? 'Active');
+      if (!name) throw new Problem('Display name required.');
       if (
         current.some((t) => t.ttbName.toLowerCase() === name.toLowerCase()) ||
-        [...profiles.values()].some((p) => p.email === address)
+        (address && [...profiles.values()].some((p) => p.email === address))
       )
         throw new Problem('Name or email already exists. Check the existing record.', 409);
       const staffId = crypto.randomUUID();
       this.sql.exec(
         'INSERT INTO contact_profiles VALUES(?,?)',
         staffId,
-        JSON.stringify({ email: address, directoryName: name, directoryId: crypto.randomUUID() }),
+        JSON.stringify({
+          email: address,
+          directoryName: name,
+          directoryId: crypto.randomUUID(),
+          directoryStatus: status,
+        }),
       );
       this.sql.exec(
         'INSERT INTO contact_receipts VALUES(?,?,?,?,?)',
@@ -225,6 +241,7 @@ export class Contacts {
         rows: teachers.map((t) => ({
           id: t.id,
           name: t.ttbName,
+          ...(includeInactive ? { status: t.status, directoryOnly: !!t.directoryOnly } : {}),
           values: names.map((f) => profiles.get(t.staffId)?.[fields[f]] || ''),
         })),
       };
@@ -233,13 +250,15 @@ export class Contacts {
     const changed = new Map();
     for (const change of body.changes) {
       const t = teachers.find((t) => t.id === change?.id);
-      if (!t || !names.includes(change.field))
+      const statusEdit = includeInactive && t?.directoryOnly && change.field === 'Status';
+      if (!t || (!statusEdit && !names.includes(change.field)))
         throw new Problem('You cannot edit this record or field.', 403);
-      const key = fields[change.field],
+      const key = statusEdit ? 'directoryStatus' : fields[change.field],
         profile = profiles.get(t.staffId) || {};
-      if ((profile[key] || '') !== change.expected)
+      const before = profile[key] ?? (statusEdit ? 'Active' : '');
+      if (before !== change.expected)
         throw new Problem('Record changed. Refresh before saving.', 409);
-      profile[key] = validated(key, change.value);
+      profile[key] = statusEdit ? directoryStatus(change.value) : validated(key, change.value);
       profiles.set(t.staffId, profile);
       changed.set(t.staffId, profile);
     }

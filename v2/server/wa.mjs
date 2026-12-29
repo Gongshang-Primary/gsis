@@ -49,7 +49,8 @@ export function contacts(sql) {
   const names = new Map(publishedTeachers({ sql }).map((t) => [t.staffId, t.ttbName]));
   const rows = [];
   for (const { staff, data } of sql.exec('SELECT staff,data FROM contact_profiles')) {
-    const { directoryName, email, mobile } = JSON.parse(data);
+    const { directoryName, directoryStatus, email, mobile } = JSON.parse(data);
+    if (directoryName && (directoryStatus ?? 'Active') !== 'Active') continue;
     const name = names.get(staff) || directoryName;
     if (name) rows.push({ id: staff, name, email, mobile });
   }

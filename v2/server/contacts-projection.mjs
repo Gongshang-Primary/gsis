@@ -17,10 +17,10 @@ function publication(store) {
 }
 
 // Server only. Use staffId as the private account link and id as the public row key.
-export function publishedTeachers(store) {
+export function publishedTeachers(store, { includeInactive = false } = {}) {
   return (publication(store)?.teachers ?? [])
-    .filter(isActive)
-    .map(({ id, staffId, ttbName }) => ({ id, staffId, ttbName }));
+    .filter((teacher) => isActive(teacher) || (includeInactive && teacher.status === 'Inactive'))
+    .map(({ id, staffId, ttbName, status }) => ({ id, staffId, ttbName, status }));
 }
 
 function organisationMemberships(plan, people) {

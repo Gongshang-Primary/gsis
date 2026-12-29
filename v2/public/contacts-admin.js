@@ -46,7 +46,14 @@ export function renderSettings(root, state, { api, status, refresh, temp }) {
   return { saving: () => saving, dirty };
 }
 
-export function renderProfiles(root, state, { api, status, refresh }) {
+function statusChoice(value) {
+  const select = el('select');
+  for (const option of ['Active', 'Inactive']) select.add(new Option(option, option));
+  select.value = value;
+  return select;
+}
+
+export function renderProfiles(root, state, { api, status, refresh, showInactive, onVisibilityChange }) {
   let disposed = false,
     saving = false,
     table;
@@ -54,24 +61,68 @@ export function renderProfiles(root, state, { api, status, refresh }) {
   async function start() {
     const { rows, fields, editable } = await api('data');
     if (disposed) return;
-    if (editable)
-      root.append(
+    const included = (row) => !row.inactive || (editable && showInactive);
+    const workbookRows = [];
+    for (const row of rows) {
+      row.inactive = row.status === 'Inactive';
+      if (included(row)) workbookRows.push(row);
+    }
+    if (editable) {
+      const toggle = el('label', null, 'contacts-check'),
+        check = el('input'),
+        controls = el('div', null, 'toolbar');
+      check.type = 'checkbox';
+      check.checked = showInactive;
+      check.onchange = () => {
+        if (
+          !check.checked &&
+          rows.some((r) => r.inactive && r.inputs.some((input) => input.classList.contains('changed')))
+        ) {
+          check.checked = true;
+          return status('Save inactive staff changes before hiding them.');
+        }
+        showInactive = check.checked;
+        onVisibilityChange(showInactive);
+        workbookRows.splice(0, workbookRows.length, ...rows.filter(included));
+        table.refresh();
+      };
+      toggle.append(check, 'Show inactive staff');
+      controls.append(
         button('Add contact', () => {
           if (changed.size) return status('Save changes first.');
           const dialog = modal('Add contact');
           dialog.add(
-            el('p', 'This creates a directory entry only. Published staff already appear automatically.'),
+            el(
+              'p',
+              'Adds a contact outside Deploy. Choose Inactive to keep this person out of the active directory.',
+            ),
           );
           const name = dialog.field('Display name'),
-            email = dialog.field('GSPS email', '', 'email'),
+            email = dialog.field('GSPS email (optional)', '', 'email'),
+            label = el('label', 'Status'),
+            choice = statusChoice('Active'),
             requestId = crypto.randomUUID();
+          name.required = true;
+          email.autocomplete = 'off';
+          label.append(choice);
+          dialog.add(label);
           dialog.submit('Add contact', async () => {
-            await api('add-contact', { name: name.value, email: email.value, requestId });
+            const selected = choice.value;
+            await api('add-contact', {
+              name: name.value.trim(),
+              email: email.value.trim(),
+              status: selected,
+              requestId,
+            });
+            if (selected === 'Inactive') onVisibilityChange(true);
             await refresh();
           });
           dialog.show();
         }),
       );
+      if (rows.length) controls.append(toggle);
+      root.append(controls);
+    }
     if (!rows.length) {
       status('No staff to display.');
       return;
@@ -101,17 +152,32 @@ export function renderProfiles(root, state, { api, status, refresh }) {
     save.disabled = true;
     function update(row, i, raw) {
       const key = row.id + ':' + i;
-      const expected = row.values[i],
+      const expected = i === fields.length ? row.status : row.values[i],
         value = raw.trim();
       if (expected === value) changed.delete(key);
-      else changed.set(key, { id: row.id, field: fields[i], value, expected });
+      else changed.set(key, { id: row.id, field: fields[i] ?? 'Status', value, expected });
       row.inputs[i].classList.toggle('changed', changed.has(key));
       save.disabled = !changed.size;
       status(changed.size ? changed.size + ' unsaved changes' : '');
     }
     for (const row of rows) row.inputs = [];
+    // No value accessor means this column stays out of the Excel workbook.
+    const statusColumn = {
+      key: 'status',
+      label: 'Status',
+      private: true,
+      render: (r) => {
+        if (!r.directoryOnly) return r.status || '';
+        const select = statusChoice(r.status);
+        select.setAttribute('aria-label', r.name + ' · Status');
+        select.onchange = () => update(r, fields.length, select.value);
+        r.inputs[fields.length] = select;
+        return select;
+      },
+    };
     const columns = [
       { key: 'name', label: 'TTb Name', value: (r) => r.name, pin: true, private: true },
+      ...(editable ? [statusColumn] : []),
       ...fields.map((label, i) => ({
         key: 'profile' + i,
         label,
@@ -134,8 +200,9 @@ export function renderProfiles(root, state, { api, status, refresh }) {
     function validate(matrix) {
       const names = new Set();
       for (const [name] of matrix) {
-        if (names.has(name) || rows.filter((r) => r.name === name).length !== 1)
-          throw Error('Match each TTb Name to one published record.');
+        const matches = rows.filter((r) => r.name === name);
+        if (names.has(name) || matches.length !== 1 || !included(matches[0]))
+          throw Error('Match each TTb Name to one contact. Show inactive staff to include them.');
         names.add(name);
       }
     }
@@ -155,6 +222,7 @@ export function renderProfiles(root, state, { api, status, refresh }) {
       sessionView: { filters: {}, hidden: [], sort: null },
       columns,
       rows,
+      includeRow: included,
     });
     bar.append(
       button('Compact', () => table.compact()),
@@ -162,10 +230,14 @@ export function renderProfiles(root, state, { api, status, refresh }) {
       excelButtons({
         sheet: table,
         name: 'Contact profiles',
-        rows,
+        rows: workbookRows,
         columns,
         ...(editable
-          ? { validate, onImport, hint: 'Match published TTb Names. Blank fields clear saved values.' }
+          ? {
+              validate,
+              onImport,
+              hint: 'Match TTb Names. Blank fields clear saved values. Status stays unchanged.',
+            }
           : {}),
       }),
     );

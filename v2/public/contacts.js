@@ -26,7 +26,8 @@ let state,
   view = 'directory',
   handle,
   epoch = 0,
-  loading = false;
+  loading = false,
+  showInactive = false;
 if (temp) $('#version').textContent = 'v0.9';
 
 async function api(action, body, credential) {
@@ -94,6 +95,7 @@ function pages() {
 }
 function show(next) {
   const allowed = pages();
+  if (view !== next) showInactive = false;
   view = allowed.includes(next) ? next : 'directory';
   const title = labels[view];
   document.title = title + ' · GSiS Contacts';
@@ -134,7 +136,14 @@ function show(next) {
   else if (view === 'signature') handle = renderSignature(root, state, ctx);
   else if (view === 'settings') handle = renderSettings(root, state, ctx);
   else if (temp) handle = renderLegacy(root, state, ctx, view);
-  else if (view === 'data') handle = renderProfiles(root, state, ctx);
+  else if (view === 'data')
+    handle = renderProfiles(root, state, {
+      ...ctx,
+      showInactive,
+      onVisibilityChange: (visible) => {
+        showInactive = visible;
+      },
+    });
   else
     handle = users(root, {
       module: 'contacts',

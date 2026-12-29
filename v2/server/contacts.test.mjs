@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { Contacts, contactsFetch } from './contacts.mjs';
+import { contacts as routing } from './wa.mjs';
 import { Store } from './store.mjs';
 import { authenticate, signIn } from './auth.mjs';
 const email = 'reader@gsps.edu.sg';
@@ -31,7 +32,7 @@ function fixture(t) {
   const save = (changes, user = admin, key = id()) =>
     request(user, user === admin ? 'save-data' : 'save-diy', { requestId: key, changes });
   const edit = (field, value, idx = 0, expected = '') => ({ id: rows[idx].id, field, value, expected });
-  return { contacts, rows, publish, request, save, edit };
+  return { contacts, rows, publish, request, save, edit, routed: () => routing(sql) };
 }
 test('all school accounts can read Contacts, but a profile edit requires a unique published identity', (t) => {
   const { contacts, rows, publish, request, save, edit } = fixture(t);
@@ -137,4 +138,63 @@ test('directory only contacts require admin and survive publication with DIY lin
   assert.equal(request(reader, 'bootstrap').people.length, 3);
   assert.equal(request(reader, 'diy').rows[0].values[0], 'Test Name');
   assert.throws(() => request(admin, 'add-contact', { ...item, requestId: id() }), /exists/);
+});
+test('inactive published profiles retain identity and only appear in administrator Edit Info', (t) => {
+  const { rows, publish, request, save, edit, routed } = fixture(t);
+  publish([{ ...rows[0], status: 'Inactive' }, rows[1]]);
+  const [inactive, visible] = request(admin, 'data').rows;
+  assert.equal(inactive.id, rows[0].id);
+  assert.equal(inactive.status, 'Inactive');
+  assert.equal(inactive.directoryOnly, false);
+  assert.equal(visible.status, 'Active');
+  save([edit('GSPS email', email), edit('Mobile No', '81234567')]);
+  assert.equal(request(admin, 'data').rows[0].values[0], email);
+  assert.throws(() => save([edit('Status', 'Active', 0, 'Inactive')]), /cannot edit/);
+  assert.throws(() => request(admin, 'add-contact', { requestId: id(), name: 'ONE' }), /exists/);
+  assert.throws(() => save([edit('GSPS email', email, 1)]), /one current contact/);
+  assert.throws(() => request(reader, 'diy'), /link your school email/);
+  assert.deepEqual(routed(), []);
+  const revision = request(admin, 'bootstrap').access.revision;
+  request(admin, 'users', { revision, operation: 'add', role: 'power', emails: email });
+  const power = { ...reader, role: 'power' };
+  for (const user of [admin, power]) {
+    assert.deepEqual(request(user, 'bootstrap').people.map((p) => p.id), [visible.id]);
+  }
+  assert.deepEqual(request(power, 'data').rows.map((p) => p.id), [visible.id]);
+  publish([{ ...rows[0], id: id() }]);
+  assert.equal(request(power, 'diy').rows[0].values[1], '81234567');
+  assert.equal(routed()[0].id, rows[0].staffId);
+});
+
+test('directory contacts support blank email and reversible admin status without routing inactive records', (t) => {
+  const { request, save, routed } = fixture(t);
+  const add = (name, status, address) =>
+    request(admin, 'add-contact', { name, status, email: address, requestId: id() });
+  add('One (FAJT)');
+  add('Two', 'Active', '');
+  add('Three', 'Inactive', email);
+  assert.throws(() => add('Other', 'Deploy'), /Active or Inactive/);
+  assert.throws(() => add('three'), /exists/);
+  assert.throws(() => add('Other', 'Active', email), /exists/);
+  assert.throws(() => add('Other', 'Active', 'wrong'), /valid/);
+  const list = () => request(reader, 'bootstrap').people.map((r) => r.name);
+  assert.deepEqual(list(), ['One (FAJT)', 'Two']);
+  assert.equal(routed().length, 2);
+  assert.throws(() => request(reader, 'diy'), /link your school email/);
+  const entry = request(admin, 'data').rows.find((r) => r.name === 'Three');
+  assert.equal(entry.directoryOnly, true);
+  assert.equal(entry.status, 'Inactive');
+  const change = (value, expected = 'Inactive') => ({ id: entry.id, field: 'Status', expected, value });
+  assert.throws(() => save([change('Deploy')]), /Active or Inactive/);
+  save([change('Active'), { id: entry.id, field: 'Mobile No', expected: '', value: '81234567' }]);
+  assert.throws(() => save([change('Active')]), /Record changed/);
+  assert.deepEqual(list(), ['One (FAJT)', 'Two', 'Three']);
+  assert.equal(request(reader, 'diy').rows[0].id, entry.id);
+  assert.throws(() => save([change('Inactive', 'Active')], reader), /cannot edit/);
+  assert.equal(routed().find((r) => r.email === email).mobile, '81234567');
+  save([change('Inactive', 'Active')]);
+  assert.throws(() => request(reader, 'diy'), /link your school email/);
+  assert.deepEqual(list(), ['One (FAJT)', 'Two']);
+  assert.equal(routed().some((r) => r.email === email), false);
+  assert.equal(request(admin, 'data').rows.find((r) => r.id === entry.id).values[2], '81234567');
 });
