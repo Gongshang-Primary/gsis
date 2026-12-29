@@ -101,3 +101,9 @@ Schoolwide demand divides planned periods by eligible Deploy headcount. The 4/5 
 Teacher Ttb Load adds PD once per distinct PLT to actual occupancy. The default is two periods per PLT. The benchmark is actual occupancy plus the retained fraction times the difference between schoolwide demand and actual occupancy. Apply the lowest weekly cap, round the lower 90% limit down and the upper 110% limit up. Compare occupancy excluding PD against those limits. A breached cap takes priority. Full offload otherwise shows At load.
 
 Specialist figures require a manual subject selection in Teachers. A matching assignment alone cannot label a teacher. A specialist average divides the matching periods by the number of selected teachers with matching periods, including FAJT. Each teacher counts once per family. Offload does not reduce specialist averages. A family with planned periods and no assigned specialist shows a staffing gap. Hover over report headers for the calculation details.
+
+### Deploy frontend UAT, 29 December 2026
+
+Checks uses the same weekday labels as the safety grid for vacancies and overlaps. A teacher status selection arriving before focus now requests the normal edit lock before changing the draft. Frozen columns reserve scroll space for keyboard and pointer targets. Save and reload remain necessary to confirm persistence.
+
+Local checks passed in Singapore time using the safety label unit test and the browser tests for Teachers, IP scrolling and Safety Duties. No change to workload rules, server code, bindings or stored records. Release separately through the V2 Worker and verify Checks after reload. Roll back by restoring the preceding Worker version.

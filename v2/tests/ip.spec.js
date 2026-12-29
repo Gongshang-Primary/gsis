@@ -142,6 +142,9 @@ test('IP opens a teacher picker without shifting a scrolled table or jumping to 
   const target = field(page, art).nth(6);
   const trigger = button(target, '+ teacher');
   await trigger.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }));
+  await trigger.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'start' }));
+  const frozen = await page.locator('tbody tr').nth(6).locator('.sheet-pin').last().boundingBox();
+  expect((await trigger.boundingBox()).x).toBeGreaterThanOrEqual(frozen.x + frozen.width - 1);
   const offsets = () =>
     target.evaluate((cell) => {
       let region = cell.parentElement;

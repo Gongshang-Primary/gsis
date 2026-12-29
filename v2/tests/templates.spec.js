@@ -605,6 +605,11 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   const add = () => button(p, 'Add row').click();
   await add();
   await expect(p.getByLabel('Status for row 1')).toHaveValue('Deploy');
+  const statusField = p.getByLabel('Status for row 1');
+  await statusField.selectOption('Inactive');
+  await expect(statusField).toHaveValue('Inactive');
+  await statusField.selectOption('Deploy');
+  await expect(statusField).toHaveValue('Deploy');
   await expect(p.locator('th[data-field=status] button')).toHaveAttribute(
     'title',
     /Deploy.*Active.*Inactive/,

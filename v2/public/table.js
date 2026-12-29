@@ -215,6 +215,8 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       }
       if (pinned) offset += widths[i];
     });
+    // Keep keyboard focus and scrollIntoView targets clear of frozen columns.
+    scroller.style.scrollPaddingInlineStart = offset + 'px';
     followPage();
   }
 

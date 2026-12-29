@@ -656,6 +656,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const { row: id } = cell.dataset;
     const field = fieldOf(cell);
     const row = rows.find((item) => item.id === id);
+    // A native select can emit input without focus. Acquire the usual cell lock first.
+    if (isTeacher && field === 'status' && target.matches('select') && document.activeElement !== target)
+      target.focus({ preventScroll: true });
     if (paused() || other(id, field) || held?.row !== id || held.field !== field) {
       paint();
       return;

@@ -3,7 +3,7 @@ import { sheet } from './table.js';
 import { excelExport } from './excel.js';
 import { classRows, rowName, tgLoad, allowed } from './ip-policy.js';
 import { exclusionStatus } from './exclusions.js';
-import { dutyConflicts, slotKey, timeRange } from './safety-policy.js';
+import { days, dutyConflicts, slotKey, timeRange } from './safety-policy.js';
 import { splitRows, mismatch } from './split-policy.js';
 import { pd, schoolReport } from './school-stats.js';
 import { loadBand } from './teacher-load.js';
@@ -19,11 +19,11 @@ export function issues(plan) {
     const open = [];
     for (const day of slot.days) {
       const teacher = slot.teachers[day];
-      if (!teacher) open.push(day);
+      if (!teacher) open.push(days[day]);
       if (conflicts.has(slotKey(slot.id, day)))
         add(
           'Safety Duties',
-          names.get(teacher) + ' · overlapping duty on ' + day + ' · ' + slot.name + ' ' + timeRange(slot),
+          names.get(teacher) + ' · overlapping duty on ' + days[day] + ' · ' + slot.name + ' ' + timeRange(slot),
           true,
         );
     }
