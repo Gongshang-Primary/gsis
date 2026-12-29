@@ -31,3 +31,5 @@
 A connection check can fail before contacting Meta if the Worker rejects the redirect option. The V2 client uses manual redirect handling across all WhatsApp requests. It never forwards the access token to a redirect target. A redirect during sending leaves the outcome uncertain and stops automatic retry.
 
 Run `npm run build` and `node tests/google-session.mjs` in v2. The test signs in a synthetic Admin and checks the built Worker against a simulated Meta service. Expect one number query and one catalogue query with dispatch off. A separate simulated test message receives a redirect. Verify there is only one attempt. For a live check, use **WhatsApp settings** → **Check connection**. Confirm a new sender check time and refreshed template list. Incoming events depend on the separate Meta callback.
+
+The registered sender and the template catalogue use different Meta resources. Verify the configured phone ID, exact display number and registration on the phone itself. Query templates separately on the messaging account. The check rejects a different number or a disconnected sender. The check makes no change to dispatch or the Meta callback.

@@ -47,6 +47,14 @@ function rejection(response, result) {
     (explanation.get(code) || 'Review the request before retrying.')
   );
 }
+async function readMeta(env, send, url, signal = AbortSignal.timeout(15000)) {
+  const response = await send(url, { ...options(env), signal });
+  if (response.status >= 300 && response.status < 400)
+    throw new Problem('Unexpected redirect from Meta. The request was stopped.', 502);
+  const body = await response.json();
+  if (!response.ok || body?.error) throw new Problem(rejection(response, body), 502);
+  return body;
+}
 async function listing(env, send, resource, fields) {
   const rows = [],
     seen = new Set();
@@ -55,11 +63,7 @@ async function listing(env, send, resource, fields) {
   for (let i = 0; i < 15; i++) {
     const url = new URL(graph + account + '/' + resource);
     url.search = new URLSearchParams({ fields, limit: 100, ...(after && { after }) });
-    const response = await send(url, { ...options(env), signal });
-    if (response.status >= 300 && response.status < 400)
-      throw new Problem('Unexpected redirect from Meta. The request was stopped.', 502);
-    const body = await response.json();
-    if (!response.ok || body?.error) throw new Problem(rejection(response, body), 502);
+    const body = await readMeta(env, send, url, signal);
     if (!Array.isArray(body?.data)) break;
     rows.push(...body.data);
     if (!body.paging?.next) return rows;
@@ -73,19 +77,26 @@ export const displayNumber = '+65 9783 6300';
 export async function verifySender(env, send = fetch) {
   if (!ready(env)) throw new Problem('Add the WhatsApp access token first.', 503);
   try {
-    const numbers = await listing(
-      env,
-      send,
-      'phone_numbers',
-      'id,display_phone_number,code_verification_status',
-    );
-    const match = numbers.find(
-      (n) =>
-        n.id === sender &&
-        n.display_phone_number?.replace(/[^0-9]/g, '') === displayNumber.replace(/[^0-9]/g, ''),
-    );
-    if (!match || match.code_verification_status !== 'VERIFIED')
-      throw new Problem('The verified school number was not found on this account.', 409);
+    // The messaging account owns templates. Read the linked phone at its own Graph node.
+    const url = new URL(graph + sender);
+    url.searchParams.set('fields', 'id,display_phone_number,status,code_verification_status');
+    const number = await readMeta(env, send, url);
+    if (number?.id !== sender)
+      throw new Problem(
+        'Meta returned an unexpected sender ID. Check access to the school phone.',
+        409,
+      );
+    const digits = String(number.display_phone_number ?? '').replace(/[^0-9]/g, '');
+    if (digits !== displayNumber.replace(/[^0-9]/g, ''))
+      throw new Problem('The sender’s display number does not match the school number.', 409);
+    // A connected number can have an expired original verification code.
+    const status = String(number.status || '').toUpperCase();
+    const verified = number.code_verification_status === 'VERIFIED';
+    if (status ? !['CONNECTED', 'LINKED'].includes(status) : !verified)
+      throw new Problem(
+        'Meta has not confirmed an active registration for the school number.',
+        409,
+      );
   } catch (e) {
     if (e instanceof Problem) throw e;
     throw new Problem('Could not check the school number with Meta.', 502);

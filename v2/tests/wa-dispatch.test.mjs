@@ -397,16 +397,15 @@ function mockConnection(number = '1330932803442822') {
     assert.equal(options.headers.Authorization, 'Bearer example-token');
     assert.equal(options.redirect, 'manual');
     assert.equal(options.method, undefined);
-    if (url.pathname.endsWith('/phone_numbers'))
+    if (url.pathname.endsWith('/1330932803442822')) {
+      assert.ok(url.searchParams.get('fields').includes('display_phone_number'));
       return Response.json({
-        data: [
-          {
-            id: number,
-            display_phone_number: '+65 9783 6300',
-            code_verification_status: 'VERIFIED',
-          },
-        ],
+        id: number,
+        display_phone_number: '+65 9783 6300',
+        status: 'CONNECTED',
+        code_verification_status: 'VERIFIED',
       });
+    }
     assert.ok(url.pathname.endsWith('/message_templates'));
     const { default: templates } = await import('../server/wa-templates.json', {
       with: { type: 'json' },
@@ -445,9 +444,9 @@ test('No activation with missing secrets, wrong sender, failed or partial catalo
   const first = await call(admin, 'checkConnection', {}, mockConnection());
   const mismatch = await call(admin, 'connect', { revision: 0 }, mockConnection('other'));
   assert.equal(mismatch.enabled, false);
-  assert.match(mismatch.connection.problem, /verified school number/);
+  assert.match(mismatch.connection.problem, /unexpected sender ID/);
   const failed = await call(admin, 'connect', { revision: 0 }, (url, options) =>
-    url.pathname.endsWith('/phone_numbers')
+    url.pathname.endsWith('/1330932803442822')
       ? mockConnection()(url, options)
       : Response.json({ error: { code: 190, message: 'private' } }, { status: 401 }),
   );
@@ -456,7 +455,7 @@ test('No activation with missing secrets, wrong sender, failed or partial catalo
   assert.equal(failed.updatedAt, first.updatedAt);
   assert.equal(failed.enabled, false);
   const partial = await call(admin, 'connect', { revision: 0 }, (url, options) =>
-    url.pathname.endsWith('/phone_numbers')
+    url.pathname.endsWith('/1330932803442822')
       ? mockConnection()(url, options)
       : Response.json({ data: [], paging: { next: 'never' } }),
   );
@@ -504,4 +503,29 @@ test('Timeouts and contradictory receipts are held. Meta quality review is not d
   );
   assert.equal(held.status, 'accepted');
   assert.match(held.detail, /Held/);
+});
+
+test('Read the pinned phone directly and reject a different number or disconnected sender', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  const direct = {
+    id: '1330932803442822',
+    display_phone_number: '+6597836300',
+    status: 'CONNECTED',
+    code_verification_status: 'EXPIRED',
+  };
+  for (const [fields, expected] of [
+    [{ display_phone_number: '+6580000000' }, /display number/],
+    [{ status: 'DISCONNECTED', code_verification_status: 'VERIFIED' }, /active registration/],
+    [{ status: undefined }, /active registration/],
+    [{}, /^$/],
+  ]) {
+    const state = await call(admin, 'checkConnection', {}, (url, options) =>
+      url.pathname.endsWith('/1330932803442822')
+        ? Response.json({ ...direct, ...fields })
+        : mockConnection()(url, options),
+    );
+    assert.match(state.connection.problem, expected);
+    assert.equal(state.enabled, false);
+  }
 });

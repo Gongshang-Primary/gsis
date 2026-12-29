@@ -30,15 +30,12 @@ const mf = new Miniflare(
         graphRequests.push([request.method, url.origin, url.pathname.split('/').pop()]);
         assert.equal(url.origin, 'https://graph.facebook.com');
         assert.equal(request.headers.get('authorization'), 'Bearer synthetic-token');
-        if (url.pathname.endsWith('/phone_numbers')) {
+        if (url.pathname.endsWith('/1330932803442822')) {
           return Response.json({
-            data: [
-              {
-                id: '1330932803442822',
-                display_phone_number: '+65 9783 6300',
-                code_verification_status: 'VERIFIED',
-              },
-            ],
+            id: '1330932803442822',
+            display_phone_number: '+65 9783 6300',
+            status: 'CONNECTED',
+            code_verification_status: 'VERIFIED',
           });
         }
         if (url.pathname.endsWith('/message_templates')) return Response.json({ data: templates });
@@ -187,7 +184,7 @@ try {
   assert.ok(checked.updatedAt);
   assert.equal(checked.enabled, false);
   assert.deepEqual(graphRequests, [
-    ['GET', 'https://graph.facebook.com', 'phone_numbers'],
+    ['GET', 'https://graph.facebook.com', '1330932803442822'],
     ['GET', 'https://graph.facebook.com', 'message_templates'],
   ]);
   const test = await post('/v2/roster/api/whatsapp', auth, {
