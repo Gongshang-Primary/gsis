@@ -49,6 +49,7 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
     await confirm();
   }
   await click('Timetable');
+  await click('Edit lessons');
   await click('Add row');
   await field('Periods').fill('2-3');
   await field('Class / TG').fill('4P');

@@ -1,5 +1,6 @@
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import { periods } from './suite-roster-policy.js';
+import { inspectCapacity, resolveLayer } from './suite-roster-engine.js';
 
 const unfilled = (row) => !row.coverStaffId;
 
@@ -32,134 +33,371 @@ function periodRange(values) {
   return labels.join(', ');
 }
 
-function periodStrip(day, id, teacher, state, renderSheet) {
-  const strip = el('div', null, 'rp-periods');
-  const lessons = new Map();
-  const times = new Set(teacher.periods);
+function timetable(day, schedule) {
+  const byId = new Map(
+    day.staff.map((p) => [p.id, { ...p, lessons: new Map(), relief: new Map(), absent: new Set() }]),
+  );
+  const times = new Set();
   for (const lesson of day.lessons) {
     for (const p of periods(lesson.periods)) {
       times.add(p);
-      if (lesson.teachers.includes(id) && (!lessons.has(p) || !lesson.suspended)) lessons.set(p, lesson);
+      for (const id of lesson.teachers) {
+        const slots = byId.get(id).lessons;
+        if (!slots.has(p) || !lesson.suspended) slots.set(p, lesson);
+      }
     }
   }
-  const choices = new Map();
-  function choose(p) {
-    state.period = state.period === p ? null : p;
-    for (const [key, node] of choices) node.setAttribute('aria-pressed', String(key === state.period));
-    renderSheet();
-  }
-  for (const p of [...times].sort((a, b) => a - b)) {
-    const lesson = lessons.get(p);
-    const row = teacher.rows.find((r) => r.period === p);
-    const cell = row ? button('', () => choose(p)) : el('div');
-    if (row) {
-      cell.dataset.status = unfilled(row) ? 'missing' : 'covered';
-      choices.set(p, cell);
+  for (const a of schedule.absences)
+    for (const p of a.periods) {
+      times.add(p);
+      byId.get(a.staffId).absent.add(p);
     }
-    const topic = lesson || row;
-    const result = row
-      ? row.cover || 'Unfilled'
-      : lesson?.suspended
-        ? 'Suspended'
-        : teacher.periods.has(p)
-          ? 'No cover needed'
-          : '';
-    cell.append(
-      el('strong', 'P' + p),
-      el('span', topic ? topic.className + ' · ' + topic.subject : 'Free'),
-      el('small', result),
-    );
-    strip.append(cell);
-  }
-  if (!choices.has(state.period)) state.period = null;
-  if (choices.size) {
-    const all = button('All periods', () => choose(null));
-    choices.set(null, all);
-    strip.prepend(all);
-  }
-  for (const [p, node] of choices) node.setAttribute('aria-pressed', String(p === state.period));
-  return strip;
+  for (const a of schedule.assignments) byId.get(a.staffId).relief.set(a.period, a);
+  return { byId, times: [...times].sort((a, b) => a - b) };
 }
 
-export function planner({ ui, day, rows, reportColumns, schedule, state = {} }) {
+function lessonText(parent, lesson) {
+  if (!lesson) return;
+  const lines = [lesson.subject, lesson.className || lesson.classId, lesson.venue || lesson.venueId];
+  parent.title = lines.filter(Boolean).join(' · ');
+  lines.forEach((text, i) => parent.append(el('span', text || '\u00a0', i === 0 ? 'subject' : '')));
+}
+
+function confirmCover(row, staff, assign) {
+  const dialog = modal(staff ? 'Assign ' + staff.name + '?' : 'Clear assignment?');
+  dialog.add(
+    el(
+      'p',
+      ['P' + row.period, row.className, row.subject, row.venue, row.absent].filter(Boolean).join(' · '),
+    ),
+  );
+  if (row.cover) dialog.add(el('p', 'Current cover: ' + row.cover + ' · ' + row.origin));
+  dialog.submit(staff ? 'Assign' : 'Clear', () => assign(row, staff?.id));
+  dialog.show();
+}
+
+function candidateCard(person, row, times, balance, tier, eligible, assign) {
+  const card = el('article', null, 'ops-work-card');
+  const head = el('div', null, 'ops-work-head');
+  const count = [...person.lessons].filter(([p, l]) => !l.suspended && !person.absent.has(p)).length;
+  const relief = person.relief.size;
+  head.append(
+    el('span', tier, 'ops-tier-badge'),
+    el('strong', person.name),
+    el(
+      'span',
+      count +
+        relief +
+        ' periods today · ' +
+        relief +
+        ' relief assigned · R left ' +
+        (balance?.remainingR ?? 'N/A'),
+      'ops-work-stats',
+    ),
+  );
+  const slots = el('div', null, 'ops-candidate-day');
+  slots.style.setProperty('--ops-periods', times.length);
+  for (const p of times) {
+    const slot = el('div', null, 'ops-candidate-period');
+    slot.append(el('b', p));
+    if (person.absent.has(p)) {
+      slot.classList.add('absent');
+      slot.append(el('span', 'Absent', 'ops-cell-absence'));
+    }
+    const lesson = person.relief.get(p) || person.lessons.get(p);
+    lessonText(slot, lesson);
+    if (person.relief.has(p)) slot.append(el('small', 'Relief'));
+    else if (lesson?.suspended) slot.append(el('small', 'Suspended'));
+    if (p === row.period) {
+      slot.classList.add('target');
+      const action = button(
+        eligible ? 'Assign' : 'Unavailable',
+        () => confirmCover(row, person, assign),
+        'ops-assign-button',
+      );
+      action.disabled = !eligible;
+      action.setAttribute('aria-label', action.textContent + ' ' + person.name + ' for P' + p);
+      slot.append(action);
+    }
+    slots.append(slot);
+  }
+  card.append(head, slots);
+  return card;
+}
+
+function candidates(day, schedule, model, row, assign) {
+  const panel = el('section', null, 'ops-assign-panel');
+  const header = el('div', null, 'ops-assign-heading');
+  const label = el('label', 'Find a teacher');
+  const search = el('input');
+  search.type = 'search';
+  search.placeholder = 'Search teachers…';
+  label.append(search);
+  header.append(el('h3', 'Assign Teacher · P' + row.period), label);
+  const list = el('div', null, 'ops-candidate-scroll');
+  const quick = el('div', null, 'ops-top-candidates');
+  const picks = el('div');
+  quick.append(el('strong', 'Available by tier'), picks);
+  panel.append(header, quick, list);
+
+  // Mirror the V2 assignment dialog's eligibility check, excluding the slot being replaced.
+  const capacity = inspectCapacity(
+    { ...schedule, assignments: schedule.assignments.filter((a) => a.demandId !== row.id) },
+    day.policy,
+    [row.period],
+  );
+  const allowed = new Set(capacity.periods[0].green);
+  const balances = new Map(capacity.balances.map((b) => [b.staffId, b]));
+  const tiers = new Map(day.policy.layers.map((l) => [l.id, []]));
+  tiers.set(null, []);
+  for (const p of schedule.staff) {
+    if (!p.eo || p.staffId === row.coverStaffId) continue;
+    const layer = allowed.has(p.staffId) ? resolveLayer(p, day.policy) : null;
+    tiers.get(layer).push(model.byId.get(p.staffId));
+  }
+  const groups = [];
+  for (const [layer, people] of tiers) {
+    if (!people.length) continue;
+    const title = layer === null ? 'Unavailable' : 'Tier ' + layer;
+    const section = el('section', null, 'ops-candidate-tier');
+    const heading = el('h4', title);
+    const count = el('small');
+    heading.append(count);
+    section.append(heading);
+    const cards = people
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((person) => {
+        const card = candidateCard(
+          person,
+          row,
+          model.times,
+          balances.get(person.id),
+          title,
+          layer !== null,
+          assign,
+        );
+        section.append(card);
+        return { name: person.name.toLowerCase(), card, person };
+      });
+    groups.push({ section, count, cards, layer });
+    list.append(section);
+  }
+  const empty = el('p', 'No matching teachers.');
+  list.append(empty);
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let total = 0;
+    picks.replaceChildren();
+    for (const { cards, count, section, layer } of groups) {
+      let n = 0;
+      for (const { name, card, person } of cards) {
+        card.hidden = !name.includes(query);
+        if (card.hidden) continue;
+        n++;
+        if (layer !== null && picks.childElementCount < 3) {
+          picks.append(
+            button(person.name + ' · Tier ' + layer, () => confirmCover(row, person, assign)),
+          );
+        }
+      }
+      section.hidden = !n;
+      count.textContent = n + (n === 1 ? ' candidate' : ' candidates');
+      total += n;
+    }
+    quick.hidden = !picks.childElementCount;
+    empty.hidden = total > 0;
+  }
+  search.oninput = () => {
+    filter();
+    list.scrollTop = 0;
+  };
+  filter();
+  return panel;
+}
+
+function selectedDetails(row, model, assign) {
+  const actions = el('div', null, 'ops-period-actions');
+  const others = el('section', null, 'ops-coteachers');
+  others.append(el('h4', 'Other teachers in the same venue'));
+  const chips = el('div');
+  if (row.venue)
+    for (const p of model.byId.values()) {
+      const l = p.lessons.get(row.period);
+      if (!l || l.suspended || l.venue !== row.venue || p.absent.has(row.period)) continue;
+      const chip = el('span', null, 'ops-coteacher');
+      chip.append(el('strong', p.name), el('small', [l.subject, l.className, l.venue].join(' · ')));
+      chips.append(chip);
+    }
+  others.append(chips.childElementCount ? chips : el('p', 'None'));
+  const clear = button('Clear assignment', () => confirmCover(row, null, assign));
+  clear.dataset.clearAssignment = '';
+  clear.disabled = !row.coverStaffId;
+  actions.append(others, clear);
+  const info = el('div', null, 'ops-selected-relief');
+  info.append(
+    el('strong', [row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
+    el('span', row.cover ? row.cover + ' · ' + row.origin : 'Unassigned'),
+  );
+  const group = document.createDocumentFragment();
+  group.append(actions, info);
+  return group;
+}
+
+export function planner({ ui, day, rows, reportColumns, schedule, state = {}, assign }) {
   const teachers = indexTeachers(day, schedule, rows);
+  const model = timetable(day, schedule);
   if (state.date !== day.date || (state.id !== null && !teachers.has(state.id))) {
     state.id =
       [...teachers].find(([, entry]) => entry.rows.some(unfilled))?.[0] ?? teachers.keys().next().value;
-    state.period = null;
     state.date = day.date;
-    state.expanded = true;
+    state.period = null;
   }
-
-  const area = el('section', null, 'roster-planner');
+  const area = el('div', null, 'roster-planner ops-page ops-assign-page');
   ui.tools.append(area);
-  if (!teachers.size) {
-    area.append(el('p', 'No absences in relief planning for this date.'));
-    ui.render('Relief', rows, reportColumns);
-    return;
-  }
-  const cards = el('details');
-  cards.open = state.expanded;
-  cards.ontoggle = () => {
-    if (cards.isConnected) state.expanded = cards.open;
-  };
-  const list = el('div', null, 'rp-teachers');
-  const summary = el('summary', 'Absent teachers · ' + teachers.size);
-  summary.append(el('span', rows.filter(unfilled).length + ' unfilled'));
-  cards.append(summary, list);
+  const bank = el('section', null, 'ops-absence-bank');
+  const heading = el('h3', 'Absent Teachers');
+  const all = button('All teachers', () => select(null));
+  heading.append(
+    el(
+      'small',
+      teachers.size +
+        (teachers.size === 1 ? ' entry · ' : ' entries · ') +
+        rows.filter(unfilled).length +
+        ' unfilled',
+    ),
+  );
+  if (teachers.size) heading.append(all);
+  const cards = el('div', null, 'ops-absence-cards');
+  bank.append(heading, cards);
+  if (!teachers.size) bank.append(el('p', 'No reported absences for this date.'));
   const workspace = el('div');
-  area.append(cards, workspace);
+  area.append(bank, workspace);
   const buttons = new Map();
-
-  function selectTeacher(id) {
+  for (const [id, teacher] of teachers) {
+    const total = teacher.rows.length;
+    const covered = total - teacher.rows.filter(unfilled).length;
+    const status = !total
+      ? 'complete no-relief'
+      : covered === total
+        ? 'complete'
+        : covered
+          ? 'partial'
+          : 'unresolved';
+    const card = el('article', null, 'ops-absence-card ' + status);
+    const b = button('', () => select(id));
+    b.dataset.selectAbsence = id;
+    const fraction = el('span', covered + '/' + total, 'ops-absence-fraction');
+    fraction.setAttribute('aria-label', covered + ' of ' + total + ' periods resolved');
+    b.append(
+      fraction,
+      el('strong', teacher.name),
+      el('small', periodRange(teacher.periods)),
+      el('span', total ? 'Relief Required' : 'No Relief', 'ops-absence-state'),
+    );
+    card.append(b);
+    cards.append(card);
+    buttons.set(id, b);
+  }
+  function select(id) {
     state.id = id;
     state.period = null;
     show();
   }
   function show() {
-    for (const [id, node] of buttons) node.setAttribute('aria-pressed', String(id === state.id));
-    const teacher = teachers.get(state.id);
-    const visible = teacher ? teacher.rows : rows;
-    const heading = el('h3', teacher?.name ?? 'All teachers');
-    const tally = el('span');
-    tally.setAttribute('aria-live', 'polite');
-    heading.append(tally);
-    workspace.replaceChildren(heading);
-    function renderSheet() {
-      const subset =
-        state.period == null ? visible : visible.filter((row) => row.period === state.period);
-      const count = subset.length
-        ? subset.filter((r) => !unfilled(r)).length + ' of ' + subset.length + ' covered'
-        : 'No cover needed';
-      tally.textContent = state.period == null ? count : 'P' + state.period + ' · ' + count;
-      ui.render('Relief', subset, reportColumns);
+    all.setAttribute('aria-pressed', String(state.id === null));
+    for (const [id, b] of buttons) {
+      b.setAttribute('aria-pressed', String(id === state.id));
+      b.parentElement.classList.toggle('selected', id === state.id);
     }
-    if (teacher) workspace.append(periodStrip(day, state.id, teacher, state, renderSheet));
-    renderSheet();
-  }
-  const all = button('All teachers', () => selectTeacher(null));
-  buttons.set(null, all);
-  list.append(all);
-  for (const [id, entry] of teachers) {
-    const total = entry.rows.length;
-    const gaps = entry.rows.filter(unfilled).length;
-    const card = button('', () => selectTeacher(id));
-    card.dataset.status = !total ? 'none' : !gaps ? 'covered' : gaps === total ? 'missing' : 'partial';
-    card.append(
-      el('strong', entry.name),
-      el('span', periodRange(entry.periods)),
-      el('small', total ? total - gaps + '/' + total + ' covered' : 'No cover needed'),
+    workspace.replaceChildren();
+    const teacher = teachers.get(state.id);
+    if (!teacher) {
+      ui.render('Relief', rows, reportColumns);
+      return;
+    }
+    const anchor = el('div', null, 'ops-relief-anchor');
+    const tally =
+      teacher.rows.filter((r) => !unfilled(r)).length + ' of ' + teacher.rows.length + ' resolved';
+    const reset = button('All periods', () => choose(null));
+    anchor.append(
+      el('h3', teacher.name),
+      el('span', periodRange(teacher.periods) + ' · ' + tally),
+      reset,
     );
-    buttons.set(id, card);
-    list.append(card);
+    const scroll = el('div', null, 'ops-full-day-scroll');
+    const strip = el('div', null, 'ops-full-day');
+    strip.style.setProperty('--ops-periods', model.times.length);
+    scroll.append(strip);
+    const detail = el('div');
+    workspace.append(anchor, scroll, detail);
+    const byPeriod = new Map(teacher.rows.map((r) => [r.period, r]));
+    const choices = new Map();
+    for (const p of model.times) {
+      const row = byPeriod.get(p);
+      const affected = teacher.periods.has(p);
+      const cell = button('', () => choose(p), 'ops-day-period' + (affected ? ' affected' : ''));
+      cell.disabled = !affected;
+      const head = el('span', null, 'ops-day-head');
+      head.append(el('b', 'P' + p));
+      const lesson = el('span', null, 'ops-day-lesson');
+      const topic = model.byId.get(state.id).lessons.get(p);
+      lessonText(lesson, row || topic);
+      const status = row
+        ? row.cover || 'Unassigned'
+        : topic?.suspended
+          ? 'Suspended'
+          : affected
+            ? 'No cover needed'
+            : '';
+      const decision = el('span', status, 'ops-day-decision' + (row?.cover ? ' resolved' : ''));
+      decision.title = status;
+      cell.append(head, lesson, decision);
+      if (row?.cover) {
+        const source = el('span', row.origin === 'smc' ? 'SMC' : row.origin, 'ops-assignment-source');
+        source.dataset.assignmentSource = source.textContent;
+        cell.append(source);
+      }
+      strip.append(cell);
+      choices.set(p, cell);
+    }
+    function choose(period) {
+      state.period = teacher.periods.has(period) ? period : null;
+      const selected =
+        state.period == null
+          ? teacher.rows.find(unfilled) || teacher.rows[0]
+          : byPeriod.get(state.period);
+      const active = state.period ?? selected?.period;
+      reset.setAttribute('aria-pressed', String(state.period == null));
+      for (const [p, cell] of choices) {
+        cell.classList.toggle('selected', p === active);
+        cell.setAttribute('aria-pressed', String(p === active));
+      }
+      detail.replaceChildren();
+      if (selected && assign)
+        detail.append(
+          selectedDetails(selected, model, assign),
+          candidates(day, schedule, model, selected, assign),
+        );
+      if (!selected) detail.append(el('p', 'No cover needed.'));
+      ui.render(
+        'Relief',
+        state.period == null ? teacher.rows : teacher.rows.filter((r) => r.period === state.period),
+        reportColumns,
+      );
+      // Every candidate has the same timetable grid. Read its geometry once,
+      // then bring the target slot into view without moving the page.
+      const first = detail.querySelector('.ops-work-card');
+      if (first && first.scrollWidth > first.clientWidth) {
+        const slot = first.querySelector('.target');
+        const offset = slot.offsetLeft - first.offsetLeft - (first.clientWidth - slot.offsetWidth) / 2;
+        for (const card of detail.querySelectorAll('.ops-work-card')) card.scrollLeft = offset;
+      }
+      const target = choices.get(active);
+      if (target)
+        scroll.scrollLeft =
+          target.offsetLeft - strip.offsetLeft - (scroll.clientWidth - target.clientWidth) / 2;
+    }
+    choose(state.period);
   }
   show();
-  // Restoring a selection after a save must not scroll the whole page.
-  for (const selected of area.querySelectorAll('[aria-pressed="true"]')) {
-    const container = selected.parentElement;
-    const bounds = container.getBoundingClientRect();
-    const rect = selected.getBoundingClientRect();
-    if (rect.right > bounds.right) container.scrollLeft += rect.right - bounds.right + 3;
-    if (rect.bottom > bounds.bottom) container.scrollTop += rect.bottom - bounds.bottom + 3;
-  }
 }

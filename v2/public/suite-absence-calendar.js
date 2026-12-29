@@ -1,19 +1,222 @@
-import { button, el } from './ui.js';
-import {
-  actions,
-  confirmAction,
-  form,
-  dateControl,
-  pick,
-  plusDays,
-  today,
-} from './suite-calendar-ui.js';
+import { button, el, modal } from './ui.js';
+import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
+import { excelExport } from './excel.js';
+
+const dateText = (date) =>
+  new Date(date).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }) +
+  ' (' +
+  new Date(date).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' }) +
+  ')';
+
+function field(label, input) {
+  const wrapper = el('label', label);
+  wrapper.append(input);
+  return wrapper;
+}
+
+function dateField(date, label, min = '2000-01-01') {
+  const input = el('input');
+  Object.assign(input, { type: 'date', value: date, min, max: '2099-12-31', required: true });
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+// v0.9's record table, with V2's existing Excel writer and scoped data.
+function records(container, name, rows, columns, { school, actions, remove }) {
+  const panel = el('section', null, 'ops-table-panel');
+  const tools = el('div', null, 'ops-toolbar'),
+    search = el('input');
+  search.type = 'search';
+  search.placeholder = 'Search entries';
+  const searchField = field('Search', search);
+  searchField.className = 'ops-search';
+  const filters = {},
+    selected = new Set();
+  let page = 0,
+    size = school ? 50 : 15,
+    sort = columns[0],
+    direction = 1,
+    found = [];
+  const exportButton = excelExport({
+    name,
+    columns,
+    rows,
+    sheet: { visibleRows: () => found, visibleColumns: () => columns },
+  });
+  exportButton.textContent = 'Download Excel';
+  exportButton.className = 'primary';
+  tools.append(exportButton);
+  if (school && actions) {
+    const sizes = pick('Entries per page', ['50', '100', '150', '200'], '50', (value) => {
+      size = Number(value);
+      page = 0;
+      draw();
+    });
+    tools.append(field('Entries per page', sizes));
+  }
+  tools.append(searchField);
+  const selection = el('div', null, 'ops-toolbar ops-selection-bar');
+  const selectedCount = el('span'),
+    clear = button('Clear selection', () => {
+      selected.clear();
+      draw();
+    });
+  const del = button('Delete selected', () => remove([...selected]), 'ops-danger');
+  selection.append(
+    button('Select all matching entries', () => {
+      for (const row of found) selected.add(row);
+      draw();
+    }),
+    clear,
+    selectedCount,
+    del,
+  );
+  const scroll = el('div', null, 'ops-record-scroll'),
+    table = el('table', null, 'ops-record-table');
+  const header = table.createTHead(),
+    title = header.insertRow();
+  const filterRow = !school && header.insertRow();
+  if (filterRow) filterRow.className = 'ops-filter-row';
+  if (remove) title.append(el('th', 'Select'));
+  if (school) title.append(el('th', '#'));
+  if (filterRow && remove) filterRow.append(el('th'));
+  for (const column of columns) {
+    const th = el('th');
+    const toggle = button(column.label, () => {
+      direction = sort === column ? -direction : 1;
+      sort = column;
+      page = 0;
+      draw();
+    });
+    const arrow = el('span', '↕');
+    arrow.setAttribute('aria-hidden', 'true');
+    toggle.append(arrow);
+    th.append(toggle);
+    title.append(th);
+    column.heading = th;
+    if (filterRow) {
+      const input = el('input');
+      input.type = 'search';
+      input.placeholder = 'Filter';
+      input.setAttribute('aria-label', 'Filter ' + column.label);
+      const cell = el('th');
+      cell.append(input);
+      filterRow.append(cell);
+      input.oninput = () => {
+        filters[column.label] = input.value.toLowerCase();
+        reset();
+      };
+    }
+  }
+  if (actions) {
+    title.append(el('th', 'Action'));
+    if (filterRow) filterRow.append(el('th'));
+  }
+  const body = table.createTBody();
+  const pagination = el('div', null, 'ops-pagination'),
+    count = el('span'),
+    number = el('span');
+  const prev = button('Previous', () => {
+      page--;
+      draw();
+    }),
+    next = button('Next', () => {
+      page++;
+      draw();
+    });
+  const nav = el('div');
+  nav.append(prev, number, next);
+  pagination.append(count, nav);
+  scroll.append(table);
+  panel.append(tools);
+  if (remove) panel.append(selection);
+  panel.append(scroll, pagination);
+  container.append(panel);
+  function update() {
+    selectedCount.textContent = selected.size + ' selected';
+    del.disabled = !selected.size;
+  }
+  function reset() {
+    page = 0;
+    selected.clear();
+    draw();
+  }
+  search.oninput = reset;
+  function draw() {
+    const query = search.value.trim().toLowerCase();
+    for (const col of columns)
+      col.heading.setAttribute(
+        'aria-sort',
+        col === sort ? (direction === 1 ? 'ascending' : 'descending') : 'none',
+      );
+    found = rows.filter(
+      (row) =>
+        columns.every((c) =>
+          c
+            .value(row)
+            .toLowerCase()
+            .includes(filters[c.label] || ''),
+        ) &&
+        (!query || columns.some((c) => c.value(row).toLowerCase().includes(query))),
+    );
+    const key = (row) => sort.sortValue?.(row) ?? sort.value(row);
+    found.sort((a, b) => direction * key(a).localeCompare(key(b), 'en', { numeric: true }));
+    const start = page * size;
+    body.replaceChildren();
+    for (const [i, row] of found.slice(start, start + size).entries()) {
+      const tr = body.insertRow();
+      if (row.date < today()) tr.className = 'ops-past';
+      if (remove) {
+        const box = el('input');
+        box.type = 'checkbox';
+        box.checked = selected.has(row);
+        box.setAttribute('aria-label', 'Select ' + row.date + ' ' + row.email);
+        box.onchange = () => {
+          if (box.checked) selected.add(row);
+          else selected.delete(row);
+          update();
+        };
+        tr.insertCell().append(box);
+      }
+      if (school) tr.insertCell().textContent = start + i + 1;
+      for (const col of columns) tr.insertCell().textContent = col.value(row);
+      if (actions) tr.insertCell().append(actions(row));
+    }
+    if (!found.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = title.cells.length;
+      cell.textContent = 'No matching entries.';
+    }
+    count.textContent = found.length
+      ? 'Showing ' +
+        (start + 1) +
+        ' to ' +
+        Math.min(start + size, found.length) +
+        ' of ' +
+        found.length +
+        ' entries'
+      : '0 entries';
+    number.textContent = page + 1 + ' / ' + Math.max(1, Math.ceil(found.length / size));
+    prev.disabled = page === 0;
+    next.disabled = start + size >= found.length;
+    update();
+  }
+  draw();
+}
 
 export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}) {
   const mine = tab === 'Mine',
     report = tab === 'Report';
+  const school = !mine && !report;
+  if (school && draft.until >= date) until = draft.until;
   const { email, role } = ctx.user;
-  const manage = role === 'admin' || role === 'power' || ctx.data.onDuty?.[date]?.includes(email);
+  const canManage = (d) => role === 'admin' || role === 'power' || ctx.data.onDuty?.[d]?.includes(email);
+  const manage = canManage(date);
   const entries = (ctx.data.absenceCalendar || []).filter((r) => !mine || r.email === email);
   const rows = entries
     .filter((r) => mine || (r.date >= date && r.date <= until))
@@ -26,7 +229,23 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.email.localeCompare(b.email),
     );
 
+  const root = ui.tools;
+  root.className =
+    'ops-page roster-absence' + (report ? ' ops-report-page' : school ? ' ops-daily-page' : '');
+  const title = report ? 'Report Absence' : mine ? 'Manage my absences' : 'Manage school-wide absences';
+  const head = el('div', null, 'page-heading'),
+    labels = el('div');
+  labels.append(el('h2', title));
+  head.append(labels);
+  const freshness = el('div', null, 'ops-freshness');
+  freshness.append(button('Refresh records', () => location.reload()));
+  const body = el('div');
+  body.dataset.opsBody = '';
+  root.replaceChildren(head, freshness, body);
+  ctx.status(title);
+  const refresh = () => select(date, school ? { until } : {});
   function edit(row) {
+    const dateManager = row ? canManage(row.date) : manage;
     const initial = row || { email: manage ? '' : email, date };
     const inputs = form(
       row ? 'Edit absence' : 'Record absence',
@@ -35,7 +254,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           'alias',
           'School alias or @gsps.edu.sg email',
           'text',
-          { required: true, readOnly: mine || !manage, maxLength: 76, placeholder: 'e.g. tan.mei' },
+          { required: true, readOnly: mine || !dateManager, maxLength: 76, placeholder: 'e.g. tan.mei' },
         ],
         ['date', 'Absence date', 'date', { required: true, min: '2000-01-01', max: '2099-12-31' }],
         ['start', 'Start time (leave both blank for all day)', 'time'],
@@ -52,42 +271,268 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
   }
-  function cancel(row) {
-    confirmAction(
-      'Cancel absence',
-      row.email + ' · ' + row.date + ' · ' + row.time,
-      'Cancel absence',
-      async () => {
-        await ctx.save({ absenceEntry: { id: row.id, cancel: true } });
-        select(date);
-        ctx.status('Absence cancelled · ' + date);
-      },
-    );
+  function cancel(targets) {
+    const label = targets.length === 1 ? 'Cancel absence' : 'Delete selected';
+    const detail =
+      targets.length === 1
+        ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
+        : 'Delete ' + targets.length + ' selected absences?';
+    confirmAction(label, detail, label, async () => {
+      const count = targets.length;
+      try {
+        while (targets.length) {
+          await ctx.save({ absenceEntry: { id: targets[0].id, cancel: true } });
+          targets.shift();
+        }
+      } catch (err) {
+        if (targets.length === count) throw err;
+        refresh();
+        throw Error(count - targets.length + ' deleted. ' + targets.length + ' remaining. ' + err.message);
+      }
+      refresh();
+      ctx.status('Absence cancelled');
+    });
   }
+  const dateColumn = { label: 'Date', value: (r) => dateText(r.date), sortValue: (r) => r.date };
   const columns = [
-    ['date', 'Date'],
-    ['email', 'School account'],
-    ['time', 'Time'],
-    ['by', 'Last saved by'],
-    [
-      'actions',
-      'Actions',
-      (r) =>
-        actions(
-          button('Edit', () => edit(r)),
-          button('Cancel absence', () => cancel(r), 'danger'),
-        ),
-    ],
+    dateColumn,
+    ...(mine ? [] : [{ label: 'Absentee', value: (r) => r.email }]),
+    { label: 'Absent for', value: (r) => r.time },
+    { label: 'Reported by', value: (r) => r.by },
+    {
+      label: 'Reported at',
+      value: (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }),
+      sortValue: (r) => r.at,
+    },
   ];
-  if (mine) {
-    ui.tools.replaceChildren(el('span', rows.length + ' recorded'));
-    ctx.status('My absences');
-    return ui.render(
-      'My absences',
-      rows,
-      columns.filter(([key]) => key !== 'email'),
+  function actions(row) {
+    const choices = el('div');
+    const editButton = button('Edit', () => edit(row)),
+      remove = button('Delete', () => cancel([row]), 'ops-danger-text');
+    remove.setAttribute('aria-label', 'Cancel absence');
+    if (report) {
+      choices.className = 'ops-actions';
+      choices.append(editButton, remove);
+      return choices;
+    }
+    const menu = el('details', null, 'ops-row-menu'),
+      summary = el('summary', '⋯');
+    summary.setAttribute('aria-label', 'Actions for ' + row.date + ' ' + row.email);
+    choices.append(
+      button('View', () => {
+        const dialog = modal('Absence');
+        for (const col of columns) dialog.add(el('p', col.label + ' · ' + col.value(row)));
+        dialog.show();
+      }),
+      editButton,
+      remove,
+    );
+    menu.append(summary, choices);
+    return menu;
+  }
+  if (mine) return records(body, 'My reported absences', rows, columns, { actions, remove: cancel });
+  if (school) {
+    labels.append(el('p', 'Gongshang Primary School', 'ops-school-name'));
+    head.append(el('span', 'SMC', 'access-label'));
+    const headingDate = el('div', null, 'ops-heading-date');
+    const range = el('form', null, 'ops-absence-range'),
+      start = dateField(date, 'Start date'),
+      end = dateField(until, 'End date', date);
+    start.onchange = () => {
+      end.min = start.value;
+      if (end.value < start.value) end.value = start.value;
+    };
+    range.append(field('Start date', start), field('End date', end), el('button', 'Apply dates'));
+    range.onsubmit = (e) => {
+      e.preventDefault();
+      select(start.value, { until: end.value });
+    };
+    headingDate.append(range);
+    head.append(headingDate);
+    const card = el('div', null, 'ops-daily-card'),
+      tabs = el('div', null, 'subnav ops-daily-tabs'),
+      area = el('div');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Daily absences views');
+    area.setAttribute('role', 'tabpanel');
+    card.append(tabs, area);
+    body.append(card);
+    const teachers = button('Absent Teachers', () => show(false)),
+      relief = button('Relief Assignments', () => show(true));
+    for (const tabButton of [teachers, relief]) tabButton.setAttribute('role', 'tab');
+    tabs.append(teachers, relief);
+    function show(assignments) {
+      const active = assignments ? relief : teachers;
+      for (const b of [teachers, relief]) {
+        b.setAttribute('aria-selected', String(b === active));
+        if (b === active) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      }
+      area.replaceChildren();
+      if (assignments) {
+        // Use only the separately released relief view. No absence-to-lesson matching.
+        const published = (ctx.data.published?.[date] || []).map((r) => ({ ...r, date }));
+        area.append(el('p', 'Published relief · ' + dateText(date), 'hint'));
+        records(
+          area,
+          'Relief Assignments',
+          published,
+          [
+            dateColumn,
+            ...[
+              ['absent', 'Absentee'],
+              ['period', 'Period'],
+              ['cover', 'Relief teacher'],
+              ['className', 'Class / TG'],
+              ['venue', 'Venue'],
+            ].map(([key, label]) => ({ label, value: (r) => String(r[key] ?? '') })),
+          ],
+          { school },
+        );
+      } else {
+        records(area, title, rows, columns, { school, actions, remove: cancel });
+        area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
+      }
+    }
+    show(false);
+    return;
+  }
+  const entry = el('form');
+  entry.dataset.absenceForm = '';
+  const top = el('div', null, 'ops-form-top');
+  const alias = el('input'),
+    ownAlias = email.split('@')[0];
+  alias.value = manage ? (draft.alias ?? ownAlias) : ownAlias;
+  alias.required = true;
+  alias.readOnly = !manage;
+  alias.maxLength = 76;
+  alias.spellcheck = false;
+  alias.autocapitalize = 'none';
+  alias.setAttribute('aria-label', 'School alias or @gsps.edu.sg email');
+  alias.placeholder = 'School alias or email';
+  const from = dateField(date, 'Start date'),
+    to = dateField(draft.to >= date ? draft.to : date, 'End date', date);
+  const firstField = field('Start date', from),
+    lastField = field('End date', to),
+    endHint = el('span', dateText(to.value), 'hint');
+  firstField.append(el('span', dateText(date), 'hint'));
+  lastField.append(endHint);
+  const teacher = el('div');
+  teacher.dataset.absenceTeacher = '';
+  teacher.append(field('Absent teacher(s)', alias));
+  top.append(teacher, firstField, lastField);
+  const times = el('div', null, 'ops-form-top'),
+    start = el('input'),
+    end = el('input');
+  start.type = end.type = 'time';
+  start.value = draft.start || '';
+  end.value = draft.end || '';
+  const duration = pick(
+    'Absent for',
+    ['Full day', ['Time range', 'Start and end time']],
+    draft.mode || 'Full day',
+    toggle,
+  );
+  const startLabel = field('Start time', start),
+    endLabel = field('End time', end);
+  times.append(field('Absent for', duration), startLabel, endLabel);
+  function toggle() {
+    const timed = duration.value === 'Time range';
+    startLabel.hidden = endLabel.hidden = start.disabled = end.disabled = !timed;
+    start.required = end.required = timed;
+    end.setCustomValidity(
+      timed && start.value && end.value && start.value >= end.value
+        ? 'Enter an end time after the start time.'
+        : '',
     );
   }
+  toggle();
+  const submit = el('button', 'Save absence', 'primary'),
+    submitRow = el('div', null, 'ops-actions'),
+    error = el('p', null, 'error');
+  submitRow.append(submit);
+  error.setAttribute('role', 'alert');
+  const hint = el('p', 'Times are Singapore time.', 'hint');
+  const notice = el('p', 'Roster only. Arrange relief separately.', 'banner');
+  entry.append(top, el('hr'), el('h3', 'Periods and timings'), times, hint, notice, error, submitRow);
+  body.append(entry);
+  if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
+    error.textContent = 'You can only report your own absence on this date.';
+  }
+  entry.oninput = () => {
+    Object.assign(draft, {
+      alias: alias.value,
+      start: start.value,
+      end: end.value,
+      mode: duration.value,
+      to: to.value,
+    });
+    toggle();
+  };
+  function selectStart(value) {
+    draft.to = to.value === date || to.value < value ? value : to.value;
+    select(value, draft);
+  }
+  from.onchange = () => {
+    if (from.value && from.validity.valid) selectStart(from.value);
+  };
+  to.onchange = () => {
+    endHint.textContent = to.value ? dateText(to.value) : '';
+  };
+  entry.onsubmit = async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const who = alias.value.trim().toLowerCase(),
+      target = who.includes('@') ? who : who + '@gsps.edu.sg';
+    const values = {
+      alias: who,
+      start: start.disabled ? '' : start.value,
+      end: end.disabled ? '' : end.value,
+    };
+    const dates = [];
+    for (let d = date; d <= to.value; d = plusDays(d, 1)) {
+      if (target !== email && !canManage(d)) {
+        error.textContent = 'You can only report your own absence on ' + dateText(d) + '.';
+        return;
+      }
+      dates.push(d);
+    }
+    const days = new Set(dates);
+    const overlap = entries.find(
+      (r) =>
+        days.has(r.date) &&
+        r.email === target &&
+        (!r.start || !values.start || (values.start < r.end && values.end > r.start)),
+    );
+    if (overlap) {
+      error.textContent = 'An absence already covers this time on ' + dateText(overlap.date) + '.';
+      return;
+    }
+    if (
+      dates.length > 1 &&
+      !window.confirm('Save ' + dates.length + ' calendar days, including weekends, for ' + target + '?')
+    )
+      return;
+    entry.inert = true;
+    submit.disabled = true;
+    let saved = 0;
+    try {
+      for (const day of dates) {
+        await ctx.save({ absenceEntry: { ...values, date: day } });
+        saved++;
+      }
+      if (entry.isConnected) select(date);
+      ctx.status('Absence saved · ' + date + (dates.length > 1 ? ' to ' + to.value : ''));
+    } catch (err) {
+      if (saved && entry.isConnected) {
+        select(dates[saved], draft);
+        ctx.status(saved + ' days saved. Check remaining dates. ' + err.message);
+      } else error.textContent = err.message;
+    } finally {
+      entry.inert = false;
+      submit.disabled = false;
+    }
+  };
   const month = date.slice(0, 7);
   const first = month + '-01';
   const last = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
@@ -96,119 +541,33 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (row.date.startsWith(month)) counts.set(row.date, (counts.get(row.date) || 0) + 1);
   const calendar = el('section', null, 'absence-month');
   calendar.setAttribute('aria-label', 'Absence calendar');
-  const previous = button('‹', () => select(plusDays(first, -1), draft));
-  const next = button('›', () => select(plusDays(first, last), draft));
+  const previous = button('‹', () => selectStart(plusDays(first, -1)));
+  const next = button('›', () => selectStart(plusDays(first, last)));
   previous.setAttribute('aria-label', 'Previous month');
   next.setAttribute('aria-label', 'Next month');
   previous.disabled = month === '2000-01';
   next.disabled = month === '2099-12';
-  const title = new Date(first).toLocaleDateString('en-SG', {
+  const monthTitle = new Date(first).toLocaleDateString('en-SG', {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
   });
   const header = el('div', null, 'absence-heading');
-  header.append(previous, el('strong', title), next);
+  header.append(previous, el('strong', monthTitle), next);
   const grid = el('div', null, 'absence-dates');
   for (const name of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) grid.append(el('span', name));
   for (let n = 0; n < (new Date(first).getUTCDay() + 6) % 7; n++) grid.append(el('span'));
   for (let n = 1; n <= last; n++) {
     const key = month + '-' + String(n).padStart(2, '0'),
       count = counts.get(key) || 0;
-    const day = button(n, () => select(key, draft), date === key ? 'primary' : '');
+    const day = button(n, () => selectStart(key), date === key ? 'primary' : '');
     day.setAttribute('aria-pressed', String(date === key));
     day.setAttribute('aria-label', key + ' · ' + count + ' ' + (count === 1 ? 'absence' : 'absences'));
     if (count) day.append(el('span', count));
     grid.append(day);
   }
   calendar.append(header, grid);
-  const detail = el('div', null, 'absence-detail');
-  const overview = el('div', null, 'absence-overview');
-  if (report) {
-    const entry = el('form', null, 'roster-report');
-    const alias = el('input');
-    const ownAlias = email.split('@')[0];
-    alias.value = manage ? draft.alias ?? ownAlias : ownAlias;
-    alias.required = true;
-    alias.readOnly = !manage;
-    alias.autocapitalize = 'none';
-    alias.spellcheck = false;
-    alias.maxLength = 76;
-    const field = (label, node) => {
-      const holder = el('label', label);
-      holder.append(node);
-      return holder;
-    };
-    const start = el('input'),
-      end = el('input');
-    start.type = end.type = 'time';
-    start.value = draft.start || '';
-    end.value = draft.end || '';
-    const range = el('div', null, 'roster-times');
-    range.append(field('Start time', start), field('End time', end));
-    const mode = pick('Duration', ['Full day', 'Time range'], draft.mode || 'Full day', toggle);
-    function toggle() {
-      range.hidden = mode.value === 'Full day';
-      start.required = end.required = !range.hidden;
-    }
-    toggle();
-    const submit = el('button', 'Save absence', 'primary');
-    submit.type = 'submit';
-    const error = el('span', null, 'error');
-    error.setAttribute('role', 'alert');
-    entry.append(
-      field('School alias or @gsps.edu.sg email', alias),
-      field('Duration', mode),
-      range,
-      el('span', 'Roster only. Arrange relief separately.'),
-      error,
-      submit,
-    );
-    entry.oninput = () =>
-      Object.assign(draft, { alias: alias.value, start: start.value, end: end.value, mode: mode.value });
-    entry.onsubmit = async (event) => {
-      event.preventDefault();
-      submit.disabled = true;
-      try {
-        await ctx.save({
-          absenceEntry: {
-            alias: alias.value.trim(),
-            date,
-            start: range.hidden ? '' : start.value,
-            end: range.hidden ? '' : end.value,
-          },
-        });
-        if (entry.isConnected) select(date);
-        ctx.status('Absence saved · ' + date);
-      } catch (e) {
-        error.textContent = e.message;
-      } finally {
-        submit.disabled = false;
-      }
-    };
-    if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
-      error.textContent = 'You can only report your own absence on this date.';
-    }
-    detail.append(entry);
-    overview.append(detail, calendar);
-  } else {
-    const end = dateControl('Through date', until, (d) => {
-      ui.tools.replaceChildren(ui.tools.firstChild);
-      absenceCalendar(ctx, ui, date, select, tab, d < date ? date : d);
-    });
-    end.min = date;
-    ui.tools.append(
-      el('span', 'to'),
-      end,
-      button('Record absence', () => edit(), 'primary'),
-    );
-    detail.append(el('strong', rows.length + ' recorded'));
-    overview.append(calendar, detail);
-  }
-  ui.tools.append(
-    button('Today', () => select(today(), draft)),
-    overview,
-  );
-  ui.render('Absence calendar', rows, columns);
-  ctx.status('Absences · ' + date);
+  header.append(button('Today', () => selectStart(today())));
+  body.append(calendar);
+  records(body, 'Absence calendar', rows, columns, { actions });
 }

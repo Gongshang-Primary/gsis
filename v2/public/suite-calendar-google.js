@@ -79,12 +79,12 @@ export function feed(publication, target, year) {
   return publication.events
     .filter((e) => !parent || e.audience === 'Staff and parents')
     .map((e) => {
-      const summary = parent ? e.parentText : e.title;
-      if (!summary?.trim()) throw Error('A published event is missing its display title.');
+      const title = parent ? e.parentText : e.title;
+      if (!title?.trim()) throw Error('A published event is missing its display title.');
       const date = (d, time) => ({ dateTime: d + 'T' + time + ':00+08:00', timeZone: timezone });
       return {
         id: 'gsis2' + target[0] + year + e.id.replaceAll('-', '').toLowerCase(),
-        summary,
+        summary: !parent && e.tag ? '[' + e.tag + '] ' + title : title,
         ...(parent ? { description: e.parentDetails || '' } : {}),
         location: e.venue || '',
         start: e.from ? date(e.start, e.from) : { date: e.start },

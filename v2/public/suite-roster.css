@@ -231,249 +231,136 @@ dialog .roster-copy-options input[type='checkbox'] {
   padding: 7px;
 }
 
-.absence-overview {
-  flex: 1 0 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px;
+/* Only the online shell loads the classic Roster layout. Offline STAPLER
+   keeps the compact V2 toolbars and form controls. */
+body:has(#rosterHome) {
+  font:
+    16px/1.45 system-ui,
+    sans-serif;
+  color: #304a5c;
+  background: #f2f5f9;
 }
-.absence-month {
-  flex: 0 1 370px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 8px;
-  border: 1px solid #c3d7e6;
-  border-radius: 6px;
+#rosterHome {
+  color: white;
+  letter-spacing: normal;
 }
-.absence-heading,
-.absence-dates {
-  display: grid;
-  gap: 3px;
-  align-items: center;
-  text-align: center;
+header:has(#rosterHome) button {
+  font-weight: 400;
 }
-.absence-heading {
-  grid-template-columns: 40px 1fr 40px;
-  margin-bottom: 6px;
+header:has(#rosterHome) button:hover:enabled {
+  background: #ffffff20;
+  color: white;
 }
-.absence-dates {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+#nav button {
+  width: auto;
+  font-weight: 400;
 }
-.absence-dates > span {
-  color: #436177;
-  font-size: 12px;
-}
-.absence-overview .absence-dates button {
-  position: relative;
-  padding: 0 0 6px;
-  min-height: 39px;
-  border-color: transparent;
-}
-.absence-dates button:has(span):not(.primary) {
-  background: #e0f5f0;
-  color: #005e59;
-}
-.absence-dates button span {
-  position: absolute;
-  inset: auto 0 0;
-  font-size: 10px;
-  line-height: 1.2;
-}
-.absence-detail {
-  flex: 1 1 220px;
-  padding: 8px;
-}
-.absence-detail p {
-  margin-top: 6px;
-}
-.roster-home,
-.toolbar:has(.roster-summary) {
-  max-width: 1100px;
-  margin-inline: auto;
-}
-.roster-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.roster-grid + .roster-grid {
-  margin-top: 18px;
-  padding-top: 18px;
-  border-top: 1px solid #cadbe6;
-}
-.roster-grid .roster-tile {
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 124px;
-  text-align: left;
-  white-space: normal;
-  position: relative;
-  padding: 16px;
-  border-radius: 9px;
-  border: 1px solid #d5e2eb;
-  font-size: 17px;
-  color: var(--navy);
-}
-.roster-tile svg {
-  width: 44px;
-  height: 44px;
+#nav li + li::before {
   flex: none;
 }
-.roster-trail button {
-  width: auto;
+#nav .breadcrumbs button:hover:enabled {
+  background: #f0f6fc;
 }
-main:has(.roster-home) #suite-actions {
-  max-width: 1100px;
-  margin-inline: auto;
+.roster-online .home .function-tile {
+  white-space: normal;
+  color: #294b65;
+  font-weight: 400;
 }
-main:has(.roster-online) #suite-actions h1 {
-  width: auto;
+.roster-online .home .function-tile:hover {
+  background: #f5faff;
+  border-color: #cce2f8;
 }
-main:has(.roster-trail) #suite-actions h1 {
+.roster-online .home .absence-entry:hover {
+  background: #fff5f5;
+  border-color: #f0cbd0;
+}
+.roster-online .home [data-page='Assign Relief']:hover {
+  background: #e5f3e9;
+  border-color: #27834c;
+}
+.function-tile svg {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 20px;
+  flex: none;
+}
+.roster-date {
+  display: inline-block;
+  position: relative;
+  font-size: inherit;
+  cursor: pointer;
+}
+.roster-date:hover,
+.roster-date:focus-within {
+  text-decoration: underline;
+  color: #0873da;
+}
+.roster-date input {
   position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
-main:has(.roster-trail) #suite-actions {
-  float: right;
-  margin-left: 8px;
-}
-.roster-online > .toolbar:nth-child(2) {
-  clear: both;
-}
-@media (max-width: 680px) {
-  main:has(.roster-trail) #suite-actions {
-    float: none;
-    margin-left: 0;
-  }
-  main:has(.roster-trail) #suite-actions h1 {
-    position: static;
-    clip-path: none;
-    width: auto;
-    height: auto;
-  }
-  .roster-trail span,
-  .roster-trail strong {
-    display: none;
-  }
-  .roster-trail .roster-link::before {
-    content: '‹ ';
-    font-weight: bold;
-  }
-}
-.roster-tile small {
+.roster-date input::-webkit-calendar-picker-indicator {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  color: #3c6076;
-  background: #eaf2f7;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
 }
-.roster-tile[data-task='Report'] {
-  background: #fff7f7;
-  color: #a82237;
-  border-color: #edc3c8;
-}
-.roster-tile[data-task='Relief'] {
-  background: #f0faf7;
-  color: #00635e;
-  border-color: #a2d4c7;
-}
-.roster-trail,
-.roster-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+.roster-online .toolbar h2 {
   margin-right: auto;
 }
-.roster-trail > :not(:first-child)::before {
-  content: '›';
-  color: #678499;
-  margin-right: 10px;
+.roster-online .roster-link {
+  color: #0873da;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-color: transparent;
+  font-size: 14px;
 }
-.roster-summary {
-  color: #486479;
-  gap: 6px 18px;
+.roster-online .toolbar {
+  flex-wrap: wrap;
 }
-.roster-summary strong {
-  color: var(--navy);
-  font-size: 16px;
+.roster-online button {
+  font-weight: 400;
+  white-space: normal;
 }
-.roster-link {
-  color: #006a83;
-  background: transparent;
+.roster-online .sheet-grid {
+  width: auto;
+}
+.roster-online .sheet-grid th {
+  background: #255f8c;
+}
+.roster-online .sheet-grid th button {
+  white-space: nowrap;
+}
+.roster-online .sheet-grid button {
+  min-height: 32px;
+}
+.roster-online .sheet-grid td {
+  font-size: 14px;
+}
+body:has(#rosterHome) dialog form {
   border: 0;
-  padding-inline: 5px;
+  padding: 0;
+  margin: 0;
 }
-.roster-report,
-.roster-report label {
-  display: grid;
-  gap: 8px;
+body:has(#rosterHome) dialog {
+  max-width: 96vw;
 }
-.roster-report {
-  max-width: 390px;
-  gap: 15px;
+body:has(#rosterHome) button.primary:hover:enabled {
+  background: #075eb4;
 }
-.roster-report input,
-.roster-report select {
-  min-width: 0;
-  width: 100%;
-  min-height: 38px;
-}
-.roster-report .error:empty {
-  display: none;
-}
-.roster-report > span:not(.error) {
-  font-size: 13px;
-  color: #496478;
-}
-.roster-times {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.absence-overview:has(.roster-report) {
-  max-width: 820px;
-  gap: 20px;
-}
-@media (max-width: 830px) {
-  .roster-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
+@media (max-width: 800px) {
+  .function-tile svg {
+    width: 44px;
+    height: 44px;
+    margin: 0 0 4px;
   }
-  .roster-grid .roster-tile {
-    min-height: 122px;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 9px;
-    font-size: 15px;
-    padding: 11px;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-  .roster-tile svg {
-    width: 38px;
-    height: 38px;
-  }
-  .roster-trail {
-    gap: 6px;
-    margin-right: 0;
-  }
-  .roster-summary {
+  .roster-online .toolbar h2 {
     width: 100%;
-  }
-  .roster-summary strong {
-    width: 100%;
-  }
-  .absence-detail {
-    padding: 0;
   }
 }

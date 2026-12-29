@@ -1,3 +1,4 @@
+import { timetable } from './roster-timetable.js';
 import { pages, home, breadcrumb } from './roster-home.js';
 import { planner } from './roster-planner.js';
 import { absenceCalendar } from './suite-absence-calendar.js';
@@ -409,16 +410,21 @@ export function mount(root, ctx) {
       schedule(next);
       return next;
     }
-    ui.render(tab, day[kind].filter((t) => !adhoc || t.group === 'Daily ad hoc').map(projection), cols, {
-      validate: (m) => {
-        imported(m);
+    ui.render(
+      tab === 'Lessons' ? 'Timetable' : tab,
+      day[kind].filter((t) => !adhoc || t.group === 'Daily ad hoc').map(projection),
+      cols,
+      {
+        validate: (m) => {
+          imported(m);
+        },
+        onImport: (m) => save(imported(m)),
+        maxRows: kind === 'lessons' ? 5000 : 512,
+        applyLabel: 'Save import',
+        previewText:
+          'Match staff by name. Update matching lessons and absences, append new rows. Check the date before saving.',
       },
-      onImport: (m) => save(imported(m)),
-      maxRows: kind === 'lessons' ? 5000 : 512,
-      applyLabel: 'Save import',
-      previewText:
-        'Match staff by name. Update matching lessons and absences, append new rows. Check the date before saving.',
-    });
+    );
     ui.tools.append(button('Add row', () => open(), 'primary'));
     if (!offline && kind === 'staff' && !adhoc)
       ui.tools.append(
@@ -638,10 +644,9 @@ export function mount(root, ctx) {
       if (!items.some((item) => item.key === tab) || ['Settings', 'Download'].includes(tab))
         tab = 'Home';
       root.classList.add('roster-online');
-      if (tab === 'Home') {
-        const heading = document.querySelector('#suite-actions h1');
-        if (heading) heading.textContent = 'Roster';
-      } else breadcrumb(ui, items, tab, go);
+      const back = document.querySelector('#rosterHome');
+      if (back) back.onclick = () => go('Home');
+      if (tab !== 'Home') breadcrumb(ui, items, tab, go);
     }
     ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, draft)));
     if (tab === 'Home') {
@@ -650,6 +655,8 @@ export function mount(root, ctx) {
     }
     if (!offline && ['Report', 'Mine', 'Absences'].includes(tab))
       return absenceCalendar(ctx, ui, date, changeDate, tab, date, draft);
+    if (!offline && tab === 'Timetable') return timetable({ ui, day, ctx, go });
+    if (tab === 'Lessons') return editRows('lessons');
     if (tab.startsWith('WhatsApp ')) return whatsappView({ ctx, ui, tab, render });
     const reportColumns = [
       ['period', 'Period'],
@@ -950,7 +957,21 @@ export function mount(root, ctx) {
       ui.render('Daily Notify', rows, reportColumns.slice(0, 6));
     } else {
       if (offline) ui.render('Relief', rows, reportColumns);
-      else planner({ ui, day, rows, reportColumns, schedule: s, state: plannerState });
+      else
+        planner({
+          ui,
+          day,
+          rows,
+          reportColumns,
+          schedule: s,
+          state: plannerState,
+          assign: async (row, staffId) => {
+            const next = dayAt();
+            next.assignments = next.assignments.filter((a) => a.demandId !== row.id);
+            if (staffId) next.assignments.push({ staffId, origin: 'manual', demandId: row.id });
+            await save(next);
+          },
+        });
       for (const [title, mode] of [
         ['Auto relief', 'auto'],
         ['Fill gaps', 'fill-only'],

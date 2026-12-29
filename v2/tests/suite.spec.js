@@ -4,6 +4,15 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/v2/');
   await expect(page.locator('main a')).toHaveCount(9);
+  await expect(page.locator('main a[target="_blank"][rel~="noopener"]')).toHaveCount(9);
+  const [opened] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.locator('main a[href="/v2/roster/"]').click(),
+  ]);
+  await expect(opened.locator('#rosterHome')).toHaveText('GSiS Roster');
+  expect(await opened.evaluate(() => window.opener === null)).toBe(true);
+  await expect(page).toHaveURL(new URL('/v2/', baseURL).href);
+  await opened.close();
   await expect(page.locator('main a .icon svg')).toHaveCount(8);
   await expect(page.locator('main .calendar img')).toHaveJSProperty('naturalWidth', 961);
   await page.setViewportSize({ width: 360, height: 740 });

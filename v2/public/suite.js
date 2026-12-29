@@ -9,16 +9,22 @@ const label =
     calendar: 'Calendar',
     layout: 'Layout',
   }[app] || app.toUpperCase();
+const roster = app === 'roster';
 const root = document.querySelector('#content'),
   bar = document.querySelector('#suite-actions'),
-  account = document.querySelector('#account');
+  account = document.querySelector('#account'),
+  logout = roster ? document.querySelector('#logout') : account;
 const status = (message) => {
-  const node = document.querySelector('#connection');
+  const node = document.querySelector(roster ? '#status' : '#connection');
   node.title = node.textContent = message;
 };
 document.title = 'GSiS ' + label;
-document.querySelector('#brand').textContent = document.title;
-document.querySelector('#path').textContent = '› ' + label;
+if (!roster) {
+  document.querySelector('#brand').textContent = document.title;
+  document.querySelector('#path').textContent = '› ' + label;
+} else {
+  document.querySelector('#refresh').onclick = () => location.reload();
+}
 async function api(action, body) {
   const res = await fetch(
     './api/' + action + (app === 'starlord' ? '?manage=1' : ''),
@@ -35,10 +41,10 @@ async function api(action, body) {
     throw Error('Sign in again.');
   }
   const result = await res.json();
-  if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), {status: res.status});
+  if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), { status: res.status });
   return result;
 }
-account.onclick = async () => {
+logout.onclick = async () => {
   await api('logout', {});
   sessionChanged('logout');
   location.replace('/v2/');
@@ -71,6 +77,7 @@ async function start() {
         ctx.data = saved.data;
         if (app === 'roster') {
           ctx.waDuties = saved.waDuties;
+          ctx.rosterSummary = saved.rosterSummary;
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
         }
@@ -91,7 +98,7 @@ async function start() {
     },
     redraw: () => draw(true),
   };
-  account.textContent = user.email ? user.email + ' · Sign out' : 'Staff sign in';
+  account.textContent = roster ? user.email : user.email ? user.email + ' · Sign out' : 'Staff sign in';
   if (!user.email) account.onclick = () => location.assign('./signin');
   const mod = await import(
     './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
@@ -104,15 +111,30 @@ async function start() {
   function draw(access = false) {
     page?.destroy?.();
     root.replaceChildren();
-    bar.replaceChildren(
-      el('h1', access ? 'Users' : label),
-      button('Refresh', () => location.reload()),
-    );
-    if (user.role === 'admin') bar.append(button(access ? 'Back to ' + label : 'Users', () => draw(!access)));
+    if (roster) {
+      const members = document.querySelector('#users');
+      members.hidden = user.role !== 'admin';
+      members.textContent = access ? 'Back to Roster' : 'Users';
+      members.onclick = () => draw(!access);
+      if (access) {
+        document.querySelector('#nav').replaceChildren(button('Home', () => draw()));
+        document.querySelector('#rosterHome').onclick = () => draw();
+        status('Users');
+      }
+    } else {
+      bar.replaceChildren(
+        el('h1', access ? 'Users' : label),
+        button('Refresh', () => location.reload()),
+      );
+      if (user.role === 'admin')
+        bar.append(button(access ? 'Back to ' + label : 'Users', () => draw(!access)));
+    }
     page = access ? users(root, ctx) : mod.mount(root, ctx);
   }
   status(
-    !user.email ? 'Public view' : { admin: 'Administrator', power: 'Power User', user: 'User' }[user.role],
+    !user.email
+      ? 'Public view'
+      : { admin: 'Administrator', power: 'Power User', user: 'User' }[user.role],
   );
   draw();
 }

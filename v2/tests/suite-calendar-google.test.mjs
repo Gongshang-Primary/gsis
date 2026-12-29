@@ -184,3 +184,20 @@ test('Parent description changes update managed parent events only', () => {
   );
   assert.doesNotMatch(JSON.stringify(parent), /Never send|Staff detail/);
 });
+
+test('Only the school Google feed gets the glossary prefix. Neither feed gets daily notes or planning metadata', () => {
+  const tagged = {
+    dayNotes: { '2027-02-28': 'Planning note for staff' },
+    glossary: [{ tag: 'EL', meaning: 'Internal meaning' }],
+    events: [{ ...item, tag: 'EL', shift: 'PM_I', notes: 'Private comment' }],
+  };
+  const staff = feed(tagged, 'school', '2027');
+  const parents = feed(tagged, 'parent', '2027');
+  assert.equal(staff[0].summary, '[EL] ' + item.title);
+  assert.equal(parents[0].summary, item.parentText);
+  assert.doesNotMatch(
+    JSON.stringify([staff, parents]),
+    /Planning note|Internal meaning|Private comment|PM_I/,
+  );
+  assert.doesNotMatch(JSON.stringify(parents), /\[EL\]/);
+});

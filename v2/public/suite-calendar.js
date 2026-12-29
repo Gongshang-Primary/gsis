@@ -1,3 +1,5 @@
+import { editShifts, shiftFields, bindShift, shiftTimes, shiftLabel } from './calendar-days.js';
+import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
 import { calendarGrid, monday } from './suite-calendar-grid.js';
 import { calendarControls } from './suite-calendar-controls.js';
 import { disconnectCalendar } from './suite-calendar-google.js';
@@ -34,6 +36,10 @@ const labels = {
   notes: 'Planning notes',
 };
 const eventColumns = Object.entries(labels);
+function tagFields(current, row) {
+  const choices = tagOptions(current, row?.tag);
+  return choices.length > 1 ? [['tag', 'Tag', choices, { required: !row || !!row.tag }]] : [];
+}
 const eventOrder = (a, b) =>
   a.start.localeCompare(b.start) || a.from.localeCompare(b.from) || a.title.localeCompare(b.title);
 
@@ -137,13 +143,15 @@ export function mount(root, ctx) {
               ctx.status('Create year ' + y + ' before adding this event.');
               return;
             }
-            form(
+            const selected = ctx.data.years[y];
+            const inputs = form(
               'Add ' + r.title + ' to the ' + y + ' draft',
-              [['lane', 'Category', categories]],
+              [['lane', 'Category', categories], ...shiftFields(selected), ...tagFields(selected)],
               { lane: categories[0] },
-              ({ lane }) => submitRequest({ action: 'accept', id: r.id, lane }),
+              (values) => submitRequest({ action: 'accept', id: r.id, ...values }),
               'Add to draft',
             );
+            bindShift(inputs, selected);
           }),
           button('Decline', () =>
             confirmAction('Decline submission', 'Decline ' + r.title + '?', 'Decline', () =>
@@ -185,7 +193,7 @@ export function mount(root, ctx) {
       'Create year',
     );
   }
-  function editEvent(current, row, date = selectedDate(), lane = current.lanes[0]) {
+  function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
     const fields = eventColumns.map(([k, l]) => [
       k,
       l,
@@ -200,7 +208,14 @@ export function mount(root, ctx) {
         audience: ['Staff', 'Staff and parents'],
       }[k] || 'text',
     ]);
+    fields.splice(
+      fields.findIndex(([k]) => k === 'lane') + 1,
+      0,
+      ...shiftFields(current),
+      ...tagFields(current, row),
+    );
     const initial = row || {
+      shift,
       start: date,
       end: date,
       lane,
@@ -214,6 +229,7 @@ export function mount(root, ctx) {
         else y.events.push(entry);
       }),
     );
+    bindShift(inputs, current, initial.shift, !!row);
     inputs.title.closest('dialog').classList.add('cal-editor');
     if (row) {
       const del = button(
@@ -275,15 +291,17 @@ export function mount(root, ctx) {
       }),
     );
   }
-  function relocate(event, date, lane) {
+  function relocate(event, date, lane, shift = event.shift) {
+    const current = ctx.data.years[year];
     const end = plusDays(date, daysBetween(event.start, event.end));
     if (!end.startsWith(year)) return ctx.status('Choose a date within this year.');
-    form(
+    const inputs = form(
       event.title,
       [
         ['action', 'Action', ['Move', 'Copy']],
         ['date', 'Date', 'date'],
-        ['lane', 'Category', ctx.data.years[year].lanes],
+        ['lane', 'Category', current.lanes],
+        ...shiftFields(current),
       ],
       { date, lane },
       (v) =>
@@ -294,11 +312,17 @@ export function mount(root, ctx) {
             start: v.date,
             end: plusDays(v.date, daysBetween(event.start, event.end)),
             lane: v.lane,
+            shift: v.shift || '',
           };
+          const oldTimes = shiftTimes(y, source.lane, source.start, source.shift);
+          const times = shiftTimes(y, target.lane, target.start, target.shift);
+          if (times.from && source.from === oldTimes.from && source.to === oldTimes.to)
+            Object.assign(target, times);
           if (v.action === 'Copy') y.events.push({ ...target, id: crypto.randomUUID() });
           else Object.assign(source, target);
         }),
     );
+    bindShift(inputs, current, shift);
   }
   function parentPublishing(events) {
     board.render('Parent publishing', [...events].sort(eventOrder), [
@@ -354,12 +378,13 @@ export function mount(root, ctx) {
       'Events',
       'Weekly view',
       'Stats',
+      'Glossary',
       ...(editor ? ['Parent publishing'] : []),
       'Parent view',
       ...(ctx.data.calendars ? ['Google calendars'] : []),
       editor ? 'Submissions' : 'My submissions',
       ...(editor ? ['Published'] : []),
-      ...(admin ? ['Year setup'] : []),
+      ...(admin ? ['Year setup', 'Conditional Formatting'] : []),
     ];
     const tabScroll = board.tabs.scrollLeft;
     board.tabs.replaceChildren(
@@ -426,10 +451,13 @@ export function mount(root, ctx) {
       tools.append(button('Propose event', () => propose()));
       return submissions();
     }
+    if (tab === 'Glossary' || tab === 'Conditional Formatting')
+      return calendarSettings({ board, year, current, admin, save, tab, ctx });
     if (tab === 'Parent publishing') return parentPublishing(events);
     if (tab === 'Year setup') {
       tools.append(
         button('Add term', () => term(), 'primary'),
+        button('Split shifts', () => editShifts(current, save)),
         button('Edit categories', () =>
           form(
             'Categories',
@@ -552,7 +580,13 @@ export function mount(root, ctx) {
           weekly,
           query,
           editor: canEdit,
-          onAdd: canEdit ? (date, lane) => editEvent(current, null, date, lane) : !editor ? propose : null,
+          admin,
+          save,
+          onAdd: canEdit
+            ? (date, lane, shift) => editEvent(current, null, date, lane, shift)
+            : !editor
+              ? propose
+              : null,
           onEdit: (row) => editEvent(current, row),
           onDrop: relocate,
         });
@@ -606,6 +640,24 @@ export function mount(root, ctx) {
     const fields = eventColumns.filter(([k]) =>
       parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),
     );
+    const display = published ? current.published || empty() : current;
+    const columns = [...eventColumns];
+    if (!parents) {
+      const formatter = calendarFormatter(display);
+      const index = fields.findIndex(([k]) => k === 'title');
+      fields[index] = [
+        'title',
+        labels.title,
+        (event) => {
+          const node = el('span', event.title);
+          formatter.event(node, event);
+          return node;
+        },
+      ];
+      if (display.glossary?.length || rows.some((e) => e.tag)) columns.push(['tag', 'Tag']);
+      if (display.shifts?.length) columns.push(['shift', 'Shift', undefined, (e) => shiftLabel(display, e)]);
+      fields.push(...columns.slice(eventColumns.length));
+    }
     const options = {};
     if (editor && !parents && !published && (admin || years[year])) {
       fields.push([
@@ -625,7 +677,15 @@ export function mount(root, ctx) {
       options.onImport = (matrix) =>
         save((y) => {
           for (const row of matrix) {
-            const data = Object.fromEntries(eventColumns.map(([k], i) => [k, row[i]]));
+            const data = Object.fromEntries(columns.map(([k], i) => [k, row[i]]));
+            if (data.shift) {
+              const value = data.shift;
+              data.shift = ['PM_I', 'PM_II', 'BOTH'].find(
+                (shift) => shiftLabel(y, { lane: data.lane, shift }) === value,
+              );
+              if (!data.shift)
+                throw Error('Unknown shift for ' + data.title + '. Use the configured shift label.');
+            }
             if (data.audience === 'Staff') data.parentDetails = '';
             const matches = y.events.filter(
               (e) => e.start === data.start && e.from === data.from && e.title === data.title,

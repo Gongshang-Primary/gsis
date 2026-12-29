@@ -84,7 +84,8 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
     if (path === '/')
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/suite.css">
+        body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/suite.css">
+    <link rel="stylesheet" href="/roster-classic.css"><link rel="stylesheet" href="/roster-operations.css"><link rel="stylesheet" href="/suite-roster.css"><link rel="stylesheet" href="/roster-absence.css">
     <main id="content"></main><span id="status"></span><script type="module">
     import {mount} from './suite-roster.js';
     const ctx={...await window.getRoster(),save: async data=>{ctx.data=await window.writeRoster(data)},status:text=>document.querySelector('#status').textContent=text};
@@ -106,7 +107,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await page.goto('https://roster.test/?date=' + date);
   assert.deepEqual(
     await page
-      .locator('.roster-tile span')
+      .locator('.roster-tile .function-title')
       .allTextContents()
       .then((labels) => labels.slice(0, 2)),
     ['Report Absence', 'Manage my absences'],
@@ -144,8 +145,43 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await page.reload();
   await click('Manage my absences');
   assert.doesNotMatch(await page.locator('tbody').innerText(), /tan@/);
+  await page.locator('.ops-row-menu summary').click();
   await click('Cancel absence');
   await submit('Cancel absence');
   assert.equal(state.absenceCalendar.length, 1);
+  await click('Report Absence');
+  await page.getByLabel('End date', { exact: true }).fill('2027-01-09');
+  await page.getByLabel('Absent for', { exact: true }).selectOption('Time range');
+  await page.getByLabel('Start time', { exact: true }).fill('09:00');
+  await page.getByLabel('End time', { exact: true }).fill('10:30');
+  page.once('dialog', (prompt) => prompt.accept());
+  await click('Save absence');
+  await page.getByText(/Absence saved/).waitFor();
+  assert.deepEqual(
+    state.absenceCalendar
+      .filter((row) => row.email === other.email)
+      .map(({ date, start, end }) => [date, start, end]),
+    [
+      [date, '09:00', '10:30'],
+      ['2027-01-09', '09:00', '10:30'],
+    ],
+  );
+  assert.equal(state.days, undefined);
+  await click('Manage my absences');
+  await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('9 Jan');
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  await click('Select all matching entries');
+  await click('Delete selected');
+  await submit('Cancel absence');
+  assert.equal(state.absenceCalendar.length, 2);
+  state.onDuty = initial.onDuty;
+  user = smc;
+  await page.goto('https://roster.test/?date=' + date + '#Report');
+  await page.reload();
+  await page.getByLabel(/School alias/).fill('another');
+  await page.getByLabel('End date', { exact: true }).fill('2027-01-09');
+  await click('Save absence');
+  await page.getByText(/only report your own absence/).waitFor();
+  assert.equal(state.absenceCalendar.length, 2);
   assert.deepEqual(errors, []);
 });

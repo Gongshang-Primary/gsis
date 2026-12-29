@@ -1,0 +1,106 @@
+.cf-sample {
+  display: inline-block;
+  min-width: 4em;
+  padding: 5px 9px;
+  line-height: 1.4;
+  text-align: center;
+  border-radius: 4px;
+  background: #f1f6fa;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.calendar-app .cf-priority {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+.cf-priority button {
+  padding: 3px 9px;
+  font-size: 17px;
+}
+.cf-handle {
+  cursor: grab;
+  padding: 5px;
+  min-width: 3.5em;
+  white-space: nowrap;
+  color: #245775;
+}
+.cf-handle:active {
+  cursor: grabbing;
+}
+.cf-notice {
+  color: #4a6378;
+  font-size: 13px;
+}
+dialog .cf-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+dialog .cf-check input {
+  margin: 0;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+}
+dialog .cf-meaning {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px;
+  font: inherit;
+  font-weight: 400;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+}
+.cf-dialog form {
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cf-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 8px;
+}
+.cf-colours {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+  background: #f2f7fa;
+  border-radius: 5px;
+}
+.cf-colour {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: minmax(6em, 1fr) 48px minmax(6em, 8em);
+}
+.cf-colour input[type='color'] {
+  padding: 1px;
+  height: 35px;
+  cursor: pointer;
+}
+.cf-colour input[type='text'] {
+  font-variant-numeric: tabular-nums;
+}
+.cf-colours .cf-sample {
+  border: 1px solid #bed2df;
+  background: white;
+}
+@media screen {
+  .calendar-screen-today {
+    outline: 2px solid var(--calendar-today);
+    outline-offset: -2px;
+  }
+}
+@media print {
+  .cal-cell,
+  .cal-event,
+  .cf-sample {
+    print-color-adjust: exact;
+  }
+}
+.calendar-app .sheet-grid tr.cf-drop-target td {
+  border-bottom: 2px solid var(--accent);
+}

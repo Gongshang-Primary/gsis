@@ -33,8 +33,10 @@ export async function suiteFetch(request, env, app) {
   const url = new URL(request.url),
     prefix = '/' + app + '/',
     file = url.pathname.slice(prefix.length);
-  if (url.pathname === '/' + app) return Response.redirect(url.origin + '/v2' + prefix + url.search, 302);
-  if (file === 'api/login' || file === 'api/logout') return loginAction(request, env, file.slice(4), app);
+  if (url.pathname === '/' + app)
+    return Response.redirect(url.origin + '/v2' + prefix + url.search, 302);
+  if (file === 'api/login' || file === 'api/logout')
+    return loginAction(request, env, file.slice(4), app);
   const read = ['GET', 'HEAD'].includes(request.method);
   const board = app === 'starlord';
   const manage = board && url.searchParams.get('manage') === '1';
@@ -71,7 +73,7 @@ export async function suiteFetch(request, env, app) {
   )
     return fail('Not found', 404);
   if (file.startsWith('stapler-') && app !== 'roster') return fail('Not found', 404);
-  url.pathname = '/' + (file || (signage ? 'starlord' : 'suite'));
+  url.pathname = '/' + (file || (signage ? 'starlord' : app === 'roster' ? 'roster' : 'suite'));
   const asset = await env.ASSETS.fetch(new Request(url, request));
   const response = new Response(asset.body, asset);
   response.headers.set('Cache-Control', 'private, no-store');
@@ -90,7 +92,8 @@ export async function suiteFetch(request, env, app) {
         (app === 'calendar' ? ' ' + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host : '') +
         (picker ? ' https://content.googleapis.com https://docs.google.com' : ''),
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
-      "img-src 'self' blob: data:" + (picker ? ' https://*.gstatic.com https://*.googleusercontent.com' : ''),
+      "img-src 'self' blob: data:" +
+        (picker ? ' https://*.gstatic.com https://*.googleusercontent.com' : ''),
       "object-src 'none'",
       "base-uri 'self'",
     ].join('; '),
@@ -217,6 +220,7 @@ export class Suite {
           ? {
               ...rosterInputs(this.sql, data, user),
               waDuties: ownDuties(this.sql, data, email),
+              rosterSummary: roster.dashboard(data, user),
             }
           : {}),
         data: handler.view ? handler.view(data, user, app) : data,
@@ -240,6 +244,7 @@ export class Suite {
     if (app === 'roster')
       Object.assign(result, rosterInputs(this.sql, previous, user), {
         waDuties: ownDuties(this.sql, previous, email),
+        rosterSummary: roster.dashboard(previous, user),
       });
     if (['layout', 'venues', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
@@ -286,7 +291,8 @@ export async function suiteRequest(school, request, identity, app, action) {
       return fail('Session expired.', 401);
     if (apps[app] === equipment && action !== 'members')
       return json(await equipmentRequest(school, app, action, user, body, sessionId));
-    if (app === 'roster' && action === 'whatsapp' && body) return json(await whatsapp(school, user, body));
+    if (app === 'roster' && action === 'whatsapp' && body)
+      return json(await whatsapp(school, user, body));
     const result = school.ctx.storage.transactionSync(() => school.suite.run(app, action, user, body));
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();

@@ -1,4 +1,4 @@
-// Rebase event edits only. Publication, Google sync and year setup always
+// Rebase event fields and daily notes. Publication, Google sync and year setup
 // require the exact reviewed revision. The server validates every retry.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const index = (rows) => new Map(rows.map((r) => [r.id, r]));
@@ -7,6 +7,21 @@ function conflict(field) {
     field + ' changed in another session. Copy your edits, then close and reopen the event to review.',
   );
 }
+// The absence of an optional field is a valid edit (for example, clearing a tag).
+function mergeFields(before, draft, latest, title) {
+  for (const key of new Set([...Object.keys(before), ...Object.keys(draft)])) {
+    const value = draft[key];
+    if (before[key] === value || (before[key] === undefined && value === '')) continue;
+    if (latest[key] !== before[key] && latest[key] !== value) conflict(title + ' (' + key + ')');
+    if (value === undefined) delete latest[key];
+    else latest[key] = value;
+  }
+}
+
+function settings({ events, dayNotes, ...rest }) {
+  return rest;
+}
+
 export function mergeEvents(base, edited, fresh) {
   if (!edited.years || !same(Object.keys(base.years || {}), Object.keys(edited.years))) return null;
   const result = structuredClone(fresh);
@@ -14,7 +29,14 @@ export function mergeEvents(base, edited, fresh) {
   for (const [year, entry] of Object.entries(edited.years)) {
     const old = base.years[year],
       target = result.years?.[year];
-    if (!target || !same({ ...entry, events: null }, { ...old, events: null })) return null;
+    if (!target || !same(settings(entry), settings(old))) return null;
+    if (!same(old.dayNotes, entry.dayNotes)) {
+      changed = true;
+      const notes = target.dayNotes ?? {};
+      mergeFields(old.dayNotes ?? {}, entry.dayNotes ?? {}, notes, 'Planning note');
+      if (Object.keys(notes).length) target.dayNotes = notes;
+      else delete target.dayNotes;
+    }
     const before = index(old.events),
       mine = index(entry.events),
       theirs = index(target.events);
@@ -29,11 +51,7 @@ export function mergeEvents(base, edited, fresh) {
         continue;
       }
       if (!latest) conflict(row.title);
-      for (const [key, value] of Object.entries(draft)) {
-        if (value === row[key]) continue;
-        if (latest[key] !== row[key] && latest[key] !== value) conflict(row.title + ' (' + key + ')');
-        latest[key] = value;
-      }
+      mergeFields(row, draft, latest, row.title);
     }
     for (const [id, row] of mine) {
       if (before.has(id)) continue;

@@ -26,6 +26,8 @@ const workspaceAssets = new Map([
   ['/', '/home'],
   ['/v2/', '/home'],
   ['/v2/home.js', '/home.js'],
+  ['/v2/roster-classic.css','/roster-classic.css'],
+  ['/v2/roster-logo.png','/roster-logo.png'],
   ['/v2/gsps-calendar-logo.png', '/gsps-calendar-logo.png'],
 ]);
 

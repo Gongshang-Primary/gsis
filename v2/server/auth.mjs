@@ -138,9 +138,15 @@ export async function signIn(env, scope = false, request) {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · GSiS ${title}</title>
-<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
+${app==='roster'?`<link rel="stylesheet" href="/v2/roster-classic.css">
+<link rel="icon" href="/v2/roster-logo.png"></head>
+<body><header><img src="/v2/roster-logo.png" alt="Gongshang Primary School"><h1>GSiS Roster</h1><span>V2</span></header>
+<div class="status-row"><p id="status">${guidance}</p></div>
+<div id="signin"><div id="googleButton"></div><p id="error" role="alert"></p></div>
+<main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section><a href="/v2/">Staff workspace</a></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
 <body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1><p>${guidance}</p>
 <div id="googleButton"></div><p id="error" role="alert"></p><a href="/v2/">Staff workspace</a></main>
+`}
 <script nonce="${nonce}">
 const error=document.getElementById('error');
 async function finish({credential}){
@@ -165,7 +171,7 @@ window.addEventListener('load',()=>{if(window.google?.accounts?.id)startGoogle()
         'Cache-Control': 'private, no-store',
         'Set-Cookie': cookie(challenge, seed, 300),
         'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
-        'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; connect-src 'self' https://accounts.google.com; style-src 'unsafe-inline' https://accounts.google.com; img-src data: https://*.googleusercontent.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'`,
+        'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; connect-src 'self' https://accounts.google.com; style-src 'unsafe-inline' ${app==='roster'?"'self' ":''}https://accounts.google.com; img-src ${app==='roster'?"'self' ":''}data: https://*.googleusercontent.com https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

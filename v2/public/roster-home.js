@@ -1,3 +1,4 @@
+import { today } from './suite-calendar-ui.js';
 import { button, el } from './ui.js';
 
 // Preserve the previous home order while exposing only tasks available for this date.
@@ -23,6 +24,7 @@ const tasks = [
   ['Requests', 'Requests', 'custom-notifications', 'Relief'],
   ['Runs', 'Allocation log', 'records-prune', 'Relief', 'duty'],
   ['Archive', 'Archive', 'daily-notify', 'Relief', 'duty'],
+  ['Lessons', 'Edit lessons', 'timetable', 'Timetable', 'duty'],
   ['WhatsApp testing', 'WhatsApp testing', 'whatsapp-readiness', 'WhatsApp', 'power'],
 ];
 
@@ -42,18 +44,48 @@ export function pages(editor, manager) {
     );
 }
 
-function icon(name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const use = document.createElementNS(svg.namespaceURI, 'use');
-  use.setAttribute('href', './roster-icons.svg#' + name);
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('viewBox', '0 0 64 64');
-  svg.append(use);
-  return svg;
+const descriptions = {
+  Report: 'Report an absence for a full day or time range',
+  Mine: 'View and manage your submitted entries',
+  Relief: 'Allocate classroom relief',
+  Notify: 'Review and publish the day’s timetable changes',
+  Absences: 'Review school absences by date range',
+  'Manage ad hoc relief': 'Select external relief teachers for a date',
+  Download: 'Suspended Timetable Advance PLannER',
+  'WhatsApp dispatch': 'Review school messages and delivery status',
+  Capacity: 'Find available relief teachers by period',
+  Timetable: 'View and export teacher, class or TG timetables',
+  Updates: 'View published relief for a school day',
+  Workload: 'Explore and export relief statistics',
+  Staff: 'Manage your teachers, availability and opening balances',
+  Duties: 'Your published duties and colleague requests',
+  'Relief calculations': 'Your calculations and current business rules',
+  'Duty roster': 'Choose duty members and duty dates',
+  Settings: 'View subject rules and automatic allocation settings',
+  'Relief periods': 'Select periods that need cover',
+  Requests: 'View and manage relief requests',
+  Runs: 'Review automatic assignments and download reports',
+  Archive: 'Review previous publications',
+  'WhatsApp testing': 'Check templates and send a test message',
+};
+function crumbs(labels, go) {
+  const nav = document.querySelector('#nav') || el('nav');
+  const list = el('ol', null, 'breadcrumbs');
+  for (const [i, label] of ['Home', ...labels].entries()) {
+    const li = el('li');
+    const item = i === 0 && labels.length ? button('Home', () => go('Home')) : el('span', label);
+    if (i === labels.length) item.setAttribute('aria-current', 'page');
+    li.append(item);
+    list.append(li);
+  }
+  nav.replaceChildren(list);
+  return nav;
 }
 
 export function home(ui, ctx, items, go, date, day, editor) {
-  const head = el('section', null, 'roster-summary');
+  crumbs([], go);
+  const page = el('div', null, 'home');
+  const heading = el('div', null, 'home-heading');
   const title = new Date(date).toLocaleDateString('en-GB', {
     weekday: 'short',
     day: 'numeric',
@@ -61,61 +93,96 @@ export function home(ui, ctx, items, go, date, day, editor) {
     year: 'numeric',
     timeZone: 'UTC',
   });
-  head.append(el('strong', title));
-  if (editor)
-    head.append(el('span', day.lessons.length ? day.lessons.length + ' lessons' : 'No timetable'));
-  const duty = ctx.waDuties?.[date];
-  const periods = [...new Set((duty?.periods || []).map((p) => p.period))].sort((a, b) => a - b);
-  if (periods.length)
-    head.append(
-      button('My relief · ' + periods.map((n) => 'P' + n).join(', '), () => go('Duties'), 'roster-link'),
+  const current = date === today();
+  const note = el('p', null, 'home-note home-timetable');
+  const state = ctx.rosterSummary?.[date];
+  let info = '';
+  if (editor && !day.lessons.length) info = 'No timetable active ';
+  else if (editor)
+    info = day.lessons.some((l) => l.suspended)
+      ? 'Suspended timetable in effect '
+      : 'No suspended timetable ';
+  else if (state?.published) info = 'Roster published ';
+  note.append(info + (current && info ? 'today ' : ''));
+  const datePicker = ui.tools.querySelector('input[type=date]');
+  const label = el('label', title, 'roster-date');
+  label.append(datePicker);
+  note.append(label);
+  heading.append(el('h2', 'Roster'), note);
+  const mine = el('p', null, 'home-note');
+  const periods = [...new Set((ctx.waDuties?.[date]?.periods || []).map((p) => p.period))].sort(
+    (a, b) => a - b,
+  );
+  const when = current ? 'today' : 'on this date';
+  if (periods.length) {
+    const link = el(
+      'a',
+      'Your relief duty ' + when + ': ' + periods.map((n) => 'P' + n).join(', ') + '.',
     );
-  else head.append(el('span', 'No relief listed for you'));
-  if (['admin', 'power'].includes(ctx.user.role)) {
-    const officers = ctx.data.onDuty?.[date] || [];
-    head.append(
-      el('span', 'SMC · ' + (officers.map((email) => email.split('@')[0]).join(', ') || 'Unassigned')),
-    );
-  } else if (editor) head.append(el('span', 'On SMC duty'));
-  ui.tools.prepend(head);
-  const groups = el('div', null, 'roster-home');
+    link.href = '#myReliefDuties';
+    mine.append(link);
+  } else mine.textContent = 'You have no relief duty ' + when + '.';
+  const duty = el('p', null, 'home-duty');
+  const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
+  duty.append(
+    officers.length
+      ? 'SMC doing Relief Allocation: ' + officers.join(', ') + '. '
+      : 'No SMC assigned to Relief Allocation ' + when + '. ',
+  );
+  const contacts = el('a', 'Contacts');
+  contacts.href = '/contacts/';
+  contacts.target = '_blank';
+  contacts.rel = 'noopener';
+  duty.append('Visit ', contacts, ' for ', officers.length ? 'their' : 'staff', ' contact numbers.');
+  page.append(heading, mine);
+  if (state?.officers || officers.length) page.append(duty);
+  page.append(...ui.tools.children);
   for (const primary of [true, false]) {
-    const grid = el('nav', null, 'roster-grid');
+    const grid = el('div', null, 'function-grid roster-grid' + (primary ? ' priority-functions' : ''));
     grid.setAttribute('aria-label', primary ? 'Primary Roster functions' : 'Other Roster functions');
-    for (const item of items.filter((item) => item.primary === primary)) {
-      const tile = button('', () => go(item.key), 'roster-tile');
-      tile.setAttribute('aria-label', item.label);
+    for (const item of items.filter((i) => i.primary === primary && i.key !== 'Lessons')) {
+      const tile = button(
+        '',
+        () => go(item.key),
+        'function-tile roster-tile' + (item.key === 'Report' ? ' absence-entry' : ''),
+      );
+      tile.dataset.page = item.label;
       tile.dataset.task = item.key;
-      tile.append(icon(item.icon), el('span', item.label));
-      if (item.access === 'duty') tile.append(el('small', 'SMC'));
-      if (item.key === 'Requests') {
-        const count = (ctx.data.requests || []).filter(
-          (r) => r.date === date && r.status === 'pending',
-        ).length;
-        if (count) tile.append(el('small', count + ' pending'));
-      }
+      tile.setAttribute('aria-label', item.label);
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const use = document.createElementNS(svg.namespaceURI, 'use');
+      use.setAttribute('href', './roster-icons.svg#' + item.icon);
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('viewBox', '0 0 64 64');
+      svg.append(use);
+      tile.append(
+        svg,
+        el('span', item.label, 'function-title'),
+        el('span', descriptions[item.key], 'function-description'),
+      );
+      if (item.access)
+        tile.append(
+          el(
+            'span',
+            item.access === 'duty' ? 'SMC' : item.access === 'power' ? 'Power / Admin' : 'SMC / Power',
+            'access-label',
+          ),
+        );
       grid.append(tile);
     }
-    if (grid.childElementCount) groups.append(grid);
+    if (grid.childElementCount) page.append(grid);
+    if (primary) page.append(el('hr', null, 'function-divider'));
   }
-  ui.tools.after(groups);
-  ctx.status('Home');
+  ui.tools.replaceChildren();
+  ui.tools.after(page);
+  ctx.status('Ready');
 }
 
 export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
-  const heading = document.querySelector('#suite-actions h1');
-  const nav = el('nav', null, 'roster-trail');
-  nav.setAttribute('aria-label', 'Breadcrumb');
-  const back = button('Home', () => go('Home'), 'roster-link');
-  back.setAttribute('aria-label', 'Home');
-  nav.append(back);
-  if (item.section !== item.label) nav.append(el('span', item.section));
-  const current = el('strong', item.label);
-  current.setAttribute('aria-current', 'page');
-  nav.append(current);
-  ui.tabs.append(nav);
-  if (heading) heading.textContent = item.label;
+  const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
+  if (!nav.isConnected) ui.tabs.append(nav);
+  if (!['Report', 'Mine', 'Absences', 'Timetable'].includes(tab)) ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],
     Mine: ['Report', 'Absences'],
@@ -128,6 +195,7 @@ export function breadcrumb(ui, items, tab, go) {
     'WhatsApp testing': ['WhatsApp dispatch'],
     Timetable: ['Staff', 'Relief periods'],
     Staff: ['Timetable'],
+    Lessons: ['Timetable', 'Staff', 'Relief periods'],
     'Relief periods': ['Relief', 'Timetable'],
   };
   for (const key of pairs[tab] || []) {

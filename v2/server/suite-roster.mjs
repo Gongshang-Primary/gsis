@@ -33,7 +33,10 @@ function recordAbsence(input, previous, user) {
     );
   }
   if (input.cancel === true) {
-    return { ...previous, absenceCalendar: rows.filter((r) => r.id !== before.id) };
+    return {
+      ...previous,
+      absenceCalendar: rows.filter((r) => r.id !== before.id),
+    };
   }
   const { date, start = '', end = '' } = input;
   const alias = typeof input.alias === 'string' ? input.alias.trim().toLowerCase() : '';
@@ -81,6 +84,35 @@ function recordAbsence(input, previous, user) {
 export function reports(data) {
   return (data?.runs ?? []).map(({ id, text }) => ({ id, text }));
 }
+// Supply the classic dashboard without exposing other accounts, draft days
+// or any personal absence details. This projection is never part of a save.
+export function dashboard(data, user) {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const manage = user.role === 'admin' || user.role === 'power';
+  const dates = new Set([today, ...Object.keys(data.published || {}), ...Object.keys(data.onDuty || {})]);
+  const result = {};
+  for (const date of dates) {
+    const published = data.visibility?.[date] === true && !!data.published?.[date];
+    const staff = data.onDuty?.[date] || [];
+    const duty = canPublish(user, data, date);
+    if (!manage && !duty && !published && date !== today) continue;
+    result[date] = {
+      published,
+      officers:
+        manage || duty
+          ? (manage ? staff : [user.email]).map((email) =>
+              email
+                .split('@')[0]
+                .split('.')
+                .map((name) => name.charAt(0).toUpperCase() + name.slice(1))
+                .join(' '),
+            )
+          : null,
+    };
+  }
+  return result;
+}
+
 export function view(data, user) {
   if (user.role === 'admin') return data;
   const onDuty = (date) => canPublish(user, data, date);
@@ -258,7 +290,10 @@ export function apply(next, previous = {}, user) {
   }
   if (keys.length === 1 && keys[0] === 'requests') {
     requireThat(Array.isArray(next.requests), 'Expected personal requests.');
-    return { ...previous, requests: requestChanges(next, previous, user, 'own') };
+    return {
+      ...previous,
+      requests: requestChanges(next, previous, user, 'own'),
+    };
   }
   if (user.role === 'power' || user.role === 'user') {
     requireThat(

@@ -1,3 +1,4 @@
+@import './calendar-format.css';
 .cal-year {
   display: flex;
   gap: 6px;
@@ -82,12 +83,6 @@
 }
 .calendar-app[data-view='days'] td[data-field='week'] {
   white-space: nowrap;
-}
-.calendar-app .sheet-grid td:has(.cal-today) {
-  background: #fff3ce;
-}
-.cal-today {
-  color: #653f02;
 }
 .cal-cell {
   min-width: 136px;
@@ -266,7 +261,10 @@
     font-weight: 400;
   }
   .calendar-app[data-view='days']
-    :is(td, th):is([data-field='term'], [data-field='week'], [data-field='day'], [data-field='notes']) {
+    :is(td, th):is([data-field='term'], [data-field='week'], [data-field='day']) {
+    display: none;
+  }
+  .calendar-app [data-field='editorNotes'] {
     display: none;
   }
   .calendar-app[data-view='days'] td[data-field='date']:not(.sheet-folded) {
@@ -311,4 +309,72 @@
   padding: 3px 8px;
   background: #fff1cb;
   border-radius: 10px;
+}
+.calendar-app .cal-cell > .cal-empty {
+  min-width: 0;
+  min-height: 27px;
+}
+.cal-notes {
+  min-width: 108px;
+  max-width: 195px;
+  overflow-wrap: anywhere;
+}
+.cal-notes .cal-note,
+.cal-cell .cal-note {
+  display: block;
+  width: 100%;
+  padding: 4px;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  background: #fff5cf;
+  color: #604a0a;
+  border: 0;
+}
+.cal-note.cal-note-empty {
+  color: #536b80;
+  background: transparent;
+  font-weight: 400;
+}
+dialog label.cal-shift-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+dialog .cal-shift-toggle input {
+  width: 18px;
+  height: 18px;
+}
+.cal-shift-labels,
+.cal-shift-times {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+}
+.cal-shift-times {
+  grid-template-columns: 52px repeat(4, minmax(118px, 1fr));
+  overflow-x: auto;
+  font-size: 14px;
+}
+.cal-shift-times strong:first-child,
+.cal-shift-times strong:nth-child(5n + 1) {
+  position: sticky;
+  left: 0;
+  padding: 6px;
+  background: #f0f7fa;
+}
+dialog:has(.cal-shift-config) form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cal-editor label[hidden] {
+  display: none;
+}
+@media print {
+  .calendar-app .cal-note-empty,
+  .calendar-app [data-field='editorNotes'] {
+    display: none;
+  }
 }

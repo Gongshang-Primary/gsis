@@ -1,5 +1,5 @@
 import { targets, controls, checkProtected } from './suite-calendar-targets.mjs';
-import { snapshot } from '../public/suite-calendar-policy.js';
+import { snapshot, systemRules } from '../public/suite-calendar-policy.js';
 import { uuid } from './classes.mjs';
 
 export function check(condition, message) {
@@ -36,7 +36,132 @@ export function list(rows, max) {
   return values;
 }
 
-function validateYear(year, entry) {
+const record = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const system = new Map(systemRules().map((rule) => [rule.id, rule]));
+
+function keysOnly(row, keys, label) {
+  check(record(row) && Object.keys(row).every((key) => keys.includes(key)), 'Invalid ' + label + '.');
+}
+
+function validRange(year, start, end) {
+  check(
+    date(start) <= date(end) && start.startsWith(year) && end.startsWith(year),
+    'Choose a date range within the selected year.',
+  );
+}
+
+function validateShifts(lanes, shifts = []) {
+  check(Array.isArray(shifts) && shifts.length <= lanes.length, 'Invalid split shift settings.');
+  const split = new Set();
+  for (const row of shifts) {
+    keysOnly(row, ['lane', 'first', 'second', 'schedule'], 'split shift');
+    const { lane, first, second, schedule = {} } = row;
+    check(lanes.includes(lane) && !split.has(lane), 'Select each split category once.');
+    split.add(lane);
+    check(
+      text(first, 48).trim().toLowerCase() !== text(second, 48).trim().toLowerCase(),
+      'Use distinct shift labels.',
+    );
+    check(record(schedule), 'Invalid shift schedule.');
+    for (const [day, times] of Object.entries(schedule)) {
+      check(/^[1-7]$/.test(day), 'Use a weekday from Monday to Sunday.');
+      keysOnly(times, ['from', 'to', 'secondFrom', 'secondTo'], 'weekday schedule');
+      for (const [from, to] of [
+        [times.from, times.to],
+        [times.secondFrom, times.secondTo],
+      ]) {
+        if ([from, to].every((value) => value === '' || value === undefined)) continue;
+        check(time(from) < time(to), 'Shift end time must follow its start.');
+      }
+    }
+  }
+  return split;
+}
+
+function validateGlossary(glossary = [], prior = []) {
+  list(glossary, 1000);
+  const previous = new Map(prior.map((item) => [item.id, item]));
+  const tags = new Map();
+  for (const row of glossary) {
+    keysOnly(row, ['id', 'tag', 'meaning', 'active'], 'glossary entry');
+    const key = text(row.tag, 20).toLowerCase();
+    check(key === key.trim() && !/[\[\]\r\n]/.test(key), 'Store the tag without brackets or line breaks.');
+    check(!tags.has(key), 'Glossary tags must be unique.');
+    check(!previous.has(row.id) || previous.get(row.id).tag === row.tag, 'Existing tags cannot be renamed.');
+    text(row.meaning, 500);
+    check(typeof row.active === 'boolean', 'Choose whether the tag is active.');
+    tags.set(key, row.active);
+  }
+  return (value, original) => {
+    const key = text(value, 20).toLowerCase();
+    check(tags.has(key), 'Tag [' + value + '] is in use. Retag its events and formatting rules first.');
+    check(tags.get(key) || key === original?.toLowerCase(), 'Choose an active glossary tag.');
+  };
+}
+
+function validateFormatting(year, entry, prior, checkTag) {
+  const { formatting, lanes, ramadan } = entry;
+  if (ramadan !== undefined) {
+    keysOnly(ramadan, ['start', 'end'], 'Ramadan dates');
+    validRange(year, ramadan.start, ramadan.end);
+  }
+  if (formatting === undefined) return;
+  check(Array.isArray(formatting) && formatting.length <= 500, 'Invalid formatting rules.');
+  const previous = new Map((prior?.formatting || []).map((rule) => [rule.id, rule]));
+  const ids = new Set();
+  for (const row of formatting) {
+    keysOnly(row, ['id', 'type', 'value', 'fill', 'text', 'border', 'active', 'notes'], 'formatting rule');
+    const { id, type, value } = row;
+    check(!ids.has(id), 'Each formatting rule needs a unique identifier.');
+    ids.add(id);
+    const locked = system.get(id);
+    if (locked) {
+      check(
+        Object.keys(locked).every((key) => row[key] === locked[key]),
+        'System formatting rules can only be reordered.',
+      );
+      continue;
+    }
+    check(uuid(id) && typeof row.active === 'boolean', 'Invalid formatting rule.');
+    text(row.notes, 500, true);
+    const colours = [row.fill, row.text, row.border];
+    check(
+      colours.some(Boolean) &&
+        colours.every((c) => c === '' || (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))),
+      'Choose at least one colour in #RRGGBB format.',
+    );
+    const old = previous.get(id);
+    switch (type) {
+      case 'tag':
+        checkTag(value, old?.type === 'tag' ? old.value : undefined);
+        break;
+      case 'lane':
+        check(lanes.includes(value), 'Select an existing category for this formatting rule.');
+        break;
+      case 'title':
+        text(value, 200);
+        break;
+      case 'date': {
+        const parts = text(value, 21).split('|');
+        check(parts.length === 2, 'Enter a formatting date range.');
+        validRange(year, parts[0], parts[1]);
+        break;
+      }
+      case 'weekend':
+        check(value === '', 'Weekend rules do not take a value.');
+        break;
+      default:
+        throw Error('Choose a supported formatting rule.');
+    }
+  }
+  check(
+    [...system.keys()].every((id) => ids.has(id)),
+    'System formatting rules cannot be deleted.',
+  );
+}
+
+function validateYear(year, entry, prior) {
   check(/^20\d\d$/.test(year), 'Choose a valid year.');
   const { events, terms, lanes } = entry;
   check(Array.isArray(lanes) && lanes.length && lanes.length <= 50, 'Enter 1 to 50 categories.');
@@ -44,6 +169,16 @@ function validateYear(year, entry) {
     new Set(lanes.map((l) => text(l, 48).trim().toLowerCase())).size === lanes.length,
     'Use distinct categories.',
   );
+  const split = validateShifts(lanes, entry.shifts);
+  const checkTag = validateGlossary(entry.glossary, prior?.glossary);
+  validateFormatting(year, entry, prior, checkTag);
+  if (entry.dayNotes !== undefined) {
+    check(record(entry.dayNotes), 'Invalid daily notes.');
+    for (const [day, note] of Object.entries(entry.dayNotes)) {
+      check(date(day).startsWith(year), 'A planning note must belong to the selected year.');
+      text(note, 2000);
+    }
+  }
   list(terms, 12);
   for (const term of terms) {
     text(term.name, 40);
@@ -56,9 +191,17 @@ function validateYear(year, entry) {
       'Terms cannot overlap.',
     );
   }
+  const existing = new Map((prior?.events || []).map((event) => [event.id, event]));
   list(events, 5000);
   for (const e of events) {
     text(e.title, 200);
+    if (e.tag !== undefined && e.tag !== '') checkTag(e.tag, existing.get(e.id)?.tag);
+    if (e.shift !== undefined && e.shift !== '') {
+      check(
+        split.has(e.lane) && ['PM_I', 'PM_II', 'BOTH'].includes(e.shift),
+        'Select a valid shift for a split category.',
+      );
+    }
     text(e.venue, 160, true);
     text(e.notes, 2000, true);
     text(e.parentText, 500, true);
@@ -91,10 +234,13 @@ export function validate(next, previous, user) {
   for (const [year, entry] of Object.entries(next.years)) {
     const prior = old[year];
     if (JSON.stringify(prior) === JSON.stringify(entry)) continue;
-    validateYear(year, entry);
+    validateYear(year, entry, prior);
     if (user.role !== 'admin') {
       check(
-        prior && ['terms', 'lanes'].every((k) => JSON.stringify(entry[k]) === JSON.stringify(prior[k])),
+        prior &&
+          ['terms', 'lanes', 'shifts', 'glossary', 'formatting', 'ramadan', 'dayNotes'].every((k) =>
+            same(entry[k], prior[k]),
+          ),
         'Administrator access required for year settings.',
       );
     }
@@ -190,10 +336,12 @@ export function apply(next, previous = {}, user) {
     venue,
     notes,
     lane: cmd.lane,
+    ...(cmd.tag !== undefined && { tag: cmd.tag }),
+    ...(cmd.shift !== undefined && { shift: cmd.shift }),
     audience: 'Staff',
     parentText: '',
   });
-  validateYear(year, entry);
+  validateYear(year, entry, previous.years[year]);
   request.status = 'Added to draft';
   return result;
 }

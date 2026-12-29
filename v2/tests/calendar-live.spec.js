@@ -75,3 +75,56 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
     await expect(field(second, 'Venue')).toHaveValue('Canteen');
   });
 });
+
+test('School calendar saves day notes, staff tags, formatting and a single event spanning both shifts', async ({
+  page,
+  baseURL,
+}) => {
+  expect(new URL(baseURL).hostname).toBe('127.0.0.1');
+  const click = (name) => button(page, name).click();
+  await page.goto(path);
+  await expect(selectedYear(page)).toBeVisible();
+  const years = await selectedYear(page).locator('option').allTextContents();
+  const year = Array.from({ length: 40 }, (_, i) => String(2050 + i)).find((y) => !years.includes(y));
+  await click('New year');
+  await field(page, 'Year').fill(year);
+  await save(page, 'Create year');
+  await click('Split shifts');
+  await dialog(page).getByLabel('Two after-school shifts').check();
+  await save(page);
+  await click('Glossary');
+  await click('Add Tag');
+  await field(page, 'Tag').fill('CCA');
+  await field(page, 'Meaning').fill('Activity');
+  await save(page, 'Save Tag');
+  await click('Conditional Formatting');
+  await click('Add Rule');
+  await field(page, 'Fill hex').fill('#ABCDEF');
+  await save(page, 'Save Rule');
+  await click('Events');
+  const day = year + '-01-02';
+  const note = 'Planning note ' + day;
+  await click(note);
+  await field(page, 'Planning note').fill('Staff reminder');
+  await save(page, 'Save note');
+  await click('Add · ' + day + ' · After School · PM(ii)');
+  await expect(field(page, 'Shift')).toHaveValue('PM_II');
+  await field(page, 'Shift').selectOption('BOTH');
+  await field(page, 'Tag').selectOption('CCA');
+  await field(page, 'Event').fill('Football');
+  await field(page, 'Audience').selectOption('Staff and parents');
+  await field(page, 'Parent title').fill('Team practice');
+  await save(page);
+  await click('Publish year');
+  await save(page, 'Publish');
+  await page.reload();
+  await selectedYear(page).selectOption(year);
+  await expect(button(page, note)).toHaveText('Staff reminder');
+  const cards = page.locator('.cal-event').filter({ hasText: '[CCA] Football' });
+  await expect(cards.first()).toHaveCSS('background-color', 'rgb(171, 205, 239)');
+  await click('Weekly view');
+  await expect(page.locator('.cal-event').filter({ hasText: '[CCA] Football' })).toHaveCount(1);
+  await click('Parent view');
+  await expect(page.locator('tbody')).toContainText('Team practice');
+  await expect(page.locator('tbody')).not.toContainText(/Football|CCA|Staff reminder/);
+});
