@@ -27,6 +27,10 @@ function value(ctx,name){
   if(name==='LORD_PROPERTY_POLICY'&&!ctx.LORD_CONFIGURATION_PROPERTIES){
    result.LEGACY_EXACT=result.LEGACY_EXACT.filter(key=>key!=='LORD_PROXY_SECRET');
   }
+  // Frozen releases gated manual close at 18:00. The current backend has no such setting.
+  if(name==='LORD_CONFIG'&&!ctx.LORD_CONFIGURATION_PROPERTIES&&result.REIGN_CLOSE_HOUR===18){
+   delete result.REIGN_CLOSE_HOUR;
+  }
   return result;
  }finally{ctx.LORD_RUNTIME_=runtime;}
 }

@@ -13,6 +13,8 @@ module.exports={
     "createBookingBatch_",
     "getBookingEmailsByTtbName_",
     "closeReignPeriod_",
+    "assertReignCloseSafe_",
+    "buildReignSnapshot_",
     "partitionReignSnapshot_",
     "computeReignStatistics_",
     "clearReignTransactionalRows_",
