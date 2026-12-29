@@ -1,3 +1,4 @@
+import { teacherOffload } from "./offloads.js";
 import { allowed, classRows, ftSubject, tgLoad } from "./ip-policy.js";
 import { canDeploy, groupIds, ids, shortName } from "./teacher-policy.js";
 import { dutyTotals } from "./safety-policy.js";
@@ -14,7 +15,7 @@ const decimal = new Intl.NumberFormat("en", {
 });
 const round = (n) => (n == null ? "" : Number(decimal.format(n)));
 const code = (item) => shortName(item).trim().toUpperCase();
-const pd = (s) =>
+export const pd = (s) =>
   code(s) === "PD" || s.id === "da7a0002-0000-4000-8000-000000000030";
 const partTime = /^(4\/5|PTES|PART.TIME)/;
 const supplementary = /^(UT|FAJT|CAJT|SRE)$/;
@@ -29,20 +30,11 @@ function profile(t, plan) {
   const leadership =
     tags.includes("SL") ||
     /^(P|VP|SENO|SNR SENO|COUNSELLOR|SC)$|^VP\(|SCHOOL COUNSELLOR/.test(title);
-  const factors = plan.offloads.filter(
-    (f) =>
-      f.targets === "a:" + t.appointmentId ||
-      groups.some((g) => f.targets === "g:" + g.id),
-  );
-  const rate = sum(
-    factors.map(
-      (f) => parseFloat(t.acting && f.acting ? f.acting : f.rate) || 0,
-    ),
-  );
-  const cap = Math.min(
-    Infinity,
-    ...factors.filter((f) => f.cap !== "").map((f) => Number(f.cap)),
-  );
+  const { percent, cap } = teacherOffload(plan, {
+    appointments: t.acting ? [] : [t.appointmentId],
+    acting: t.acting ? [t.appointmentId] : [],
+    groups: ids(t.employmentIds),
+  });
   return {
     t,
     part,
@@ -52,8 +44,8 @@ function profile(t, plan) {
     hod: tags.includes("HOD") || /^HOD\b/.test(title),
     junior: tags.some((x) => /^JNR KP/.test(x)) || /^(SH|LH|AYH)\b/.test(title),
     fajt: tags.includes("FAJT"),
-    retainedPercent: Math.max(0, 100 - rate),
-    cap,
+    retainedPercent: Math.max(0, 100 - percent),
+    cap: cap ?? Infinity,
     actual: 0,
     form: 0,
     periods: new Map(),
@@ -96,7 +88,7 @@ export function schoolReport(plan) {
   const staff = plan.teachers.filter(canDeploy).map((t) => profile(t, plan));
   const people = new Map(staff.map((p) => [p.t.id, p]));
   const duties = dutyTotals(plan.safety);
-  for (const p of staff) p.actual = duties.get(p.t.id) || 0;
+  for (const p of staff) p.duties = p.actual = duties.get(p.t.id) || 0;
   let planned = sum(plan.safety.map((d) => d.days.length));
   const multiple = "Multiple levels";
   const bands = [...levels, multiple];
@@ -159,6 +151,7 @@ export function schoolReport(plan) {
     ...shown.map((l) => [l, ...subjects.map((s) => matrix.get(s.id)[l])]),
     ["Total", ...subjects.map((s) => sum(Object.values(matrix.get(s.id))))],
   ];
+  const specialistAverages = new Map();
   const averages = [],
     loads = [],
     individual = [],
@@ -182,6 +175,7 @@ export function schoolReport(plan) {
     const extra = selected.filter((p) => periods(p) && p.fajt);
     const total = sum(core.map(periods)),
       avg = core.length ? total / core.length : null;
+    specialistAverages.set(s.id, round(avg));
     averages.push([
       label,
       total,
@@ -238,6 +232,8 @@ export function schoolReport(plan) {
     actual,
     full,
     demand,
+    staff,
+    specialistAverages,
     reports: [
       [
         "Assigned subject periods by level",

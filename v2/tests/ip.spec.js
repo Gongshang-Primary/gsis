@@ -581,3 +581,114 @@ test('School Stats counts Form, shared TG and duties once, skips PD and requires
   expect(r.reports[4][2][0][3]).toBe('9.53 – 9.53');
   expect(r.reports[4][2][0].at(-1)).toBe('10.75 – 12.75');
 });
+
+test('Teacher Ttb Load uses the current plan, formula headers and read only cells', async ({ page }) => {
+  await fixture(page, { weekly: ['5.5'] });
+  await button(page, 'Menu').click();
+  await page.locator('nav summary').getByText('Info', { exact: true }).click();
+  await page.locator('nav button[data-page="Teacher Ttb Load"]').click();
+  const grid = page.locator('.teacher-load');
+  await expect(grid.locator('tbody tr')).toHaveCount(3);
+  await expect(grid.locator('th').nth(10)).toContainText(/FT|Form/);
+  expect(
+    await grid.locator('th').evaluateAll((h) => h.every((t) => t.querySelector('[aria-description]')?.title)),
+  ).toBeTruthy();
+  await expect(grid.locator('td input, td button, td select, td [contenteditable]')).toHaveCount(0);
+  await expect(grid.locator('th').filter({ hasText: /^(Delete|R)$/ })).toHaveCount(0);
+  await expect(grid.locator('.load-normal')).toHaveCount(3);
+  await grid.getByRole('button', { name: 'Export Excel' }).click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export All').click();
+  expect(await (await download).failure()).toBeNull();
+});
+
+test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async () => {
+  const { loadBand, teacherReport } = await import('../public/teacher-load.js');
+  expect([26, 27, 30, 33, 34].map((a) => loadBand(30, a, 100).status)).toEqual([
+    'Underload',
+    'At load',
+    'At load',
+    'At load',
+    'Overload',
+  ]);
+  expect(loadBand(null, 0, 100).status).toBe('');
+  const plan = {
+    teachers: [
+      {
+        id: 'a',
+        ttbName: 'Alex',
+        status: 'Deploy',
+        appointmentId: 'r',
+        employmentIds: 'g',
+        subjectIds: 'Art',
+      },
+    ],
+    groups: [{ id: 'g', short: 'BT' }],
+    appointments: [{ id: 'r', short: 'LH' }],
+    offloads: [
+      { targets: 'a:r', rate: '10', cap: '' },
+      { targets: 'g:g', rate: '15', cap: '' },
+    ],
+    subjects: ['Art', 'FT', 'PD', 'EL'].map((id) => ({ id, short: id })),
+    specifics: { Art: { specialist: true } },
+    classes: [{ id: 'c', short: 'Gc', levels: ['', null, null, null, null, null] }],
+    loads: [{ level: 'P1', FT: '5', Art: '4', PD: '9' }],
+    types: [],
+    plts: [
+      { id: 'x', name: 'X' },
+      { id: 'y', name: 'Y' },
+    ],
+    pdPeriods: 2,
+    placements: { plts: { x: { hod: ['a'], members: ['a'] }, y: { members: ['a'] } } },
+    safety: [{ days: [0], teachers: { 0: 'a' } }],
+    ip: {
+      rows: [{ id: 'tg', name: 'Shared', levels: ['P1', 'P2'], subjectId: 'EL', weeklyPeriods: '2.5' }],
+      assignments: ['FT', 'PD', 'Art', 'EL'].map((subjectId) => ({
+        teacherId: 'a',
+        subjectId,
+        rowId: subjectId === 'EL' ? 'tg' : 'P1:c',
+      })),
+    },
+  };
+  const {
+    rows: [r],
+    columns,
+  } = teacherReport(plan);
+  expect(columns.slice(10).map((c) => c.value(r))).toEqual(['1Gc', '1Gc', 'X\nY', 'Shared']);
+  expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '12 – 15']);
+  expect([r.specialist, r.periods, r.average]).toEqual(['Art', '4', '4']);
+  expect(loadBand(34, 28, 75).range).toBe('29 – 36');
+});
+
+test('Teacher Ttb Load separates acting roles from employment and keeps missing demand blank', async () => {
+  const { teacherReport } = await import('../public/teacher-load.js');
+  const plan = {
+    teachers: [
+      { id: 'a', status: 'Deploy', ttbName: 'A', acting: true, appointmentId: 'r', employmentIds: 'g' },
+      { id: 'b', status: 'Active', ttbName: 'B' },
+    ],
+    groups: [{ id: 'g', short: 'BT' }],
+    appointments: [],
+    offloads: [
+      { targets: 'a:r', rate: '30', acting: '10', cap: '' },
+      { targets: 'g:g', rate: '10', acting: '0', cap: '' },
+    ],
+    plts: [{ id: 'p', name: 'Team' }],
+    pdPeriods: 10,
+    placements: { plts: { p: { members: ['a'] } } },
+    safety: [],
+    subjects: [],
+    classes: [],
+    ip: { assignments: [] },
+  };
+  expect(teacherReport(plan).rows.map((r) => r.range)).toEqual(['1 – 3']);
+  plan.groups[0].short = 'UT';
+  expect(teacherReport(plan).rows[0]).toMatchObject({
+    status: '',
+    range: '',
+    actual: 10,
+    specialist: '',
+    average: '',
+    periods: '',
+  });
+});

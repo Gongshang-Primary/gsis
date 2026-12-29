@@ -411,3 +411,20 @@
 .school-stats .sheet-grid thead {position:sticky;top:0;}
 .school-stats summary {cursor:pointer;padding:6px 0;font-weight:600;}
 .school-stats details p {margin:0 0 8px 16px;}
+
+.teacher-load .sheet-grid td {
+  white-space: pre;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.teacher-load .load-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 1em;
+  font-size: 12px;
+  font-weight: 600;
+}
+.teacher-load .load-normal { background: #c8efd7; color: #104e33; }
+.teacher-load .load-high { background: #ffd1e0; color: #852143; }
+.teacher-load .load-low { background: #cde7ff; color: #124b78; }

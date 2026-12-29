@@ -1,3 +1,4 @@
+import { teacherLoad } from './teacher-load.js';
 import { schoolStats } from './school-stats.js';
 import { dutyCards } from './duty-cards.js';
 import {safety} from './safety.js';
@@ -69,6 +70,7 @@ const pages = {
   IP: ip,
   'Safety Duties': safety,
   Classes: classes,
+  'Teacher Ttb Load': teacherLoad,
   'School Stats': schoolStats,
   'Duty Cards': dutyCards,
   'Classes & TGs': classInfo,
