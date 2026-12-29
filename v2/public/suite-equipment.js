@@ -95,8 +95,9 @@ export function mount(root, ctx) {
   const lord = ctx.module === 'lord',
     manager = ['admin', 'power'].includes(ctx.user.role);
   const canExport = !lord && ctx.user.role === 'admin';
-  if (!document.querySelector('link[data-equipment]')) {
-    const link = el('link');
+  let link = document.querySelector('link[data-equipment]');
+  if (!link) {
+    link = el('link');
     link.rel = 'stylesheet';
     link.href = new URL('./suite-equipment.css', import.meta.url);
     link.dataset.equipment = '';
@@ -113,6 +114,29 @@ export function mount(root, ctx) {
   const connection = document.getElementById('connection');
   const listener = new MutationObserver(() => (status.textContent = connection.textContent));
   if (connection) listener.observe(connection, { childList: true, subtree: true, characterData: true });
+  // The wordmark and timeline bars need the module styles before the first paint.
+  if (!link.sheet) {
+    shell.hidden = true;
+    link.addEventListener(
+      'load',
+      () => {
+        shell.hidden = false;
+      },
+      { once: true },
+    );
+    link.addEventListener(
+      'error',
+      () => {
+        link.remove();
+        shell.replaceChildren(
+          el('p', 'Equipment styles could not load.'),
+          button('Reload', () => location.reload()),
+        );
+        shell.hidden = false;
+      },
+      { once: true },
+    );
+  }
   shell.append(brand(ctx), status, main);
   root.replaceChildren(shell);
   const first = lord ? 'Home' : 'Dashboard';

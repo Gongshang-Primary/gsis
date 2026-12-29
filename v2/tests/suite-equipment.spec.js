@@ -95,3 +95,31 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await expect(page.getByText('second@gsps.edu.sg', { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('The dashboard waits for its stylesheet on a narrow phone', async ({ page, baseURL }) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  await page.setViewportSize({ width: 360, height: 780 });
+  let release;
+  const hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/suite-equipment.css', async (route) => {
+    await hold;
+    await route.continue();
+  });
+  await page.goto('/v2/overlord/', { waitUntil: 'domcontentloaded' });
+  const metrics = page.locator('.metric-grid');
+  try {
+    await expect(metrics).toBeAttached();
+    await expect(metrics).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    release();
+  }
+  await expect(metrics).toBeVisible();
+  for (const family of ['Arial', 'DejaVu Sans', 'DejaVu Sans Mono', 'Times New Roman']) {
+    const style = await page.addStyleTag({ content: 'body * {font-family:"' + family + '" !important}' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await style.evaluate((node) => node.remove());
+  }
+});
