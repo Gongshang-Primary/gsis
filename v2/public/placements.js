@@ -2,15 +2,8 @@ import { button, el, alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 import { canDeploy, normal } from './teacher-policy.js';
-import { programLists } from './program-lists.js';
+import { placementRoles, programLists } from './program-lists.js';
 
-const roles = Object.entries({
-  hod: 'HOD i/c',
-  sh: 'SH i/c',
-  oic: 'OIC',
-  second: '2IC',
-  members: 'Members',
-}).map(([id, label]) => ({ id, label }));
 const read = (map, g, r) => map[g]?.[r] ?? [];
 function put(map, g, r, ids) {
   if (ids.length) (map[g] ??= {})[r] = ids;
@@ -28,7 +21,7 @@ function membership(map) {
     }
   return groups;
 }
-function differences(base, next) {
+function differences(roles, base, next) {
   const edits = [];
   for (const g of new Set([...Object.keys(next), ...Object.keys(base)]))
     for (const { id: r } of roles) {
@@ -40,6 +33,7 @@ function differences(base, next) {
 }
 
 export const placements = (kind) => (root, ctx) => {
+  const roles = Object.entries(placementRoles(kind)).map(([id, label]) => ({ id, label }));
   const dept = kind === 'departments',
     scope = 'assign-' + kind,
     id = ctx.plan.id,
@@ -54,7 +48,7 @@ export const placements = (kind) => (root, ctx) => {
     selected,
     dragging,
     busy = false;
-  const dirty = () => differences(base, draft).length > 0;
+  const dirty = () => differences(roles, base, draft).length > 0;
   const toolbar = el('div', null, 'toolbar'),
     excel = el('div', null, 'buttons'),
     grid = el('section', null, 'placement-grid'),
@@ -98,7 +92,7 @@ export const placements = (kind) => (root, ctx) => {
     render();
   }
   function rebase() {
-    const edits = differences(base, draft);
+    const edits = differences(roles, base, draft);
     plan = ctx.plan;
     base = plan.placements?.[kind] ?? {};
     draft = structuredClone(base);
@@ -126,7 +120,7 @@ export const placements = (kind) => (root, ctx) => {
   function controls() {
     const paused = !ctx.online || busy;
     save.disabled =
-      paused || !dirty() || !!problem(draft) || differences(base, draft).some(({ g, r }) => peer(g, r));
+      paused || !dirty() || !!problem(draft) || differences(roles, base, draft).some(({ g, r }) => peer(g, r));
     discard.disabled = busy || !dirty();
     area.inert = paused;
     for (const cell of grid.querySelectorAll('.placement-cell')) {
@@ -160,7 +154,7 @@ export const placements = (kind) => (root, ctx) => {
   }
   function apply(next) {
     if (busy || !ctx.online) return;
-    if (differences(draft, next).some(({ g, r }) => peer(g, r)))
+    if (differences(roles, draft, next).some(({ g, r }) => peer(g, r)))
       throw Error('Another planner is editing that role.');
     selected = null;
     draft = next;

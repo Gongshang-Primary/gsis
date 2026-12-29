@@ -8,7 +8,7 @@ import { exclusionErrors } from '../public/exclusions.js';
 import { factorErrors } from '../public/offloads.js';
 import { mergeMemberships, removeMemberships } from './memberships.mjs';
 import { canDeploy } from '../public/teacher-policy.js';
-import { listKeys, programLists } from '../public/program-lists.js';
+import { listKeys, placementRoles, programLists } from '../public/program-lists.js';
 import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
@@ -52,11 +52,11 @@ export const operations = [
   'pal',
 ];
 
-const roleLabels = { hod: 'HOD', sh: 'SH', oic: 'OIC', second: '2IC', members: 'Members' };
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function replacePlacements(plan, { kind, placements }, checkLock) {
   if (!listKeys.includes(kind) || !isMap(placements)) throw new Problem('Invalid deployment grid.');
+  const roleLabels = placementRoles(kind);
   const groups = new Map(plan[kind].map((row) => [row.id, row.name]));
   const staff = new Map(plan.teachers.filter(canDeploy).map((row) => [row.id, row.ttbName]));
   const departments = new Map();

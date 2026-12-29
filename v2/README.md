@@ -107,3 +107,9 @@ Specialist figures require a manual subject selection in Teachers. A matching as
 Checks uses the same weekday labels as the safety grid for vacancies and overlaps. A teacher status selection arriving before focus now requests the normal edit lock before changing the draft. Frozen columns reserve scroll space for keyboard and pointer targets. Save and reload remain necessary to confirm persistence.
 
 Local checks passed in Singapore time using the safety label unit test and the browser tests for Teachers, IP scrolling and Safety Duties. No change to workload rules, server code, bindings or stored records. Release separately through the V2 Worker and verify Checks after reload. Roll back by restoring the preceding Worker version.
+
+### CCA responsibilities, 29 December 2026
+
+Deploy › CCAs accepts OIC (Boys), OIC (Girls) and Enrichment alongside the existing roles. General OIC stays available. No old assignments are automatically reclassified. Blank Excel cells clear a role. Omitted role rows preserve existing entries. Reload the page before editing. Other programme grids retain their original roles.
+
+The local deployment grid test and all ten placement browser tests passed, including Excel, reload and preservation of omitted rows. The Worker build passed. The change uses existing Plan placements, validation, locks and audit, with no storage migration or new permissions. Verify the saved CCA rows after reload. Before reverting to an older Worker, retain a current CCA export and avoid editing the affected plans on versions that do not recognise these roles.

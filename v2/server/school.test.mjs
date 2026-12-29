@@ -763,6 +763,9 @@ test('deployment grids validate Plan links and replace only the selected saved g
   await save('departments', dept);
   for (const kind of listKeys.filter((key) => key !== 'departments')) {
     const grid = { [plan[kind][0].id]: { oic: [a], second: [b] }, [plan[kind][1].id]: { members: [a] } };
+    const extra = { boysOic: [a], girlsOic: [b], enrichment: [a, b] };
+    if (kind === 'ccas') Object.assign(grid[plan[kind][0].id], extra);
+    else await save(kind, { [plan[kind][0].id]: extra }, 400);
     await save(kind, grid);
     assert.deepEqual(plan.placements[kind], grid);
   }

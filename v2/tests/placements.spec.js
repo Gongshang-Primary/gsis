@@ -229,3 +229,30 @@ test('Edit headers opens the matching Program list and returns with assignments 
     if (kind === 'departments') await expect(cell(page, red, 'members')).toContainText('Amara');
   }
 });
+
+test('CCA Excel preserves distinct leadership and enrichment without clearing omitted roles', async ({ page }) => {
+  const { red, ids, names } = await fixture(page, 'ccas');
+  await person(page, ids[0]).click();
+  await cell(page, red, 'members').click();
+  await save(page, 'ccas');
+  await button(page, 'Export Excel').click();
+  const event = page.waitForEvent('download');
+  await button(page, 'Export Blank').click();
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await event).path());
+  const tab = book.worksheets[0];
+  tab.addRow(['OIC (Boys)', names[1]]);
+  tab.addRow(['OIC (Girls)', names[2]]);
+  tab.addRow(['Enrichment', names.slice(3).join('\n')]);
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
+    name: 'Assignments.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await button(page, 'Apply to draft').click();
+  await save(page, 'ccas');
+  for (const [i, role] of ['members', 'boysOic', 'girlsOic', 'enrichment', 'enrichment'].entries())
+    await expect(cell(page, red, role)).toContainText(names[i]);
+  await expect(cell(page, red, 'oic').locator('button')).toHaveCount(0);
+});

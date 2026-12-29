@@ -4,6 +4,7 @@ import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
 import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
+import { placementRoles } from '../public/program-lists.js';
 import { teacherFields } from '../public/teacher-policy.js';
 import { exclusionFields } from '../public/exclusions.js';
 import { offloadFields } from '../public/offloads.js';
@@ -489,7 +490,7 @@ export class School extends DurableObject {
             Object.hasOwn(offloadFields, field) ||
             Object.hasOwn(exclusionFields, field) ||
             Object.hasOwn(teacherFields, field) ||
-            ['hod', 'sh', 'oic', 'second', 'members'].includes(field) ||
+            Object.hasOwn(placementRoles('ccas'), field) ||
             (typeof field === 'string' && /^safety(?:Edit|[0-4])$/.test(field)) ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
