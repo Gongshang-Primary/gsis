@@ -82,11 +82,13 @@ export function panel(root, email) {
       render,
       ...(key === 'actions' ? {} : { value: value || ((row) => row[key] ?? '') }),
     }));
+    let records;
     table = sheet(grid, {
       key: email + ':' + name,
       rows,
       columns,
       sessionView: { hidden: [], filters: {}, sort: null },
+      afterLayout: (_, byRow) => { records = byRow; },
     });
     const args = { name, rows, columns, sheet: table, ...options };
     controls.replaceChildren(
@@ -94,6 +96,7 @@ export function panel(root, email) {
       button('Columns', (e) => table.columnsMenu(e.currentTarget)),
       options.onImport ? excelButtons(args) : excelExport(args),
     );
+    return { node: grid.querySelector('table'), records, refresh: table.refresh };
   }
   return {
     tabs,

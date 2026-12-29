@@ -124,7 +124,7 @@ function glossary({ board, current, admin, save }) {
           else list.push({ id: crypto.randomUUID(), tag, meaning, active });
         }, 'Glossary saved.');
       },
-      'Save Tag',
+      'Apply Tag',
     );
     fields.active.closest('label').classList.add('cf-check');
     fields.meaning.classList.add('cf-meaning');
@@ -187,6 +187,7 @@ function ramadanDates({ year, current, save }) {
         else delete y.ramadan;
       }, 'Ramadan dates saved.');
     },
+    'Apply changes',
   );
 }
 
@@ -301,7 +302,7 @@ function editRule({ current, year, save }, rule) {
   const active = m.field('Active', '', 'checkbox');
   active.checked = rule?.active ?? true;
   active.closest('label').classList.add('cf-check');
-  m.submit('Save Rule', () => {
+  m.submit('Apply Rule', () => {
     if (type.value === 'date' && (!from.value || !until.value || until.value < from.value))
       throw Error('Enter both dates in order.');
     const value = {
@@ -367,7 +368,7 @@ function formatting(options) {
   });
   let saving = false;
   const apply = button(
-    'Save Priority Order',
+    'Apply Priority Order',
     async () => {
       saving = true;
       reset.disabled = apply.disabled = true;

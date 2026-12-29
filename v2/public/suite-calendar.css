@@ -120,9 +120,46 @@
 .calendar-app[data-view='weeks'] .cal-cell {
   min-height: 76px;
 }
-.cal-target,
 .cal-add:hover:enabled {
   background: #d3f2ec;
+}
+.cal-card {
+  position: relative;
+}
+.cal-card .cal-move {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #8bb6b3;
+  border-radius: 4px;
+  background: #fff;
+  color: #155956;
+  font-size: 17px;
+  line-height: 1;
+}
+.cal-drag-hint {
+  color: #465e70;
+}
+.calendar-app td.cal-target {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+td.cal-target::after {
+  content: attr(data-drop-action);
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  padding: 3px 7px;
+  background: #155956;
+  color: white;
+  border-radius: 2px;
+  font-size: 12px;
+  font-weight: 650;
+  pointer-events: none;
 }
 .cal-cell .cal-event {
   text-align: left;
@@ -141,6 +178,22 @@
 }
 .cal-event small {
   font-size: 12px;
+}
+@media screen {
+  .cal-card button.cal-event {
+    width: 100%;
+    min-height: 30px;
+    padding-right: 32px;
+    cursor: grab;
+  }
+  .cal-card button.cal-event:active {
+    cursor: grabbing;
+  }
+}
+@media (hover: none), print {
+  .cal-drag-hint {
+    display: none;
+  }
 }
 .cal-editor {
   width: min(620px, 94vw);
@@ -215,6 +268,7 @@
     font-size: 9pt;
   }
   .cal-add,
+  .cal-move,
   .sheet-grid th button::after {
     display: none;
   }
@@ -378,3 +432,15 @@ dialog:has(.cal-shift-config) form {
     display: none;
   }
 }
+
+.cal-local, .cal-recurrence-days {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cal-local small { color: #35495a; }
+.cal-local .cal-save-error { color: #9a2918; max-width: 38ch; }
+.cal-save-error:empty, .cal-recurrence-days[hidden] { display: none; }
+.cal-editor .cal-recurrence { grid-column: 1 / -1; }
+@media print { .cal-local { display: none; } }

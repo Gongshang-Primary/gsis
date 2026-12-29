@@ -8,9 +8,14 @@ const field = (page, label) => dialog(page).getByLabel(label, { exact: true });
 const row = (page, title) =>
   page.locator('#content tbody tr').filter({ has: page.getByText(title, { exact: true }) });
 const selectedYear = (page) => page.getByLabel('Calendar year', { exact: true });
-async function save(page, name = 'Save changes') {
+async function save(page, name = 'Apply changes', commit = true) {
   await button(dialog(page), name).click();
   await expect(dialog(page)).toHaveCount(0);
+  if (commit && name !== 'Publish') {
+    await button(page, 'Save').click();
+    await expect(button(page, 'Save')).toBeDisabled();
+    await expect(page.locator('.cal-local')).toContainText('No unsaved edits');
+  }
 }
 
 test('Calendar tabs show live edits, merge separate fields and keep conflicting drafts open', async ({
@@ -40,7 +45,9 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
     await button(first, 'Add event').click();
     await field(first, 'Event').fill(title);
     await field(first, 'Venue').fill('Library');
-    await save(first);
+    await save(first, 'Apply changes', false);
+    await expect(row(second, title)).toHaveCount(0);
+    await button(first, 'Save').click();
     await expect(row(second, title)).toContainText('Library', { timeout: 7000 });
   });
 
@@ -58,13 +65,15 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
     }
   });
 
-  await test.step('A conflicting second edit stays in the form and cannot replace the first edit', async () => {
+  await test.step('A conflicting second edit stays in the local draft and cannot replace the first edit', async () => {
     for (const page of [first, second]) await button(row(page, title), 'Edit').click();
     await field(first, 'Venue').fill('Hall');
     await field(second, 'Venue').fill('Canteen');
     await save(first);
-    await button(dialog(second), 'Save changes').click();
-    await expect(dialog(second).getByRole('alert')).toContainText(/changed/i);
+    await save(second, 'Apply changes', false);
+    await button(second, 'Save').click();
+    await expect(second.locator('.cal-save-error')).toContainText(/changed/i);
+    await button(row(second, title), 'Edit').click();
     await expect(field(second, 'Venue')).toHaveValue('Canteen');
 
     // Check persistence independently while the second user's unsaved draft is still open.
@@ -96,17 +105,17 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Add Tag');
   await field(page, 'Tag').fill('CCA');
   await field(page, 'Meaning').fill('Activity');
-  await save(page, 'Save Tag');
+  await save(page, 'Apply Tag');
   await click('Conditional Formatting');
   await click('Add Rule');
   await field(page, 'Fill hex').fill('#ABCDEF');
-  await save(page, 'Save Rule');
+  await save(page, 'Apply Rule');
   await click('Events');
   const day = year + '-01-02';
   const note = 'Planning note ' + day;
   await click(note);
   await field(page, 'Planning note').fill('Staff reminder');
-  await save(page, 'Save note');
+  await save(page, 'Apply note');
   await click('Add · ' + day + ' · After School · PM(ii)');
   await expect(field(page, 'Shift')).toHaveValue('PM_II');
   await field(page, 'Shift').selectOption('BOTH');

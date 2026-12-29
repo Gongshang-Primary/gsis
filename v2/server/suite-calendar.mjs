@@ -1,5 +1,6 @@
 import { targets, controls, checkProtected } from './suite-calendar-targets.mjs';
 import { snapshot, systemRules } from '../public/suite-calendar-policy.js';
+import { seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
 
 export function check(condition, message) {
@@ -161,6 +162,25 @@ function validateFormatting(year, entry, prior, checkTag) {
   );
 }
 
+function validateSeries(year, events) {
+  const groups = new Map();
+  for (const event of events) {
+    const { seriesId, recurrence, occurrenceDate } = event;
+    if (seriesId === undefined && recurrence === undefined && occurrenceDate === undefined) continue;
+    check(uuid(seriesId) && record(recurrence), 'Choose a valid calendar series.');
+    const group = groups.get(seriesId) ?? { rule: recurrence, dates: [] };
+    check(same(group.rule, recurrence), 'Use one repeat pattern for the entire series.');
+    group.dates.push(occurrenceDate);
+    groups.set(seriesId, group);
+  }
+  for (const { rule, dates } of groups.values()) {
+    const available = new Set(seriesDates(year, rule));
+    // Missing slots were deleted. A moved event still owns its original slot.
+    for (const original of dates)
+      check(available.delete(original), 'Each occurrence needs a distinct original date in its series.');
+  }
+}
+
 function validateYear(year, entry, prior) {
   check(/^20\d\d$/.test(year), 'Choose a valid year.');
   const { events, terms, lanes } = entry;
@@ -193,6 +213,7 @@ function validateYear(year, entry, prior) {
   }
   const existing = new Map((prior?.events || []).map((event) => [event.id, event]));
   list(events, 5000);
+  validateSeries(year, events);
   for (const e of events) {
     text(e.title, 200);
     if (e.tag !== undefined && e.tag !== '') checkTag(e.tag, existing.get(e.id)?.tag);

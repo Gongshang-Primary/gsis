@@ -114,6 +114,12 @@ async function start() {
   if (app === 'calendar') {
     const { liveCalendar } = await import('./calendar-live.js');
     ctx.save = liveCalendar(ctx, api, () => page?.refresh?.());
+    const signOut = logout.onclick;
+    logout.onclick = async () => {
+      if (ctx.calendarDraft.dirty && !confirm('Discard local calendar changes and sign out?')) return;
+      ctx.calendarDraft.clear();
+      await signOut();
+    };
   }
   function draw(access = false) {
     page?.destroy?.();

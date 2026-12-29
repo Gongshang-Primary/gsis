@@ -151,7 +151,7 @@ export function editShifts(year, save) {
     );
   }
   draw();
-  dialog.submit('Save changes', async () => {
+  dialog.submit('Apply changes', async () => {
     for (const config of drafts.values()) {
       if (!config.first || !config.second || config.first.toLowerCase() === config.second.toLowerCase())
         throw Error('Enter two different shift labels for ' + config.lane + '.');
@@ -195,10 +195,10 @@ export function planningNote(year, date, save) {
       label,
       el(
         'small',
-        'Staff see this note after publication. It stays out of the parent view and both Google calendars. Clear the text and save to remove it.',
+        'Staff see this note after publication. It stays out of the parent view and both Google calendars. Clear the text and apply to remove it. Select Save to commit.',
       ),
     );
-    dialog.submit('Save note', async () => {
+    dialog.submit('Apply note', async () => {
       const next = input.value.trim();
       if (next === text) return;
       await save(

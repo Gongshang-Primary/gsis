@@ -1,13 +1,14 @@
-import { editShifts, shiftFields, bindShift, shiftTimes, shiftLabel } from './calendar-days.js';
+import { calendarDraft } from './calendar-draft.js';
+import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
-import { calendarGrid, monday } from './suite-calendar-grid.js';
+import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
+import { relocatedEvent } from './calendar-move.js';
 import { calendarControls } from './suite-calendar-controls.js';
 import { disconnectCalendar } from './suite-calendar-google.js';
 import { button, el } from './ui.js';
 import {
   today,
   plusDays,
-  daysBetween,
   pick,
   dateControl,
   form,
@@ -16,6 +17,8 @@ import {
   panel,
 } from './suite-calendar-ui.js';
 import { snapshot } from './suite-calendar-policy.js';
+import { editOccurrences } from './calendar-series.js';
+import { repeatEditor, scopes } from './calendar-series-ui.js';
 
 const empty = () => ({
   events: [],
@@ -40,8 +43,6 @@ function tagFields(current, row) {
   const choices = tagOptions(current, row?.tag);
   return choices.length > 1 ? [['tag', 'Tag', choices, { required: !row || !!row.tag }]] : [];
 }
-const eventOrder = (a, b) =>
-  a.start.localeCompare(b.start) || a.from.localeCompare(b.from) || a.title.localeCompare(b.title);
 
 export function mount(root, ctx) {
   const board = panel(root, ctx.user.email),
@@ -86,14 +87,73 @@ export function mount(root, ctx) {
     year = d.slice(0, 4);
     draw(true);
   };
-  async function save(edit, notice = 'Calendar draft saved.') {
+  const draft = ctx.calendarDraft ??= calendarDraft(ctx, () => sessionStorage, ctx.status);
+  if (draft.restoredYear) year = draft.restoredYear;
+  let committing = false;
+  async function commit() {
+    if (!draft.dirty || committing) return;
+    committing = true;
+    root.inert = yearBar.inert = true;
+    ctx.status('Saving calendar…');
+    try {
+      await ctx.save(ctx.data);
+      if (draft.dirty) draft.clear();
+      draw();
+    } catch (e) {
+      ctx.status(e.message);
+      const alert = yearBar.querySelector('.cal-save-error');
+      if (alert) alert.textContent = e.message;
+    } finally {
+      committing = false;
+      root.inert = yearBar.inert = false;
+    }
+  }
+  function renderDraftActions() {
+    if (!editor) return;
+    const controls = el('div', null, 'cal-local');
+    const label = el('small', draft.dirty
+      ? 'Unsaved · ' + draft.changedYears.join(', ')
+      : 'No unsaved edits');
+    label.setAttribute('role', 'status');
+    const submit = button('Save', commit, 'primary');
+    submit.disabled = !draft.dirty;
+    controls.append(label, submit);
+    if (draft.dirty) {
+      controls.append(button('Discard', () => confirmAction(
+        'Discard local changes?',
+        'Reload the shared calendar and discard unsaved changes for ' + draft.changedYears.join(', ') + '.',
+        'Discard changes',
+        async () => {
+          await ctx.discardCalendar();
+          if (!ctx.data.years?.[year]) changeYear(Object.keys(ctx.data.years || {}).sort().at(-1) || today().slice(0, 4));
+        },
+      )));
+      const alert = el('small', draft.warning, 'cal-save-error');
+      alert.setAttribute('role', 'alert');
+      controls.append(alert);
+    }
+    yearBar.prepend(controls);
+  }
+  async function save(edit, notice, patch) {
+    if (committing) throw Error('Wait for Save to finish.');
+    const prior = ctx.data.years?.[year] ?? empty();
+    // A drop replaces one event. The untouched rows and settings are immutable.
+    const entry = patch ? { ...prior, events: prior.events.slice() } : structuredClone(prior);
+    edit(entry);
+    draft.stage(year, entry);
+    let updated = false;
+    try { updated = patch?.(entry); } catch { /* A stale cell can be rebuilt from the staged year. */ }
+    if (updated) renderYearBar();
+    else draw();
+    ctx.status((patch && notice ? notice + ' ' : '') + 'Local changes only. Select Save to share the draft.');
+  }
+  async function publish() {
+    if (draft.dirty) throw Error('Save or discard local changes before publishing.');
     const next = structuredClone(ctx.data);
-    next.years ??= {};
-    const y = (next.years[year] ??= empty());
-    edit(y);
+    next.years[year].published = snapshot(next.years[year]);
     await ctx.save(next);
     draw();
-    ctx.status(notice);
+    ctx.status('Published in GSiS.');
   }
   async function submitRequest(eventRequest) {
     await ctx.save({ eventRequest });
@@ -182,11 +242,8 @@ export function mount(root, ctx) {
       [['year', 'Year', 'number', { min: 2000, max: 2099, required: true }]],
       { year: Number(year) + (ctx.data.years?.[year] ? 1 : 0) },
       async (v) => {
-        const next = structuredClone(ctx.data);
-        next.years ??= {};
-        if (next.years[v.year]) throw Error('That year already exists.');
-        next.years[v.year] = empty();
-        await ctx.save(next);
+        if (ctx.data.years?.[v.year]) throw Error('That year already exists.');
+        draft.stage(v.year, empty());
         tab = 'Year setup';
         changeYear(v.year);
       },
@@ -221,22 +278,27 @@ export function mount(root, ctx) {
       lane,
       audience: 'Staff',
     };
-    const inputs = form(row ? 'Edit event' : 'Add event', fields, initial, (v) =>
-      save((y) => {
-        const entry = { id: row?.id || crypto.randomUUID(), ...v };
-        if (entry.audience === 'Staff') entry.parentDetails = '';
-        if (row) y.events[y.events.findIndex((e) => e.id === row.id)] = entry;
-        else y.events.push(entry);
+    const inputs = form(
+      row ? 'Edit event' : 'Add event', fields, initial,
+      (v) => save((y) => {
+        y.events = editOccurrences(y.events, year, row, v, repeat.read());
       }),
+      'Apply changes',
     );
+    const repeat = repeatEditor(inputs, current.events, year, row);
     bindShift(inputs, current, initial.shift, !!row);
     inputs.title.closest('dialog').classList.add('cal-editor');
+    inputs.title.required = true;
+    inputs.title.maxLength = 200;
+    inputs.venue.maxLength = 160;
+    inputs.parentText.maxLength = 500;
+    inputs.notes.maxLength = 2000;
     if (row) {
       const del = button(
         'Delete',
         () => {
           inputs.title.closest('dialog').close();
-          remove('events', row);
+          remove('events', row, repeat.scope.value);
         },
         'danger',
       );
@@ -253,9 +315,6 @@ export function mount(root, ctx) {
     }
     inputs.audience.onchange = audienceChanged;
     audienceChanged();
-    inputs.start.onchange = () => {
-      if (!row || inputs.end.value < inputs.start.value) inputs.end.value = inputs.start.value;
-    };
     if (ctx.venues?.length) {
       const list = el('datalist');
       list.id = 'event-venues';
@@ -282,47 +341,62 @@ export function mount(root, ctx) {
             );
           else y.terms.push({ ...v, id: crypto.randomUUID() });
         }),
+      'Apply changes',
     );
   }
-  function remove(key, row) {
+  function remove(key, row, scope = 'one') {
+    if (key === 'events' && row.seriesId) {
+      const count = ctx.data.years[year].events.filter((e) => e.seriesId === row.seriesId).length;
+      form(
+        'Delete ' + row.title + '?',
+        [['scope', 'Delete', scopes.map(([id, label]) => [id, id === 'all' ? label + ' (' + count + ')' : label])]],
+        { scope },
+        (v) => save((y) => {
+          y.events = y.events.filter((e) => v.scope === 'all' ? e.seriesId !== row.seriesId : e.id !== row.id);
+        }),
+        'Delete',
+      );
+      return;
+    }
     confirmAction('Delete ' + (row.name || row.title) + '?', 'This changes the draft only.', 'Delete', () =>
       save((y) => {
         y[key] = y[key].filter((e) => e.id !== row.id);
       }),
     );
   }
-  function relocate(event, date, lane, shift = event.shift) {
+  function relocate(event, destination, patch) {
     const current = ctx.data.years[year];
-    const end = plusDays(date, daysBetween(event.start, event.end));
-    if (!end.startsWith(year)) return ctx.status('Choose a date within this year.');
+    async function apply(values) {
+      const latest = ctx.data.years[year];
+      const source = latest.events.find((e) => e.id === event.id);
+      if (!source || JSON.stringify(source) !== JSON.stringify(event))
+        throw Error('This event changed. Reopen it and try again.');
+      const target = relocatedEvent(latest, source, values);
+      if (!target) return;
+      const copy = target.id !== source.id;
+      await save(
+        (y) => {
+          if (copy) y.events.push(target);
+          else y.events[y.events.findIndex((e) => e.id === source.id)] = target;
+        },
+        (copy ? 'Copied' : 'Moved') + ' to ' + target.start + ' · ' + target.lane + '.',
+        () => patch?.(source, target),
+      );
+    }
+    if (destination) return apply(destination).catch((error) => ctx.status(error.message));
     const inputs = form(
-      event.title,
+      'Move or copy ' + event.title,
       [
         ['action', 'Action', ['Move', 'Copy']],
-        ['date', 'Date', 'date'],
+        ['date', 'Date', 'date', { required: true, min: year + '-01-01', max: year + '-12-31' }],
         ['lane', 'Category', current.lanes],
         ...shiftFields(current),
       ],
-      { date, lane },
-      (v) =>
-        save((y) => {
-          const source = y.events.find((e) => e.id === event.id);
-          const target = {
-            ...source,
-            start: v.date,
-            end: plusDays(v.date, daysBetween(event.start, event.end)),
-            lane: v.lane,
-            shift: v.shift || '',
-          };
-          const oldTimes = shiftTimes(y, source.lane, source.start, source.shift);
-          const times = shiftTimes(y, target.lane, target.start, target.shift);
-          if (times.from && source.from === oldTimes.from && source.to === oldTimes.to)
-            Object.assign(target, times);
-          if (v.action === 'Copy') y.events.push({ ...target, id: crypto.randomUUID() });
-          else Object.assign(source, target);
-        }),
+      { action: 'Move', date: event.start, lane: event.lane },
+      apply,
+      'Apply',
     );
-    bindShift(inputs, current, shift);
+    bindShift(inputs, current, event.shift);
   }
   function parentPublishing(events) {
     board.render('Parent publishing', [...events].sort(eventOrder), [
@@ -354,6 +428,7 @@ export function mount(root, ctx) {
                     if (v.audience === 'Staff') v.parentText = v.parentDetails = '';
                     Object.assign(entry, v);
                   }),
+                'Apply changes',
               );
             },
             active ? 'primary' : '',
@@ -364,9 +439,36 @@ export function mount(root, ctx) {
       ['parentDetails', 'Parent details'],
     ]);
   }
+  function renderYearBar() {
+    const years = ctx.data.years || {};
+    const current = years[year] || empty();
+    const events = current.events;
+    yearBar.replaceChildren(
+      pick('Calendar year', [...new Set([...Object.keys(years), year])].sort().reverse(), year, changeYear),
+    );
+    if (admin) yearBar.append(button('New year', yearSetup));
+    if (editor && years[year]) {
+      const published = current.published;
+      const changed = draft.changedYears.includes(year) || !published ||
+        JSON.stringify(snapshot(current)) !== JSON.stringify(published);
+      yearBar.append(el('small', changed ? 'Draft' : 'Published', changed ? 'cal-draft' : 'selected'));
+    }
+    renderDraftActions();
+    if (editor && !draft.dirty && years[year] && tab !== 'Published')
+      yearBar.append(
+        button('Publish year', () =>
+          confirmAction(
+            'Publish ' + year + '?',
+            events.length + ' events will replace the published GSiS calendar for this year.',
+            'Publish',
+            publish,
+          ),
+        ),
+      );
+  }
   function draw(jump = false, reviewTarget) {
-    const years = ctx.data.years || {},
-      current = years[year] || empty();
+    const years = ctx.data.years || {};
+    const current = years[year] || empty();
     const { terms, events, lanes } = current;
     const viewKey = [year, tab, list].join('/');
     const prev = root.querySelector('.sheet-scroll');
@@ -410,31 +512,13 @@ export function mount(root, ctx) {
     }
     const tools = board.tools;
     tools.replaceChildren();
-    yearBar.replaceChildren(
-      pick('Calendar year', [...new Set([...Object.keys(years), year])].sort().reverse(), year, changeYear),
-    );
-    if (admin) yearBar.append(button('New year', yearSetup));
-    if (editor && years[year]) {
-      const published = current.published;
-      const changed = !published || JSON.stringify(snapshot(current)) !== JSON.stringify(published);
-      yearBar.append(el('small', changed ? 'Draft' : 'Published', changed ? 'cal-draft' : 'selected'));
+    renderYearBar();
+    if (draft.dirty && ['Google calendars', 'Submissions'].includes(tab)) {
+      board.render(tab, [], [['info', 'Save or discard your calendar changes before continuing.']]);
+      return;
     }
-    if (editor && years[year] && tab !== 'Published')
-      yearBar.append(
-        button('Publish year', () =>
-          confirmAction(
-            'Publish ' + year + '?',
-            events.length + ' events will replace the published GSiS calendar for this year.',
-            'Publish',
-            () =>
-              save((y) => {
-                y.published = snapshot(y);
-              }, 'Published in GSiS.'),
-          ),
-        ),
-      );
     if (tab === 'Google calendars') return calendarControls({ board, ctx, year, draw, reviewTarget });
-    if (admin && ctx.data.calendars && current.published) {
+    if (admin && !draft.dirty && ctx.data.calendars && current.published) {
       for (const [label, target] of [
         ['Sync staff', 'school'],
         ['Sync parent', 'parent'],
@@ -470,6 +554,7 @@ export function mount(root, ctx) {
                   .map((x) => x.trim())
                   .filter(Boolean);
               }),
+            'Apply changes',
           ),
         ),
       );
@@ -555,7 +640,8 @@ export function mount(root, ctx) {
     let filteredDate;
     if (tab === 'Events') {
       if (!editor) tools.append(button('Propose event', () => propose(filteredDate), 'primary'));
-      if (canEdit) tools.append(button('Add event', () => editEvent(current, null, filteredDate), 'primary'));
+      if (canEdit)
+        tools.append(button('Add event', () => editEvent(ctx.data.years?.[year] || current, null, filteredDate), 'primary'));
       tools.append(
         button(list ? 'Grid' : 'List', () => {
           list = !list;
@@ -573,21 +659,22 @@ export function mount(root, ctx) {
       search.title = 'DD/MM, MM/YYYY or DD/MM/YYYY';
       search.value = query;
       const render = (top) => {
+        const latest = ctx.data.years?.[year] || current;
         const rows = calendarGrid({
           board,
           year,
-          current: { ...current, events: [...events].sort(eventOrder) },
+          current: { ...latest, events: [...latest.events].sort(eventOrder) },
           weekly,
           query,
           editor: canEdit,
           admin,
           save,
           onAdd: canEdit
-            ? (date, lane, shift) => editEvent(current, null, date, lane, shift)
+            ? (date, lane, shift) => editEvent(ctx.data.years?.[year] || current, null, date, lane, shift)
             : !editor
               ? propose
               : null,
-          onEdit: (row) => editEvent(current, row),
+          onEdit: (row) => editEvent(ctx.data.years?.[year] || current, row),
           onDrop: relocate,
         });
         if (!weekly) filteredDate = query && rows.length ? rows[0].id : undefined;
@@ -629,6 +716,7 @@ export function mount(root, ctx) {
           changeDate(today());
         }),
       );
+      if (canEdit) tools.append(el('small', 'Drag to move · Ctrl or Option + drag to copy', 'cal-drag-hint'));
       render(top);
       return;
     }
@@ -671,8 +759,8 @@ export function mount(root, ctx) {
       ]);
       options.hint =
         'Use YYYY-MM-DD dates and 24 hour times as text. An exact match on date, start time and title updates that event.';
-      options.applyLabel = 'Save events';
-      options.previewText = 'Save imported events to the calendar draft. Omitted events remain.';
+      options.applyLabel = 'Apply events';
+      options.previewText = 'Apply imported events locally. Select Save to commit. Omitted events remain.';
       options.validate = (matrix) => matrix;
       options.onImport = (matrix) =>
         save((y) => {

@@ -60,7 +60,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   await fill('Find date', '04/01');
   await click('Planning note 2027-01-04');
   await fill('Planning note', 'School note');
-  await click('Save note');
+  await click('Apply note');
   assert.equal((await state()).years[2027].events.length, 0);
   await click('Year setup');
   await click('Split shifts');
@@ -71,7 +71,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   await fill('Mon shift A end', '14:00');
   await fill('Mon shift B start', '14:15');
   await fill('Mon shift B end', '15:00');
-  await click('Save changes');
+  await click('Apply changes');
   await click('Events');
   await click('Add · 2027-01-04 · After School · Late');
   assert.equal(await field('Shift').inputValue(), 'PM_II');
@@ -84,10 +84,11 @@ test('Daily notes save independently and split shifts preserve one event across 
   assert.equal(await field('To').inputValue(), '15:10');
   await fill('Event', 'CCA trial');
   await fill('Planning notes', 'Editor only');
-  await click('Save changes');
+  await click('Apply changes');
   assert.equal(await page.getByText('CCA trial', { exact: true }).count(), 2);
   await click('Weekly view');
   assert.equal(await page.getByText('CCA trial', { exact: true }).count(), 1);
+  await click('Save');
   await click('Publish year');
   await click('Publish');
   const saved = await state();
@@ -95,7 +96,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   const staff = view(saved, { role: 'user', email: 'staff@gsps.edu.sg' });
   await click('Planning note 2027-01-04');
   await fill('Planning note', '');
-  await click('Save note');
+  await click('Apply note');
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], undefined);
   await page.evaluate((data) => window.show('user', data), staff);
   await fill('Find date', '04/01');

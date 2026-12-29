@@ -1,18 +1,19 @@
+import { calendarDraft } from './calendar-draft.js';
 // Rebase event fields and daily notes. Publication, Google sync and year setup
 // require the exact reviewed revision. The server validates every retry.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const index = (rows) => new Map(rows.map((r) => [r.id, r]));
 function conflict(field) {
   throw Error(
-    field + ' changed in another session. Copy your edits, then close and reopen the event to review.',
+    field + ' changed in another session. Your local edits are retained. Review them before discarding.',
   );
 }
 // The absence of an optional field is a valid edit (for example, clearing a tag).
 function mergeFields(before, draft, latest, title) {
   for (const key of new Set([...Object.keys(before), ...Object.keys(draft)])) {
     const value = draft[key];
-    if (before[key] === value || (before[key] === undefined && value === '')) continue;
-    if (latest[key] !== before[key] && latest[key] !== value) conflict(title + ' (' + key + ')');
+    if (same(before[key], value) || (before[key] === undefined && value === '')) continue;
+    if (!same(latest[key], before[key]) && !same(latest[key], value)) conflict(title + ' (' + key + ')');
     if (value === undefined) delete latest[key];
     else latest[key] = value;
   }
@@ -40,6 +41,16 @@ export function mergeEvents(base, edited, fresh) {
     const before = index(old.events),
       mine = index(entry.events),
       theirs = index(target.events);
+    // A changed series must be reviewed as a unit if a colleague also edited it.
+    const touched = new Set();
+    for (const [id, row] of before)
+      if (row.seriesId && !same(row, mine.get(id))) touched.add(row.seriesId);
+    for (const [id, row] of mine)
+      if (row.seriesId && !same(row, before.get(id))) touched.add(row.seriesId);
+    if (touched.size) {
+      const series = (rows) => rows.filter((r) => touched.has(r.seriesId));
+      if (!same(series(old.events), series(target.events))) conflict('Recurring events');
+    }
     for (const [id, row] of before) {
       const draft = mine.get(id),
         latest = theirs.get(id);
@@ -71,7 +82,20 @@ export function liveCalendar(ctx, api, redraw) {
     saving = false,
     reading = false,
     backoff = 1000;
+  const draft = ctx.calendarDraft = calendarDraft(ctx, () => sessionStorage, ctx.status);
+  ctx.calendarBusy = () => saving;
+  const protect = (event) => {
+    if (!draft.dirty) return;
+    draft.persist();
+    if (draft.warning) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  };
+  window.addEventListener('beforeunload', protect);
+  window.addEventListener('pagehide', draft.persist);
   const busy = () =>
+    draft.dirty ||
     saving ||
     document.hidden ||
     document.querySelector('dialog[open]') ||
@@ -106,12 +130,17 @@ export function liveCalendar(ctx, api, redraw) {
     socket = new WebSocket(url);
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
-      if (message.type === 'signedOut') return location.replace('/v2/');
+      if (message.type === 'signedOut') {
+        draft.clear();
+        return location.replace('/v2/');
+      }
       if (message.type !== 'calendar') return;
       backoff = 1000;
       pending = Math.max(pending, message.revision);
       if (pending > ctx.revision && busy() && !saving)
-        ctx.status('New calendar changes will appear when you finish editing.');
+        ctx.status(draft.dirty
+          ? 'Another editor saved changes. Save will check for conflicts.'
+          : 'New calendar changes will appear when you finish editing.');
       refresh();
     };
     socket.onclose = () => {
@@ -129,22 +158,40 @@ export function liveCalendar(ctx, api, redraw) {
     }
   });
   connect();
+  ctx.discardCalendar = async () => {
+    if (saving) throw Error('Wait for the current save to finish.');
+    saving = true;
+    try {
+      const latest = verify(await api('state'));
+      ctx.data = latest.data;
+      ctx.revision = latest.revision;
+      draft.clear();
+      redraw();
+      ctx.status('Local changes discarded.');
+    } finally {
+      saving = false;
+      refresh();
+    }
+  };
   return async (data) => {
+    const committing = draft.dirty && data === ctx.data;
+    if (draft.dirty && !committing) throw Error('Save or discard local changes first.');
     if (saving) throw Error('Wait for the current save to finish.');
     const save = (revision, data) => api('save', { expectedActor: ctx.user.email, revision, data });
     saving = true;
     try {
       let result;
       try {
-        result = await save(ctx.revision, data);
+        result = await save(draft.revision, data);
       } catch (e) {
         if (e.status !== 409) throw e;
         const latest = verify(await api('state'));
         pending = Math.max(pending, latest.revision);
-        const merged = mergeEvents(ctx.data, data, latest.data);
+        const merged = mergeEvents(draft.base, data, latest.data);
         if (!merged) throw e;
         result = await save(latest.revision, merged);
       }
+      if (committing) draft.clear();
       ctx.data = result.data;
       ctx.revision = result.revision;
       ctx.status('Saved');
