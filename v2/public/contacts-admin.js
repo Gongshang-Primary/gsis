@@ -46,9 +46,13 @@ export function renderSettings(root, state, { api, status, refresh, temp }) {
   return { saving: () => saving, dirty };
 }
 
-function statusChoice(value) {
+function statusChoice(value, publishedStatus) {
   const select = el('select');
-  for (const option of ['Active', 'Inactive']) select.add(new Option(option, option));
+  for (const option of [publishedStatus === 'Deploy' ? 'Deploy' : 'Active', 'Inactive']) {
+    const override = publishedStatus && publishedStatus !== option;
+    select.add(new Option(override ? option + ' (override)' : option, option));
+  }
+  if (publishedStatus) select.title = 'Published status: ' + publishedStatus + '. Overrides apply only to Contacts.';
   select.value = value;
   return select;
 }
@@ -139,6 +143,8 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
         controls.append(details);
       }
       root.append(controls);
+      if (rows.some((row) => row.publishedStatus))
+        root.append(el('small', 'Changes affect Contacts until Deploy publishes again. Choose the published status to clear an override.', 'hint'));
     }
     if (!rows.length) {
       status('No staff to display.');
@@ -172,7 +178,10 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
       const expected = row.original[i],
         value = raw.trim();
       if (expected === value) changed.delete(key);
-      else changed.set(key, { id: row.id, field: labels[i], value, expected });
+      else changed.set(key, {
+        id: row.id, field: labels[i], value, expected,
+        ...(labels[i] === 'Status' && row.edition != null ? { edition: row.edition } : {}),
+      });
       row.inputs[i].classList.toggle('changed', changed.has(key));
       save.disabled = !changed.size;
       status(changed.size ? changed.size + ' unsaved changes' : '');
@@ -188,9 +197,11 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
       label: 'Status',
       private: true,
       render: (r) => {
-        if (!r.directoryOnly) return r.status || '';
+        const source = r.directoryOnly ? undefined : r.publishedStatus;
+        if (!r.status || (!r.directoryOnly && !['Deploy', 'Active', 'Inactive'].includes(source)))
+          return r.status || '';
         if (r.inputs[fields.length]) return r.inputs[fields.length];
-        const select = statusChoice(r.status);
+        const select = statusChoice(r.status, source);
         select.setAttribute('aria-label', r.name + ' · Status');
         select.onchange = () => update(r, fields.length, select.value);
         r.inputs[fields.length] = select;

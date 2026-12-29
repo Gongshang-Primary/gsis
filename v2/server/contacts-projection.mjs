@@ -12,8 +12,8 @@ const programmes = {
 
 // Match Store.read's single current publication. Never read editable plans or audit.
 function publication(store) {
-  const [snapshot] = store.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
-  return snapshot ? JSON.parse(snapshot.data) : null;
+  const [snapshot] = store.sql.exec('SELECT rowid AS edition,data FROM publications ORDER BY rowid DESC LIMIT 1');
+  return snapshot ? { ...JSON.parse(snapshot.data), edition: snapshot.edition } : null;
 }
 
 // Server only. Use staffId as the private account link and id as the public row key.
@@ -21,6 +21,20 @@ export function publishedTeachers(store, { includeInactive = false } = {}) {
   return (publication(store)?.teachers ?? [])
     .filter((teacher) => isActive(teacher) || (includeInactive && teacher.status === 'Inactive'))
     .map(({ id, staffId, ttbName, status }) => ({ id, staffId, ttbName, status }));
+}
+
+// An override belongs to one immutable edition. Publish and republish both advance it.
+function effectiveTeacher(teacher, plan, profile) {
+  if (teacher.directoryOnly) return teacher;
+  const override = profile?.contactsOverride;
+  const status = override && override.edition === plan.edition ? override.status : teacher.status;
+  return { ...teacher, publishedStatus: teacher.status, edition: plan.edition, status };
+}
+
+export function linkedContacts(store, profiles) {
+  const plan = publication(store);
+  return (plan?.teachers ?? []).filter(t => t.staffId && (isActive(t) || t.status === 'Inactive'))
+    .map(t => effectiveTeacher(t, plan, profiles.get(t.staffId)));
 }
 
 function organisationMemberships(plan, people) {
@@ -119,7 +133,8 @@ export function projection(store, profiles = new Map(), extra = [], { includeIna
   const plan = publication(store);
   const people = new Map();
   const inactivePeople = [];
-  for (const teacher of [...(plan?.teachers ?? []), ...extra]) {
+  for (const row of [...(plan?.teachers ?? []), ...extra]) {
+    const teacher = effectiveTeacher(row, plan, profiles.get(row.staffId));
     if (!isActive(teacher)) {
       if (includeInactive && teacher.status === 'Inactive')
         inactivePeople.push(contact(teacher, plan ?? {}, profiles.get(teacher.staffId)));

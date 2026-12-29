@@ -1,6 +1,7 @@
 import { rowName } from './ip-policy.js';
 import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
 import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
+import { contactChanges, previewContacts } from './teacher-contacts.js';
 import {
   exclusionConflict,
   exclusionFields,
@@ -514,6 +515,36 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   if (isGroup) page.classList.add('group-grid');
   const pdButton = kind === 'plts' ? button('', editPD) : null;
   if (pdButton) get('add').after(pdButton);
+  let refreshing = false;
+  const contactsButton = isTeacher ? button('Refresh from Contacts', refreshContacts) : null;
+  if (contactsButton) get('add').after(contactsButton);
+  async function refreshContacts() {
+    if (refreshing || paused() || ctx.user.role !== 'admin') return;
+    const revision = ctx.plan.revision;
+    const stale = () =>
+      paused() || ctx.user.role !== 'admin' || ctx.plan?.id !== planId || ctx.plan.revision !== revision;
+    const retry = 'The plan or access changed. Refresh from Contacts again.';
+    refreshing = contactsButton.disabled = true;
+    try {
+      const result = await ctx.request('refresh-contacts', { planId, expectedActor: ctx.user.email });
+      if (destroyed) return;
+      if (stale()) throw Error(retry);
+      previewContacts(contactChanges(base, rows, result.rows, other), (selected) => {
+        if (stale()) throw Error(retry);
+        const current = new Map(rows.map((row) => [row.id, row]));
+        for (const { id, field, before } of selected)
+          if (current.get(id)?.[field] !== before || other(id, field)) throw Error(retry);
+        for (const { id, field, value } of selected) current.get(id)[field] = value;
+        changed();
+        ctx.status('Contacts applied to your draft. Save changes to confirm.');
+      });
+    } catch (error) {
+      if (!destroyed) ctx.alert(error.message);
+    } finally {
+      refreshing = false;
+      contactsButton.disabled = paused();
+    }
+  }
   function editPD() {
     const { id, revision, pdPeriods } = ctx.plan;
     const dialog = modal('PD periods per week');
@@ -777,6 +808,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('discard').disabled = !dirty || busy;
     get('undo').disabled = paused() || !undo.length;
     get('redo').disabled = paused() || !redo.length;
+    if (contactsButton) {
+      contactsButton.hidden = ctx.user.role !== 'admin';
+      contactsButton.disabled = paused() || refreshing;
+    }
     if (pdButton) {
       pdButton.disabled = paused();
       pdButton.textContent = 'PD periods per week · ' + ctx.plan.pdPeriods;

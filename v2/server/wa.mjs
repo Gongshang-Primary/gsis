@@ -6,7 +6,7 @@ import {
   rosterWarnings,
 } from './suite-roster-ack.mjs';
 import { Problem, uuid } from './classes.mjs';
-import { publishedTeachers } from './contacts-projection.mjs';
+import { linkedContacts } from './contacts-projection.mjs';
 import { readRoster, noticeRoster } from './suite-roster-storage.mjs';
 import { mergeTemplates, snapshotTemplates, renderTemplate, templateFor } from './wa-catalog.mjs';
 import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } from './wa-provider.mjs';
@@ -46,12 +46,15 @@ export function setupDispatch(sql) {
   setupAcknowledgements(sql);
 }
 export function contacts(sql, { includeCes = false } = {}) {
-  const names = new Map(publishedTeachers({ sql }).map((t) => [t.staffId, t.ttbName]));
+  const profiles = new Map([...sql.exec('SELECT staff,data FROM contact_profiles')]
+    .map(r => [r.staff, JSON.parse(r.data)]));
+  const linked = new Map(linkedContacts({ sql }, profiles).map(t => [t.staffId, t]));
   const rows = [];
-  for (const { staff, data } of sql.exec('SELECT staff,data FROM contact_profiles')) {
-    const { directoryName, directoryStatus, email, mobile, ces } = JSON.parse(data);
-    if (directoryName && (directoryStatus ?? 'Active') !== 'Active') continue;
-    const name = names.get(staff) || directoryName;
+  for (const [staff, profile] of profiles) {
+    const { directoryName, directoryStatus, email, mobile, ces } = profile;
+    const teacher = linked.get(staff);
+    if ((teacher?.status ?? directoryStatus) === 'Inactive') continue;
+    const name = teacher?.ttbName || directoryName;
     if (name) rows.push({ id: staff, name, email, mobile, ...(includeCes ? { ces } : {}) });
   }
   return rows;
