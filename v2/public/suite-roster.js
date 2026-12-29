@@ -35,6 +35,7 @@ import {
   groups,
   inspectCapacity,
   periods,
+  reconcileDuties,
   requireThat,
   run,
   schedule,
@@ -153,8 +154,9 @@ export function mount(root, ctx) {
           ctx.status('Saving the published allocation log for ' + log.date + ' to the Shared Drive…');
           const result = await uploadAllocationLog({
             log, folderId: ctx.allocationFolderId, staffGroup: ctx.rosterStaffGroup,
+            managerGroup: ctx.rosterManagerGroup,
           });
-          if (destroyed || !pending().some((item) => item.id === log.id)) break;
+          if (destroyed || !hasDrive(email) || !pending().some((item) => item.id === log.id)) break;
           const next = data();
           (next.allocationDrive ??= {})[log.id] = {
             file: result.id,
@@ -184,9 +186,8 @@ export function mount(root, ctx) {
       if (!destroyed) {
         render();
         ctx.status(
-          pending().length
-            ? pending().length + ' reports pending'
-            : 'Published allocation logs are up to date.',
+          !ctx.allocationFolderId ? 'Choose the Shared Drive folder for allocation logs.' :
+            pending().length ? pending().length + ' reports pending' : 'Published allocation logs are up to date.',
         );
       }
     } catch (error) {
@@ -195,7 +196,7 @@ export function mount(root, ctx) {
         if (
           hasDrive(email) &&
           attempt < 3 &&
-          (!error.status || error.status === 429 || error.status >= 500)
+          (error instanceof TypeError || error.name === 'TimeoutError' || error.status === 429 || error.status >= 500)
         ) {
           retry = setTimeout(
             sync,
@@ -230,6 +231,15 @@ export function mount(root, ctx) {
     const current = ctx.allocationFolderId;
     const shared = current ? [link('Open Shared Drive folder', 'https://drive.google.com/drive/folders/' + current)] : [];
     if (!admin) return shared;
+    const config = !ctx.googleClientId ? 'Google sign in is not configured.' :
+      !ctx.googlePickerApiKey || !/^\d+-/.test(ctx.googleClientId) ? 'Configure Google Picker before choosing a Shared Drive folder.' :
+      ctx.rosterStaffGroup && !/^[-._a-z0-9]+@gsps\.edu\.sg$/i.test(ctx.rosterStaffGroup.trim())
+        ? 'Check the configured staff group address.' : '';
+    if (config) shared.push(el('span', config, 'hint'));
+    shared.push(el('span', ctx.rosterStaffGroup
+      ? 'Allocation logs require the configured staff group as reader.'
+      : 'No staff group configured. Allocation logs require school domain reader access.', 'hint'));
+    if (!ctx.googleClientId) return shared;
     if (!hasDrive(email)) return [...shared, button('Connect Drive', connect)];
     const folder = el('a', 'Open school folder');
     if (ctx.data.folderId) {
@@ -239,7 +249,7 @@ export function mount(root, ctx) {
     }
     return [
       ...shared,
-      button(current ? 'Verify Shared Drive folder' : 'Choose Shared Drive folder', () =>
+      ...(!config ? [button(current ? 'Verify Shared Drive folder' : 'Choose Shared Drive folder', () =>
         confirmAction(
           'Allocation logs',
           current
@@ -255,10 +265,10 @@ export function mount(root, ctx) {
             await sync();
           },
         ),
-      ),
+      )] : []),
       ctx.data.folderId
         ? folder
-        : button('Set up school folder', () =>
+        : button('Set up published relief folder', () =>
             confirmAction(
               'Set up school folder',
               'Only published visible relief will be shared with the school. Exports remain accessible if you later hide the roster. Allocation logs use a separate Shared Drive folder.',
@@ -1057,6 +1067,8 @@ export function mount(root, ctx) {
     }
     const s = schedule(day);
     if (tab === 'Workload') {
+      const published = ctx.data.published?.[date];
+      const compare = reconcileDuties(display(day, s), published);
       const rows = day.staff.map((person) => {
         const staff = s.staff.find((p) => p.staffId === person.id);
         const duties = s.assignments.filter((a) => a.staffId === person.id);
@@ -1068,11 +1080,12 @@ export function mount(root, ctx) {
           id: person.id,
           name: person.name,
           baseline,
-          hasBaseline: person.baseline ? 'Yes' : 'No',
+          hasBaseline: staff.hasBaseline ? 'Yes' : 'No',
           given: person.given,
           entitlement: person.entitlement,
           absent: absence.size,
           relief: duties.length,
+          ...compare(person.id),
           manual: duties.filter((a) => a.origin !== 'automatic').length,
           total: baseline + duties.length,
           remaining: person.quota === '' ? '' : Number(person.quota) - duties.length,
@@ -1083,11 +1096,21 @@ export function mount(root, ctx) {
             : person.annual,
         };
       });
+      if (!offline && published) {
+        const staff = new Set(day.staff.map((p) => p.id));
+        for (const row of published) {
+          if (!row.coverStaffId || staff.has(row.coverStaffId)) continue;
+          staff.add(row.coverStaffId);
+          rows.push({ id: row.coverStaffId, name: row.cover, relief: 0, ...compare(row.coverStaffId),
+            comparison: 'Missing from draft staff' });
+        }
+      }
       ui.render('Daily workload', rows, [
         ['name', 'Teacher'],
         ['baseline', 'Attended periods'],
         ['absent', 'Unavailable periods'],
-        ['relief', 'Relief'],
+        ['relief', offline ? 'Relief' : 'Draft relief'],
+        ...(offline ? [] : [['published', 'Published relief'], ['comparison', 'Duty comparison']]),
         ['manual', 'Manual / SMC / peer'],
         ['total', 'Daily total'],
         ['remaining', 'Weekly R left'],

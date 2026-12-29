@@ -1,6 +1,7 @@
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
+import { previewRelief } from './roster-confirm.js';
 import { excelExport } from './excel.js';
 
 const dateText = (date) =>
@@ -407,6 +408,39 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const refresh = () => select(date, school ? { until } : {});
   const starts = ctx.periodStarts;
   const missingPeriods = 'Select at least one period.';
+  const calendarOnly = 'Timetable cover stays separate. Use Shorten or cancel to release confirmed periods.';
+  function review(row) {
+    const revision = ctx.revision;
+    let preview;
+    try {
+      preview = previewRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts);
+    } catch (error) {
+      const explanation = modal('Review timetable relief');
+      explanation.add(el('p', error.message));
+      explanation.show();
+      return;
+    }
+    const { staff, selected, lessons } = preview;
+    const dialog = modal('Review timetable relief');
+    dialog.add(
+      el('strong', staff.name + ' · ' + dateText(row.date)),
+      el('p', 'Mark unavailable for ' + selected.map((p) => 'P' + p).join(', ') + ', including free periods.'),
+      el('p', 'Started and previously recorded periods are excluded. This updates the timetable draft. ' +
+        'Assignments and publications stay unchanged.'),
+      el('strong', lessons.length + ' lesson periods requiring relief'),
+    );
+    for (const d of lessons)
+      dialog.add(el('p', ['P' + d.period, d.classId, d.subject, d.venueId].filter(Boolean).join(' · ')));
+    dialog.submit('Confirm relief periods', async () => {
+      if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
+      await ctx.save({ confirmRelief: {
+        id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
+      } });
+      refresh();
+      ctx.status('Timetable absence saved. Review Assign Relief for ' + row.date + '.');
+    });
+    dialog.show();
+  }
   function edit(row) {
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
@@ -438,6 +472,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       'Save absence',
     );
     if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
+    if (row) inputs.alias.closest('label').after(el('p', calendarOnly, 'hint'));
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
     teacherPicker(inputs.alias, ctx, row?.email);
@@ -448,7 +483,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       targets.length === 1
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
-    confirmAction(label, detail, label, async () => {
+    confirmAction(label, detail + ' ' + calendarOnly, label, async () => {
       const count = targets.length;
       try {
         while (targets.length) {
@@ -489,6 +524,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const menu = el('details', null, 'ops-row-menu'),
       summary = el('summary', '⋯');
     summary.setAttribute('aria-label', 'Actions for ' + row.date + ' ' + row.email);
+    if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)))
+      choices.append(button('Review timetable relief', () => review(row)));
     choices.append(
       button('View', () => {
         const dialog = modal('Absence');
@@ -541,9 +578,12 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       }
       area.replaceChildren();
       if (assignments) {
-        // Use only the separately released relief view. No absence-to-lesson matching.
-        const published = (ctx.data.published?.[date] || []).map((r) => ({ ...r, date }));
-        area.append(el('p', 'Published relief · ' + dateText(date), 'hint'));
+        const published = Object.entries(ctx.data.published || {})
+          .filter(([d]) => d >= date && d <= until && canManage(d))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .flatMap(([d, entries]) => entries.map((r) => ({ ...r, date: d })));
+        area.append(el('p', 'Published relief · ' + dateText(date) +
+          (date === until ? '' : ' to ' + dateText(until)), 'hint'));
         records(
           area,
           'Relief Assignments',

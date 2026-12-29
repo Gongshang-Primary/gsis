@@ -130,3 +130,26 @@ test('Reject My Drive, unknown groups, public links on later pages and raw runs 
   s.more = undefined;
   assert.equal((await upload(group)).id, 'testFile');
 });
+
+test('Only the configured school manager group may organise the Shared Drive. Staff readership is still required', async (t) => {
+  const s = await fixture(t);
+  const managerGroup = 'management@gsps.edu.sg';
+  const organise = { type: 'group', emailAddress: managerGroup, role: 'organizer' };
+  const reader = { type: 'domain', domain: 'gsps.edu.sg', role: 'reader', allowFileDiscovery: false };
+  const send = () => uploadAllocationLog({ log, folderId, managerGroup });
+  s.permissions = [organise];
+  await assert.rejects(send(), /staff reader/);
+  s.permissions = [reader, organise];
+  await assert.rejects(upload(), /Unexpected/);
+  await assert.rejects(uploadAllocationLog({ log, folderId, managerGroup: 'outsider@example.org' }), /manager group/);
+  await assert.rejects(uploadAllocationLog({ log, folderId, managerGroup, staffGroup: managerGroup }), /manager group/);
+  for (const change of [{ role: 'writer' }, { role: 'fileOrganizer' }, { emailAddress: 'other@gsps.edu.sg' }]) {
+    s.permissions = [reader, { ...organise, ...change }];
+    await assert.rejects(send(), /Unexpected/);
+  }
+  assert.equal(s.posts, 0);
+  s.permissions = [reader, organise, { type: 'user', emailAddress: email, role: 'organizer' }];
+  assert.equal(await pickAllocationFolder({ ...context, rosterManagerGroup: managerGroup }), folderId);
+  assert.equal((await send()).id, 'testFile');
+  assert.equal(s.posts, 1);
+});

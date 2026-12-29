@@ -1,4 +1,5 @@
 import { absenceOverlap } from '../public/absence-periods.js';
+import { previewRelief } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
@@ -16,6 +17,22 @@ const validReason = (text) => typeof text === 'string' && text.length <= 250 &&
   !/[@\x00-\x1f]|(?:\d[ .-]*){8}/.test(text);
 const mayRecord = (user, data, email, date) =>
   user.email === email || user.role === 'power' || canPublish(user, data, date);
+
+export function confirmRelief(command, previous, user, directory, starts, now = Date.now()) {
+  const input = command.confirmRelief;
+  requireThat(Object.keys(command).length === 1 && input?.confirmed === true &&
+    typeof input.id === 'string' && validDate(input.date) &&
+    Object.keys(input).every((key) => ['confirmed', 'date', 'id', 'staffId', 'periods'].includes(key)),
+    'Confirm one reported absence at a time.');
+  requireThat(canPublish(user, previous, input.date),
+    'Only the assigned SMC or an administrator can confirm timetable relief.');
+  const report = previous.absenceCalendar?.find((r) => r.id === input.id && r.date === input.date);
+  const day = previous.days?.[input.date];
+  const { staff, selected, draft } = previewRelief(report, day, directory, starts, now);
+  requireThat(input.staffId === staff.id && same(input.periods, selected),
+    'The teacher or eligible periods changed. Review the report again.');
+  return { ...previous, days: { ...previous.days, [input.date]: draft } };
+}
 
 // A calendar entry has no timetable identity. Check both sides of a move against
 // the saved duty list, including when an officer switches dates or aliases.

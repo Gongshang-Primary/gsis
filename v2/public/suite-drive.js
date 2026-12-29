@@ -350,9 +350,12 @@ async function preparePicker() {
   await loadingPicker;
 }
 
-async function verifyStaffReaders(token, id, staffGroup) {
+async function verifyStaffReaders(token, id, staffGroup, managerGroup) {
   const group = staffGroup?.trim().toLowerCase();
+  const manager = managerGroup?.trim().toLowerCase();
   if (group && !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(group)) throw Error('Invalid school staff group.');
+  if (manager && (manager === group || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(manager)))
+    throw Error('Invalid school manager group.');
   let staff = false;
   let pageToken;
   do {
@@ -367,6 +370,7 @@ async function verifyStaffReaders(token, id, staffGroup) {
       if (p.deleted) continue;
       const email = p.emailAddress?.toLowerCase();
       if (p.type === 'user' && email?.endsWith('@' + school)) continue;
+      if (manager && p.type === 'group' && email === manager && p.role === 'organizer') continue;
       const permitted = group
         ? p.type === 'group' && email === group
         : p.type === 'domain' && p.domain === school;
@@ -379,7 +383,7 @@ async function verifyStaffReaders(token, id, staffGroup) {
   if (!staff) throw Error('Shared Drive needs school staff reader access.');
 }
 
-async function allocationFolder(session, id, staffGroup) {
+async function allocationFolder(session, id, staffGroup, managerGroup) {
   if (!driveId.test(id || '')) throw Error('Select a Shared Drive folder.');
   const folder = await api(session.token, '/drive/v3/files/' + id, {
     fields: 'id,mimeType,driveId,trashed,capabilities(canAddChildren)',
@@ -388,7 +392,7 @@ async function allocationFolder(session, id, staffGroup) {
   if (folder.id !== id || !driveId.test(folder.driveId || '') || folder.mimeType !== folderType ||
       folder.trashed || !folder.capabilities?.canAddChildren)
     throw Error('Select a writable folder in a Shared Drive.');
-  await verifyStaffReaders(session.token, id, staffGroup);
+  await verifyStaffReaders(session.token, id, staffGroup, managerGroup);
   if (credential !== session || !hasDrive(session.email)) throw Error('Reconnect school Drive.');
   return folder.driveId;
 }
@@ -414,22 +418,22 @@ export async function pickAllocationFolder(ctx) {
       })
       .build().setVisible(true);
   });
-  await allocationFolder(session, id, ctx.rosterStaffGroup);
+  await allocationFolder(session, id, ctx.rosterStaffGroup, ctx.rosterManagerGroup);
   return id;
 }
 
-export async function uploadAllocationLog({ log, folderId, staffGroup }) {
+export async function uploadAllocationLog({ log, folderId, staffGroup, managerGroup }) {
   if (!hasDrive(credential?.email)) throw Error('Connect school Drive first.');
   if (!/^[a-f0-9-]{36}$/.test(log?.id) || !/^20\d\d-\d\d-\d\d$/.test(log.date) ||
       typeof log.text !== 'string' || !log.text.startsWith('GSiS Roster | ' + log.date + ' | Publication ' + log.id + '\n'))
     throw Error('Choose a published allocation log.');
   const session = credential;
-  const sharedDrive = await allocationFolder(session, folderId, staffGroup);
+  const sharedDrive = await allocationFolder(session, folderId, staffGroup, managerGroup);
   const result = await uploadFile({
     id: 'allocation.' + log.id,
     name: 'Relief allocation ' + log.date + ' ' + log.id + '.txt',
     text: log.text,
   }, folderId, sharedDrive);
-  await verifyStaffReaders(session.token, result.id, staffGroup);
+  await verifyStaffReaders(session.token, result.id, staffGroup, managerGroup);
   return result;
 }

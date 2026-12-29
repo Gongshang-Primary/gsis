@@ -4,6 +4,7 @@ import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
+import { publishedCounts } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
@@ -115,12 +116,16 @@ function rosterInputs(sql, state, user) {
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
   if (!authorised && user.role !== 'power') return { periodStarts };
-  // Absence managers need only a name and a verified school address. Never
-  // infer an alias from a timetable name, or require a WhatsApp number.
+  // Only return timetable IDs an editor already sees. Other managers use
+  // names and school addresses for the absence picker.
+  const rosterIds = new Set(Object.values(state.days || {})
+    .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
+    .flatMap((day) => day.staff.map((p) => p.id)));
   const profiles = contacts(sql);
   const absenceContacts = profiles
+    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
     .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
-    .map(({ name, email }) => ({ name, email }))
+    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   if (!authorised) return { absenceContacts, periodStarts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
@@ -130,19 +135,11 @@ function rosterInputs(sql, state, user) {
   // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
   const weeklyGivenByDate = {};
   for (const [date, rows] of Object.entries(state.published || {})) {
-    const counts = {};
     const visible =
       user.role === 'admin' ||
       state.visibility?.[date] === true ||
       state.onDuty?.[date]?.includes(user.email);
-    if (!visible || rows.some((row) => row.cover && !row.coverStaffId)) {
-      weeklyGivenByDate[date] = null;
-      continue;
-    }
-    for (const row of rows)
-      if (row.cover && row.coverStaffId)
-        counts[row.coverStaffId] = (counts[row.coverStaffId] || 0) + 1;
-    weeklyGivenByDate[date] = counts;
+    weeklyGivenByDate[date] = visible ? publishedCounts(rows) : null;
   }
   return {
     absenceContacts,
@@ -176,6 +173,7 @@ export class Suite {
     this.client = env.GOOGLE_CLIENT_ID;
     this.googlePickerApiKey = env.GOOGLE_PICKER_API_KEY || '';
     this.rosterStaffGroup = env.ROSTER_STAFF_GROUP || '';
+    this.rosterManagerGroup = env.ROSTER_MANAGER_GROUP || '';
     this.members = new Map(Object.keys(apps).map((app) => [app, new Members(sql, app, env)]));
     sql.exec(
       'CREATE TABLE IF NOT EXISTS suite_documents(module TEXT PRIMARY KEY,revision INTEGER,data TEXT)',
@@ -234,6 +232,9 @@ export class Suite {
             data.lessonAction,
             preferences(this.sql).timing.periodStarts,
           );
+        } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
+          data = roster.confirmRelief(data, previous, user, contacts(this.sql),
+            preferences(this.sql).timing.periodStarts);
         } else if (app === 'roster' && Object.hasOwn(data, 'absenceEntry')) {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
@@ -278,7 +279,10 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        'save',
+        app === 'roster' && body.data.confirmRelief
+          ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
+            body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
+          : 'save',
       );
       return {
         revision: revision + 1,
@@ -313,6 +317,7 @@ export class Suite {
       if (app === 'roster') {
         result.googlePickerApiKey = this.googlePickerApiKey;
         result.rosterStaffGroup = this.rosterStaffGroup;
+        result.rosterManagerGroup = this.rosterManagerGroup;
         result.adminEmails = result.access.members
           .filter((m) => m.role === 'admin')
           .map((m) => m.email);

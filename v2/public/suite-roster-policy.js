@@ -261,6 +261,38 @@ export function display(day, s = schedule(day)) {
     };
   });
 }
+// Count only the current publication. Never attribute a legacy duty by name
+// or count a double booking as two periods of workload.
+export function publishedCounts(rows) {
+  if (!Array.isArray(rows)) return null;
+  const covered = new Map();
+  for (const row of rows) {
+    if (!row.cover && !row.coverStaffId) continue;
+    if (!row.cover || !code(row.coverStaffId) || !Number.isInteger(row.period) ||
+        row.period < 0 || row.period > 39) return null;
+    if (!covered.has(row.coverStaffId)) covered.set(row.coverStaffId, new Set());
+    const used = covered.get(row.coverStaffId);
+    if (used.has(row.period)) return null;
+    used.add(row.period);
+  }
+  return Object.fromEntries([...covered].map(([staff, used]) => [staff, used.size]));
+}
+
+export function reconcileDuties(draft, published) {
+  const counts = publishedCounts(published);
+  const key = (r) => JSON.stringify([r.id, r.period, r.className, r.subject, r.venue, r.origin]);
+  const duties = (rows, id) => rows.filter((r) => r.coverStaffId === id).map(key).sort();
+  return (id) => {
+    if (!published) return { published: '', comparison: 'Unpublished' };
+    if (!counts) return { published: '', comparison: 'Check published IDs and periods' };
+    const before = duties(published, id), after = duties(draft, id);
+    return {
+      published: Object.hasOwn(counts, id) ? counts[id] : 0,
+      comparison: before.length === after.length && before.every((item, i) => item === after[i])
+        ? 'Matches' : 'Draft differs',
+    };
+  };
+}
 export function run(day, id, mode, at) {
   const s = schedule(day, id);
   requireThat(s.demands.length, 'No lessons need cover for this date.');
