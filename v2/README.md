@@ -113,3 +113,7 @@ Local checks passed in Singapore time using the safety label unit test and the b
 Deploy › CCAs accepts OIC (Boys), OIC (Girls) and Enrichment alongside the existing roles. General OIC stays available. No old assignments are automatically reclassified. Blank Excel cells clear a role. Omitted role rows preserve existing entries. Reload the page before editing. Other programme grids retain their original roles.
 
 The local deployment grid test and all ten placement browser tests passed, including Excel, reload and preservation of omitted rows. The Worker build passed. The change uses existing Plan placements, validation, locks and audit, with no storage migration or new permissions. Verify the saved CCA rows after reload. Before reverting to an older Worker, retain a current CCA export and avoid editing the affected plans on versions that do not recognise these roles.
+
+### Teacher picker access, 29 December 2026
+
+The Appointment, Employment and Subject modifier lists identify the field and row. Done closes the list without changing any selections. Escape remains supported. The narrow viewport Teachers browser test passed locally, including multiple tags, an acting appointment, a manual offload and a save and reload. No server changes. Revert the frontend version if the picker cannot be closed.

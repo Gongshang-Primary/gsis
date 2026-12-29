@@ -31,6 +31,16 @@ const choice = (label, options) => {
   return input;
 };
 
+function pickerHeader(menu, label) {
+  const bar = el('div', null, 'teacher-picker-header');
+  const done = el('button', 'Done');
+  done.type = 'button';
+  done.popoverTargetElement = menu;
+  done.popoverTargetAction = 'hide';
+  bar.append(el('strong', label), done);
+  menu.prepend(bar);
+}
+
 function picker(box, items, label) {
   const trigger = el('button');
   trigger.type = 'button';
@@ -38,6 +48,7 @@ function picker(box, items, label) {
   const menu = el('div', null, 'teacher-choices');
   menu.popover = 'auto';
   trigger.popoverTargetElement = menu;
+  pickerHeader(menu, label);
   if (!items.length) menu.append(el('span', 'No choices configured'));
   for (const item of items) {
     const line = el('label'),
@@ -74,6 +85,7 @@ function appointmentPicker(box, items, label) {
   let current;
   menu.addEventListener('beforetoggle', (e) => {
     if (e.newState !== 'open' || menu.childElementCount) return;
+    pickerHeader(menu, label);
     if (!items.length) menu.append(el('span', 'No appointments configured'));
     for (const item of items) {
       const line = el('div', null, 'teacher-role');
