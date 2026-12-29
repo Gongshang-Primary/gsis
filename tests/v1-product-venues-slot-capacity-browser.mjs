@@ -124,7 +124,9 @@ try {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  const coverageTo = futureDate(33);
+  // The browser requests 31 days from the selected weekday. Advancing today
+  // by 33 days separately can truncate that window after a weekend rollover.
+  const coverageTo = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
   const rosterDb = await suite.db("roster");
   await rosterDb
     .prepare(
