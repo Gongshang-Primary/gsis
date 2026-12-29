@@ -54,3 +54,21 @@ test('a remote save keeps the draft note and cursor in place', async ({ page, co
   await page.keyboard.type('x');
   await expect(active).toHaveValue('abxc');
 });
+
+test('a stalled initial plan read retries once and offers recovery', async ({ page, baseURL }) => {
+  test.setTimeout(75000);
+  expect(new URL(baseURL).hostname).toBe('127.0.0.1');
+  const stalled = [];
+  await page.route('**/deploy/api/state', (route) => {
+    expect(route.request().method()).toBe('GET');
+    stalled.push(route);
+  });
+  await page.goto('/deploy');
+  await expect(page.getByRole('status')).toHaveText('Retrying…', { timeout: 25000 });
+  await expect(page.getByRole('status')).toHaveText('Unavailable', { timeout: 25000 });
+  expect(stalled.length).toBe(2);
+  await expect(page.getByRole('alert')).toContainText('too long');
+  await page.unroute('**/deploy/api/state');
+  await page.getByRole('button', { name: 'Reload plans' }).click();
+  await expect(page.getByRole('button', { name: 'New plan' })).toBeVisible({ timeout: 15000 });
+});

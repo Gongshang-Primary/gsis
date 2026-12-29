@@ -363,7 +363,7 @@ function render() {
   view = pages[page](root, ctx);
 }
 let expireTimer;
-async function request(op, data) {
+async function request(op, data, signal) {
   const r = await fetch(
     '/deploy/api/' + op,
     data
@@ -372,7 +372,7 @@ async function request(op, data) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...data, clientId, expectedActor: ctx.user.email }),
         }
-      : { cache: 'no-store' },
+      : { cache: 'no-store', signal },
   );
   if (r.headers.has('X-Session-Seconds')) {
     clearTimeout(expireTimer);
@@ -542,9 +542,22 @@ window.addEventListener('offline', () => {
 window.addEventListener('online', () => {
   if (!ws || ws.readyState >= 2) connect();
 });
+// Bound only the initial read. A timed out write may already have been applied.
+async function loadPlans() {
+  for (const attempt of [1, 2]) {
+    const signal = AbortSignal.timeout(15000);
+    try {
+      return await request('state', undefined, signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      if (attempt === 2) throw Error('Plans took too long to load. Check your connection and reload.');
+      get('connection').textContent = 'Retrying…';
+    }
+  }
+}
 async function start() {
   try {
-    state = await request('state');
+    state = await loadPlans();
     watchSession('deploy', ctx.user);
     branches(menu.querySelector('nav'), tree);
     selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
@@ -556,7 +569,7 @@ async function start() {
     connect();
   } catch (e) {
     notice(e.message);
-    root.replaceChildren();
+    root.replaceChildren(button('Reload plans', () => location.reload()));
     get('connection').textContent = 'Unavailable';
   }
 }
