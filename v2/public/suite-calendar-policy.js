@@ -46,7 +46,7 @@ export function snapshot(entry) {
           active,
         })),
     }),
-    events: events.map(
+    events: events.filter(e => !e.hidden).map(
       ({
         id,
         title,

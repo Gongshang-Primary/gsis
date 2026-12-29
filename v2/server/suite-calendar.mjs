@@ -201,6 +201,7 @@ function validateYear(year, entry, prior) {
   }
   list(terms, 12);
   for (const term of terms) {
+    check(term.weekZero === undefined || typeof term.weekZero === 'boolean', 'Invalid first week.');
     text(term.name, 40);
     check(
       date(term.start) <= date(term.end) && term.start.startsWith(year) && term.end.startsWith(year),
@@ -215,6 +216,7 @@ function validateYear(year, entry, prior) {
   list(events, 5000);
   validateSeries(year, events);
   for (const e of events) {
+    check(e.hidden === undefined || typeof e.hidden === 'boolean', 'Invalid event visibility.');
     text(e.title, 200);
     if (e.tag !== undefined && e.tag !== '') checkTag(e.tag, existing.get(e.id)?.tag);
     if (e.shift !== undefined && e.shift !== '') {

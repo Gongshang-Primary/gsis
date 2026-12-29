@@ -1,4 +1,5 @@
 import { calendarDraft } from './calendar-draft.js';
+import { importYear } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
 import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
@@ -278,6 +279,7 @@ export function mount(root, ctx) {
       lane,
       audience: 'Staff',
     };
+    if (row?.hidden) fields.push(['hidden', 'Keep hidden from publication', 'checkbox']);
     const inputs = form(
       row ? 'Edit event' : 'Add event', fields, initial,
       (v) => save((y) => {
@@ -330,6 +332,7 @@ export function mount(root, ctx) {
         ['name', 'Name'],
         ['start', 'First day', 'date'],
         ['end', 'Last day', 'date'],
+        ['weekZero', 'First week is week zero', 'checkbox'],
       ],
       row || { start: selectedDate(), end: selectedDate() },
       (v) =>
@@ -406,8 +409,9 @@ export function mount(root, ctx) {
         'audience',
         'Clone to parent',
         (e) => {
+          if (e.hidden) return el('small', 'Hidden from publication');
           const active = e.audience === 'Staff and parents';
-          return button(
+          const toggle = button(
             active ? 'Yes' : 'No',
             () => {
               form(
@@ -431,8 +435,13 @@ export function mount(root, ctx) {
                 'Apply changes',
               );
             },
-            active ? 'primary' : '',
+            active ? 'cal-parent-toggle primary' : 'cal-parent-toggle',
           );
+          toggle.setAttribute('aria-pressed', String(active));
+          toggle.setAttribute('aria-haspopup', 'dialog');
+          toggle.title = 'Edit parent visibility and details for ' + e.title;
+          toggle.setAttribute('aria-description', toggle.title);
+          return toggle;
         },
       ],
       ['parentText', 'Parent title'],
@@ -459,7 +468,8 @@ export function mount(root, ctx) {
         button('Publish year', () =>
           confirmAction(
             'Publish ' + year + '?',
-            events.length + ' events will replace the published GSiS calendar for this year.',
+            events.filter(e => !e.hidden).length + ' events will replace the published GSiS calendar for this year.' +
+              (events.some(e => e.hidden) ? ' Hidden events will stay in the draft.' : ''),
             'Publish',
             publish,
           ),
@@ -541,6 +551,7 @@ export function mount(root, ctx) {
     if (tab === 'Year setup') {
       tools.append(
         button('Add term', () => term(), 'primary'),
+        button('Import planning year', () => importYear(year, current, save)),
         button('Split shifts', () => editShifts(current, save)),
         button('Edit categories', () =>
           form(
@@ -723,7 +734,7 @@ export function mount(root, ctx) {
     const parents = tab === 'Parent view',
       published = tab === 'Published';
     const rows = (published ? current.published?.events || [] : events)
-      .filter((e) => !parents || e.audience === 'Staff and parents')
+      .filter((e) => !parents || (!e.hidden && e.audience === 'Staff and parents'))
       .sort(eventOrder);
     const fields = eventColumns.filter(([k]) =>
       parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),
