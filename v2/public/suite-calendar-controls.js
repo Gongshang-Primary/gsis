@@ -16,7 +16,7 @@ const details = (event, parent) =>
     .filter(Boolean)
     .join(' · ');
 
-export function calendarControls({ board, ctx, year, draw }) {
+export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   const { calendars, years, lastSync } = ctx.data;
   const email = ctx.user.email,
     admin = ctx.user.role === 'admin';
@@ -62,7 +62,7 @@ export function calendarControls({ board, ctx, year, draw }) {
     });
     m.show();
   }
-  function connect() {
+  function connect(target) {
     const m = modal('Connect Google Calendar');
     m.add(
       el(
@@ -74,7 +74,7 @@ export function calendarControls({ board, ctx, year, draw }) {
     );
     m.submit('Connect', async () => {
       await connectCalendar(ctx.googleClientId, email);
-      draw();
+      draw(false, target);
     });
     m.show();
   }
@@ -213,7 +213,7 @@ export function calendarControls({ board, ctx, year, draw }) {
             disconnectCalendar();
             draw();
           })
-        : button('Connect Google Calendar', connect),
+        : button('Connect Google Calendar', () => connect()),
     );
     fields.push(
       ['last', 'Last sync batch'],
@@ -239,4 +239,9 @@ export function calendarControls({ board, ctx, year, draw }) {
     );
   }
   board.render('Google calendars', data, fields);
+  const target = data.find((r) => r.key === reviewTarget);
+  if (admin && published && target) {
+    if (connected(email)) preview(target);
+    else connect(target.key);
+  }
 }

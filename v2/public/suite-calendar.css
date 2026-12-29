@@ -1,0 +1,314 @@
+.cal-year {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cal-year select {
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid #bdceda;
+  font-weight: 650;
+  background: white;
+}
+#suite-actions:has(.cal-year) h1 {
+  padding-left: 32px;
+  background: url('/v2/gsps-calendar-logo.png') no-repeat left center / auto 100%;
+  margin-right: 6px;
+  width: auto;
+}
+#suite-actions .cal-year {
+  margin-right: auto;
+}
+.calendar-app .cal-tabs {
+  flex-wrap: nowrap;
+  gap: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid #bed2df;
+}
+.cal-tabs button {
+  border: 0;
+  border-radius: 0;
+  padding: 8px 13px;
+}
+.cal-tabs button.primary,
+.cal-tabs button.primary:hover:enabled {
+  color: var(--accent);
+  background: #edf8f6;
+  box-shadow: inset 0 -3px var(--accent);
+}
+.calendar-app .cal-tools,
+.calendar-app .cal-sheet-tools {
+  display: inline-flex;
+  vertical-align: middle;
+  max-width: 100%;
+  margin-bottom: 9px;
+}
+.calendar-app .cal-tools:not(:empty) {
+  margin-right: 8px;
+}
+.cal-tools input[type='search'] {
+  width: 168px;
+}
+.calendar-app .sheet-scroll {
+  max-height: calc(100dvh - 249px);
+  min-height: 130px;
+}
+.calendar-app .sheet-grid thead {
+  position: sticky;
+  top: 0;
+}
+.calendar-app .sheet-grid td {
+  vertical-align: top;
+  white-space: pre-line;
+}
+.calendar-app .sheet-grid td[data-field^='lane']:not(.sheet-folded),
+.calendar-app[data-view='weeks'] td:not([data-field='label'], .sheet-folded) {
+  padding: 0;
+}
+.calendar-app[data-view='days'] td[data-field='notes']:not(.sheet-folded) {
+  width: 145px;
+}
+.calendar-app[data-view='weeks'] .sheet-grid {
+  min-width: 100%;
+}
+.calendar-app[data-view='weeks'] .sheet-grid td:not(.sheet-folded) {
+  width: 13%;
+  max-width: 215px;
+}
+.calendar-app[data-view='weeks'] td[data-field='label']:not(.sheet-folded) {
+  font-weight: 650;
+  width: 90px;
+}
+.calendar-app[data-view='days'] td[data-field='week'] {
+  white-space: nowrap;
+}
+.calendar-app .sheet-grid td:has(.cal-today) {
+  background: #fff3ce;
+}
+.cal-today {
+  color: #653f02;
+}
+.cal-cell {
+  min-width: 136px;
+  min-height: 35px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  gap: 3px;
+  padding: 3px;
+}
+.cal-cell > strong {
+  padding: 3px;
+  font-size: 13px;
+}
+.cal-add {
+  color: #266a79;
+  border: none;
+  background: transparent;
+  min-height: 27px;
+  padding: 0 5px;
+  font-size: 18px;
+  font-weight: 500;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex: 1;
+}
+.cal-empty {
+  min-width: 136px;
+  min-height: 35px;
+  height: 100%;
+  width: 100%;
+  padding-right: 10px;
+}
+.calendar-app[data-view='weeks'] .cal-cell {
+  min-height: 76px;
+}
+.cal-target,
+.cal-add:hover:enabled {
+  background: #d3f2ec;
+}
+.cal-cell .cal-event {
+  text-align: left;
+  white-space: normal;
+  display: grid;
+  font-size: 13px;
+  background: #d6f1ed;
+  color: #104e4a;
+  border: 0;
+  border-left: 3px solid var(--accent);
+  border-radius: 2px;
+  padding: 5px 6px;
+  min-width: 130px;
+  max-width: 215px;
+  overflow-wrap: anywhere;
+}
+.cal-event small {
+  font-size: 12px;
+}
+.cal-editor {
+  width: min(620px, 94vw);
+}
+.cal-editor form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.cal-editor :is(h2, .buttons, .error, label:has(textarea)) {
+  grid-column: 1/-1;
+}
+.cal-editor .danger {
+  margin-right: auto;
+}
+.cal-editor textarea {
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+  width: 100%;
+  padding: 8px;
+}
+@media (max-width: 680px) {
+  #suite-actions:has(.cal-year) h1 {
+    display: none;
+  }
+  #suite-actions:has(.cal-year) {
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  #suite-actions .cal-year {
+    flex-shrink: 0;
+  }
+  .cal-tools button,
+  .cal-tabs button {
+    padding: 6px 8px;
+  }
+  .calendar-app .cal-tools:not(:empty) {
+    margin-right: 0;
+  }
+  .cal-editor {
+    padding: 15px;
+  }
+  .cal-editor label {
+    min-width: 0;
+  }
+  .cal-editor label:has(input[type='text'], select) {
+    grid-column: 1/-1;
+  }
+}
+@media print {
+  @page {
+    size: landscape;
+    margin: 8mm;
+  }
+  .calendar-app .toolbar {
+    display: none !important;
+  }
+  #content.calendar-app .sheet-scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  .calendar-app .sheet-grid {
+    width: 100%;
+    table-layout: fixed;
+    font-size: 9pt;
+  }
+  .calendar-app tr {
+    break-inside: avoid;
+  }
+  .cal-cell,
+  .cal-cell .cal-event {
+    min-width: 0;
+    font-size: 9pt;
+  }
+  .cal-add,
+  .sheet-grid th button::after {
+    display: none;
+  }
+  .calendar-app .sheet-grid th button {
+    color: black;
+    padding: 2px;
+  }
+}
+/* The sheet's page-level translation conflicts with an internally scrolling year. */
+.calendar-app .sheet-grid thead {
+  transform: none !important;
+}
+.cal-mobile {
+  display: none;
+}
+.calendar-app .cal-tools:empty,
+.calendar-app .cal-sheet-tools:empty {
+  display: none;
+}
+.cal-tools small:empty {
+  display: none;
+}
+@media (hover: hover) {
+  .cal-add {
+    opacity: 0;
+  }
+  .cal-add:hover,
+  .cal-add:focus-visible,
+  .cal-add.cal-target,
+  .cal-cell:hover .cal-add,
+  .cal-cell:focus-within .cal-add {
+    opacity: 1;
+  }
+  .cal-cell:hover {
+    background: #def4ef;
+  }
+}
+@media (max-width: 680px) {
+  #content.calendar-app .sheet-scroll {
+    max-height: calc(100dvh - 319px);
+  }
+  .cal-mobile {
+    display: block;
+    font-weight: 400;
+  }
+  .calendar-app[data-view='days']
+    :is(td, th):is([data-field='term'], [data-field='week'], [data-field='day'], [data-field='notes']) {
+    display: none;
+  }
+  .calendar-app[data-view='days'] td[data-field='date']:not(.sheet-folded) {
+    width: 86px;
+    max-width: 86px;
+  }
+  .calendar-app .cal-tools,
+  .calendar-app .cal-sheet-tools {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 4px;
+  }
+  .calendar-app .cal-tools input[type='search'] {
+    min-width: 100px;
+  }
+  .calendar-app .cal-tools input[type='date'] {
+    min-width: 125px;
+  }
+  .cal-tools small {
+    white-space: nowrap;
+  }
+  .calendar-app .cal-tools button,
+  .cal-year button,
+  #suite-actions:has(.cal-year) button {
+    font-size: 13px;
+    padding: 5px 6px;
+  }
+  .cal-year {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  #suite-actions:has(.cal-year) {
+    gap: 4px;
+  }
+}
+
+.cal-draft {
+  color: #795100;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 8px;
+  background: #fff1cb;
+  border-radius: 10px;
+}

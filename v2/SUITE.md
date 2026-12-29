@@ -24,13 +24,15 @@ The nine rounded icons use the same links on mobile and desktop. Calendar retain
 
 ## Calendar collaboration and parent details
 
+Open **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date** to filter the year. Drag an event to a new cell to move or copy it, then confirm. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. **Stats** groups events by title. Planning notes belong to events.
+
 The calendar shows changes after each save. Two editors can update separate fields on the same event. Simultaneous changes to the same field show a warning and keep the second form open. Copy the conflicting value before closing the form, then review the current version. Publication, year setup and Google sync require the revision the editor reviewed. During a network interruption, reopen Calendar if the latest version does not appear.
 
 Choose Staff and parents to enter the Parent title and Parent details. Check Parent view before publishing. Parent details becomes the Google event description when an administrator synchronises the parent calendar. Clearing that field also clears its previous description on sync. Staff planning notes remain private. Publishing inside GSiS and sending updates to Google are separate steps.
 
 ## Offline Roster
 
-Choose Download STAPLER on the Roster relief page. STAPLER v4.3 opens existing timetable Excel files and its own JSON backups. Roster V2 offline runs the V2 relief rules and accepts its own Excel and JSON formats. Both downloads are single HTML files. They cannot send messages or synchronise changes. Save a backup before closing. Protect populated copies as staff records. See [offline instructions](offline/README.md).
+Choose Download STAPLER on the Roster home page. STAPLER v4.3 opens existing timetable Excel files and its own JSON backups. Roster V2 offline runs the V2 relief rules and accepts its own Excel and JSON formats. Both downloads are single HTML files. They cannot send messages or synchronise changes. Save a backup before closing. Protect populated copies as staff records. See [offline instructions](offline/README.md).
 
 ## Equipment and REIGN
 
@@ -44,7 +46,7 @@ Configure REIGN_FOLDER_ID on the V2 Worker. The browser requests drive.file. If 
 
 ## Roster absence calendar
 
-Open **Roster › Absences** and choose a date. **Record absence** uses your school alias. Leave both times blank for all day or enter a start and end time. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
+Open **Report Absence** on the Roster home page and choose a date. Check the school alias, then select **Full day** or **Time range** and save. Use **Manage my absences** to edit or cancel your own entries. **Absences by date** shows the records you can manage for a selected date or range. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
 
 The calendar works without a Deploy publication, staff list or timetable. It does not change relief, send a notice, or write to Google Calendar or GSiS Calendar. **Relief periods** holds separate manual cover inputs, including previous period entries. Recording, editing or cancelling a calendar entry leaves existing cover unchanged. Review the cover separately.
 
@@ -52,14 +54,14 @@ The calendar works without a Deploy publication, staff list or timetable. It doe
 
 ## Relief allocation
 
-1. Open Roster and select the date. An administrator or Power User schedules individual school accounts on duty. Only administrators and the officers assigned to that date see proposed relief and control visibility. Scheduling does not grant a permanent role.
-2. Enter staff and lessons. After reviewing a request, enter the periods that need cover under Relief periods. Use a stable staff identity. The copy preview can carry staff and lessons from a prior date. It excludes daily helpers, absences and assignments.
+1. Open Roster and select the date. An administrator or Power User schedules individual school accounts under **SMC Duty Roster**. Only administrators and the officers assigned to that date see proposed relief and control visibility. Scheduling does not grant a permanent role.
+2. Enter staff under **Staff** and lessons under **Timetable**. After reviewing a request, enter the periods that need cover under Relief periods. Use a stable staff identity. The copy preview can carry staff and lessons from a prior date. It excludes daily helpers, absences and assignments.
 3. Enter R remaining before today. A baseline teacher with no R is ineligible for automatic relief. Record annual Given and entitlement where available. Review the balances when copying a day. Only published assignments with matching staff IDs can contribute to carried counts.
 4. Add ad hoc staff for the date and set their available periods. Check employment rules, exclusions and continuity. The default order is daily ad hoc, then FAJT, CAJT and SRE, then other eligible officers. Set one to nine layers. Move employment groups between them and change the business rules per layer.
-5. Try eight total periods, three relief periods and five consecutive periods as the daily limits. Enter a manual allocation. Fill blanks preserves existing cover. Full automatic allocation can replace automatic assignments. Both retain manual allocations.
+5. Try eight total periods, three relief periods and five consecutive periods as the daily limits. Open **Assign Relief**. Select a teacher and period to assign cover manually. **Fill gaps** preserves existing cover. Full automatic allocation can replace automatic assignments. Both retain manual allocations.
 6. Within the current employment layer, the largest remaining weekly R gap takes priority. Rotate among ties. Ad hoc helpers have no weekly R and rotate by Given. A protected period counts immediately. A block advances Given by its full length.
-7. Review gaps and evidence. Reassign manually if necessary. The duty manager or administrator releases the roster. Check the visible result in an ordinary school account. Hide it and confirm the school view changes. A previous download or Drive export remains accessible to its existing readers.
-8. As Admin, open Runs and connect the correct Google Drive account. Complete Set up school folder. The browser needs Drive consent to write into an app managed folder. Verify the folder lists the school domain as a reader and no public permission. Private text reports retain run detail. School text reports contain visible allocations without absence reasons or private notes. Review pending uploads after reconnecting. Closing the browser stops the uploader.
+7. Review gaps and evidence. Reassign manually if necessary. The duty manager or administrator checks **Daily Notify** and selects **Publish** to release the roster. Check the visible result in an ordinary school account. Hide it and confirm the school view changes. A previous download or Drive export remains accessible to its existing readers.
+8. As Admin, open **Allocation log** and connect the correct Google Drive account. Complete Set up school folder. The browser needs Drive consent to write into an app managed folder. Verify the folder lists the school domain as a reader and no public permission. Private text reports retain run detail. School text reports contain visible allocations without absence reasons or private notes. Review pending uploads after reconnecting. Closing the browser stops the uploader.
 
 ## Roster relief calculations
 

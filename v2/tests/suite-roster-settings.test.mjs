@@ -27,7 +27,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
    const root=document.querySelector('main');
    let mounted;
    window.start=(user,data)=>{
-     mounted?.destroy();
+     mounted?.destroy();history.replaceState(null,'',location.pathname);
      const ctx={data,user,staff:[],quotaInputs:{weeklyGivenByDate:{},headcount:1,average:10,demand:10,staff:[{id:'t1',name:'Sensitive teacher',employment:'Full time',offload:0,teaching:10,form:2,pd:2,duties:0,other:0}]},save:async data=>{ctx.data=await window.store(data,user)},status:text=>document.querySelector('#status').textContent=text};
      mounted=mount(root,ctx);
    };
@@ -53,7 +53,8 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await field('Available periods').fill('2-6');
   await confirm();
   assert.equal(Object.values(doc.days)[0].staff[0].baseline, false);
-  await click('Relief');
+  await click('Home');
+  await click('Assign Relief');
   await click('Settings');
   const count = field('Number of layers');
   assert.equal(await count.inputValue(), '3');
@@ -98,20 +99,28 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   assert.deepEqual(view(doc, viewer).published, {});
   await page.evaluate(([user, data]) => window.start(user, data), [viewer, view(doc, viewer)]);
   await click('Relief calculations');
-  assert.doesNotMatch(await page.locator('main').innerText(), /Sensitive teacher|Apply R|Apply settings/);
+  assert.doesNotMatch(
+    await page.locator('main').innerText(),
+    /Sensitive teacher|Apply R|Apply settings/,
+  );
   assert.ok((await page.getByLabel('Preparation and marking SIUE %').isEditable()) === false);
-  await click('Relief');
+  await click('Home');
+  await click('Daily Updates');
   await click('Request relief');
   await field('Periods').fill('1-3');
   await field('Operational note (optional)').fill('Test');
   await confirm('Submit request');
   assert.equal(doc.requests[0].status, 'pending');
-  assert.doesNotMatch(await page.locator('main').innerText(), /Approve|Decline|Publish|Settings|Today Only/);
+  assert.doesNotMatch(
+    await page.locator('main').innerText(),
+    /Approve|Decline|Publish|Settings|Today Only/,
+  );
   await page.evaluate(([user, data]) => window.start(user, data), [admin, view(doc, admin)]);
   await click('Requests');
   await click('Approve');
   await confirm('Approve');
   assert.equal(doc.requests[0].status, 'approved');
+  await click('Home');
   await click('Staff');
   await click('Add row');
   await field('TTb Name').fill('Base teacher');
@@ -122,7 +131,8 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   const source = await page.getByLabel('Roster date').inputValue();
   const next = new Date(Date.parse(source) + 86400000).toISOString().slice(0, 10);
   await page.getByLabel('Roster date').fill(next);
-  await click('Relief');
+  await click('Home');
+  await click('Assign Relief');
   await click('Copy day');
   assert.match(await dialog.innerText(), /Base teacher/);
   assert.doesNotMatch(await dialog.innerText(), /Today Only/);
@@ -148,10 +158,12 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await click('System config');
   assert.ok(await field('Number of layers').isDisabled());
   await click('Close');
+  await click('My requests');
   await click('Request relief');
   await confirm('Submit request');
   assert.equal(doc.requests.at(-1).by, power.email);
   await page.getByLabel('Roster date').fill(next);
+  await click('Home');
   await click('Staff');
   assert.match(await page.locator('tbody').innerText(), /Base teacher/);
   await click('Add row');
@@ -160,6 +172,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await page.getByLabel('Roster date').fill(source);
   assert.doesNotMatch(await page.locator('main').innerText(), /Base teacher|Duty only|Publish/);
   assert.equal(doc.days[next].staff.length, 2);
+  await click('SMC Duty Roster');
   await click('On duty SMC');
   await field('School email addresses, separated by commas').fill(viewer.email);
   await confirm();

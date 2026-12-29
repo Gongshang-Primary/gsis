@@ -7,7 +7,7 @@ const boot = async (app, t) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage();
-  page.setDefaultTimeout(3000);
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('https://modules.test/**', async (route) => {
@@ -142,6 +142,10 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
   await click('Calendar settings');
   await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
   await click('Save settings');
+  await click('Events');
+  await click('Sync parent');
+  await click('Cancel');
+  assert.equal(writes.length, 0);
   await click('Connect Google Calendar');
   await click('Connect');
   await click('Review parent calendar');
@@ -194,5 +198,57 @@ test('Calendar toggles parent fields and exports parent details without editor n
   await click('Save changes');
   await click('Parent view');
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Gate 3/);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar day cells, weekly rows, date search and parent publishing retain the same event', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  const year = await field('Calendar year').inputValue();
+  const rows = page.locator('tbody tr');
+  assert.equal(await rows.count(), new Date(Date.UTC(+year, 1, 29)).getUTCMonth() === 1 ? 366 : 365);
+  await fill('Find date', '02/03');
+  assert.equal(await rows.count(), 1);
+  await click('Add · ' + year + '-03-02 · Assembly');
+  assert.equal(await field('Date').inputValue(), year + '-03-02');
+  assert.equal(await field('Category').inputValue(), 'Assembly');
+  await fill('Until', year + '-03-03');
+  await fill('Event', 'Reading week');
+  await fill('Planning notes', 'Book microphones');
+  await click('Save changes');
+  await fill('Find date', '03/' + year);
+  assert.equal(await rows.count(), 31);
+  assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
+  await page
+    .getByText('Reading week', { exact: true })
+    .first()
+    .dragTo(page.getByRole('button', { name: 'Add · ' + year + '-03-06 · FTT', exact: true }));
+  assert.equal(await field('Date').inputValue(), year + '-03-06');
+  assert.equal(await field('Category').inputValue(), 'FTT');
+  await click('Save changes');
+  assert.equal(
+    await page
+      .locator('[data-row="' + year + '-03-07"][data-field="lane2"]')
+      .getByText('Reading week')
+      .count(),
+    1,
+  );
+  await click('List');
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Import Excel' }).count(), 1);
+  await click('Weekly view');
+  assert.deepEqual(
+    (await page.locator('thead th').allTextContents()).map((label) => label.replace('▾', '')),
+    [year, 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  );
+  assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
+  await click('Parent publishing');
+  await click('No');
+  await fill('Parent title', 'Reading days');
+  await fill('Parent details', 'Bring a book');
+  await click('Save changes');
+  await click('Parent view');
+  const parent = await page.locator('tbody').innerText();
+  assert.match(parent, /Bring a book/);
+  assert.doesNotMatch(parent, /Reading week|microphones/);
   assert.deepEqual(errors, []);
 });

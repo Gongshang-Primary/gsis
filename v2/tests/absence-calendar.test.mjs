@@ -104,14 +104,24 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
     await dialog.waitFor({ state: 'detached' });
   };
   await page.goto('https://roster.test/?date=' + date);
-  await click('Absences');
-  await click('Record absence');
-  assert.equal(await alias.inputValue(), 'tan');
-  assert.equal(await alias.isEditable(), false);
-  await submit();
+  assert.deepEqual(
+    await page
+      .locator('.roster-tile span')
+      .allTextContents()
+      .then((labels) => labels.slice(0, 2)),
+    ['Report Absence', 'Manage my absences'],
+  );
+  await click('Report Absence');
+  await page.goBack();
+  await page.locator('.roster-grid').first().waitFor();
+  await page.goForward();
+  const own = page.getByLabel(/School alias/);
+  assert.equal(await own.inputValue(), 'tan');
+  assert.equal(await own.isEditable(), false);
+  await click('Save absence');
+  await page.getByText(/Absence saved/).waitFor();
   assert.equal(state.days, undefined);
   await page.reload();
-  await click('Absences');
   assert.match(await page.locator('tbody').innerText(), /All day/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await click('Next month');
@@ -124,7 +134,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   assert.match(await page.locator('tbody').innerText(), /09:15 to 10:45/);
   user = power;
   await page.reload();
-  await click('Absences');
+  await click('Absences by date');
   await click('Record absence');
   await alias.fill('LIM@gsps.edu.sg');
   await submit();
@@ -132,7 +142,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   assert.equal(state.days, undefined);
   user = other;
   await page.reload();
-  await click('Absences');
+  await click('Manage my absences');
   assert.doesNotMatch(await page.locator('tbody').innerText(), /tan@/);
   await click('Cancel absence');
   await submit('Cancel absence');

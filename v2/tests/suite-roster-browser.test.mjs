@@ -60,23 +60,35 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   await field('Teacher').selectOption({ label: 'Sample Alpha' });
   await field('Operational note').fill('Private reason');
   await confirm();
-  await click('Capacity');
+  await click('Home');
+  await click('Workload');
   assert.match(await page.locator('tbody').innerText(), /Sample Beta/);
-  await click('Relief');
+  await click('Home');
+  await click('Check availability');
+  assert.match(await page.locator('tbody').innerText(), /Sample Beta/);
+  await click('Home');
+  await click('Assign Relief');
   await click('Settings');
   await confirm();
   await click('Auto relief');
   await confirm('Auto relief');
   assert.equal((await page.locator('tbody').innerText()).match(/automatic/g).length, 2);
+  await page.getByRole('button', { name: /P3.*PAL/ }).click();
   await click('Assign');
   await field('Cover').selectOption({ label: 'Sample Gamma' });
   await confirm();
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  assert.equal(await page.getByRole('button', { name: /P3.*PAL/ }).getAttribute('aria-pressed'), 'true');
+  await click('All periods');
   await click('Fill gaps');
   await confirm('Fill gaps');
   assert.match(await page.locator('tbody').innerText(), /manual/);
+  await click('Daily Notify');
+  assert.equal(await page.getByRole('button', { name: 'Assign', exact: true }).count(), 0);
   await click('Publish');
   await confirm('Publish');
-  await click('Runs');
+  await click('Home');
+  await click('Allocation log');
   assert.equal(await page.locator('tbody tr').count(), 2);
   const download = page.waitForEvent('download');
   await click('Download text');
@@ -85,6 +97,7 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   assert.doesNotMatch(txt, /Private reason/);
   for (const r of doc.runs) console.log(r.text);
   await page.evaluate((data) => window.viewer(data), view(doc, { role: 'user' }));
+  await click('Daily Updates');
   assert.match(await page.locator('tbody').innerText(), /Sample Gamma/);
   assert.doesNotMatch(
     await page.locator('main').innerText(),
