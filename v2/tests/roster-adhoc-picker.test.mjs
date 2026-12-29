@@ -35,7 +35,8 @@ test('Ad hoc selection retains the Contacts identifier and only appears for a du
   await page.getByRole('button', { name: 'Add from Contacts' }).click();
   await page.locator('dialog select').selectOption('test-person');
   await page.getByRole('button', { name: 'Add to this date' }).click();
-  await page.getByText('Demo Person').waitFor();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.getByRole('cell', { name: 'Demo Person', exact: true }).waitFor();
   const rows = await page.evaluate(() => window.ctx.data.days['2027-01-04'].staff);
   assert.deepEqual(rows, [
     {
