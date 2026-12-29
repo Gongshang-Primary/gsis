@@ -1,12 +1,10 @@
 import test from 'node:test';
 import { templateFor, snapshotTemplates } from '../server/wa-catalog.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import templates from '../server/wa-templates.json' with { type: 'json' };
 import { rosterNotices, defaultPeriodStarts, rosterChangeDates } from '../server/wa-roster.mjs';
 import { emptyDay, schedule, display } from '../public/suite-roster-policy.js';
-const contracts = JSON.parse(
-  readFileSync(new URL('../../notification-worker/template-contracts.json', import.meta.url)),
-).templates;
+const contracts = Object.fromEntries(templates.filter((t) => t.preferred).map((t) => [t.key, t]));
 const date = '2027-01-04';
 const at = (t, d = date) => Date.parse(d + 'T' + t + ':00+08:00');
 const contacts = ['A', 'B', 'C', 'S', 'T'].map((id, i) => ({

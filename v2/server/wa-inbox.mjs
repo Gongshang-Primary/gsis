@@ -1,5 +1,5 @@
 import { Problem, string, uuid } from './classes.mjs';
-import { graph, account, sender, ready, options, retrieve, submit } from './wa-provider.mjs';
+import { graph, account, sender, ready, options, retrieve, submit, submitText, uncertain } from './wa-provider.mjs';
 import { mergeTemplates, renderTemplate } from './wa-catalog.mjs';
 import { catalogue } from './wa.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
@@ -212,12 +212,13 @@ export async function webhook(school, request) {
   if (request.method === 'GET') {
     const q = new URL(request.url).searchParams,
       challenge = q.get('hub.challenge');
-    return q.get('hub.mode') === 'subscribe' &&
+    const valid = q.get('hub.mode') === 'subscribe' &&
       q.get('hub.verify_token') === env.WHATSAPP_VERIFY_TOKEN &&
       challenge &&
-      challenge.length <= 512
-      ? response(200, challenge)
-      : response(403);
+      challenge.length <= 512;
+    if (!valid) return response(403);
+    sql.exec('UPDATE wa_connection SET challengeAt=? WHERE id=1',Date.now());
+    return response(200, challenge);
   }
   if (request.method !== 'POST') return response(405);
   const signature = request.headers.get('X-Hub-Signature-256') || '';
@@ -247,6 +248,7 @@ export async function webhook(school, request) {
     return response(e instanceof Problem ? e.status : 400);
   }
   school.ctx.storage.transactionSync(() => {
+    if(events.length) sql.exec('UPDATE wa_connection SET eventAt=? WHERE id=1',now);
     // Only transient delivery and replay metadata expires. Keep all conversations.
     sql.exec('DELETE FROM wa_receipts WHERE at<?', now - 90 * day);
     sql.exec('DELETE FROM wa_replay WHERE expires<?', now);
@@ -516,32 +518,6 @@ async function media(school, user, body, send) {
   }
 }
 
-const uncertain = { status: 'uncertain', detail: 'No definitive response. Check Meta before sending again.' };
-export async function submitText(env, to, text, send = fetch) {
-  try {
-    const response = await send(graph + sender + '/messages', {
-      ...options(env),
-      method: 'POST',
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'text',
-        text: { body: text, preview_url: false },
-      }),
-    });
-    const result = await response.json();
-    const receipt = result.messages?.[0]?.id;
-    if (response.ok && typeof receipt === 'string' && receipt)
-      return { status: 'accepted', detail: 'Accepted by Meta. Delivery is unconfirmed.', receipt };
-    if (response.status >= 400 && response.status < 500 && result.error)
-      return {
-        status: 'rejected',
-        detail: 'Meta rejected the request (code ' + (Number(result.error.code) || response.status) + ').',
-      };
-  } catch {}
-  return uncertain;
-}
 const version = (sql) => first(sql, 'SELECT updatedAt FROM wa_settings WHERE id=1').updatedAt;
 function priorReply(sql, key, digest) {
   const saved = first(sql, 'SELECT digest,status,detail FROM wa_messages WHERE requestKey=?', key);

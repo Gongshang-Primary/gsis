@@ -585,3 +585,23 @@
 .wa-times > div {
   grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
 }
+.wa-connection {
+  display:grid;
+  gap:10px;
+  min-width:0;
+  border:1px solid var(--border);
+  background:white;
+  border-radius:6px;
+  padding:14px;
+}
+.wa-connection dl {
+  display:grid;
+  grid-template-columns:auto 1fr;
+  gap:5px 18px;
+  font-size:14px;
+}
+.wa-connection :is(dl,dd,p) {margin:0}
+.wa-connection dt {color:#465e71}
+.wa-connection summary {cursor:pointer;font-weight:600}
+.wa-connection details > :is(p,code,a) {display:block;margin-top:8px}
+.wa-connection code {font-size:14px;user-select:all}

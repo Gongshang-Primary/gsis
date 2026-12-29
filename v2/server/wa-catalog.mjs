@@ -1,6 +1,4 @@
-// The fallback captures the 55 approved school Meta templates, without contact data or examples.
-// Positional fields come from notification-worker/template-contracts.json, docs/reference,
-// docs/v1/WHATSAPP_V1_BUTTON_TEMPLATES_DRAFT.md and lord-suite/Source/backend/Code.gs.
+// School template identities and positional fields are versioned locally for V2.
 // A complete provider listing supersedes every saved status.
 import retained from './wa-templates.json' with { type: 'json' };
 

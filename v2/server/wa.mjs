@@ -9,9 +9,10 @@ import { Problem, uuid } from './classes.mjs';
 import { publishedTeachers } from './contacts-projection.mjs';
 import { readRoster, noticeRoster } from './suite-roster-storage.mjs';
 import { mergeTemplates, snapshotTemplates, renderTemplate, templateFor } from './wa-catalog.mjs';
-import { ready, phone, retrieve, submit, submitMenu, schoolMenu } from './wa-provider.mjs';
-import { inbox, setupInbox, settleReceipt, submitText } from './wa-inbox.mjs';
+import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } from './wa-provider.mjs';
+import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
+import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
 import { rosterNotices, noticeDirectory, rosterChangeDates } from './wa-roster.mjs';
 import { venueNotices } from './wa-venues.mjs';
 
@@ -39,6 +40,7 @@ export function setupDispatch(sql) {
   );
   sql.exec('CREATE INDEX IF NOT EXISTS wa_due ON wa_jobs(status,due)');
   sql.exec('CREATE INDEX IF NOT EXISTS wa_history ON wa_jobs(at)');
+  setupConnection(sql);
   setupInbox(sql);
   setupOptions(sql);
   setupAcknowledgements(sql);
@@ -122,6 +124,7 @@ function report(sql, env) {
     enabled: !!enabled,
     updatedAt,
     ready: ready(env),
+    connection: connectionState(sql,env),
     webhookReady: !!(env.WHATSAPP_APP_SECRET?.trim() && env.WHATSAPP_VERIFY_TOKEN?.trim()),
     ...describe(sql),
     templates: catalogue(sql),
@@ -163,6 +166,10 @@ export async function whatsapp(school, user, body, send = fetch) {
   const now = Date.now();
   recover(sql, now);
   if (op === 'state') return report(sql, env);
+  if(op==='checkConnection'||op==='connect'){
+    await checkConnection(school,user,body,send);
+    return report(sql,env);
+  }
   if (op === 'preview') return preview(sql, body.date, now, user);
   if (op === 'categories' || op === 'retry') {
     if (role !== 'admin') throw new Problem('Administrator required.', 403);
@@ -188,6 +195,7 @@ export async function whatsapp(school, user, body, send = fetch) {
       throw new Problem('Administrator required.', 403);
     if (body.enabled && !ready(env)) throw new Problem('Configure the WhatsApp credential first.');
     school.ctx.storage.transactionSync(() => {
+      sql.exec('UPDATE wa_connection SET generation=generation+1 WHERE id=1');
       sql.exec('UPDATE wa_settings SET enabled=? WHERE id=1', Number(body.enabled));
       if (!body.enabled) {
         sql.exec('DELETE FROM wa_retry');

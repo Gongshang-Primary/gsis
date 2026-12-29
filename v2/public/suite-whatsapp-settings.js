@@ -4,18 +4,116 @@ import { actions } from './suite-calendar-ui.js';
 export function readiness(state) {
   const panel = el('div', null, 'wa-readiness');
   const available = state.templates.filter((t) => t.status === 'APPROVED' && !t.unsupported).length;
-  for (const [label, ok] of [
-    ['Sender', state.ready],
-    ['Incoming messages', state.webhookReady],
-    [available + ' of ' + state.templates.length + ' templates usable', available > 0],
+  const link = state.connection;
+  for (const [text, ok] of [
+    [
+      !state.ready
+        ? 'Sender unavailable'
+        : link?.checkedAt && !link.problem
+          ? 'Sender checked'
+          : 'Sender unchecked',
+      state.ready && link?.checkedAt && !link.problem,
+    ],
+    [
+      !state.webhookReady
+        ? 'Incoming messages unavailable'
+        : link?.eventAt
+          ? 'Signed event received'
+          : 'Awaiting signed event',
+      state.webhookReady && link?.eventAt,
+    ],
+    [
+      available +
+        ' of ' +
+        state.templates.length +
+        (state.updatedAt ? ' templates usable' : ' saved previews'),
+      available > 0,
+    ],
   ]) {
-    const chip = el(
-      'span',
-      label + (label.includes('templates') ? '' : ok ? ' ready' : ' unavailable'),
-    );
-    chip.className = ok ? 'wa-ok' : 'wa-warn';
-    panel.append(chip);
+    panel.append(el('span', text, ok ? 'wa-ok' : 'wa-warn'));
   }
+  return panel;
+}
+
+export function connectionPanel(state, admin, load, stamp) {
+  const panel = el('section', null, 'wa-connection');
+  const info = state.connection;
+  if (!info) return panel;
+  panel.append(el('strong', 'Gongshang Primary · ' + info.displayNumber));
+  if (info.problem) panel.append(el('p', info.problem, 'error'));
+  const times = el('dl');
+  for (const [label, at] of [
+    ['Last sender check', info.checkedAt],
+    ['Callback verified', info.challengeAt],
+    ['Last signed event', info.eventAt],
+  ])
+    times.append(el('dt', label), el('dd', stamp(at) || 'Pending'));
+  panel.append(times);
+  const unavailable = (state.categories || []).filter(
+    (c) =>
+      c.enabled &&
+      !state.templates.some(
+        (t) => t.key === c.templateKey && t.preferred && !t.unsupported && t.status === 'APPROVED',
+      ),
+  );
+  if (unavailable.length)
+    panel.append(
+      el(
+        'p',
+        'Missing approved templates for ' + unavailable.map((c) => c.label).join(', ') + '.',
+        'wa-warn',
+      ),
+    );
+  if (!admin) return panel;
+  const controls = actions();
+  const check = button('Check connection', () => load('checkConnection'));
+  check.disabled = !state.ready;
+  check.title = 'Check the number and refresh Meta templates without sending a message.';
+  controls.append(check);
+  if (!state.enabled || !state.menu?.enabled) {
+    const connect = button(
+      'Connect and enable',
+      () => {
+        const dialog = modal('Enable school WhatsApp?');
+        dialog.add(
+          el(
+            'p',
+            'Check the school number and templates, then enable automatic dispatch and the school menu. Saved notice categories stay as configured. Eligible events can send real messages.',
+          ),
+          el('p', 'Incoming messages and receipts require Meta to send events to the V2 callback.'),
+        );
+        dialog.submit('Connect and enable', () => load('connect', { revision: state.revision }));
+        dialog.show();
+      },
+      'primary',
+    );
+    connect.disabled = !!info.missing.length;
+    controls.append(connect);
+  }
+  panel.append(controls);
+  const details = el('details');
+  details.append(
+    el(
+      'summary',
+      info.missing.length
+        ? 'Setup · ' + info.missing.length + ' secrets missing'
+        : 'Callback setup',
+    ),
+  );
+  if (info.missing.length) {
+    const link = el('a', 'Worker settings');
+    link.href =
+      'https://dash.cloudflare.com/803fa9573f2829233f03e0c0290803d9/workers/services/view/gsis-v2-deploy/production/settings';
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    details.append(el('p', 'Add these encrypted secrets in Cloudflare.'), link);
+    for (const name of info.missing) details.append(el('code', name));
+  }
+  details.append(
+    el('p', 'Meta callback for messages and delivery receipts'),
+    el('code', 'https://gsis.gsps.edu.sg/v2/roster/api/whatsapp/webhook'),
+  );
+  panel.append(details);
   return panel;
 }
 

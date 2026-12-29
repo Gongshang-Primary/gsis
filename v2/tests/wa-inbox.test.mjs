@@ -126,9 +126,14 @@ test('Webhook verifies subscription, exact signed bytes and pinned business and 
   other.entry[0].changes[0].value.metadata.phone_number_id = 'wrong';
   assert.equal((await post(other)).status, 403);
   assert.equal((await post(payload([message(), { ...message('b'), from: 'not a phone' }]))).status, 400);
+  const [before] = school.sql.exec('SELECT challengeAt,eventAt FROM wa_connection');
+  assert.ok(before.challengeAt);
+  assert.equal(before.eventAt, null);
+  assert.equal((await post(payload([message()]))).status, 200);
+  assert.ok(school.sql.exec('SELECT eventAt FROM wa_connection')[0].eventAt);
   delete school.env.WHATSAPP_APP_SECRET;
   assert.equal((await post(payload([message()]))).status, 503);
-  assert.equal((await call('List')).threads.length, 0);
+  assert.equal((await call('List')).threads.length, 1);
 });
 
 test('Inbox authorization is fresh, separate from template testing and restricted to individual actors', async (t) => {

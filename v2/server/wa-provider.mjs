@@ -7,11 +7,12 @@ export const account = '971916692625997',
   sender = '1330932803442822';
 export const ready = (env) => Boolean(env.WHATSAPP_ACCESS_TOKEN?.trim());
 export function options(env) {
+  if (!ready(env)) throw new Problem('Missing WhatsApp credential.', 503);
   return {
     redirect: 'error',
     signal: AbortSignal.timeout(10000),
     headers: {
-      Authorization: 'Bearer ' + env.WHATSAPP_ACCESS_TOKEN,
+      Authorization: 'Bearer ' + env.WHATSAPP_ACCESS_TOKEN?.trim(),
       'Content-Type': 'application/json',
     },
   };
@@ -22,33 +23,86 @@ export function phone(input) {
   if (/^65[89]\d{7}$/.test(n) || /^\+[1-9]\d{7,14}$/.test(n)) return n.replace(/^\+/, '');
   throw new Problem('Enter a Singapore mobile number or include + and the country code.');
 }
-export async function retrieve(env, send = fetch) {
-  const rows = [];
+// Only consume opaque cursors. Provider URLs and raw errors never leave this boundary.
+const explanation = new Map([
+  [190, 'Check the access token.'],
+  [10, 'Check app permissions.'],
+  [200, 'Check account access.'],
+  [131026, 'Check the recipient’s WhatsApp number.'],
+  [131047, 'Use an approved template outside the reply window.'],
+  [131042, 'Check the business payment method.'],
+  [131048, 'Check the sender quality and sending limits.'],
+  [132000, 'Refresh the template and check its fields.'],
+  [132001, 'Check the template name and language.'],
+  [132015, 'The template is paused.'],
+  [132016, 'The template is disabled.'],
+]);
+function rejection(response, result) {
+  const code = Number(result?.error?.code) || response.status;
+  return (
+    'Meta rejected the request (code ' +
+    code +
+    '). ' +
+    (explanation.get(code) || 'Review the request before retrying.')
+  );
+}
+async function listing(env, send, resource, fields) {
+  const rows = [],
+    seen = new Set();
   let after = '';
+  const signal = AbortSignal.timeout(15000);
+  for (let i = 0; i < 15; i++) {
+    const url = new URL(graph + account + '/' + resource);
+    url.search = new URLSearchParams({ fields, limit: 100, ...(after && { after }) });
+    const response = await send(url, { ...options(env), signal });
+    const body = await response.json();
+    if (!response.ok || body?.error) throw new Problem(rejection(response, body), 502);
+    if (!Array.isArray(body?.data)) break;
+    rows.push(...body.data);
+    if (!body.paging?.next) return rows;
+    after = body.paging.cursors?.after;
+    if (typeof after !== 'string' || !after || seen.has(after)) break;
+    seen.add(after);
+  }
+  throw new Problem('Incomplete response from Meta.', 502);
+}
+export const displayNumber = '+65 9783 6300';
+export async function verifySender(env, send = fetch) {
+  if (!ready(env)) throw new Problem('Add the WhatsApp access token first.', 503);
   try {
-    for (let i = 0; i < 15; i++) {
-      const url = new URL(graph + account + '/message_templates');
-      url.search = new URLSearchParams({
-        limit: 100,
-        fields: 'name,language,category,status,components',
-        ...(after && { after }),
-      });
-      const response = await send(url, options(env));
-      if (!response.ok) break;
-      const result = await response.json();
-      if (!Array.isArray(result.data)) break;
-      rows.push(...result.data);
-      if (!result.paging?.next) {
-        const clean = sanitizeTemplates(rows);
-        if (clean.length === rows.length && JSON.stringify(clean).length < 450000) return clean;
-        break;
-      }
-      after = result.paging.cursors?.after;
-      if (!after) break;
-    }
-  } catch {}
+    const numbers = await listing(
+      env,
+      send,
+      'phone_numbers',
+      'id,display_phone_number,code_verification_status',
+    );
+    const match = numbers.find(
+      (n) =>
+        n.id === sender &&
+        n.display_phone_number?.replace(/[^0-9]/g, '') === displayNumber.replace(/[^0-9]/g, ''),
+    );
+    if (!match || match.code_verification_status !== 'VERIFIED')
+      throw new Problem('The verified school number was not found on this account.', 409);
+  } catch (e) {
+    if (e instanceof Problem) throw e;
+    throw new Problem('Could not check the school number with Meta.', 502);
+  }
+}
+export async function retrieve(env, send = fetch) {
+  try {
+    const rows = await listing(
+      env,
+      send,
+      'message_templates',
+      'name,language,category,status,components',
+    );
+    const clean = sanitizeTemplates(rows);
+    if (clean.length === rows.length && JSON.stringify(clean).length < 450000) return clean;
+  } catch (e) {
+    if (e instanceof Problem) throw e;
+  }
   throw new Problem(
-    'Could not refresh the complete list from Meta. Check account access. The saved catalogue is unchanged.',
+    'Could not refresh the complete list from Meta. The saved catalogue is unchanged.',
     502,
   );
 }
@@ -103,34 +157,49 @@ export function submitMenu(env, to, office, send = fetch) {
 export function submit(env, to, template, send = fetch) {
   return sendMessage(env, to, { type: 'template', template }, send);
 }
-async function sendMessage(env, to, payload, send) {
+export const submitText = (env, to, body, send = fetch) =>
+  sendMessage(env, to, { type: 'text', text: { body, preview_url: false } }, send);
+
+export const uncertain = Object.freeze({
+  status: 'uncertain',
+  detail: 'No definitive response. Check Meta before sending again.',
+});
+
+// A single attempt for every kind of message. Only a definite refusal is retryable.
+async function sendMessage(env, to, content, send) {
+  const request = { messaging_product: 'whatsapp', recipient_type: 'individual', to, ...content };
   try {
     const response = await send(graph + sender + '/messages', {
       ...options(env),
       method: 'POST',
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        ...payload,
-      }),
+      body: JSON.stringify(request),
     });
-    const result = await response.json();
-    const receipt = result.messages?.[0]?.id;
-    if (response.ok && typeof receipt === 'string' && receipt)
+    const body = await response.json();
+    const [message] = body?.messages ?? [];
+    if (
+      response.ok &&
+      !body.error &&
+      typeof message?.id === 'string' &&
+      message.id.trim() &&
+      message.id.length <= 512
+    ) {
+      const held = message.message_status === 'held_for_quality_assessment';
       return {
         status: 'accepted',
-        detail: 'Accepted by Meta. Delivery is unconfirmed.',
-        receipt,
+        receipt: message.id,
+        detail: held
+          ? 'Held by Meta for quality assessment. Delivery is unconfirmed.'
+          : 'Accepted by Meta. Delivery is unconfirmed.',
       };
-    if (response.status >= 400 && response.status < 500 && result.error)
-      return {
-        status: 'rejected',
-        detail: 'Meta rejected the request (code ' + (Number(result.error.code) || response.status) + ').',
-      };
+    }
+    if (
+      !message?.id &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      response.status !== 408 &&
+      body?.error
+    )
+      return { status: 'rejected', detail: rejection(response, body) };
   } catch {}
-  return {
-    status: 'uncertain',
-    detail: 'No definitive response. Check Meta before sending again.',
-  };
+  return uncertain;
 }

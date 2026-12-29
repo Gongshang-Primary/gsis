@@ -1,6 +1,6 @@
 import { button, el, modal } from './ui.js';
 import { whatsappInbox } from './suite-whatsapp-inbox.js';
-import { dispatchSettings, previewNotices, readiness } from './suite-whatsapp-settings.js';
+import { dispatchSettings, previewNotices, readiness, connectionPanel } from './suite-whatsapp-settings.js';
 import { actions, pick, today } from './suite-calendar-ui.js';
 
 const columns = [
@@ -339,7 +339,7 @@ export function whatsappView({ ctx, ui, tab, date = today() }) {
           : 'Saved template snapshot. Approval status may have changed.',
       ),
     );
-    if (!ready)
+    if (!ready && !settings)
       content.append(
         el(
           'p',
@@ -347,6 +347,7 @@ export function whatsappView({ ctx, ui, tab, date = today() }) {
         ),
       );
     if (!testing) content.append(readiness(state));
+    if (settings) content.append(connectionPanel(state,admin,load,stamp));
     if (settings)
       return dispatchSettings({ state, ui, admin, content, save: (body) => load('categories', body) });
     if (testing) {

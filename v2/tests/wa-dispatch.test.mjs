@@ -110,13 +110,13 @@ test('Only pinned Graph endpoints receive credentials and provider errors stay p
   assert.equal(phone('+65 8000 0000'), '6580000000');
   assert.equal(phone('+44 1234567890'), '441234567890');
   assert.throws(() => phone('123'));
-  const result = await submit({}, '1', {}, async () =>
+  const result = await submit(credentials, '6580000000', {}, async () =>
     Response.json({ error: { message: 'PRIVATE', code: 100 } }, { status: 400 }),
   );
   assert.equal(result.status, 'rejected');
   assert.doesNotMatch(result.detail, /PRIVATE/);
   const urls = [];
-  const rows = await retrieve({}, async (url) => {
+  const rows = await retrieve(credentials, async (url) => {
     urls.push(url.href);
     return Response.json({
       data: [
@@ -384,4 +384,124 @@ test('Daily Notify permits a single reviewed manual send to the current visible 
   data.visibility[date] = false;
   writeRoster(sql, data);
   await assert.rejects(call(viewer, 'dailyNotices', { date }), /visible/);
+});
+
+const credentials = {
+  WHATSAPP_ACCESS_TOKEN: 'example-token',
+  WHATSAPP_APP_SECRET: 'example-secret',
+  WHATSAPP_VERIFY_TOKEN: 'example-verify',
+};
+function mockConnection(number = '1330932803442822') {
+  return async (url, options) => {
+    assert.equal(url.origin, 'https://graph.facebook.com');
+    assert.equal(options.headers.Authorization, 'Bearer example-token');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.method, undefined);
+    if (url.pathname.endsWith('/phone_numbers'))
+      return Response.json({
+        data: [
+          {
+            id: number,
+            display_phone_number: '+65 9783 6300',
+            code_verification_status: 'VERIFIED',
+          },
+        ],
+      });
+    assert.ok(url.pathname.endsWith('/message_templates'));
+    const { default: templates } = await import('../server/wa-templates.json', {
+      with: { type: 'json' },
+    });
+    return Response.json({ data: templates });
+  };
+}
+test('Admin checks only read the school account. Activation preserves categories and records no secrets', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  await assert.rejects(call(power, 'connect', { revision: 0 }), /Administrator/);
+  await assert.rejects(call(power, 'checkConnection'), /Administrator/);
+  const check = await call(admin, 'checkConnection', {}, mockConnection());
+  assert.equal(check.enabled, false);
+  assert.equal(check.menu.enabled, false);
+  assert.equal(check.connection.problem, '');
+  assert.ok(check.updatedAt && check.connection.checkedAt);
+  assert.equal(check.connection.eventAt, null);
+  assert.deepEqual(check.connection.missing, []);
+  const prefs = await call(admin, 'categories', { revision: 0, enabled: ['relief_assignment'] });
+  const activated = await call(admin, 'connect', { revision: prefs.revision }, mockConnection());
+  assert.equal(activated.enabled, true);
+  assert.equal(activated.menu.enabled, true);
+  assert.deepEqual(
+    activated.categories.filter((r) => r.enabled).map((r) => r.key),
+    ['relief_assignment'],
+  );
+  assert.doesNotMatch(JSON.stringify(activated), /example-(token|secret|verify)/);
+  assert.equal(activated.history[0].status, 'enabled');
+});
+test('No activation with missing secrets, wrong sender, failed or partial catalogue', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { WHATSAPP_ACCESS_TOKEN: credentials.WHATSAPP_ACCESS_TOKEN };
+  await assert.rejects(call(admin, 'connect', { revision: 0 }), /three/);
+  school.env = { ...credentials };
+  const first = await call(admin, 'checkConnection', {}, mockConnection());
+  const mismatch = await call(admin, 'connect', { revision: 0 }, mockConnection('other'));
+  assert.equal(mismatch.enabled, false);
+  assert.match(mismatch.connection.problem, /verified school number/);
+  const failed = await call(admin, 'connect', { revision: 0 }, (url, options) =>
+    url.pathname.endsWith('/phone_numbers')
+      ? mockConnection()(url, options)
+      : Response.json({ error: { code: 190, message: 'private' } }, { status: 401 }),
+  );
+  assert.match(failed.connection.problem, /access token/);
+  assert.doesNotMatch(failed.connection.problem, /private/);
+  assert.equal(failed.updatedAt, first.updatedAt);
+  assert.equal(failed.enabled, false);
+  const partial = await call(admin, 'connect', { revision: 0 }, (url, options) =>
+    url.pathname.endsWith('/phone_numbers')
+      ? mockConnection()(url, options)
+      : Response.json({ data: [], paging: { next: 'never' } }),
+  );
+  assert.equal(partial.enabled, false);
+  assert.match(partial.connection.problem, /Incomplete/);
+  assert.equal(partial.updatedAt, first.updatedAt);
+});
+test('Revocation, newer settings or a switch off during the probe override activation', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  const interrupted = async (fn) =>
+    call(admin, 'connect', { revision: 0 }, async (url, options) => {
+      if (url.pathname.endsWith('/message_templates')) await fn();
+      return mockConnection()(url, options);
+    });
+  await assert.rejects(
+    interrupted(() => call(admin, 'configure', { enabled: false })),
+    /changed/,
+  );
+  await assert.rejects(
+    interrupted(() => call(admin, 'categories', { revision: 0, enabled: [] })),
+    /changed/,
+  );
+  await assert.rejects(
+    interrupted(() => {
+      school.suite.role = () => 'power';
+    }),
+    /Access changed/,
+  );
+  assert.equal((await call(power, 'state')).enabled, false);
+});
+test('Timeouts and contradictory receipts are held. Meta quality review is not delivery', async () => {
+  for (const [status, data] of [
+    [408, { error: { code: 100 } }],
+    [503, { error: { code: 190 } }],
+    [400, { error: { code: 100 }, messages: [{ id: 'receipt' }] }],
+  ]) {
+    const result = await submit(credentials, '6580000000', {}, async () =>
+      Response.json(data, { status }),
+    );
+    assert.equal(result.status, 'uncertain');
+  }
+  const held = await submit(credentials, '6580000000', {}, async () =>
+    Response.json({ messages: [{ id: 'receipt', message_status: 'held_for_quality_assessment' }] }),
+  );
+  assert.equal(held.status, 'accepted');
+  assert.match(held.detail, /Held/);
 });
