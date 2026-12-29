@@ -1,9 +1,9 @@
 # overlord-reign-anytime
 
-- Status: claimed
+- Status: awaiting CI
 - Owner/model: Codex, lane L
 - Reviewer/model: Claude
-- Last updated (Asia/Singapore): 2026-12-30 05:46
+- Last updated (Asia/Singapore): 2026-12-30 05:51
 - Branch: codex/overlord-reign-anytime
 - Base SHA: 07b4ead55668459a49815794ae527255662134d5
 - Current head SHA: branch head
@@ -16,10 +16,12 @@
 ## Decisions and changes
 Open PRs checked. No competing LORD change.
 ## Verification
-Pending local fixtures.
+Automatic approval review disallowed a direct main claim. Record included on branch only.
+TZ=Asia/Singapore, runtime 5c2a15e with compatibility updates 526824a. After npm ci, npm run build passed in an isolated LF checkout. Local npm test started without dependencies and reported missing modules and browser failures. Full Node results outstanding. Optional Git benchmarks excluded.
+npm run test:lord passed 116 static checks then stopped at four installer failures also reproduced at 07b4ead on Windows (including POSIX permissions). Ran the other 38 LORD programs individually. Updated historical comparisons for the retired setting and two changed functions, preserving frozen fixtures. Reran node tests/run_frontend_141_checks.cjs, node tests/run_refactor_checks.cjs, node tests/review_compatibility.cjs and node tests/run_v18_checks.cjs from lord-suite. All passed. The last passed 37 tests including 00:00, 09:15, 17:59, 18:00 and 23:59.
 ## Review
 Pending Claude review.
 ## Deployment
 Neither staged nor deployed.
 ## Handoff
-Owner approves release.
+Await branch checks, Claude review and owner approval. Update existing LORD Apps Script deployment only. Keep properties and URL. No setup, authority, receipt or sweep changes. Restore prior deployment version for rollback. Rolling back cannot undo an actual close and archive.

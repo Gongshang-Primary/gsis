@@ -1,3 +1,7 @@
+# Pending v0.9 OVERLORD hotfix, 30 December 2026
+
+Model: Codex. REIGN administrators can close at any hour. Before 18:00 Singapore time, today's BOOKED rows and linked events remain live. Custody, confirmation, archive verification and automatic sweep safeguards remain. See [verification and rollback](docs/coordination/tasks/overlord-reign-anytime.md).
+
 # Pending hotfix: local Excel export recovery, 17 November 2026
 
 Model: Codex. Export the loaded local timetable and current local assignments even when D1 response revisions differ or exportContext is missing. All three exports make no online read, retain snapshot labels and privacy, and refuse incomplete timetable data. Owner/date-scoped complete views survive cache invalidation for offline export recovery; online writes remain gated on current verification. See `docs/coordination/tasks/roster-local-export-recovery.md`. Frontend-only extension; no deployment or live settings/data changes by Codex.
