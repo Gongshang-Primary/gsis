@@ -2,12 +2,34 @@ import { calendarFormatter } from './calendar-format.js';
 import { planningNote, shiftLabel } from './calendar-days.js';
 import { button, el } from './ui.js';
 import { daysBetween, plusDays } from './suite-calendar-ui.js';
+import { dropLocation } from './calendar-move.js';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
 export const monday = (date) => plusDays(date, -dayIndex(date));
 const displayDate = (date) => date.slice(8) + '/' + date.slice(5, 7);
 const time = (event) => (event.from ? event.from + '–' + event.to : '');
+export const eventOrder = (a, b) =>
+  a.start.localeCompare(b.start) || a.from.localeCompare(b.from) || a.title.localeCompare(b.title);
+
+// Keep the same day objects used by filters, exports and both grid layouts.
+export function updateEventDays(days, source, target) {
+  const changed = new Set();
+  if (source.id === target.id) {
+    for (let date = source.start; date <= source.end; date = plusDays(date, 1)) {
+      const day = days.get(date);
+      day.events = day.events.filter((event) => event.id !== source.id);
+      changed.add(date);
+    }
+  }
+  for (let date = target.start; date <= target.end; date = plusDays(date, 1)) {
+    const day = days.get(date);
+    day.events.push(target);
+    day.events.sort(eventOrder);
+    changed.add(date);
+  }
+  return changed;
+}
 
 export function calendarDays(year, { terms, events }) {
   const days = new Map();
@@ -70,7 +92,76 @@ export function calendarGrid({
     return box;
   };
 
-  let dragged;
+  let dragged, highlight, patch;
+  function clearTarget() {
+    if (!highlight) return;
+    highlight.classList.remove('cal-target');
+    delete highlight.dataset.dropAction;
+    highlight = null;
+  }
+  function finishDrag() {
+    clearTarget();
+    dragged = null;
+  }
+
+  function render(name, rows, fields) {
+    const surface = board.render(name, rows, fields);
+    if (!editor) return;
+    const { node, records, refresh } = surface;
+    const byDate = new Map(rows.map((row) => [row.id, row]));
+    patch = (source, target) => {
+      if (!node.isConnected) return false;
+      const changed = updateEventDays(days, source, target);
+      for (const date of changed) {
+        const row = byDate.get(weekly ? monday(date) : date);
+        if (!row) continue; // Find date can limit the Events grid.
+        const tr = records.get(row);
+        fields.forEach(([key, , draw, value], i) => {
+          const td = tr.cells[i];
+          if (weekly) {
+            if (key !== weekdays[dayIndex(date)]) return;
+          } else if (key !== 'editorNotes') {
+            const lane = td.firstElementChild?.dataset.lane;
+            if (lane !== source.lane && lane !== target.lane) return;
+          }
+          td.replaceChildren(draw ? draw(row) : value(row));
+        });
+      }
+      if (node.tHead.querySelector('th.sheet-filtered, th[aria-sort]')) refresh();
+      return true;
+    };
+
+    // Delegate to the table so the unused height below a short cell also accepts drops.
+    const destination = (e) => {
+      const td = e.target.closest('td');
+      return td?.firstElementChild?.classList.contains('cal-cell') ? td : null;
+    };
+    node.ondragover = (e) => {
+      if (!dragged) return;
+      const td = destination(e);
+      if (td !== highlight) clearTarget();
+      if (!td) return;
+      e.preventDefault();
+      const copy = e.ctrlKey || e.altKey;
+      e.dataTransfer.dropEffect = copy ? 'copy' : 'move';
+      highlight = td;
+      td.classList.add('cal-target');
+      td.dataset.dropAction = copy ? 'Copy' : 'Move';
+    };
+    node.ondragleave = (e) => {
+      if (highlight && !highlight.contains(e.relatedTarget)) clearTarget();
+    };
+    node.ondrop = (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const td = destination(e);
+      const { event, origin } = dragged;
+      finishDrag();
+      if (!td) return;
+      const to = dropLocation(event, origin, td.firstElementChild.dataset, e.ctrlKey || e.altKey);
+      onDrop(event, to, patch);
+    };
+  }
   function cell(day, events, lane, shift = '', label = lane) {
     const empty = !weekly && !events.length && onAdd;
     const add = onAdd && button('+', () => onAdd(day.id, lane, shift), 'cal-add');
@@ -79,6 +170,11 @@ export function calendarGrid({
       add.setAttribute('aria-label', add.title);
     }
     const box = el('div', null, 'cal-cell');
+    if (editor) {
+      box.dataset.date = day.id;
+      if (lane) box.dataset.lane = lane;
+      box.dataset.shift = shift;
+    }
     format.day(box, day.id, weekly ? day.events : undefined);
     if (empty) add.classList.add('cal-empty');
     if (weekly) {
@@ -90,15 +186,16 @@ export function calendarGrid({
       const card = editor ? button('', () => onEdit(event), 'cal-event') : el('div', null, 'cal-event');
       if (editor) {
         card.setAttribute('aria-label', 'Edit');
-        card.title = 'Edit ' + event.title;
+        const edit = event.seriesId ? 'Recurring event · Edit this occurrence or the entire series' : 'Edit ' + event.title;
+        card.title = edit + ' · Drag to move · Ctrl or Option + drag to copy';
+        card.setAttribute('aria-description', card.title);
         card.draggable = true;
         card.ondragstart = (e) => {
-          dragged = event;
-          e.dataTransfer.setData('text/plain', event.title);
+          dragged = { event, origin: { date: day.id, shift } };
+          e.dataTransfer.effectAllowed = 'copyMove';
+          e.dataTransfer.setData('application/x-gsis-calendar-event', event.id);
         };
-        card.ondragend = () => {
-          dragged = null;
-        };
+        card.ondragend = finishDrag;
       }
       if (weekly)
         card.append(el('small', [event.lane, shiftLabel(current, event)].filter(Boolean).join(' · ')));
@@ -111,22 +208,16 @@ export function calendarGrid({
       const details = [time(event), event.venue, progress].filter(Boolean);
       if (details.length) card.append(el('small', details.join(' · ')));
       if (editor && event.notes && !weekly) card.append(el('small', event.notes, 'cal-mobile'));
-      box.append(card);
+      if (editor) {
+        const wrap = el('div', null, 'cal-card');
+        const move = button('↔', () => onDrop(event, null, patch), 'cal-move');
+        move.title = 'Move or copy ' + event.title;
+        move.setAttribute('aria-label', move.title);
+        wrap.append(card, move);
+        box.append(wrap);
+      } else box.append(card);
     }
     if (add) box.append(add);
-    if (editor) {
-      box.ondragover = (e) => {
-        if (!dragged) return;
-        e.preventDefault();
-        box.classList.add('cal-target');
-      };
-      box.ondragleave = () => box.classList.remove('cal-target');
-      box.ondrop = (e) => {
-        e.preventDefault();
-        box.classList.remove('cal-target');
-        if (dragged) onDrop(dragged, day.id, lane || dragged.lane, weekly ? dragged.shift || '' : shift);
-      };
-    }
     return box;
   }
   if (weekly) {
@@ -140,7 +231,7 @@ export function calendarGrid({
         label: term ? term.term + '\n' + term.week : displayDate(start) + ' – ' + displayDate(dates[6]),
       });
     }
-    board.render('Weekly calendar', weeks, [
+    render('Weekly calendar', weeks, [
       ['label', year],
       ...weekdays.map((label, i) => [
         label,
@@ -166,7 +257,7 @@ export function calendarGrid({
     return;
   }
   const rows = matchingDays(days, query);
-  board.render('Events calendar', rows, [
+  render('Events calendar', rows, [
     [
       'date',
       'Date',

@@ -34,7 +34,8 @@ test('Calendar can create, save, publish and switch views', async (t) => {
   const { page, click, fill, errors } = await boot('calendar', t);
   await click('Add event');
   await fill('Event', 'Staff meeting');
-  await click('Save changes');
+  await click('Apply changes');
+  await click('Save');
   await click('Publish year');
   await click('Publish');
   await click('Published');
@@ -44,6 +45,47 @@ test('Calendar can create, save, publish and switch views', async (t) => {
   await click('Stats');
   await click('Parent view');
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Staff meeting/);
+  assert.deepEqual(errors, []);
+});
+test('Calendar repeats on selected days and edits one occurrence or the whole series', async (t) => {
+  const { page, click, field, fill, errors } = await boot('calendar', t);
+  const year = await field('Calendar year').inputValue();
+  const firstMonday = 1 + ((8 - new Date(year + '-01-01').getUTCDay()) % 7);
+  const date = (offset) => year + '-01-' + String(firstMonday + offset).padStart(2, '0');
+  const card = (offset) => page.locator('[data-row="' + date(offset) + '"] .cal-event');
+  const dialog = page.locator('dialog[open]');
+  await click('Add event');
+  await fill('Date', date(0));
+  await fill('Event', 'Training');
+  await field('Repeat').selectOption('custom');
+  await field('Wednesday').check();
+  await field('Ends').selectOption('until');
+  await fill('End date', date(9));
+  await click('Apply changes');
+  assert.equal(await page.locator('.cal-event').count(), 4);
+  assert.equal(await page.getByRole('button', { name: 'Publish year' }).count(), 0);
+  await card(2).click();
+  assert.equal(await dialog.getByLabel('Edit', { exact: true }).inputValue(), 'one');
+  await fill('Date', date(3));
+  await fill('Venue', 'Studio');
+  await click('Apply changes');
+  assert.equal(await card(2).count(), 0);
+  await card(9).click();
+  await dialog.getByLabel('Edit', { exact: true }).selectOption('all');
+  assert.equal(await field('Series start').inputValue(), date(0));
+  await fill('Event', 'Workshop');
+  await field('Ends').selectOption('count');
+  await fill('Occurrences', '5');
+  await click('Apply changes');
+  assert.equal(await page.getByText('Workshop', { exact: true }).count(), 5);
+  assert.match(await card(3).innerText(), /Studio/);
+  assert.doesNotMatch(await card(7).innerText(), /Studio/);
+  await click('Save');
+  await card(0).click();
+  await click('Delete');
+  await dialog.getByLabel('Delete', { exact: true }).selectOption('all');
+  await click('Delete');
+  assert.equal(await page.locator('.cal-event').count(), 0);
   assert.deepEqual(errors, []);
 });
 test('Venues adds room and books, amends and cancels a weekly series', async (t) => {
@@ -172,7 +214,8 @@ test('Calendar toggles parent fields and exports parent details without editor n
   await fill('Parent title', 'Parent assembly');
   await fill('Parent details', 'Arrive by 8 am.\nUse Gate 3.');
   await fill('Planning notes', 'Confidential arrangements');
-  await click('Save changes');
+  await click('Apply changes');
+  await click('Save');
   await click('Publish year');
   await click('Publish');
   await click('Parent view');
@@ -195,7 +238,7 @@ test('Calendar toggles parent fields and exports parent details without editor n
   assert.match(await field('Parent details').inputValue(), /Use Gate 3/);
   await field('Audience').selectOption('Staff');
   assert.equal(await field('Parent details').isVisible(), false);
-  await click('Save changes');
+  await click('Apply changes');
   await click('Parent view');
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Gate 3/);
   assert.deepEqual(errors, []);
@@ -214,7 +257,7 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   await fill('Until', year + '-03-03');
   await fill('Event', 'Reading week');
   await fill('Planning notes', 'Book microphones');
-  await click('Save changes');
+  await click('Apply changes');
   await fill('Find date', '03/' + year);
   assert.equal(await rows.count(), 31);
   assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
@@ -222,9 +265,8 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
     .getByText('Reading week', { exact: true })
     .first()
     .dragTo(page.getByRole('button', { name: 'Add · ' + year + '-03-06 · FTT', exact: true }));
-  assert.equal(await field('Date').inputValue(), year + '-03-06');
-  assert.equal(await field('Category').inputValue(), 'FTT');
-  await click('Save changes');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await page.locator('[data-row="' + year + '-03-06"][data-field="lane2"]').getByText('Reading week').waitFor();
   assert.equal(
     await page
       .locator('[data-row="' + year + '-03-07"][data-field="lane2"]')
@@ -245,7 +287,7 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   await click('No');
   await fill('Parent title', 'Reading days');
   await fill('Parent details', 'Bring a book');
-  await click('Save changes');
+  await click('Apply changes');
   await click('Parent view');
   const parent = await page.locator('tbody').innerText();
   assert.match(parent, /Bring a book/);
