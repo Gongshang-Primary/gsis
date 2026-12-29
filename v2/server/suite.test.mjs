@@ -275,3 +275,35 @@ test('Roster calendar persists alone without a publication and never writes to C
   assert.deepEqual(state.data.runs, []);
   assert.deepEqual(s.run('calendar', 'state', admin), calendar);
 });
+
+test('absence search returns only active names and linked addresses for absence managers', (t) => {
+  const s = fixture(t);
+  const power = { email: 'officer@gsps.edu.sg', role: 'power' };
+  s.members.get('roster').write(admin.email, power.email, null, 'power');
+  const teachers = ['Deploy', 'Active', 'Inactive'].map((status, i) => ({
+    id: crypto.randomUUID(), staffId: crypto.randomUUID(), ttbName: 'Example ' + i, status,
+  }));
+  s.sql.exec('INSERT INTO publications VALUES(?)', JSON.stringify({teachers}));
+  const add = (id, profile) =>
+    s.sql.exec('INSERT INTO contact_profiles VALUES(?,?)', id, JSON.stringify(profile));
+  for (const [i, teacher] of teachers.entries())
+    add(teacher.staffId, {email: 'test' + i + '@gsps.edu.sg', mobile: '81234567', statutoryName: 'Private'});
+  add('outside', {directoryName: 'External', email: 'outside@gsps.edu.sg'});
+  add('hidden', {directoryName: 'Hidden', directoryStatus: 'Inactive', email: 'hidden@gsps.edu.sg'});
+  add('unlinked', {directoryName: 'Unlinked', email: ''});
+  const expected = [
+    {name: 'Example 0', email: 'test0@gsps.edu.sg'},
+    {name: 'Example 1', email: 'test1@gsps.edu.sg'},
+    {name: 'External', email: 'outside@gsps.edu.sg'},
+  ];
+  const state = actor => s.run('roster','state',actor);
+  assert.equal(state(user).absenceContacts, undefined);
+  for (const actor of [power, admin]) assert.deepEqual(state(actor).absenceContacts,expected);
+  assert.equal(state(power).quotaInputs, undefined);
+  const duty = (revision,onDuty) =>
+    s.run('roster','save',admin,{revision,expectedActor:admin.email,data:{onDuty}});
+  duty(0, {'2027-01-08':[user.email]});
+  assert.deepEqual(state(user).absenceContacts,expected);
+  duty(1,{});
+  assert.equal(state(user).absenceContacts,undefined);
+});

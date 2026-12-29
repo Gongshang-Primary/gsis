@@ -1,4 +1,4 @@
-import { alias, button, el } from './ui.js';
+import { alias, button, el, modal } from './ui.js';
 import { actions, pick } from './suite-calendar-ui.js';
 
 // The three actions and their labels follow the original LORD self-service menu.
@@ -31,7 +31,16 @@ const groups = [
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 
+function linkedBooking() {
+  const params = new URLSearchParams(location.search);
+  const id = params.get('bookingId');
+  return params.get('flow') === 'view' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+    ? id.toLowerCase()
+    : null;
+}
+
 export function landing(area, ctx, go) {
+  if (linkedBooking()) return go('Manage Bookings');
   const card = el('section', null, 'card menu-card'),
     identity = el('div', null, 'signed-in-strip');
   const user = el('div');
@@ -82,6 +91,16 @@ export function loanList(area, ctx, { tab, controls, go }) {
   const card = el('section', null, 'card');
   const search = el('input'),
     list = el('div', null, 'loan-list');
+  // Resolve only within the signed-in borrower's own rows. A link never
+  // authorises access or makes a change, even for a manager.
+  let target = manage && linkedBooking();
+  if (target) {
+    const url = new URL(location.href);
+    url.searchParams.delete('bookingId');
+    url.searchParams.delete('flow');
+    history.replaceState(history.state, '', url);
+    search.value = loanReference({ id: target });
+  }
   search.type = 'search';
   search.placeholder = 'Find equipment, date or borrower';
   search.setAttribute('aria-label', search.placeholder);
@@ -97,6 +116,7 @@ export function loanList(area, ctx, { tab, controls, go }) {
     list.replaceChildren();
     const q = search.value.trim().toLowerCase();
     for (const b of rows) {
+      if (target && b.id !== target) continue;
       if (
         ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
           .join(' ')
@@ -124,6 +144,18 @@ export function loanList(area, ctx, { tab, controls, go }) {
         );
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
+      if (manage && b.notice) {
+        row.append(el('span', 'Email not sent · ' + b.notice.email),
+          el('span', 'WhatsApp skipped · ' + b.notice.whatsapp));
+        if (b.notice.preview) row.append(button('View original receipt', () => {
+          const dialog = modal('Original booking receipt');
+          const message = el('p', b.notice.preview);
+          message.style.whiteSpace = 'pre-wrap';
+          message.style.overflowWrap = 'anywhere';
+          dialog.add(el('strong', 'Current status · ' + b.status), message);
+          dialog.show();
+        }));
+      }
       row.append(controls(b));
       list.append(row);
     }
@@ -142,7 +174,10 @@ export function loanList(area, ctx, { tab, controls, go }) {
         ),
       );
   }
-  search.oninput = draw;
+  search.oninput = () => {
+    target = null;
+    draw();
+  };
   draw();
 }
 

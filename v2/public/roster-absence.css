@@ -109,3 +109,15 @@
     grid-column: 1/-1;
   }
 }
+.absence-matches:not(:empty) {
+  display: grid;
+  gap: 4px;
+  max-height: 13rem;
+  overflow: auto;
+  margin-block: 6px;
+}
+.absence-matches button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

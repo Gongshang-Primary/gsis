@@ -112,11 +112,18 @@ function rosterInputs(sql, state, user) {
   const authorised =
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
-  if (!authorised) return {};
+  if (!authorised && user.role !== 'power') return {};
+  // Absence managers need only a name and a verified school address. Never
+  // infer an alias from a timetable name, or require a WhatsApp number.
+  const profiles = contacts(sql);
+  const absenceContacts = profiles
+    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
+    .map(({ name, email }) => ({ name, email }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!authorised) return { absenceContacts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
   const inputs = quotaInputs(plan);
-  const profiles = contacts(sql);
   const verified = noticeDirectory(profiles);
   // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
   const weeklyGivenByDate = {};
@@ -136,6 +143,7 @@ function rosterInputs(sql, state, user) {
     weeklyGivenByDate[date] = counts;
   }
   return {
+    absenceContacts,
     quotaInputs: {
       ...inputs,
       weeklyGivenByDate,

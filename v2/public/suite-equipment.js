@@ -314,6 +314,10 @@ export function mount(root, ctx) {
         (b) => b.items?.map((i) => i.name + ' × ' + (i.out - i.returned)).join('\n') || '',
       ],
       ['notes', 'Notes'],
+      ...(manager ? [
+        ['receipt', 'Booking email', null, b => b.notice ? 'Not sent · ' + b.notice.email : 'No record'],
+        ['waReceipt', 'Booking WhatsApp', null, b => b.notice ? 'Skipped · ' + b.notice.whatsapp : 'No record'],
+      ] : []),
       ['actions', '', controls],
     ]);
   }

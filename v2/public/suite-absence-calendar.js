@@ -19,6 +19,81 @@ function field(label, input) {
   return wrapper;
 }
 
+// Keep typed fragments separate from the address committed to the absence.
+function teacherPicker(input, ctx, existing = '') {
+  if (input.readOnly || !ctx.absenceContacts?.length) return;
+  const contacts = ctx.absenceContacts;
+  const matches = el('div', null, 'absence-matches');
+  const hint = el('small', null, 'hint');
+  hint.setAttribute('aria-live', 'polite');
+  input.autocomplete = 'off';
+  input.placeholder = 'Name, school alias or email';
+  input.closest('label').after(hint, matches);
+  const choices = () => [...matches.querySelectorAll('button')];
+  function choose(person) {
+    input.value = person.email;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  }
+  function search() {
+    const q = input.value.trim().toLowerCase();
+    const address = q.includes('@') ? q : q + '@gsps.edu.sg';
+    const exact = contacts.filter((person) => person.email === address);
+    matches.replaceChildren();
+    input.setCustomValidity('');
+    if (exact.length === 1) {
+      hint.textContent = exact[0].name + ' · ' + address;
+      return;
+    }
+    if (address === ctx.user.email || address === existing) {
+      hint.textContent = address;
+      return;
+    }
+    if (!q) {
+      hint.textContent = 'Find a teacher or enter a full school email.';
+      return;
+    }
+    if (exact.length > 1) {
+      hint.textContent = 'Multiple contacts use this email. Check Contacts.';
+      input.setCustomValidity(hint.textContent);
+      return;
+    }
+    if (/^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(q)) {
+      hint.textContent = 'Email not found in Contacts. Check the address before saving.';
+      return;
+    }
+    const found = contacts.filter(({ name, email }) =>
+      name.toLowerCase().includes(q) || email.split('@')[0].includes(q),
+    );
+    const message = found.length
+      ? 'Choose a teacher or enter a full school email.'
+      : 'No match. Enter a full school email.';
+    input.setCustomValidity(message);
+    hint.textContent = message;
+    for (const person of found)
+      matches.append(button(person.name + ' · ' + person.email, () => choose(person)));
+  }
+  input.addEventListener('input', search);
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' && matches.firstChild) {
+      e.preventDefault();
+      matches.firstChild.focus();
+    } else if (e.key === 'Enter' && matches.childElementCount === 1) {
+      e.preventDefault();
+      matches.firstChild.click();
+    }
+  });
+  matches.onkeydown = (e) => {
+    if (!['ArrowUp', 'ArrowDown', 'Escape'].includes(e.key)) return;
+    e.preventDefault();
+    const buttons = choices();
+    const next = buttons.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+    (e.key === 'Escape' ? input : buttons[next] || input).focus();
+  };
+  search();
+}
+
 function dateField(date, label, min = '2000-01-01') {
   const input = el('input');
   Object.assign(input, { type: 'date', value: date, min, max: '2099-12-31', required: true });
@@ -270,6 +345,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     );
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
+    teacherPicker(inputs.alias, ctx, row?.email);
   }
   function cancel(targets) {
     const label = targets.length === 1 ? 'Cancel absence' : 'Delete selected';
@@ -420,6 +496,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const teacher = el('div');
   teacher.dataset.absenceTeacher = '';
   teacher.append(field('Absent teacher(s)', alias));
+  teacherPicker(alias, ctx);
   top.append(teacher, firstField, lastField);
   const times = el('div', null, 'ops-form-top'),
     start = el('input'),

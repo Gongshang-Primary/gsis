@@ -74,7 +74,8 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   page.on('pageerror', (err) => errors.push(err.message));
   let user = teacher,
     state = {};
-  await page.exposeFunction('getRoster', () => ({ user, data: view(state, user) }));
+  let absenceContacts;
+  await page.exposeFunction('getRoster', () => ({ user, data: view(state, user), absenceContacts }));
   await page.exposeFunction('writeRoster', (data) => {
     state = apply(data, state, user);
     return view(state, user);
@@ -134,13 +135,43 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await submit();
   assert.match(await page.locator('tbody').innerText(), /09:15 to 10:45/);
   user = power;
+  absenceContacts = [
+    { name: 'Demo North', email: 'lim@gsps.edu.sg' },
+    { name: 'Demo South', email: 'second@gsps.edu.sg' },
+  ];
   await page.reload();
   await click('Absences by date');
   await click('Record absence');
+  await alias.fill('emo nor');
+  await dialog.getByRole('button', { name: /Demo North/ }).click();
+  assert.equal(await alias.inputValue(), 'lim@gsps.edu.sg');
   await alias.fill('LIM@gsps.edu.sg');
   await submit();
   assert.equal(state.absenceCalendar.length, 2);
   assert.equal(state.days, undefined);
+  await click('Report Absence');
+  await own.fill('  EMo ');
+  const matches = page.locator('.absence-matches button');
+  assert.equal(await matches.count(), 2);
+  await click('Save absence');
+  assert.equal(state.absenceCalendar.length, 2);
+  await own.fill('wrong');
+  assert.equal(await matches.count(), 0);
+  assert.equal(await own.evaluate((input) => input.checkValidity()), false);
+  await own.fill('unlisted@gsps.edu.sg');
+  assert.equal(await own.evaluate((input) => input.checkValidity()), true);
+  await own.fill('eCON');
+  assert.equal(await matches.count(), 1);
+  await own.press('Enter');
+  assert.equal(await own.inputValue(), 'second@gsps.edu.sg');
+  assert.equal(state.absenceCalendar.length, 2);
+  await click('Save absence');
+  await page.getByText(/Absence saved/).waitFor();
+  assert.equal(state.absenceCalendar.at(-1).email, 'second@gsps.edu.sg');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator('tr').filter({ hasText: 'second@gsps.edu.sg' }).getByRole('button', {name: 'Cancel absence'}).click();
+  await submit('Cancel absence');
+  assert.equal(state.absenceCalendar.length, 2);
   user = other;
   await page.reload();
   await click('Manage my absences');
@@ -176,6 +207,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   assert.equal(state.absenceCalendar.length, 2);
   state.onDuty = initial.onDuty;
   user = smc;
+  absenceContacts = undefined;
   await page.goto('https://roster.test/?date=' + date + '#Report');
   await page.reload();
   await page.getByLabel(/School alias/).fill('another');

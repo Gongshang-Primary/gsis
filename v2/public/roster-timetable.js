@@ -241,6 +241,17 @@ export function timetable({ ui, day, ctx, go }) {
     search.value = names.includes(settings.chosen[type]) ? settings.chosen[type] : '';
     search.onfocus = () => search.select();
     search.oninput = show;
+    if (type === 'teacher')
+      search.onkeydown = (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        const query = search.value.trim().toLowerCase();
+        if (!query) return;
+        const matches = names.filter((name) => name.toLowerCase().includes(query));
+        if (matches.length !== 1) return;
+        e.preventDefault();
+        search.value = matches[0];
+        show();
+      };
     picker.append(label, search, choices);
     const actions = el('div', null, 'tools'),
       body = el('div');

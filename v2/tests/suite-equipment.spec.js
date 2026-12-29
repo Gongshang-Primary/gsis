@@ -43,6 +43,12 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await click('Confirm booking');
   const mine = page.locator('.loan-record').filter({ hasText: cart });
   await expect(mine).toContainText('Booked');
+  await expect(mine).toContainText('Email not sent');
+  await expect(mine).toContainText('WhatsApp skipped');
+  await click('View original receipt', mine);
+  await expect(dialog).toContainText('Requested quantity: 5');
+  await expect(dialog).toContainText('Sample notes');
+  await click('Close', dialog);
   const ref = (await mine.innerText()).match(/Loan [A-F0-9]{8}/)[0];
   await expect(mine).toContainText('3A · English');
   await click('Home');

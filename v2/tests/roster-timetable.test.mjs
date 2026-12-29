@@ -68,7 +68,13 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
   assert.equal(await page.evaluate(() => window.task), 'Lessons');
   await page.evaluate(() => window.show('user', true));
   const grid = page.locator('.timetable-grid tbody');
-  await page.getByLabel('Teacher', { exact: true }).fill('Alpha');
+  const teacher = page.getByLabel('Teacher', { exact: true });
+  await teacher.fill('a');
+  await teacher.press('Enter');
+  assert.equal(await grid.count(), 0);
+  await teacher.fill('LpH');
+  await teacher.press('Enter');
+  assert.equal(await teacher.inputValue(), 'Alpha');
   assert.equal(await grid.locator('td').count(), 3);
   assert.match(await grid.innerText(), /Suspended/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);

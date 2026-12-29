@@ -1,5 +1,7 @@
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
+import { contacts } from './wa.mjs';
+import { lordNotices } from './lord-notices.mjs';
 import { Problem } from './classes.mjs';
 import { apply, view } from './suite-equipment.mjs';
 
@@ -191,6 +193,23 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
       apply(body.data, data, user, app);
     } catch (err) {
       throw new Problem(err.message);
+    }
+    if (body.data.action === 'book') {
+      const booking = data.bookings.at(-1);
+      // Store the initial outcome with the booking. Do not persist phone numbers,
+      // secondary addresses, provider payloads or an actionable cancellation token.
+      try {
+        const notices = lordNotices({ booking, actor: email, contacts: contacts(school.sql, { includeCes: true }) });
+        const borrower = notices.find(n => n.key.includes(':borrower:email'));
+        const whatsapp = notices.find(n => n.channel === 'whatsapp');
+        booking.notice = {
+          email: borrower?.skipped || 'Sender not configured',
+          whatsapp: whatsapp?.skipped || 'No approved V2 template',
+          preview: borrower?.text || '',
+        };
+      } catch {
+        booking.notice = { email: 'Receipt unavailable', whatsapp: 'Contact lookup unavailable' };
+      }
     }
     await commit(db, app, revision, body.data, data);
     checkAccess();

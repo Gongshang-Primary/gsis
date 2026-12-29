@@ -85,6 +85,7 @@ async function start() {
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];
+          ctx.absenceContacts = saved.absenceContacts || [];
         }
         ctx.revision = saved.revision;
         status('Saved');
