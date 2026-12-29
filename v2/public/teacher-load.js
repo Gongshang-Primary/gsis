@@ -36,7 +36,7 @@ function columnsFor(subjects) {
       ...field(
         'name',
         'TTb Name',
-        'Compare occupancy excluding PD with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. At 100% offload show At load. A weekly cap on full occupancy takes priority.',
+        'Compare occupancy excluding PD and Staff Devt with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. At 100% offload show At load. A weekly cap on full occupancy takes priority.',
       ),
       pin: true,
       render: (r) => {
@@ -53,7 +53,7 @@ function columnsFor(subjects) {
     field(
       'range',
       'Offloaded Range',
-      'Target = (1 − OF) × (D − A) + A. OF combines retained fractions from role, group, employment and subject rules, unless overridden. D is planned periods excluding PD ÷ eligible Deploy headcount (4/5 counts once). A includes PD. Apply the lowest weekly cap. Round 90% down and 110% up. Blank when demand is unavailable.',
+      'Target = (1 − OF) × (D − A) + A. OF combines retained fractions from role, group, employment and subject rules, unless overridden. D is planned periods excluding PD and Staff Devt ÷ eligible Deploy headcount (4/5 counts once). A includes PD and Staff Devt. Apply the lowest weekly cap. Round 90% down and 110% up. Blank when demand is unavailable.',
     ),
     field('form', 'Form periods', 'Sum of weekly Form periods assigned to this teacher.'),
     field(
@@ -118,7 +118,7 @@ export function teacherReport(plan) {
         id: t.id,
         name: t.ttbName,
         actual,
-        ...loadBand(demand, actual, p.retainedPercent, extra, p.cap),
+        ...loadBand(demand, actual, p.retainedPercent, extra + p.staffDevt, p.cap),
         form: p.form,
         teaching,
         duties: p.duties,

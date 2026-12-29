@@ -141,7 +141,10 @@ test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, pe
   await expect(p.locator('tbody input:checked')).toHaveCount(30);
   await expect(p.locator('tbody input[aria-label^="Teaching Subj?"]:checked')).toHaveCount(30);
   const field = (name) => p.getByLabel(name + ' for Art', { exact: true });
-  await field('Teaching Subj?').uncheck();
+  await expect(field('Staff Devt')).not.toBeChecked();
+  await field('Staff Devt').check();
+  await expect(field('Teaching Subj?')).not.toBeChecked();
+  await expect(field('Teaching Subj?')).toBeDisabled();
   await field('Specialist').check();
   await field('Append to name').check();
   await expect(button(p, 'Save changes')).toBeDisabled();
@@ -155,6 +158,8 @@ test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, pe
   await p.reload();
   await open(p, 'Subject Specifics');
   await expect(field('Teaching Subj?')).not.toBeChecked();
+  await expect(field('Staff Devt')).toBeChecked();
+  await expect(field('Teaching Subj?')).toBeDisabled();
   await expect(field('Suffix')).toHaveValue('Art');
   await expect(field('Offload value')).toHaveValue('20');
   await field('Offload method').focus();

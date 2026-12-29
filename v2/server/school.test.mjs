@@ -365,7 +365,11 @@ test('subject specifics validates and copies independent settings for power user
   const { id, subjects } = (await api('create', { name: 'Specifics' })).plans.at(-1);
   const save = (values, status = 200) =>
     api('specifics', { id, edits: [{ id: subjects[1].id, values }] }, status, true);
-  const before = (await save({ teaching: false, specialist: true, suffix: 'MTL', offload: '20%' })).plans.at(
+  await save({ staffDevt: true }, 400);
+  await save({ staffDevt: 'Yes' }, 400);
+  await save({ staffDevt: true, teaching: false });
+  await save({ teaching: true }, 400);
+  const before = (await save({ staffDevt: false, teaching: false, specialist: true, suffix: 'MTL', offload: '20%' })).plans.at(
     -1,
   );
   for (const offload of ['101%', '-1 periods', '3.25 periods', 'both', ''])

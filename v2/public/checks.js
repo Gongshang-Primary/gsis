@@ -74,7 +74,7 @@ export function issues(plan) {
         row.weeklyPeriods || tgLoad(plan, row.levels ?? [row.level], subject.id, row.referenceLevel);
       const label = subject.short || subject.name;
       if (assigned && (load === '' || load == null)) missing.push(label);
-      if (!assigned && Number(load) > 0) vacant.push(label + ' (' + load + ')');
+      if (!assigned && !plan.specifics?.[subject.id]?.staffDevt && Number(load) > 0) vacant.push(label + ' (' + load + ')');
     }
     if (vacant.length) add('IP', name + ' · no teacher assigned for ' + vacant.join(', '));
     if (missing.length)
@@ -99,12 +99,12 @@ export function issues(plan) {
     }
   }
   for (const p of report.staff) {
-    const { status, range } = loadBand(report.demand, p.occupancy, p.retainedPercent, p.pd, p.cap);
+    const { status, range } = loadBand(report.demand, p.occupancy, p.retainedPercent, p.pd + p.staffDevt, p.cap);
     if (!status || status === 'At load') continue;
     const comparison =
       status === 'Over cap'
         ? p.occupancy + ' periods, cap ' + p.cap
-        : p.occupancy - p.pd + ' excluding PD, range ' + range;
+        : p.occupancy - p.pd - p.staffDevt + ' excluding PD and Staff Devt, range ' + range;
     add('Teacher Ttb Load', p.t.ttbName + ' · ' + status + ' · ' + comparison);
   }
   return result.sort((a, b) => Number(b.blocking) - Number(a.blocking));

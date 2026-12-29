@@ -48,6 +48,7 @@ function profile(t, plan) {
       titles.some((title) => /^(SH|LH|AYH)\b/.test(title)),
     specialists: [],
     actual: 0,
+    staffDevt: 0,
     form: 0,
     periods: new Map(),
   };
@@ -124,13 +125,19 @@ export function schoolReport(plan) {
         : (!row.classId && row.weeklyPeriods) || tgLoad(plan, scope, s.id);
       const periods = Number(raw) || 0;
       if (!periods) continue;
-      planned += periods * Math.max(1, assigned.length);
-      cells.get(s.id).push({ level, periods });
+      const devt = plan.specifics?.[s.id]?.staffDevt;
+      if (!devt) {
+        planned += periods * Math.max(1, assigned.length);
+        cells.get(s.id).push({ level, periods });
+      }
       for (const id of assigned) {
         const p = people.get(id);
         if (!p) continue;
-        matrix.get(s.id)[level] += periods;
-        p.actual += periods;
+        if (devt) p.staffDevt += periods;
+        else {
+          matrix.get(s.id)[level] += periods;
+          p.actual += periods;
+        }
         if (ftSubject(s) || code(s) === "FORM") p.form += periods;
         p.periods.set(s.id, (p.periods.get(s.id) || 0) + periods);
       }
@@ -151,9 +158,9 @@ export function schoolReport(plan) {
       )
       .map((g) => g.name);
     p.pd = p.teams.length * (plan.pdPeriods ?? 2);
-    p.occupancy = p.actual + p.pd;
+    p.occupancy = p.actual + p.pd + p.staffDevt;
   }
-  const category = (s) =>
+  const category = (s) => plan.specifics?.[s.id]?.staffDevt ? "Staff Devt" :
     ftSubject(s) || code(s) === "FORM"
       ? "Form"
       : plan.specifics?.[s.id]?.teaching === false

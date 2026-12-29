@@ -21,7 +21,9 @@ export function specificColumns() {
       tooltip:
         key === 'family'
           ? 'Use the same name to combine specialist subjects. Select at least one family member as Specialist and tag teachers manually.'
-          : undefined,
+          : key === 'staffDevt'
+            ? 'Counts assigned periods toward occupancy only. Turns Teaching Subj off. Excluded from school demand like PD.'
+            : undefined,
       value: (r) =>
         key === 'family'
           ? (r.family ?? '')
@@ -113,16 +115,19 @@ export function syncSpecific(box, value, disabled) {
 export function importSpecifics(matrix, rows, other) {
   const next = rows.slice(),
     seen = new Set();
-  for (const [order, label, teaching, flag, suffix, offload, family] of matrix) {
+  for (const [order, label, teaching, flag, suffix, offload, family, devt = ''] of matrix) {
     const row = rows[Number(order) - 1];
     if (!row || row.order !== order || row.label !== label || seen.has(order))
       throw Error('Match each Order and Subject once.');
     seen.add(order);
     if (!/^(yes|no)?$/i.test(teaching)) throw Error('Use Yes or No for Teaching Subj?');
     if (!/^(yes|no)?$/i.test(flag)) throw Error('Use Yes or No for Specialist.');
+    if (!/^(yes|no)?$/i.test(devt)) throw Error('Use Yes or No for Staff Devt.');
+    const staffDevt = devt ? devt.toLowerCase() === 'yes' : row.staffDevt;
     const result = {
       ...row,
-      teaching: teaching ? teaching.toLowerCase() === 'yes' : row.teaching,
+      staffDevt,
+      teaching: staffDevt ? false : teaching ? teaching.toLowerCase() === 'yes' : row.teaching,
       specialist: flag.toLowerCase() === 'yes',
       suffix: suffix ? suffix.replace(/^\(([^()]*)\)$/, '$1') : null,
       offload: offload.toLowerCase() || null,

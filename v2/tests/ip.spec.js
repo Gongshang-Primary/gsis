@@ -666,6 +666,17 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
   expect(columns.slice(10).map((c) => c.value(r))).toEqual(['1Gc', '1Gc', 'X\nY', 'Shared']);
   expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '12 – 15']);
   expect([r.specialist, r.periods, r.average]).toEqual(['Art', '4', '4']);
+  const { schoolReport } = await import('../public/school-stats.js');
+  const baseline = schoolReport(plan);
+  plan.specifics.EL = { teaching: false, staffDevt: true };
+  const devt = schoolReport(plan);
+  const [updated] = teacherReport(plan).rows;
+  expect([updated.actual, updated.teaching, updated.pd]).toEqual([16.5, 4, 4]);
+  expect(devt.planned).toBe(baseline.planned - 2.5);
+  expect(devt.actual).toBe(baseline.actual - 2.5);
+  plan.ip.assignments = plan.ip.assignments.filter((a) => a.subjectId !== 'EL');
+  expect(schoolReport(plan).planned).toBe(devt.planned);
+  expect(teacherReport(plan).rows[0].actual).toBe(14);
   expect(loadBand(34, 28, 75).range).toBe('29 – 36');
 });
 

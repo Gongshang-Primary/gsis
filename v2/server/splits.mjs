@@ -6,7 +6,7 @@ export function mergeSplits(plan, edits, checkLock) {
   return mergeSettings(plan.splits, edits, checkLock, splitRows(plan), splitFields, emptySplit, splitError);
 }
 export function mergeSpecifics(plan, edits, checkLock) {
-  return mergeSettings(
+  const result = mergeSettings(
     plan.specifics,
     edits,
     checkLock,
@@ -15,6 +15,9 @@ export function mergeSpecifics(plan, edits, checkLock) {
     emptySpecific,
     specificError,
   );
+  if (Object.values(result.rows).some((row) => row.staffDevt && row.teaching !== false))
+    throw new Problem('Staff Devt requires Teaching Subj to be No.');
+  return result;
 }
 function mergeSettings(savedRows, edits, checkLock, source, fields, defaults, validate) {
   if (!Array.isArray(edits) || edits.length > source.length) throw new Problem('Check the subject rows.');

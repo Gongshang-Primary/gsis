@@ -57,6 +57,9 @@ async function read(file, headers, maxRows, rowIds) {
     book = new lib.Workbook();
   await book.xlsx.load(await file.arrayBuffer());
   const tab = book.worksheets[0];
+  // Prior Subject Specifics workbooks omit the final flag. Preserve its saved value.
+  if (headers.at(-1) === 'Staff Devt' && tab?.columnCount === headers.length - 1)
+    headers = headers.slice(0, -1);
   const keyed =
     rowIds &&
     tab &&

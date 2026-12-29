@@ -681,6 +681,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
             ? ''
             : null
           : target.value;
+    if (isSpecific && field === 'staffDevt' && value && row.teaching) {
+      if (other(row.id, 'teaching')) {
+        paint();
+        return ctx.alert('Teaching Subj is being edited. Try again when it is free.');
+      }
+      row.teaching = false;
+    }
     write(row, field, value);
     changed(cell);
     if (isSpecific && target.type === 'checkbox') table.compact();
@@ -797,7 +804,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         const status = exclusionStatus(row, ctx.plan);
         if (cell.textContent !== status) cell.textContent = status;
       }
-    } else if (isFactor || !editedCell) cells = grid.querySelectorAll('td:has(> .class-editor)');
+    } else if (isFactor || !editedCell || (isSpecific && editedCell.dataset.field === 'staffDevt')) cells = grid.querySelectorAll('td:has(> .class-editor)');
     else if (
       isMembership ||
       isSpecific ||
@@ -836,7 +843,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       syncEditor(
         box,
         value,
-        paused() || !!lock || (isSplit && field.startsWith('f') && !byId.get(id).enabled),
+        paused() || !!lock || (isSpecific && field === 'teaching' && byId.get(id).staffDevt) || (isSplit && field.startsWith('f') && !byId.get(id).enabled),
       );
     }
   }

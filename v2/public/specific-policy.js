@@ -4,8 +4,9 @@ export const specificFields = {
   suffix: 'Append to name',
   offload: 'Offload',
   family: 'Specialist family',
+  staffDevt: 'Staff Devt',
 };
-export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null, family: null };
+export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null, family: null, staffDevt: false };
 export const isSpecificFlag = (key) => typeof emptySpecific[key] === 'boolean';
 export function specificRows(plan) {
   return plan.subjects.map((s, i) => ({
