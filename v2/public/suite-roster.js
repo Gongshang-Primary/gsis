@@ -15,7 +15,8 @@ import {
   connectDrive,
   hasDrive,
   prepareDrive,
-  uploadPrivate,
+  pickAllocationFolder,
+  uploadAllocationLog,
   disconnectDrive,
 } from './suite-drive.js';
 import { el, button, modal } from './ui.js';
@@ -140,29 +141,28 @@ export function mount(root, ctx) {
     retry,
     attempt = 0;
   const email = ctx.user.email;
-  const pending = () => (ctx.data.runs || []).filter((r) => !ctx.data.drive?.[r.id]);
+  const pending = () => (ctx.allocationLogs || []).filter((log) => !log.file);
   async function sync() {
     if (!admin || syncing || destroyed || !hasDrive(email)) return;
     clearTimeout(retry);
     syncing = true;
     try {
-      for (const r of pending()) {
-        if (destroyed || !hasDrive(email)) break;
-        ctx.status('Saving auto relief to your private Drive…');
-        const receipt = await uploadPrivate({
-          id: 'roster.' + r.id,
-          name: 'Auto relief ' + r.date + ' ' + r.id + '.txt',
-          text: r.text,
-        });
-        if (destroyed) break;
-        const next = data();
-        (next.drive ??= {})[r.id] = {
-          file: receipt.id,
-          by: email,
-          at: new Date().toISOString(),
-        };
-        await ctx.save(next);
-      }
+      if (ctx.allocationFolderId)
+        for (const log of pending()) {
+          if (destroyed || !hasDrive(email) || !pending().some((item) => item.id === log.id)) break;
+          ctx.status('Saving the published allocation log for ' + log.date + ' to the Shared Drive…');
+          const result = await uploadAllocationLog({
+            log, folderId: ctx.allocationFolderId, staffGroup: ctx.rosterStaffGroup,
+          });
+          if (destroyed || !pending().some((item) => item.id === log.id)) break;
+          const next = data();
+          (next.allocationDrive ??= {})[log.id] = {
+            file: result.id,
+            by: email,
+            at: new Date().toISOString(),
+          };
+          await ctx.save(next);
+        }
       if (ctx.data.folderId)
         for (const record of outstanding()) {
           if (destroyed || !hasDrive(email) || !ctx.data.visibility?.[record.date]) break;
@@ -186,12 +186,12 @@ export function mount(root, ctx) {
         ctx.status(
           pending().length
             ? pending().length + ' reports pending'
-            : 'All auto relief reports saved to Drive.',
+            : 'Published allocation logs are up to date.',
         );
       }
     } catch (error) {
       if (!destroyed) {
-        ctx.status(error.message + ' ' + pending().length + ' reports pending. Retry under Runs.');
+        ctx.status(error.message + ' ' + pending().length + ' logs pending. Retry under Allocation log.');
         if (
           hasDrive(email) &&
           attempt < 3 &&
@@ -208,15 +208,10 @@ export function mount(root, ctx) {
     }
   }
   function connect() {
-    const m = modal('Archive auto relief');
-    m.add(
-      el(
-        'p',
-        'Save all pending reports, including staff names, as private text files in ' +
-          email +
-          '’s My Drive. New runs will upload while this tab is connected. Only published visible relief can go to a configured school folder. School exports remain accessible there if you later hide the roster.',
-      ),
-    );
+    const m = modal('Connect school Drive');
+    m.add(el('p', 'Published allocation logs include teacher names, selection criteria and manual changes. ' +
+      'Pending logs upload to the configured Shared Drive while this tab is connected. ' +
+      'Hiding a roster later does not remove files already shared. Draft reports stay in Roster.'));
     m.submit('Connect and upload', async () => {
       await connectDrive(ctx.googleClientId, email);
       render();
@@ -224,9 +219,18 @@ export function mount(root, ctx) {
     });
     m.show();
   }
+  function link(label, href) {
+    const a = el('a', label);
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
   function driveControls() {
-    if (!admin) return [];
-    if (!hasDrive(email)) return [button('Connect Drive', connect)];
+    const current = ctx.allocationFolderId;
+    const shared = current ? [link('Open Shared Drive folder', 'https://drive.google.com/drive/folders/' + current)] : [];
+    if (!admin) return shared;
+    if (!hasDrive(email)) return [...shared, button('Connect Drive', connect)];
     const folder = el('a', 'Open school folder');
     if (ctx.data.folderId) {
       folder.href = 'https://drive.google.com/drive/folders/' + ctx.data.folderId;
@@ -234,12 +238,30 @@ export function mount(root, ctx) {
       folder.rel = 'noopener noreferrer';
     }
     return [
+      ...shared,
+      button(current ? 'Verify Shared Drive folder' : 'Choose Shared Drive folder', () =>
+        confirmAction(
+          'Allocation logs',
+          current
+            ? 'Select the same folder to grant this account access to upload pending logs.'
+            : 'Choose a staff readable folder in a Shared Drive. This destination is permanent. ' +
+              'All visible publication logs will upload. Do not select a personal folder.',
+          'Choose folder',
+          async () => {
+            const selected = await pickAllocationFolder(ctx);
+            if (current && current !== selected) throw Error('Select the configured Shared Drive folder.');
+            if (!current) await ctx.save({ ...data(), allocationFolderId: selected });
+            render();
+            await sync();
+          },
+        ),
+      ),
       ctx.data.folderId
         ? folder
         : button('Set up school folder', () =>
             confirmAction(
               'Set up school folder',
-              'Only published visible relief will be shared with the school. Exports remain accessible if you later hide the roster. Drafts and auto relief reports stay private.',
+              'Only published visible relief will be shared with the school. Exports remain accessible if you later hide the roster. Allocation logs use a separate Shared Drive folder.',
               'Set up school folder',
               async () => {
                 const next = data();
@@ -258,10 +280,11 @@ export function mount(root, ctx) {
       }),
     ];
   }
-  async function save(day, report, publication, defaults = false) {
+  async function save(day, report, publication, defaults = false, clear) {
     schedule(day);
     const next = data();
     next.days[day.date] = day;
+    if (clear && !offline) next.overrideClear = clear;
     if (defaults) next.policy = structuredClone(day.policy);
     if (report) next.runs.push(report);
     if (publication) {
@@ -279,7 +302,7 @@ export function mount(root, ctx) {
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
-      if (admin && hasDrive(email)) await sync();
+      if (publication && admin && hasDrive(email)) await sync();
       else if (report) ctx.status('Relief saved. See Allocation log for the text report.');
     }
   }
@@ -1004,38 +1027,32 @@ export function mount(root, ctx) {
       }
       if (admin && ctx.googleClientId) prepareDrive().catch(() => {});
       ui.tools.append(...driveControls());
+      const logs = (ctx.allocationLogs || []).filter((log) => log.date === date);
+      const raw = viewer ? [] : (ctx.data.runs || []).filter((r) => r.date === date).reverse();
       ctx.status(
-        !admin
-          ? 'Drive archive managed by administrators.'
-          : pending().length +
-              ' private reports pending across all dates' +
-              (ctx.data.folderId ? ' · ' + outstanding().length + ' school exports pending' : ''),
+        logs.length + ' visible publications · ' + date +
+          (admin ? ' · ' + pending().length + ' allocation logs pending across all dates' +
+            (ctx.data.folderId ? ' · ' + outstanding().length + ' school exports pending' : '') : ''),
       );
-      ui.render(
-        'Auto relief runs',
-        (ctx.data.runs || []).filter((r) => r.date === date).reverse(),
-        [
-          ['at', 'Run time'],
-          ['mode', 'Mode'],
-          [
-            'archive',
-            'Drive',
-            (r) => {
-              if (!admin) return 'Admin only';
-              const info = ctx.data.drive?.[r.id];
-              if (!info) return 'Pending';
-              if (info.by !== email) return 'Uploaded';
-              const link = el('a', 'Open file');
-              link.href = 'https://drive.google.com/file/d/' + info.file + '/view';
-              link.target = '_blank';
-              link.rel = 'noopener noreferrer';
-              return link;
-            },
-            (r) => (!admin ? 'Admin only' : ctx.data.drive?.[r.id] ? 'Uploaded' : 'Pending'),
-          ],
-          ['actions', 'Evidence', (r) => button('Download text', () => download(r))],
-        ],
-      );
+      if (!logs.length)
+        ui.tools.append(el('span', 'No published allocation log for this date.'));
+      ui.render('Allocation log', [
+        ...logs.map((log, i) => ({ ...log, source: 'Publication ' + (logs.length - i), published: true })),
+        ...raw.map((run) => ({ ...run, source: run.mode + ' · Editors only', published: false })),
+      ], [
+        ['source', 'Record'],
+        ['at', 'Time (Singapore)', (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
+        ['file', 'Shared Drive', (r) => !r.published ? 'Local download only' : r.file
+          ? link('Open file', 'https://drive.google.com/file/d/' + r.file + '/view') : 'Pending'],
+        ['actions', 'Evidence', (r) => actions(
+          r.published && button('View log', () => {
+            const dialog = modal(r.source + ' · ' + r.date, true);
+            dialog.add(el('pre', r.text, 'allocation-log'));
+            dialog.show();
+          }),
+          button('Download text', () => download(r)),
+        )],
+      ]);
       return;
     }
     const s = schedule(day);
@@ -1156,16 +1173,20 @@ export function mount(root, ctx) {
                   ],
                 ],
                 ['origin', 'Source', ['manual', 'smc', 'peer']],
+                ['overrideReason', 'Reason visible to staff (optional)', 'text',
+                  { maxLength: 250, placeholder: 'No personal or absence details' }],
               ],
               {
                 staffId: a?.staffId || '',
+                overrideReason: a?.overrideReason || '',
                 origin: a?.origin === 'automatic' ? 'manual' : a?.origin || 'manual',
               },
               async (value) => {
                 const next = dayAt();
                 next.assignments = next.assignments.filter((a) => a.demandId !== r.id);
                 if (value.staffId) next.assignments.push({ ...value, demandId: r.id });
-                await save(next);
+                await save(next, null, false, false, a && !value.staffId && value.overrideReason
+                  ? { date, demandId: r.id, reason: value.overrideReason } : null);
               },
             );
           }),
@@ -1185,11 +1206,12 @@ export function mount(root, ctx) {
           reportColumns,
           schedule: s,
           state: plannerState,
-          assign: async (row, staffId) => {
+          assign: async (row, staffId, overrideReason) => {
             const next = dayAt();
             next.assignments = next.assignments.filter((a) => a.demandId !== row.id);
-            if (staffId) next.assignments.push({ staffId, origin: 'manual', demandId: row.id });
-            await save(next);
+            if (staffId) next.assignments.push({ staffId, origin: 'manual', demandId: row.id, overrideReason });
+            await save(next, null, false, false, !staffId && overrideReason
+              ? { date, demandId: row.id, reason: overrideReason } : null);
           },
         });
       for (const [title, mode] of [
@@ -1239,7 +1261,7 @@ export function mount(root, ctx) {
                 'Publish relief',
                 'Show the current assignments for ' +
                   date +
-                  ' to school users? School Drive exports remain available even if you hide the roster later.',
+                  ' and its allocation log, including editor names and reasons, to school staff? Shared files remain accessible after hiding the roster.',
                 'Publish',
                 () => save(day, null, true),
               ),

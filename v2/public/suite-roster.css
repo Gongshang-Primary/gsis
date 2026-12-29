@@ -391,3 +391,11 @@ body:has(#rosterHome) button.primary:hover:enabled {
     align-self: center;
   }
 }
+
+
+.allocation-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.55;
+}

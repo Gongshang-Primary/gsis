@@ -1,0 +1,93 @@
+import { test, expect } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { apply, view } from '../server/suite-roster.mjs';
+import { defaultPeriodStarts } from '../server/wa-roster.mjs';
+
+const day = '2027-01-08';
+const periodStarts = { ...defaultPeriodStarts, 1: '07:45' };
+async function open(page, tab = 'Report', initial) {
+  const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' ? 'user' : 'admin' };
+  const writes = [];
+  let data = initial ? apply({ absenceEntry: initial }, {}, user, periodStarts) : {};
+  await page.exposeFunction('saveRoster', (change) => {
+    data = apply(change, data, user, periodStarts);
+    writes.push(change.absenceEntry);
+    return view(data, user);
+  });
+  await page.route('https://roster.test/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/roster-operations.css"><link rel="stylesheet" href="/roster-absence.css"><main></main>',
+      });
+    return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
+  });
+  await page.goto('https://roster.test/');
+  await page.evaluate(async ({ day, tab, user, data, periodStarts }) => {
+    const { absenceCalendar } = await import('./suite-absence-calendar.js');
+    const ctx = {
+      user, data, periodStarts,
+      status() {},
+      async save(change) { ctx.data = await window.saveRoster(change); },
+    };
+    const ui = { tools: document.querySelector('main') };
+    const select = (date, draft) => absenceCalendar(ctx, ui, date, select, tab, date, draft);
+    select(day);
+  }, { day, tab, user, data: view(data, user), periodStarts });
+  return writes;
+}
+
+const click = (root, name) => root.getByRole('button', { name, exact: true }).click();
+const selected = (root) => root.locator('[data-period][aria-pressed="true"]');
+const tile = (root, p) => root.locator('[data-period="' + p + '"]');
+
+test('report keeps separate periods across dates, checks conflicts and edits a single day', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const writes = await open(page);
+  await expect(tile(page, 0)).toHaveAccessibleName('Period 0, 07:00 to 07:45');
+  await expect(tile(page, 16)).toHaveAccessibleName('Period 16, 15:00 to 15:30');
+  await click(page, 'Select All');
+  await expect(selected(page)).toHaveCount(17);
+  await click(page, 'Clear periods');
+  await click(page, 'Save absence');
+  await expect(page.getByRole('alert')).toHaveText('Select at least one period.');
+  expect(writes).toHaveLength(0);
+  for (const p of [16, 2, 0]) await tile(page, p).click();
+  await click(page, '2027-01-09 · 0 absences');
+  await expect(selected(page)).toHaveCount(3);
+  await page.getByLabel('End date', { exact: true }).fill('2027-01-10');
+  page.once('dialog', (dialog) => dialog.accept());
+  await click(page, 'Save absence');
+  await expect(page.locator('tbody')).toContainText('P0, P2, P16');
+  expect(writes).toEqual([{ alias: 'tan', date: '2027-01-09', until: '2027-01-10', periods: [0, 2, 16] }]);
+  await tile(page, 2).click();
+  await click(page, 'Save absence');
+  await expect(page.getByRole('alert')).toContainText('An absence already covers');
+  expect(writes).toHaveLength(1);
+  await click(page, 'Edit');
+  const dialog = page.getByRole('dialog');
+  await expect(selected(dialog)).toHaveCount(3);
+  await tile(dialog, 2).click();
+  await click(dialog, 'Save absence');
+  await expect(page.locator('tbody')).toContainText('P0, P16');
+  expect(writes[1]).toEqual({ id: expect.any(String), alias: 'tan', date: '2027-01-09', periods: [0, 16] });
+});
+
+test('school entry uses period tiles and preserves historical clock entries', async ({ page }) => {
+  const writes = await open(page, 'School', { date: day, alias: 'tan', start: '07:05', end: '07:20' });
+  const dialog = page.getByRole('dialog');
+  await page.locator('summary').click();
+  await click(page, 'Edit');
+  await expect(dialog.getByLabel(/Start time/)).toHaveValue('07:05');
+  await expect(dialog.locator('[data-period]')).toHaveCount(0);
+  await click(dialog, 'Save absence');
+  await expect(dialog).toHaveCount(0);
+  expect(writes[0]).toMatchObject({ start: '07:05', end: '07:20' });
+  await click(page, 'Record absence');
+  await dialog.getByLabel(/School alias/).fill('lim');
+  await click(dialog, 'Select All');
+  await click(dialog, 'Save absence');
+  await expect(page.locator('tbody')).toContainText('lim@gsps.edu.sg');
+  expect(writes[1]).toEqual({ alias: 'lim', date: day, periods: Array.from({ length: 17 }, (_, p) => p) });
+});

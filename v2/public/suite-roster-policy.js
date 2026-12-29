@@ -265,10 +265,11 @@ export function run(day, id, mode, at) {
   const s = schedule(day, id);
   requireThat(s.demands.length, 'No lessons need cover for this date.');
   const result = runEngine(s, day.policy, { mode });
-  const assignments = [...result.retained, ...result.assignments].map(({ demandId, staffId, origin }) => ({
+  const assignments = [...result.retained, ...result.assignments].map(({ demandId, staffId, origin, overrideReason }) => ({
     demandId,
     staffId,
     origin,
+    ...(overrideReason ? { overrideReason } : {}),
   }));
   const next = { ...day, assignments };
   const lines = [
@@ -346,6 +347,31 @@ export function run(day, id, mode, at) {
   for (const c of result.comparisons)
     for (const reason of c.reasons ?? []) counts.set(reason, (counts.get(reason) || 0) + 1);
   for (const [reason, n] of counts) lines.push(reason + ' ' + n);
-  return { day: next, report: { id, at, date: day.date, mode, text: lines.join('\n') + '\n' } };
+  // Freeze only the actual winners. Retained duties still refer to the run
+  // that chose them. A backfill supersedes the original greedy choice.
+  const picks = new Map();
+  for (const c of result.comparisons)
+    if (c.selected) for (const key of c.demandIds) picks.set(key, c);
+  const moved = new Set(result.backfill.flatMap((b) => [b.fromDemandId, b.toDemandId]));
+  const selections = result.assignments.map(({ demandId, staffId, layer }) => {
+    const policy = day.policy.layers.find((l) => l.id === layer);
+    const c = picks.get(demandId);
+    const tie = c?.tieBreak === 'staff ID' ? c.tieBreak : c?.tieBreak?.replace(/([A-Z])/g, ' $1').toLowerCase();
+    const why = moved.has(demandId)
+      ? 'Backfill to cover a gap while preserving higher priority relief.'
+      : [
+          c.gap === null ? 'Daily ad hoc, ' + c.round + ' duties before selection' : 'Remaining R ' + c.gap + ' (largest eligible gap first)',
+          'rotation ' + (c.turn || 'unused') + ' (least recently used first)',
+          c.eligible + ' eligible in this priority and rotation group',
+          c.blockJump + ' period(s)',
+          ...(tie ? ['tie with next candidate decided by ' + tie] : []),
+        ].join(' | ');
+    return {
+      demandId, staffId,
+      why: ENGINE_VERSION + ' | priority ' + (day.policy.layers.indexOf(policy) + 1) +
+        ' (' + policy.groups.join(', ') + ') | ' + why,
+    };
+  });
+  return { day: next, report: { id, at, date: day.date, mode, selections, text: lines.join('\n') + '\n' } };
 }
 export { inspectCapacity, PREFERENCES };

@@ -87,6 +87,9 @@ async function start() {
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];
           ctx.absenceContacts = saved.absenceContacts || [];
+          ctx.periodStarts = saved.periodStarts ?? ctx.periodStarts;
+          ctx.allocationLogs = saved.allocationLogs ?? [];
+          ctx.allocationFolderId = saved.allocationFolderId ?? '';
         }
         ctx.revision = saved.revision;
         status('Saved');

@@ -25,7 +25,7 @@ const tasks = [
   ['Settings', 'System config', 'system-config', 'Settings'],
   ['Relief periods', 'Relief periods', 'absence-types', 'Relief', 'duty'],
   ['Requests', 'Requests', 'custom-notifications', 'Relief'],
-  ['Runs', 'Allocation log', 'records-prune', 'Relief', 'duty'],
+  ['Runs', 'Allocation log', 'records-prune', 'Relief'],
   ['Archive', 'Archive', 'daily-notify', 'Relief', 'duty'],
   ['Lessons', 'Edit lessons', 'timetable', 'Timetable', 'duty'],
   ['WhatsApp testing', 'WhatsApp testing', 'whatsapp-readiness', 'WhatsApp', 'power'],
@@ -56,7 +56,7 @@ export function pages(editor, manager, inbox = manager, exchange = false) {
 }
 
 const descriptions = {
-  Report: 'Report an absence for a full day or time range',
+  Report: 'Report an absence for a full day or selected periods',
   Mine: 'View and manage your submitted entries',
   Relief: 'Allocate classroom relief',
   Notify: 'Review and publish the day’s timetable changes',
@@ -78,7 +78,7 @@ const descriptions = {
   Settings: 'View subject rules and automatic allocation settings',
   'Relief periods': 'Select periods that need cover',
   Requests: 'View and manage relief requests',
-  Runs: 'Review automatic assignments and download reports',
+  Runs: 'See why duties were assigned and who changed them',
   Archive: 'Review previous publications',
   'WhatsApp testing': 'Check templates and send a test message',
 };
@@ -211,8 +211,9 @@ export function breadcrumb(ui, items, tab, go) {
     Absences: ['Report', 'Mine'],
     Relief: ['Relief periods', 'Manage ad hoc relief', 'Notify'],
     Notify: ['Relief', 'Archive'],
-    Updates: ['Duties', 'Requests'],
-    Duties: ['Lesson cover', 'Updates', 'Requests'],
+    Updates: ['Duties', 'Requests', 'Runs'],
+    Duties: ['Lesson cover', 'Updates', 'Requests', 'Runs'],
+    Runs: ['Duties', 'Updates'],
     Requests: ['Lesson cover'],
     'Lesson cover': ['Duties', 'Requests'],
     ...(tab.startsWith('WhatsApp ')
