@@ -1,3 +1,4 @@
+import { linkTeacher } from './teacher-link.mjs';
 import { setup, history, snapshot, changes as recordChanges } from './recovery.mjs';
 import { dutyConflicts } from '../public/safety-policy.js';
 import { defaultSafety, saveSafety } from './safety.mjs';
@@ -17,8 +18,9 @@ import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.
 import { requirePalAdmin } from './pal.mjs';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
-const adminOnly = new Set(['delete', 'refresh', 'recover']);
+const adminOnly = new Set(['link-teacher', 'delete', 'refresh', 'recover']);
 export const operations = [
+  'link-teacher',
   'recover',
   'republish',
   'undoSave',
@@ -462,6 +464,10 @@ export class Store {
         detail = changes.join('\n');
         break;
       }
+      case 'link-teacher':
+        detail = linkTeacher(this.sql, plan, published, body);
+        refreshTeachers(plan, true);
+        break;
       case 'teachers': {
         const changes = mergeTeachers(plan, body.edits, checkLock, body.clearAssignmentsRevision, user);
         checkPlacedTeachers(plan);
@@ -629,6 +635,7 @@ export class Store {
     }
     if (originalState && action !== 'duplicate') {
       if (
+        action === 'link-teacher' ||
         action === 'publish' ||
         body.removals?.length ||
         body.imported ||

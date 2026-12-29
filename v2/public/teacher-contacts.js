@@ -54,3 +54,37 @@ export function previewContacts({ choices, skipped }, apply) {
   });
   dialog.show();
 }
+
+export function chooseContact(contacts, save) {
+  const dialog = modal('Add from Contacts');
+  if (!contacts.length) {
+    dialog.add(el('p', 'No independent contacts are available for this draft.'));
+    return dialog.show();
+  }
+  const label = el('label', 'Existing contact');
+  const list = el('select');
+  list.required = true;
+  list.add(new Option('Choose a contact…', ''));
+  const choices = new Map();
+  for (const contact of contacts.sort((a, b) => a.name.localeCompare(b.name))) {
+    list.add(new Option(contact.name + ' · ' + contact.status, contact.id));
+    choices.set(contact.id, contact);
+  }
+  label.append(list);
+  dialog.add(label);
+  const name = dialog.field('Basic Name');
+  name.required = true;
+  name.maxLength = 160;
+  list.onchange = () => { name.value = choices.get(list.value)?.basicName ?? ''; };
+  dialog.add(el('p', 'This saves one new teacher in the draft using the existing contact identity and status. Review appointments and eligibility in Teachers. Contacts stays unchanged until publication.'));
+  dialog.submit('Add to saved draft', () => {
+    const contact = choices.get(list.value);
+    if (!contact || !name.value.trim()) throw Error('Choose a contact and enter a Basic Name.');
+    return save({
+      contactId: contact.id, expectedName: contact.name, expectedBasicName: contact.basicName,
+      expectedStatus: contact.status,
+      basicName: name.value.trim(),
+    });
+  });
+  dialog.show();
+}

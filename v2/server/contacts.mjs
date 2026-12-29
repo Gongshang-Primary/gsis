@@ -1,3 +1,4 @@
+import { linkChoices } from './teacher-link.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import { Problem, uuid, string } from './classes.mjs';
 import { Members } from './members.mjs';
@@ -146,9 +147,14 @@ export class Contacts {
     if (!plan) throw new Problem('Plan no longer available.', 409);
     const profiles = new Map([...this.sql.exec('SELECT staff,data FROM contact_profiles')]
       .map(r => [r.staff, JSON.parse(r.data)]));
+    const draft = JSON.parse(plan.data);
+    if (body.independent === true) {
+      const [current] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+      return { contacts: linkChoices(profiles, draft, current && JSON.parse(current.data)) };
+    }
     const linked = new Map(linkedContacts(this.store, profiles).map(t => [t.staffId, t]));
     const rows = [];
-    for (const { id, staffId } of JSON.parse(plan.data).teachers ?? []) {
+    for (const { id, staffId } of draft.teachers ?? []) {
       const t = linked.get(staffId);
       if (t) rows.push({ id, status: t.status, basicName: t.basicName || '' });
     }
@@ -190,8 +196,11 @@ export class Contacts {
     const profiles = new Map(
       [...this.sql.exec('SELECT staff,data FROM contact_profiles')].map((r) => [r.staff, JSON.parse(r.data)]),
     );
+    // Keep the original directory record for earlier publications and rollback.
+    const linked = linkedContacts(this.store, profiles);
+    const represented = new Set(linked.map(t => t.staffId));
     const extra = [...profiles]
-      .filter(([, p]) => p.directoryName)
+      .filter(([staffId, p]) => p.directoryName && !represented.has(staffId))
       .map(([staffId, p]) => ({
         staffId,
         id: p.directoryId,
@@ -225,7 +234,7 @@ export class Contacts {
     // Only administrative profile operations may see or reserve inactive identities.
     const includeInactive = admin && !diy;
     const current = [
-      ...linkedContacts(this.store, profiles).filter(t => includeInactive || t.status !== 'Inactive'),
+      ...linked.filter(t => includeInactive || t.status !== 'Inactive'),
       ...extra.filter((t) => includeInactive || t.status === 'Active'),
     ];
     if (action === 'add-contact') {

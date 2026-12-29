@@ -1,7 +1,7 @@
 import { rowName } from './ip-policy.js';
 import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
 import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
-import { contactChanges, previewContacts } from './teacher-contacts.js';
+import { chooseContact, contactChanges, previewContacts } from './teacher-contacts.js';
 import {
   exclusionConflict,
   exclusionFields,
@@ -517,7 +517,30 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   if (pdButton) get('add').after(pdButton);
   let refreshing = false;
   const contactsButton = isTeacher ? button('Refresh from Contacts', refreshContacts) : null;
-  if (contactsButton) get('add').after(contactsButton);
+  const linkButton = isTeacher ? button('Add from Contacts', linkContact) : null;
+  if (contactsButton) get('add').after(contactsButton, linkButton);
+  async function linkContact() {
+    const revision = ctx.plan.revision;
+    const stale = () => paused() || edits.length || ctx.user.role !== 'admin' ||
+      ctx.plan?.id !== planId || ctx.plan.revision !== revision;
+    if (refreshing || stale()) return;
+    refreshing = linkButton.disabled = true;
+    const retry = 'The plan or access changed. Reopen Add from Contacts.';
+    try {
+      const result = await ctx.request('refresh-contacts', { planId, independent: true });
+      if (stale()) throw Error(retry);
+      chooseContact(result.contacts, async (choice) => {
+        if (stale()) throw Error(retry);
+        await ctx.mutate('link-teacher', { id: planId, revision, ...choice });
+        ctx.status('Teacher added to this draft. Review status and appointments.');
+      });
+    } catch (error) {
+      if (!destroyed) ctx.alert(error.message);
+    } finally {
+      refreshing = false;
+      if (!destroyed) paint();
+    }
+  }
   async function refreshContacts() {
     if (refreshing || paused() || ctx.user.role !== 'admin') return;
     const revision = ctx.plan.revision;
@@ -810,6 +833,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('redo').disabled = paused() || !redo.length;
     if (contactsButton) {
       contactsButton.hidden = ctx.user.role !== 'admin';
+      linkButton.hidden = contactsButton.hidden || ctx.state?.published?.id === planId;
+      linkButton.disabled = paused() || dirty || refreshing || rows.length >= 500;
+      linkButton.title = dirty ? 'Save or discard edits before adding a contact.' : '';
       contactsButton.disabled = paused() || refreshing;
     }
     if (pdButton) {
