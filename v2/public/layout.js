@@ -145,9 +145,19 @@ export function viewer(root, ctx) {
   ctx.status('Opening 3D campus');
   frame.onload = () => {
     if (!frame.isConnected) return;
-    if (frame.contentWindow?.GSIS?.renderer) ctx.status('3D campus loaded');
-    else if (frame.contentDocument?.getElementById('canvas')) ctx.status('3D graphics unavailable');
-    else ctx.alert('The campus viewer could not load. Reload Deploy to try again.');
+    const doc = frame.contentDocument;
+    const unavailable = doc?.querySelector('#error:not([hidden])');
+    if (!unavailable && frame.contentWindow?.GSIS?.renderer) {
+      ctx.status('3D campus loaded');
+      return;
+    }
+    ctx.status('3D graphics unavailable');
+    root.replaceChildren(
+      el('p', unavailable
+        ? '3D graphics could not start. Use the 2D layout or enable hardware acceleration and reload.'
+        : 'The campus viewer could not load. Use the 2D layout or reload to try again.'),
+      button('Open 2D layout', () => ctx.go('Layout'), 'primary'),
+    );
   };
   frame.src = new URL('./landmark', import.meta.url).href;
   root.append(frame);

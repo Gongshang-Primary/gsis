@@ -200,6 +200,15 @@ export function ip(root, ctx) {
     records = map;
     const levels = new Map();
     const formCounts = new Map();
+    // Each picker needs its own selection, but the catalogue is the same for this render.
+    const options = el('select');
+    options.add(new Option('', ''));
+    for (const v of plan.venues) {
+      if (!v.unit) continue;
+      const description = v.name.trim() || v.short.trim();
+      options.add(new Option(description ? v.unit + ' · ' + description : v.unit, v.id));
+    }
+
     for (const r of rows)
       if (r.classId && r.venueId) formCounts.set(r.venueId, (formCounts.get(r.venueId) || 0) + 1);
     for (const r of rows)
@@ -222,16 +231,10 @@ export function ip(root, ctx) {
       last = r.venueId;
       anchor = td;
       td.style.backgroundColor = r.venueId ? colors[levels.get(r.venueId).level[1]] : '';
-      const select = el('select');
+      const select = options.cloneNode(true);
       const choice = el('div', null, 'ip-venue');
       choice.dataset.editor = 'venueId';
       select.setAttribute('aria-label', 'Venue for ' + title(r));
-      select.add(new Option('', ''));
-      for (const v of plan.venues) {
-        if (!v.unit) continue;
-        const description = v.name.trim() || v.short.trim();
-        select.add(new Option(description ? v.unit + ' · ' + description : v.unit, v.id));
-      }
       select.value = r.venueId;
       select.onfocus = () => ctx.lock(r.id, 'venueId');
       select.onblur = () => ctx.unlock(r.id, 'venueId');

@@ -216,3 +216,17 @@ test('layout and workbook project IP from the loaded Plan only', async ({ page }
   const tab = await download(page, 'Export Excel');
   expect(tab.getCell('G4').text).toBe('1K\n1ML3\n1ML3 CCE\nE4-12');
 });
+
+test('3D startup failure offers the 2D layout for the same plan', async ({ page, baseURL }) => {
+  expect(new URL(baseURL).hostname).toBe('127.0.0.1');
+  const name = await create(page);
+  await page.route('**/deploy/landmark', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<canvas id="canvas"></canvas><div id="error">No graphics</div>',
+  }));
+  await visit(page, '3D');
+  await button(page, 'Open 2D layout').click();
+  await expect(page.locator('#history')).toContainText('Layout loaded');
+  await expect(page.locator('#plan')).toHaveText(name);
+  await expect(page.locator('.campus-viewer')).toHaveCount(0);
+});
