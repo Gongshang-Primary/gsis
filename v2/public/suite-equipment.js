@@ -293,6 +293,14 @@ export function mount(root, ctx) {
       ]);
     }
     if (canExport && tab === 'Notifications') {
+      if (ctx.lordReadiness) {
+        const checks = el('details');
+        checks.append(el('summary', 'Notification readiness'));
+        for (const [label, value] of ctx.lordReadiness)
+          checks.append(el('p', label + ' · ' + value));
+        checks.append(el('p', 'Configured means settings are present. Check the mailbox or Drive to confirm receipt.'));
+        ui.tools.append(checks);
+      }
       ui.tools.append(el('p', 'Refresh for the latest 100 attempts. Accepted means the provider took the request. Check delivery before resending any entry marked Review.'));
       return ui.render('Notification history', ctx.lordHistory, [
         ['at', 'Time', null, (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],

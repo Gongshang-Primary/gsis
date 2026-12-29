@@ -1,6 +1,7 @@
 // A LORD alarm inspects live D1 records. It cannot book, cancel or return equipment.
 // Claims are durable before provider I/O. An interrupted claim is never replayed.
 import { contacts } from './wa.mjs';
+import { noticeDirectory } from './wa-roster.mjs';
 import { mergeTemplates, renderTemplate } from './wa-catalog.mjs';
 import { ready, submit } from './wa-provider.mjs';
 import { lordMessages, lordTemplateReady } from './lord-messaging.mjs';
@@ -10,13 +11,31 @@ const day = 1440 * minute;
 const enabled = (flag) => flag === true || flag === 'true';
 const first = (sql, query, ...params) => [...sql.exec(query, ...params)][0];
 
+// A partially configured test must never fall through to school-wide delivery.
+function trial(env) {
+  if (!['LORD_UAT_ONLY', 'LORD_UAT_EMAIL', 'LORD_UAT_MARKER'].some((k) => env[k] != null)) return null;
+  const email = String(env.LORD_UAT_EMAIL || '').trim().toLowerCase(), marker = env.LORD_UAT_MARKER;
+  const valid = enabled(env.LORD_UAT_ONLY) && /^[a-z0-9][a-z0-9._+-]*@gsps\.edu\.sg$/.test(email) &&
+    typeof marker === 'string' && /^LORD-UAT-[A-Za-z0-9_-]{6,64}$/.test(marker);
+  return { valid, email, marker };
+}
+
 export function lordChannels({ env, sql }) {
-  const whatsapp = enabled(env.LORD_WHATSAPP_ENABLED) && enabled(env.LORD_SCHOOL_AGREEMENT) &&
+  const test = trial(env);
+  const whatsapp = (test ? test.valid : enabled(env.LORD_WHATSAPP_ENABLED)) && enabled(env.LORD_SCHOOL_AGREEMENT) &&
     ready(env) && !!first(sql, 'SELECT enabled FROM wa_settings WHERE id=1')?.enabled;
-  const telegram = enabled(env.LORD_TELEGRAM_ENABLED) &&
+  const telegram = !test && enabled(env.LORD_TELEGRAM_ENABLED) &&
     /^\d+:[A-Za-z0-9_-]+$/.test(env.LORD_TELEGRAM_BOT_TOKEN || '') &&
     /^-?[1-9]\d*$/.test(env.LORD_TELEGRAM_CHAT_ID || '');
   return { whatsapp, telegram };
+}
+
+export function bookingChannels(school, booking, actor) {
+  const test = trial(school.env);
+  if (!test && !/^LORD-UAT-/i.test(booking.notes)) return lordChannels(school);
+  if (!test?.valid || booking.owner !== test.email || actor !== test.email || booking.notes !== test.marker)
+    return {};
+  return { ...lordChannels(school), uat: test.marker };
 }
 
 export function nextLordAlarm(school, now = Date.now()) {
@@ -33,11 +52,26 @@ function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS lord_sends (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, at INTEGER NOT NULL, receipt TEXT)`);
   sql.exec('CREATE TABLE IF NOT EXISTS lord_scan(id INTEGER PRIMARY KEY,tick INTEGER,cursor TEXT)');
+  sql.exec('CREATE TABLE IF NOT EXISTS lord_uat_claims(marker TEXT PRIMARY KEY,booking TEXT NOT NULL)');
   initialised.add(sql);
 }
 
 const receiptKey = (id) => 'lord:' + id + ':whatsapp:bookingSuccess';
-export function lordStatus(school, b, now = Date.now()) {
+
+// Load the potentially large contact list and catalogue at most once per view.
+// Never infer provider acceptance from environment flags or catalogue presence.
+export function receiptCheck(school) {
+  let resolve, templates;
+  return (owner) => {
+    templates ??= catalogue(school.sql);
+    if (!templates.some((row) => lordTemplateReady(row, 'bookingSuccess')))
+      return 'Blocked · Check WhatsApp connection and booking template';
+    resolve ??= noticeDirectory(contacts(school.sql));
+    return resolve(owner, true) ? 'Queued' : 'Blocked · Check active contact and unique mobile';
+  };
+}
+
+export function lordStatus(school, b, now = Date.now(), check = receiptCheck(school)) {
   const initial = b.notice?.whatsapp;
   if (b.notifyV2?.whatsapp !== true) return initial || 'Skipped';
   const { sql, env } = school;
@@ -46,10 +80,57 @@ export function lordStatus(school, b, now = Date.now()) {
   if (result) return result.status;
   if (initial && initial !== 'Queued') return initial;
   if (!['Booked', 'Collected'].includes(b.status)) return 'Skipped';
+  const test = trial(env);
+  if (!permitted(test, b)) return 'Blocked · Outside active test';
+  if (test && first(sql, 'SELECT booking FROM lord_uat_claims WHERE marker=?', test.marker))
+    return 'Blocked · Test already claimed';
   if (!lordChannels(school).whatsapp) return 'WhatsApp disabled';
   if (!enabled(env.LORD_V2_LINKS_READY)) return 'V2 booking links unavailable';
   const expiry = Math.min(Date.parse(b.createdAt) + day, Date.parse(b.date + 'T' + b.to + ':00+08:00'));
-  return now < expiry ? 'Queued' : 'Booking confirmation expired';
+  return now < expiry ? check(b.owner) : 'Booking confirmation expired';
+}
+
+// OVERLORD administrators see configuration and aggregate outcomes, never
+// credentials, contact addresses, Drive IDs, file contents or provider bodies.
+export function lordReadiness(school, summary) {
+  const { env, sql } = school;
+  const channels = lordChannels(school);
+  const templates = catalogue(sql);
+  const approved = (kind) => templates.some((t) => lordTemplateReady(t, kind));
+  const test = trial(env);
+  const whatsapp = test && !test.valid ? 'Incomplete test configuration'
+    : !test && !enabled(env.LORD_WHATSAPP_ENABLED) ? 'Disabled'
+    : !enabled(env.LORD_SCHOOL_AGREEMENT) ? 'School agreement missing'
+    : !ready(env) ? 'Sender credential missing'
+    : !channels.whatsapp ? 'School sender disabled'
+    : !templates.length ? 'Check connection and refresh templates' : 'Configured';
+  const links = enabled(env.LORD_V2_LINKS_READY);
+  const templateStatus = (kind) => !approved(kind) ? 'Approved template unavailable'
+    : kind !== 'overdue' && !links ? 'Booking links disabled' : 'Configured';
+  const relay = !env.LORD_SCRIPT_AUDIENCE || !env.LORD_SCRIPT_EMAIL ? 'Not configured'
+    : env.LORD_SCRIPT_AUDIENCE === env.GOOGLE_CLIENT_ID || !/^[^@\s]+@gsps\.edu\.sg$/.test(env.LORD_SCRIPT_EMAIL)
+      ? 'Check relay identity' : 'Configured';
+  const counts = (type) => {
+    const totals = [0, 0, 0, 0];
+    for (const row of summary) if (row.type === type) totals[row.pending]++;
+    return totals[0] + ' complete, ' + totals[1] + ' pending, ' + totals[2] + ' cancelled, ' + totals[3] + ' for review';
+  };
+  return [
+    ['WhatsApp', test ? 'Isolated receipt test · ' + whatsapp : whatsapp],
+    ...(whatsapp === 'Configured' ? [
+      ['Booking receipt', templateStatus('bookingSuccess')],
+      ...(!test ? [
+        ['Collection reminder', templateStatus('collectReminder')],
+        ['Return reminder', templateStatus('returnReminder')],
+        ['Overdue alert', templateStatus('overdue')],
+      ] : []),
+    ] : []),
+    ['Missing photo followups', 'Disabled pending exception workflow approval'],
+    ['Telegram', test ? 'Disabled during receipt test' : channels.telegram ? 'Configured' : enabled(env.LORD_TELEGRAM_ENABLED) ? 'Check bot and chat settings' : 'Disabled'],
+    ['Email and photo relay', relay],
+    ['Email by booking', counts('mail')],
+    ['Photos by booking', counts('photo')],
+  ];
 }
 
 async function telegramSend(env, text, send) {
@@ -73,20 +154,33 @@ function context(school) {
   const admins = [...sql.exec("SELECT email FROM module_members WHERE module='overlord' AND role='admin'")];
   const channels = lordChannels(school);
   return {
+    test: trial(env),
     channels, templates: channels.whatsapp ? catalogue(sql) : [], contacts: contacts(sql), admins: admins.map((a) => a.email),
     schoolAgreement: channels.whatsapp, teacherEnabled: enabled(env.LORD_V2_LINKS_READY),
-    followupsApproved: enabled(env.LORD_FOLLOWUPS_APPROVED),
+    // The two followup templates promise missing-photo declarations. The
+    // current custody form requires evidence, so a flag alone cannot enable them.
+    followupsApproved: false,
   };
 }
 
+function permitted(test, booking) {
+  if (!test) return !booking.notifyV2?.uat;
+  return test.valid && booking.notifyV2?.uat === test.marker &&
+    booking.notes === test.marker && booking.owner === test.email;
+}
+
 function targets(settings, booking, now) {
+  if (!permitted(settings.test, booking)) return [];
   return lordMessages({
     ...settings, now, booking: { ...booking, notifyV2: {
       whatsapp: settings.channels.whatsapp && booking.notifyV2?.whatsapp === true,
       telegram: settings.channels.telegram && booking.notifyV2?.telegram === true,
     } },
-  }).filter((job) => job.kind !== 'bookingSuccess' ||
-    !booking.notice?.whatsapp || booking.notice.whatsapp === 'Queued');
+  }).filter((job) => {
+    if (settings.test && (job.channel !== 'whatsapp' || job.kind !== 'bookingSuccess' ||
+      job.recipient !== settings.test.email || booking.notice?.whatsapp !== 'Queued')) return false;
+    return job.kind !== 'bookingSuccess' || !booking.notice?.whatsapp || booking.notice.whatsapp === 'Queued';
+  });
 }
 
 function catalogue(sql) {
@@ -117,6 +211,9 @@ async function sendOnce(school, booking, job, templates, send, now) {
   const template = job.channel === 'whatsapp' ? compiled(templates, job) : null;
   if (!template && job.channel === 'whatsapp') return false;
   const id = key(booking, job);
+  if (booking.notifyV2?.uat && !first(sql,
+    'INSERT OR IGNORE INTO lord_uat_claims VALUES(?,?) RETURNING marker', booking.notifyV2.uat, booking.id))
+    return false;
   const claim = first(sql, "INSERT OR IGNORE INTO lord_sends VALUES(?,'Review',?,NULL) RETURNING id", id, now);
   if (!claim) return false;
   let result;

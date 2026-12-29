@@ -1,7 +1,7 @@
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
 import { contacts } from './wa.mjs';
-import { lordChannels, lordStatus, lordHistory } from './lord-dispatch.mjs';
+import { bookingChannels, lordStatus, lordHistory, lordReadiness, receiptCheck } from './lord-dispatch.mjs';
 import { lordNotices } from './lord-notices.mjs';
 import { Problem } from './classes.mjs';
 import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
@@ -203,9 +203,10 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
   const { revision, data, summary } = await read(db, app, user);
   function present(rows) {
     const result = view(decorate(data, rows), user, app);
+    const check = receiptCheck(school), now = Date.now();
     for (const b of result.bookings) {
       if (b.notifyV2?.whatsapp && b.notice && school.v2Workspace)
-        b.notice.whatsapp = lordStatus(school, b) || b.notice.whatsapp;
+        b.notice.whatsapp = lordStatus(school, b, now, check) || b.notice.whatsapp;
       delete b.notifyV2;
     }
     return result;
@@ -233,8 +234,13 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     }
     if (body.data.action === 'book') {
       const booking = data.bookings.at(-1);
-      const channels = school.v2Workspace ? lordChannels(school) : {};
-      if (channels.whatsapp || channels.telegram) booking.notifyV2 = channels;
+      const channels = school.v2Workspace ? bookingChannels(school, booking, email) : {};
+      if (school.v2Workspace && /^LORD-UAT-/i.test(booking.notes)) {
+        if (!channels.uat) throw new Problem('Test booking is not authorised.', 403);
+        if (data.bookings.some((b) => b !== booking && b.notifyV2?.uat === channels.uat))
+          throw new Problem('This test booking has already been recorded.', 409);
+      }
+      if (channels.whatsapp || channels.telegram || channels.uat) booking.notifyV2 = channels;
       // Store the initial outcome with the booking. Do not persist phone numbers,
       // secondary addresses, provider payloads or an actionable cancellation token.
       try {
@@ -243,7 +249,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
           actor: email,
           whatsappEnabled: channels.whatsapp && String(school.env.LORD_V2_LINKS_READY) === 'true',
           schoolAgreement: channels.whatsapp,
-          contacts: contacts(school.sql, { includeCes: true }),
+          contacts: contacts(school.sql, { includeCes: !channels.uat }),
         });
         const borrower = notices.find((n) => n.key.includes(':borrower:email'));
         const whatsapp = notices.find((n) => n.channel === 'whatsapp');
@@ -276,7 +282,10 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
   };
   if (role === 'admin') {
     if (app === 'overlord') {
-      if (school.v2Workspace) result.lordHistory = lordHistory(school);
+      if (school.v2Workspace) {
+        result.lordHistory = lordHistory(school);
+        result.lordReadiness = lordReadiness(school, summary);
+      }
       result.reignFolderId = school.env.REIGN_FOLDER_ID || '';
       result.googlePickerApiKey = school.env.GOOGLE_PICKER_API_KEY || '';
     }

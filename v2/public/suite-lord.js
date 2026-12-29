@@ -35,7 +35,7 @@ export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 export function bookingWhatsApp(notice) {
   const value = notice?.whatsapp;
   if (!value) return 'No record';
-  return ['Queued', 'Accepted', 'Rejected', 'Review', 'Skipped'].includes(value)
+  return ['Queued', 'Accepted', 'Rejected', 'Review', 'Skipped'].includes(value) || value.startsWith('Blocked · ')
     ? value
     : 'Skipped · ' + value;
 }

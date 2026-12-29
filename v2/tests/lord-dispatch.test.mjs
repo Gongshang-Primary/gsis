@@ -208,3 +208,54 @@ test('missing WhatsApp approval cannot exhaust the dispatch budget or block Tele
   assert.equal(calls.length, 1);
   assert.equal(calls[0].payload.chat_id, '-1234');
 });
+
+test('isolated receipt only permits the marked borrower once and never replays outside the test', async (t) => {
+  const { bookingChannels, lordReadiness } = await import('../server/lord-dispatch.mjs');
+  const { school, put, calls, send } = setup(t);
+  const marker = 'LORD-UAT-20261230-01';
+  Object.assign(school.env, { LORD_UAT_ONLY: 'true', LORD_UAT_MARKER: marker, LORD_UAT_EMAIL: owner });
+  const b = { ...booked, notes: marker, notice: { whatsapp: 'Queued' } };
+  assert.deepEqual(bookingChannels(school, b, 'another@gsps.edu.sg'), {});
+  assert.deepEqual(bookingChannels(school, booked, owner), {});
+  assert.deepEqual(bookingChannels(school, { ...b, owner: 'admin@gsps.edu.sg' }, owner), {});
+  b.notifyV2 = bookingChannels(school, b, owner);
+  assert.deepEqual(b.notifyV2, { whatsapp: true, telegram: false, uat: marker });
+  const info = JSON.stringify(lordReadiness(school, [{ type: 'photo', pending: 3 }]));
+  assert.match(info, /Isolated receipt test/);
+  assert.match(info, /1 for review/);
+  assert.doesNotMatch(info, /@|20261230|80000000|123:unit|-1234/);
+  put({ ...b, id: 'a-wrong', owner: 'admin@gsps.edu.sg' });
+  put({ ...b, id: 'a-wrong-marker', notes: 'x' });
+  put({ ...b, id: 'another', date: '2027-01-04', from: '10:04', to: '10:55' });
+  put(b);
+  put(overdue);
+  await dispatchLord(school, send, now);
+  await dispatchLord(school, send, now + 60000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.to, '6580000000');
+  assert.equal(calls[0].payload.template.name, 'lord_booking_success_v18');
+  delete school.env.LORD_UAT_ONLY;
+  assert.deepEqual(lordChannels(school), { whatsapp: false, telegram: false });
+  delete school.env.LORD_UAT_EMAIL;
+  delete school.env.LORD_UAT_MARKER;
+  put({ ...overdue, status: 'Returned' });
+  await dispatchLord(school, send, now + 120000);
+  assert.equal(calls.length, 1);
+});
+
+test('an unverified catalogue, shared phone or unapproved missing-photo workflow cannot dispatch', async (t) => {
+  const { school, put, calls, send, sql } = setup(t);
+  put(booked);
+  sql.exec("UPDATE wa_connection SET problem='offline'");
+  assert.match(lordStatus(school, booked, now), /Blocked.*connection/);
+  await dispatchLord(school, send, now);
+  sql.exec("UPDATE wa_connection SET problem=''");
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','80000000')");
+  assert.match(lordStatus(school, booked, now), /Blocked.*unique mobile/);
+  await dispatchLord(school, send, now + 60000);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','80000001') WHERE staff='staff1'");
+  school.env.LORD_FOLLOWUPS_APPROVED = 'true';
+  put({ ...booked, date: '2027-01-04', from: '09:00', to: '11:00', notice: { whatsapp: 'Skipped' } });
+  await dispatchLord(school, send, now + 120000);
+  assert.equal(calls.length, 0);
+});
