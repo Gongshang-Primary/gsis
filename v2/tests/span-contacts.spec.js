@@ -33,7 +33,7 @@ test('reporting contacts remain separate and Excel only stages reviewed lines', 
   await button('Reporting contacts').click();
   await page.getByLabel('Head · SL · Principal').check();
   await button('Apply to draft').click();
-  await expect(page.locator('.span-card')).toContainText('Head');
+  await expect(page.locator('.span-card[data-id="contact:two"]')).toContainText('Head');
   await button('Import Excel').click();
   await page.locator('input[type=file]').setInputFiles({
     name: 'Reporting.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -42,7 +42,7 @@ test('reporting contacts remain separate and Excel only stages reviewed lines', 
   await expect(page.getByRole('dialog', { name: 'Preview reporting lines' })).toContainText('Ari');
   await expect(page.locator('.span-pool')).toContainText('Ari');
   await button('Apply to draft').click();
-  await expect(page.locator('.span-card')).toContainText('Ari');
+  await expect(page.locator('.span-card[data-id="contact:two"]')).toContainText('Ari');
   await expect(page.locator('main')).not.toHaveAttribute('data-saved');
   await button('Save changes').click();
   const saved = JSON.parse(await page.locator('main').getAttribute('data-saved'));
