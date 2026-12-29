@@ -1,7 +1,7 @@
 import { teacherLoad } from './teacher-load.js';
 import { schoolStats } from './school-stats.js';
 import { dutyCards } from './duty-cards.js';
-import {safety} from './safety.js';
+import { safety } from './safety.js';
 import { classInfo } from './class-info.js';
 import { ip } from './ip.js';
 import { placements } from './placements.js';
@@ -26,6 +26,7 @@ import {
   specifics,
   programList,
 } from './classes.js';
+import { checks } from './checks.js';
 import { plans, audit } from './plans.js';
 import { el, button, modal, alias } from './ui.js';
 const tree = {
@@ -53,7 +54,7 @@ const tree = {
     ],
   },
   Deploy: ['IP', 'Safety Duties', 'Department', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties'],
-  Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs'],
+  Info: ['Teacher Ttb Load', 'School Stats', 'Duty Cards', 'Classes & TGs', 'Checks'],
   Audit: ['Plan history', 'Users'],
 };
 const assignmentPages = Object.fromEntries(
@@ -87,6 +88,7 @@ const pages = {
   'Fortnight Split': splits,
   'Subject Specifics': specifics,
   'Plan history': audit,
+  Checks: checks,
   Users: users,
 };
 const get = (id) => document.getElementById(id);
@@ -105,6 +107,7 @@ let state,
   writing = false,
   changed = false;
 const clientId = crypto.randomUUID();
+const reversals = new Map();
 const ctx = {
   clientId,
   locks: [],
@@ -145,6 +148,12 @@ const ctx = {
     }
   },
   mutate,
+  go: navigate,
+  request,
+  reversal(plan) {
+    const previous = reversals.get(plan.id);
+    return previous?.revision === plan.revision ? previous.action : null;
+  },
   load,
   editHeaders(kind) {
     const destination = programLists[kind];
@@ -422,9 +431,21 @@ async function mutate(op, data) {
       location.replace('/deploy/');
       return;
     }
+    const updated = next.plans.find((p) => p.id === data.id);
+    if (op === 'delete' && selected === data.id) {
+      sessionStorage.removeItem('gsis.plan.' + ctx.user.email);
+      selected = null;
+      page = 'Plans';
+    }
+    if (updated && !['publish', 'duplicate', 'republish', 'users'].includes(op)) {
+      reversals.set(updated.id, {
+        revision: updated.revision,
+        action: op === 'undoSave' ? 'redoSave' : 'undoSave',
+      });
+    }
     accept(next);
     notice();
-    if (op === 'create' || op === 'duplicate') {
+    if (op === 'create' || op === 'duplicate' || op === 'recover') {
       const created = next.plans.find((p) => !old.has(p.id) && p.name === data.name.trim());
       if (created) load(created.id);
       else render();

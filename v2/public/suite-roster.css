@@ -1,0 +1,232 @@
+dialog.roster-settings {
+  padding: 0;
+  width: min(990px, 96vw);
+}
+.roster-settings form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: 92dvh;
+}
+.roster-settings h2 {
+  padding: 16px 20px 0;
+  font-size: 20px;
+}
+.roster-settings .error {
+  margin: 0 20px;
+  max-height: 5rem;
+  overflow: auto;
+}
+.roster-settings .error:empty {
+  display: none;
+}
+.roster-settings form > .buttons {
+  padding: 12px 20px;
+  border-top: 1px solid #cddce7;
+  background: #f5f9fb;
+}
+.roster-settings .roster-body {
+  overflow: auto;
+  padding: 0 20px 18px;
+}
+.roster-settings .roster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.roster-settings .roster-tabs {
+  border-bottom: 1px solid #cddce7;
+  padding: 12px 20px;
+}
+.roster-settings .roster-tabs button {
+  flex: 1;
+}
+.roster-settings h3 {
+  margin: 14px 0 6px;
+  font-size: 16px;
+  color: #164a65;
+}
+.roster-settings p {
+  margin: 6px 0 12px;
+  color: #436177;
+}
+.roster-settings .roster-row > label {
+  flex: 1;
+  min-width: 130px;
+}
+.roster-settings .roster-layer {
+  margin-top: 8px;
+  border: 1px solid #c3d7e6;
+  border-radius: 6px;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 115px 1fr;
+  overflow: hidden;
+}
+.roster-settings .roster-layer > button {
+  background: #e8f2f9;
+  border: none;
+  border-radius: 0;
+  font-weight: bold;
+}
+.roster-settings .roster-layer > button:enabled {
+  background: #026e68;
+  color: white;
+}
+.roster-settings .roster-layer > .roster-row {
+  padding: 9px;
+}
+.roster-settings .roster-layer [draggable] {
+  cursor: grab;
+  color: #114c73;
+  background: #e3f2ff;
+  border-color: #96c7e6;
+}
+.roster-settings .roster-layer [aria-pressed='true'] {
+  color: white;
+  background: #124f6c;
+}
+.roster-settings .roster-controls {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  margin: 10px 0;
+}
+.roster-settings input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 0;
+}
+.roster-settings label.roster-check {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  font-weight: 500;
+  padding: 7px 8px;
+  border-radius: 4px;
+}
+.roster-settings .roster-choices {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 7px 0;
+  max-height: 190px;
+  overflow: auto;
+}
+.roster-settings .roster-choices label {
+  border: 1px solid #ccdee9;
+}
+.roster-settings .roster-choices label:has(:checked) {
+  background: #e1f3f2;
+  border-color: #6bb2ad;
+}
+.roster-settings .roster-pref {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid #dde6ef;
+  padding: 5px 0;
+}
+.roster-settings .roster-pref > strong {
+  cursor: grab;
+  color: #365c74;
+}
+.roster-settings .roster-pref label {
+  font-weight: 600;
+}
+.roster-settings .roster-pref small {
+  display: block;
+  color: #4b6478;
+  margin: -4px 8px 4px 33px;
+}
+.roster-settings .roster-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #eefcf8;
+}
+.roster-settings .roster-rule {
+  border: 1px solid #d6e0ec;
+  border-radius: 6px;
+  padding: 9px;
+  margin-bottom: 8px;
+}
+.roster-settings .roster-rule select {
+  flex: 1;
+}
+.roster-settings .roster-rule button {
+  align-self: end;
+}
+.roster-settings .roster-preview {
+  border-left: 3px solid #28799f;
+  padding: 10px;
+  background: #edf6fc;
+  margin-top: 12px;
+}
+.roster-settings details {
+  margin: 12px 0;
+  border: 1px solid #d6e0ec;
+  border-radius: 6px;
+  padding: 10px;
+}
+.roster-settings summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: #164b68;
+}
+.roster-protected {
+  color: #0b5846;
+  background: #d7f3e6;
+  border-radius: 20px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+@media (max-width: 580px) {
+  .roster-settings .roster-body,
+  .roster-settings .roster-tabs,
+  .roster-settings form > .buttons {
+    padding: 10px;
+  }
+  .roster-settings h2 {
+    padding: 10px 10px 0;
+  }
+  .roster-settings .roster-layer {
+    grid-template-columns: 74px 1fr;
+  }
+  .roster-settings button {
+    min-height: 40px;
+    padding: 6px 7px;
+  }
+  .roster-settings .roster-choices label {
+    min-height: 38px;
+  }
+  .roster-settings .roster-pref small {
+    margin: 0 0 4px 8px;
+  }
+}
+.roster-copy-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.roster-copy-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+dialog .roster-copy-options input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+}
+.roster-copy-options ~ .sheet-scroll thead {
+  position: sticky;
+  top: 0;
+}
+.roster-copy-options ~ .sheet-scroll th {
+  padding: 7px;
+}

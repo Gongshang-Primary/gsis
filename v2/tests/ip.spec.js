@@ -210,7 +210,7 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
   const check = (name) => dialog.getByRole('checkbox', { name, exact: true });
   const all = dialog.getByRole('radio', { name: 'All classes', exact: true });
   const choose = dialog.getByRole('radio', { name: 'Choose classes', exact: true });
-  const periods = input('Actual weekly periods');
+  const periods = input('Reference level');
   const title = 'Reading Lab';
   const group = page.locator('tbody tr').filter({ hasText: title });
   const edit = button(group, 'Edit');
@@ -233,7 +233,7 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
     for (const name of ['1A', '1B', '2A', '2B']) {
       await check(name).setChecked(name.endsWith('A'));
     }
-    await periods.fill('4');
+    await periods.selectOption('P2');
   }
 
   await button(page, 'Add TG').click();
@@ -246,14 +246,14 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
   await input('Venue').selectOption(room);
   await expect(dialog).toContainText('P1 2 · P2 4');
   await button(dialog, 'Apply').click();
-  await expect(dialog).toContainText('Enter actual weekly periods');
-  await periods.fill('3');
+  await expect(dialog).toContainText('Choose a reference level');
+  await periods.selectOption('P1');
   await button(dialog, 'Apply').click();
   await expect(field(group, 'name')).toContainText('P1');
   await expect(field(group, 'name')).toContainText('P2');
   await assign(page, field(group, el), 'Chris');
   await save(page);
-  await checkSaved(3);
+  await checkSaved(2);
 
   await edit.click();
   await expect(all).toBeChecked();
@@ -261,16 +261,16 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
   await expect(check('P2')).toBeChecked();
   await expect(input('Subject')).toHaveValue(el);
   await expect(input('Venue')).toHaveValue(room);
-  await expect(periods).toHaveValue('3');
+  await expect(periods).toHaveValue('P1');
   await chooseTwo();
   await button(dialog, 'Cancel').click();
   await expect(page.locator('#dirty')).toBeHidden();
   await expect(button(page, 'Save changes')).toBeDisabled();
-  await checkSaved(3);
+  await checkSaved(2);
 
   await edit.click();
   await expect(all).toBeChecked();
-  await expect(periods).toHaveValue('3');
+  await expect(periods).toHaveValue('P1');
   await chooseTwo();
   await button(dialog, 'Apply').click();
   await save(page);
@@ -283,7 +283,7 @@ test('IP counts a multilevel TG once, keeps its period total and cancels class e
   await expect(check('2B')).not.toBeChecked();
   await expect(input('Subject')).toHaveValue(el);
   await expect(input('Venue')).toHaveValue(room);
-  await expect(periods).toHaveValue('4');
+  await expect(periods).toHaveValue('P2');
   await button(dialog, 'Cancel').click();
 });
 
@@ -291,9 +291,7 @@ test('Info lists form classes in Settings order and repeats a shared TG under ea
   page,
 }) => {
   const { first } = await fixture(page, { tg: true, tall: true, abilities: true });
-  await button(first, 'Rename').click();
-  await page.getByLabel('Class name', { exact: true }).fill('1Z');
-  await button(page, 'Apply').click();
+  await expect(button(first, 'Rename')).toHaveCount(0);
   await button(page, 'Add TG').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('TG name', { exact: true }).fill('Shared EL');
@@ -309,7 +307,7 @@ test('Info lists form classes in Settings order and repeats a shared TG under ea
   await expect(sheets).toHaveCount(6);
   const one = sheets.first();
   await expect(sheets.locator('.class-ability')).toHaveText(['HA', 'MA', 'LA']);
-  await expect(one.locator('tbody td[data-field=name]')).toHaveText(['1Z HA', '1B', 'Shared EL']);
+  await expect(one.locator('tbody td[data-field=name]')).toHaveText(['1A HA', '1B', 'Shared EL']);
   await expect(one.locator('tbody td[data-field=detail]')).toHaveText([
     'Amber',
     'Blue',
@@ -406,7 +404,7 @@ test('Safety Duties validates, saves and prints the weekly roster', async ({ pag
   const second = page.getByLabel('Mon PUDO (AM) 0700–0730', { exact: true });
   await first.selectOption({ label: 'Alex' });
   await second.selectOption({ label: 'Alex' });
-  await expect(button(page, 'Save changes')).toBeDisabled();
+  await expect(button(page, 'Save changes')).toBeEnabled();
   await expect(first).toHaveAttribute('aria-invalid', 'true');
   await second.selectOption({ label: 'Bea' });
   await page.getByLabel('Mon LATE/C 0730–0800').selectOption({ label: 'Alex' });
@@ -534,7 +532,7 @@ test('School Stats shows five read only reports before IP is saved', async ({ pa
   await expect(button(stats, 'Export Excel')).toHaveCount(5);
   await expect(button(stats, 'Import Excel')).toHaveCount(0);
   await expect(stats.locator('table')).toHaveCount(5);
-  await expect(stats.locator('dd')).toHaveText(['77', '0', '3', '0']);
+  await expect(stats.locator('dd')).toHaveText(['77', '0', '77', '3', '25.67']);
   await expect(stats.locator('td input,td button,td select')).toHaveCount(0);
   await stats.getByRole('button', { name: 'Export Excel' }).first().click();
   const download = page.waitForEvent('download');
@@ -579,13 +577,13 @@ test('School Stats counts Form, shared TG and duties once, skips PD and requires
     },
   };
   const r = schoolReport(plan);
-  expect([r.planned, r.actual, r.full, r.demand]).toEqual([22.5, 21.5, 2, 10.75]);
+  expect([r.planned, r.actual, r.full, r.demand]).toEqual([22.5, 21.5, 3, 7.5]);
   expect(r.reports[0][2].at(-1)).toEqual(['Total', 2, 16, 2.5]);
-  expect(r.reports[1][2][0]).toEqual(['Art', 8, 2, 4, '4 periods · 1 FAJT']);
-  expect(r.reports[2][2][0].slice(-2)).toEqual([1.8, 4]);
+  expect(r.reports[1][2][0]).toEqual(['Art', 12, 3, 4, '']);
+  expect(r.reports[2][2][0].slice(-2)).toEqual([3, 4]);
   expect(r.reports[3][2].map((row) => row[0])).toEqual(['a', 'c', 'd']);
-  expect(r.reports[4][2][0][3]).toBe('9.53 – 9.53');
-  expect(r.reports[4][2][0].at(-1)).toBe('10.75 – 12.75');
+  expect(r.reports[4][2][0][3]).toBe('7.05 – 7.05');
+  expect(r.reports[4][2][0].at(-1)).toBe('7.05 – 7.50');
 });
 
 test('Teacher Ttb Load uses the current plan, formula headers and read only cells', async ({ page }) => {
@@ -603,7 +601,7 @@ test('Teacher Ttb Load uses the current plan, formula headers and read only cell
   ).toBeTruthy();
   await expect(grid.locator('td input, td button, td select, td [contenteditable]')).toHaveCount(0);
   await expect(grid.locator('th').filter({ hasText: /^(Delete|R)$/ })).toHaveCount(0);
-  await expect(grid.locator('.load-normal')).toHaveCount(3);
+  await expect(grid.locator('.load-low')).toHaveCount(3);
   await grid.getByRole('button', { name: 'Export Excel' }).click();
   const download = page.waitForEvent('download');
   await button(page, 'Export All').click();

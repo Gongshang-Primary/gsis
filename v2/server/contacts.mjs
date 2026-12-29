@@ -1,4 +1,4 @@
-import { authenticate, loginAction, signIn } from './auth.mjs';
+import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import { Problem, uuid, string } from './classes.mjs';
 import { Members } from './members.mjs';
 import { projection, publishedTeachers } from './contacts-projection.mjs';
@@ -16,7 +16,14 @@ const sharedAssets = new Set([
   'exceljs.min.js',
 ]);
 const reads = new Set(['bootstrap', 'diy', 'data']);
-const writes = new Set(['save-diy', 'save-receipt', 'save-data', 'users', 'save-signature-settings']);
+const writes = new Set([
+  'add-contact',
+  'save-diy',
+  'save-receipt',
+  'save-data',
+  'users',
+  'save-signature-settings',
+]);
 
 export async function contactsFetch(request, env) {
   const url = new URL(request.url),
@@ -41,7 +48,7 @@ export async function contactsFetch(request, env) {
     if (+request.headers.get('Content-Length') > 1000000) return error(413, 'Request too large.');
     const forwarded = new Headers(request.headers);
     forwarded.set('X-Verified-User', JSON.stringify(identity));
-    return env.SCHOOL.getByName('school').fetch(new Request(request, { headers: forwarded }));
+    return schoolStore(env).fetch(new Request(request, { headers: forwarded }));
   }
   if (!get || (path && !sharedAssets.has(path) && !/^contacts[-.][\w.-]+$/.test(path)))
     return error(404, 'Not found.');
@@ -149,14 +156,23 @@ export class Contacts {
     const profiles = new Map(
       [...this.sql.exec('SELECT staff,data FROM contact_profiles')].map((r) => [r.staff, JSON.parse(r.data)]),
     );
+    const extra = [...profiles]
+      .filter(([, p]) => p.directoryName)
+      .map(([staffId, p]) => ({
+        staffId,
+        id: p.directoryId,
+        ttbName: p.directoryName,
+        basicName: p.directoryName,
+        status: 'Active',
+      }));
     if (action === 'bootstrap')
       return {
-        ...projection(this.store, profiles),
+        ...projection(this.store, profiles, extra),
         user: { email, role },
         ...(admin ? { access: this.members.read() } : {}),
         signatureSettings: this.settings(),
       };
-    if (!['diy', 'save-diy', 'save-receipt', 'data', 'save-data'].includes(action))
+    if (!['add-contact', 'diy', 'save-diy', 'save-receipt', 'data', 'save-data'].includes(action))
       throw new Problem('Unknown operation.', 404);
     if (body) {
       if (!uuid(body.requestId)) throw new Problem('Missing save reference.');
@@ -171,14 +187,35 @@ export class Contacts {
     const diy = action.endsWith('diy');
     if (!diy && !admin && (action !== 'data' || role !== 'power'))
       throw new Problem('Administrator access required.', 403);
-    const teachers = publishedTeachers(this.store).filter(
-      (t) => t.staffId && (!diy || profiles.get(t.staffId)?.email === email),
-    );
-    if (diy && teachers.length !== 1)
-      throw new Problem(
-        'Ask a Contacts administrator to link your school email to one published staff record.',
-        403,
+    const current = [...publishedTeachers(this.store), ...extra];
+    if (action === 'add-contact') {
+      const name = string(body.name, 80).trim(),
+        address = validated('email', body.email);
+      if (!name || !address) throw new Problem('Name and school email required.');
+      if (
+        current.some((t) => t.ttbName.toLowerCase() === name.toLowerCase()) ||
+        [...profiles.values()].some((p) => p.email === address)
+      )
+        throw new Problem('Name or email already exists. Check the existing record.', 409);
+      const staffId = crypto.randomUUID();
+      this.sql.exec(
+        'INSERT INTO contact_profiles VALUES(?,?)',
+        staffId,
+        JSON.stringify({ email: address, directoryName: name, directoryId: crypto.randomUUID() }),
       );
+      this.sql.exec(
+        'INSERT INTO contact_receipts VALUES(?,?,?,?,?)',
+        body.requestId,
+        email,
+        action,
+        Date.now(),
+        JSON.stringify([staffId]),
+      );
+      return { saved: true };
+    }
+    const teachers = current.filter((t) => t.staffId && (!diy || profiles.get(t.staffId)?.email === email));
+    if (diy && teachers.length !== 1)
+      throw new Problem('Ask a Contacts administrator to link your school email to one staff record.', 403);
     const names = diy ? diyFields : Object.keys(fields);
     if (['diy', 'data'].includes(action))
       return {

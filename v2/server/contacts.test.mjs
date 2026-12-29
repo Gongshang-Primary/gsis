@@ -121,3 +121,20 @@ test('school sign in uses separate session and challenge cookies and rejects cro
     404,
   );
 });
+test('directory only contacts require admin and survive publication with DIY linked by email', (t) => {
+  const { request, publish, rows } = fixture(t);
+  const item = { email, name: 'Independent', requestId: id() };
+  assert.throws(() => request(reader, 'add-contact', item), /Administrator/);
+  request(admin, 'add-contact', item);
+  request(admin, 'add-contact', item);
+  assert.equal(request(reader, 'bootstrap').people.length, 1);
+  const [self] = request(reader, 'diy').rows;
+  request(reader, 'save-diy', {
+    requestId: id(),
+    changes: [{ id: self.id, field: 'Statutory Name', expected: '', value: 'Test Name' }],
+  });
+  publish(rows);
+  assert.equal(request(reader, 'bootstrap').people.length, 3);
+  assert.equal(request(reader, 'diy').rows[0].values[0], 'Test Name');
+  assert.throws(() => request(admin, 'add-contact', { ...item, requestId: id() }), /exists/);
+});

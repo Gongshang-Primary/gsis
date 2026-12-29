@@ -1,10 +1,22 @@
 # GSiS Deploy V2
 
-This slice covers Plans, Classes, Venues, PAL, Subjects, Subject Load, Subject Type, Subject Specifics, Fortnight Split, Users and Plan history. Other menu destinations are reserved. Each plan owns its data. Copies include saved state only. A publication is a stored V2 snapshot. It does not update V1 Contacts. New Plans start with an independent copy of the school venue register. PAL starts off. Only an Administrator may change it.
+Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Only administrators may change PAL.
+
+## Plans and history
+
+Publish makes a saved revision available immediately to connected modules. Dates are informational. Unsaved edits remain in the editor. Info › Checks lists blockers and warnings for the selected saved plan. Select a page in that list to review the source. Overlapping safety duties block publication. Warnings allow publication.
+
+Use Publications on Plans to republish a previous version without changing the saved draft. On Plans, Undo save and Redo save apply to the most recent eligible edit in the same open tab. Newer saves, locks and permission checks may prevent reversal. A reversal creates a history event. Review Audit › Plan history for the latest 50 events. Load older events as needed. Where available, select the change count to compare previous and current field values.
+
+Administrators use Trash on Plans to recover a deleted plan under a new name. It is a separate draft. The currently published plan cannot be deleted. Recovery points also provide separate drafts from snapshots taken before selected changes, including publication and row removal.
+
+For a private copy, load a plan and select Back up to Drive. Authorise the same school account and wait for Backup verified. The JSON contains staff IDs and notes. The browser checks the file size, checksum and sharing status before showing a link. Keep it private. The backup creates a recovery point in Deploy. Use that point to recover a draft. A standalone JSON file cannot be uploaded through the Excel importer.
 
 ## Excel templates
 
-Each sheet toolbar has separate Import Excel and Export Excel buttons. Export Excel offers Export All, Export Visible and Export Blank. Import Excel opens the workbook picker and preview. Export Blank creates a single worksheet with all headers, including collapsed columns, and no data. Export All includes data. Export Visible respects the current view. Fill in the template outside Deploy, import it on the intended page, review the highlights, then apply and save. Omitted rows remain untouched. Blank editable fields in supplied rows clear values where permitted.
+Editable sheets offer Import Excel and Export Excel. Info sheets are read only. Export Blank supplies headers without data. Export Visible respects the current view. Export All includes every row and column. Full exports of ordered source lists include a hidden _PlanRowId. Keep the hidden column intact when sorting and use a blank template when moving data between plans.
+
+Import a workbook on the matching page and review the preview. Formulas must have cached results saved by Excel. Repair invalid cell values in the preview and choose Check changes. The default import keeps omitted rows. On eligible source sheets, select Replace all before choosing the workbook to remove omitted rows after confirmation. Apply to draft, then save. Undo and Redo retain up to 50 changes in the open settings editor. Saving, discarding or leaving the editor ends this local history.
 
 Use fixed Order for Classes, Subjects and Subject Type. Use Level for Subject Load and unit number for Venues. New ordered rows must continue the sequence. Plans accepts notes for existing plans with Save note per row. Users accepts new accounts for one role per batch with administrator confirmation. Plan history and access history support local workbook comparisons that never write audit records. Layout is a spatial report, not a sheet editor.
 
@@ -18,7 +30,7 @@ Power Users and Administrators can set Class only, TG only or Both for each subj
 
 ### Subject Specifics
 
-Each subject has independent Specialist, Append to name and Offload switches, initially off. Use a plain suffix such as MTL. The UI supplies parentheses. Offload uses a percentage from 0 through 100 or a nonnegative weekly TTB cap in whole or half periods. In Excel enter Yes or No for Specialist, a suffix or blank, and a percentage or a value such as 15.5 periods. Clearing a setting removes it on Save. These settings belong to the Plan and follow subject ID through renames.
+Teaching Subj defaults to Yes. Each subject has independent Specialist, Append to name and Offload switches, initially off. Use a plain suffix such as MTL. The UI supplies parentheses. Offload uses a percentage from 0 through 100 or a nonnegative weekly TTB cap in whole or half periods. In Excel enter Yes or No for Specialist, a suffix or blank, and a percentage or a value such as 15.5 periods. Clearing a setting removes it on Save. These settings belong to the Plan and follow subject ID through renames. Use an optional Specialist family name to combine related subjects, such as TL and HTL. Enable Specialist on at least one member and select it manually on each relevant teacher.
 
 ### Subject Load
 
@@ -62,14 +74,26 @@ Settings › HR › Group Membership is a generated checkbox sheet. Saved appoin
 
 Settings › HR › Offload Factors maps one rule to each selected appointment or group. Groups marked as employment tags appear under Employment. The selector separates matching short names by source. Enter 30 for 30% or import Excel percentages. Weekly caps allow half periods. A referenced appointment or group must be removed from the rules before deletion.
 
-The calculation helper adds matching percentages once per rule, including memberships from appointments. The lowest stated weekly cap applies. Acting alone uses the acting rate, falling back to the regular rate if blank. Direct or substantive matches use the regular rate. An explicit teacher override takes priority. The individual teacher override control remains pending.
+Each matched rule applies once. A substantive appointment takes precedence over an acting appointment for a shared group. For an acting appointment use the acting rate. A blank acting rate defaults to 20% for HOD, zero for SH or Jnr KP, and the regular rate otherwise. Multiply retained percentages together. Two 30% rules retain 49% and give 51% offload. A subject offload applies once when the teacher has periods for that subject. The lowest applicable weekly cap still applies.
+
+Enter a percentage under Teachers to replace the calculated percentage. Custom appears in green. A manual value survives role changes, including a deliberate zero. Clear it to save a blank and use zero until the next appointment or employment edit restores the automatic rate. The plan history records changes. Excel accepts a number, a percentage, Auto, or a blank.
 
 Settings › HR › Exclusions uses one row per teacher in the current Plan. Mark P1 through P6 independently. Import X to exclude and a blank to clear. Match by timetable name. Notes are free text. Status is computed from subject assignments at crossed levels and never imported or saved. Warnings do not block Save. A concurrent change of teacher cannot redirect another planner's draft.
 
-Settings › HR › Teachers generates TTb Names from Basic Name, employment tags, selected specialist suffixes, MK membership and custom modifiers. Basic Names can repeat. TTb Names must be unique within the Plan. Notes accept multiline text up to 4,000 characters and round trip through Excel. The server assigns an internal row key for links and a separate staff ID visible to administrators. Only administrators can delete unlinked teachers.
+Settings › HR › Teachers generates TTb Names from Basic Name, employment tags, selected specialist suffixes, MK membership and custom modifiers. Basic Names can repeat. TTb Names must be unique within the Plan. Notes accept multiline text up to 4,000 characters and round trip through Excel. The server assigns an internal row key for links and a separate staff ID visible to administrators. Only administrators can delete unlinked teachers. Teachers may have no appointment, one appointment or several. Switch Ag. separately for each acting appointment. In Excel separate choices with semicolons and prefix acting roles with Ag. Leave TTb Name and ID blank for a new teacher.
 
-Deploy and Active are current staff. Only Deploy is eligible for lessons. Form teachers sort by level and class order before unassigned Deploy teachers. Active staff sort by first matching group. Inactive staff sort last by TTb Name. IP assignments use teacherId, level (P1 through P6) and subjectId. Form assignments also set formTeacher and classId. Missing assignments are distinguished from an empty list.
+Deploy and Active are current staff. Only Deploy is eligible for lessons. Form teachers sort by level and class order before unassigned Deploy teachers. Active staff sort by first matching group. Inactive staff sort last by TTb Name. IP assignments use teacherId, level (P1 through P6) and subjectId. Form assignments also set formTeacher and classId. Missing assignments are distinguished from an empty list. When a teacher leaves Deploy, review the proposed removal of IP assignments, safety duties and programme placements before saving. Inactive also removes direct reporting links. Use Inactive to retain the contact and staff identity.
 
 Settings › HR › Span of Control uses the Plan's SL group and all Deploy and Active officers. Assignment View and Tree View share reporting lines and a private draft. A move keeps the officer's team together. A detached supervisor's reports remain editable in Teams awaiting assignment. Inactivation or deletion removes only direct links involving that officer. New School Leaders move to Layer 1. The server checks participant eligibility, cycles and the Plan revision. The client reapplies changed lines over newer saved state and flags edits to the same reporting line.
 
 Deploy › Department, Committees, CCAs, PLTs, Events and Duties use the corresponding saved Program columns. Each role accepts multiple Deploy officers. Drag from either roster section, or select a name and click a cell. Click × to remove a placement. The count is distinct officers per column. Moving to another department requires confirmation. Other grids highlight membership in multiple columns in orange. Excel uses one TTb Name per line. Saving checks the Plan revision, current staff, linked groups and changed role locks. Clear placements before removing their source or changing a teacher out of Deploy.
+
+## Reading workload reports
+
+School Stats counts the weekly load of each offered class and TG, including Form, once per assigned teacher and at least once when unfilled. It adds one period for every scheduled Safety Duty. Actual counts only filled assignments. A TG across levels counts once per teacher. Uncovered is the shortfall from planned periods. PD is excluded from all three values.
+
+Schoolwide demand divides planned periods by eligible Deploy headcount. The 4/5 group counts once. School leaders, SENOs, counsellors, UT, FAJT, CAJT and SRE are excluded from this denominator. A zero denominator leaves the demand unavailable.
+
+Teacher Ttb Load adds PD once per distinct PLT to actual occupancy. The default is two periods per PLT. The benchmark is actual occupancy plus the retained fraction times the difference between schoolwide demand and actual occupancy. Apply the lowest weekly cap, round the lower 90% limit down and the upper 110% limit up. Compare occupancy excluding PD against those limits. A breached cap takes priority. Full offload otherwise shows At load.
+
+Specialist figures require a manual subject selection in Teachers. A matching assignment alone cannot label a teacher. A specialist average divides the matching periods by the number of selected teachers with matching periods, including FAJT. Each teacher counts once per family. Offload does not reduce specialist averages. A family with planned periods and no assigned specialist shows a staffing gap. Hover over report headers for the calculation details.

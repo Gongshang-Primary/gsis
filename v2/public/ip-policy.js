@@ -24,10 +24,11 @@ export function classRows(plan) {
 }
 export function rowName(plan, row) {
   const c = plan.classes.find((c) => c.id === row.classId);
-  return row.name || (c ? row.level.slice(1) + (c.short || c.name) : '');
+  return c ? row.level.slice(1) + (c.short || c.name) : row.name || '';
 }
 // A shared TG teaches one weekly load. Blank is distinct from a planned zero.
-export function tgLoad(plan, levels, subjectId) {
+export function tgLoad(plan, levels, subjectId, referenceLevel) {
+  if (referenceLevel && levels.includes(referenceLevel)) levels = [referenceLevel];
   const values = new Set(
     levels.map((level) => normalLoad(plan.loads.find((r) => r.level === level)?.[subjectId] ?? '')),
   );

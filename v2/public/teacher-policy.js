@@ -3,20 +3,24 @@ export const teacherFields = {
   basicName: 'Basic Name',
   appointmentId: 'Appointment',
   acting: 'Ag.',
+  actingIds: 'Acting appointments',
   employmentIds: 'Employment',
   subjectIds: 'Subj modifier',
   status: 'Status',
   notes: 'Notes',
+  manualOffload: 'Offload %',
 };
 export const emptyTeacher = {
   basicName: '',
   custom: '',
   appointmentId: '',
   acting: false,
+  actingIds: '',
   employmentIds: '',
   subjectIds: '',
   status: 'Deploy',
   notes: '',
+  manualOffload: 'auto',
 };
 export const statuses = ['Deploy', 'Active', 'Inactive'];
 export const isActive = (t) => t.status === 'Deploy' || t.status === 'Active';
@@ -30,8 +34,24 @@ export function teacherCatalog(plan) {
   const subjects = plan.subjects.filter((s) => plan.specifics?.[s.id]?.specialist && shortName(s));
   return { appointments, employment, subjects };
 }
+// Keep single appointment plans readable. Mixed roles carry their own acting flags.
+export function rolesOf(row) {
+  const all = ids(row.appointmentId);
+  const acting = row.acting ? all : ids(row.actingIds);
+  return { all, acting, appointments: all.filter((id) => !acting.includes(id)) };
+}
+export function roleLabel(row, items, label = shortName) {
+  const { all, acting } = rolesOf(row);
+  return items
+    .filter((item) => all.includes(item.id))
+    .map((item) => (acting.includes(item.id) ? 'Ag. ' : '') + label(item))
+    .join('; ');
+}
 export function groupIds(row, plan) {
-  return new Set([...(plan.memberships?.[row.appointmentId] ?? []), ...ids(row.employmentIds)]);
+  return new Set([
+    ...ids(row.appointmentId).flatMap((id) => plan.memberships?.[id] ?? []),
+    ...ids(row.employmentIds),
+  ]);
 }
 export function teacherOrder(plan) {
   const classes = new Map(plan.classes.map((r, i) => [r.id, i]));
@@ -95,10 +115,18 @@ export function teacherErrors(rows, plan) {
     if (row.notes.length > 4000 || row.notes.includes('\0'))
       error('notes', 'Use up to 4000 characters for Notes.');
     if (!statuses.includes(row.status)) error('status', 'Choose Deploy, Active or Inactive.');
-    if (row.appointmentId && !catalog.appointments.some((a) => a.id === row.appointmentId))
-      error('appointmentId', 'Select an existing appointment.');
-    if (row.acting && !row.appointmentId) error('appointmentId', 'Choose an appointment for Ag.');
+    const { all, acting } = rolesOf(row);
+    if (
+      (row.acting && (!all.length || row.actingIds)) ||
+      new Set(acting).size !== acting.length ||
+      acting.some((id) => !all.includes(id))
+    )
+      error('appointmentId', 'Choose a selected appointment for Ag.');
+    const manual = row.manualOffload ?? 'auto';
+    if (manual && manual !== 'auto' && (!/^\d+(?:\.\d+)?%?$/.test(manual) || parseFloat(manual) > 100))
+      error('manualOffload', 'Use an offload from 0 to 100%.');
     for (const [field, options] of [
+      ['appointmentId', catalog.appointments],
       ['employmentIds', catalog.employment],
       ['subjectIds', catalog.subjects],
     ]) {

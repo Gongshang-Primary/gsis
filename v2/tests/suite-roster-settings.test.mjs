@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { apply, view } from '../server/suite-roster.mjs';
+test('Roster config moves groups, preserves disabled priorities and applies defaults to new dates', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  let doc = {};
+  const admin = { role: 'admin', email: 'roster@gsps.edu.sg' },
+    viewer = { role: 'user', email: 'example@gsps.edu.sg' };
+  await page.exposeFunction('store', (data, user) => {
+    doc = apply(data, doc, user);
+    return view(doc, user);
+  });
+  await page.route('https://roster.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
+   import {mount} from './suite-roster.js';
+   const root=document.querySelector('main');
+   let mounted;
+   window.start=(user,data)=>{
+     mounted?.destroy();
+     const ctx={data,user,staff:[],save:async data=>{ctx.data=await window.store(data,user)},status:text=>document.querySelector('#status').textContent=text};
+     mounted=mount(root,ctx);
+   };
+   window.start({email:'roster@gsps.edu.sg',role:'admin'},{});
+   </script>`,
+      });
+    await route.fulfill({
+      contentType: path.endsWith('js') ? 'text/javascript' : 'text/css',
+      body: await readFile(new URL('../public' + path, import.meta.url)),
+    });
+  });
+  await page.goto('https://roster.test/');
+  const dialog = page.locator('dialog[open]');
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const field = (name) => dialog.getByLabel(name, { exact: true });
+  const confirm = async (name = 'Save changes') => {
+    await dialog.getByRole('button', { name, exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+  };
+  await click('Manage ad hoc relief');
+  await click('Add row');
+  await field('TTb Name').fill('Today Only');
+  await field('Available periods').fill('2-6');
+  await confirm();
+  assert.equal(Object.values(doc.days)[0].staff[0].baseline, false);
+  await click('Relief');
+  await click('Settings');
+  const count = field('Number of layers');
+  assert.equal(await count.inputValue(), '3');
+  await count.selectOption('4');
+  await dialog.getByText('HOD', { exact: true }).dragTo(dialog.locator('[data-layer="4"]'));
+  assert.match(await dialog.locator('[data-layer="4"]').innerText(), /HOD/);
+  await click('UT');
+  await click('Move UT to layer 2');
+  await click('Layer rules');
+  await field('Daily total periods').fill('9');
+  await field('Lower annual R utilisation').uncheck();
+  await click('Move Lower annual R utilisation down');
+  await click('System rules');
+  await field('Combine cover with a present co-teacher').uncheck();
+  await field('Wildcard pattern').fill('CSV*');
+  await click('Add exclusion pattern');
+  await click('Add employment rule');
+  await dialog.locator('.roster-rule').last().getByLabel('P8', { exact: true }).check();
+  await confirm();
+  const { policy } = doc;
+  assert.deepEqual(policy.layers[3].groups, ['HOD']);
+  assert.ok(policy.layers[1].groups.includes('UT'));
+  assert.equal(policy.layers[0].maxTotal, 9);
+  assert.equal(policy.layers[0].preferenceOrder[1], 'annualUtilisation');
+  assert.ok(!policy.layers[0].preferences.includes('annualUtilisation'));
+  assert.ok(policy.sharedCoverOff.includes('FORM'));
+  assert.ok(policy.noReliefSubjects.includes('CSV*'));
+  assert.ok(policy.employmentRestrictedPeriods.EO.includes(8));
+  await page.getByLabel('Roster date').fill('2099-09-09');
+  await click('Settings');
+  assert.equal(await count.inputValue(), '4');
+  await count.selectOption('1');
+  await confirm();
+  assert.equal(doc.days['2099-09-09'].staff.length, 0);
+  assert.equal(doc.policy.layers.length, 1);
+  assert.equal(doc.policy.layers[0].groups.length, 10);
+  await click('Publish');
+  await confirm('Publish');
+  assert.ok(doc.visibility['2099-09-09']);
+  await click('Hide roster');
+  await confirm('Hide roster');
+  assert.deepEqual(view(doc, viewer).published, {});
+  await page.evaluate(([user, data]) => window.start(user, data), [viewer, view(doc, viewer)]);
+  await click('Request relief');
+  await field('Periods').fill('1-3');
+  await field('Operational note (optional)').fill('Test');
+  await confirm('Submit request');
+  assert.equal(doc.requests[0].status, 'pending');
+  assert.doesNotMatch(await page.locator('main').innerText(), /Approve|Decline|Publish|Settings|Today Only/);
+  await page.evaluate(([user, data]) => window.start(user, data), [admin, view(doc, admin)]);
+  await click('Requests');
+  await click('Approve');
+  await confirm('Approve');
+  assert.equal(doc.requests[0].status, 'approved');
+  await click('Staff');
+  await click('Add row');
+  await field('TTb Name').fill('Base teacher');
+  await field('Annual R given before today').fill('4');
+  await field('Annual R entitlement').fill('60');
+  await field('Weekly R left before today').fill('3');
+  await confirm();
+  const source = await page.getByLabel('Roster date').inputValue();
+  const next = new Date(Date.parse(source) + 86400000).toISOString().slice(0, 10);
+  await page.getByLabel('Roster date').fill(next);
+  await click('Relief');
+  await click('Copy day');
+  assert.match(await dialog.innerText(), /Base teacher/);
+  assert.doesNotMatch(await dialog.innerText(), /Today Only/);
+  assert.ok(!doc.days[next]);
+  if (await field('Carry annual R given and entitlement').isEnabled())
+    await field('Carry annual R given and entitlement').check();
+  await confirm('Confirm copy');
+  assert.equal(doc.days[next].staff.length, 1);
+  assert.equal(doc.days[next].staff[0].name, 'Base teacher');
+  assert.equal(doc.days[next].staff[0].quota, '');
+  await click('Copy day');
+  assert.match(await dialog.innerText(), /empty, unpublished/);
+  await click('Close');
+  await click('On duty SMC');
+  const power = { email: 'smc@gsps.edu.sg', role: 'power' };
+  await field('Power User email addresses, separated by commas').fill(power.email);
+  await confirm();
+  await page.evaluate(([user, data]) => window.start(user, data), [power, view(doc, power)]);
+  assert.doesNotMatch(
+    await page.locator('main').innerText(),
+    /Approve|Decline|Publish|Auto relief|Today Only/,
+  );
+  await click('System config');
+  await confirm();
+  await click('Request relief');
+  await confirm('Submit request');
+  assert.equal(doc.requests.at(-1).by, power.email);
+  await page.getByLabel('Roster date').fill(next);
+  await click('Staff');
+  assert.match(await page.locator('tbody').innerText(), /Base teacher/);
+  await click('Add row');
+  await field('TTb Name').fill('Duty only');
+  await confirm();
+  await page.getByLabel('Roster date').fill(source);
+  assert.doesNotMatch(await page.locator('main').innerText(), /Base teacher|Duty only|Publish/);
+  assert.equal(doc.days[next].staff.length, 2);
+  assert.deepEqual(errors, []);
+});

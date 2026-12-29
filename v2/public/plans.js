@@ -1,6 +1,8 @@
 import { el, button, modal, alias } from './ui.js';
 import { excelButtons } from './excel.js';
 import { sheet } from './table.js';
+import { issues } from './checks.js';
+import { versions, details, driveBackup, reverse, timeSG } from './plan-history.js';
 
 const dates = (p) => [p.start, p.end].filter(Boolean).join(' to ');
 function tools(toolbar, options) {
@@ -68,16 +70,39 @@ function confirmPlan(ctx, action, plan) {
       'p',
       {
         publish:
-          'Publish the saved version to the V2 snapshot? Unsaved edits are excluded. Live V1 Contacts will stay unchanged.',
-        delete: 'Delete this plan and its local history? Independent copies will remain.',
+          'Publish this saved revision immediately to connected modules? Plan dates are informational. Unsaved edits are excluded.',
+        delete:
+          'Move this plan to Trash? Administrators can recover it as a separate draft. Independent copies remain unchanged.',
         refresh: 'Add missing default venues? Existing entries will be kept.',
       }[action],
     ),
   );
+  if (action === 'publish') {
+    const checks = issues(plan);
+    const blocked = checks.filter((r) => r.blocking).length;
+    m.add(el('strong', blocked + ' blockers · ' + (checks.length - blocked) + ' warnings'));
+    if (checks.length) {
+      m.add(
+        el(
+          'p',
+          blocked ? 'Resolve overlapping safety duties before publication.' : 'Warnings allow publication.',
+        ),
+        button('Review checks', () => {
+          m.close();
+          if (ctx.selected !== plan.id) ctx.load(plan.id);
+          ctx.go('Checks');
+        }),
+      );
+    }
+    if (blocked) {
+      m.show();
+      return;
+    }
+  }
   m.submit(label, async () => {
     await ctx.mutate(action, { id: plan.id, revision: plan.revision });
     ctx.status(
-      { publish: 'Snapshot published', delete: 'Plan deleted', refresh: 'Venues refreshed' }[action],
+      { publish: 'Snapshot published', delete: 'Moved to Trash', refresh: 'Venues refreshed' }[action],
     );
   });
   m.show();
@@ -95,6 +120,23 @@ export function plans(root, ctx) {
   if (rows.length) toolbar.append(duplicate);
   toolbar.append(create);
   if (admin && rows.length) toolbar.append(refresh);
+  toolbar.append(button('Publications', () => versions(ctx, 'Publications')));
+  if (admin) {
+    toolbar.append(
+      button('Trash', () => versions(ctx, 'Trash')),
+      button('Recovery points', () => versions(ctx, 'Recovery points')),
+    );
+    if (ctx.plan) {
+      const backup = button('Back up to Drive', () => driveBackup(ctx, ctx.plan));
+      backup.title = 'Back up ' + ctx.plan.name + ' to your private Google Drive';
+      toolbar.append(backup);
+    }
+  }
+  const reversal = ctx.plan && ctx.reversal(ctx.plan);
+  if (reversal)
+    toolbar.append(
+      button(reversal === 'undoSave' ? 'Undo save' : 'Redo save', () => reverse(ctx, ctx.plan, reversal)),
+    );
   const notes = new Map();
   const noteKey = (p) => 'gsis:note:' + ctx.user.email + ':' + p.id;
   const controls = [];
@@ -169,7 +211,7 @@ export function plans(root, ctx) {
     }
     add('Load', () => ctx.load(p.id), ctx.selected === p.id);
     add('Rename / dates', () => editPlan(ctx, 'rename', p));
-    if (admin) {
+    {
       add(
         'Publish',
         () => confirmPlan(ctx, 'publish', p),
@@ -202,7 +244,7 @@ export function plans(root, ctx) {
       label: 'Delete',
       render(p) {
         const b = button('Delete', () => confirmPlan(ctx, 'delete', p), 'danger');
-        controls.push({ b, disabled: p.id === ctx.selected || p.id === published?.id });
+        controls.push({ b, disabled: p.id === published?.id });
         return b;
       },
     });
@@ -289,7 +331,8 @@ export function plans(root, ctx) {
     for (const { b, disabled } of controls) b.disabled = disabled || !ctx.online;
   }
   updateLocks();
-  const stamp = () => ctx.state.plans.map((p) => p.id + ':' + p.revision).join();
+  const stamp = () =>
+    ctx.state.plans.map((p) => p.id + ':' + p.revision).join() + '|' + ctx.state.published?.publishedAt;
   const initial = stamp();
   return {
     update() {
@@ -313,30 +356,62 @@ export function plans(root, ctx) {
 }
 export function audit(root, ctx) {
   const toolbar = el('div', null, 'toolbar');
-  root.append(toolbar);
+  const container = el('section');
+  container.append(toolbar);
+  root.append(container);
   const p = ctx.plan;
-  const columns = ['at', 'actor', 'action', 'detail', 'sourcePlanId'].map((key, i) => ({
+  const fields = ['at', 'actor', 'action', 'detail', 'sourcePlanId'];
+  const columns = fields.map((key, i) => ({
     key,
     label: ['Time (SG)', 'User', 'Action', 'Details', 'Source plan ID'][i],
     private: true,
     sortValue: (r) => r[key],
     pin: !i,
-    value: (r) =>
-      key === 'at'
-        ? new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })
-        : key === 'actor'
-          ? alias(r[key])
-          : r[key],
+    value: (r) => (key === 'at' ? timeSG(r.at) : key === 'actor' ? alias(r[key]) : (r[key] ?? '')),
   }));
-  const table = tools(toolbar, {
-    name: 'Audit',
-    key: 'audit:' + ctx.user.email + ':' + p.id,
-    rows: p.audit.map((e, i) => ({ ...e, id: String(i) })),
-    columns,
-  });
+  columns[3].render = (r) => {
+    const cell = el('div', r.detail || '');
+    if (r.revision && r.count)
+      cell.append(
+        ' ',
+        button(r.count + ' changes', () => details(ctx, p, r)),
+      );
+    return cell;
+  };
+  const events = p.audit.slice();
+  const initial = events[0]?.cursor;
+  let table;
+  function draw(more) {
+    table?.destroy();
+    toolbar.replaceChildren();
+    container.replaceChildren(toolbar);
+    toolbar.append(el('span', events.length + ' events'));
+    if (more) {
+      const older = button('Load older', async () => {
+        older.disabled = true;
+        try {
+          const { events: batch } = await ctx.request('older', { id: p.id, before: events.at(-1).cursor });
+          if (!toolbar.isConnected) return;
+          events.push(...batch);
+          draw(batch.length === 50);
+        } catch (e) {
+          ctx.alert(e.message);
+          older.disabled = false;
+        }
+      });
+      toolbar.append(older);
+    }
+    table = tools(toolbar, {
+      name: 'Audit',
+      key: 'audit:' + ctx.user.email + ':' + p.id,
+      rows: events.map((event, index) => ({ ...event, id: String(event.cursor ?? index) })),
+      columns,
+    });
+  }
+  draw(events.length === 50);
   return {
     update() {
-      if (ctx.plan.revision !== p.revision) ctx.redraw();
+      if (ctx.plan.revision !== p.revision || ctx.plan.audit[0]?.cursor !== initial) ctx.redraw();
     },
     destroy() {
       table.destroy();

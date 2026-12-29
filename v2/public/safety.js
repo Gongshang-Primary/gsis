@@ -144,7 +144,7 @@ export function safety(root, ctx) {
       select.disabled = blocked || !!locked;
       entry.classList.toggle('unfilled', !select.value);
       const invalid = issues.has(entry.dataset.slot) || !!select.selectedOptions[0]?.disabled;
-      missing ||= invalid;
+      missing ||= !!select.selectedOptions[0]?.disabled;
       select.setAttribute('aria-invalid', String(invalid));
       entry.querySelector('.safety-lock').textContent = locked ? alias(locked.email) + ' is editing' : '';
       select.title = invalid
@@ -162,8 +162,12 @@ export function safety(root, ctx) {
       ' of ' +
       count +
       ' unfilled' +
-      (issues.size ? ' · Overlapping duties' : missing ? ' · Check teacher status' : '');
-    status.className = missing ? 'error' : 'muted';
+      (issues.size
+        ? ' · Resolve overlapping duties before publication'
+        : missing
+          ? ' · Check teacher status'
+          : '');
+    status.className = missing || issues.size ? 'error' : 'muted';
     discard.disabled = busy || !dirty();
     save.disabled = blocked || !dirty() || missing;
     print.disabled = missing || conflict;

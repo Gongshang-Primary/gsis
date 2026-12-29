@@ -1,3 +1,5 @@
+import { setup, history, snapshot, changes as recordChanges } from './recovery.mjs';
+import { dutyConflicts } from '../public/safety-policy.js';
 import { defaultSafety, saveSafety } from './safety.mjs';
 import { saveIP, reconcileIP } from './ip.mjs';
 import { officers, spanError } from '../public/span-policy.js';
@@ -15,8 +17,12 @@ import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.
 import { requirePalAdmin } from './pal.mjs';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
-const adminOnly = new Set(['publish', 'delete', 'refresh']);
+const adminOnly = new Set(['delete', 'refresh', 'recover']);
 export const operations = [
+  'recover',
+  'republish',
+  'undoSave',
+  'redoSave',
   ...listKeys,
   'create',
   'duplicate',
@@ -93,7 +99,10 @@ function replacePlacements(plan, { kind, placements }, checkLock) {
 function checkPlacedTeachers(plan) {
   const eligible = new Set(plan.teachers.filter(canDeploy).map((t) => t.id));
   if (plan.safety.some((d) => Object.values(d.teachers).some((id) => !eligible.has(id))))
-    throw new Problem('Remove safety duty assignments before deleting a teacher or changing Deploy status.', 409);
+    throw new Problem(
+      'Remove safety duty assignments before deleting a teacher or changing Deploy status.',
+      409,
+    );
   for (const grid of Object.values(plan.placements)) {
     for (const roles of Object.values(grid)) {
       if (Object.values(roles).some((ids) => ids.some((id) => !eligible.has(id))))
@@ -135,6 +144,7 @@ function metadata(body, fallback, plans) {
 export class Store {
   constructor(sql) {
     this.sql = sql;
+    setup(sql);
     sql.exec('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
@@ -160,10 +170,7 @@ export class Store {
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
     }
-    const byId = new Map(plans.map((p) => [p.id, p]));
-    for (const record of this.sql.exec('SELECT plan, data FROM audit ORDER BY rowid DESC')) {
-      byId.get(record.plan)?.audit.push(JSON.parse(record.data));
-    }
+    if (!internal) for (const p of plans) p.audit = history(this.sql, user, p.id);
     const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
     const published = snapshot ? JSON.parse(snapshot.data) : null;
     if (!internal && user.role !== 'admin') {
@@ -190,6 +197,52 @@ export class Store {
       throw new Problem('Administrator access required.', 403);
     if (body.expectedActor !== user.email) throw new Problem('Account changed. Reload before saving.', 403);
     const { plans, published } = this.read(user, true);
+    if (action === 'recover') {
+      const [entry] = this.sql.exec('SELECT data FROM recovery WHERE id=?', body.point);
+      if (!entry) throw new Problem('Recovery point not found.');
+      const restored = JSON.parse(entry.data);
+      const original = restored.id;
+      restored.id = crypto.randomUUID();
+      restored.name = metadata({ name: body.name }, null, plans).name;
+      restored.revision = 1;
+      this.sql.exec('INSERT INTO plans VALUES(?,?)', restored.id, JSON.stringify(restored));
+      this.sql.exec(
+        'INSERT INTO audit VALUES(?,?)',
+        restored.id,
+        JSON.stringify({
+          actor: user.email,
+          action,
+          sourcePlanId: original,
+          at: new Date().toISOString(),
+          detail: 'Recovered into a separate draft',
+        }),
+      );
+      return this.read(user);
+    }
+    if (action === 'republish') {
+      const [entry] = this.sql.exec('SELECT data FROM publications WHERE rowid=?', body.edition);
+      if (!entry) throw new Problem('Unknown publication.');
+      const edition = JSON.parse(entry.data);
+      if (dutyConflicts(edition.safety ?? []).size)
+        throw new Problem('Resolve overlapping safety duties.', 409);
+      const at = new Date().toISOString();
+      this.sql.exec(
+        'INSERT INTO publications VALUES(?)',
+        JSON.stringify({ ...edition, publishedAt: at, publishedBy: user.email }),
+      );
+      this.sql.exec(
+        'INSERT INTO audit VALUES(?,?)',
+        edition.id,
+        JSON.stringify({
+          actor: user.email,
+          action,
+          sourcePlanId: edition.id,
+          at,
+          detail: 'Republished revision ' + edition.revision,
+        }),
+      );
+      return this.read(user);
+    }
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
     if (
@@ -228,6 +281,7 @@ export class Store {
         throw new Problem('Another user is editing this cell.', 409);
       }
     };
+    const originalState = source ? structuredClone(source) : null;
     let plan = source;
     let detail;
     const reconcile =
@@ -349,11 +403,6 @@ export class Store {
         plan.types = typeRows(plan.subjects, original?.types);
         plan.loads = loadRows(plan.subjects, original?.loads);
         if (original) {
-          this.sql.exec(
-            'INSERT INTO audit(plan, data) SELECT ?, data FROM audit WHERE plan=? ORDER BY rowid',
-            plan.id,
-            original.id,
-          );
           detail = 'Copied ' + original.name + ' at revision ' + original.revision + ' as ' + plan.name;
         } else detail = plan.name;
         break;
@@ -412,7 +461,7 @@ export class Store {
         break;
       }
       case 'teachers': {
-        const changes = mergeTeachers(plan, body.edits, checkLock);
+        const changes = mergeTeachers(plan, body.edits, checkLock, body.clearAssignmentsRevision, user);
         checkPlacedTeachers(plan);
         if (!removed.length && !changes.length) return this.read(user);
         detail = [...removed, ...changes].join('\n');
@@ -497,7 +546,32 @@ export class Store {
         plan.venues = venues;
         break;
       }
+      case 'undoSave':
+      case 'redoSave': {
+        const [saved] = this.sql.exec(
+          'SELECT data FROM reversals WHERE plan=? AND actor=? AND client=? AND revision=? AND operation=?',
+          source.id,
+          user.email,
+          body.clientId || '',
+          source.revision,
+          action,
+        );
+        if (!saved || !body.clientId || locks.some((l) => l.planId === source.id))
+          throw new Problem('No matching session change or plan is being edited.', 409);
+        const previous = JSON.parse(saved.data);
+        if (
+          user.role !== 'admin' &&
+          (previous.palFormTeachers !== plan.palFormTeachers ||
+            previous.teachers.length !== plan.teachers.length)
+        )
+          throw new Problem('Administrator required.', 403);
+        plan = { ...previous, revision: source.revision };
+        detail = action === 'undoSave' ? 'Reverted last session save' : 'Reapplied last session save';
+        break;
+      }
       case 'publish':
+        if (dutyConflicts(plan.safety).size)
+          throw new Problem('Resolve overlapping safety duties before publication.', 409);
         detail = 'Published snapshot of ' + plan.name;
         break;
       case 'delete':
@@ -505,13 +579,31 @@ export class Store {
         if (locks.some((lock) => lock.planId === plan.id))
           throw new Problem('This plan is being edited.', 409);
         this.sql.exec('DELETE FROM plans WHERE id=?', plan.id);
-        this.sql.exec('DELETE FROM audit WHERE plan=?', plan.id);
+        snapshot(this.sql, plan, user, 'Trash');
+        this.sql.exec('DELETE FROM reversals WHERE plan=?', plan.id);
+        this.sql.exec(
+          'INSERT INTO audit VALUES(?,?)',
+          plan.id,
+          JSON.stringify({
+            actor: user.email,
+            action,
+            sourcePlanId: plan.id,
+            at: new Date().toISOString(),
+            detail: 'Moved to Trash',
+          }),
+        );
         return this.read(user);
     }
     if (['teachers', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
       refreshTeachers(plan, true);
     if (reconcile) {
-      const changes = reconcileIP(plan, user, checkLock, prior);
+      const changes = reconcileIP(
+        plan,
+        user,
+        checkLock,
+        prior,
+        action === 'loads' && body.clearUnavailable === true,
+      );
       if (changes.length) detail += '\nIP · ' + changes.join('\nIP · ');
     }
     // A change of status or SL membership affects only the direct links concerned.
@@ -530,8 +622,31 @@ export class Store {
         delete plan.span[id];
       }
     }
+    if (originalState && action !== 'duplicate') {
+      if (
+        action === 'publish' ||
+        body.removals?.length ||
+        body.imported ||
+        body.edits?.length > 1 ||
+        action === 'undoSave' ||
+        action === 'redoSave'
+      )
+        snapshot(this.sql, originalState, user, action);
+      if (body.clientId && action !== 'publish')
+        this.sql.exec(
+          'INSERT OR REPLACE INTO reversals VALUES(?,?,?,?,?,?)',
+          plan.id,
+          user.email,
+          body.clientId,
+          plan.revision + 1,
+          action === 'undoSave' ? 'redoSave' : 'undoSave',
+          JSON.stringify(originalState),
+        );
+    }
     plan.revision++;
     const event = {
+      revision: plan.revision,
+      count: originalState && action !== 'duplicate' ? recordChanges(this.sql, originalState, plan) : 0,
       sourcePlanId: action === 'duplicate' ? source.id : plan.id,
       at: new Date().toISOString(),
       actor: user.email,

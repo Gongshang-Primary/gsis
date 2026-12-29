@@ -428,3 +428,17 @@
 .teacher-load .load-normal { background: #c8efd7; color: #104e33; }
 .teacher-load .load-high { background: #ffd1e0; color: #852143; }
 .teacher-load .load-low { background: #cde7ff; color: #124b78; }
+
+.teacher-role {
+  display:flex;
+  justify-content:space-between;
+  gap:1em;
+  align-items:center;
+}
+.teacher-role label {display:flex; align-items:center; gap:.35em;}
+.teacher-role label:first-child {flex:1;}
+.teacher-grid [data-field='manualOffload'] input {width:7ch; min-width:7ch;}
+.teacher-grid .teacher-custom {outline:2px solid #198159; border-radius:4px; padding:2px;}
+.teacher-custom small {color:#135e40; font-weight:600;}
+.load-grid .sheet-grid tbody tr td[data-load='blank'] {background:#fff2d5;}
+.load-grid .sheet-grid tbody tr td[data-load='zero'] {background:#e3e6e9;}

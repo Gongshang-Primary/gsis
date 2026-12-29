@@ -73,7 +73,7 @@ test('fixed Order, blank rows, private recovery and level totals across filters'
   await page.reload();
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Aster');
-  await expect(name(page, 2)).toBeHidden();
+  await expect(name(page, 2)).toBeVisible();
   await expect(cell(page, 'P1 ability', 1)).toHaveValue('HA');
   await cell(page, 'P1 formed', 1).uncheck();
   await expect(cell(page, 'P1 ability', 1)).toBeDisabled();
@@ -169,7 +169,9 @@ test('Classes Excel respects personal views and validates before staging imports
     'P4',
     'P5',
     'P6',
+    '_PlanRowId',
   ]);
+  expect(sheet.getColumn(10).hidden).toBe(true);
   expect(sheet.getCell('B2').value).toBe('Zephyr');
   expect(sheet.getCell('D2').value).toBe('HA');
   expect(sheet.getCell('I3').value).toBe('Yes');
@@ -185,7 +187,12 @@ test('Classes Excel respects personal views and validates before staging imports
   await upload(page, workbook);
   await button(page, 'Apply to draft').click();
   await expect(cell(page, 'P1 ability', 1)).toHaveValue('MA');
+  await button(page, 'Undo').click();
+  await expect(cell(page, 'P1 ability', 1)).toHaveValue('HA');
+  await button(page, 'Redo').click();
+  await expect(cell(page, 'P1 ability', 1)).toHaveValue('MA');
   await save(page);
+  await expect(button(page, 'Undo')).toBeDisabled();
   await page.reload();
   await openClasses(page);
   await expect(cell(page, 'P1 ability', 1)).toHaveValue('MA');
@@ -235,4 +242,48 @@ test('empty Classes exports a header template and accepts an externally edited c
   await page.reload();
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Rose');
+});
+
+test('Classes Excel keeps row identity, reads cached formulas and repairs invalid values in preview', async ({
+  page,
+}) => {
+  await sample(page);
+  const book = await exportBook(page, 'Export All');
+  const sheet = book.worksheets[0];
+  sheet.getCell('A2').value = 2;
+  sheet.getCell('B2').value = { formula: 'UPPER("azalea")', result: 'AZALEA' };
+  sheet.getCell('D2').value = 'unknown';
+  await upload(page, book);
+  await expect(page.getByRole('alert').filter({ hasText: 'P1 must be blank' })).toBeVisible();
+  await page.getByLabel('P1 in import row 1', { exact: true }).fill('LA');
+  await button(page, 'Check changes').click();
+  await button(page, 'Apply to draft').click();
+  await expect(name(page, 1)).toHaveValue('AZALEA');
+  await expect(cell(page, 'P1 ability', 1)).toHaveValue('LA');
+});
+
+test('Classes Excel removes omitted rows only with explicit replacement and supports undo', async ({
+  page,
+}) => {
+  await sample(page);
+  const book = await exportBook(page, 'Export All');
+  const sheet = book.worksheets[0];
+  sheet.spliceRows(3, 1);
+  await button(page, 'Import Excel').click();
+  await page.getByLabel('Replace all rows, including removal of omitted rows').check();
+  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({
+    name: 'Classes.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  page.once('dialog', (d) => d.accept());
+  await button(page, 'Apply to draft').click();
+  await expect(page.locator('tbody td[data-field="order"]')).toHaveCount(1);
+  await button(page, 'Undo').click();
+  await expect(name(page, 2)).toHaveValue('Aster');
+  await button(page, 'Redo').click();
+  await save(page);
+  await page.reload();
+  await openClasses(page);
+  await expect(page.locator('tbody td[data-field="order"]')).toHaveCount(1);
 });

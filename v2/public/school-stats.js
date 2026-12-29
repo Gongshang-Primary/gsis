@@ -1,4 +1,4 @@
-import { teacherOffload } from "./offloads.js";
+import { effectiveOffload } from "./offloads.js";
 import { allowed, classRows, ftSubject, tgLoad } from "./ip-policy.js";
 import { canDeploy, groupIds, ids, shortName } from "./teacher-policy.js";
 import { dutyTotals } from "./safety-policy.js";
@@ -22,30 +22,31 @@ const supplementary = /^(UT|FAJT|CAJT|SRE)$/;
 function profile(t, plan) {
   const membership = groupIds(t, plan);
   const groups = plan.groups.filter((g) => membership.has(g.id));
-  const role = plan.appointments.find((a) => a.id === t.appointmentId);
+  const titles = plan.appointments
+    .filter((a) => ids(t.appointmentId).includes(a.id))
+    .map(code);
   const tags = groups.map(code);
-  const title = role ? code(role) : "";
+
   const part = tags.some((x) => partTime.test(x));
   const excluded = tags.some((x) => supplementary.test(x));
   const leadership =
     tags.includes("SL") ||
-    /^(P|VP|SENO|SNR SENO|COUNSELLOR|SC)$|^VP\(|SCHOOL COUNSELLOR/.test(title);
-  const { percent, cap } = teacherOffload(plan, {
-    appointments: t.acting ? [] : [t.appointmentId],
-    acting: t.acting ? [t.appointmentId] : [],
-    groups: ids(t.employmentIds),
-  });
+    titles.some((title) =>
+      /^(P|VP|SENO|SNR SENO|COUNSELLOR|SC)$|^VP\(|SCHOOL COUNSELLOR/.test(
+        title,
+      ),
+    );
   return {
     t,
     part,
     excluded,
     leadership,
-    full: !part && !excluded && !leadership,
-    hod: tags.includes("HOD") || /^HOD\b/.test(title),
-    junior: tags.some((x) => /^JNR KP/.test(x)) || /^(SH|LH|AYH)\b/.test(title),
-    fajt: tags.includes("FAJT"),
-    retainedPercent: Math.max(0, 100 - percent),
-    cap: cap ?? Infinity,
+    full: !excluded && !leadership,
+    hod: tags.includes("HOD") || titles.some((title) => /^HOD\b/.test(title)),
+    junior:
+      tags.some((x) => /^JNR KP/.test(x)) ||
+      titles.some((title) => /^(SH|LH|AYH)\b/.test(title)),
+    specialists: [],
     actual: 0,
     form: 0,
     periods: new Map(),
@@ -61,13 +62,14 @@ function mode(values) {
     .sort((a, b) => a - b)
     .join(", ");
 }
-function occupancy(staff, demand, specialist) {
-  const actual = staff.map((p) => p.actual);
+export function benchmark(demand, actual, retainedPercent, cap = Infinity) {
+  return Math.min(cap, actual + (retainedPercent * (demand - actual)) / 100);
+}
+function occupancy(staff, demand) {
+  const actual = staff.map((p) => p.occupancy);
   if (!staff.length) return ["", "", "", "", "", 0];
   const benchmarks = staff.map((p) =>
-    specialist
-      ? p.form + demand
-      : Math.min(p.cap, p.form + (p.retainedPercent * demand) / 100),
+    benchmark(demand, p.occupancy, p.retainedPercent, p.cap),
   );
   return [
     demand == null
@@ -117,8 +119,9 @@ export function schoolReport(plan) {
         (row.classId ? !allowed(plan, row, s) : row.subjectId !== s.id)
       )
         continue;
-      const raw =
-        (!row.classId && row.weeklyPeriods) || tgLoad(plan, scope, s.id);
+      const raw = row.referenceLevel
+        ? tgLoad(plan, [row.referenceLevel], s.id)
+        : (!row.classId && row.weeklyPeriods) || tgLoad(plan, scope, s.id);
       const periods = Number(raw) || 0;
       if (!periods) continue;
       planned += periods * Math.max(1, assigned.length);
@@ -135,7 +138,21 @@ export function schoolReport(plan) {
   }
   const actual = sum(staff.map((p) => p.actual)),
     full = staff.filter((p) => p.full).length;
-  const demand = full ? actual / full : null;
+  const demand = full ? planned / full : null;
+  for (const p of staff) {
+    const rule = effectiveOffload(plan, p.t, p.periods);
+    p.retainedPercent = 100 - rule.percent;
+    p.cap = rule.cap ?? Infinity;
+    p.teams = (plan.plts || [])
+      .filter((g) =>
+        Object.values(plan.placements?.plts?.[g.id] || {}).some((m) =>
+          m.includes(p.t.id),
+        ),
+      )
+      .map((g) => g.name);
+    p.pd = p.teams.length * (plan.pdPeriods ?? 2);
+    p.occupancy = p.actual + p.pd;
+  }
   const category = (s) =>
     ftSubject(s) || code(s) === "FORM"
       ? "Form"
@@ -163,29 +180,42 @@ export function schoolReport(plan) {
     ["HOD", regular.filter((p) => p.hod)],
     ["Jnr KP", regular.filter((p) => p.junior)],
   ];
-  for (const s of subjects.filter((s) => plan.specifics?.[s.id]?.specialist)) {
-    const label = shortName(s);
-    const selected = staff.filter((p) => ids(p.t.subjectIds).includes(s.id));
-    const periods = (p) => p.periods.get(s.id) || 0;
-    const core = selected.filter((p) => periods(p) && !p.fajt);
+  const families = new Map();
+  const specialistGaps = [];
+  for (const s of subjects) {
+    const setting = plan.specifics?.[s.id];
+    const family = setting?.family?.trim();
+    if (!setting?.specialist && !family) continue;
+    const key = family ? "family:" + family.toLowerCase() : "subject:" + s.id;
+    if (!families.has(key))
+      families.set(key, { label: family || shortName(s), members: [] });
+    families.get(key).members.push(s.id);
+  }
+  for (const { label, members } of families.values()) {
+    const tags = members.filter((id) => plan.specifics?.[id]?.specialist);
+    if (!tags.length) continue;
+    const selected = staff.filter((p) =>
+      tags.some((id) => ids(p.t.subjectIds).includes(id)),
+    );
+    const periods = (p) => sum(members.map((id) => p.periods.get(id) || 0));
+    const core = selected.filter((p) => periods(p) > 0);
     included.push({
       label,
       teachers: core.map((p) => p.t.ttbName + " (" + periods(p) + ")"),
     });
-    const extra = selected.filter((p) => periods(p) && p.fajt);
+
     const total = sum(core.map(periods)),
       avg = core.length ? total / core.length : null;
-    specialistAverages.set(s.id, round(avg));
+    for (const id of tags) specialistAverages.set(id, round(avg));
+    const list = members.flatMap((id) => cells.get(id));
+    if (!core.length && list.length) specialistGaps.push(label);
     averages.push([
       label,
       total,
       core.length,
-      round(avg),
-      extra.length
-        ? sum(extra.map(periods)) + " periods · " + extra.length + " FAJT"
-        : "None",
+      avg === null ? "N/A" : round(avg),
+      !core.length && list.length ? "Staffing gap" : "",
     ]);
-    const list = cells.get(s.id);
     const breakdown = shown.map((l) => {
       const values = list.filter((c) => c.level === l).map((c) => c.periods);
       if (!values.length) return "";
@@ -202,22 +232,25 @@ export function schoolReport(plan) {
       ...breakdown,
       sum(list.map((c) => c.periods)),
       core.length,
-      round(sum(core.map((p) => (p.part ? 0.8 : 1)))),
-      round(avg),
+      avg === null ? "N/A" : round(avg),
     ]);
-    for (const p of selected)
+    for (const p of selected) {
+      p.specialists.push({
+        label,
+        periods: periods(p),
+        average: avg === null ? "N/A" : round(avg),
+      });
       individual.push([
         p.t.ttbName,
         label,
         periods(p),
-        round(avg),
+        avg === null ? "N/A" : round(avg),
         avg ? round((100 * periods(p)) / avg) + "%" : "",
       ]);
-    groups.push([label, core, true]);
+    }
+    groups.push([label, core]);
   }
-  const columns = groups.map(([, list, specialist]) =>
-    occupancy(list, demand, specialist),
-  );
+  const columns = groups.map(([, list]) => occupancy(list, demand));
   const measures = [
     "Individual benchmark span",
     "Max",
@@ -234,6 +267,7 @@ export function schoolReport(plan) {
     demand,
     staff,
     specialistAverages,
+    specialistGaps,
     reports: [
       [
         "Assigned subject periods by level",
@@ -247,20 +281,13 @@ export function schoolReport(plan) {
           "Assigned specialist periods",
           "Assigned teachers",
           "Average periods per teacher",
-          "FAJT supplementary",
+          "Status",
         ],
         averages,
       ],
       [
         "Subject specific load",
-        [
-          "Subject",
-          ...shown,
-          "Demand",
-          "Teachers",
-          "Effective capacity",
-          "Specialist average",
-        ],
+        ["Subject", ...shown, "Demand", "Teachers", "Specialist average"],
         loads,
       ],
       [
@@ -304,6 +331,7 @@ export function schoolStats(root, ctx) {
     for (const [label, value] of [
       ["Planned man-periods", planned],
       ["Actual assigned periods", actual],
+      ["Uncovered periods", Math.max(0, planned - actual)],
       ["Full-time teachers", full],
       ["Schoolwide demand", demand == null ? "N/A" : round(demand)],
     ]) {
@@ -316,9 +344,11 @@ export function schoolStats(root, ctx) {
     summary.children[1].title =
       "Assigned IP periods including Form, plus filled safety slots. PD is excluded.";
     summary.children[2].title =
-      "Deploy staff excluding school leaders, SENOs, counsellors, part time staff, UT, FAJT, CAJT and SRE.";
+      "Planned man periods less actual assignments, minimum zero. This total does not locate individual vacancies.";
+    summary.children[3].title =
+      "Each eligible Deploy teacher including 4/5 counts once, even with no assignments. Excludes school leaders, SENOs, counsellors, UT, FAJT, CAJT and SRE.";
     summary.lastChild.title =
-      actual + " assigned periods ÷ " + full + " full-time teachers";
+      planned + " planned periods ÷ " + full + " full-time teachers";
     board.append(summary);
     for (const [name, headers, data] of reports) {
       const panel = el("section"),

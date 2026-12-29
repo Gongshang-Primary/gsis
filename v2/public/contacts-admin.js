@@ -1,4 +1,4 @@
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 import { subjects } from './contacts-signature.js';
@@ -54,8 +54,26 @@ export function renderProfiles(root, state, { api, status, refresh }) {
   async function start() {
     const { rows, fields, editable } = await api('data');
     if (disposed) return;
+    if (editable)
+      root.append(
+        button('Add contact', () => {
+          if (changed.size) return status('Save changes first.');
+          const dialog = modal('Add contact');
+          dialog.add(
+            el('p', 'This creates a directory entry only. Published staff already appear automatically.'),
+          );
+          const name = dialog.field('Display name'),
+            email = dialog.field('GSPS email', '', 'email'),
+            requestId = crypto.randomUUID();
+          dialog.submit('Add contact', async () => {
+            await api('add-contact', { name: name.value, email: email.value, requestId });
+            await refresh();
+          });
+          dialog.show();
+        }),
+      );
     if (!rows.length) {
-      status('No published staff to display.');
+      status('No staff to display.');
       return;
     }
     const bar = el('div', null, 'toolbar'),

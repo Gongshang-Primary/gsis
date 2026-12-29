@@ -1,8 +1,8 @@
-import { groupIds, isActive, normal, shortName } from './teacher-policy.js';
+import { roleLabel, groupIds, isActive, normal, shortName } from './teacher-policy.js';
 
 export function officers(plan) {
   const sl = plan.groups.find((g) => normal(shortName(g)) === 'sl');
-  const roles = new Map(plan.appointments.map((a) => [a.id, shortName(a)]));
+
   return new Map(
     plan.teachers
       .filter(isActive)
@@ -11,7 +11,7 @@ export function officers(plan) {
         {
           id: t.id,
           name: t.ttbName,
-          role: (t.acting ? 'Ag. ' : '') + (roles.get(t.appointmentId) || ''),
+          role: roleLabel(t, plan.appointments),
           leader: !!sl && groupIds(t, plan).has(sl.id),
         },
       ])

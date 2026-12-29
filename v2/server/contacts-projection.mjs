@@ -1,5 +1,5 @@
 import { ftSubject, rowName } from '../public/ip-policy.js';
-import { groupIds, ids, isActive, normal, shortName } from '../public/teacher-policy.js';
+import { roleLabel, groupIds, ids, isActive, normal, shortName } from '../public/teacher-policy.js';
 
 const programmes = {
   dept: 'departments',
@@ -60,8 +60,6 @@ function teachingAssignments(plan, people) {
 }
 
 function contact(teacher, plan, profile = {}) {
-  const appointment = plan.appointments?.find((row) => row.id === teacher.appointmentId);
-  const acting = teacher.acting && appointment ? 'Ag. ' : '';
   const member = groupIds(teacher, plan);
   const groups = (plan.groups ?? [])
     .filter((g) => member.has(g.id))
@@ -75,8 +73,8 @@ function contact(teacher, plan, profile = {}) {
     basicName: teacher.basicName,
     status: teacher.status,
     active: 'Y',
-    role: appointment ? acting + shortName(appointment) : '',
-    formalRole: appointment?.name ? acting + appointment.name : '',
+    role: roleLabel(teacher, plan.appointments || []),
+    formalRole: roleLabel(teacher, plan.appointments || [], (a) => a.name),
     groups,
     mk: groups.some((g) => normal(g) === 'mk') ? 'MK' : '',
     employment: (plan.groups ?? [])
@@ -104,12 +102,12 @@ function contact(teacher, plan, profile = {}) {
   };
 }
 
-export function projection(store, profiles = new Map()) {
+export function projection(store, profiles = new Map(), extra = []) {
   const plan = publication(store);
   const people = new Map();
-  for (const teacher of plan?.teachers ?? []) {
+  for (const teacher of [...(plan?.teachers ?? []), ...extra]) {
     if (!isActive(teacher)) continue;
-    people.set(teacher.id, contact(teacher, plan, teacher.staffId && profiles.get(teacher.staffId)));
+    people.set(teacher.id, contact(teacher, plan ?? {}, teacher.staffId && profiles.get(teacher.staffId)));
   }
   return {
     planName: plan?.name ?? '',

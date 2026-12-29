@@ -104,9 +104,9 @@ test('IP checks row identity, teacher eligibility, subject types, form conflicts
   second.teachers[ft] = [a];
   assert.throws(() => save(rows), /form teacher/i);
   second.teachers[ft] = [b];
-  first.name = 'Custom';
+  assert.throws(() => save([{ ...first, name: 'Custom' }, ...rows.slice(1)]), /Settings/);
   first.venueId = venueId;
-  for (const field of ['venueId', 'name', ft]) {
+  for (const field of ['venueId', ft]) {
     const lock = { planId: f.plan.id, rowId: first.id, field, email: 'peer@example.test' };
     assert.throws(() => apply('ip', { rows }, planner, [lock]), { status: 409 });
   }
@@ -161,7 +161,8 @@ test('PAL manual changes and TG deletion require admin. Derived teachers follow 
   rows[0].teachers[ft] = [a];
   save();
   apply('pal', { enabled: false }, admin);
-  assert.deepEqual(effective(), [b]);
+  assert.deepEqual(effective(), [b, a]);
+  assert.deepEqual(f.plan.ip.rows[0].teachers[pal], [b, a]);
 });
 
 test('IP blocks destructive settings changes and reconciles unformed classes and removed venues', (t) => {
@@ -265,13 +266,16 @@ test('one multi level TG covers all selected levels once and inherits only a con
   assert.equal(f.plan.ip.rows.at(-1).weeklyPeriods, '');
   assert.throws(() => setLoads('4', '5'), /different subject loads/);
   group.weeklyPeriods = '3.5';
+  assert.throws(save, /Use Subject Load/);
+  group.weeklyPeriods = '';
+  group.referenceLevel = 'P1';
   save();
   setLoads('4', '5');
-  assert.equal(assignment().weeklyPeriods, '3.5');
-  group.weeklyPeriods = '';
+  assert.equal(assignment().weeklyPeriods, '4');
+  delete group.referenceLevel;
   assert.throws(save, /different subject loads/);
   assert.throws(() => setLoads('4', 'n/a'), { status: 409 });
-  assert.equal(assignment().weeklyPeriods, '3.5');
+  assert.equal(assignment().weeklyPeriods, '4');
   const copy = apply('duplicate', { name: 'Teaching group copy' }).plans.at(-1);
   assert.deepEqual(copy.ip, f.plan.ip);
 });
@@ -282,6 +286,7 @@ test('TG scope checks formed class keys, every level, eligible subject, period u
   const group = teachingGroup(f);
   const save = (patch) => apply('ip', { rows: [...rows, { ...group, ...patch }] });
   for (const patch of [
+    { referenceLevel: 'P6' },
     { levels: [] },
     { levels: ['P1', 'P1'] },
     { levels: ['P1', 'P7'] },
@@ -321,7 +326,7 @@ test('changing a shared TG respects PAL permissions and locks even when assignme
   const save = (user, locks) => apply('ip', { rows: [...rows, group] }, user, locks);
   assert.throws(() => save(planner), { status: 403 });
   save(admin);
-  group.weeklyPeriods = '2';
+  group.referenceLevel = 'P2';
   assert.throws(() => save(planner), { status: 403 });
   for (const field of ['name', pal]) {
     assert.throws(
@@ -330,7 +335,7 @@ test('changing a shared TG respects PAL permissions and locks even when assignme
     );
   }
   save(admin);
-  assert.equal(f.plan.ip.assignments[0].weeklyPeriods, '2');
+  assert.equal(f.plan.ip.rows.at(-1).referenceLevel, 'P2');
 });
 
 test('legacy TG rows keep assignments and the all classes shortcut works before subjects are set up', (t) => {
@@ -350,4 +355,64 @@ test('legacy TG rows keep assignments and the all classes shortcut works before 
     () => apply('ip', { rows: [...rows, { ...empty, weeklyPeriods: '2' }] }),
     /Choose a TG subject/,
   );
+});
+
+test('n/a needs explicit confirmation to remove assignments and a shared TG', (t) => {
+  const f=fixture(t), {apply,rows,a,el}=f;
+  rows[0].teachers[el]=[a];
+  apply('ip',{rows:[...rows,teachingGroup(f)]});
+  const edits=[{id:f.plan.loads[0].id,values:{[el]:'n/a'}}];
+  assert.throws(()=>apply('loads',{edits}),{status:409});
+  assert.equal(f.plan.ip.assignments.length,2);
+  apply('loads',{edits,clearUnavailable:true});
+  assert.equal(f.plan.ip.assignments.length,0);
+  assert.ok(f.plan.ip.rows.every(row=>row.classId));
+});
+
+test('legacy TG override survives unrelated edits until replaced with Subject Load', async (t) => {
+  const {saveIP} = await import('./ip.mjs');
+  const f=fixture(t), {apply,rows}=f;
+  apply('ip',{rows:[...rows,teachingGroup(f)]});
+  const plan=f.plan;
+  plan.ip.rows.at(-1).weeklyPeriods='3.5';
+  const input=structuredClone(plan.ip.rows);
+  input[0].venueId=f.venueId;
+  saveIP(plan,input,admin,()=>{});
+  assert.equal(plan.ip.assignments[0].weeklyPeriods,'3.5');
+  input.at(-1).weeklyPeriods='';
+  saveIP(plan,input,admin,()=>{});
+  assert.equal(plan.ip.assignments[0].weeklyPeriods,'');
+});
+
+test('Checks reports uncovered lessons and duties, only overlaps block publication', async (t) => {
+  const {issues}=await import('../public/checks.js');
+  const f=fixture(t), {apply,rows,a,b,el}=f;
+  rows[0].teachers[el]=[a,b];
+  apply('ip',{rows});
+  assert.ok(issues(f.plan).some(r=>r.page==='Subject Load' && r.label.includes('EL')));
+  apply('loads',{edits:[{id:f.plan.loads[0].id,values:{[el]:'2'}}]});
+  const plan=f.plan;
+  plan.safety=[
+    {id:'a',name:'Door',start:'07:00',end:'07:30',days:['Mon','Wed'],teachers:{Mon:a}},
+    {id:'b',name:'Gate',start:'07:20',end:'08:00',days:['Mon'],teachers:{Mon:a}},
+  ];
+  plan.exclusions=[{teacherId:a,P1:true}];
+  plan.splits={['P1:'+el]:{ws:'0.5'}};
+  const result=issues(plan);
+  assert.equal(result.filter(r=>r.blocking).length,2);
+  assert.ok(result.some(r=>r.page==='Exclusions' && r.label.includes('P1 EL')));
+  assert.ok(result.some(r=>r.page==='Fortnight Split' && r.label.includes('0.5')));
+  assert.ok(result.some(r=>r.page==='IP' && r.label.includes('1B') && r.label.includes('EL (2)')));
+  assert.ok(result.some(r=>r.page==='School Stats' && r.label.includes('3 uncovered')));
+  plan.safety[1].teachers.Mon=b;
+  assert.ok(issues(plan).every(r=>!r.blocking));
+});
+
+test('split pattern accepts half weekly blocks but only whole fortnight blocks', async () => {
+  const {splitError}=await import('../public/split-policy.js');
+  assert.equal(splitError('wt','1.5'),'');
+  assert.equal(splitError('wd','.5'),'');
+  assert.ok(splitError('ws','0.25'));
+  assert.ok(splitError('ft','1.5'));
+  assert.equal(splitError('fd','1'),'');
 });

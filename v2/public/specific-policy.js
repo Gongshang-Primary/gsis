@@ -3,8 +3,9 @@ export const specificFields = {
   specialist: 'Specialist',
   suffix: 'Append to name',
   offload: 'Offload',
+  family: 'Specialist family',
 };
-export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null };
+export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null, family: null };
 export const isSpecificFlag = (key) => typeof emptySpecific[key] === 'boolean';
 export function specificRows(plan) {
   return plan.subjects.map((s, i) => ({
@@ -20,6 +21,10 @@ export function specificError(field, value) {
   if (isSpecificFlag(field)) return typeof value === 'boolean' ? '' : 'Choose Yes or No.';
   if (value === null) return '';
   if (typeof value !== 'string') return 'Enter a value.';
+  if (field === 'family')
+    return value.trim() && value.length <= 80 && !/[\0\r\n]/.test(value)
+      ? ''
+      : 'Enter a family name up to 80 characters.';
   if (field === 'suffix')
     return value.trim() && value.length <= 200 && !/[()\r\n\0]/.test(value)
       ? ''

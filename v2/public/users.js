@@ -5,7 +5,7 @@ import { excelButtons } from './excel.js';
 const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const roleName = (role) => roles[role] || 'No access';
 
-function rolePicker(dialog, current, contacts) {
+function rolePicker(dialog, current, contacts, suite) {
   const label = el('label', current ? 'New role' : 'Role');
   const select = el('select');
   for (const [role, name] of Object.entries(roles)) {
@@ -19,7 +19,9 @@ function rolePicker(dialog, current, contacts) {
       'p',
       contacts
         ? 'All school accounts can use Contacts. Power Users can view staff details.'
-        : 'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
+        : suite
+          ? 'Access applies only to this module.'
+          : 'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
       'muted',
     ),
   );
@@ -43,6 +45,7 @@ export function users(root, ctx) {
     root.append(el('p', 'Only admins can manage users.', 'muted'));
     return { update() {}, destroy() {} };
   }
+  const suite = ctx.module && !['contacts', 'deploy'].includes(ctx.module);
   const contacts = ctx.module === 'contacts';
   const { members, history, revision } = ctx.state.access;
   const admins = members.filter((m) => m.role === 'admin').length;
@@ -82,11 +85,13 @@ export function users(root, ctx) {
             'p',
             contacts
               ? 'This account will keep standard school access.'
-              : 'This user will lose access to Deploy.',
+              : suite
+                ? 'This user will lose access to this module.'
+                : 'This user will lose access to Deploy.',
           ),
         );
     }
-    const picker = remove ? null : rolePicker(m, member?.role, contacts);
+    const picker = remove ? null : rolePicker(m, member?.role, contacts, suite);
     if (imported) {
       emails.value = imported.emails.join('; ');
       picker.value = imported.role;

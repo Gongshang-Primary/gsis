@@ -1,7 +1,6 @@
 import { button, el, modal } from './ui.js';
 import { rowName, ftSubject, palSubject, tgLoad } from './ip-policy.js';
 import { normal } from './teacher-policy.js';
-import { normalLoad } from './load-policy.js';
 import { permitsSubject } from './type-policy.js';
 
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
@@ -16,8 +15,8 @@ export function tgSummary(plan, rows, r) {
         .filter(Boolean)
         .join(', ') || r.level;
   const subject = plan.subjects.find((s) => s.id === r.subjectId);
-  const load = r.weeklyPeriods || (subject ? tgLoad(plan, list, r.subjectId) : '');
-  return [scope, subject?.short, load ? load + ' / week' : ''].filter(Boolean).join(' · ');
+  const load = r.weeklyPeriods || (subject ? tgLoad(plan, list, r.subjectId, r.referenceLevel) : '');
+  return [scope, subject?.short, r.referenceLevel, load ? load + ' / week' : ''].filter(Boolean).join(' · ');
 }
 
 function choice(text, type, checked, change) {
@@ -78,7 +77,7 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
   const assigned = Object.keys(existing?.teachers ?? {});
   const subject = el('select'),
     venue = el('select'),
-    periods = el('input');
+    reference = el('select');
   const options = el('div', null, 'tg-fields'),
     hint = el('p', null, 'tg-hint'),
     summary = el('p', null, 'tg-summary');
@@ -90,10 +89,8 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
   for (const v of plan.venues)
     if (v.unit) venue.add(new Option(v.unit + (v.name ? ' · ' + v.name : ''), v.id));
   venue.value = existing?.venueId ?? source?.venueId ?? '';
-  periods.inputMode = 'decimal';
-  periods.value = existing?.weeklyPeriods ?? '';
-  periods.placeholder = 'Use Subject Load';
-  options.append(field('Subject', subject), field('Venue', venue), field('Actual weekly periods', periods));
+  const sourceLevel = field('Reference level', reference);
+  options.append(field('Subject', subject), field('Venue', venue), sourceLevel);
   m.add(levelsBar, scope, classes, options, hint, summary);
   function counts() {
     const n = whole ? formed().length : picked().length;
@@ -107,27 +104,26 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
         (whole ? '  ·  Includes future classes' : '')
       : 'Select one or more levels.';
   }
+  let preferred = existing?.referenceLevel || '';
   function updateLoad() {
-    const subjectId = subject.value;
-    const use = subjectId && selected.size;
-    const inherited = use ? tgLoad(plan, selectedLevels(), subjectId) : '';
-    const override = periods.value.trim();
-    const load = override || inherited;
+    const list = selectedLevels(),
+      key = subject.value;
+    const differing = key && list.length && tgLoad(plan, list, key) === null;
+    sourceLevel.hidden = list.length < 2 || !key;
+    reference.replaceChildren(new Option(differing ? 'Choose reference level' : 'Common load', ''));
+    for (const l of list) reference.add(new Option(l, l));
+    reference.value = list.includes(preferred) ? preferred : '';
+    const options = list.map((l) => l + ' ' + (tgLoad(plan, [l], key) || 'blank')).join(' · ');
     hint.textContent = !subjects.length
       ? 'Enable TG only or Both in Settings › Program › Subject Type.'
-      : !use
-        ? 'Choose levels and a subject to see the weekly load.'
-        : subject.selectedOptions[0].disabled
-          ? 'Subject is unavailable at one or more selected levels.'
-          : load
-            ? (override ? 'Actual' : 'Subject Load') + ' · ' + load + ' periods per teacher, counted once.'
-            : inherited === null
-              ? 'Weekly loads differ. Enter the actual periods for this group.'
-              : 'Leave blank to follow Subject Load.';
-    if (use && (inherited === null || override)) {
-      const details = selectedLevels().map((l) => l + ' ' + (tgLoad(plan, [l], subjectId) || 'blank'));
-      hint.textContent = details.join(' · ') + '. ' + hint.textContent;
-    }
+      : !key || !list.length
+        ? ''
+        : subject.selectedOptions[0]?.disabled
+          ? 'Subject unavailable at a selected level.'
+          : options + (differing && !reference.value ? ' · Choose a reference level.' : '');
+    if (existing?.weeklyPeriods)
+      hint.textContent +=
+        ' · Applying replaces the old ' + existing.weeklyPeriods + ' period override with Subject Load.';
     counts();
   }
   function refresh() {
@@ -161,7 +157,10 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
     updateLoad();
   }
   subject.onchange = updateLoad;
-  periods.oninput = updateLoad;
+  reference.onchange = () => {
+    preferred = reference.value;
+    updateLoad();
+  };
   refresh();
   if (existing) {
     const del = button(
@@ -191,11 +190,14 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
       throw Error('Choose a subject available at every selected level.');
     if (subjectId && assigned.some((id) => id !== subjectId))
       throw Error('Remove the existing teacher assignments before changing subject.');
-    const weeklyPeriods = normalLoad(periods.value);
-    if (weeklyPeriods === null || weeklyPeriods === 'n/a') throw Error('Use a whole number or half periods.');
-    if (!subjectId && weeklyPeriods) throw Error('Choose a subject for the weekly periods.');
-    if (subjectId && !weeklyPeriods && tgLoad(plan, lv, subjectId) === null)
-      throw Error('Enter actual weekly periods because the selected levels have different loads.');
+    const referenceLevel = lv.length > 1 && subjectId ? reference.value : '';
+    if (subjectId && tgLoad(plan, lv, subjectId, referenceLevel) === null)
+      throw Error('Choose a reference level because the selected levels have different loads.');
+    if (
+      existing?.weeklyPeriods &&
+      !confirm('Replace the old ' + existing.weeklyPeriods + ' period override with Subject Load?')
+    )
+      return;
     apply({
       id: existing?.id ?? crypto.randomUUID(),
       name: label,
@@ -205,7 +207,8 @@ export function groupDialog({ plan, rows, source, existing, admin, apply, remove
       levels: lv,
       allClasses: whole,
       classKeys: whole ? [] : picked().map((c) => c.id),
-      weeklyPeriods,
+      weeklyPeriods: '',
+      ...(referenceLevel ? { referenceLevel } : {}),
       subjectId,
       venueId: venue.value,
       teachers: existing?.teachers ?? {},

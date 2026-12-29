@@ -1,0 +1,85 @@
+import { el, button } from './ui.js';
+import { users } from './users.js';
+const app = location.pathname.split('/').filter(Boolean).at(-1);
+const label =
+  { roster: 'Roster', venues: 'Venues', calendar: 'Calendar', layout: 'Layout' }[app] || app.toUpperCase();
+const root = document.querySelector('#content'),
+  bar = document.querySelector('#suite-actions'),
+  account = document.querySelector('#account');
+const status = (message) => {
+  const node = document.querySelector('#connection');
+  node.title = node.textContent = message;
+};
+document.title = 'GSiS ' + label;
+document.querySelector('#brand').textContent = document.title;
+document.querySelector('#path').textContent = '› ' + label;
+async function api(action, body) {
+  const res = await fetch(
+    './api/' + action,
+    body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : {},
+  );
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error || 'Request failed.');
+  return result;
+}
+account.onclick = async () => {
+  await api('logout', {});
+  location.replace('/v2/');
+};
+window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
+window.addEventListener('offline', () => status('Offline · changes are not saved'));
+window.addEventListener('online', () => status('Connected · check for changes'));
+async function start() {
+  const state = await api('state'),
+    { user } = state;
+  const ctx = {
+    ...state,
+    state,
+    module: app,
+    online: true,
+    staff: state.staff || [],
+    venues: state.venues || [],
+    status,
+    alert: status,
+    save: async (data) => {
+      try {
+        const saved = await api('save', { expectedActor: user.email, revision: ctx.revision, data });
+        ctx.data = saved.data;
+        ctx.revision = saved.revision;
+        status('Saved');
+      } catch (e) {
+        status(e.message);
+        throw e;
+      }
+    },
+    mutate: async (_, change) => {
+      state.access = await api('members', { ...change, expectedActor: user.email });
+      status('Access updated');
+      draw(true);
+    },
+    redraw: () => draw(true),
+  };
+  account.textContent = user.email ? user.email + ' · Sign out' : 'Staff sign in';
+  if (!user.email) account.onclick = () => location.assign('./signin');
+  const mod = await import(
+    './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
+  );
+  let page;
+  function draw(access = false) {
+    page?.destroy?.();
+    root.replaceChildren();
+    bar.replaceChildren(
+      el('h1', access ? 'Users' : label),
+      button('Refresh', () => location.reload()),
+    );
+    if (user.role === 'admin') bar.append(button(access ? 'Back to ' + label : 'Users', () => draw(!access)));
+    page = access ? users(root, ctx) : mod.mount(root, ctx);
+  }
+  status(
+    !user.email ? 'Public view' : { admin: 'Administrator', power: 'Power User', user: 'User' }[user.role],
+  );
+  draw();
+}
+start().catch((error) => status(error.message));

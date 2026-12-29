@@ -15,9 +15,9 @@ import { palTeachers, requirePalAdmin } from './pal.mjs';
 const byId = (rows) => new Map(rows.map((r) => [r.id, r]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const scopeKeys = ['levels', 'allClasses', 'classKeys', 'subjectId', 'weeklyPeriods'];
+const scopeKeys = ['levels', 'allClasses', 'classKeys', 'subjectId', 'weeklyPeriods', 'referenceLevel'];
 
-function teachingScope(raw, formed) {
+function teachingScope(raw, formed, previous) {
   const { levels, allClasses, classKeys, subjectId } = raw;
   if (
     !Array.isArray(levels) ||
@@ -45,12 +45,32 @@ function teachingScope(raw, formed) {
   if (typeof raw.weeklyPeriods !== 'string' || weeklyPeriods === null || weeklyPeriods === 'n/a')
     throw new Problem('Enter whole or half weekly periods, or leave blank to inherit.');
   if (!subjectId && weeklyPeriods) throw new Problem('Choose a TG subject before setting weekly periods.');
-  return { levels, allClasses, classKeys, subjectId, weeklyPeriods };
+  const referenceLevel = raw.referenceLevel;
+  if (referenceLevel !== undefined && (!subjectId || !levels.includes(referenceLevel)))
+    throw new Problem('Choose a selected level as the TG reference.');
+  // Keep a previously saved manual override until its owner applies the TG editor.
+  if (
+    weeklyPeriods &&
+    (!previous ||
+      previous.weeklyPeriods !== weeklyPeriods ||
+      referenceLevel ||
+      !same(previous.levels, levels) ||
+      previous.subjectId !== subjectId)
+  )
+    throw new Problem('Use Subject Load instead of manually setting TG periods.');
+  return {
+    levels,
+    allClasses,
+    classKeys,
+    subjectId,
+    weeklyPeriods,
+    ...(referenceLevel ? { referenceLevel } : {}),
+  };
 }
 
 function checkLoad(plan, row, subjectId) {
-  if (row.weeklyPeriods === '' && tgLoad(plan, row.levels, subjectId) === null)
-    throw new Problem(row.name + ' has different subject loads. Enter its actual weekly periods first.');
+  if (row.weeklyPeriods === '' && tgLoad(plan, row.levels, subjectId, row.referenceLevel) === null)
+    throw new Problem(row.name + ' has different subject loads. Choose its reference level in IP first.');
 }
 
 function validateRows(plan, input) {
@@ -67,6 +87,8 @@ function validateRows(plan, input) {
     const { id, level, classId, classIds, venueId } = raw;
     seen.add(id);
     const name = string(raw.name ?? '');
+    if (classId && name && name !== existing.get(id)?.name)
+      throw new Problem('Change class names in Settings › Program › Classes.');
     if (typeof level !== 'string' || !/^P[1-6]$/.test(level)) throw new Problem('Choose P1 through P6.');
     if (!Array.isArray(classIds) || new Set(classIds).size !== classIds.length)
       throw new Problem('Choose distinct source classes.');
@@ -82,10 +104,10 @@ function validateRows(plan, input) {
     if (venueId !== '' && !venues.has(venueId)) throw new Problem('Choose a venue from this Plan.');
     if (!raw.teachers || typeof raw.teachers !== 'object' || Array.isArray(raw.teachers))
       throw new Problem('Expected teachers by subject.');
-    const row = { id, level, classId, classIds, name, venueId, teachers: {} };
+    const row = { id, level, classId, classIds, name: classId ? '' : name, venueId, teachers: {} };
     const previous = existing.get(id);
     if (scopeKeys.some((key) => Object.hasOwn(raw, key))) {
-      Object.assign(row, teachingScope(raw, formed));
+      Object.assign(row, teachingScope(raw, formed, previous));
       if (row.subjectId !== '') {
         const subject = subjects.get(row.subjectId);
         if (!subject || !allowed(plan, row, subject))
@@ -154,7 +176,8 @@ function project(plan, rows) {
           classId,
           ...(!classId && {
             levels: row.levels ?? [level],
-            weeklyPeriods: row.weeklyPeriods || tgLoad(plan, row.levels ?? [level], subjectId),
+            weeklyPeriods:
+              row.weeklyPeriods || tgLoad(plan, row.levels ?? [level], subjectId, row.referenceLevel),
           }),
           subjectId,
           teacherId,
@@ -180,7 +203,7 @@ function describe(row, source) {
     const subject = source.subjects.find((s) => s.id === row.subjectId);
     labels.push(
       subject?.short || subject?.name || 'No selected subject',
-      row.weeklyPeriods || 'Inherited load',
+      row.weeklyPeriods || row.referenceLevel || 'Inherited load',
     );
   }
   return labels.join(' ');
@@ -249,7 +272,7 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
 
 // Reconcile the same revision as the Settings write. Settings may not silently
 // discard a staffed subject or turn an existing assignment into a PAL/FT one.
-export function reconcileIP(plan, user, checkLock, prior) {
+export function reconcileIP(plan, user, checkLock, prior, clearUnavailable = false) {
   const priorSubjects = byId(prior.subjects);
   const defaults = classRows(plan);
   const formed = byId(defaults);
@@ -257,7 +280,15 @@ export function reconcileIP(plan, user, checkLock, prior) {
   const staff = byId(plan.teachers.filter(canDeploy));
   const venues = byId(plan.venues);
   const saved = byId(plan.ip.rows);
-  const retained = plan.ip.rows.filter((row) => !row.classId || formed.has(row.id));
+  const unavailable = (row, key) =>
+    clearUnavailable &&
+    (row.levels ?? [row.level]).some((level) => plan.loads.find((l) => l.level === level)?.[key] === 'n/a');
+  const retained = structuredClone(
+    plan.ip.rows.filter(
+      (row) => (!row.classId || formed.has(row.id)) && !(row.subjectId && unavailable(row, row.subjectId)),
+    ),
+  );
+  const target = byId(retained);
   for (const row of retained) {
     if (row.classKeys?.some((key) => !formed.has(key)))
       throw new Problem(
@@ -272,9 +303,17 @@ export function reconcileIP(plan, user, checkLock, prior) {
   }
   for (const { rowId, subjectId, teacherId } of plan.ip.assignments) {
     const row = saved.get(rowId);
-    if (row.classId && !formed.has(rowId)) continue;
+    if (!target.has(rowId)) continue;
+    if (unavailable(row, subjectId)) {
+      delete target.get(rowId).teachers[subjectId];
+      continue;
+    }
     const subject = subjects.get(subjectId);
     const previous = priorSubjects.get(subjectId);
+    if (!plan.palFormTeachers && row.classId && subject && palSubject(subject)) {
+      const ids = (target.get(rowId).teachers[subjectId] ??= []);
+      if (!ids.includes(teacherId)) ids.push(teacherId);
+    }
     if (
       !subject ||
       !allowed(plan, row, subject) ||

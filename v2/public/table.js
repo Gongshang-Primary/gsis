@@ -56,7 +56,8 @@ function matches(c, r, filter) {
   );
 }
 
-// The caller supplies a user and table scoped key. Only view preferences persist.
+// Views last for this page visit only, including redraws of an existing grid.
+const visits = new WeakMap();
 export function sheet(container, { key, columns, rows, defaultOrder, afterLayout, sessionView, includeRow }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
@@ -69,16 +70,11 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   const body = table.createTBody();
   const records = new Map();
   const headers = new Map();
-  const storageKey = 'gsis.sheet.' + key;
+  const visit = visits.get(container);
   const previousLeft = container.querySelector('.sheet-scroll')?.scrollLeft || 0;
-  // A caller supplied view keeps private search terms in memory for this session only.
-  const view = sessionView ?? { hidden: [], filters: {}, sort: null };
-  try {
-    const saved = !sessionView && JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(saved?.hidden) && saved.filters) Object.assign(view, saved);
-  } catch {
-    /* Storage unavailable. Keep the view in memory. */
-  }
+  const view = sessionView ??
+    (visit?.key === key ? visit?.view : null) ?? { hidden: [], filters: {}, sort: null };
+  visits.set(container, { key, view });
   let displayed = [],
     temporary = null,
     popup;
@@ -230,21 +226,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       'translateY(' + Math.max(0, Math.min(inset - top, height - header.offsetHeight)) + 'px)';
   }
 
-  function persist() {
-    popup?.close();
-    if (sessionView) return;
-    try {
-      const filters = { ...view.filters };
-      for (const c of columns) if (c.private) delete filters[c.key];
-      localStorage.setItem(storageKey, JSON.stringify({ ...view, filters }));
-    } catch {
-      /* In memory only. */
-    }
-  }
   function collapse(c, fold) {
     view.hidden = view.hidden.filter((k) => k !== c.key);
     if (fold) view.hidden.push(c.key);
-    persist();
+    popup?.close();
     layout();
     headers.get(c).firstChild.focus({ preventScroll: true });
   }
@@ -287,7 +272,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       );
     footer(panel, () => {
       view.hidden = [...hiddenKeys];
-      persist();
+      popup?.close();
       layout();
     });
   }
@@ -303,7 +288,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     const colours = [...new Set(source.map((r) => colour(c, r)))];
     const sort = (options) => {
       view.sort = options && { key: c.key, ...options };
-      persist();
+      popup?.close();
       applyView();
     };
     const sortColour = select('Sort by colour', colours);
@@ -327,7 +312,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       panel.append(
         button('Clear filter', () => {
           delete view.filters[c.key];
-          persist();
+          popup?.close();
           applyView();
         }),
       );
@@ -381,7 +366,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
           values: restricted ? [...chosen] : null,
         };
       } else delete view.filters[c.key];
-      persist();
+      popup?.close();
       applyView();
     });
   }

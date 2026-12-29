@@ -1,3 +1,5 @@
+import { extra } from './recovery.mjs';
+import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
 import { teacherFields } from '../public/teacher-policy.js';
 import { exclusionFields } from '../public/exclusions.js';
 import { offloadFields } from '../public/offloads.js';
@@ -6,7 +8,7 @@ import { splitFields } from '../public/split-policy.js';
 import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
-import { authenticate, loginAction, signIn } from './auth.mjs';
+import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { Store, operations } from './store.mjs';
@@ -19,6 +21,16 @@ const prefix = '/deploy/api/';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
+    if (url.pathname === '/v2/' || url.pathname === '/') return env.ASSETS.fetch(new URL('/home', url));
+    if (url.pathname.startsWith('/v2/')) {
+      url.pathname = url.pathname.slice(3);
+      const name = url.pathname.split('/')[1];
+      if (!isApp(name)) return fail('Unknown module.', 404);
+      return suiteFetch(new Request(url, request), env, name);
+    }
+    const app = url.pathname.split('/')[1];
+    if (isApp(app)) return suiteFetch(request, env, app);
     if (url.pathname === '/contacts' || url.pathname.startsWith('/contacts/'))
       return contactsFetch(request, env);
     if (url.pathname !== '/deploy' && !url.pathname.startsWith('/deploy/')) return fail('Not found.', 404);
@@ -42,7 +54,7 @@ export default {
         return fail('Origin rejected.', 403);
       const headers = new Headers(request.headers);
       headers.set('X-Verified-User', JSON.stringify(identity));
-      return env.SCHOOL.getByName('school').fetch(new Request(request, { headers }));
+      return schoolStore(env).fetch(new Request(request, { headers }));
     }
     if (!['GET', 'HEAD'].includes(request.method)) return fail('Method not allowed.', 405);
     url.pathname = url.pathname.slice('/deploy'.length) || '/';
@@ -60,6 +72,8 @@ export default {
   },
 };
 
+const matchesSession = (id, module) =>
+  module ? id.startsWith((module === true ? 'contacts' : module) + ':') : !id.includes(':');
 const lockDuration = 15_000;
 const same = (a, b) => a.planId === b.planId && a.rowId === b.rowId && a.field === b.field;
 
@@ -71,20 +85,24 @@ export class School extends DurableObject {
       'CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL)',
     );
     this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
+    this.suite = ctx.storage.transactionSync(() => new Suite(this.sql, env));
     this.store = new Store(ctx.storage.sql);
     this.contacts = ctx.storage.transactionSync(() => new Contacts(this.sql, this.store, env));
   }
 
   entryRole(email, contacts = false) {
+    if (typeof contacts === 'string') return this.suite.role(contacts, email);
     if (contacts) return this.contacts.role(email);
     const role = this.members.role(email);
     return mayEnter(role) ? role : null;
   }
   state(user, data = this.store.read(user)) {
-    return user.role === 'admin' ? { ...data, access: this.members.read() } : data;
+    return user.role === 'admin'
+      ? { ...data, googleClientId: this.env.GOOGLE_CLIENT_ID, access: this.members.read() }
+      : data;
   }
   createSession(id, email, challenge, exp, contacts = false) {
-    if (id.startsWith('contacts:') !== contacts || !this.entryRole(email, contacts)) return false;
+    if (!matchesSession(id, contacts) || !this.entryRole(email, contacts)) return false;
     this.sql.exec('DELETE FROM auth_sessions WHERE exp <= ?', Math.floor(Date.now() / 1000));
     return (
       this.sql
@@ -99,7 +117,7 @@ export class School extends DurableObject {
     );
   }
   lookupSession(id, contacts = false) {
-    if (id.startsWith('contacts:') !== contacts) return null;
+    if (!matchesSession(id, contacts)) return null;
     const row =
       this.sql
         .exec(
@@ -121,6 +139,8 @@ export class School extends DurableObject {
   async fetch(request) {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
+    const [, app, api, op] = url.pathname.split('/');
+    if (isApp(app) && api === 'api') return suiteRequest(this, request, { user, sessionId }, app, op);
     if (url.pathname.startsWith('/contacts/api/')) {
       const action = url.pathname.slice('/contacts/api/'.length);
       try {
@@ -157,7 +177,8 @@ export class School extends DurableObject {
       if (sessionId) response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;
     }
-    if (action !== 'users' && !operations.includes(action)) return fail('Not found.', 404);
+    const lookup = ['older', 'details', 'points', 'backup', 'editions'].includes(action);
+    if (!lookup && action !== 'users' && !operations.includes(action)) return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
     if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')))
       return fail('JSON required.', 415);
@@ -177,10 +198,7 @@ export class School extends DurableObject {
         const changed = this.ctx.storage.transactionSync(() => {
           const emails = this.members.apply(user.email, body);
           for (const email of emails)
-            this.sql.exec(
-              "UPDATE auth_sessions SET email='' WHERE email=? AND id NOT LIKE 'contacts:%'",
-              email,
-            );
+            this.sql.exec("UPDATE auth_sessions SET email='' WHERE email=? AND instr(id, ':')=0", email);
           return emails;
         });
         for (const ws of this.ctx.getWebSockets()) {
@@ -190,6 +208,7 @@ export class School extends DurableObject {
         if (changed.includes(user.email)) return json({ signedOut: true });
         return json(this.state(user));
       }
+      if (lookup) return json(this.ctx.storage.transactionSync(() => extra(this.sql, user, action, body)));
       const locks = this.locks();
       const state = this.ctx.storage.transactionSync(() => this.store.apply(user, action, body, locks));
       this.send({ type: 'changed' });

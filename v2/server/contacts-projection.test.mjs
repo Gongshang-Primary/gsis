@@ -136,7 +136,7 @@ test('published classes, PAL, multi level TG, appointment and programme membersh
     classKeys: [],
     allClasses: true,
     subjectId: el,
-    weeklyPeriods: '2',
+    weeklyPeriods: '',
     venueId: '',
     teachers: { [el]: [teacher.id] },
   });

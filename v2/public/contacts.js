@@ -119,11 +119,11 @@ function show(next) {
   $('#refresh').hidden = view === 'diy';
   const ctx = { temp, api, status, refresh: (saved = true) => load(saved) };
   if (view === 'directory') {
-    if (!temp && !state.deploymentAvailable) {
+    if (!temp && !state.deploymentAvailable && !state.people.length) {
       const empty = el('section', null, 'empty');
       empty.append(
         el('h2', 'No published Plan'),
-        el('p', 'The directory will appear when a Deploy administrator publishes a Plan.'),
+        el('p', 'Publish a Deploy plan or add contacts in Contact profiles to populate the directory.'),
       );
       root.append(empty);
       return;

@@ -1,32 +1,42 @@
-import { schoolReport, pd } from './school-stats.js';
+import { schoolReport, pd, benchmark } from './school-stats.js';
 import { ftSubject, rowName, classRows } from './ip-policy.js';
-import { ids, shortName, teacherOrder } from './teacher-policy.js';
+import { shortName, teacherOrder } from './teacher-policy.js';
 import { sheet } from './table.js';
 import { excelExport } from './excel.js';
 import { button, el } from './ui.js';
 
-export function loadBand(demand, actual, retainedPercent) {
-  if (demand == null) return { range: '', status: '' };
-  const target = actual + (retainedPercent * (demand - actual)) / 100;
+export function loadBand(demand, actual, retainedPercent, extra = 0, cap = Infinity) {
+  const overCap = actual > cap;
+  if (demand == null) return { range: '', status: overCap ? 'Over cap' : '' };
+  const target = benchmark(demand, actual, retainedPercent, cap);
+  const comparable = actual - extra;
   // Avoid expanding exact integer limits through floating point noise.
   const low = Math.floor((target * 9) / 10 + 1e-9);
-  const high = Math.ceil((target * 11) / 10 - 1e-9);
+  const high = Math.min(cap, Math.ceil((target * 11) / 10 - 1e-9));
   return {
     range: low + ' – ' + high,
-    status: actual < low ? 'Underload' : actual > high ? 'Overload' : 'At load',
+    status: overCap
+      ? 'Over cap'
+      : retainedPercent === 0
+        ? 'At load'
+        : comparable < low
+          ? 'Underload'
+          : comparable > high
+            ? 'Overload'
+            : 'At load',
   };
 }
 
 const form = (s) => ftSubject(s) || shortName(s).toUpperCase() === 'FORM';
 const field = (key, label, tooltip) => ({ key, label, tooltip, value: (r) => r[key], excel: (r) => r[key] });
-const pills = { 'At load': 'normal', Overload: 'high', Underload: 'low' };
+const pills = { 'At load': 'normal', Overload: 'high', 'Over cap': 'high', Underload: 'low' };
 function columnsFor(subjects) {
   return [
     {
       ...field(
         'name',
         'TTb Name',
-        'Compare occupancy with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. Without offload the target is schoolwide demand.',
+        'Compare occupancy excluding PD with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. At 100% offload show At load. A weekly cap on full occupancy takes priority.',
       ),
       pin: true,
       render: (r) => {
@@ -43,7 +53,7 @@ function columnsFor(subjects) {
     field(
       'range',
       'Offloaded Range',
-      'Target = (1 − OF) × (D − A) + A. OF is the stacked appointment, group and employment offload, up to 100%. D is School Stats assigned periods excluding PD ÷ full time Deploy teachers. A is TTb Occupancy. Round 90% down and 110% up. Blank when demand is unavailable.',
+      'Target = (1 − OF) × (D − A) + A. OF combines retained fractions from role, group, employment and subject rules, unless overridden. D is planned periods excluding PD ÷ eligible Deploy headcount (4/5 counts once). A includes PD. Apply the lowest weekly cap. Round 90% down and 110% up. Blank when demand is unavailable.',
     ),
     field('form', 'Form periods', 'Sum of weekly Form periods assigned to this teacher.'),
     field(
@@ -62,7 +72,7 @@ function columnsFor(subjects) {
     field(
       'average',
       'Specialist average',
-      'School Stats specialist periods ÷ assigned specialist teachers for each subject. Excludes supplementary FAJT and applies no offload.',
+      'School Stats specialist periods ÷ assigned specialist teachers for each subject. Count each manually tagged teacher with matching periods once, including FAJT. No offload applied.',
     ),
     ...subjects.map((s) => ({
       key: 'subject-' + s.id,
@@ -77,7 +87,7 @@ function columnsFor(subjects) {
 }
 
 export function teacherReport(plan) {
-  const { staff, demand, specialistAverages } = schoolReport(plan);
+  const { staff, demand } = schoolReport(plan);
   const subjects = [...plan.subjects].sort((a, b) => Number(form(b)) - Number(form(a)));
   const source = new Map([...classRows(plan), ...(plan.ip?.rows || [])].map((r) => [r.id, r]));
   const codes = new Map(staff.map((p) => [p.t.id, new Map()]));
@@ -93,12 +103,8 @@ export function teacherReport(plan) {
     .sort((a, b) => order(a.t, b.t))
     .map((p) => {
       const { t } = p;
-      const teams = (plan.plts || [])
-        .filter((g) => Object.values(plan.placements?.plts?.[g.id] || {}).some((m) => m.includes(t.id)))
-        .map((g) => g.name);
+      const { teams, pd: extra, occupancy: actual } = p;
       const assignments = codes.get(t.id);
-      const extra = teams.length * (plan.pdPeriods ?? 2);
-      const actual = p.actual + extra;
       let teaching = 0;
       for (const s of subjects) {
         if (pd(s)) {
@@ -108,22 +114,18 @@ export function teacherReport(plan) {
         const n = p.periods.get(s.id) || 0;
         if (!form(s) && plan.specifics?.[s.id]?.teaching !== false) teaching += n;
       }
-      const selected = ids(t.subjectIds);
-      const tags = subjects.filter((s) => specialistAverages.has(s.id) && selected.includes(s.id));
       return {
         id: t.id,
         name: t.ttbName,
         actual,
-        ...loadBand(demand, actual, p.retainedPercent),
+        ...loadBand(demand, actual, p.retainedPercent, extra, p.cap),
         form: p.form,
         teaching,
         duties: p.duties,
         pd: extra,
-        specialist: tags.map(shortName).join('\n'),
-        periods: tags.map((s) => p.periods.get(s.id) || 0).join('\n'),
-        average: tags
-          .map((s) => (specialistAverages.get(s.id) === '' ? 'N/A' : specialistAverages.get(s.id)))
-          .join('\n'),
+        specialist: p.specialists.map((x) => x.label).join('\n'),
+        periods: p.specialists.map((x) => x.periods).join('\n'),
+        average: p.specialists.map((x) => x.average).join('\n'),
         codes: assignments,
       };
     });

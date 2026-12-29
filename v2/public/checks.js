@@ -1,0 +1,171 @@
+import { button, el } from './ui.js';
+import { sheet } from './table.js';
+import { excelExport } from './excel.js';
+import { classRows, rowName, tgLoad, allowed } from './ip-policy.js';
+import { exclusionStatus } from './exclusions.js';
+import { dutyConflicts, slotKey, timeRange } from './safety-policy.js';
+import { splitRows, mismatch } from './split-policy.js';
+import { pd, schoolReport } from './school-stats.js';
+import { loadBand } from './teacher-load.js';
+
+export function issues(plan) {
+  const result = [];
+  function add(page, label, blocking = false) {
+    result.push({ page, label, blocking });
+  }
+  const names = new Map(plan.teachers.map((t) => [t.id, t.ttbName]));
+  const conflicts = dutyConflicts(plan.safety);
+  for (const slot of plan.safety) {
+    const open = [];
+    for (const day of slot.days) {
+      const teacher = slot.teachers[day];
+      if (!teacher) open.push(day);
+      if (conflicts.has(slotKey(slot.id, day)))
+        add(
+          'Safety Duties',
+          names.get(teacher) + ' · overlapping duty on ' + day + ' · ' + slot.name + ' ' + timeRange(slot),
+          true,
+        );
+    }
+    if (open.length)
+      add('Safety Duties', slot.name + ' ' + timeRange(slot) + ' · unfilled on ' + open.join(', '));
+  }
+  for (const row of plan.exclusions || []) {
+    const warning = exclusionStatus(row, plan);
+    if (warning) add('Exclusions', names.get(row.teacherId) + ' · ' + warning);
+  }
+  const report = schoolReport(plan);
+  if (!report.full) add('Teachers', 'No eligible full time teachers. Schoolwide demand is unavailable.');
+  if (report.planned > report.actual)
+    add(
+      'School Stats',
+      report.planned -
+        report.actual +
+        ' uncovered weekly periods, including open safety duties. PD excluded.',
+    );
+  for (const name of report.specialistGaps || [])
+    add('Teachers', name + ' · no manually tagged specialist has a matching assignment.');
+  const allocated = new Set((plan.ip?.assignments || []).map((a) => a.rowId + ':' + a.subjectId));
+  // Use projected assignments including automatic PAL. Blank loads are unknown, not zero.
+  const rows = new Map(classRows(plan).map((r) => [r.id, r]));
+  for (const row of plan.ip?.rows || []) rows.set(row.id, row);
+  const shared = new Map();
+  for (const row of rows.values()) {
+    const name = rowName(plan, row);
+    if (row.venueId && row.classId) {
+      if (!shared.has(row.venueId)) shared.set(row.venueId, []);
+      shared.get(row.venueId).push(name);
+    }
+    if (row.weeklyPeriods)
+      add(
+        'IP',
+        name +
+          ' · existing manual load of ' +
+          row.weeklyPeriods +
+          ' periods. Edit the TG to use Subject Load.',
+      );
+    const vacant = [],
+      missing = [];
+    for (const subject of plan.subjects) {
+      if (pd(subject)) continue;
+      const assigned = allocated.has(row.id + ':' + subject.id);
+      if (!assigned && (row.classId ? !allowed(plan, row, subject) : row.subjectId !== subject.id)) continue;
+      const load =
+        row.weeklyPeriods || tgLoad(plan, row.levels ?? [row.level], subject.id, row.referenceLevel);
+      const label = subject.short || subject.name;
+      if (assigned && (load === '' || load == null)) missing.push(label);
+      if (!assigned && Number(load) > 0) vacant.push(label + ' (' + load + ')');
+    }
+    if (vacant.length) add('IP', name + ' · no teacher assigned for ' + vacant.join(', '));
+    if (missing.length)
+      add(
+        'Subject Load',
+        name + ' · no weekly load for assigned ' + missing.join(', ') + '. Totals exclude these periods.',
+      );
+  }
+  for (const [id, list] of shared)
+    if (list.length > 1)
+      add(
+        'IP',
+        (plan.venues.find((v) => v.id === id)?.unit || 'Venue') +
+          ' · shared by form classes ' +
+          list.join(', '),
+      );
+  for (const row of splitRows(plan)) {
+    for (const weekly of row.enabled ? [true, false] : [true]) {
+      const warning = mismatch(row, weekly);
+      if (warning)
+        add('Fortnight Split', row.label + (weekly ? ' weekly' : ' fortnightly') + ' · ' + warning);
+    }
+  }
+  for (const p of report.staff) {
+    const { status, range } = loadBand(report.demand, p.occupancy, p.retainedPercent, p.pd, p.cap);
+    if (!status || status === 'At load') continue;
+    const comparison =
+      status === 'Over cap'
+        ? p.occupancy + ' periods, cap ' + p.cap
+        : p.occupancy - p.pd + ' excluding PD, range ' + range;
+    add('Teacher Ttb Load', p.t.ttbName + ' · ' + status + ' · ' + comparison);
+  }
+  return result.sort((a, b) => Number(b.blocking) - Number(a.blocking));
+}
+
+export function checks(root, ctx) {
+  const summary = el('div', null, 'toolbar teacher-load');
+  summary.setAttribute('role', 'status');
+  const bar = el('div', null, 'toolbar'),
+    grid = el('div');
+  root.append(summary, bar, grid);
+  let key, table;
+  function update() {
+    const plan = ctx.plan;
+    const nextKey = plan.id + ':' + plan.revision;
+    if (nextKey === key) return;
+    key = nextKey;
+    table?.destroy();
+    const rows = issues(plan).map((r, id) => ({
+      ...r,
+      id,
+      status: r.blocking ? 'Blocks publication' : 'Warning',
+    }));
+    const blocked = rows.filter((r) => r.blocking).length;
+    summary.replaceChildren(
+      el(
+        'strong',
+        blocked ? blocked + ' duty slots block publication' : 'No publication blockers',
+        'load-pill ' + (blocked ? 'load-high' : 'load-normal'),
+      ),
+      el('span', rows.length - blocked + ' warnings · You can publish with warnings. Checks use saved data.'),
+    );
+    bar.replaceChildren();
+    grid.replaceChildren();
+    if (!rows.length) return;
+    const columns = [
+      {
+        key: 'status',
+        label: 'Status',
+        value: (r) => r.status,
+        render: (r) => {
+          const wrap = el('span', null, 'teacher-load');
+          wrap.append(el('span', r.status, 'load-pill ' + (r.blocking ? 'load-high' : 'load-low')));
+          return wrap;
+        },
+      },
+      {
+        key: 'page',
+        label: 'Open page',
+        value: (r) => r.page,
+        render: (r) => button(r.page, () => ctx.go(r.page)),
+      },
+      { key: 'label', label: 'Check', value: (r) => r.label },
+    ];
+    table = sheet(grid, { key: ['checks', ctx.user.email, plan.id].join(':'), rows, columns });
+    bar.append(
+      button('Compact', () => table.compact()),
+      button('Columns', (e) => table.columnsMenu(e.currentTarget)),
+      excelExport({ name: 'Checks', rows, columns, sheet: table }),
+    );
+  }
+  update();
+  return { update, destroy: () => table?.destroy() };
+}

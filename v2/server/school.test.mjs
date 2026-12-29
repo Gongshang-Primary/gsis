@@ -55,14 +55,14 @@ test('local credentials and forged email headers fail away from loopback', async
   );
 });
 
-test('permissions, version conflicts, copied audit, venue snapshot and frozen publication', async () => {
+test('permissions, version conflicts, fresh audit, venue snapshot and frozen publication', async () => {
   await api('create', { name: 'Wrong account', expectedActor: kp }, 403);
   const [p] = (await api('create', { name: 'First', start: '2027-01-02', note: 'Hello' }, 200, true)).plans;
   assert.equal(p.audit[0].actor, kp);
   assert.equal(p.venues.length, 143);
   await api('create', { name: ' first ' }, 400);
   await api('create', { name: 'Other', start: '2027-02-29' }, 400);
-  for (const op of ['publish', 'refresh', 'delete']) await api(op, p, 403, true);
+  for (const op of ['refresh', 'delete']) await api(op, p, 403, true);
   const [fresh] = (await api('refresh', p)).plans;
   assert.deepEqual(fresh.venues, p.venues);
   await api('rename', { ...p, name: 'Stale' }, 409);
@@ -70,9 +70,10 @@ test('permissions, version conflicts, copied audit, venue snapshot and frozen pu
   assert.equal(copied.note, 'Hello');
   assert.equal(copied.start, p.start);
   assert.deepEqual(copied.venues, fresh.venues);
-  assert.deepEqual(copied.audit.slice(1), fresh.audit);
+  assert.equal(copied.audit.length, 1);
   assert.equal(copied.audit[0].sourcePlanId, original.id);
-  const { published, plans } = await api('publish', original);
+  const { published, plans } = await api('publish', original, 200, true);
+  assert.equal(published.publishedBy, kp);
   assert.equal(published.id, p.id);
   await api('delete', plans[0], 409);
   const state = await api('note', { ...plans[0], note: 'Edited' });
@@ -345,7 +346,7 @@ test('fortnight edits are atomic, independent and follow the subject ID', async 
   const key = 'P1:' + el;
   const save = (values, status = 200) => api('splits', { id, edits: [{ id: key, values }] }, status, true);
   await save({ wt: '2', wd: '2', ws: '5', enabled: true, fd: '1', remarks: 'LSP' });
-  for (const invalid of ['-1', '1.5', '201', 'abc']) await save({ remarks: 'bad', ws: invalid }, 400);
+  for (const invalid of ['-1', '1.25', '201', 'abc']) await save({ remarks: 'bad', ws: invalid }, 400);
   await save({ target: '99' }, 400);
   await save({ enabled: false });
   const updated = (await api('loads', { id, edits: [{ id: loads[0].id, values: { [el]: 15 } }] })).plans.at(
@@ -517,7 +518,7 @@ test('HR offload rules stack once per group, support caps and allow custom value
   await save([...rules, { ...rules[0], id: crypto.randomUUID() }], 400);
   const plan = (await save(rules)).plans.at(-1);
   const teacher = { appointments: [a.id], groups: [one, two] };
-  assert.deepEqual(teacherOffload(plan, teacher), { percent: 30, cap: 15.5, custom: false });
+  assert.deepEqual(teacherOffload(plan, teacher), { percent: 27.1, cap: 15.5, custom: false });
   assert.equal(teacherOffload(plan, { acting: [a.id] }).percent, 0);
   assert.equal(teacherOffload(plan, { acting: [a.id], groups: [one] }).percent, 10);
   const actingPlan = structuredClone(plan);
@@ -788,7 +789,7 @@ test('deployment grids validate Plan links and replace only the selected saved g
   assert.deepEqual(result.published.placements, copy.placements);
 });
 
-test('IP WebSocket locks protect class venue, name and subject while other fields remain editable', async (t) => {
+test('IP rejects class renames and WebSocket locks protect class venue and subject', async (t) => {
   const { classRows } = await import('../public/ip-policy.js');
   const { id } = (await api('create', { name: 'IP locks' })).plans.at(-1);
   const entry = { ...blank(), name: 'Ruby', short: 'R' };
@@ -804,12 +805,13 @@ test('IP WebSocket locks protect class venue, name and subject while other field
   const rows = classRows(plan),
     first = rows[0],
     el = plan.subjects[1].id;
-  for (const field of ['name', 'venueId', el]) {
+  await api('ip', {id, revision: plan.revision, rows:[{...first, name:'1 Ruby'}]}, 400, true);
+  for (const field of ['venueId', el]) {
     const target = { rowId: first.id, planId: id, field };
     socket.send(JSON.stringify({ ...target, type: 'lock' }));
     await receive((m) => m.locks?.some((l) => l.rowId === first.id && l.field === field));
     if (field === el) first.teachers[el] = [plan.teachers[0].id];
-    else first[field] = field === 'name' ? '1 Ruby' : plan.venues[0].id;
+    else first[field] = plan.venues[0].id;
     const body = { id, revision: plan.revision, rows };
     await api('ip', body, 409, true);
     socket.send(JSON.stringify({ ...target, type: 'unlock' }));
@@ -832,7 +834,7 @@ test('PD periods default to two and copy independently', async () => {
   assert.equal(result.plans.at(-2).pdPeriods, 0);
 });
 
-test('Safety duties count each occurrence, prevent overlaps and duplicate independently', async () => {
+test('Safety duties count each occurrence, prevent publishing overlaps and duplicate independently', async () => {
   const { id } = (await api('create', { name: 'Safety' })).plans.at(-1);
   const p = (
     await api('teachers', {
@@ -846,7 +848,9 @@ test('Safety duties count each occurrence, prevent overlaps and duplicate indepe
   const save = (status = 200) => api('safety', { id, revision: p.revision, safety: list }, status, true);
   list[0].teachers[0] = teacher;
   list[1].teachers[0] = teacher;
-  await save(400);
+  const conflicted=(await save()).plans.at(-1);
+  p.revision=conflicted.revision;
+  await api('publish',{id,revision:p.revision},409);
   list[1].teachers = {};
   list[2].teachers[0] = teacher;
   const saved = (await save()).plans.at(-1);

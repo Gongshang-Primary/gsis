@@ -380,7 +380,8 @@ test('HR Groups keeps text short names, employment switches and free notes throu
   await button(p, 'Export All').click();
   const book = new ExcelJS.Workbook();
   await book.xlsx.readFile(await (await download).path());
-  expect(book.worksheets[0].getRow(2).values.slice(2)).toEqual([
+  expect(book.worksheets[0].getColumn(6).hidden).toBe(true);
+  expect(book.worksheets[0].getRow(2).values.slice(2, 6)).toEqual([
     'Part time',
     '4/5',
     'Yes',
@@ -614,9 +615,11 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   await expect(p.locator('td[data-field=ttbName][aria-invalid=true]')).toHaveCount(2);
   await expect(button(p, 'Save changes')).toBeDisabled();
   await p.getByLabel('Basic Name for row 2').fill('Alex');
-  await p.getByLabel('Appointment for row 2').focus();
-  await p.getByLabel('Appointment for row 2').selectOption({ label: 'HOD' });
-  await p.getByLabel('Ag. for row 2').check();
+  await p.getByLabel('Appointment for row 2').click();
+  await p.getByRole('checkbox',{name:'HOD',exact:true}).check();
+  await p.getByLabel('Ag. HOD').check();
+  await p.keyboard.press('Escape');
+  await p.getByLabel('Offload % for row 2').fill('35');
   await p.getByLabel('Employment for row 2').click();
   await expect(p.locator('.teacher-choices:popover-open input')).toHaveCount(2);
   await p.getByRole('checkbox', { name: 'BT', exact: true }).check();
@@ -634,7 +637,9 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   await p.reload();
   await hr('Teachers');
   await expect(p.getByLabel('Notes for row 2')).toHaveValue('First\nSecond');
-  await expect(p.getByLabel('Ag. for row 2')).toBeChecked();
+  await expect(p.getByLabel('Appointment for row 2')).toContainText('Ag. HOD');
+  await expect(p.getByLabel('Offload % for row 2')).toHaveValue('35');
+  await expect(p.locator('.teacher-custom')).toHaveCount(1);
   await expect(p.locator('td[data-field=id]').first()).toHaveText(/^[0-9a-f-]{36}$/);
   await expect(button(p, 'Delete')).toHaveCount(2);
   const id = await p.locator('td[data-field=id]').first().textContent();
@@ -649,7 +654,7 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   await apply(p, sheet);
   await expect(p.getByLabel('Notes for row 2')).toHaveValue('Updated\nNotes');
   const original = await blank(p);
-  original.addRow(['Alex', '', 'Alex', '', '', '', 'Inactive', 'Historic', id]);
+  original.addRow(['Alex', '', 'Alex', '', '', '', 'Inactive', 'Historic', '',id]);
   await apply(p, original);
   await expect(p.locator('tr.sheet-inactive td[data-field=ttbName]')).toHaveText('Alex');
   await expect(p.locator('td[data-field=ttbName]').first()).toHaveText('Alex (BT) (4/5) (English) (Mentor)');
@@ -681,5 +686,6 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
     'Subj modifier',
     'Status',
     'Notes',
+    'Offload %',
   ]);
 });

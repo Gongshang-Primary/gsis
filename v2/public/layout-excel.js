@@ -259,7 +259,7 @@ export async function download(svg) {
   const snapshot = svg?._gsisLayoutSnapshot;
   if (!snapshot) throw Error('Wait for the layout to finish loading.');
   if (!templateFlight)
-    templateFlight = fetch('/deploy/layout-excel-template.json')
+    templateFlight = fetch(new URL('./layout-excel-template.json',import.meta.url))
       .then((r) => {
         if (!r.ok) throw Error('Excel template could not load. Try again.');
         return r.json();

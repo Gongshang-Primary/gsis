@@ -42,7 +42,7 @@ function register(rooms) {
 
 let drawing;
 async function geometry() {
-  drawing ??= fetch('/deploy/classroom.svg')
+  drawing ??= fetch(new URL('./classroom.svg', import.meta.url))
     .then(async (response) => {
       if (!response.ok) throw Error('Campus drawing unavailable.');
       const svg = new DOMParser().parseFromString(await response.text(), 'image/svg+xml').documentElement;
@@ -149,7 +149,7 @@ export function viewer(root, ctx) {
     else if (frame.contentDocument?.getElementById('canvas')) ctx.status('3D graphics unavailable');
     else ctx.alert('The campus viewer could not load. Reload Deploy to try again.');
   };
-  frame.src = '/deploy/landmark';
+  frame.src = new URL('./landmark', import.meta.url).href;
   root.append(frame);
   return {
     update() {},

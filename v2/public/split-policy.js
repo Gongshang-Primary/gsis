@@ -31,8 +31,16 @@ export function splitError(key, value) {
     return typeof value === 'string' && value.length <= 4000 && !value.includes('\0')
       ? ''
       : 'Use up to 4000 characters.';
-  if (typeof value === 'string' && (value === '' || (/^\d+$/.test(value) && Number(value) <= 200))) return '';
-  return 'Enter a whole number from 0 to 200 or leave blank.';
+  if (key.startsWith('f'))
+    return typeof value === 'string' && (value === '' || (/^\d+$/.test(value) && Number(value) <= 200))
+      ? ''
+      : 'Enter a whole number from 0 to 200 or leave blank.';
+  if (
+    typeof value === 'string' &&
+    (value === '' || (/^(?:\d+(?:\.0*)?|\d*\.50*)$/.test(value) && Number(value) <= 200))
+  )
+    return '';
+  return 'Enter whole or half blocks from 0 to 200 or leave blank.';
 }
 export function splitErrors(rows) {
   const issues = [];

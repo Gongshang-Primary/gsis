@@ -1,3 +1,4 @@
+import { rolesOf, ids, shortName } from './teacher-policy.js';
 export const offloadFields = {
   targets: 'Applies to',
   rate: 'Offload %',
@@ -80,7 +81,7 @@ export function teacherOffload(plan, { appointments = [], acting = [], groups = 
   const actingGroups = new Set();
   for (const id of appointments) for (const group of plan.memberships?.[id] ?? []) direct.add(group);
   for (const id of acting) for (const group of plan.memberships?.[id] ?? []) actingGroups.add(group);
-  let percent = 0,
+  let retained = 1,
     cap = null;
   for (const rule of plan.offloads ?? []) {
     const id = rule.targets.slice(2);
@@ -88,9 +89,35 @@ export function teacherOffload(plan, { appointments = [], acting = [], groups = 
     const regular = role ? appointments.includes(id) : direct.has(id);
     const temporary = role ? acting.includes(id) : actingGroups.has(id);
     if (!regular && !temporary) continue;
-    const useActing = !regular && rule.acting !== '';
-    percent += parseFloat(useActing ? rule.acting : rule.rate) || 0;
-    if (rule.cap !== '') cap = Math.min(cap ?? Infinity, Number(rule.cap));
+    let rate = rule.rate;
+    if (!regular) {
+      const item = (role ? plan.appointments : plan.groups)?.find((x) => x.id === id);
+      const title = item ? shortName(item).trim().toUpperCase() : '';
+      const fallback = /^HOD\b/.test(title) ? 20 : /^(SH|JNR KP)/.test(title) ? 0 : rule.rate;
+      rate = rule.acting || fallback;
+    }
+    retained *= 1 - (parseFloat(rate) || 0) / 100;
+    if (rule.cap != null && rule.cap !== '') cap = Math.min(cap ?? Infinity, Number(rule.cap));
   }
-  return { percent, cap, custom: false };
+  return { percent: +((1 - retained) * 100).toFixed(10), cap, custom: false };
+}
+
+// Apply each eligible subject once. A manual percentage replaces the combined rate.
+// An explicitly cleared percentage stays blank until a role or employment edit.
+export function effectiveOffload(plan, teacher, periods = new Map()) {
+  const base = teacherOffload(plan, { ...rolesOf(teacher), groups: ids(teacher.employmentIds) });
+  let retained = 1 - base.percent / 100;
+  for (const [id, count] of periods) {
+    const rule = plan.specifics?.[id]?.offload;
+    if (!rule || !(count > 0)) continue;
+    if (rule.endsWith('%')) retained *= 1 - parseFloat(rule) / 100;
+    else base.cap = Math.min(base.cap ?? Infinity, parseFloat(rule));
+  }
+  const value = teacher.manualOffload ?? 'auto';
+  const custom = value !== 'auto';
+  return {
+    percent: custom ? parseFloat(value) || 0 : +((1 - retained) * 100).toFixed(10),
+    cap: base.cap,
+    custom,
+  };
 }

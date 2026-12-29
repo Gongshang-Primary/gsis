@@ -18,16 +18,33 @@ export function specificColumns() {
     ...Object.entries(specificFields).map(([key, label]) => ({
       key,
       label,
+      tooltip:
+        key === 'family'
+          ? 'Use the same name to combine specialist subjects. Select at least one family member as Specialist and tag teachers manually.'
+          : undefined,
       value: (r) =>
-        isSpecificFlag(key)
-          ? r[key]
-            ? 'Yes'
-            : 'No'
-          : key === 'suffix'
-            ? suffixLabel(r.suffix)
-            : (r.offload ?? ''),
+        key === 'family'
+          ? (r.family ?? '')
+          : isSpecificFlag(key)
+            ? r[key]
+              ? 'Yes'
+              : 'No'
+            : key === 'suffix'
+              ? suffixLabel(r.suffix)
+              : (r.offload ?? ''),
       render(row) {
         const box = el('div', null, 'class-editor specific-choice');
+        if (key === 'family') {
+          const input = el('input');
+          input.type = 'text';
+          input.setAttribute('aria-label', label + ' for ' + row.label);
+          box.append(input);
+          box.sync = (value, disabled) => {
+            input.disabled = disabled;
+            if (input.value !== (value ?? '')) input.value = value ?? '';
+          };
+          return box;
+        }
         const toggle = el('input');
         toggle.type = 'checkbox';
         toggle.setAttribute('role', 'switch');
@@ -64,6 +81,7 @@ export function specificColumns() {
   ];
 }
 export function readSpecific(box, key) {
+  if (key === 'family') return box.firstElementChild.value || null;
   const enabled = box.firstElementChild.checked;
   if (isSpecificFlag(key)) return enabled;
   if (!enabled) return null;
@@ -95,7 +113,7 @@ export function syncSpecific(box, value, disabled) {
 export function importSpecifics(matrix, rows, other) {
   const next = rows.slice(),
     seen = new Set();
-  for (const [order, label, teaching, flag, suffix, offload] of matrix) {
+  for (const [order, label, teaching, flag, suffix, offload, family] of matrix) {
     const row = rows[Number(order) - 1];
     if (!row || row.order !== order || row.label !== label || seen.has(order))
       throw Error('Match each Order and Subject once.');
@@ -108,6 +126,7 @@ export function importSpecifics(matrix, rows, other) {
       specialist: flag.toLowerCase() === 'yes',
       suffix: suffix ? suffix.replace(/^\(([^()]*)\)$/, '$1') : null,
       offload: offload.toLowerCase() || null,
+      family: family || null,
     };
     const [issue] = specificErrors([result]);
     if (issue) throw Error(issue.label);

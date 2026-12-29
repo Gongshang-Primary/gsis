@@ -228,6 +228,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     JSON.stringify([
       ctx.user.role,
       ctx.plan.appointments,
+      ctx.plan.offloads,
+      ctx.plan.loads,
       ctx.plan.groups,
       ctx.plan.memberships,
       ctx.plan.subjects,
@@ -348,6 +350,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     held,
     recovery,
     edits = [];
+  let imported = false;
   let busy = false,
     destroyed = false,
     storageWarning = false;
@@ -357,6 +360,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         <button data-add>Add row</button>
         <button data-compact>Compact</button>
         <button data-columns>Columns</button>
+        <button data-undo disabled>Undo</button>
+        <button data-redo disabled>Redo</button>
         <span data-excel></span>
         <button data-restore hidden>Restore view</button>
         <span class="classes-actions">
@@ -657,8 +662,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
     if (isTeacher) {
       const box = cell.firstElementChild;
-      if (field === 'appointmentId' && target.type === 'checkbox') row.acting = target.checked;
+      if (field === 'appointmentId') Object.assign(row, box.readRoles());
       else write(row, field, box.read ? box.read() : target.value);
+      if (['appointmentId', 'employmentIds'].includes(field) && row.manualOffload === '')
+        row.manualOffload = 'auto';
       changed(cell);
       return;
     }
@@ -686,8 +693,36 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
   }
 
+  // Replay only this editor's changes against the latest saved rows.
+  const undo = [],
+    redo = [];
+  function checkpoint() {
+    const next = changes(base, rows);
+    if (JSON.stringify(next) === JSON.stringify(edits)) return;
+    undo.push(edits);
+    if (undo.length > 50) undo.shift();
+    redo.length = 0;
+    edits = next;
+  }
+  function replay(from, to) {
+    if (paused() || !from.length) return;
+    try {
+      const target = from.at(-1);
+      const next = applyChanges(base, target);
+      to.push(edits);
+      from.pop();
+      edits = target;
+      rows = next;
+      remember();
+      mount();
+    } catch (error) {
+      ctx.alert('Cannot replay draft changes. ' + error.message);
+    }
+  }
+  get('undo').onclick = () => replay(undo, redo);
+  get('redo').onclick = () => replay(redo, undo);
   function changed(cell) {
-    edits = changes(base, rows);
+    checkpoint();
     remember();
     paint(cell);
   }
@@ -704,6 +739,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('recovery').hidden = !recovery;
     get('save').disabled = paused() || !dirty || !!issues.length;
     get('discard').disabled = !dirty || busy;
+    get('undo').disabled = paused() || !undo.length;
+    get('redo').disabled = paused() || !redo.length;
     if (pdButton) {
       pdButton.disabled = paused();
       pdButton.textContent = 'PD periods per week · ' + ctx.plan.pdPeriods;
@@ -787,7 +824,10 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         box.sync(value, paused() || !!lock, byId.get(id));
         continue;
       }
-      if (isLoad) cell.dataset.color = loadColour(value);
+      if (isLoad) {
+        cell.dataset.color = loadColour(value);
+        cell.dataset.load = value === '' ? 'blank' : normalLoad(value) === '0' ? 'zero' : '';
+      }
       if (isSplit)
         box.firstElementChild.setAttribute('aria-label', names[field] + ' for ' + byId.get(id).label);
       syncEditor(
@@ -959,7 +999,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     changedAfterRemoval();
   }
   function changedAfterRemoval() {
-    edits = changes(base, rows);
+    checkpoint();
     remember();
     mount();
   }
@@ -972,6 +1012,42 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       return b;
     },
   };
+  const keyedSource = !generated && !isVenue && !isTeacher && !isFactor && !isExclusion;
+  function stageImport(matrix, replaceAll) {
+    const keys = new Set();
+    const input = matrix.map((cells) => {
+      if (!keyedSource || !cells.rowId) return cells;
+      const i = rows.findIndex((r) => r.id === cells.rowId);
+      if (i < 0) throw Error('Unknown row ID. Use a blank template to import across plans.');
+      return [String(i + 1), ...cells.slice(1)];
+    });
+    const next = importRows(input);
+    if (!replaceAll) return next;
+    if (keyedSource) for (const cells of input) keys.add(next[Number(cells[0]) - 1].id);
+    else if (isTeacher) {
+      for (const cells of input) {
+        const id = cells[9];
+        const row = rows.find((r) =>
+          id ? r.staffId === id : cells[0] && r.ttbName.toLowerCase() === cells[0].toLowerCase(),
+        );
+        if (row) keys.add(row.id);
+      }
+    } else {
+      for (const cells of input) {
+        const value = isVenue ? unitKey(cells[0]) : cells[0].trim().toLowerCase();
+        const found = next.find((r) =>
+          isVenue ? unitKey(r.unit) === value : columns[0].value(r).trim().toLowerCase() === value,
+        );
+        if (!found) throw Error('Check the first column before replacing rows.');
+        keys.add(found.id);
+      }
+    }
+    const existing = new Set(rows.map((r) => r.id));
+    if (rows.some((row) => !keys.has(row.id) && rowLocked(row))) throw Error('An omitted row is in use.');
+    const kept = next.filter((row) => keys.has(row.id) || !existing.has(row.id));
+    if (kept.length !== input.length) throw Error('Check workbook row identities before replacing rows.');
+    return kept;
+  }
   function mount() {
     unlock();
     table?.destroy();
@@ -989,6 +1065,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('excel').replaceChildren(
       excelButtons({
         name: title,
+        allowReplace: canDelete,
+        rowIds: keyedSource,
         maxRows: isSplit ? 3000 : 500,
         hint:
           (isTeacher
@@ -1016,16 +1094,20 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         rows,
         columns,
         sheet: table,
-        validate(matrix) {
-          const next = importRows(matrix);
+        validate(matrix, replaceAll) {
+          const next = stageImport(matrix, replaceAll);
           preview = JSON.stringify(rows);
           return next.map((row, i) => columns.map((c) => (c.key === 'order' ? String(i + 1) : c.value(row))));
         },
-        async onImport(matrix) {
+        async onImport(matrix, replaceAll) {
           if (mounted !== table || preview !== JSON.stringify(rows))
             throw new Error(title + ' changed. Preview the workbook again.');
-          const next = importRows(matrix);
-          replace(next);
+          const next = stageImport(matrix, replaceAll);
+          if (replaceAll) {
+            rows = next;
+            changedAfterRemoval();
+          } else replace(next);
+          imported = true;
           ctx.status('Workbook applied to your draft. Save changes to confirm.');
         },
       }),
@@ -1079,6 +1161,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     }
   };
   function reset() {
+    imported = false;
+    undo.length = redo.length = 0;
     ctx.alert?.();
     recovery = null;
     edits = [];
@@ -1129,11 +1213,56 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       )
         return;
     }
+    const clearUnavailable =
+      isLoad &&
+      (ctx.plan.ip?.rows ?? []).some((row) => {
+        const fields = [row.subjectId, ...Object.keys(row.teachers || {})];
+        for (const a of ctx.plan.ip.assignments || []) if (a.rowId === row.id) fields.push(a.subjectId);
+        return (row.levels ?? [row.level]).some((level) => {
+          const load = rows.find((r) => r.level === level);
+          return fields.some((id) => id && normalLoad(load?.[id]) === 'n/a');
+        });
+      });
+    if (clearUnavailable && !confirm('Remove linked assignments and TGs for unavailable subjects?')) return;
+    let clearAssignmentsRevision;
+    if (isTeacher) {
+      const plan = ctx.plan;
+      const placed = new Set([
+        ...(plan.ip?.assignments || []).map((a) => a.teacherId),
+        ...plan.safety.flatMap((slot) => Object.values(slot.teachers)),
+        ...Object.values(plan.placements || {}).flatMap((grid) =>
+          Object.values(grid).flatMap((roles) => Object.values(roles).flat()),
+        ),
+      ]);
+      const links = new Set([...Object.keys(plan.span || {}), ...Object.values(plan.span || {})]);
+      const affected = base.filter((t) =>
+        rows.some(
+          (r) =>
+            r.id === t.id &&
+            ((t.status === 'Deploy' && r.status !== 'Deploy' && placed.has(t.id)) ||
+              (t.status !== 'Inactive' && r.status === 'Inactive' && links.has(t.id))),
+        ),
+      );
+      if (affected.length) {
+        if (
+          !confirm(
+            'Clear affected deployment assignments and any inactive reporting links for ' +
+              affected.map((t) => t.ttbName).join(', ') +
+              '?',
+          )
+        )
+          return;
+        clearAssignmentsRevision = ctx.plan.revision;
+      }
+    }
     busy = true;
     unlock();
     paint();
     try {
       await ctx.mutate(kind, {
+        clearAssignmentsRevision,
+        clearUnavailable,
+        imported,
         id: planId,
         ...(!generated ? { removals: edits.filter((e) => e.deleted) } : {}),
         ...(isTeacher || isVenue || generated

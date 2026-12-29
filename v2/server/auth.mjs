@@ -12,10 +12,16 @@ const hash = async (value) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
 function cookies(contacts) {
-  const session = contacts ? '__Host-gsis_contacts' : '__Host-gsis_v2';
+  const session =
+    typeof contacts === 'string'
+      ? '__Host-gsis_' + contacts
+      : contacts
+        ? '__Host-gsis_contacts'
+        : '__Host-gsis_v2';
   return { session, challenge: session + '_login' };
 }
-const sessionKey = async (token, contacts) => (contacts ? 'contacts:' : '') + (await hash(token));
+const sessionKey = async (token, contacts) =>
+  (typeof contacts === 'string' ? contacts + ':' : contacts ? 'contacts:' : '') + (await hash(token));
 const read = (req, name) =>
   (req.headers.get('Cookie') || '')
     .split(';')
@@ -24,7 +30,10 @@ const read = (req, name) =>
     ?.slice(name.length + 1);
 const cookie = (name, value, seconds) =>
   name + '=' + value + '; Path=/; Max-Age=' + seconds + '; Secure; HttpOnly; SameSite=Lax';
-const store = (env) => env.SCHOOL.getByName('school');
+// Stable UAT workspace. The pre-suite object 'school' stays intact for rollback.
+// All authentication, data and sockets must use the same namespace.
+export const schoolStore = (env) => env.SCHOOL.getByName('school-v2-uat');
+const store = schoolStore;
 
 export async function authenticate(request, env, contacts = false) {
   const { session } = cookies(contacts);
@@ -102,8 +111,8 @@ export async function loginAction(request, env, action, contacts = false) {
 
 export async function signIn(env, contacts = false) {
   const { challenge } = cookies(contacts);
-  const title = contacts ? 'Contacts' : 'Deploy',
-    path = contacts ? '/contacts/' : '/deploy/';
+  const title = typeof contacts === 'string' ? contacts.toUpperCase() : contacts ? 'Contacts' : 'Deploy',
+    path = typeof contacts === 'string' ? '/v2/' + contacts + '/' : contacts ? '/contacts/' : '/deploy/';
   const seed = random();
   const nonce = await hash(seed);
   return new Response(

@@ -1,4 +1,4 @@
-import { categories, days, dutyConflicts, safetyField, timeRange } from '../public/safety-policy.js';
+import { categories, days, safetyField, timeRange } from '../public/safety-policy.js';
 import { canDeploy } from '../public/teacher-policy.js';
 import { Problem, uuid } from './classes.mjs';
 
@@ -148,7 +148,6 @@ export function saveSafety(plan, raw, checkLock) {
       teachers,
     };
   });
-  if (dutyConflicts(next).size) throw new Problem('The same teacher has overlapping safety duties.');
   const old = new Map(plan.safety.map((d) => [d.id, d])),
     after = new Map(next.map((d) => [d.id, d]));
   const changes = [];

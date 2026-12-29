@@ -22,7 +22,7 @@ export function splitColumns(editor) {
         label: splitFields[key],
         heading: splitFields[key].split(' ')[1],
         value: (r) => r[key],
-        excel: (r) => (r[key] === '' || !/^\d+$/.test(r[key]) ? r[key] : Number(r[key])),
+        excel: (r) => (r[key] === '' || !/^\d*\.?\d+$/.test(r[key]) ? r[key] : Number(r[key])),
         render: (r) => editor(r, key),
       });
     }

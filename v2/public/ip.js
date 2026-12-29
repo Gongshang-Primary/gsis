@@ -1,5 +1,5 @@
 import { groupDialog, tgSummary } from './tg.js';
-import { el, button, modal, alias, formClassLabel } from './ui.js';
+import { el, button, alias, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject } from './ip-policy.js';
@@ -199,6 +199,9 @@ export function ip(root, ctx) {
   function venues(displayed, map) {
     records = map;
     const levels = new Map();
+    const formCounts = new Map();
+    for (const r of rows)
+      if (r.classId && r.venueId) formCounts.set(r.venueId, (formCounts.get(r.venueId) || 0) + 1);
     for (const r of rows)
       if (r.venueId && (!levels.has(r.venueId) || (r.classId && !levels.get(r.venueId).classId)))
         levels.set(r.venueId, r);
@@ -239,7 +242,9 @@ export function ip(root, ctx) {
         remember();
         render();
       };
-      choice.append(el('span', unit(r)), select);
+      const shared = formCounts.get(r.venueId) > 1;
+      if (shared) choice.title = 'Shared by ' + formCounts.get(r.venueId) + ' form classes';
+      choice.append(el('span', unit(r) + (shared ? ' ⚠' : '')), select);
       td.append(choice);
     }
   }
@@ -277,17 +282,6 @@ export function ip(root, ctx) {
       });
       return;
     }
-    const m = (dialog = modal('Rename class')),
-      input = m.field('Class name', title(r));
-    input.closest('dialog').addEventListener('close', release, { once: true });
-    m.submit('Apply', () => {
-      const name = input.value.trim();
-      if (!name || rows.some((x) => x !== r && normal(title(x)) === normal(name)))
-        throw Error('Enter a unique name.');
-      r.name = name;
-      stage();
-    });
-    m.show();
   }
   function label(r) {
     const box = el('div', null, 'ip-name');
@@ -300,13 +294,15 @@ export function ip(root, ctx) {
             r.level,
           )
         : el('span', title(r)),
-      button(r.classId ? 'Rename' : 'Edit', () => details(r)),
     );
     if (r.classId) box.append(button('+ TG', () => details(r, true)));
     else {
       const info = el('small', tgSummary(plan, rows, r));
       info.title = info.textContent;
-      box.append(info);
+      box.append(
+        button('Edit', () => details(r)),
+        info,
+      );
     }
     return box;
   }
@@ -516,6 +512,7 @@ export function ip(root, ctx) {
         'classKeys',
         'allClasses',
         'weeklyPeriods',
+        'referenceLevel',
         'subjectId',
       ]) {
         if (!same(before[key], mine[key])) current[key] = mine[key];

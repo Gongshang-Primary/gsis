@@ -1,0 +1,324 @@
+import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
+import { validatePolicy } from '../public/suite-roster-engine.js';
+const validDate = (d) =>
+  /^20\d\d-\d\d-\d\d$/.test(d) &&
+  !Number.isNaN(Date.parse(d)) &&
+  new Date(d).toISOString().slice(0, 10) === d;
+const schoolEmail = (email) => typeof email === 'string' && /^[-._a-z0-9]+@gsps\.edu\.sg$/.test(email);
+const canPublish = (user, previous, date) =>
+  user.role === 'admin' || (user.role === 'power' && previous.onDuty?.[date]?.includes(user.email));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export function reports(data) {
+  return (data?.runs ?? []).map(({ id, text }) => ({ id, text }));
+}
+export function view(data, user) {
+  if (user.role === 'admin') return data;
+  const onDuty = (date) => canPublish(user, data, date);
+  const published = {};
+  for (const [date, rows] of Object.entries(data.published || {})) {
+    if (onDuty(date)) {
+      published[date] = rows;
+      continue;
+    }
+    if (data.visibility?.[date] !== true) continue;
+    published[date] = rows.map(({ period, className, subject, venue, cover }, id) => ({
+      id,
+      period,
+      className,
+      subject,
+      venue,
+      cover,
+    }));
+  }
+  const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
+  if (user.role !== 'power') return { published, requests };
+  const datedMap = (source) =>
+    Object.fromEntries(Object.entries(source || {}).filter(([date]) => onDuty(date)));
+  return {
+    published,
+    requests,
+    ...(data.policy ? { policy: data.policy } : {}),
+    onDuty: Object.fromEntries(
+      Object.keys(data.onDuty || {})
+        .filter(onDuty)
+        .map((date) => [date, [user.email]]),
+    ),
+    days: datedMap(data.days),
+    visibility: datedMap(data.visibility),
+    runs: (data.runs || []).filter((r) => onDuty(r.date)),
+    archive: (data.archive || []).filter((r) => onDuty(r.date)),
+  };
+}
+
+function requestChanges(next, previous, user, scope = 'full') {
+  const owned = (r) => r.by === user.email;
+  const old = previous.requests || [],
+    editor = scope !== 'own';
+  const prior =
+      scope === 'full'
+        ? old
+        : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
+    requests = next.requests || [];
+  requireThat(
+    Array.isArray(requests) && requests.length >= prior.length && requests.length <= prior.length + 1,
+    'Cannot remove requests.',
+  );
+  const updates = new Map();
+  for (const [i, row] of requests.entries()) {
+    const before = prior[i];
+    if (!before) {
+      requireThat(
+        schoolEmail(user.email) &&
+          row.by === user.email &&
+          /^[a-f0-9-]{36}$/.test(row.id) &&
+          !old.some((r) => r.id === row.id) &&
+          row.status === 'pending' &&
+          validDate(row.date) &&
+          new Date(row.at).toISOString() === row.at &&
+          typeof row.periods === 'string' &&
+          row.periods.length <= 160 &&
+          typeof (row.note ?? '') === 'string' &&
+          (row.note || '').length <= 120 &&
+          Object.keys(row).every((k) =>
+            ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k),
+          ),
+        'Invalid personal request.',
+      );
+      periods(row.periods, false);
+    } else {
+      if (same(row, before)) continue;
+      requireThat(
+        same({ ...before, status: row.status }, row) &&
+          before.status === 'pending' &&
+          ((row.status === 'withdrawn' && owned(row)) ||
+            (['approved', 'declined'].includes(row.status) && canPublish(user, previous, row.date))),
+        'Only on duty SMC or administrators can decide pending requests.',
+      );
+    }
+    updates.set(row.id, row);
+  }
+  if (!editor) requireThat(updates.size === 1, 'Save one personal request at a time.');
+  return [...old.map((r) => updates.get(r.id) || r), ...requests.slice(prior.length)];
+}
+
+// Power users receive only dates explicitly assigned by an administrator.
+// Merge their projection into the canonical document before independent
+// validation. Hidden records never depend on a client round trip.
+function mergePower(next, previous, user) {
+  const scoped = view(previous, user);
+  requireThat(
+    Object.keys(next).every((k) => k === 'policy' || Object.hasOwn(scoped, k)) &&
+      same(next.onDuty || {}, scoped.onDuty),
+    'Only administrators can manage duty assignments and storage.',
+  );
+  const merged = { ...previous };
+  if (next.policy !== undefined) merged.policy = next.policy;
+  if (next.requests) merged.requests = requestChanges(next, previous, user, 'projected');
+  for (const key of ['days', 'published', 'visibility']) {
+    merged[key] = { ...previous[key] };
+    if (next[key] === undefined) continue;
+    requireThat(
+      next[key] && typeof next[key] === 'object' && !Array.isArray(next[key]),
+      'Invalid roster map.',
+    );
+    for (const [date, value] of Object.entries(next[key])) {
+      if (same(scoped[key][date], value)) continue;
+      requireThat(
+        validDate(date) && canPublish(user, previous, date),
+        'This date requires the on duty SMC or an administrator.',
+      );
+      merged[key][date] = value;
+    }
+  }
+  for (const key of ['runs', 'archive']) {
+    const rows = next[key] ?? scoped[key],
+      visible = scoped[key];
+    requireThat(
+      Array.isArray(rows) &&
+        rows.length >= visible.length &&
+        rows.length <= visible.length + 1 &&
+        visible.every((r, i) => same(r, rows[i])),
+      'Saved evidence cannot change.',
+    );
+    const extra = rows.slice(visible.length);
+    if (extra.length)
+      requireThat(
+        canPublish(user, previous, extra[0].date),
+        'This date requires the on duty SMC or an administrator.',
+      );
+    if (key === 'runs' || extra.length) merged[key] = [...(previous[key] || []), ...extra];
+  }
+  return merged;
+}
+
+export function apply(next, previous = {}, user) {
+  const keys = Object.keys(next);
+  if (user.role === 'user' || (user.role === 'power' && keys.length === 1 && keys[0] === 'requests')) {
+    requireThat(keys.length === 1 && Array.isArray(next.requests), 'Only personal requests are editable.');
+    return { ...previous, requests: requestChanges(next, previous, user, 'own') };
+  }
+  if (user.role === 'power') {
+    if (keys.length === 1 && keys[0] === 'policy') {
+      requireThat(next.policy?.schemaVersion === 1, 'Invalid system settings.');
+      validatePolicy(next.policy);
+      return { ...previous, policy: next.policy };
+    }
+    next = mergePower(next, previous, user);
+  }
+  validate(next, previous, user);
+  return next;
+}
+function visibility(next, previous, user) {
+  const duty = next.onDuty || {},
+    admin = user.role === 'admin',
+    visible = next.visibility || {};
+  requireThat(admin || same(duty, previous.onDuty || {}), 'Only administrators can schedule on duty SMC.');
+  for (const [date, emails] of Object.entries(duty))
+    requireThat(
+      validDate(date) && Array.isArray(emails) && emails.every(schoolEmail),
+      'On duty SMC must have school accounts.',
+    );
+  for (const date of new Set([...Object.keys(visible), ...Object.keys(previous.visibility || {})])) {
+    if (visible[date] === previous.visibility?.[date]) continue;
+    requireThat(
+      typeof visible[date] === 'boolean' && next.published[date] && canPublish(user, previous, date),
+      'Visibility requires the on duty SMC or an administrator.',
+    );
+  }
+  const folder = next.folderId;
+  requireThat(
+    previous.folderId === folder ||
+      (!previous.folderId && admin && /^[a-zA-Z0-9_-]{5,200}$/.test(folder || '')),
+    'School folder setup requires an administrator.',
+  );
+  const saved = previous.schoolDrive || {},
+    receipts = next.schoolDrive || {};
+  for (const [id, r] of Object.entries(saved))
+    requireThat(same(r, receipts[id]), 'School Drive receipts are permanent.');
+  for (const [id, r] of Object.entries(receipts)) {
+    if (Object.hasOwn(saved, id)) continue;
+    const record = previous.archive?.find((a) => a.id === id);
+    requireThat(
+      admin &&
+        previous.folderId &&
+        record &&
+        previous.visibility?.[record.date] === true &&
+        same(record.rows, previous.published?.[record.date]) &&
+        r.by === user.email &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(r.file) &&
+        new Date(r.at).toISOString() === r.at,
+      'Invalid school Drive receipt.',
+    );
+  }
+}
+export function validate(next, previous = {}, user) {
+  requireThat(user.role === 'admin' || user.role === 'power', 'Only roster editors can save.');
+  requestChanges(next, previous, user);
+  if (next.policy !== undefined) {
+    requireThat(next.policy?.schemaVersion === 1, 'Invalid policy.');
+    validatePolicy(next.policy);
+  }
+  visibility(next, previous, user);
+  const { days, runs, published } = next,
+    prior = previous.days || {},
+    history = previous.runs || [];
+  requireThat(
+    Array.isArray(runs) && days && published && !Array.isArray(days) && !Array.isArray(published),
+    'Invalid roster.',
+  );
+  requireThat(
+    Object.keys(prior).every((date) => Object.hasOwn(days, date)),
+    'Saved days cannot be removed.',
+  );
+  requireThat(
+    runs.length >= history.length &&
+      runs.length <= history.length + 1 &&
+      history.every((r, i) => same(r, runs[i])),
+    'Run records cannot be overwritten.',
+  );
+  const drive = next.drive || {},
+    saved = previous.drive || {};
+  requireThat(
+    !Array.isArray(drive) &&
+      typeof drive === 'object' &&
+      Object.entries(saved).every(([id, r]) => same(r, drive[id])),
+    'Drive receipts are permanent.',
+  );
+  for (const [id, r] of Object.entries(drive)) {
+    if (Object.hasOwn(saved, id)) continue;
+    requireThat(
+      user.role === 'admin' &&
+        history.some((run) => run.id === id) &&
+        r.by === user.email &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(r.file) &&
+        new Date(r.at).toISOString() === r.at,
+      'Invalid Drive receipt.',
+    );
+  }
+  const added = runs[history.length];
+  if (added) {
+    requireThat(
+      /^[a-f0-9-]{36}$/.test(added.id) &&
+        !history.some((r) => r.id === added.id) &&
+        ['auto', 'fill-only'].includes(added.mode) &&
+        new Date(added.at).toISOString() === added.at &&
+        canPublish(user, previous, added.date) &&
+        prior[added.date],
+      'Invalid new run.',
+    );
+    const result = run(prior[added.date], added.id, added.mode, added.at);
+    requireThat(
+      same(result.report, added) && same(result.day, days[added.date]),
+      'Run does not match these saved inputs.',
+    );
+  }
+  for (const [date, day] of Object.entries(days)) {
+    if (same(prior[date], day)) continue;
+    requireThat(
+      canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
+      'Editing this date requires the on duty SMC or an administrator.',
+    );
+    if (added?.date !== date)
+      for (const a of day.assignments)
+        if (a.origin === 'automatic') {
+          requireThat(
+            prior[date]?.assignments.some((prev) => same(prev, a)),
+            'Use Auto relief to generate assignments.',
+          );
+        }
+    schedule(day);
+  }
+  const archive = next.archive || [],
+    old = previous.archive || [];
+  requireThat(
+    Array.isArray(archive) &&
+      archive.length >= old.length &&
+      archive.length <= old.length + 1 &&
+      old.every((row, i) => same(row, archive[i])),
+    'Publication history cannot change.',
+  );
+  const latest = archive[old.length];
+  if (latest) {
+    requireThat(
+      /^[a-f0-9-]{36}$/.test(latest.id) &&
+        !old.some((v) => v.id === latest.id) &&
+        new Date(latest.at).toISOString() === latest.at &&
+        canPublish(user, previous, latest.date) &&
+        days[latest.date] &&
+        same(display(days[latest.date]), latest.rows) &&
+        same(latest.rows, published[latest.date]),
+      'Invalid archive snapshot.',
+    );
+  }
+  requireThat(
+    Object.keys(previous.published || {}).every((d) => Object.hasOwn(published, d)),
+    'Cannot delete published records.',
+  );
+  for (const [date, rows] of Object.entries(published)) {
+    if (same(previous.published?.[date], rows)) continue;
+    requireThat(
+      latest?.date === date && days[date] && same(display(days[date]), rows),
+      'Invalid publication.',
+    );
+  }
+}
