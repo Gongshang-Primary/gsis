@@ -1,7 +1,7 @@
 import { bookingEmail, custodyPhotos, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { loanReference, landing, loanList, bookingForm } from './suite-lord.js';
+import { loanReference, landing, loanList, bookingForm, bookingWhatsApp } from './suite-lord.js';
 import { dashboard, records } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -240,6 +240,7 @@ export function mount(root, ctx) {
       'Bookings',
       'Inventory',
       ...(manager ? ['Activity'] : []),
+      ...(canExport && ctx.lordHistory ? ['Notifications'] : []),
       ...(canExport ? ['REIGN'] : []),
     ];
     nav.replaceChildren(
@@ -291,6 +292,24 @@ export function mount(root, ctx) {
         ...(!lord && manager ? [['actions', '', (r) => button('Edit', () => edit(r))]] : []),
       ]);
     }
+    if (canExport && tab === 'Notifications') {
+      if (ctx.lordReadiness) {
+        const checks = el('details');
+        checks.append(el('summary', 'Notification readiness'));
+        for (const [label, value] of ctx.lordReadiness)
+          checks.append(el('p', label + ' · ' + value));
+        checks.append(el('p', 'Configured means settings are present. Check the mailbox or Drive to confirm receipt.'));
+        ui.tools.append(checks);
+      }
+      ui.tools.append(el('p', 'Refresh for the latest 100 attempts. Accepted means the provider took the request. Check delivery before resending any entry marked Review.'));
+      return ui.render('Notification history', ctx.lordHistory, [
+        ['at', 'Time', null, (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
+        ['reference', 'Reference'],
+        ['channel', 'Channel'],
+        ['kind', 'Notice', null, (r) => r.kind.replace(/([A-Z])/g, ' $1').toLowerCase()],
+        ['status', 'Outcome'],
+      ]);
+    }
     if (tab === 'Activity')
       return ui.render('Equipment activity', events.slice().reverse(), [
         ['at', 'Time', null, (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
@@ -329,7 +348,7 @@ export function mount(root, ctx) {
         : []),
       ...(manager ? [
         ['receipt', 'Booking email', null, b => b.notice ? bookingEmail(b.notice) : 'No record'],
-        ['waReceipt', 'Booking WhatsApp', null, b => b.notice ? 'Skipped · ' + b.notice.whatsapp : 'No record'],
+        ['waReceipt', 'Booking WhatsApp', null, b => bookingWhatsApp(b.notice)],
       ] : []),
       ['actions', '', controls],
     ]);

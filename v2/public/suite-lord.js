@@ -32,12 +32,30 @@ const groups = [
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 
+export function bookingWhatsApp(notice) {
+  const value = notice?.whatsapp;
+  if (!value) return 'No record';
+  return ['Queued', 'Accepted', 'Rejected', 'Review', 'Skipped'].includes(value) || value.startsWith('Blocked · ')
+    ? value
+    : 'Skipped · ' + value;
+}
+
+export function linkedLoanAccess(booking, user, link) {
+  if (!link || booking.id.toLowerCase() !== link.id || !user.email) return false;
+  if (booking.owner === user.email) return true;
+  // A manager can collect on behalf of the owner. Only show that manager's
+  // existing, active custody for a return link, never for a receipt link.
+  return ['return', 'return-response'].includes(link.flow) &&
+    ['admin', 'power'].includes(user.role) && booking.status === 'Collected' &&
+    booking.collectedBy === user.email;
+}
+
 function linkedBooking() {
   const params = new URLSearchParams(location.search);
-  const id = params.get('bookingId');
-  return params.get('flow') === 'view' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
-    ? id.toLowerCase()
-    : null;
+  const id = params.get('bookingId'), flow = params.get('flow');
+  if (params.getAll('bookingId').length !== 1 || params.getAll('flow').length !== 1) return null;
+  if (!['view', 'collect', 'return', 'collection-response', 'return-response'].includes(flow)) return null;
+  return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ? { id: id.toLowerCase(), flow } : null;
 }
 
 export function landing(area, ctx, go) {
@@ -85,22 +103,22 @@ export function landing(area, ctx, go) {
 export function loanList(area, ctx, { tab, controls, go }) {
   const manage = tab === 'Manage Bookings',
     collect = tab === 'Collect Devices';
+  let target = manage && linkedBooking();
   const rows = (ctx.data.bookings || []).filter((b) =>
-    manage ? b.owner === ctx.user.email : b.owner && b.status === (collect ? 'Booked' : 'Collected'),
+    manage ? b.owner === ctx.user.email || linkedLoanAccess(b, ctx.user, target)
+      : b.owner && b.status === (collect ? 'Booked' : 'Collected'),
   );
   rows.sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from));
   const card = el('section', null, 'card');
   const search = el('input'),
     list = el('div', null, 'loan-list');
-  // Resolve only within the signed-in borrower's own rows. A link never
-  // authorises access or makes a change, even for a manager.
-  let target = manage && linkedBooking();
+  // Resolve only within the signed-in account's existing access.
   if (target) {
     const url = new URL(location.href);
     url.searchParams.delete('bookingId');
     url.searchParams.delete('flow');
     history.replaceState(history.state, '', url);
-    search.value = loanReference({ id: target });
+    search.value = loanReference(target);
   }
   search.type = 'search';
   search.placeholder = 'Find equipment, date or borrower';
@@ -117,7 +135,8 @@ export function loanList(area, ctx, { tab, controls, go }) {
     list.replaceChildren();
     const q = search.value.trim().toLowerCase();
     for (const b of rows) {
-      if (target && b.id !== target) continue;
+      if (target && !linkedLoanAccess(b, ctx.user, target)) continue;
+      if (!target && manage && b.owner !== ctx.user.email) continue;
       if (
         ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
           .join(' ')
@@ -126,6 +145,14 @@ export function loanList(area, ctx, { tab, controls, go }) {
       )
         continue;
       const row = el('article', null, 'loan-record');
+      if (target && target.flow !== 'view') {
+        const collect = ['collect', 'collection-response'].includes(target.flow);
+        const action = collect ? 'Collect' : 'Return';
+        const current = b.status === (collect ? 'Booked' : 'Collected');
+        row.append(el('p', current
+          ? 'Check the booking, then choose ' + action + ' to complete your declaration.'
+          : action + ' is unavailable for the current booking status.', 'muted'));
+      }
       row.append(
         el('strong', b.name + ' · ' + b.status),
         el('span', b.date + ' · ' + b.from + ' to ' + b.to),
@@ -146,10 +173,11 @@ export function loanList(area, ctx, { tab, controls, go }) {
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
       if (proofLabel(b.proofStatus)) row.append(el('span', 'Photos · ' + proofLabel(b.proofStatus)));
-      if (manage && b.notice) {
+      if (manage && b.owner === ctx.user.email && b.notice) {
         const email = bookingEmail(b.notice);
+        const whatsapp = bookingWhatsApp(b.notice);
         row.append(el('span', email.startsWith('Skipped') ? 'Email not sent · ' + b.notice.email : 'Email · ' + email),
-          el('span', 'WhatsApp skipped · ' + b.notice.whatsapp));
+          el('span', whatsapp.startsWith('Skipped') ? 'WhatsApp skipped' + whatsapp.slice(7) : 'WhatsApp · ' + whatsapp));
         if (b.notice.preview) row.append(button('View original receipt', () => {
           const dialog = modal('Original booking receipt');
           const message = el('p', b.notice.preview);

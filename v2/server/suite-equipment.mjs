@@ -120,6 +120,7 @@ export function apply(cmd, data, user, app) {
       check(total, 'Record a quantity collected.');
       b.status = 'Collected';
       b.collectedAt = new Date().toISOString();
+      b.collectedBy = user.email;
     } else if (action === 'return') {
       check(b.status === 'Collected', 'Collect equipment first.');
       let total = 0;

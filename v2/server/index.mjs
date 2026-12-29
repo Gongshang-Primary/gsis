@@ -1,3 +1,4 @@
+import { nextLordAlarm, dispatchLord } from './lord-dispatch.mjs';
 import { lordRelayRequest } from './lord-relay.mjs';
 import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
@@ -159,7 +160,7 @@ export class School extends DurableObject {
     // an earlier alarm for editing locks or the dispatch queue.
     if (this.v2Workspace)
       ctx.blockConcurrencyWhile(async () => {
-        const next = nextDraftAlarm(this.sql);
+        const next = Math.min(nextDraftAlarm(this.sql), nextLordAlarm(this));
         if (Number.isFinite(next) && next < ((await ctx.storage.getAlarm()) ?? Infinity))
           await ctx.storage.setAlarm(next);
       });
@@ -522,7 +523,7 @@ export class School extends DurableObject {
 
   async scheduleExpiry() {
     let next = nextDispatch(this.sql, this.env);
-    if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql));
+    if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql), nextLordAlarm(this));
     for (const ws of this.ctx.getWebSockets()) {
       const s = ws.deserializeAttachment();
       if (s?.lock && s.until > Date.now()) next = Math.min(next, s.until);
@@ -535,6 +536,7 @@ export class School extends DurableObject {
     try {
       if (this.v2Workspace) this.ctx.storage.transactionSync(() => runScheduledDraft(this.sql));
       await dispatch(this);
+      if (this.v2Workspace) await dispatchLord(this);
     } finally {
       await this.scheduleExpiry();
     }
