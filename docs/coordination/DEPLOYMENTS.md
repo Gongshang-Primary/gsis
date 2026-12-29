@@ -2,6 +2,14 @@
 
 What is live, when it changed and how to roll back. Record every production deployment and every live setting change. "Reported" means stated by the owner; "verified" means checked by a model with the evidence named.
 
+## 30 Dec 2026, 06:20 SGT, v0.9.9 LORD Backend
+
+Owner requested immediate production deployment. Codex updated the existing Apps Script web app from version 53 to 54, source ce8826bf087b49b6e23991c1cd6e58dca940bf51 on codex/overlord-reign-anytime. REIGN can close at any hour with daytime booking preservation. Wrapped is now an illustrated offline HTML recap.
+
+Verified version 53 matched the prior editor and both auxiliary scripts stayed unchanged. Compared the new Code.gs with the GitHub source before saving. selfTestLORDV17 passed 12/12 and inspectLORDPhotoUploadReadiness completed. Google confirmed version 54 with the same URL and access. Signed-in Chrome redirected to a Google Drive error. Clean browser GET at 06:21:07 SGT returned ok true for LORD Suite Backend v0.9.9. No live close, notifications, triggers or properties changed by the release.
+
+Local LORD checks passed 39/40 programs including 38 focused assertions. The Windows setup program failed as on baseline. Full CI and branch review were not complete at deployment. Roll back by selecting version 53 on the existing web app deployment. This cannot reverse real REIGN transactions.
+
 ## 17 Nov 2026, 10:50:06 SGT: v1.03 deployed
 
 Model: Codex. Owner authorised the full rollout for PR198 only, cleared PR200, explicitly approved the private database exports, then approved the protected environment in GitHub. [Deployment 44005005802](https://github.com/helper-gsps/gsis/actions/runs/44005005802), attempt 1, succeeded at exact source [`d3bba194f0dc162d38f0899dc4e0b6e5e1351fa2`](https://github.com/helper-gsps/gsis/commit/d3bba194f0dc162d38f0899dc4e0b6e5e1351fa2). The live site is https://gsis.gsps.edu.sg. PR198 restores the version-owned Deploy HR Terms editor and internal Role/EO/tag choices, including existing catalogue values. PR200 increments the shared display label to v1.03. Future deployment scope remains selective by default.

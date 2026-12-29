@@ -1,9 +1,9 @@
 # overlord-reign-anytime
 
-- Status: awaiting CI
+- Status: deployed at owner request, branch review pending
 - Owner/model: Codex, lane L
 - Reviewer/model: Claude
-- Last updated (Asia/Singapore): 2026-12-30 05:51
+- Last updated (Asia/Singapore): 2026-12-30 06:21
 - Branch: codex/overlord-reign-anytime
 - Base SHA: 07b4ead55668459a49815794ae527255662134d5
 - Current head SHA: branch head
@@ -22,9 +22,9 @@ npm run test:lord passed 116 static checks then stopped at four installer failur
 ## Review
 Pending Claude review.
 ## Deployment
-Neither staged nor deployed.
+Production version 54, 30 Dec 2026 06:20 SGT. No staging deployment. See DEPLOYMENTS.md.
 ## Handoff
-Await branch checks, Claude review and owner approval. Update existing LORD Apps Script deployment only. Keep properties and URL. No setup, authority, receipt or sweep changes. Restore prior deployment version for rollback. Rolling back cannot undo an actual close and archive.
+Branch integration and review remain pending. Owner explicitly requested production deployment. Updated the existing LORD Apps Script deployment only. Keep properties and URL. No setup, authority, receipt or sweep changes. Restore prior deployment version for rollback. Rolling back cannot undo an actual close and archive.
 
 ## Owner extension, 30 December 2026
 Owner requests a redesigned offline HTML term recap and production deployment of both v0.9 REIGN changes. Same branch and reviewer. Scope includes buildReignWrappedHtml_, export regression checks, release copies and deployment evidence. Verify with synthetic records, offline mobile/desktop rendering and the existing Apps Script web deployment. Do not execute REIGN on live records. Prior runtime CI passed all 40 LORD programs in two shards. Two unrelated v1 failures (Roster calendar, Venues browser) blocked overall CI.

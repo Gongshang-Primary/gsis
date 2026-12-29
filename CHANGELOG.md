@@ -1,4 +1,4 @@
-# Pending v0.9 OVERLORD hotfix, 30 December 2026
+# Deployed v0.9 OVERLORD hotfix, 30 December 2026
 
 Model: Codex. The single-file LORD Wrapped recap now includes original animated illustrations, comparison charts, offline navigation, reduced motion and landscape printing. REIGN administrators can close at any hour. Before 18:00 Singapore time, today's BOOKED rows and linked events remain live. Custody, confirmation, archive verification and automatic sweep safeguards remain. See [verification and rollback](docs/coordination/tasks/overlord-reign-anytime.md).
 
