@@ -693,7 +693,10 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         if (skip.size === members.length) open.delete(unit);
         if (exhausted) break;
         if (list.length) {
-          choice = { unit, candidate: list[0] };
+          const [candidate, runnerUp] = list;
+          const tieBreak = runnerUp && (layer.preferences.find((key) =>
+            candidate.values[key].some((value, i) => value !== runnerUp.values[key][i])) || 'staff ID');
+          choice = { unit, candidate, eligible: list.length, tieBreak };
           break;
         }
       }
@@ -716,6 +719,10 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       capacityCache.delete(c.p.staffId);
       audit.push({
         selected: c.p.staffId,
+        eligible: choice.eligible,
+        tieBreak: choice.tieBreak,
+        gap: c.p.dailyAdhoc && !c.p.hasBaseline ? null : c.gap,
+        turn,
         layer: layer.id,
         round: c.round,
         demandIds: unit.demands.map((d) => d.id),

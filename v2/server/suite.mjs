@@ -4,7 +4,9 @@ import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
+import { publishedCounts } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster } from './suite-roster-storage.mjs';
+import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
@@ -82,7 +84,7 @@ export async function suiteFetch(request, env, app) {
   const response = new Response(asset.body, asset);
   response.headers.set('Cache-Control', 'private, no-store');
   response.headers.set('X-Content-Type-Options', 'nosniff');
-  const picker = app === 'overlord';
+  const picker = app === 'overlord' || app === 'roster';
   response.headers.set(
     'Content-Security-Policy',
     [
@@ -109,18 +111,23 @@ export async function suiteFetch(request, env, app) {
 }
 
 function rosterInputs(sql, state, user) {
+  const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
-  if (!authorised && user.role !== 'power') return {};
-  // Absence managers need only a name and a verified school address. Never
-  // infer an alias from a timetable name, or require a WhatsApp number.
+  if (!authorised && user.role !== 'power') return { periodStarts };
+  // Only return timetable IDs an editor already sees. Other managers use
+  // names and school addresses for the absence picker.
+  const rosterIds = new Set(Object.values(state.days || {})
+    .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
+    .flatMap((day) => day.staff.map((p) => p.id)));
   const profiles = contacts(sql);
   const absenceContacts = profiles
+    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
     .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
-    .map(({ name, email }) => ({ name, email }))
+    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (!authorised) return { absenceContacts };
+  if (!authorised) return { absenceContacts, periodStarts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
   const inputs = quotaInputs(plan);
@@ -128,22 +135,15 @@ function rosterInputs(sql, state, user) {
   // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
   const weeklyGivenByDate = {};
   for (const [date, rows] of Object.entries(state.published || {})) {
-    const counts = {};
     const visible =
       user.role === 'admin' ||
       state.visibility?.[date] === true ||
       state.onDuty?.[date]?.includes(user.email);
-    if (!visible || rows.some((row) => row.cover && !row.coverStaffId)) {
-      weeklyGivenByDate[date] = null;
-      continue;
-    }
-    for (const row of rows)
-      if (row.cover && row.coverStaffId)
-        counts[row.coverStaffId] = (counts[row.coverStaffId] || 0) + 1;
-    weeklyGivenByDate[date] = counts;
+    weeklyGivenByDate[date] = visible ? publishedCounts(rows) : null;
   }
   return {
     absenceContacts,
+    periodStarts,
     quotaInputs: {
       ...inputs,
       weeklyGivenByDate,
@@ -169,7 +169,11 @@ export class Suite {
   constructor(sql, env) {
     this.sql = sql;
     setupDispatch(sql);
+    setupAllocationLogs(sql);
     this.client = env.GOOGLE_CLIENT_ID;
+    this.googlePickerApiKey = env.GOOGLE_PICKER_API_KEY || '';
+    this.rosterStaffGroup = env.ROSTER_STAFF_GROUP || '';
+    this.rosterManagerGroup = env.ROSTER_MANAGER_GROUP || '';
     this.members = new Map(Object.keys(apps).map((app) => [app, new Members(sql, app, env)]));
     sql.exec(
       'CREATE TABLE IF NOT EXISTS suite_documents(module TEXT PRIMARY KEY,revision INTEGER,data TEXT)',
@@ -228,6 +232,11 @@ export class Suite {
             data.lessonAction,
             preferences(this.sql).timing.periodStarts,
           );
+        } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
+          data = roster.confirmRelief(data, previous, user, contacts(this.sql),
+            preferences(this.sql).timing.periodStarts);
+        } else if (app === 'roster' && Object.hasOwn(data, 'absenceEntry')) {
+          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
@@ -245,6 +254,13 @@ export class Suite {
           else if (Object.hasOwn(data, 'exchange'))
             throw new Problem('Save lesson actions separately.');
         }
+        if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
+          const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));
+          for (const id of Object.keys(data.allocationDrive))
+            if (!previous.allocationDrive?.[id] && !available.has(id))
+              throw new Problem('Only staff visible allocation logs can be shared.');
+        }
+        recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         writeRoster(this.sql, data);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);
@@ -263,13 +279,17 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        'save',
+        app === 'roster' && body.data.confirmRelief
+          ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
+            body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
+          : 'save',
       );
       return {
         revision: revision + 1,
         ...(app === 'roster'
           ? {
               ...rosterInputs(this.sql, data, user),
+              ...allocationView(this.sql, data),
               timetableAbsences: timetableAbsences(this.sql, data, user),
               waDuties: ownDuties(this.sql, data, email),
               exchange: exchangeView(
@@ -294,16 +314,21 @@ export class Suite {
     };
     if (role === 'admin') {
       result.access = directory.read();
-      if (app === 'roster')
+      if (app === 'roster') {
+        result.googlePickerApiKey = this.googlePickerApiKey;
+        result.rosterStaffGroup = this.rosterStaffGroup;
+        result.rosterManagerGroup = this.rosterManagerGroup;
         result.adminEmails = result.access.members
           .filter((m) => m.role === 'admin')
           .map((m) => m.email);
+      }
       result.history = this.sql
         .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
         .toArray();
     }
     if (app === 'roster')
       Object.assign(result, rosterInputs(this.sql, previous, user), {
+        ...allocationView(this.sql, previous),
         timetableAbsences: timetableAbsences(this.sql, previous, user),
         waDuties: ownDuties(this.sql, previous, email),
         exchange: exchangeView(

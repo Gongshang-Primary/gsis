@@ -72,7 +72,10 @@ function confirmCover(row, staff, assign) {
     ),
   );
   if (row.cover) dialog.add(el('p', 'Current cover: ' + row.cover + ' · ' + row.origin));
-  dialog.submit(staff ? 'Assign' : 'Clear', () => assign(row, staff?.id));
+  const reason = dialog.field('Reason visible to staff (optional)');
+  reason.maxLength = 250;
+  reason.placeholder = 'No personal or absence details';
+  dialog.submit(staff ? 'Assign' : 'Clear', () => assign(row, staff?.id, reason.value.trim()));
   dialog.show();
 }
 

@@ -1,3 +1,6 @@
+import { absenceOverlap } from '../public/absence-periods.js';
+import { previewRelief } from '../public/roster-confirm.js';
+import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
@@ -10,19 +13,37 @@ const canPublish = (user, previous, date) =>
   user.role === 'admin' ||
   (['user', 'power'].includes(user.role) && previous.onDuty?.[date]?.includes(user.email));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const validReason = (text) => typeof text === 'string' && text.length <= 250 &&
+  !/[@\x00-\x1f]|(?:\d[ .-]*){8}/.test(text);
 const mayRecord = (user, data, email, date) =>
   user.email === email || user.role === 'power' || canPublish(user, data, date);
 
+export function confirmRelief(command, previous, user, directory, starts, now = Date.now()) {
+  const input = command.confirmRelief;
+  requireThat(Object.keys(command).length === 1 && input?.confirmed === true &&
+    typeof input.id === 'string' && validDate(input.date) &&
+    Object.keys(input).every((key) => ['confirmed', 'date', 'id', 'staffId', 'periods'].includes(key)),
+    'Confirm one reported absence at a time.');
+  requireThat(canPublish(user, previous, input.date),
+    'Only the assigned SMC or an administrator can confirm timetable relief.');
+  const report = previous.absenceCalendar?.find((r) => r.id === input.id && r.date === input.date);
+  const day = previous.days?.[input.date];
+  const { staff, selected, draft } = previewRelief(report, day, directory, starts, now);
+  requireThat(input.staffId === staff.id && same(input.periods, selected),
+    'The teacher or eligible periods changed. Review the report again.');
+  return { ...previous, days: { ...previous.days, [input.date]: draft } };
+}
+
 // A calendar entry has no timetable identity. Check both sides of a move against
 // the saved duty list, including when an officer switches dates or aliases.
-function recordAbsence(input, previous, user) {
+function recordAbsence(input, previous, user, starts) {
   requireThat(
     ['admin', 'power', 'user'].includes(user.role) &&
       schoolEmail(user.email) &&
       input &&
       typeof input === 'object' &&
       !Array.isArray(input) &&
-      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel'].includes(k)),
+      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until'].includes(k)),
     'Invalid absence entry.',
   );
   const rows = previous.absenceCalendar || [];
@@ -51,37 +72,51 @@ function recordAbsence(input, previous, user) {
       !email.includes('.@'),
     'Enter a school alias or @gsps.edu.sg email.',
   );
-  requireThat(
-    mayRecord(user, previous, email, date),
-    'You can only record your own absence on this date.',
+  const selection = Object.hasOwn(input, 'periods');
+  const { until = date } = input;
+  if (Object.hasOwn(input, 'until')) {
+    requireThat(
+      !before && typeof until === 'string' && validDate(until) && until >= date &&
+        Date.parse(until) - Date.parse(date) <= 365 * 86400000,
+      'Choose up to 366 calendar days for a new absence.',
+    );
+  }
+  const record = { email, start, end, by: user.email, at: new Date().toISOString() };
+  if (selection) {
+    const picks = input.periods;
+    requireThat(
+      start === '' && end === '' &&
+        Array.isArray(picks) && picks.length > 0 && picks.length <= 17 &&
+        picks.every((p) => Number.isInteger(p) && p >= 0 && p <= 16) &&
+        new Set(picks).size === picks.length,
+      'Choose one or more distinct periods from P0 to P16 without entering times.',
+    );
+    record.periods = [...picks].sort((a, b) => a - b);
+  } else {
+    const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+    requireThat(
+      (start === '' && end === '') || (time(start) && time(end) && start < end),
+      'Enter both times with the end after the start, or leave both blank for all day.',
+    );
+  }
+  // Validate the whole range against the saved duty list before any mutation.
+  const additions = [];
+  for (let ms = Date.parse(date); ms <= Date.parse(until); ms += 86400000) {
+    const day = new Date(ms).toISOString().slice(0, 10);
+    requireThat(
+      mayRecord(user, previous, email, day),
+      'You can only record your own absence on this date.',
+    );
+    additions.push({ ...record, date: day, id: before?.id ?? crypto.randomUUID() });
+  }
+  const conflict = rows.find(
+    (r) => r !== before && r.email === email && r.date >= date && r.date <= until &&
+      absenceOverlap(record, r, starts),
   );
-  const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-  requireThat(
-    (start === '' && end === '') || (time(start) && time(end) && start < end),
-    'Enter both times with the end after the start, or leave both blank for all day.',
-  );
-  requireThat(
-    !rows.some(
-      (r) =>
-        r !== before &&
-        r.email === email &&
-        r.date === date &&
-        (!r.start || !start || (start < r.end && end > r.start)),
-    ),
-    'An absence already covers this time.',
-  );
-  const record = {
-    id: before?.id ?? crypto.randomUUID(),
-    email,
-    date,
-    start,
-    end,
-    by: user.email,
-    at: new Date().toISOString(),
-  };
+  requireThat(!conflict, 'An absence already covers this time on ' + conflict?.date + '.');
   return {
     ...previous,
-    absenceCalendar: before ? rows.map((r) => (r === before ? record : r)) : [...rows, record],
+    absenceCalendar: before ? rows.map((r) => (r === before ? additions[0] : r)) : [...rows, ...additions],
   };
 }
 
@@ -280,11 +315,21 @@ function mergeDuty(next, previous, user) {
   return merged;
 }
 
-export function apply(next, previous = {}, user) {
+export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts) {
+  if (Object.hasOwn(next, 'overrideClear')) {
+    const { overrideClear, ...rest } = next;
+    const { date, demandId, reason } = overrideClear || {};
+    requireThat(validDate(date) && canPublish(user, previous, date) && validReason(reason) &&
+      previous.days?.[date]?.assignments.some((a) => a.demandId === demandId) &&
+      Array.isArray(rest.days?.[date]?.assignments) &&
+      !rest.days[date].assignments.some((a) => a.demandId === demandId),
+      'Clear one assigned cover. Omit emails and phone numbers from the reason.');
+    next = rest;
+  }
   const keys = Object.keys(next);
   if (Object.hasOwn(next, 'absenceEntry')) {
     requireThat(keys.length === 1, 'Save calendar entries separately.');
-    return recordAbsence(next.absenceEntry, previous, user);
+    return recordAbsence(next.absenceEntry, previous, user, periodStarts);
   }
   // A full roster save cannot replace or clear private calendar records.
   if (Object.hasOwn(next, 'absenceCalendar')) {
@@ -381,6 +426,29 @@ function visibility(next, previous, user) {
       'Invalid school Drive receipt.',
     );
   }
+  const folderId = next.allocationFolderId;
+  requireThat(
+    previous.allocationFolderId === folderId ||
+      (admin && !previous.allocationFolderId && typeof folderId === 'string' &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(folderId)),
+    'Allocation folder setup requires an administrator.',
+  );
+  const priorLogs = previous.allocationDrive || {};
+  const logs = next.allocationDrive ?? {};
+  requireThat(typeof logs === 'object' && !Array.isArray(logs), 'Invalid allocation receipts.');
+  for (const [id, receipt] of Object.entries(priorLogs))
+    requireThat(same(logs[id], receipt), 'Allocation Drive receipts are permanent.');
+  for (const [id, receipt] of Object.entries(logs)) {
+    if (Object.hasOwn(priorLogs, id)) continue;
+    const record = previous.archive?.find((entry) => entry.id === id);
+    requireThat(
+      admin && previous.allocationFolderId && record && previous.visibility?.[record.date] === true &&
+        receipt?.by === user.email && typeof receipt.file === 'string' &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(receipt.file) &&
+        Number.isFinite(Date.parse(receipt.at)) && new Date(receipt.at).toISOString() === receipt.at,
+      'Invalid allocation Drive receipt.',
+    );
+  }
 }
 export function validate(next, previous = {}, user) {
   requireThat(
@@ -465,13 +533,19 @@ export function validate(next, previous = {}, user) {
       'Only administrators can edit business rules.',
     );
     if (added?.date !== date)
-      for (const a of day.assignments)
+      for (const a of day.assignments) {
+        requireThat(
+          a.overrideReason === undefined ||
+            (a.origin !== 'automatic' && validReason(a.overrideReason)),
+          'Use a short staff visible reason without emails, phone numbers or line breaks.',
+        );
         if (a.origin === 'automatic') {
           requireThat(
             prior[date]?.assignments.some((prev) => same(prev, a)),
             'Use Auto relief to generate assignments.',
           );
         }
+      }
     schedule(day);
   }
   const archive = next.archive || [],
@@ -508,3 +582,4 @@ export function validate(next, previous = {}, user) {
     );
   }
 }
+

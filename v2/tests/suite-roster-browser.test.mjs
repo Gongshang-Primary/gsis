@@ -25,7 +25,12 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
    const ctx={data:{},user:{email:'test@example.org',role:'admin'},staff:[],save:async data=>{await window.store(data);ctx.data=data},status:text=>document.querySelector('#status').textContent=text};
    const root=document.querySelector('main');
    const mounted=mount(root,ctx);
-   window.viewer=(data)=>{mounted.destroy();mount(root,{...ctx,data,user:{email:'u@example.org',role:'user'}})};
+   window.viewer=(data)=>{
+     mounted.destroy();
+     const [date]=Object.keys(data.published);
+     const allocationLogs=[{id:crypto.randomUUID(), date, at:new Date().toISOString(), file:'example123', text:'Published explanation'}];
+     mount(root,{...ctx,data,allocationLogs,allocationFolderId:'schoolFolder',user:{email:'u@example.org',role:'user'}});
+   };
    </script>`,
       });
     await route.fulfill({
@@ -77,12 +82,14 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   await page.getByRole('button', { name: /P3.*PAL/ }).click();
   await click('Assign');
   await field('Cover').selectOption({ label: 'Sample Gamma' });
+  await field('Reason visible to staff (optional)').fill('Class continuity');
   await confirm();
   assert.equal(await page.locator('tbody tr').count(), 1);
   assert.equal(await page.getByRole('button', { name: /P3.*PAL/ }).getAttribute('aria-pressed'), 'true');
   await click('All periods');
   await click('Fill gaps');
   await confirm('Fill gaps');
+  assert.ok(Object.values(doc.days)[0].assignments.some((a) => a.overrideReason === 'Class continuity'));
   assert.match(await page.locator('tbody').innerText(), /manual/);
   await click('Daily Notify');
   assert.equal(await page.getByRole('button', { name: 'Assign', exact: true }).count(), 0);
@@ -98,6 +105,13 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   assert.doesNotMatch(txt, /Private reason/);
   for (const r of doc.runs) console.log(r.text);
   await page.evaluate((data) => window.viewer(data), view(doc, { role: 'user' }));
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Connect Drive' }).count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Open file' }).getAttribute('href'),
+    'https://drive.google.com/file/d/example123/view');
+  await click('View log');
+  assert.equal(await dialog.locator('pre').innerText(), 'Published explanation');
+  await click('Close');
   await click('Daily Updates');
   assert.match(await page.locator('tbody').innerText(), /Sample Gamma/);
   assert.doesNotMatch(

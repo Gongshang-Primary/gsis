@@ -1,5 +1,7 @@
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
+import { absenceOverlap, periodEnd } from './absence-periods.js';
+import { previewRelief } from './roster-confirm.js';
 import { excelExport } from './excel.js';
 
 const dateText = (date) =>
@@ -284,6 +286,88 @@ function records(container, name, rows, columns, { school, actions, remove }) {
   draw();
 }
 
+function periodPicker(starts, draft, changed) {
+  const node = el('div'),
+    actions = el('div', null, 'ops-actions'),
+    tiles = el('div', null, 'ops-periods'),
+    status = el('span', null, 'hint');
+  tiles.setAttribute('role', 'group');
+  tiles.setAttribute('aria-label', 'Periods');
+  status.setAttribute('aria-live', 'polite');
+  const periods = Object.keys(starts).map(Number).sort((a, b) => a - b);
+  const buttons = periods.map((p) => {
+    const start = starts[p],
+      end = periodEnd(p, starts);
+    const tile = button(null, () => {
+      const selected = new Set(draft.periods);
+      if (selected.has(p)) selected.delete(p);
+      else selected.add(p);
+      update(periods.filter((n) => selected.has(n)));
+    }, 'ops-period');
+    tile.dataset.period = p;
+    tile.setAttribute('aria-label', 'Period ' + p + ', ' + start + ' to ' + end);
+    const times = el('small', start);
+    times.append(el('br'), end);
+    tile.append(el('span', 'P' + p), times);
+    tiles.append(tile);
+    return tile;
+  });
+  function update(selection) {
+    draft.periods = selection;
+    buttons.forEach((tile, i) => {
+      const pressed = selection.includes(periods[i]);
+      tile.classList.toggle('selected', pressed);
+      tile.setAttribute('aria-pressed', String(pressed));
+    });
+    status.textContent = selection.length + ' of ' + periods.length + ' selected';
+    changed?.();
+  }
+  actions.append(
+    button('Select All', () => update(periods), 'primary'),
+    button('Clear periods', () => update([])),
+    status,
+  );
+  update(draft.periods || []);
+  node.append(el('h3', 'Periods and timings'), actions, tiles,
+    el('p', 'Select every period you are unavailable, including free periods. Times are Singapore time.', 'hint'));
+  return node;
+}
+
+// Retain the original clock form for installations without school timings.
+function clockPicker(draft) {
+  const times = el('div', null, 'ops-form-top'),
+    start = el('input'),
+    end = el('input');
+  start.type = end.type = 'time';
+  start.value = draft.start || '';
+  end.value = draft.end || '';
+  const duration = pick(
+    'Absent for',
+    ['Full day', ['Time range', 'Start and end time']],
+    draft.mode || 'Full day',
+    toggle,
+  );
+  const startLabel = field('Start time', start),
+    endLabel = field('End time', end);
+  times.append(field('Absent for', duration), startLabel, endLabel);
+  function toggle() {
+    const timed = duration.value === 'Time range';
+    startLabel.hidden = endLabel.hidden = start.disabled = end.disabled = !timed;
+    start.required = end.required = timed;
+    end.setCustomValidity(
+      timed && start.value && end.value && start.value >= end.value
+        ? 'Enter an end time after the start time.'
+        : '',
+    );
+  }
+  toggle();
+  times.oninput = () => {
+    Object.assign(draft, { start: start.value, end: end.value, mode: duration.value });
+    toggle();
+  };
+  return times;
+}
+
 export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}) {
   const mine = tab === 'Mine',
     report = tab === 'Report';
@@ -293,15 +377,18 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const canManage = (d) => role === 'admin' || role === 'power' || ctx.data.onDuty?.[d]?.includes(email);
   const manage = canManage(date);
   const entries = (ctx.data.absenceCalendar || []).filter((r) => !mine || r.email === email);
+  const firstTime = (row) => ctx.periodStarts?.[row.periods?.[0]] || row.start || '';
   const rows = entries
     .filter((r) => mine || (r.date >= date && r.date <= until))
     .map((r) => ({
       ...r,
-      time: r.start ? r.start + ' to ' + r.end : 'All day',
+      time: r.periods?.length
+        ? r.periods.map((p) => 'P' + p).join(', ')
+        : r.start ? r.start + ' to ' + r.end : 'All day',
     }))
     .sort(
       (a, b) =>
-        a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.email.localeCompare(b.email),
+        a.date.localeCompare(b.date) || firstTime(a).localeCompare(firstTime(b)) || a.email.localeCompare(b.email),
     );
 
   const root = ui.tools;
@@ -319,7 +406,45 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   root.replaceChildren(head, freshness, body);
   ctx.status(title);
   const refresh = () => select(date, school ? { until } : {});
+  const starts = ctx.periodStarts;
+  const missingPeriods = 'Select at least one period.';
+  const calendarOnly = 'Timetable cover stays separate. Use Shorten or cancel to release confirmed periods.';
+  function review(row) {
+    const revision = ctx.revision;
+    let preview;
+    try {
+      preview = previewRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts);
+    } catch (error) {
+      const explanation = modal('Review timetable relief');
+      explanation.add(el('p', error.message));
+      explanation.show();
+      return;
+    }
+    const { staff, selected, lessons } = preview;
+    const dialog = modal('Review timetable relief');
+    dialog.add(
+      el('strong', staff.name + ' · ' + dateText(row.date)),
+      el('p', 'Mark unavailable for ' + selected.map((p) => 'P' + p).join(', ') + ', including free periods.'),
+      el('p', 'Started and previously recorded periods are excluded. This updates the timetable draft. ' +
+        'Assignments and publications stay unchanged.'),
+      el('strong', lessons.length + ' lesson periods requiring relief'),
+    );
+    for (const d of lessons)
+      dialog.add(el('p', ['P' + d.period, d.classId, d.subject, d.venueId].filter(Boolean).join(' · ')));
+    dialog.submit('Confirm relief periods', async () => {
+      if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
+      await ctx.save({ confirmRelief: {
+        id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
+      } });
+      refresh();
+      ctx.status('Timetable absence saved. Review Assign Relief for ' + row.date + '.');
+    });
+    dialog.show();
+  }
   function edit(row) {
+    // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
+    if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
+    const selection = starts && (!row || row.periods) ? { periods: row?.periods } : null;
     const dateManager = row ? canManage(row.date) : manage;
     const initial = row || { email: manage ? '' : email, date };
     const inputs = form(
@@ -332,17 +457,22 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           { required: true, readOnly: mine || !dateManager, maxLength: 76, placeholder: 'e.g. tan.mei' },
         ],
         ['date', 'Absence date', 'date', { required: true, min: '2000-01-01', max: '2099-12-31' }],
-        ['start', 'Start time (leave both blank for all day)', 'time'],
-        ['end', 'End time', 'time'],
+        ...(selection ? [] : [
+          ['start', 'Start time (leave both blank for all day)', 'time'],
+          ['end', 'End time', 'time'],
+        ]),
       ],
       { ...initial, alias: initial.email.split('@')[0] },
       async (values) => {
-        await ctx.save({ absenceEntry: { ...values, ...(row ? { id: row.id } : {}) } });
+        if (selection && !selection.periods.length) throw Error(missingPeriods);
+        await ctx.save({ absenceEntry: { ...values, ...selection, ...(row ? { id: row.id } : {}) } });
         select(values.date);
         ctx.status('Absence saved in Roster · ' + values.date);
       },
       'Save absence',
     );
+    if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
+    if (row) inputs.alias.closest('label').after(el('p', calendarOnly, 'hint'));
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
     teacherPicker(inputs.alias, ctx, row?.email);
@@ -353,7 +483,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       targets.length === 1
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
-    confirmAction(label, detail, label, async () => {
+    confirmAction(label, detail + ' ' + calendarOnly, label, async () => {
       const count = targets.length;
       try {
         while (targets.length) {
@@ -394,6 +524,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const menu = el('details', null, 'ops-row-menu'),
       summary = el('summary', '⋯');
     summary.setAttribute('aria-label', 'Actions for ' + row.date + ' ' + row.email);
+    if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)))
+      choices.append(button('Review timetable relief', () => review(row)));
     choices.append(
       button('View', () => {
         const dialog = modal('Absence');
@@ -446,9 +578,12 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       }
       area.replaceChildren();
       if (assignments) {
-        // Use only the separately released relief view. No absence-to-lesson matching.
-        const published = (ctx.data.published?.[date] || []).map((r) => ({ ...r, date }));
-        area.append(el('p', 'Published relief · ' + dateText(date), 'hint'));
+        const published = Object.entries(ctx.data.published || {})
+          .filter(([d]) => d >= date && d <= until && canManage(d))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .flatMap(([d, entries]) => entries.map((r) => ({ ...r, date: d })));
+        area.append(el('p', 'Published relief · ' + dateText(date) +
+          (date === until ? '' : ' to ' + dateText(until)), 'hint'));
         records(
           area,
           'Relief Assignments',
@@ -498,32 +633,6 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   teacher.append(field('Absent teacher(s)', alias));
   teacherPicker(alias, ctx);
   top.append(teacher, firstField, lastField);
-  const times = el('div', null, 'ops-form-top'),
-    start = el('input'),
-    end = el('input');
-  start.type = end.type = 'time';
-  start.value = draft.start || '';
-  end.value = draft.end || '';
-  const duration = pick(
-    'Absent for',
-    ['Full day', ['Time range', 'Start and end time']],
-    draft.mode || 'Full day',
-    toggle,
-  );
-  const startLabel = field('Start time', start),
-    endLabel = field('End time', end);
-  times.append(field('Absent for', duration), startLabel, endLabel);
-  function toggle() {
-    const timed = duration.value === 'Time range';
-    startLabel.hidden = endLabel.hidden = start.disabled = end.disabled = !timed;
-    start.required = end.required = timed;
-    end.setCustomValidity(
-      timed && start.value && end.value && start.value >= end.value
-        ? 'Enter an end time after the start time.'
-        : '',
-    );
-  }
-  toggle();
   const submit = el('button', 'Save absence', 'primary'),
     submitRow = el('div', null, 'ops-actions'),
     error = el('p', null, 'error');
@@ -531,20 +640,16 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   error.setAttribute('role', 'alert');
   const hint = el('p', 'Times are Singapore time.', 'hint');
   const notice = el('p', 'Roster only. Arrange relief separately.', 'banner');
-  entry.append(top, el('hr'), el('h3', 'Periods and timings'), times, hint, notice, error, submitRow);
+  entry.append(top, el('hr'));
+  if (starts) entry.append(periodPicker(starts, draft, () => { error.textContent = ''; }));
+  else entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
+  entry.append(notice, error, submitRow);
   body.append(entry);
   if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
     error.textContent = 'You can only report your own absence on this date.';
   }
   entry.oninput = () => {
-    Object.assign(draft, {
-      alias: alias.value,
-      start: start.value,
-      end: end.value,
-      mode: duration.value,
-      to: to.value,
-    });
-    toggle();
+    Object.assign(draft, { alias: alias.value, to: to.value });
   };
   function selectStart(value) {
     draft.to = to.value === date || to.value < value ? value : to.value;
@@ -561,11 +666,16 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (submit.disabled) return;
     const who = alias.value.trim().toLowerCase(),
       target = who.includes('@') ? who : who + '@gsps.edu.sg';
-    const values = {
-      alias: who,
-      start: start.disabled ? '' : start.value,
-      end: end.disabled ? '' : end.value,
-    };
+    if (starts && !draft.periods.length) {
+      error.textContent = missingPeriods;
+      return;
+    }
+    const values = starts ? { periods: draft.periods }
+      : draft.mode === 'Time range' ? { start: draft.start, end: draft.end } : { start: '', end: '' };
+    if (to.value > plusDays(date, 365)) {
+      error.textContent = 'Report up to 366 calendar days at a time.';
+      return;
+    }
     const dates = [];
     for (let d = date; d <= to.value; d = plusDays(d, 1)) {
       if (target !== email && !canManage(d)) {
@@ -579,7 +689,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       (r) =>
         days.has(r.date) &&
         r.email === target &&
-        (!r.start || !values.start || (values.start < r.end && values.end > r.start)),
+        (starts || !r.periods) && absenceOverlap(r, values, starts),
     );
     if (overlap) {
       error.textContent = 'An absence already covers this time on ' + dateText(overlap.date) + '.';
@@ -592,19 +702,13 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       return;
     entry.inert = true;
     submit.disabled = true;
-    let saved = 0;
     try {
-      for (const day of dates) {
-        await ctx.save({ absenceEntry: { ...values, date: day } });
-        saved++;
-      }
+      const range = dates.length > 1 ? { until: to.value } : {};
+      await ctx.save({ absenceEntry: { alias: who, date, ...values, ...range } });
       if (entry.isConnected) select(date);
       ctx.status('Absence saved · ' + date + (dates.length > 1 ? ' to ' + to.value : ''));
     } catch (err) {
-      if (saved && entry.isConnected) {
-        select(dates[saved], draft);
-        ctx.status(saved + ' days saved. Check remaining dates. ' + err.message);
-      } else error.textContent = err.message;
+      error.textContent = err.message;
     } finally {
       entry.inert = false;
       submit.disabled = false;

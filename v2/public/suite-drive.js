@@ -3,7 +3,7 @@
 const scope = 'https://www.googleapis.com/auth/drive.file';
 const endpoint = 'https://www.googleapis.com';
 const gisURL = 'https://accounts.google.com/gsi/client';
-const fields = 'id,trashed,shared,sha256Checksum,size,parents';
+const fields = 'id,trashed,shared,sha256Checksum,size,parents,driveId';
 const fileKey = /^[a-zA-Z0-9_.:-]{1,100}$/;
 const driveId = /^[a-zA-Z0-9_-]{5,200}$/;
 let credential, loading;
@@ -87,11 +87,12 @@ export async function connectDrive(clientId, email) {
     until: Date.now() + Math.max(0, (Number(consent.expires_in) || 3600) - 60) * 1000,
   };
 }
-function receipt(file, checksum, size, folderId) {
+function receipt(file, checksum, size, folderId, sharedDrive) {
   if (
     !driveId.test(file?.id) ||
     file.trashed ||
-    (folderId ? file.shared !== true || !file.parents?.includes(folderId) : file.shared !== false) ||
+    (folderId && !file.parents?.includes(folderId)) ||
+    (sharedDrive ? file.driveId !== sharedDrive : file.shared !== !!folderId || file.driveId) ||
     Number(file.size) !== size ||
     file.sha256Checksum !== checksum
   )
@@ -101,7 +102,7 @@ function receipt(file, checksum, size, folderId) {
 export function uploadPrivate(record) {
   return uploadFile(record);
 }
-async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId) {
+async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId, sharedDrive) {
   if (!hasDrive(credential?.email)) throw Error('Connect Google Drive first.');
   if (
     !fileKey.test(id) ||
@@ -115,19 +116,21 @@ async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId)
   const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
-  const key = email + '|' + id + '|' + checksum;
+  const key = email + '|' + id + '|' + checksum + (sharedDrive ? '|' + folderId : '');
+  const support = sharedDrive ? { supportsAllDrives: true } : {};
   if (pending.has(key)) return pending.get(key);
   const work = async () => {
     const args = {
       q: "trashed = false and appProperties has { key='gsisExport' and value='" + id + "' }",
-      fields: 'files(' + fields + '),incompleteSearch',
+      fields: 'files(' + fields + '),incompleteSearch,nextPageToken',
+      ...(sharedDrive ? { ...support, includeItemsFromAllDrives: true, corpora: 'drive', driveId: sharedDrive } : {}),
       spaces: 'drive',
       pageSize: 2,
     };
     const result = await api(token, '/drive/v3/files', args);
-    if (result.incompleteSearch || result.files?.length > 1)
+    if (result.incompleteSearch || result.nextPageToken || result.files?.length > 1)
       throw Error('Multiple or uncertain matching Drive files. Check Drive.');
-    if (result.files?.length) return receipt(result.files[0], checksum, bytes.length, folderId);
+    if (result.files?.length) return receipt(result.files[0], checksum, bytes.length, folderId, sharedDrive);
     // An interrupted response must never cause a second create on the same retry.
     const marker = 'gsis.driveId.' + key;
     let remote = sessionStorage.getItem(marker);
@@ -163,14 +166,14 @@ async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId)
       file = await api(
         token,
         '/upload/drive/v3/files',
-        { uploadType: 'multipart', fields },
+        { uploadType: 'multipart', fields, ...support },
         { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body },
       );
     } catch (err) {
       if (err.status !== 409) throw err;
-      file = await api(token, '/drive/v3/files/' + remote, { fields });
+      file = await api(token, '/drive/v3/files/' + remote, { fields, ...support });
     }
-    const saved = receipt(file, checksum, bytes.length, folderId);
+    const saved = receipt(file, checksum, bytes.length, folderId, sharedDrive);
     sessionStorage.removeItem(marker);
     return saved;
   };
@@ -319,4 +322,118 @@ export async function uploadRosterReport({ record, folderId }) {
     },
     folderId,
   );
+}
+
+// Allocation evidence belongs only in an existing school Shared Drive.
+// No permission grants or My Drive fallback. Shared Drive items omit file.shared.
+let loadingPicker;
+async function preparePicker() {
+  if (globalThis.google?.picker) return;
+  if (!loadingPicker)
+    loadingPicker = new Promise((resolve, reject) => {
+      const failed = () => reject(Error('Google Picker is unavailable. Check the Picker API and retry.'));
+      const load = () => {
+        if (!globalThis.gapi?.load) return failed();
+        globalThis.gapi.load('picker', { callback: resolve, onerror: failed, timeout: 20000, ontimeout: failed });
+      };
+      if (globalThis.gapi?.load) return load();
+      const script = document.createElement('script');
+      script.src = 'https://apis.google.com/js/api.js';
+      script.async = true;
+      script.onload = load;
+      script.onerror = failed;
+      document.head.append(script);
+    }).catch((error) => {
+      loadingPicker = undefined;
+      throw error;
+    });
+  await loadingPicker;
+}
+
+async function verifyStaffReaders(token, id, staffGroup, managerGroup) {
+  const group = staffGroup?.trim().toLowerCase();
+  const manager = managerGroup?.trim().toLowerCase();
+  if (group && !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(group)) throw Error('Invalid school staff group.');
+  if (manager && (manager === group || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(manager)))
+    throw Error('Invalid school manager group.');
+  let staff = false;
+  let pageToken;
+  do {
+    const page = await api(token, '/drive/v3/files/' + id + '/permissions', {
+      supportsAllDrives: true,
+      fields: 'nextPageToken,permissions(type,domain,emailAddress,role,deleted)',
+      pageSize: 100,
+      ...(pageToken ? { pageToken } : {}),
+    });
+    if (!Array.isArray(page.permissions)) throw Error('Cannot verify Shared Drive permissions.');
+    for (const p of page.permissions) {
+      if (p.deleted) continue;
+      const email = p.emailAddress?.toLowerCase();
+      if (p.type === 'user' && email?.endsWith('@' + school)) continue;
+      if (manager && p.type === 'group' && email === manager && p.role === 'organizer') continue;
+      const permitted = group
+        ? p.type === 'group' && email === group
+        : p.type === 'domain' && p.domain === school;
+      if (!permitted || p.role !== 'reader')
+        throw Error('Unexpected Shared Drive access. Restrict permissions to school accounts and staff readers.');
+      staff = true;
+    }
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  if (!staff) throw Error('Shared Drive needs school staff reader access.');
+}
+
+async function allocationFolder(session, id, staffGroup, managerGroup) {
+  if (!driveId.test(id || '')) throw Error('Select a Shared Drive folder.');
+  const folder = await api(session.token, '/drive/v3/files/' + id, {
+    fields: 'id,mimeType,driveId,trashed,capabilities(canAddChildren)',
+    supportsAllDrives: true,
+  });
+  if (folder.id !== id || !driveId.test(folder.driveId || '') || folder.mimeType !== folderType ||
+      folder.trashed || !folder.capabilities?.canAddChildren)
+    throw Error('Select a writable folder in a Shared Drive.');
+  await verifyStaffReaders(session.token, id, staffGroup, managerGroup);
+  if (credential !== session || !hasDrive(session.email)) throw Error('Reconnect school Drive.');
+  return folder.driveId;
+}
+
+export async function pickAllocationFolder(ctx) {
+  if (!hasDrive(ctx.user.email)) throw Error('Connect school Drive first.');
+  const project = /^(\d+)-/.exec(ctx.googleClientId)?.[1];
+  if (!project || !ctx.googlePickerApiKey) throw Error('Configure Google Picker for this school first.');
+  const session = credential;
+  await preparePicker();
+  const picker = globalThis.google.picker;
+  const id = await new Promise((resolve, reject) => {
+    const view = new picker.DocsView(picker.ViewId.FOLDERS)
+      .setEnableDrives(true).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes(folderType);
+    new picker.PickerBuilder()
+      .setDeveloperKey(ctx.googlePickerApiKey)
+      .setAppId(project)
+      .setOAuthToken(session.token)
+      .addView(view)
+      .setCallback((result) => {
+        if (result.action === picker.Action.PICKED) resolve(result.docs?.[0]?.id);
+        else if (result.action === picker.Action.CANCEL) reject(Error('Folder selection cancelled.'));
+      })
+      .build().setVisible(true);
+  });
+  await allocationFolder(session, id, ctx.rosterStaffGroup, ctx.rosterManagerGroup);
+  return id;
+}
+
+export async function uploadAllocationLog({ log, folderId, staffGroup, managerGroup }) {
+  if (!hasDrive(credential?.email)) throw Error('Connect school Drive first.');
+  if (!/^[a-f0-9-]{36}$/.test(log?.id) || !/^20\d\d-\d\d-\d\d$/.test(log.date) ||
+      typeof log.text !== 'string' || !log.text.startsWith('GSiS Roster | ' + log.date + ' | Publication ' + log.id + '\n'))
+    throw Error('Choose a published allocation log.');
+  const session = credential;
+  const sharedDrive = await allocationFolder(session, folderId, staffGroup, managerGroup);
+  const result = await uploadFile({
+    id: 'allocation.' + log.id,
+    name: 'Relief allocation ' + log.date + ' ' + log.id + '.txt',
+    text: log.text,
+  }, folderId, sharedDrive);
+  await verifyStaffReaders(session.token, result.id, staffGroup, managerGroup);
+  return result;
 }
