@@ -1,7 +1,7 @@
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import { Problem, uuid, string } from './classes.mjs';
 import { Members } from './members.mjs';
-import { projection, publishedTeachers } from './contacts-projection.mjs';
+import { projection, linkedContacts } from './contacts-projection.mjs';
 
 const headers = { 'Cache-Control': 'private, no-store' };
 const error = (status, message) => Response.json({ error: message }, { status, headers });
@@ -137,6 +137,23 @@ export class Contacts {
   role(email) {
     return emailPattern.test(email) ? this.members.role(email) || 'user' : null;
   }
+  // Called only through the authenticated Deploy route. No contact details leave this boundary.
+  refreshTeachers(user, body) {
+    if (user.role !== 'admin' || body?.expectedActor !== user.email)
+      throw new Problem('Deploy administrator access required.', 403);
+    if (!uuid(body.planId)) throw new Problem('Choose a plan.');
+    const [plan] = this.sql.exec('SELECT data FROM plans WHERE id=?', body.planId);
+    if (!plan) throw new Problem('Plan no longer available.', 409);
+    const profiles = new Map([...this.sql.exec('SELECT staff,data FROM contact_profiles')]
+      .map(r => [r.staff, JSON.parse(r.data)]));
+    const linked = new Map(linkedContacts(this.store, profiles).map(t => [t.staffId, t]));
+    const rows = [];
+    for (const { id, staffId } of JSON.parse(plan.data).teachers ?? []) {
+      const t = linked.get(staffId);
+      if (t) rows.push({ id, status: t.status, basicName: t.basicName || '' });
+    }
+    return { rows };
+  }
   settings() {
     const [r] = this.sql.exec('SELECT revision,subjects FROM contact_signature WHERE id=1');
     return r ? { revision: r.revision, subjects: JSON.parse(r.subjects) } : { revision: 0, subjects: codes };
@@ -185,7 +202,7 @@ export class Contacts {
       }));
     if (action === 'bootstrap')
       return {
-        ...projection(this.store, profiles, extra),
+        ...projection(this.store, profiles, extra, { includeInactive: admin }),
         user: { email, role },
         ...(admin ? { access: this.members.read() } : {}),
         signatureSettings: this.settings(),
@@ -208,7 +225,7 @@ export class Contacts {
     // Only administrative profile operations may see or reserve inactive identities.
     const includeInactive = admin && !diy;
     const current = [
-      ...publishedTeachers(this.store, { includeInactive }),
+      ...linkedContacts(this.store, profiles).filter(t => includeInactive || t.status !== 'Inactive'),
       ...extra.filter((t) => includeInactive || t.status === 'Active'),
     ];
     if (action === 'add-contact') {
@@ -254,7 +271,7 @@ export class Contacts {
         rows: teachers.map((t) => ({
           id: t.id,
           name: t.ttbName,
-          ...(includeInactive ? { status: t.status, directoryOnly: !!t.directoryOnly } : {}),
+          ...(includeInactive ? { status: t.status, publishedStatus: t.publishedStatus, edition: t.edition, directoryOnly: !!t.directoryOnly } : {}),
           ...(includeInactive && t.directoryOnly
             ? { directoryValues: Object.values(directoryFields).map((key) => profiles.get(t.staffId)[key] || '') }
             : {}),
@@ -267,16 +284,22 @@ export class Contacts {
     for (const change of body.changes) {
       const t = teachers.find((t) => t.id === change?.id);
       const directoryEdit = includeInactive && t?.directoryOnly && typeof change.field === 'string';
-      const statusEdit = directoryEdit && change.field === 'Status';
+      const statusEdit = includeInactive && t && change.field === 'Status';
       const detail = directoryEdit && Object.hasOwn(directoryFields, change.field);
       if (!t || (!statusEdit && !detail && !names.includes(change.field)))
         throw new Problem('You cannot edit this record or field.', 403);
       const key = statusEdit ? 'directoryStatus' : detail ? directoryFields[change.field] : fields[change.field];
       const profile = profiles.get(t.staffId) || {};
-      const before = profile[key] ?? (statusEdit ? 'Active' : '');
+      const before = statusEdit ? t.status : profile[key] ?? '';
       if (before !== change.expected)
         throw new Problem('Record changed. Refresh before saving.', 409);
-      profile[key] = statusEdit ? directoryStatus(change.value) : validated(key, change.value);
+      if (statusEdit && !t.directoryOnly) {
+        if (change.edition !== t.edition) throw new Problem('Deploy published again. Refresh before saving.', 409);
+        const active = t.publishedStatus === 'Deploy' ? 'Deploy' : 'Active';
+        if (![active, 'Inactive'].includes(change.value)) throw new Problem('Invalid Contacts status.');
+        if (change.value === t.publishedStatus) delete profile.contactsOverride;
+        else profile.contactsOverride = { edition: t.edition, status: change.value };
+      } else profile[key] = statusEdit ? directoryStatus(change.value) : validated(key, change.value);
       profiles.set(t.staffId, profile);
       changed.set(t.staffId, profile);
     }

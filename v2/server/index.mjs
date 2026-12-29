@@ -340,7 +340,7 @@ export class School extends DurableObject {
         response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;
     }
-    const lookup = ['older', 'details', 'points', 'backup', 'editions'].includes(action);
+    const lookup = ['older', 'details', 'points', 'backup', 'editions', 'refresh-contacts'].includes(action);
     if (!lookup && action !== 'users' && !operations.includes(action))
       return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
@@ -374,6 +374,8 @@ export class School extends DurableObject {
         if (changed.includes(user.email)) return json({ signedOut: true });
         return json(this.state(user));
       }
+      if (action === 'refresh-contacts')
+        return json(this.ctx.storage.transactionSync(() => this.contacts.refreshTeachers(user, body)));
       if (lookup)
         return json(this.ctx.storage.transactionSync(() => extra(this.sql, user, action, body)));
       const locks = this.locks();

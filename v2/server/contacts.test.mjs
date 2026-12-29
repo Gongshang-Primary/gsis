@@ -139,7 +139,7 @@ test('directory only contacts require admin and survive publication with DIY lin
   assert.equal(request(reader, 'diy').rows[0].values[0], 'Test Name');
   assert.throws(() => request(admin, 'add-contact', { ...item, requestId: id() }), /exists/);
 });
-test('inactive published profiles retain identity and only appear in administrator Edit Info', (t) => {
+test('inactive published profiles retain identity and require an administrator and current edition to reactivate', (t) => {
   const { rows, publish, request, save, edit, routed } = fixture(t);
   publish([{ ...rows[0], status: 'Inactive' }, rows[1]]);
   const [inactive, visible] = request(admin, 'data').rows;
@@ -149,7 +149,13 @@ test('inactive published profiles retain identity and only appear in administrat
   assert.equal(visible.status, 'Active');
   save([edit('GSPS email', email), edit('Mobile No', '81234567')]);
   assert.equal(request(admin, 'data').rows[0].values[0], email);
-  assert.throws(() => save([edit('Status', 'Active', 0, 'Inactive')]), /cannot edit/);
+  const activate = edit('Status', 'Active', 0, 'Inactive');
+  assert.throws(() => save([activate]), /Refresh before saving/);
+  assert.ok(Number.isSafeInteger(inactive.edition));
+  save([{ ...activate, edition: inactive.edition }]);
+  assert.equal(routed()[0].id, rows[0].staffId);
+  assert.equal(request(reader, 'bootstrap').people[0].status, 'Active');
+  save([{ ...edit('Status', 'Inactive', 0, 'Active'), edition: inactive.edition }]);
   assert.throws(() => request(admin, 'add-contact', { requestId: id(), name: 'ONE' }), /exists/);
   assert.throws(() => save([edit('GSPS email', email, 1)]), /one current contact/);
   assert.throws(() => request(reader, 'diy'), /link your school email/);

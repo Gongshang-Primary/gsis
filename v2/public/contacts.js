@@ -122,7 +122,7 @@ function show(next) {
   $('#refresh').hidden = view === 'diy';
   const ctx = { temp, api, status, refresh: (saved = true) => load(saved) };
   if (view === 'directory') {
-    if (!temp && !state.deploymentAvailable && !state.people.length) {
+    if (!temp && !state.deploymentAvailable && !state.people.length && !state.inactivePeople?.length) {
       const empty = el('section', null, 'empty');
       empty.append(
         el('h2', 'No published Plan'),
@@ -190,7 +190,7 @@ async function legacyTeaching(snapshot) {
   state.deploymentPending = false;
   if (['directory', 'signature'].includes(view)) {
     status(state.deploymentAvailable ? '' : 'Teaching information unavailable. Refresh to retry.');
-    if (view === 'directory') handle = { destroy: renderDirectory(root, state, { status }) };
+    if (view === 'directory') handle = { destroy: renderDirectory(root, state, { status, temp }) };
     else show(view);
   }
 }
