@@ -59,7 +59,7 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
     table;
   const changed = new Map();
   async function start() {
-    const { rows, fields, editable } = await api('data');
+    const { rows, fields, editable, directoryFields = [] } = await api('data');
     if (disposed) return;
     const included = (row) => !row.inactive || (editable && showInactive);
     const workbookRows = [];
@@ -121,6 +121,23 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
         }),
       );
       if (rows.length) controls.append(toggle);
+      if (directoryFields.length && rows.some((row) => row.directoryOnly)) {
+        const details = el('label', null, 'contacts-check'),
+          show = el('input');
+        show.type = 'checkbox';
+        show.onchange = () => {
+          if (
+            !show.checked &&
+            [...changed.values()].some((change) => directoryFields.includes(change.field))
+          ) {
+            show.checked = true;
+            return status('Save directory details before hiding them.');
+          }
+          draw(show.checked);
+        };
+        details.append(show, 'Show directory details');
+        controls.append(details);
+      }
       root.append(controls);
     }
     if (!rows.length) {
@@ -152,15 +169,19 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
     save.disabled = true;
     function update(row, i, raw) {
       const key = row.id + ':' + i;
-      const expected = i === fields.length ? row.status : row.values[i],
+      const expected = row.original[i],
         value = raw.trim();
       if (expected === value) changed.delete(key);
-      else changed.set(key, { id: row.id, field: fields[i] ?? 'Status', value, expected });
+      else changed.set(key, { id: row.id, field: labels[i], value, expected });
       row.inputs[i].classList.toggle('changed', changed.has(key));
       save.disabled = !changed.size;
       status(changed.size ? changed.size + ' unsaved changes' : '');
     }
-    for (const row of rows) row.inputs = [];
+    const labels = [...fields, 'Status', ...directoryFields];
+    for (const row of rows) {
+      row.inputs = [];
+      row.original = [...row.values, row.status, ...(row.directoryValues ?? [])];
+    }
     // No value accessor means this column stays out of the Excel workbook.
     const statusColumn = {
       key: 'status',
@@ -168,6 +189,7 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
       private: true,
       render: (r) => {
         if (!r.directoryOnly) return r.status || '';
+        if (r.inputs[fields.length]) return r.inputs[fields.length];
         const select = statusChoice(r.status);
         select.setAttribute('aria-label', r.name + ' · Status');
         select.onchange = () => update(r, fields.length, select.value);
@@ -175,6 +197,29 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
         return select;
       },
     };
+    const details = directoryFields.map((label, index) => {
+      const i = fields.length + 1 + index;
+      return {
+        key: 'directory' + index,
+        label,
+        private: true,
+        value: (r) => r.inputs[i]?.value ?? r.original[i] ?? '',
+        render: (r) => {
+          if (!r.directoryOnly) return '';
+          if (r.inputs[i]) return r.inputs[i];
+          const mk = label === 'MK Modifier';
+          const input = el(mk ? 'select' : 'input');
+          if (mk) input.append(new Option('', ''), new Option('MK', 'MK'));
+          else input.maxLength = 150;
+          input.autocomplete = 'off';
+          input.value = r.original[i] ?? '';
+          input.setAttribute('aria-label', r.name + ' · ' + label);
+          input.oninput = () => update(r, i, input.value);
+          r.inputs[i] = input;
+          return input;
+        },
+      };
+    });
     const columns = [
       { key: 'name', label: 'TTb Name', value: (r) => r.name, pin: true, private: true },
       ...(editable ? [statusColumn] : []),
@@ -186,6 +231,7 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
 
         render: (r) => {
           if (!editable) return r.values[i];
+          if (r.inputs[i]) return r.inputs[i];
           const input = el('input');
           input.value = r.values[i];
           input.autocomplete = 'off';
@@ -217,18 +263,28 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
       }
       table.refresh();
     }
-    table = sheet(grid, {
-      key: 'contacts-info',
-      sessionView: { filters: {}, hidden: [], sort: null },
-      columns,
-      rows,
-      includeRow: included,
-    });
+    const sessionView = { filters: {}, hidden: [], sort: null };
+    function draw(showDetails) {
+      table?.destroy();
+      const visible = columns.slice();
+      if (showDetails && editable) visible.splice(2, 0, ...details);
+      table = sheet(grid, {
+        key: 'contacts-info',
+        sessionView,
+        columns: visible,
+        rows,
+        includeRow: included,
+      });
+    }
+    draw(false);
     bar.append(
       button('Compact', () => table.compact()),
       button('Columns', (e) => table.columnsMenu(e.currentTarget)),
       excelButtons({
-        sheet: table,
+        sheet: {
+          visibleRows: () => table.visibleRows(),
+          visibleColumns: () => table.visibleColumns().filter((column) => columns.includes(column)),
+        },
         name: 'Contact profiles',
         rows: workbookRows,
         columns,
@@ -236,7 +292,7 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
           ? {
               validate,
               onImport,
-              hint: 'Match TTb Names. Blank fields clear saved values. Status stays unchanged.',
+              hint: 'Match TTb Names. Blank fields clear saved values. Status and directory details stay unchanged.',
             }
           : {}),
       }),

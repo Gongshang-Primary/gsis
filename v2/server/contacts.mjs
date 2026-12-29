@@ -74,6 +74,17 @@ const fields = {
   'Day of Birth': 'dayOfBirth',
   'Month of birth': 'monthOfBirth',
 };
+// Labels for independent directory entries only. They confer no appointment,
+// employment, access, publication or automatic group membership.
+const directoryFields = {
+  'Basic Name': 'directoryBasicName',
+  Role: 'directoryRole',
+  'EO Appt Level': 'directoryEoLevel',
+  'Appointment Status': 'directoryAppointmentStatus',
+  'Employment Modifier': 'directoryEmployment',
+  'Subject Modifier': 'directorySubject',
+  'MK Modifier': 'directoryMk',
+};
 function directoryStatus(value) {
   if (value !== 'Active' && value !== 'Inactive') throw new Problem('Choose Active or Inactive.');
   return value;
@@ -85,6 +96,7 @@ const domains = { email: 'gsps.edu.sg', icon: 'moe.edu.sg', ces: 'schools.gov.sg
 function validated(key, raw) {
   let value = string(raw, 150);
   if (!value) return '';
+  if (key === 'directoryMk' && value !== 'MK') throw new Problem('Choose MK or leave blank.');
   if (Object.hasOwn(domains, key)) {
     value = value.toLowerCase();
     const [local, domain, ...rest] = value.split('@');
@@ -237,11 +249,15 @@ export class Contacts {
     if (['diy', 'data'].includes(action))
       return {
         fields: names,
+        ...(includeInactive ? { directoryFields: Object.keys(directoryFields) } : {}),
         editable: diy || admin,
         rows: teachers.map((t) => ({
           id: t.id,
           name: t.ttbName,
           ...(includeInactive ? { status: t.status, directoryOnly: !!t.directoryOnly } : {}),
+          ...(includeInactive && t.directoryOnly
+            ? { directoryValues: Object.values(directoryFields).map((key) => profiles.get(t.staffId)[key] || '') }
+            : {}),
           values: names.map((f) => profiles.get(t.staffId)?.[fields[f]] || ''),
         })),
       };
@@ -250,11 +266,13 @@ export class Contacts {
     const changed = new Map();
     for (const change of body.changes) {
       const t = teachers.find((t) => t.id === change?.id);
-      const statusEdit = includeInactive && t?.directoryOnly && change.field === 'Status';
-      if (!t || (!statusEdit && !names.includes(change.field)))
+      const directoryEdit = includeInactive && t?.directoryOnly && typeof change.field === 'string';
+      const statusEdit = directoryEdit && change.field === 'Status';
+      const detail = directoryEdit && Object.hasOwn(directoryFields, change.field);
+      if (!t || (!statusEdit && !detail && !names.includes(change.field)))
         throw new Problem('You cannot edit this record or field.', 403);
-      const key = statusEdit ? 'directoryStatus' : fields[change.field],
-        profile = profiles.get(t.staffId) || {};
+      const key = statusEdit ? 'directoryStatus' : detail ? directoryFields[change.field] : fields[change.field];
+      const profile = profiles.get(t.staffId) || {};
       const before = profile[key] ?? (statusEdit ? 'Active' : '');
       if (before !== change.expected)
         throw new Problem('Record changed. Refresh before saving.', 409);

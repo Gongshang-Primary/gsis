@@ -198,3 +198,55 @@ test('directory contacts support blank email and reversible admin status without
   assert.equal(routed().some((r) => r.email === email), false);
   assert.equal(request(admin, 'data').rows.find((r) => r.id === entry.id).values[2], '81234567');
 });
+
+test('directory labels support school filters without creating roles, groups or Deploy edits', (t) => {
+  const { contacts, rows, publish, request, save, edit, routed } = fixture(t);
+  const labels = [
+    'Basic Name',
+    'Role',
+    'EO Appt Level',
+    'Appointment Status',
+    'Employment Modifier',
+    'Subject Modifier',
+    'MK Modifier',
+  ];
+  const details = ['Example', 'HOD', 'SL', 'Acting', 'SC', 'Music', 'MK'];
+  publish(rows);
+  request(admin, 'add-contact', { requestId: id(), name: 'Example (MK)', email });
+  const info = () => request(admin, 'data');
+  const data = info();
+  assert.deepEqual(data.directoryFields, labels);
+  assert.equal(data.fields.length, 8);
+  assert.equal(data.rows[0].directoryValues, undefined);
+  const extra = data.rows.find((row) => row.directoryOnly);
+  assert.deepEqual(extra.directoryValues, labels.map(() => ''));
+  const changes = labels.map((field, i) => ({ id: extra.id, field, value: details[i], expected: '' }));
+  for (const { field, value } of changes) assert.throws(() => save([edit(field, value)]), /cannot edit/);
+  assert.throws(() => save([{ ...changes[6], value: 'Primary' }]), /Choose MK/);
+  assert.throws(() => save([changes[0]], reader), /cannot edit/);
+  assert.throws(() => save([{ ...changes[0], field: 'groups' }]), /cannot edit/);
+  save(changes);
+  assert.throws(() => save([changes[6]]), /changed/);
+  assert.deepEqual(info().rows.find((r) => r.id === extra.id).directoryValues, details);
+  const display = () => request(reader, 'bootstrap').people.find((r) => r.id === extra.id);
+  const person = display();
+  assert.equal(person.name, 'Example (MK)');
+  assert.deepEqual(
+    [person.basicName, person.role, person.eoApptLevel, person.appointmentStatus,
+      person.employment, person.subject, person.mk],
+    details,
+  );
+  assert.equal(person.formalRole, '');
+  assert.deepEqual(person.groups, []);
+  assert.deepEqual(person.teachingAssignments, []);
+  assert.equal(contacts.role(email), 'user');
+  assert.equal(request(reader, 'diy').directoryFields, undefined);
+  assert.equal(request(reader, 'diy').rows[0].directoryValues, undefined);
+  publish([{ ...rows[0], id: id() }]);
+  assert.equal(display().mk, 'MK');
+  save([{ ...changes[6], value: '', expected: 'MK' }]);
+  assert.equal(display().mk, '');
+  assert.equal(display().role, 'HOD');
+  const fields = Object.keys(routed().find((r) => r.email === email)).sort();
+  assert.deepEqual(fields, ['email', 'id', 'mobile', 'name']);
+});

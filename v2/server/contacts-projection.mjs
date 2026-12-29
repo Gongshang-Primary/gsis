@@ -89,6 +89,19 @@ function contact(teacher, plan, profile = {}) {
           .filter(Boolean),
       ),
     ].join(', '),
+    // These labels are for directory display and filtering only. Leave
+    // groups, formal signature title and teaching assignments untouched.
+    ...(teacher.directoryOnly
+      ? {
+          basicName: profile.directoryBasicName || '',
+          role: profile.directoryRole || '',
+          eoApptLevel: profile.directoryEoLevel || '',
+          appointmentStatus: profile.directoryAppointmentStatus || '',
+          employment: profile.directoryEmployment || '',
+          subject: profile.directorySubject || '',
+          mk: profile.directoryMk === 'MK' ? 'MK' : '',
+        }
+      : {}),
     statutoryName: profile.statutoryName || '',
     mobile: profile.mobile || '',
     ext: profile.ext || '',

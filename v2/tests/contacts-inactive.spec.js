@@ -47,6 +47,36 @@ test('Edit Info keeps inactive contact IDs editable without activating them', as
   await expect(show).not.toBeChecked();
   await expect(email).toBeVisible();
   await expect(status).toHaveValue('Active');
+  const details = page.getByLabel('Show directory details');
+  const fields = new Map([
+    ['Basic Name', 'Sample'],
+    ['Role', 'Teacher'],
+    ['EO Appt Level', 'EO'],
+    ['Appointment Status', 'Acting'],
+    ['Employment Modifier', 'Part time'],
+    ['Subject Modifier', 'Art'],
+    ['MK Modifier', 'MK'],
+  ]);
+  const cell = (field) => page.getByLabel(name + ' · ' + field, { exact: true });
+  await expect(details).not.toBeChecked();
+  await expect(cell('MK Modifier')).toHaveCount(0);
+  await cell('EXT').fill('123');
+  await details.check();
+  await expect(cell('EXT')).toHaveValue('123');
+  for (const [label, value] of fields) {
+    if (label === 'MK Modifier') await cell(label).selectOption(value);
+    else await cell(label).fill(value);
+  }
+  await details.click();
+  await expect(details).toBeChecked();
+  await button('Save changes').click();
+  await expect(page.locator('#history')).toHaveText('Changes saved.');
+  await page.reload();
+  await edit();
+  await details.check();
+  await expect(cell('EXT')).toHaveValue('123');
+  for (const [label, value] of fields) await expect(cell(label)).toHaveValue(value);
+  await cell('MK Modifier').selectOption('');
   await status.selectOption('Inactive');
   await button('Save changes').click();
   await expect(page.locator('#history')).toHaveText('Changes saved.');
@@ -54,4 +84,6 @@ test('Edit Info keeps inactive contact IDs editable without activating them', as
   await show.check();
   await expect(email).toHaveValue(address);
   await expect(status).toHaveValue('Inactive');
+  await details.check();
+  await expect(cell('MK Modifier')).toHaveValue('');
 });
