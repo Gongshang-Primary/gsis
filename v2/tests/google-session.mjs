@@ -8,17 +8,44 @@ const jwk = await exportJWK(publicKey);
 const origin = 'https://gsis.example.invalid',
   admin = 'test@gsps.edu.sg',
   staff = 'sample.person@gsps.edu.sg';
+// Use workerd's real fetch with a local transport. Node mocks alone cannot validate Worker options.
+const graphRequests = [];
+const templates = JSON.parse(readFileSync(new URL('../server/wa-templates.json', import.meta.url)));
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     modules: true,
     script: readFileSync(process.env.TEST_WORKER || '.wrangler/build/index.js', 'utf8'),
     compatibilityDate: '2026-06-01',
-    bindings: { GOOGLE_CLIENT_ID: 'local-test', ADMIN_EMAILS: admin + ',second@gsps.edu.sg' },
+    bindings: {
+      GOOGLE_CLIENT_ID: 'local-test',
+      ADMIN_EMAILS: admin + ',second@gsps.edu.sg',
+      WHATSAPP_ACCESS_TOKEN: 'synthetic-token',
+    },
     durableObjects: { SCHOOL: { className: 'School', useSQLite: true } },
     d1Databases: ['EQUIPMENT'],
     serviceBindings: { ASSETS: (request) => new Response(new URL(request.url).pathname) },
     outboundService: (request) => {
-      assert.equal(request.url, 'https://www.googleapis.com/oauth2/v3/certs');
+      if (request.url !== 'https://www.googleapis.com/oauth2/v3/certs') {
+        const url = new URL(request.url);
+        graphRequests.push([request.method, url.origin, url.pathname.split('/').pop()]);
+        assert.equal(url.origin, 'https://graph.facebook.com');
+        assert.equal(request.headers.get('authorization'), 'Bearer synthetic-token');
+        if (url.pathname.endsWith('/phone_numbers')) {
+          return Response.json({
+            data: [
+              {
+                id: '1330932803442822',
+                display_phone_number: '+65 9783 6300',
+                code_verification_status: 'VERIFIED',
+              },
+            ],
+          });
+        }
+        if (url.pathname.endsWith('/message_templates')) return Response.json({ data: templates });
+        if (url.pathname.endsWith('/messages'))
+          return Response.redirect('https://unexpected.invalid/', 307);
+        assert.fail('Unexpected outbound request');
+      }
       return Response.json({ keys: [{ ...jwk, kid: 'test' }] });
     },
   }),
@@ -150,6 +177,32 @@ try {
   const login = await post(start.endpoint, start.cookie, { credential: start.credential });
   assert.equal(login.status, 200, await login.text());
   const auth = cookieOf(login);
+  const check = await post('/v2/roster/api/whatsapp', auth, {
+    expectedActor: admin,
+    operation: 'checkConnection',
+  });
+  assert.equal(check.status, 200);
+  const checked = await check.json();
+  assert.equal(checked.connection.problem, '');
+  assert.ok(checked.updatedAt);
+  assert.equal(checked.enabled, false);
+  assert.deepEqual(graphRequests, [
+    ['GET', 'https://graph.facebook.com', 'phone_numbers'],
+    ['GET', 'https://graph.facebook.com', 'message_templates'],
+  ]);
+  const test = await post('/v2/roster/api/whatsapp', auth, {
+    expectedActor: admin,
+    operation: 'test',
+    requestId: crypto.randomUUID(),
+    updatedAt: checked.updatedAt,
+    mobile: '80000000',
+    name: 'hello_world',
+    language: 'en_US',
+    fields: {},
+  });
+  assert.equal(test.status, 200);
+  assert.equal((await test.json()).status, 'uncertain');
+  assert.deepEqual(graphRequests.slice(2), [['POST', 'https://graph.facebook.com', 'messages']]);
   assert.equal((await post(start.endpoint, start.cookie, { credential: start.credential })).status, 403);
   assert.equal((await state(home, auth)).email, admin);
   assert.equal((await get('/v2/signin', auth)).headers.get('location'), origin + '/v2/');

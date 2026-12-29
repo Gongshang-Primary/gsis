@@ -395,7 +395,7 @@ function mockConnection(number = '1330932803442822') {
   return async (url, options) => {
     assert.equal(url.origin, 'https://graph.facebook.com');
     assert.equal(options.headers.Authorization, 'Bearer example-token');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     assert.equal(options.method, undefined);
     if (url.pathname.endsWith('/phone_numbers'))
       return Response.json({

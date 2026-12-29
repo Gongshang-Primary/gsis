@@ -9,7 +9,8 @@ export const ready = (env) => Boolean(env.WHATSAPP_ACCESS_TOKEN?.trim());
 export function options(env) {
   if (!ready(env)) throw new Problem('Missing WhatsApp credential.', 503);
   return {
-    redirect: 'error',
+    // Workers supports manual redirects without compatibility flags. Never forward the bearer token.
+    redirect: 'manual',
     signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: 'Bearer ' + env.WHATSAPP_ACCESS_TOKEN?.trim(),
@@ -55,6 +56,8 @@ async function listing(env, send, resource, fields) {
     const url = new URL(graph + account + '/' + resource);
     url.search = new URLSearchParams({ fields, limit: 100, ...(after && { after }) });
     const response = await send(url, { ...options(env), signal });
+    if (response.status >= 300 && response.status < 400)
+      throw new Problem('Unexpected redirect from Meta. The request was stopped.', 502);
     const body = await response.json();
     if (!response.ok || body?.error) throw new Problem(rejection(response, body), 502);
     if (!Array.isArray(body?.data)) break;

@@ -25,3 +25,9 @@
 * Use the Admin switch to stop queued automatic sends. Restore the prior callback if a later cutover fails. Preserve the database and audit evidence. Keep the legacy services independent.
 * Google Drive text exports require an authorised browser session. The scheduled draft stores its report in Roster before any export. Check the school folder after publication.
 * The venue template needs provider approval. Separate absence approval by proxy, Contacts review alerts, STAPLER decision notices and LORD dispatch have no automatic V2 trigger in this release. Offline STAPLER stays offline.
+
+## WhatsApp sender check on Cloudflare
+
+A connection check can fail before contacting Meta if the Worker rejects the redirect option. The V2 client uses manual redirect handling across all WhatsApp requests. It never forwards the access token to a redirect target. A redirect during sending leaves the outcome uncertain and stops automatic retry.
+
+Run `npm run build` and `node tests/google-session.mjs` in v2. The test signs in a synthetic Admin and checks the built Worker against a simulated Meta service. Expect one number query and one catalogue query with dispatch off. A separate simulated test message receives a redirect. Verify there is only one attempt. For a live check, use **WhatsApp settings** → **Check connection**. Confirm a new sender check time and refreshed template list. Incoming events depend on the separate Meta callback.
