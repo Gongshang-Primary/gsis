@@ -735,6 +735,7 @@ export function mount(root, ctx) {
       published = tab === 'Published';
     const rows = (published ? current.published?.events || [] : events)
       .filter((e) => !parents || (!e.hidden && e.audience === 'Staff and parents'))
+      .map(e => parents && e.staffVenueOnly ? { ...e, venue: '' } : e)
       .sort(eventOrder);
     const fields = eventColumns.filter(([k]) =>
       parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),

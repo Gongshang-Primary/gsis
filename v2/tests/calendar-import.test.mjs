@@ -3,6 +3,7 @@ import test from 'node:test';
 import { importDraft } from '../public/calendar-import.js';
 import { calendarDays } from '../public/suite-calendar-grid.js';
 import { snapshot } from '../public/suite-calendar-policy.js';
+import { feed } from '../public/suite-calendar-google.js';
 import { apply, view } from '../server/suite-calendar.mjs';
 
 const blank = { lanes: ['Day', 'After School'], events: [], terms: [] };
@@ -17,7 +18,7 @@ const source = {
     { sourceId: '1', title: 'T1W1', start: '2027-01-04', end: '2027-01-10', lane: 'Day' },
     { sourceId: '2', title: 'Art fair', start: '2027-01-07', lane: 'After School', tag: 'ART', shift: 'BOTH',
       from: '14:00', to: '17:00', parent: true, parentText: 'Art show', parentDetails: 'Bring a bag',
-      notes: 'Private note', by: 'private@example.test' },
+      notes: 'Private note', venue: 'Staff room', by: 'private@example.test' },
     { sourceId: '3', title: 'Unconfirmed', start: '2027-01-08', lane: 'Day', hidden: true,
       parent: true, parentText: 'Do not show' },
   ],
@@ -53,6 +54,12 @@ test('only opted in parent fields reach the published snapshot and hidden events
   const seen = view(apply({ years: { 2027: entry } }, {}, admin), reader);
   assert.equal(seen.years[2027].events.length, 2);
   assert.equal(seen.years[2027].events[1].parentDetails, 'Bring a bag');
+  const parent = feed(seen.years[2027], 'parent', '2027');
+  assert.equal(parent.length, 1);
+  assert.equal(parent[0].location, '');
+  assert.equal(parent[0].description, 'Bring a bag');
+  assert.equal(feed(seen.years[2027], 'school', '2027')[1].location, 'Staff room');
+  assert.doesNotMatch(JSON.stringify(parent), /Staff room|Art fair|Private note/);
   assert.doesNotMatch(JSON.stringify(seen), /Unconfirmed|Private note|sourceId/);
 });
 

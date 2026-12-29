@@ -217,6 +217,7 @@ function validateYear(year, entry, prior) {
   validateSeries(year, events);
   for (const e of events) {
     check(e.hidden === undefined || typeof e.hidden === 'boolean', 'Invalid event visibility.');
+    check(e.staffVenueOnly === undefined || typeof e.staffVenueOnly === 'boolean', 'Invalid venue visibility.');
     text(e.title, 200);
     if (e.tag !== undefined && e.tag !== '') checkTag(e.tag, existing.get(e.id)?.tag);
     if (e.shift !== undefined && e.shift !== '') {

@@ -57,7 +57,8 @@ export function importDraft(year, current, json, parents = false) {
       return {
         id: crypto.randomUUID(), ...range(row), lane, from, to, title: text(row.title, 200),
         ...(tag && { tag: tag.trim() }), ...(shift && { shift }), ...(hidden && { hidden }),
-        venue: text(row.venue ?? '', 160, false), notes: text(row.notes ?? '', 2000, false),
+        venue: text(row.venue ?? '', 160, false), staffVenueOnly: true,
+        notes: text(row.notes ?? '', 2000, false),
         audience: include ? 'Staff and parents' : 'Staff',
         parentText: include ? text(row.parentText, 500) : '',
         parentDetails: include ? text(row.parentDetails ?? '', 2000, false) : '',
