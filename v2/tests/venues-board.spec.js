@@ -21,7 +21,7 @@ const room = (unit, name, extra = {}) => ({
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 const cells = (page, venue) => page.locator('button.grid-cell[data-venue="' + venue.id + '"]');
 
-async function fixture(page, role = 'user', extra = []) {
+async function fixture(page, role = 'user', extra = [], setup = {}) {
   const hall = room('A1', 'Hall'),
     linked = room('A2', 'Annex', { link: hall.id, buffer: 10 });
   const studio = room('B1', 'Studio'),
@@ -39,14 +39,16 @@ async function fixture(page, role = 'user', extra = []) {
     status: 'Confirmed',
     series: '',
   };
-  let data = { rooms: [hall, linked, studio, closed, ...extra], bookings: [other] };
+  let data = setup.empty
+    ? { rooms: [], bookings: [] }
+    : { rooms: [hall, linked, studio, closed, ...extra], bookings: [other] };
   let user = person(role),
     revision = 7;
   const state = () => ({
     user,
     revision,
     data: view(data, user),
-    venues: [
+    venues: setup.venues ?? [
       { unit: 'A1', name: 'Existing' },
       { unit: 'D1', name: 'New room' },
     ],
@@ -299,4 +301,71 @@ test('A large register filters by room and catches a clash in a later week befor
   await expect(modal.getByLabel('End', { exact: true })).toHaveValue('09:30');
   await button(modal, 'Cancel').click();
   expect(read().bookings).toHaveLength(1);
+});
+
+test('UAT 20. Empty register explains how to add rooms without a published Deploy list', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { read, as } = await fixture(page, 'admin', [], { empty: true, venues: [] });
+  const view = page.locator('.venue-board');
+  for (const tab of ['Book a venue', 'Room settings', 'Room dashboard']) {
+    await button(page, tab).click();
+    await expect(view).toContainText('No rooms are available to copy from a published Deploy plan.');
+    await expect(button(page, 'Copy from Deploy')).toHaveCount(0);
+    await expect(button(page, 'Add venue')).toBeVisible();
+  }
+  await button(page, 'Add venue').click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByLabel('Open for bookings')).toHaveValue('No');
+  await button(modal, 'Cancel').click();
+  expect(read().rooms).toHaveLength(0);
+  for (const role of ['power', 'user']) {
+    await as(role);
+    await expect(view).toContainText('Ask a Venues administrator to add rooms.');
+    for (const action of ['Add venue', 'Copy from Deploy', 'Room settings'])
+      await expect(button(page, action)).toHaveCount(0);
+  }
+});
+
+test('UAT 20. Copy needs a published room list and explicit confirmation. Rooms start closed', async ({
+  page,
+}) => {
+  const { read } = await fixture(page, 'admin', [], { empty: true });
+  const view = page.locator('.venue-board');
+  await expect(view).toContainText('latest published Deploy plan');
+  await expect(view).not.toContainText('Select the first and last slots');
+  await button(page, 'Copy from Deploy').click();
+  const modal = page.getByRole('dialog');
+  expect(read().rooms).toHaveLength(0);
+  await button(modal, 'Copy rooms').click();
+  await expect(modal).toHaveCount(0);
+  await page.reload();
+  await expect(view).toContainText('Open for bookings');
+  expect(read().rooms).toHaveLength(2);
+  expect(read().rooms.every((r) => !r.enabled)).toBe(true);
+  await button(page, 'Room settings').click();
+  await button(page.getByRole('row').filter({ hasText: 'New room' }), 'Edit').click();
+  await modal.getByLabel('Open for bookings').selectOption('Yes');
+  await button(modal, 'Save changes').click();
+  await expect(modal).toHaveCount(0);
+  await page.reload();
+  await expect(view).toContainText('Select the first and last slots');
+  expect(read().rooms.filter((r) => r.enabled)).toHaveLength(1);
+});
+
+test('UAT 18. A successful save closes the dialog and leaves one booking after reload', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { studio, read } = await fixture(page, 'admin');
+  await cells(page, studio).nth(3).click();
+  await page.getByLabel('Purpose or preparation').fill('One rehearsal');
+  await button(page, 'Review booking').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'Save').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#connection')).toHaveText('Booking saved.');
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await expect(page.getByRole('row').filter({ hasText: 'One rehearsal' })).toHaveCount(1);
+  expect(read().bookings.filter((r) => r.purpose === 'One rehearsal')).toHaveLength(1);
+  expect(errors).toEqual([]);
 });

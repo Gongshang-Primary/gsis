@@ -458,3 +458,16 @@
 .teacher-custom small {color:#135e40; font-weight:600;}
 .load-grid .sheet-grid tbody tr td[data-load='blank'] {background:#fff2d5;}
 .load-grid .sheet-grid tbody tr td[data-load='zero'] {background:#e3e6e9;}
+
+/* Keep the teacher's row clickable when a long picker opens near the viewport edge. */
+@supports (position-area: bottom) and (position-try-order: most-height) {
+  .teacher-choices {
+    position-area: bottom;
+    position-try-fallbacks: flip-block;
+    position-try-order: most-height;
+    inset: auto;
+    margin: 4px;
+    max-height: min(24rem, 70vh, 100% - 8px);
+    overflow: auto;
+  }
+}

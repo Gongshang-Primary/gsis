@@ -121,11 +121,29 @@ export function mount(root, ctx) {
         }, 'Venue settings saved.'),
     );
   }
+  const publishedRooms = (ctx.venues || []).filter((v) => v.unit?.trim() && v.name?.trim());
+  function setupHint(visible) {
+    if (!visible.length) {
+      if (!admin) return 'No venues yet. Ask a Venues administrator to add rooms.';
+      return publishedRooms.length
+        ? 'Add a venue or copy rooms from the latest published Deploy plan. Copied rooms start closed.'
+        : 'Choose Add venue to set up a room. No rooms are available to copy from a published Deploy plan.';
+    }
+    if (!visible.some((r) => r.enabled))
+      return admin
+        ? 'All rooms are closed. In Room settings, edit a room and set Open for bookings to Yes.'
+        : 'All rooms are closed. Ask a Venues administrator about availability.';
+    return '';
+  }
+  function setupButtons() {
+    return [
+      button('Add venue', () => editRoom(), 'primary'),
+      ...(publishedRooms.length ? [button('Copy from Deploy', importRegister)] : []),
+    ];
+  }
   function importRegister() {
     const existing = new Set(rooms().map((r) => r.unit.toUpperCase().replace(/\s/g, '')));
-    const additions = (ctx.venues || []).filter(
-      (v) => v.unit && v.name && !existing.has(v.unit.toUpperCase().replace(/\s/g, '')),
-    );
+    const additions = publishedRooms.filter((v) => !existing.has(v.unit.toUpperCase().replace(/\s/g, '')));
     confirmAction(
       'Copy venue register?',
       additions.length + ' new rooms. Bookings stay closed until enabled. Existing rooms stay unchanged.',
@@ -224,29 +242,23 @@ export function mount(root, ctx) {
     const card = el('section', null, 'card');
     const heading = el('div', null, 'section-heading'),
       intro = el('div');
-    intro.append(el('h2', 'Book a venue'), el('p', 'Select the first and last slots in one row.'));
+    intro.append(
+      el('h2', 'Book a venue'),
+      el('p', setupHint(visible) || 'Select the first and last slots in one row.'),
+    );
     const changeDate = (value) => {
       date = value;
       anchor = null;
       chosen = '';
       draw();
     };
-    heading.append(
-      intro,
-      button('Today', () => changeDate(today())),
-    );
+    heading.append(intro);
     card.append(heading);
     if (!visible.length) {
-      card.append(el('p', 'No venues yet.', 'empty'));
-      if (admin)
-        card.append(
-          actions(
-            button('Add venue', () => editRoom(), 'primary'),
-            ...(ctx.venues?.length ? [button('Copy from Deploy', importRegister)] : []),
-          ),
-        );
+      if (admin) card.append(actions(...setupButtons()));
       return card;
     }
+    heading.append(button('Today', () => changeDate(today())));
     const tools = el('div', null, 'toolbar');
     const venue = pick('Venue', [['', 'All rooms'], ...roomOptions()], chosen, (id) => {
       chosen = id;
@@ -665,9 +677,12 @@ export function mount(root, ctx) {
     board.tabs.replaceChildren(el('h2', tab));
     const tools = board.tools;
     tools.replaceChildren();
+    if (tab === 'Room settings' || tab === 'Room dashboard') {
+      const hint = setupHint(visible);
+      if (hint) board.tabs.append(el('p', hint));
+    }
     if (tab === 'Room settings') {
-      tools.append(button('Add venue', () => editRoom(), 'primary'));
-      if (ctx.venues?.length) tools.append(button('Copy from Deploy', importRegister));
+      tools.append(...setupButtons());
       const fields = [
         ['unit', 'Unit'],
         ['name', 'Venue'],
@@ -759,7 +774,7 @@ export function mount(root, ctx) {
           draw();
         }),
       );
-      if (!visible.length && admin) tools.append(button('Add venue', () => editRoom(), 'primary'));
+      if (!visible.length && admin) tools.append(...setupButtons());
       if (admin && visible.length)
         tools.append(
           button('Add closure', () => editBooking(null, null, 'Closure')),
