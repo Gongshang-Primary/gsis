@@ -28,3 +28,7 @@ Await branch checks, Claude review and owner approval. Update existing LORD Apps
 
 ## Owner extension, 30 December 2026
 Owner requests a redesigned offline HTML term recap and production deployment of both v0.9 REIGN changes. Same branch and reviewer. Scope includes buildReignWrappedHtml_, export regression checks, release copies and deployment evidence. Verify with synthetic records, offline mobile/desktop rendering and the existing Apps Script web deployment. Do not execute REIGN on live records. Prior runtime CI passed all 40 LORD programs in two shards. Two unrelated v1 failures (Roster calendar, Venues browser) blocked overall CI.
+
+## Wrapped export verification
+buildReignWrappedHtml_ uses only summary values and dates. Original SVG, styles and keyboard controls are inline. No fetches, tracking or external libraries. No raw incident details or email fields. Existing JSON and Markdown archives unchanged.
+TZ=Asia/Singapore. node lord-suite/tests/run_v18_checks.cjs passed 38 tests including new synthetic archive checks. Local offline Chromium covered navigation, HTML escaping, long and missing values, reduced motion, widths 320/390/768/1440 and a ten-page print for ten slides. Prior production version 53. Update the single existing deployment in place and preserve other files.

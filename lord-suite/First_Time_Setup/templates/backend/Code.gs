@@ -5243,24 +5243,138 @@ function buildReignMarkdown_(p) {
 function reignStatLabel_(x) { return x && x.name ? x.name + ' (' + x.count + ')' : 'No data'; }
 
 function buildReignWrappedHtml_(p) {
-  var s = p.statistics;
-  var cards = [
-    ['Your LORD period', p.periodStart + '<br>→ ' + p.periodEnd, 'A snapshot of how devices moved through the school.'],
-    ['Devices on the move', s.totalDevicesCollected.toLocaleString(), 'devices were collected across ' + s.movementSessions.toLocaleString() + ' movement sessions.'],
-    ['Most frequent borrower', reignHtmlEscape_(s.topBorrower.name || 'No data'), s.topBorrower.count ? s.topBorrower.count + ' bookings during this period.' : 'No bookings recorded.'],
-    ['The workhorse', reignHtmlEscape_(s.mostHardworkingCart.name || 'No data'), s.mostHardworkingCart.count ? 'Our most hardworking cart, booked ' + s.mostHardworkingCart.count + ' times.' : 'No cart activity recorded.'],
-    ['Trolley mileage', reignHtmlEscape_(s.mostHardworkingTrolley.name || 'No data'), s.mostHardworkingTrolley.count ? s.mostHardworkingTrolley.count + ' recorded movements.' : 'No trolley activity recorded.'],
-    ['Peak day', reignHtmlEscape_(s.busiestDay.name || 'No data'), s.busiestDay.count ? s.busiestDay.count + ' bookings made this the busiest day.' : 'No booking dates recorded.'],
-    ['Average collection', String(s.averageDevicesPerCollection), 'devices per collection.'],
-    ['Accessories', s.stylusesBooked.toLocaleString() + ' styluses', s.headphonesBooked.toLocaleString() + ' headphones were booked too.'],
-    ['Exceptions matter', String(s.returnsWithIssues), 'returns with issues · ' + s.forcedReturns + ' forced returns.'],
-    ['That’s a wrap', s.bookings.toLocaleString() + ' bookings', s.uniqueCollectors + ' unique collectors served this logging period.']
-  ];
-  if (s.compliance) cards.splice(cards.length - 1, 0, ['Logging incidents', String(s.compliance.total), s.compliance.collection + ' collection omissions · ' + s.compliance.return + ' return omissions across ' + s.compliance.affectedBookings + ' bookings. Reviewed incidents remain counted. Details are retained in the Markdown and JSON archives.']);
-  var sections = cards.map(function (c, i) { return '<section class="slide s' + (i % 5) + '"><div class="eyebrow">' + c[0] + '</div><div class="big">' + c[1] + '</div><p>' + c[2] + '</p><div class="counter">' + (i + 1) + ' / ' + cards.length + '</div></section>'; }).join('');
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LORD Wrapped ' + p.periodStart + ' to ' + p.periodEnd + '</title><style>' +
-    '*{box-sizing:border-box}html{scroll-snap-type:y mandatory;scroll-behavior:smooth}body{margin:0;font-family:Inter,Arial,sans-serif;background:#0d1830;color:#fff}.slide{min-height:100vh;scroll-snap-align:start;display:flex;flex-direction:column;justify-content:center;padding:9vw;position:relative;overflow:hidden}.slide:after{content:"";position:absolute;width:55vw;height:55vw;border-radius:50%;filter:blur(1px);opacity:.22;right:-15vw;bottom:-20vw;background:#fff}.s0{background:linear-gradient(135deg,#173b79,#091b3b)}.s1{background:linear-gradient(135deg,#7a3946,#28101a)}.s2{background:linear-gradient(135deg,#c07b33,#613714)}.s3{background:linear-gradient(135deg,#173b79,#7a3946)}.s4{background:linear-gradient(135deg,#7a3946,#c07b33)}.eyebrow{font-size:clamp(16px,2vw,28px);font-weight:700;text-transform:uppercase;letter-spacing:.14em;opacity:.78}.big{font-size:clamp(54px,11vw,156px);font-weight:900;line-height:.9;letter-spacing:-.055em;margin:28px 0;max-width:1000px}.slide p{font-size:clamp(20px,3vw,42px);line-height:1.2;max-width:850px;margin:0;opacity:.9}.counter{position:absolute;right:3vw;bottom:3vw;font-weight:700;opacity:.65}@media print{html{scroll-snap-type:none}.slide{page-break-after:always;min-height:100vh}}' +
-    '</style></head><body>' + sections + '<script>document.addEventListener("keydown",function(e){var h=innerHeight;if(e.key==="ArrowDown"||e.key==="PageDown"||e.key===" ")scrollBy({top:h,behavior:"smooth"});if(e.key==="ArrowUp"||e.key==="PageUp")scrollBy({top:-h,behavior:"smooth"})});</script></body></html>';
+  // Render all data as escaped text. Only artwork, layout and controls are markup.
+  var s = p.statistics, esc = reignHtmlEscape_, pages = [];
+  function num(n) { return Number.isFinite(+n) ? Number(n).toLocaleString('en-US') : '0'; }
+  function qty(n, label) { return num(n) + ' ' + label + (+n === 1 ? '' : 's'); }
+  function date(d) {
+    var a = String(d || '').split('-');
+    return /^\d{4}-\d\d-\d\d$/.test(d) ? +a[2] + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+a[1]-1] + ' ' + a[0] : String(d || '');
+  }
+  var range = [date(p.periodStart),date(p.periodEnd)].filter(Boolean).join(' – ') || 'Term recap';
+  function repeat(n, draw) { return Array.from({length:n}, function(_,i){return draw(i);}).join(''); }
+  function art(body, angle) {
+    return `<svg class="art" aria-hidden="true" viewBox="0 0 500 500" fill="var(--paper)" stroke="var(--ink)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <g transform="rotate(${angle || 0} 250 250)">${body}</g></svg>`;
+  }
+  function burst(x,y,r,fill) {
+    return '<polygon fill="'+fill+'" points="'+repeat(32,function(i){
+      var a=i*Math.PI/16, length=i%2?r*.76:r;
+      return Math.round(x+length*Math.cos(a))+','+Math.round(y+length*Math.sin(a))+' ';
+    })+'"/>';
+  }
+  function spark(x,y,k) {
+    return `<path transform="translate(${x} ${y}) scale(${k})" fill="var(--lime)" d="M0 -50 Q6 -6 46 0 Q6 6 0 50 Q-6 6 -46 0 Q-6 -6 0 -50Z"/>`;
+  }
+  function wheel(x,y) {
+    return `<g transform="translate(${x} ${y})"><g class="spin"><circle r="38" fill="var(--paper)"/>${repeat(6,function(i){return '<path transform="rotate('+i*60+')" d="M0 24V34"/>';})}<circle r="9" fill="var(--ink)"/></g></g>`;
+  }
+  var cassette = art(`
+    <path d="M300 370 C390 610 580 376 403 397 S54 569 91 349" fill="none" stroke-width="14"/>
+    <rect x="42" y="125" width="420" height="268" rx="24" fill="var(--ink)"/>
+    <rect x="30" y="110" width="420" height="268" rx="24" fill="var(--pink)"/>
+    <rect x="54" y="137" width="372" height="183" rx="16"/>
+    <path d="M57 211H423V288H57Z" fill="var(--lime)" stroke="none"/>
+    <path d="M57 212H423M57 288H423M82 176H200M280 176H398"/>
+    <text x="240" y="188" font-family="Arial" font-weight="900" font-size="30" text-anchor="middle" stroke="none" fill="var(--ink)">A</text>
+    <rect x="108" y="201" width="264" height="96" rx="48" fill="var(--ink)"/>
+    <rect x="205" y="230" width="70" height="38" rx="6" fill="var(--pink)"/>
+    ${wheel(158,249)+wheel(322,249)}
+    <path d="M102 378L120 330H360L378 378Z"/><path d="M145 355h2m50 0h2m82 0h2m50 0h2" stroke-width="15"/>
+    ${spark(77,51,.85)+spark(421,76,.52)}`, -13);
+  var record = art(`<circle cx="250" cy="250" r="210" fill="var(--ink)"/>
+    <g transform="translate(250 250)"><g class="spin">
+    ${repeat(14,function(i){return '<circle r="'+(98+i*7)+'" fill="none" stroke="var(--pink)" stroke-width="2" stroke-dasharray="68 31 10 16" transform="rotate('+i*2+')"/>';})}
+    <circle r="88" fill="var(--lime)"/><path d="M-70 0A70 70 0 0 1 70 0Z" fill="var(--pink)"/><circle r="13"/></g></g>
+    ${spark(81,101,1)+spark(422,379,.8)}`);
+  var award = art(`<path d="M155 258L85 461L178 427L220 484L268 274M345 258L415 461L322 427L280 484L232 274" fill="var(--pink)"/>
+    ${burst(250,198,183,'var(--lime)')}<circle cx="250" cy="198" r="119"/>
+    <path fill="var(--ink)" d="M188 154L249 113H282V247H313V280H190V247H230V171L207 185Z"/>
+    ${spark(68,79,.8)+spark(425,314,.6)}`,9);
+  var cart = art(`<path d="M66 121H418V364H66Z" fill="var(--pink)"/><path d="M66 121L123 75H469L418 121V364L469 316V75" fill="var(--lime)"/>
+    <path d="M67 174H24V275H66M66 302H418M50 364H436" fill="none" stroke-width="13"/>
+    ${repeat(8,function(i){return '<rect x="'+(85+i*40)+'" y="149" width="31" height="151" rx="10"/>';})}
+    <path d="M206 332H278"/>${wheel(124,406)+wheel(362,406)+spark(410,70,1)}`, -7);
+  var headphones = art(`<path d="M67 291V218A183 183 0 0 1 433 218V291" fill="none" stroke-width="52"/><path d="M67 291V218A183 183 0 0 1 433 218V291" fill="none" stroke="var(--pink)" stroke-width="36"/>
+    ${repeat(2,function(i){return '<g transform="'+(i?'translate(500 0) scale(-1 1)':'')+'"><rect x="35" y="235" width="122" height="176" rx="60" fill="var(--lime)"/><rect x="102" y="212" width="73" height="216" rx="34"/></g>';})}
+    ${spark(246,256,1.2)+spark(348,90,.65)}`,12);
+  function page(label, title, note, graphic, theme, kind) {
+    pages.push({label:label,title:title,note:note,graphic:graphic,theme:theme,kind:kind || ''});
+  }
+  function leader(label, top, unit, illustration, theme) {
+    if (top && top.count) page(label,top.name,qty(top.count,unit)+' this term.',illustration,theme,'name');
+  }
+  function bars(rows) {
+    var max=Math.max.apply(null,rows.map(function(row){return +row[1] || 0;}).concat([1]));
+    return '<div class="bars">'+rows.map(function(row){
+      return '<div>'+esc(row[0])+'<strong>'+num(row[1])+'</strong></div><div class="track"><i style="width:'+Math.max(0,100*(+row[1]||0)/max)+'%"></i></div>';
+    }).join('')+'</div>';
+  }
+  page('The term mixtape','LORD Wrapped',range,cassette,'wine','cover');
+  page('Devices collected',num(s.totalDevicesCollected),qty(s.movementSessions,'collection session')+' · '+num(s.averageDevicesPerCollection)+' devices per session on average.',record,'rose');
+  leader('Most frequent borrower',s.topBorrower,'booking',award,'acid');
+  if (s.busiestDay && s.busiestDay.count) {
+    var peak = s.busiestDay, period=s.busiestStartPeriod;
+    page('Busiest booking day',date(peak.name),qty(peak.count,'booking')+' on this date.'+
+      (period && period.count?' Across the term, '+period.name+' was the most popular start time with '+qty(period.count,'booking')+'.':''),
+      art(`<rect x="57" y="95" width="400" height="341" rx="28" fill="var(--ink)"/><rect x="43" y="80" width="400" height="341" rx="28"/>
+      <path d="M43 173V105Q43 80 68 80H418Q443 80 443 105V173Z" fill="var(--pink)"/>
+      <path d="M124 50V118M362 50V118" stroke-width="26"/>
+      <text x="243" y="366" text-anchor="middle" font-family="Arial" font-size="202" font-weight="900" fill="var(--ink)" stroke="none">${esc(date(peak.name).split(' ')[0])}</text>${spark(413,376,1)}`,-8),'wine','name');
+  }
+  leader('Most booked cart',s.mostHardworkingCart,'booking',cart,'blue');
+  leader('Most active trolley',s.mostHardworkingTrolley,'recorded movement',record,'acid');
+  page('Styluses booked',num(s.stylusesBooked),'Plus '+qty(s.headphonesBooked,'pair')+' of headphones.',headphones,'rose');
+  page('Returns with issues',num(s.returnsWithIssues),qty(s.forcedReturns,'forced return')+'. A forced close does not confirm a physical return.',
+    bars([['Devices collected',s.totalDevicesCollected],['Devices returned',s.totalDevicesReturned]]),'cream');
+  var c=s.compliance;
+  if(c) page('Logging incidents',num(c.total),qty(c.affectedBookings,'booking')+' affected. Reviewed incidents still count. See the Markdown and JSON archives for details.',
+    bars([['Collection omissions',c.collection],['Return omissions',c.return]]),'blue');
+  page('Bookings this term',num(s.bookings),qty(s.uniqueCollectors,'unique collector')+'. Thanks to everyone who kept the carts moving.',cassette,'wine','end');
+  var sections=pages.map(function(item,i){
+    var last=i===pages.length-1;
+    return `<section id="track${i}" class="${item.theme} ${item.kind}" aria-label="${esc(item.label)}" tabindex="-1">
+      <header><b><svg aria-hidden="true" viewBox="0 0 36 30" width="36" height="30" stroke="currentColor" stroke-width="4"><path d="M3 11v8M10 5v20M17 0v30M24 6v18M31 10v10"/></svg> REIGN</b><span>${String(i+1).padStart(2,'0')} / ${String(pages.length).padStart(2,'0')}</span></header>
+      <main><div class="copy"><div class="label">${esc(item.label)}</div><h2>${i===0?'LORD<br>Wrapped':esc(item.title)}</h2><p>${esc(item.note)}</p></div>${item.graphic}</main>
+      <footer>${i?'<a href="#track'+(i-1)+'" aria-label="Previous slide">←</a>':''}
+      <div class="progress" aria-hidden="true">${repeat(pages.length,function(j){return j<=i?'<b></b>':'<i></i>';})}</div>
+      <a href="#track${last?0:i+1}">${last?'Replay ↺':i?'Next →':'Start recap →'}</a></footer>
+    </section>`;
+  }).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LORD Wrapped · ${esc(range)}</title><style>
+  *{box-sizing:border-box}html{scroll-snap-type:y proximity}body{margin:0;font:600 18px Arial,sans-serif;--ink:#240d21;--paper:#fff6dd;--pink:#ff8cc2;--lime:#d5ff49;background:#4c092b;color:var(--paper)}
+  .wine{background:#4c092b;--accent:var(--lime)}.rose,.cream,.acid{color:var(--ink);--accent:var(--ink)}.rose{background:var(--pink)}.cream{background:var(--paper)}.acid{background:var(--lime)}.blue{background:#3020af;--accent:var(--lime)}
+  section{padding:4vh 6vw;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;scroll-snap-align:start;outline:none}
+  header,footer,main,header b,.bars div{display:flex;align-items:center;justify-content:space-between}
+  header{font-size:15px;letter-spacing:.08em;font-variant-numeric:tabular-nums}header b{font-size:22px;gap:10px;letter-spacing:-.05em}
+  main{flex:1;gap:2vw;padding:4vh 0}.copy{width:52%;overflow-wrap:anywhere}
+  .label{text-transform:uppercase;font-weight:800;letter-spacing:.1em;font-size:clamp(14px,1.35vw,27px);color:var(--accent)}
+  h2{font:1000 clamp(64px,12vw,23vh)/.93 'Arial Black',Arial,sans-serif;letter-spacing:-.05em;margin:.18em 0 .23em -.04em}
+  .cover h2{font-size:9.6vw;color:var(--pink);line-height:.9;margin-bottom:.32em}.cover h2::first-line{color:var(--paper)}.name h2{font-size:7vw;text-wrap:balance}p{font-size:clamp(19px,2vw,38px);line-height:1.27;letter-spacing:-.03em;margin:0;max-width:32ch;text-wrap:pretty}
+  .art,.bars{width:45%;max-height:67vh;overflow:visible}.bars{font-size:clamp(17px,2vw,36px)}.track{background:color-mix(in srgb,currentColor 15%,transparent);height:4vw;margin-top:.5em}.track i{background:var(--accent);height:100%}.track:last-child i{background:#e94785}.track+div{margin-top:1.3em}
+  footer{gap:3vw}a{color:inherit;text-decoration:none;display:grid;place-items:center;min-width:48px;height:48px;font-weight:800;font-size:18px}a:last-child{border-radius:50px;background:var(--accent);color:var(--ink);padding:0 24px}.acid a:last-child,.rose a:last-child,.cream a:last-child{color:var(--paper)}
+  a:hover{transform:scale(1.05)}a:focus-visible{outline:3px solid var(--accent);outline-offset:5px}.progress{display:flex;flex:1;gap:5px}.progress>*{height:5px;flex:1;background:currentColor}.progress i{opacity:.23}
+  @media(max-aspect-ratio:1/1){section{padding:3vh 7vw}main{flex-direction:column;justify-content:center;gap:3vh}.copy{width:100%}.art,.bars{width:min(82vw,41vh);max-height:none}.bars{width:100%}.cover h2{font-size:16.8vw}.name h2{font-size:12vw}h2{font-size:20vw}header b{font-size:18px}.progress{gap:3px}a:last-child{padding:0 17px}.track{height:7vw}}
+  @media(max-width:360px){.art{width:33vh}p{font-size:17px}}@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}.active .spin{animation:spin 7s linear infinite}.active .art{animation:pop .65s ease-out}.active h2{animation:rise .55s ease-out}.active .track i{animation:grow .8s ease-out;transform-origin:left}}
+  @keyframes spin{to{transform:rotate(360deg)}}@keyframes rise{from{clip-path:inset(100% 0 0);transform:translateY(.18em)}to{clip-path:inset(-15% -10% -30%);transform:none}}@keyframes pop{from{transform:scale(.8) rotate(8deg)}}@keyframes grow{from{transform:scaleX(0)}}
+  @page{size:landscape;margin:0}@media print{html{scroll-snap-type:none}section{print-color-adjust:exact;-webkit-print-color-adjust:exact;break-after:page;height:100vh;min-height:0}section:last-child{break-after:auto}footer{display:none}*{animation:none!important}.art{max-height:65vh;overflow:hidden}section{overflow:hidden}.name h2{font-size:5vw}}
+  </style></head><body>${sections}<script>
+  (()=>{ const slides=Array.from(document.querySelectorAll('section'));
+  if('IntersectionObserver' in window){
+    const observer=new IntersectionObserver(entries=>entries.forEach(e=>e.target.classList.toggle('active',e.isIntersecting)),{threshold:.35});
+    slides.forEach(el=>observer.observe(el));
+  }
+  document.addEventListener('keydown',e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey)return;
+    const step={ArrowRight:1,ArrowDown:1,PageDown:1,' ':e.shiftKey?-1:1,ArrowLeft:-1,ArrowUp:-1,PageUp:-1,Home:-slides.length,End:slides.length}[e.key];
+    if(!step)return;
+    e.preventDefault();
+    const index=slides.findIndex(el=>el.getBoundingClientRect().bottom>innerHeight/2);
+    const target=slides[Math.min(slides.length-1,Math.max(0,index+step))];
+    target.focus({preventScroll:true});target.scrollIntoView();
+  });
+  })();</script></body></html>`;
 }
 function reignHtmlEscape_(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
