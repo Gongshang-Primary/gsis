@@ -67,10 +67,15 @@ export const programList = (kind) => (root, ctx) =>
     kind,
     title: programLists[kind],
     singular: 'entry',
-    names: { name: 'Name' },
+    names: kind === 'plts' ? { name: 'Name', imp: 'IMP' } : { name: 'Name' },
     levels: [],
     identifier: 'name',
-    errors: (rows, names) => nameErrors(rows, names),
+    errors: (rows) => [
+      ...nameErrors(rows, { name: 'Name' }),
+      ...rows.filter((r) => r.imp && !r.name.trim()).map((r) => ({
+        id: r.id, key: 'name', label: 'Enter a unique IMP name, such as IMP1.',
+      })),
+    ],
   });
 export const classes = (root, ctx) =>
   editSheet(root, ctx, {
@@ -271,6 +276,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (isExclusion) return { id, ...emptyExclusion };
     if (isFactor) return { id, ...emptyFactor };
     if (isGroup) return { id, name: '', short: '', employment: false, notes: '' };
+    if (kind === 'plts') return { id, name: '', imp: true };
     if (simple) return { id, name: '' };
     if (isVenue) return { id, ...venueValues([]) };
     return { id, name: '', short: '', ...(levels.length ? { levels: levels.map(() => null) } : {}) };
@@ -451,7 +457,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
             }
           : {}),
         value: (row) =>
-          key === 'employment'
+          key === 'imp' ? (row.imp ? 'IMP' : 'PLT') : key === 'employment'
             ? row.employment
               ? 'Yes'
               : 'No'
@@ -511,14 +517,14 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   function editPD() {
     const { id, revision, pdPeriods } = ctx.plan;
     const dialog = modal('PD periods per week');
-    const input = dialog.field('Periods per PLT', pdPeriods, 'number');
+    const input = dialog.field('Periods per PLT or IMP', pdPeriods, 'number');
     input.min = '0';
     input.step = '0.5';
     input.required = true;
     const hint = el('small');
     input.oninput = () => {
       hint.textContent = input.validity.valid
-        ? 'Two PLTs add ' + 2 * input.valueAsNumber + ' periods per week. Each PLT counts once.'
+        ? 'Two PLT or IMP groups add ' + 2 * input.valueAsNumber + ' periods per week. Each group counts once.'
         : '';
     };
     input.oninput();
@@ -557,11 +563,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       input.type = 'checkbox';
       input.setAttribute('aria-label', row.label + ' · ' + names[key]);
       box.append(input);
-    } else if ((isSplit && key === 'enabled') || key === 'employment') {
+    } else if ((isSplit && key === 'enabled') || key === 'employment' || key === 'imp') {
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
       toggle.setAttribute('role', 'switch');
-      toggle.setAttribute('aria-label', (isGroup ? names[key] : 'Fortnight') + suffix);
+      toggle.setAttribute('aria-label', (isGroup || key === 'imp' ? names[key] : 'Fortnight') + suffix);
       box.append(toggle, document.createElement('small'));
     } else if (key in names) {
       const input = document.createElement('textarea');
@@ -588,7 +594,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (isMembership || control.classList.contains('exclude-level')) control.checked = value;
     else if (control.getAttribute('role') === 'switch') {
       control.checked = value;
-      box.lastElementChild.textContent = isGroup
+      box.lastElementChild.textContent = kind === 'plts' ? (value ? 'IMP' : 'PLT') : isGroup
         ? value
           ? 'Yes'
           : 'No'
@@ -657,7 +663,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     const field = fieldOf(cell);
     const row = rows.find((item) => item.id === id);
     // A native select can emit input without focus. Acquire the usual cell lock first.
-    if (isTeacher && field === 'status' && target.matches('select') && document.activeElement !== target)
+    if (((isTeacher && field === 'status') || isSpecific) && target.matches('select') && document.activeElement !== target)
       target.focus({ preventScroll: true });
     if (paused() || other(id, field) || held?.row !== id || held.field !== field) {
       paint();
@@ -944,6 +950,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       if (cells.length !== columns.length || String(position).trim() !== String(index + 1)) {
         throw new Error(label + ' must match its fixed Order. Use Export All as the template.');
       }
+      const type = kind === 'plts' ? (short || '').trim().toUpperCase() : '';
+      if (type && !['PLT', 'IMP'].includes(type)) throw Error(label + ' · Choose PLT or IMP.');
       const tag = isGroup ? values[0].trim().toLowerCase() : '';
       if (isGroup && !['', 'yes', 'no'].includes(tag))
         throw Error(label + ' · Enter Yes or No for employment tag.');
@@ -951,7 +959,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         ...(isGroup ? { employment: tag === 'yes', notes: values[1] } : {}),
         id: rows[index]?.id || crypto.randomUUID(),
         name,
-        short,
+        ...(kind === 'plts' ? { imp: type ? type === 'IMP' : rows[index] ? !!rows[index].imp : true } : { short }),
         ...(levels.length
           ? {
               levels: values.map((cell, i) => {
@@ -1090,7 +1098,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
                   : isGroup
                     ? 'Use Order to match rows. Enter Yes or No for employment tag.'
                     : isSpecific
-                      ? 'Use Yes or No for Teaching Subj? and Specialist. Enter MTL for a suffix, 20% or 15 periods for offload.'
+                      ? 'Use Yes or No for Teaching Subj?, Specialist and Staff Devt. Staff Devt turns teaching off. Enter MTL for a suffix, 20% or 15 periods for offload.'
                       : isSplit
                         ? 'Use P1 EL format. Enter On or Off. Leave totals blank.'
                         : isType
@@ -1099,7 +1107,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
                             ? 'Use P1 to P6 in Level.'
                             : isVenue
                               ? 'Match venues by unit number.'
-                              : 'Use Order to match rows. Add new rows in sequence.') +
+                              : kind === 'plts' ? 'Enter PLT or IMP. Blank retains existing type and defaults new groups to IMP.' : 'Use Order to match rows. Add new rows in sequence.') +
           ' Omitted rows stay unchanged. Blank cells in supplied rows clear values.',
         rows,
         columns,

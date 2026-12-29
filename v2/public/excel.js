@@ -57,9 +57,11 @@ async function read(file, headers, maxRows, rowIds) {
     book = new lib.Workbook();
   await book.xlsx.load(await file.arrayBuffer());
   const tab = book.worksheets[0];
-  // Prior Subject Specifics workbooks omit the final flag. Preserve its saved value.
-  if (headers.at(-1) === 'Staff Devt' && tab?.columnCount === headers.length - 1)
-    headers = headers.slice(0, -1);
+  // Older templates omit the last switch. Keep row IDs and saved classifications.
+  const hasIds = rowIds && tab?.columnCount && tab.getCell(1, tab.columnCount).value === '_PlanRowId';
+  const missingFlag = ['Staff Devt', 'IMP'].includes(headers.at(-1)) &&
+    tab?.columnCount === headers.length - (hasIds ? 0 : 1);
+  if (missingFlag) headers = headers.slice(0, -1);
   const keyed =
     rowIds &&
     tab &&
@@ -110,6 +112,8 @@ async function read(file, headers, maxRows, rowIds) {
   if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match the template.');
   const filled = matrix.filter((row) => row.some(Boolean));
   if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
+  if (missingFlag)
+    for (const row of filled) row.push('');
   return filled;
 }
 // Read only imports are local comparisons. Count duplicate rows independently of workbook order.

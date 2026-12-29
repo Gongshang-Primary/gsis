@@ -16,7 +16,7 @@ async function open(page, kind) {
   await expect(page.locator('.placement-pool')).toBeVisible();
 }
 
-async function fixture(page, kind) {
+async function fixture(page, kind, imp = false) {
   const request = page.request;
   const initial = await request.get('/deploy/api/state');
   expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(initial.url()).hostname);
@@ -32,6 +32,7 @@ async function fixture(page, kind) {
 
   const { id } = await post('create', { name });
   const groups = ['Red', 'Blue'].map((name) => ({ id: randomUUID(), name }));
+  if (imp) groups[0].imp = true;
   await post(kind, { id, base: [], [kind]: groups });
   const names = ['Amara', 'Basil', 'Cleo', 'Dinesh', 'Elise'];
   const staff = [...names.map((n) => [n, 'Deploy']), ['Farah', 'Active'], ['Gavin', 'Inactive']];
@@ -199,7 +200,7 @@ test('PD counts distinct PLTs and follows the saved Plan rate', async ({ page })
   }
   await page.locator('nav button[data-page="PLTs"]').click();
   await button(page, 'PD periods per week · 2').click();
-  await page.getByLabel('Periods per PLT').fill('1.5');
+  await page.getByLabel('Periods per PLT or IMP').fill('1.5');
   await button(page.getByRole('dialog'), 'Save').click();
   await expect(button(page, 'PD periods per week · 1.5')).toBeVisible();
   await reload(page, 'plts');
@@ -255,4 +256,15 @@ test('CCA Excel preserves distinct leadership and enrichment without clearing om
   for (const [i, role] of ['members', 'boysOic', 'girlsOic', 'enrichment', 'enrichment'].entries())
     await expect(cell(page, red, role)).toContainText(names[i]);
   await expect(cell(page, red, 'oic').locator('button')).toHaveCount(0);
+});
+
+test('IMP disables IC roles and retains more than two members after reload', async ({ page }) => {
+  const { red, blue, ids } = await fixture(page, 'plts', true);
+  for (const role of roles.slice(0, 4))
+    await expect(cell(page, red, role)).toHaveAttribute('aria-disabled', 'true');
+  await expect(cell(page, blue, 'hod')).not.toHaveAttribute('aria-disabled', 'true');
+  for (const id of ids.slice(0, 3)) await person(page, id).dragTo(cell(page, red, 'members'));
+  await save(page, 'plts');
+  await reload(page, 'plts');
+  for (const id of ids.slice(0, 3)) await expect(person(page, id)).toContainText('+2 PD');
 });

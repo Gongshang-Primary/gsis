@@ -66,6 +66,8 @@ function replacePlacements(plan, { kind, placements }, checkLock) {
     for (const [role, ids] of Object.entries(roles)) {
       if (!Object.hasOwn(roleLabels, role) || !Array.isArray(ids))
         throw new Problem('Invalid deployment role.');
+      if (kind === 'plts' && role !== 'members' && ids.length && plan.plts.some((g) => g.id === group && g.imp))
+        throw new Problem('IMP groups accept members only.');
       if (new Set(ids).size !== ids.length) throw new Problem('A teacher appears twice in the same role.');
       for (const id of ids) {
         if (!staff.has(id)) throw new Problem('Choose teachers with Deploy status in this Plan.');
@@ -490,6 +492,9 @@ export class Store {
           rows.some((row) => !row.name.trim() && plan.placements[action]?.[row.id])
         )
           throw new Problem('Remove assignments before clearing the group name.', 409);
+        if (action === 'plts' && rows.some((g) => g.imp && Object.entries(plan.placements.plts?.[g.id] || {})
+          .some(([role, ids]) => role !== 'members' && ids.length)))
+          throw new Problem('Remove IC assignments before changing a PLT to IMP.', 409);
         plan[action] = rows;
         if (action === 'subjects') {
           plan.loads = loadRows(rows, plan.loads);

@@ -107,6 +107,9 @@ export const placements = (kind) => (root, ctx) => {
     for (const [g, slots] of Object.entries(map)) {
       if (!groups.some((x) => x.id === g))
         return 'A group in this draft was removed. Discard changes to reload.';
+      if (kind === 'plts' && groups.some((x) => x.id === g && x.imp) &&
+          Object.entries(slots).some(([role, ids]) => role !== 'members' && ids.length))
+        return 'IMP groups accept members only.';
       for (const x of Object.values(slots).flat())
         if (!people.has(x)) return 'An officer in this draft is no longer eligible. Remove their assignment.';
     }
@@ -252,6 +255,12 @@ export const placements = (kind) => (root, ctx) => {
     box.dataset.role = r;
     box.tabIndex = 0;
     box.setAttribute('aria-label', group.name + ' ' + role.label);
+    if (group.imp && r !== 'members') {
+      box.tabIndex = -1;
+      box.setAttribute('aria-disabled', 'true');
+      box.title = 'IMP groups accept members only';
+      return box;
+    }
     box.onfocus = () => ctx.lock(g, r);
     box.onblur = () => ctx.unlock(g, r);
     box.ondragover = (e) => {
@@ -342,7 +351,7 @@ export const placements = (kind) => (root, ctx) => {
       ...groups.map((g) => ({
         key: g.id,
         label: g.name,
-        heading: g.name + ' · ' + new Set(Object.values(draft[g.id] ?? {}).flat()).size,
+        heading: g.name + (g.imp ? ' (IMP)' : '') + ' · ' + new Set(Object.values(draft[g.id] ?? {}).flat()).size,
         value: (r) =>
           read(draft, g.id, r.id)
             .map((x) => people.get(x))

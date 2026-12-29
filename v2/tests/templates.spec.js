@@ -170,6 +170,7 @@ test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, pe
   await expect(p.locator('#dirty')).toBeHidden();
   const tab = await blank(p);
   expect(tab.getCell('C1').value).toBe('Teaching Subj?');
+  expect(tab.getCell('H1').value).toBe('Staff Devt');
   tab.addRow([2, 'EL', 'No', 'Yes', 'MTL', 0.2]);
   tab.getCell('F2').numFmt = '0%';
   await apply(p, tab);
@@ -223,13 +224,14 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
   for (const title of ['Departments', 'Committees', 'CCAs', 'PLTs', 'Events', 'Duties']) {
     await open(p, title);
     await expect(p.locator('#path')).toContainText('Settings  ›  Program'.replaceAll('  ', ' '));
-    await expect(p.locator('thead th')).toHaveCount(3);
+    await expect(p.locator('thead th')).toHaveCount(title === 'PLTs' ? 4 : 3);
     await expect(p.locator('thead th').last()).toContainText('Delete');
     const tab = await blank(p);
-    expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Name']);
+    expect(tab.getRow(1).values.slice(1)).toEqual(title === 'PLTs' ? ['Order', 'Name', 'IMP'] : ['Order', 'Name']);
     tab.addRow([1, title + ' One']);
     tab.addRow([2, title + ' Two']);
     await apply(p, tab);
+    if (title === 'PLTs') await expect(p.getByRole('switch').first()).toBeChecked();
     const del = button(p, 'Delete').first();
     p.once('dialog', (d) => d.dismiss());
     await del.click();

@@ -773,6 +773,13 @@ test('deployment grids validate Plan links and replace only the selected saved g
     await save(kind, grid);
     assert.deepEqual(plan.placements[kind], grid);
   }
+  const changeTeams = (plts, status) => api('plts', { id, base: plan.plts, plts }, status);
+  const [lead, member] = plan.plts;
+  await changeTeams([{ ...lead, imp: true }, member], 409);
+  await changeTeams([lead, { ...member, name: ' ', imp: true }], 400);
+  await changeTeams([lead, { ...member, name: lead.name, imp: true }], 400);
+  plan = (await changeTeams([lead, { ...member, imp: true }], 200)).plans.at(-1);
+  await save('plts', { [member.id]: { hod: [a] } }, 400);
   assert.deepEqual(plan.placements.departments, dept);
   const revision = plan.revision;
   await api(

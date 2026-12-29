@@ -492,6 +492,7 @@ export class School extends DurableObject {
             Object.hasOwn(teacherFields, field) ||
             Object.hasOwn(placementRoles('ccas'), field) ||
             (typeof field === 'string' && /^safety(?:Edit|[0-4])$/.test(field)) ||
+            field === 'imp' ||
             field === 'mode' ||
             Object.hasOwn(specificFields, field) ||
             venueFields.includes(field) ||

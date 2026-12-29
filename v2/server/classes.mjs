@@ -42,6 +42,12 @@ function parseRows(rows, kind) {
         ...Object.fromEntries(exclusionLevels.map((level) => [level, row[level]])),
       };
     }
+    if (kind === 'team') {
+      if (row.imp !== undefined && typeof row.imp !== 'boolean') throw new Problem('Choose PLT or IMP.');
+      const name = string(row.name);
+      if (row.imp && !name) throw new Problem('Enter a unique IMP name.');
+      return { id: row.id, name, imp: row.imp ?? false };
+    }
     if (kind === 'entry') return { id: row.id, name: string(row.name) };
     if (kind === 'group') {
       if (typeof row.employment !== 'boolean') throw new Problem('Choose Yes or No for employment tag.');
@@ -91,6 +97,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
       subjects: 'subject',
       appointments: 'appointment',
       groups: 'group',
+      plts: 'team',
       classes: 'class',
     }[action] ?? 'entry';
   const title = kind[0].toUpperCase() + kind.slice(1);
@@ -99,6 +106,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
     factor: Object.keys(offloadFields),
     group: groupFields,
     entry: ['name'],
+    team: ['name', 'imp'],
     class: fields,
   }[kind] ?? ['name', 'short'];
   const base = parseRows(body.base, kind);
@@ -120,7 +128,7 @@ export function mergeOrderedRows(current, body, checkLock, action) {
           : kind === 'factor'
             ? { id: row.id, ...emptyFactor }
             : { id: row.id, name: '' };
-      if (!['factor', 'exclusion', 'entry'].includes(kind)) target.short = '';
+      if (!['factor', 'exclusion', 'entry', 'team'].includes(kind)) target.short = '';
       if (kind === 'group') Object.assign(target, { employment: false, notes: '' });
       if (kind === 'class') target.levels = Array(6).fill(null);
       merged.push(target);
@@ -151,6 +159,6 @@ export function mergeOrderedRows(current, body, checkLock, action) {
   if (merged.length > 500) throw new Problem('Too many ' + action + '.');
   if (kind === 'factor' || kind === 'exclusion') return { rows: merged, changes };
   if (kind !== 'appointment') unique(merged, 'name', kind === 'subject' ? 'long name' : 'name', kind);
-  if (kind !== 'entry') unique(merged, 'short', 'short name', kind);
+  if (kind !== 'entry' && kind !== 'team') unique(merged, 'short', 'short name', kind);
   return { rows: merged, changes };
 }

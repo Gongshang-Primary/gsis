@@ -48,7 +48,7 @@ function columnsFor(subjects) {
     field(
       'actual',
       'TTb Occupancy',
-      'All assigned IP periods including Form and other non teaching periods, plus Safety Duties and PLT PD. Each shared TG counts once.',
+      'All assigned IP periods including Form and other non teaching periods, plus Safety Duties and PLT or IMP periods. Each shared TG counts once.',
     ),
     field(
       'range',
@@ -62,7 +62,7 @@ function columnsFor(subjects) {
       'Sum of assigned periods marked Teaching Subj in Subject Specifics, excluding Form and PD.',
     ),
     field('duties', 'Duties', 'One period for each assigned occurrence in Safety Duties.'),
-    field('pd', 'PD', 'Distinct assigned PLTs × PD periods per week in Program settings.'),
+    field('pd', 'PD', 'Distinct assigned PLT and IMP groups × PD periods per week in Program settings.'),
     field('specialist', 'Specialist subject', 'Specialist subjects selected manually in HR › Teachers.'),
     field(
       'periods',

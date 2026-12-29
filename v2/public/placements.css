@@ -126,3 +126,8 @@
     max-height: 32dvh;
   }
 }
+
+.placement-grid td:has(.placement-cell[aria-disabled='true']) {
+  background: #e1e5e9;
+  cursor: not-allowed;
+}
