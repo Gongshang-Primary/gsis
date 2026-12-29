@@ -55,7 +55,7 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   await field('Subject').fill('PAL');
   await field('Add teacher').selectOption({ label: 'Sample Alpha' });
   await confirm();
-  await click('Absences');
+  await click('Relief periods');
   await click('Add row');
   await field('Teacher').selectOption({ label: 'Sample Alpha' });
   await field('Operational note').fill('Private reason');

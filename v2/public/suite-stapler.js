@@ -123,8 +123,8 @@ export function downloadStapler(ctx, day, canInclude) {
   selection.onchange = () => {
     const original = selection.value === 'original';
     info.textContent = original
-      ? 'Open a timetable in Excel format or load an existing STAPLER JSON file. You can edit the plan and assign relief without internet.'
-      : 'Use the V2 allocation engine, quota settings and manual overrides. Import V2 Excel tables or an offline Roster JSON backup. Save an HTML copy to keep your work.';
+      ? 'Start a blank plan, import an Excel timetable or open a STAPLER JSON file. Compare baseline shows differences without saving a link.'
+      : 'Use V2 allocation and manual overrides offline. Compare a V2 Excel timetable or JSON backup without saving a link. Save an HTML copy to keep your plan.';
     if (include) include.parentElement.hidden = original;
     privacy.hidden = original || !include;
   };

@@ -251,3 +251,26 @@ test('D1 migrates the V2 inventory once and conflicting writers cannot duplicate
   assert.equal(result.data.items.length, 1);
   assert.equal(s.sql.exec("SELECT revision FROM suite_documents WHERE module='equipment'")[0].revision, 23);
 });
+
+test('Roster calendar persists alone without a publication and never writes to Calendar or a timetable', (t) => {
+  const s = fixture(t);
+  const power = { role: 'power', email: 'officer@gsps.edu.sg' };
+  s.members.get('roster').write(admin.email, power.email, null, 'power');
+  const record = (actor, alias, revision) =>
+    s.run('roster', 'save', actor, {
+      expectedActor: actor.email,
+      revision,
+      data: { absenceEntry: { alias, date: '2027-03-09' } },
+    });
+  const calendar = s.run('calendar', 'state', admin);
+  record(user, 'staff', 0);
+  assert.throws(() => record(power, 'other', 0), /Refresh/);
+  record(power, 'other', 1);
+  assert.equal(s.run('roster', 'state', user).data.absenceCalendar.length, 1);
+  const state = s.run('roster', 'state', admin);
+  assert.equal(state.data.absenceCalendar.length, 2);
+  assert.deepEqual(state.data.days, {});
+  assert.deepEqual(state.data.published, {});
+  assert.deepEqual(state.data.runs, []);
+  assert.deepEqual(s.run('calendar', 'state', admin), calendar);
+});

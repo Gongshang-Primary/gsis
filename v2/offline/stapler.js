@@ -1,3 +1,4 @@
+import { compareBaseline } from './compare.js';
 import { mount } from '../public/suite-roster.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { calculateQuotas, validateQuotaSettings } from '../public/roster-quota.js';
@@ -11,6 +12,35 @@ let ctx,
   mounted,
   dirty = false;
 
+// Only carry the local roster schema forward from backups. The staff baseline
+// flag controls relief eligibility and never identifies an external timetable.
+function standaloneDay({ date, policy, staff, lessons, started, absences, assignments }) {
+  const pick = (keys) => (row) =>
+    Object.fromEntries(keys.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]));
+  return {
+    date,
+    policy,
+    started,
+    staff: staff.map(
+      pick([
+        'id',
+        'name',
+        'group',
+        'available',
+        'quota',
+        'given',
+        'entitlement',
+        'annual',
+        'baseline',
+        'rotation',
+      ]),
+    ),
+    lessons: lessons.map(pick(['id', 'teachers', 'className', 'periods', 'subject', 'venue', 'suspended'])),
+    absences: absences.map(pick(['id', 'staff', 'periods', 'note'])),
+    assignments: assignments.map(pick(['demandId', 'staffId', 'origin'])),
+  };
+}
+
 function openDocument(payload) {
   const { format, date, data, quotaInputs } = payload;
   if (
@@ -21,9 +51,11 @@ function openDocument(payload) {
     !Array.isArray(data.runs)
   )
     throw Error('Choose a STAPLER JSON export.');
+  const days = {};
   for (const [key, day] of Object.entries(data.days)) {
     if (key !== day.date) throw Error('Check the roster dates.');
     schedule(day);
+    days[key] = standaloneDay(day);
   }
   if (data.policy)
     schedule({
@@ -45,7 +77,7 @@ function openDocument(payload) {
     offline: true,
     offlineDate: date,
     user: { email: 'offline', role: 'admin' },
-    data: { days: data.days, runs: data.runs, policy: data.policy, quotaSettings: data.quotaSettings },
+    data: { days, runs: data.runs, policy: data.policy, quotaSettings: data.quotaSettings },
     quotaInputs,
     status: (message) => (get('status').textContent = message),
     async save(next) {
@@ -83,6 +115,8 @@ function download(asHTML) {
 }
 get('save').onclick = () => download(true);
 get('export').onclick = () => download(false);
+get('compare').onclick = () =>
+  compareBaseline(ctx.data.days[ctx.offlineDate] ?? { date: ctx.offlineDate, staff: [], lessons: [] });
 get('print').onclick = () => window.print();
 get('open').onclick = () => {
   const dialog = modal('Open STAPLER JSON');

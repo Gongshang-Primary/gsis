@@ -300,3 +300,5 @@ export function excelButtons({
   controls.append(importButton, exportButton);
   return controls;
 }
+
+export { read as readWorkbook };

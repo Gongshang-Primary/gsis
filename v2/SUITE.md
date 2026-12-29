@@ -42,10 +42,18 @@ In OVERLORD, an administrator selects REIGN, checks the date range and chooses C
 
 Configure REIGN_FOLDER_ID on the V2 Worker. The browser requests drive.file. If the app has no access to the existing folder, select it in Google Picker. The Google project needs Drive and Picker enabled. If a browser key is required, use GOOGLE_PICKER_API_KEY restricted to Picker and the V2 origin. Check the account and exact folder, then verify the three receipts before relying on live archiving.
 
+## Roster absence calendar
+
+Open **Roster › Absences** and choose a date. **Record absence** uses your school alias. Leave both times blank for all day or enter a start and end time. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
+
+The calendar works without a Deploy publication, staff list or timetable. It does not change relief, send a notice, or write to Google Calendar or GSiS Calendar. **Relief periods** holds separate manual cover inputs, including previous period entries. Recording, editing or cancelling a calendar entry leaves existing cover unchanged. Review the cover separately.
+
+**Download STAPLER** offers two independent offline planners. See [offline instructions](offline/README.md) for starting blank and comparing a baseline without saving a link.
+
 ## Relief allocation
 
 1. Open Roster and select the date. An administrator or Power User schedules individual school accounts on duty. Only administrators and the officers assigned to that date see proposed relief and control visibility. Scheduling does not grant a permanent role.
-2. Enter baseline staff, lessons and absences. A staff request needs review and a recorded absence before it produces a gap. Use a stable staff identity. The copy preview can carry staff and lessons from a prior date. It excludes daily helpers, absences and assignments.
+2. Enter staff and lessons. After reviewing a request, enter the periods that need cover under Relief periods. Use a stable staff identity. The copy preview can carry staff and lessons from a prior date. It excludes daily helpers, absences and assignments.
 3. Enter R remaining before today. A baseline teacher with no R is ineligible for automatic relief. Record annual Given and entitlement where available. Review the balances when copying a day. Only published assignments with matching staff IDs can contribute to carried counts.
 4. Add ad hoc staff for the date and set their available periods. Check employment rules, exclusions and continuity. The default order is daily ad hoc, then FAJT, CAJT and SRE, then other eligible officers. Set one to nine layers. Move employment groups between them and change the business rules per layer.
 5. Try eight total periods, three relief periods and five consecutive periods as the daily limits. Enter a manual allocation. Fill blanks preserves existing cover. Full automatic allocation can replace automatic assignments. Both retain manual allocations.

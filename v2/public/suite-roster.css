@@ -230,3 +230,59 @@ dialog .roster-copy-options input[type='checkbox'] {
 .roster-copy-options ~ .sheet-scroll th {
   padding: 7px;
 }
+
+.absence-overview {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.absence-month {
+  flex: 0 1 370px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid #c3d7e6;
+  border-radius: 6px;
+}
+.absence-heading, .absence-dates {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+  text-align: center;
+}
+.absence-heading {
+  grid-template-columns: 40px 1fr 40px;
+  margin-bottom: 6px;
+}
+.absence-dates {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.absence-dates > span {
+  color: #436177;
+  font-size: 12px;
+}
+.absence-overview .absence-dates button {
+  position: relative;
+  padding: 0 0 6px;
+  min-height: 39px;
+  border-color: transparent;
+}
+.absence-dates button:has(span):not(.primary) {
+  background: #e0f5f0;
+  color: #005e59;
+}
+.absence-dates button span {
+  position: absolute;
+  inset: auto 0 0;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.absence-detail {
+  flex: 1 1 220px;
+  padding: 8px;
+}
+.absence-detail p {
+  margin-top: 6px;
+}

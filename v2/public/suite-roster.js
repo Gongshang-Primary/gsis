@@ -1,3 +1,4 @@
+import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
 import { whatsappView } from './suite-whatsapp.js';
 import { quotaView } from './suite-quota.js';
@@ -88,7 +89,10 @@ export function mount(root, ctx) {
     document.head.append(css);
   }
   const ui = panel(root, ctx.user.email);
-  const data = () => structuredClone({ days: {}, published: {}, runs: [], ...ctx.data });
+  const data = () => {
+    const { absenceCalendar: ignored, ...roster } = ctx.data;
+    return structuredClone({ days: {}, published: {}, runs: [], ...roster });
+  };
   const dayAt = () =>
     structuredClone(
       ctx.data.days?.[date] || {
@@ -338,8 +342,7 @@ export function mount(root, ctx) {
         inputs.group.onchange = () => {
           const hide = inputs.group.value === 'Daily ad hoc';
           if (hide) inputs.baseline.checked = false;
-          for (const k of ['quota', 'baseline', 'given', 'entitlement', 'annual'])
-            inputs[k].disabled = hide;
+          for (const k of ['quota', 'baseline', 'given', 'entitlement', 'annual']) inputs[k].disabled = hide;
         };
         inputs.group.onchange();
       }
@@ -416,9 +419,7 @@ export function mount(root, ctx) {
             'Add teachers',
             async () => {
               for (const t of ctx.staff || [])
-                if (
-                  !day.staff.some((p) => p.id === t.id || p.name.toLowerCase() === t.ttbName.toLowerCase())
-                )
+                if (!day.staff.some((p) => p.id === t.id || p.name.toLowerCase() === t.ttbName.toLowerCase()))
                   day.staff.push({
                     id: t.id,
                     name: t.ttbName,
@@ -487,7 +488,7 @@ export function mount(root, ctx) {
               act(
                 'Approve',
                 'approved',
-                'Approve this request? Record the absence separately under Absences to create relief periods.',
+                'Approve this request? Enter cover separately under Relief periods.',
               ),
               act('Decline', 'declined', 'Decline this request?'),
             );
@@ -501,7 +502,7 @@ export function mount(root, ctx) {
       list.filter((r) => r.status === 'pending').length +
         ' pending · ' +
         date +
-        (viewer ? '' : ' · Record approved absences separately.'),
+        (viewer ? '' : ' · Enter cover under Relief periods.'),
     );
   }
   function personalDuties(day) {
@@ -522,10 +523,7 @@ export function mount(root, ctx) {
           const list = el('ul');
           for (const row of assignments) {
             list.append(
-              el(
-                'li',
-                ['P' + row.period, row.className, row.subject, row.venue].filter(Boolean).join(' · '),
-              ),
+              el('li', ['P' + row.period, row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
             );
           }
           dialog.add(list);
@@ -537,8 +535,7 @@ export function mount(root, ctx) {
                 date: day,
                 publication,
               });
-              if (!result?.acknowledged)
-                throw Error('Acknowledgement was not saved. Refresh and try again.');
+              if (!result?.acknowledged) throw Error('Acknowledgement was not saved. Refresh and try again.');
               if (ctx.waDuties?.[day]?.publication === publication) {
                 ctx.waDuties[day] = { ...duty, acknowledged: true };
               }
@@ -558,11 +555,11 @@ export function mount(root, ctx) {
     const viewer = !canPublish();
     const day = dayAt();
     const tabs = viewer
-      ? ['Relief', 'My requests']
+      ? ['Relief', 'Absences', 'My requests']
       : [
           'Relief',
           'Absences',
-          ...(offline ? [] : ['Requests']),
+          ...(offline ? [] : ['Relief periods', 'Requests']),
           'Timetable',
           'Staff',
           'Manage ad hoc relief',
@@ -592,6 +589,11 @@ export function mount(root, ctx) {
         render();
       }),
     );
+    if (!offline && tab === 'Absences')
+      return absenceCalendar(ctx, ui, date, (d) => {
+        date = d;
+        render();
+      });
     if (offline) ctx.offlineDate = date;
     if (!offline && tab === 'Relief') {
       personalDuties(date);
@@ -671,6 +673,12 @@ export function mount(root, ctx) {
       ctx.status(rows.length + ' published periods' + (power ? ' · Off duty' : ''));
       return;
     }
+    if (tab === 'Relief periods') {
+      ui.tools.append(
+        el('span', 'Select periods for relief cover. This does not change the absence calendar.'),
+      );
+      return editRows('absences');
+    }
     if (tab === 'Staff' || tab === 'Timetable' || tab === 'Absences')
       return editRows(tab === 'Timetable' ? 'lessons' : tab.toLowerCase());
     if (tab === 'Archive') {
@@ -749,9 +757,7 @@ export function mount(root, ctx) {
       const rows = day.staff.map((person) => {
         const staff = s.staff.find((p) => p.staffId === person.id);
         const duties = s.assignments.filter((a) => a.staffId === person.id);
-        const absence = new Set(
-          s.absences.filter((a) => a.staffId === person.id).flatMap((a) => a.periods),
-        );
+        const absence = new Set(s.absences.filter((a) => a.staffId === person.id).flatMap((a) => a.periods));
         const baseline = staff.occupied.filter((l) => !absence.has(l.period)).length;
         return {
           id: person.id,
@@ -788,10 +794,7 @@ export function mount(root, ctx) {
         s,
         day.policy,
         [
-          ...new Set([
-            ...day.staff.flatMap((p) => periods(p.available)),
-            ...s.demands.map((d) => d.period),
-          ]),
+          ...new Set([...day.staff.flatMap((p) => periods(p.available)), ...s.demands.map((d) => d.period)]),
         ].sort((a, b) => a - b),
       );
       ui.render(
@@ -823,8 +826,7 @@ export function mount(root, ctx) {
         (r) => {
           if (['automatic', 'Unfilled'].includes(r.origin)) return r.origin;
           const badge = el('span', r.origin + ' · protected', 'roster-protected');
-          badge.title =
-            'Both automatic actions preserve this assignment. Use Assign to change or clear it.';
+          badge.title = 'Both automatic actions preserve this assignment. Use Assign to change or clear it.';
           return badge;
         },
       ],

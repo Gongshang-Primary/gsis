@@ -80,3 +80,11 @@ header.bar {
     break-inside: avoid;
   }
 }
+.timetable-diff th {
+  position: sticky;
+  top: 0;
+}
+.timetable-diff td {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

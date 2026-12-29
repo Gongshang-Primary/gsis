@@ -9,6 +9,75 @@ const canPublish = (user, previous, date) =>
   user.role === 'admin' ||
   (['user', 'power'].includes(user.role) && previous.onDuty?.[date]?.includes(user.email));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const mayRecord = (user, data, email, date) =>
+  user.email === email || user.role === 'power' || canPublish(user, data, date);
+
+// A calendar entry has no timetable identity. Check both sides of a move against
+// the saved duty list, including when an officer switches dates or aliases.
+function recordAbsence(input, previous, user) {
+  requireThat(
+    ['admin', 'power', 'user'].includes(user.role) &&
+      schoolEmail(user.email) &&
+      input &&
+      typeof input === 'object' &&
+      !Array.isArray(input) &&
+      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel'].includes(k)),
+    'Invalid absence entry.',
+  );
+  const rows = previous.absenceCalendar || [];
+  const before = rows.find((r) => r.id === input.id);
+  if (Object.hasOwn(input, 'id') || input.cancel) {
+    requireThat(
+      before && mayRecord(user, previous, before.email, before.date),
+      'Cannot change this absence.',
+    );
+  }
+  if (input.cancel === true) {
+    return { ...previous, absenceCalendar: rows.filter((r) => r.id !== before.id) };
+  }
+  const { date, start = '', end = '' } = input;
+  const alias = typeof input.alias === 'string' ? input.alias.trim().toLowerCase() : '';
+  const email = alias.includes('@') ? alias : alias + '@gsps.edu.sg';
+  requireThat(typeof date === 'string' && validDate(date), 'Choose a valid date.');
+  requireThat(
+    schoolEmail(email) &&
+      email.length <= 64 + '@gsps.edu.sg'.length &&
+      /^[a-z0-9]/.test(email) &&
+      !email.includes('..') &&
+      !email.includes('.@'),
+    'Enter a school alias or @gsps.edu.sg email.',
+  );
+  requireThat(mayRecord(user, previous, email, date), 'You can only record your own absence on this date.');
+  const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  requireThat(
+    (start === '' && end === '') || (time(start) && time(end) && start < end),
+    'Enter both times with the end after the start, or leave both blank for all day.',
+  );
+  requireThat(
+    !rows.some(
+      (r) =>
+        r !== before &&
+        r.email === email &&
+        r.date === date &&
+        (!r.start || !start || (start < r.end && end > r.start)),
+    ),
+    'An absence already covers this time.',
+  );
+  const record = {
+    id: before?.id ?? crypto.randomUUID(),
+    email,
+    date,
+    start,
+    end,
+    by: user.email,
+    at: new Date().toISOString(),
+  };
+  return {
+    ...previous,
+    absenceCalendar: before ? rows.map((r) => (r === before ? record : r)) : [...rows, record],
+  };
+}
+
 export function reports(data) {
   return (data?.runs ?? []).map(({ id, text }) => ({ id, text }));
 }
@@ -32,7 +101,9 @@ export function view(data, user) {
     }));
   }
   const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
+  const entries = (data.absenceCalendar || []).filter((r) => mayRecord(user, data, r.email, r.date));
   const settings = {
+    ...(entries.length ? { absenceCalendar: entries } : {}),
     ...(data.policy ? { policy: data.policy } : {}),
     ...(data.quotaSettings ? { quotaSettings: data.quotaSettings } : {}),
   };
@@ -64,9 +135,7 @@ function requestChanges(next, previous, user, scope = 'full') {
   const old = previous.requests || [],
     editor = scope !== 'own';
   const prior =
-      scope === 'full'
-        ? old
-        : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
+      scope === 'full' ? old : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
     requests = next.requests || [];
   requireThat(
     Array.isArray(requests) && requests.length >= prior.length && requests.length <= prior.length + 1,
@@ -88,9 +157,7 @@ function requestChanges(next, previous, user, scope = 'full') {
           row.periods.length <= 160 &&
           typeof (row.note ?? '') === 'string' &&
           (row.note || '').length <= 120 &&
-          Object.keys(row).every((k) =>
-            ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k),
-          ),
+          Object.keys(row).every((k) => ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k)),
         'Invalid personal request.',
       );
       periods(row.periods, false);
@@ -164,11 +231,19 @@ function mergeDuty(next, previous, user) {
 
 export function apply(next, previous = {}, user) {
   const keys = Object.keys(next);
-  if (keys.length === 1 && keys[0] === 'onDuty') {
+  if (Object.hasOwn(next, 'absenceEntry')) {
+    requireThat(keys.length === 1, 'Save calendar entries separately.');
+    return recordAbsence(next.absenceEntry, previous, user);
+  }
+  // A full roster save cannot replace or clear private calendar records.
+  if (Object.hasOwn(next, 'absenceCalendar')) {
     requireThat(
-      ['admin', 'power'].includes(user.role),
-      'Scheduling requires administrator or power access.',
+      same(next.absenceCalendar, view(previous, user).absenceCalendar),
+      'Save calendar entries separately.',
     );
+  }
+  if (keys.length === 1 && keys[0] === 'onDuty') {
+    requireThat(['admin', 'power'].includes(user.role), 'Scheduling requires administrator or power access.');
     const merged = { ...previous, onDuty: next.onDuty };
     visibility(merged, previous, user);
     return merged;
@@ -187,12 +262,12 @@ export function apply(next, previous = {}, user) {
   }
   if (user.role === 'power' || user.role === 'user') {
     requireThat(
-      user.role === 'power' ||
-        Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+      user.role === 'power' || Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
       'Only assigned SMC staff can edit a roster.',
     );
     next = mergeDuty(next, previous, user);
   }
+  if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
   validate(next, previous, user);
   return next;
 }
