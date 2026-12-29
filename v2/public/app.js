@@ -301,7 +301,32 @@ function branches(parent, items, path = []) {
   }
 }
 
+// Check only a static asset when returning to Deploy. Never reload an editor automatically.
+const buildLabel = document.createElement('small');
+menu.append(buildLabel);
+let loadedBuild, lastCheck = 0;
+async function checkBuild() {
+  if (document.hidden || Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  try {
+    const response = await fetch('/deploy/deploy-build.json', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return;
+    const { build } = await response.json();
+    if (!/^[a-f0-9]{10}$/.test(build)) return;
+    loadedBuild ??= build;
+    buildLabel.textContent = 'Build ' + loadedBuild;
+    if (build !== loadedBuild) {
+      buildLabel.textContent += ' · Update available. Save your work, then reload.';
+      ctx.status('Update available. Save your work, then reload.');
+    }
+  } catch {
+    // A missing build label must never prevent editing or recovery.
+  }
+}
+checkBuild();
+document.addEventListener('visibilitychange', checkBuild);
 get('menu').onclick = () => {
+  checkBuild();
   for (const item of menu.querySelectorAll('[data-page]')) {
     if (page === item.dataset.page) {
       item.setAttribute('aria-current', 'page');

@@ -231,7 +231,12 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
     tab.addRow([1, title + ' One']);
     tab.addRow([2, title + ' Two']);
     await apply(p, tab);
-    if (title === 'PLTs') await expect(p.getByRole('switch').first()).toBeChecked();
+    if (title === 'PLTs') {
+      const toggle = p.getByRole('switch').first();
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toHaveCSS('appearance', 'none');
+      await expect(toggle.locator('..')).toContainText('IMP');
+    }
     const del = button(p, 'Delete').first();
     p.once('dialog', (d) => d.dismiss());
     await del.click();
@@ -706,4 +711,32 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
     'Notes',
     'Offload %',
   ]);
+});
+
+test('first status choice on new rows survives focus changes, keyboard selection and reload', async ({ page: p }) => {
+  await create(p);
+  async function openTeachers() {
+    await button(p, 'Menu').click();
+    for (const label of ['Settings', 'HR']) {
+      const header = p.locator('nav summary').getByText(label, { exact: true });
+      if (!(await header.evaluate((e) => e.parentElement.open))) await header.click();
+    }
+    await button(p, 'Teachers').click();
+    await expect(button(p, 'Add row')).toBeEnabled();
+  }
+  await openTeachers();
+  for (let i = 1; i <= 4; i++) {
+    await button(p, 'Add row').click();
+    const status = p.getByLabel('Status for row ' + i, { exact: true });
+    if (i % 2) await status.selectOption('Inactive');
+    else await status.press('End');
+    const basic = p.getByLabel('Basic Name for row ' + i, { exact: true });
+    await basic.fill('Example ' + i);
+    await expect(status).toHaveValue('Inactive');
+  }
+  await button(p, 'Save changes').click();
+  await expect(p.locator('#dirty')).toBeHidden();
+  await p.reload();
+  await openTeachers();
+  await expect(p.locator('tbody td[data-field=status] select option:checked').allTextContents()).resolves.toEqual(Array(4).fill('Inactive'));
 });

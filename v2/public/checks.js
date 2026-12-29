@@ -8,6 +8,20 @@ import { splitRows, mismatch } from './split-policy.js';
 import { pd, schoolReport } from './school-stats.js';
 import { loadBand } from './teacher-load.js';
 
+// A staffed TG can overlap class provision. It does not fill the class cell.
+function staffedScopes(plan, rows) {
+  const scopes = new Set();
+  for (const { rowId, subjectId } of plan.ip?.assignments || []) {
+    const group = rows.get(rowId);
+    if (!group || group.classId) continue;
+    const keys = group.allClasses
+      ? (group.levels ?? [group.level])
+      : (group.classKeys ?? (group.classIds || []).map((id) => group.level + ':' + id));
+    for (const key of keys) scopes.add(key + ':' + subjectId);
+  }
+  return scopes;
+}
+
 export function issues(plan) {
   const result = [];
   function add(page, label, blocking = false) {
@@ -15,18 +29,29 @@ export function issues(plan) {
   }
   const names = new Map(plan.teachers.map((t) => [t.id, t.ttbName]));
   const conflicts = dutyConflicts(plan.safety);
+  let openSafety = 0,
+    openClasses = 0,
+    openGroups = 0;
   for (const slot of plan.safety) {
     const open = [];
     for (const day of slot.days) {
       const teacher = slot.teachers[day];
-      if (!teacher) open.push(days[day]);
+      const weekday = days[day] ?? day;
+      if (!teacher) open.push(weekday);
       if (conflicts.has(slotKey(slot.id, day)))
         add(
           'Safety Duties',
-          names.get(teacher) + ' · overlapping duty on ' + days[day] + ' · ' + slot.name + ' ' + timeRange(slot),
+          names.get(teacher) +
+            ' · overlapping duty on ' +
+            weekday +
+            ' · ' +
+            slot.name +
+            ' ' +
+            timeRange(slot),
           true,
         );
     }
+    openSafety += open.length;
     if (open.length)
       add('Safety Duties', slot.name + ' ' + timeRange(slot) + ' · unfilled on ' + open.join(', '));
   }
@@ -36,13 +61,6 @@ export function issues(plan) {
   }
   const report = schoolReport(plan);
   if (!report.full) add('Teachers', 'No eligible full time teachers. Schoolwide demand is unavailable.');
-  if (report.planned > report.actual)
-    add(
-      'School Stats',
-      report.planned -
-        report.actual +
-        ' uncovered weekly periods, including open safety duties. PD excluded.',
-    );
   for (const name of report.specialistGaps || [])
     add('Teachers', name + ' · no manually tagged specialist has a matching assignment.');
   const allocated = new Set((plan.ip?.assignments || []).map((a) => a.rowId + ':' + a.subjectId));
@@ -50,6 +68,7 @@ export function issues(plan) {
   const rows = new Map(classRows(plan).map((r) => [r.id, r]));
   for (const row of plan.ip?.rows || []) rows.set(row.id, row);
   const shared = new Map();
+  const staffed = staffedScopes(plan, rows);
   for (const row of rows.values()) {
     const name = rowName(plan, row);
     if (row.venueId && row.classId) {
@@ -65,6 +84,7 @@ export function issues(plan) {
           ' periods. Edit the TG to use Subject Load.',
       );
     const vacant = [],
+      review = [],
       missing = [];
     for (const subject of plan.subjects) {
       if (pd(subject)) continue;
@@ -74,14 +94,40 @@ export function issues(plan) {
         row.weeklyPeriods || tgLoad(plan, row.levels ?? [row.level], subject.id, row.referenceLevel);
       const label = subject.short || subject.name;
       if (assigned && (load === '' || load == null)) missing.push(label);
-      if (!assigned && !plan.specifics?.[subject.id]?.staffDevt && Number(load) > 0) vacant.push(label + ' (' + load + ')');
+      if (!assigned && !plan.specifics?.[subject.id]?.staffDevt && Number(load) > 0) {
+        vacant.push(label + ' (' + load + ')');
+        if (row.classId) {
+          openClasses += Number(load);
+          if (staffed.has(row.id + ':' + subject.id) || staffed.has(row.level + ':' + subject.id))
+            review.push(label);
+        } else openGroups += Number(load);
+      }
     }
-    if (vacant.length) add('IP', name + ' · no teacher assigned for ' + vacant.join(', '));
+    if (vacant.length) {
+      const note = review.length
+        ? '. Staffed TGs include this class for ' + review.join(', ') + '. Review separate class provision.'
+        : '';
+      add(
+        'IP',
+        name +
+          (row.classId ? ' · unfilled class cells for ' : ' · unfilled TG for ') +
+          vacant.join(', ') +
+          note,
+      );
+    }
     if (missing.length)
       add(
         'Subject Load',
         name + ' · no weekly load for assigned ' + missing.join(', ') + '. Totals exclude these periods.',
       );
+  }
+  const uncovered = report.planned - report.actual;
+  if (uncovered > 0) {
+    const detail =
+      openClasses + openGroups + openSafety === uncovered
+        ? ' · classes ' + openClasses + ' · TGs ' + openGroups + ' · safety ' + openSafety
+        : ' · Review IP and Safety Duties';
+    add('School Stats', uncovered + ' uncovered weekly periods' + detail + '. PD and Staff Devt excluded.');
   }
   for (const [id, list] of shared)
     if (list.length > 1)
@@ -99,7 +145,13 @@ export function issues(plan) {
     }
   }
   for (const p of report.staff) {
-    const { status, range } = loadBand(report.demand, p.occupancy, p.retainedPercent, p.pd + p.staffDevt, p.cap);
+    const { status, range } = loadBand(
+      report.demand,
+      p.occupancy,
+      p.retainedPercent,
+      p.pd + p.staffDevt,
+      p.cap,
+    );
     if (!status || status === 'At load') continue;
     const comparison =
       status === 'Over cap'
@@ -135,7 +187,14 @@ export function checks(root, ctx) {
         blocked ? blocked + ' duty slots block publication' : 'No publication blockers',
         'load-pill ' + (blocked ? 'load-high' : 'load-normal'),
       ),
-      el('span', rows.length - blocked + ' warnings · You can publish with warnings. Checks use saved data.'),
+      el(
+        'span',
+        rows.length -
+          blocked +
+          ' warnings · ' +
+          (blocked ? 'Resolve overlapping duties before publishing.' : 'You can publish with warnings.') +
+          ' Checks use saved data.',
+      ),
     );
     bar.replaceChildren();
     grid.replaceChildren();

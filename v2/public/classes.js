@@ -539,6 +539,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     input.select();
   }
   if (isSpecific) page.classList.add('specific-grid');
+  if (kind === 'plts') page.classList.add('plt-grid');
   if (isLoad) page.classList.add('load-grid');
   if (isMembership || isLoad || isType || isSplit || isSpecific) get('add').hidden = true;
   function editor(row, key) {
@@ -645,6 +646,25 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   grid.addEventListener('focusout', (event) => {
     const cell = event.target.closest('td[data-row]');
     if (cell && !cell.contains(event.relatedTarget)) unlock();
+  });
+  // Spreadsheet pastes must never turn an entire range into one name.
+  grid.addEventListener('paste', (event) => {
+    const field = event.target.closest('td[data-field]')?.dataset.field;
+    if (!field || !event.target.matches('textarea, input[type=text]')) return;
+    if (field === 'notes' || field === 'remarks') return;
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text || !/[\t\r\n]/.test(text)) return;
+    event.preventDefault();
+    const value = text.replace(/\r?\n$/, '');
+    if (/[\t\r\n]/.test(value)) {
+      ctx.status('Paste one cell at a time. For multiple cells use Export Blank, then Import Excel.');
+      return;
+    }
+    // Excel can include one trailing row terminator for a single cell.
+    const input = event.target;
+    if (input.disabled || input.readOnly || !value) return;
+    input.setRangeText(value, input.selectionStart, input.selectionEnd, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   grid.onkeydown = (event) => {
     if ((isTeacher || isExclusion || isFactor || isGroup) && event.target.closest('[data-field=notes]'))

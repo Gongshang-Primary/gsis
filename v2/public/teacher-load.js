@@ -30,7 +30,7 @@ export function loadBand(demand, actual, retainedPercent, extra = 0, cap = Infin
 const form = (s) => ftSubject(s) || shortName(s).toUpperCase() === 'FORM';
 const field = (key, label, tooltip) => ({ key, label, tooltip, value: (r) => r[key], excel: (r) => r[key] });
 const pills = { 'At load': 'normal', Overload: 'high', 'Over cap': 'high', Underload: 'low' };
-function columnsFor(subjects) {
+function columnsFor(subjects, showDevt) {
   return [
     {
       ...field(
@@ -59,7 +59,7 @@ function columnsFor(subjects) {
     field(
       'teaching',
       'Teaching periods',
-      'Sum of assigned periods marked Teaching Subj in Subject Specifics, excluding Form and PD.',
+      'Sum of assigned periods marked Teaching Subj in Subject Specifics, excluding Form, PD and Staff Devt.',
     ),
     field('duties', 'Duties', 'One period for each assigned occurrence in Safety Duties.'),
     field('pd', 'PD', 'Distinct assigned PLT and IMP groups × PD periods per week in Program settings.'),
@@ -76,13 +76,16 @@ function columnsFor(subjects) {
     ),
     ...subjects.map((s) => ({
       key: 'subject-' + s.id,
-      label: pd(s) ? shortName(s) + ' (PLTs)' : shortName(s),
+      label: pd(s) ? shortName(s) + ' (PLT / IMP)' : shortName(s),
       heading: shortName(s),
       tooltip: pd(s)
-        ? 'PLTs counted for PD, once per team.'
+        ? 'PLT and IMP groups counted for PD, once per distinct group.'
         : 'Assigned class and TG codes for ' + (s.name || shortName(s)) + ', one per line.',
       value: (r) => r.codes.get(s.id)?.join('\n') || '',
     })),
+    ...(showDevt
+      ? [field('staffDevt', 'Staff Devt', 'Assigned Staff Devt periods included in occupancy and weekly caps, excluded from teaching and demand.')]
+      : []),
   ];
 }
 
@@ -123,13 +126,15 @@ export function teacherReport(plan) {
         teaching,
         duties: p.duties,
         pd: extra,
+        staffDevt: p.staffDevt,
         specialist: p.specialists.map((x) => x.label).join('\n'),
         periods: p.specialists.map((x) => x.periods).join('\n'),
         average: p.specialists.map((x) => x.average).join('\n'),
         codes: assignments,
       };
     });
-  return { rows, columns: columnsFor(subjects) };
+  const showDevt = subjects.some((s) => !pd(s) && plan.specifics?.[s.id]?.staffDevt);
+  return { rows, columns: columnsFor(subjects, showDevt) };
 }
 
 export function teacherLoad(root, ctx) {

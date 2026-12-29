@@ -127,8 +127,9 @@ export function schoolReport(plan) {
       if (!periods) continue;
       const devt = plan.specifics?.[s.id]?.staffDevt;
       if (!devt) {
-        planned += periods * Math.max(1, assigned.length);
-        cells.get(s.id).push({ level, periods });
+        const teacherPeriods = periods * Math.max(1, assigned.length);
+        planned += teacherPeriods;
+        cells.get(s.id).push({ level, periods, teacherPeriods });
       }
       for (const id of assigned) {
         const p = people.get(id);
@@ -238,6 +239,7 @@ export function schoolReport(plan) {
       label,
       ...breakdown,
       sum(list.map((c) => c.periods)),
+      sum(list.map((c) => c.teacherPeriods)),
       core.length,
       avg === null ? "N/A" : round(avg),
     ]);
@@ -294,7 +296,7 @@ export function schoolReport(plan) {
       ],
       [
         "Subject specific load",
-        ["Subject", ...shown, "Demand", "Teachers", "Specialist average"],
+        ["Subject", ...shown, "Timetable periods", "Planned teacher periods", "Teachers", "Specialist average"],
         loads,
       ],
       [
@@ -329,8 +331,9 @@ export function schoolStats(root, ctx) {
   }
   function update() {
     const plan = ctx.plan;
-    if (version === plan.revision) return;
-    version = plan.revision;
+    const key = plan.id + ":" + plan.revision;
+    if (version === key) return;
+    version = key;
     destroy();
     const { planned, actual, full, demand, reports, included } =
       schoolReport(plan);
@@ -347,9 +350,9 @@ export function schoolStats(root, ctx) {
       summary.append(item);
     }
     summary.children[0].title =
-      "Weekly load for each offered class or TG, counting at least one teacher, plus all safety slots. Blank loads contribute zero.";
+      "Weekly periods per assigned teacher, counting one teacher for unfilled classes or groups, plus all safety slots. Excludes PD and Staff Devt.";
     summary.children[1].title =
-      "Assigned IP periods including Form, plus filled safety slots. PD is excluded.";
+      "Assigned IP periods including Form, plus filled safety slots. Excludes PD and Staff Devt.";
     summary.children[2].title =
       "Planned man periods less actual assignments, minimum zero. This total does not locate individual vacancies.";
     summary.children[3].title =
@@ -379,10 +382,16 @@ export function schoolStats(root, ctx) {
         }
       }
       const rows = data.map((values, id) => ({ id, values }));
+      const help = name === "Subject specific load" ? {
+        "Timetable periods": "Each class or teaching group counts once, including groups shared across levels.",
+        "Planned teacher periods": "Count each assigned teacher, or one teacher if unfilled. Used for schoolwide demand.",
+        "Teachers": "Teachers with a matching manual specialist tag and matching assignments.",
+      } : {};
       const columns = headers.map((label, i) => ({
         key: "c" + i,
         label,
         pin: i === 0,
+        tooltip: Object.hasOwn(help, label) ? help[label] : undefined,
         value: (r) => r.values[i],
         excel: (r) => r.values[i],
       }));

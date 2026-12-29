@@ -1,0 +1,629 @@
+/* The V1 booking surface lives inside the V2 suite shell. */
+body:has(.venue-board),
+.venue-board {
+  --ink: #152238;
+  --muted: #52647a;
+  --line: #d8e0ea;
+  --soft: #f4f7fb;
+  --brand: #183153;
+  --accent: #2b6cb0;
+  --green: #1f7a4d;
+  --gutter: clamp(15px, 2.5vw, 30px);
+  background: var(--soft);
+  color: var(--ink);
+  font:
+    15px/1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+body:has(.venue-board) {
+  min-height: 100dvh;
+}
+body:has(.venue-board) > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: white;
+  background: var(--brand);
+  padding: 12px var(--gutter);
+  gap: 8px 15px;
+}
+body:has(.venue-board) > header :is(.crumbs, .bar) {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+body:has(.venue-board) .bar {
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+}
+body:has(.venue-board) #brand {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  font-size: 21px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+body:has(.venue-board) #brand::before {
+  content: "";
+  background: url("./gsps-wordmark.webp") center / contain no-repeat;
+  width: 180px;
+  height: 42px;
+}
+body:has(.venue-board) #connection {
+  flex: 1 1 130px;
+  font-weight: 500;
+  color: #e7f0fc;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body:has(.venue-board) .crumbs {
+  order: 2;
+  max-width: 100%;
+}
+body:has(.venue-board) .crumbs a,
+body:has(.venue-board) #account {
+  color: white;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+body:has(.venue-board) #account {
+  border: 1px solid #899db6;
+  border-radius: 10px;
+  min-height: 38px;
+}
+body:has(.venue-board) #account:hover {
+  background: #29496f;
+}
+body:has(.venue-board) #path {
+  display: none;
+}
+main:has(> #content.venue-board) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: 1760px;
+  margin: auto;
+  padding: 0 var(--gutter) 24px;
+}
+main > #content.venue-board {
+  display: contents;
+}
+main > #content.venue-board > :not(.main-nav) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+main:has(> .venue-board) #suite-actions,
+.venue-board .main-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  margin: 0 0 14px;
+}
+main:has(> .venue-board) #suite-actions {
+  grid-area: 1 / 2;
+  padding-inline: 10px var(--gutter);
+  margin-right: calc(-1 * var(--gutter));
+}
+main:has(> .venue-board) #suite-actions h1 {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.venue-board .main-nav {
+  grid-area: 1 / 1;
+  padding-left: var(--gutter);
+  margin-left: calc(-1 * var(--gutter));
+  overflow-x: auto;
+  min-width: 0;
+}
+.venue-board button:where(:not(.sheet-grid button)),
+main:has(> .venue-board) #suite-actions button {
+  min-height: 44px;
+  border: 1px solid #b7c4d4;
+  border-radius: 10px;
+  padding: 0.5em 0.85em;
+  font-weight: 650;
+  color: var(--brand);
+  background: white;
+  touch-action: manipulation;
+}
+.venue-board .main-nav button {
+  width: auto;
+  flex: none;
+}
+.venue-board .main-nav button,
+.venue-board .segmented button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.venue-board button:where(:not(.sheet-grid button)):hover:enabled {
+  background: #eaf0f7;
+  border-color: var(--accent);
+}
+.venue-board
+  button:is(.primary, [aria-current="page"], [aria-pressed="true"]):not(
+    .grid-cell
+  ) {
+  color: white;
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.venue-board
+  button:is(
+    .primary,
+    [aria-current="page"],
+    [aria-pressed="true"]
+  ):hover:enabled {
+  color: white;
+  background: #10243f;
+}
+.venue-board button.danger {
+  color: #a63c3c;
+}
+.venue-board :focus-visible {
+  outline: 3px solid #2b6cb0;
+  outline-offset: 1px;
+}
+.venue-board .card,
+.venue-board .booking-panel {
+  min-width: 0;
+  padding: 15px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow: 0 5px 20px rgb(21 34 56 / 7%);
+  background: white;
+}
+.venue-board .card + .card {
+  margin-top: 14px;
+}
+.venue-board .section-heading,
+.venue-board .toolbar,
+.venue-board .booking-tools,
+.venue-board .actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin-bottom: 12px;
+}
+.venue-board .section-heading {
+  align-items: center;
+}
+.venue-board .section-heading > :first-child {
+  margin-right: auto;
+}
+.venue-board .section-heading > div:first-child {
+  flex: 1 1 160px;
+}
+.venue-board h2 {
+  letter-spacing: -0.02em;
+}
+.venue-board h3 {
+  margin: 3px 0 8px;
+  font-size: 16px;
+}
+.venue-board :is(.section-heading p, .helper, .row-meta) {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.venue-board .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.venue-board .field.grow {
+  flex: 1 1 190px;
+}
+.venue-board :is(.field, .field-label) {
+  font-size: 13px;
+  font-weight: 650;
+}
+#content.venue-board
+  :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+  border: 1px solid #aab9cc;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--ink);
+  background: white;
+}
+.venue-board .field :is(input, textarea, select) {
+  width: 100%;
+}
+.venue-board textarea {
+  resize: vertical;
+}
+.venue-board .segmented {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+.venue-board .book-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 15px;
+  align-items: start;
+}
+.venue-board .book-layout > * {
+  min-width: 0;
+}
+.venue-board .booking-panel {
+  position: sticky;
+  top: 15px;
+  overflow-wrap: anywhere;
+}
+.venue-board .selection-summary {
+  background: var(--soft);
+  padding: 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.venue-board .booking-panel .field {
+  margin: 11px 0;
+}
+.venue-board .booking-panel .buttons > .field {
+  flex: 1 1 118px;
+}
+.venue-board .booking-panel .selection-summary p,
+.venue-board .booking-content p {
+  white-space: pre-wrap;
+}
+.venue-board .booking-panel .primary {
+  width: 100%;
+  white-space: normal;
+}
+.venue-board .grid-scroll {
+  --room-width: 174px;
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+  max-height: min(64dvh, 650px);
+  scrollbar-gutter: stable;
+  scroll-padding: 82px 4px 4px calc(var(--room-width) + 4px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.venue-board table.timetable {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.venue-board .timetable :is(th, td) {
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  padding: 3px;
+  text-align: center;
+  font-size: 13px;
+}
+.venue-board .timetable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 78px;
+  background: #edf2f8;
+}
+.venue-board .timetable thead small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.venue-board .timetable th.venue-col {
+  width: var(--room-width);
+  min-width: var(--room-width);
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  background: #f8fafc;
+}
+.venue-board .timetable thead th.venue-col {
+  z-index: 4;
+  padding: 6px;
+}
+#content.venue-board .venue-col input[type="search"] {
+  width: 100%;
+  padding: 5px;
+  font-size: 13px;
+  min-height: 38px;
+}
+.venue-board .venue-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.25;
+}
+.venue-board .timetable button.grid-cell {
+  border: 1px solid transparent;
+  width: 100%;
+  height: 50px;
+  padding: 3px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
+  background: #edf7f1;
+  color: #345944;
+}
+.venue-board .timetable button.grid-cell:enabled:hover:where(:not(.selected)) {
+  border-color: var(--green);
+  background: #d8efdf;
+}
+.venue-board .timetable .grid-cell.busy,
+.venue-board .legend .busy::before {
+  color: #344b67;
+  background: #e5eaf2;
+}
+.venue-board .timetable .grid-cell.buffer,
+.venue-board .legend .buffer::before {
+  color: #554675;
+  background: #eee9fa;
+}
+.venue-board .timetable .grid-cell.confirmed,
+.venue-board .legend .confirmed::before {
+  color: #1c4672;
+  background: #d9e8fa;
+}
+.venue-board .timetable .grid-cell.pending,
+.venue-board .badge.pending,
+.venue-board .legend .pending::before {
+  color: #865700;
+  background: #fff4d8;
+}
+.venue-board .timetable .grid-cell.closed,
+.venue-board .legend .closed::before {
+  color: #55555d;
+  background: #f1f1f2;
+}
+.venue-board .timetable button.grid-cell:is(.selected, [aria-pressed="true"]),
+.venue-board .legend .selected::before {
+  color: white;
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.venue-board .timetable button.grid-cell:focus-visible {
+  outline-offset: -3px;
+}
+.venue-board .now-line {
+  position: absolute;
+  top: 78px;
+  bottom: 0;
+  width: 2px;
+  background: var(--green);
+  z-index: 1;
+  pointer-events: none;
+}
+.venue-board .now-line span {
+  background: var(--green);
+  color: white;
+  padding: 2px 4px;
+  font-size: 11px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.venue-board .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 10px;
+}
+.venue-board .legend span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 3px;
+  background: #edf7f1;
+  border: 1px solid #9db3a8;
+}
+.venue-board .room-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  gap: 4px 10px;
+  max-height: 210px;
+  overflow: auto;
+  padding: 6px 0;
+}
+.venue-board .room-choices label,
+.venue-board .inline-check {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.venue-board .list {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+.venue-board .booking-row {
+  display: grid;
+  grid-template-columns: 130px 180px minmax(0, 1fr) minmax(0, auto);
+  align-items: start;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.venue-board .booking-row > * {
+  min-width: 0;
+}
+.venue-board .period-list {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.venue-board .badge {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #edf1f6;
+  color: #43546b;
+}
+.venue-board .badge.confirmed {
+  background: #e9f5ee;
+  color: #165936;
+}
+.venue-board .badge:is(.cancelled, .rejected) {
+  color: #852b2b;
+  background: #fff0ee;
+}
+@media (min-width: 1500px) {
+  .venue-board .book-layout {
+    grid-template-columns: minmax(0, 1fr) 350px;
+  }
+  .venue-board .grid-scroll {
+    --room-width: 200px;
+  }
+}
+@media (max-width: 1000px) {
+  .venue-board .book-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .venue-board .booking-panel {
+    position: static;
+  }
+  .venue-board .grid-scroll {
+    max-height: 55dvh;
+  }
+  .venue-board .booking-row {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+  .venue-board .booking-row > :is(.actions, .buttons) {
+    grid-column: 1 / -1;
+  }
+  .venue-board .booking-row .badge {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .venue-board .booking-row .booking-content {
+    grid-column: 2;
+  }
+}
+@media (max-width: 790px) {
+  main:has(> #content.venue-board) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main:has(> .venue-board) #suite-actions {
+    grid-area: 1 / 1;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 4px var(--gutter);
+    justify-content: end;
+  }
+  .venue-board .main-nav {
+    grid-area: 2 / 1;
+    margin-right: calc(-1 * var(--gutter));
+    padding-right: var(--gutter);
+  }
+}
+@media (max-width: 600px) {
+  body:has(.venue-board),
+  .venue-board {
+    --gutter: 10px;
+  }
+  body:has(.venue-board) #brand::before {
+    display: none;
+  }
+  body:has(.venue-board) #brand {
+    font-size: 18px;
+  }
+  body:has(.venue-board) .crumbs {
+    width: 100%;
+  }
+  .venue-board .card,
+  .venue-board .booking-panel {
+    border-radius: 14px;
+    padding: 11px;
+  }
+  .venue-board .book-layout {
+    gap: 10px;
+  }
+  .venue-board .grid-scroll {
+    --room-width: 125px;
+  }
+  .venue-board .toolbar > .field {
+    flex: 1 1 130px;
+  }
+  .venue-board .main-nav button {
+    font-size: 13px;
+  }
+  .venue-board .timetable th.venue-col {
+    padding: 6px;
+  }
+  .venue-board .venue-name {
+    font-size: 11px;
+  }
+  .venue-board .booking-row {
+    gap: 8px;
+    padding: 9px;
+  }
+  #content.venue-board
+    :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    font-size: 16px;
+  }
+}
+@media (forced-colors: active) {
+  .venue-board .timetable button.grid-cell {
+    border: 1px solid ButtonText;
+  }
+  .venue-board .timetable .grid-cell.selected {
+    outline: 3px solid Highlight;
+  }
+  .venue-board .now-line {
+    background: Highlight;
+  }
+  .venue-board .badge {
+    border: 1px solid CanvasText;
+  }
+}
+@media print {
+  .venue-board .main-nav,
+  .venue-board .now-line,
+  main:has(> .venue-board) #suite-actions {
+    display: none;
+  }
+  .venue-board .grid-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+}

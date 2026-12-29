@@ -287,3 +287,26 @@ test('Classes Excel removes omitted rows only with explicit replacement and supp
   await openClasses(page);
   await expect(page.locator('tbody td[data-field="order"]')).toHaveCount(1);
 });
+
+test('a spreadsheet block cannot silently become a single class name', async ({ page, context }) => {
+  await create(page);
+  await button(page, 'Add row').click();
+  await name(page, 1).fill('Original');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const paste = async (text) => {
+    await page.evaluate((s) => navigator.clipboard.writeText(s), text);
+    await name(page, 1).selectText();
+    await name(page, 1).press('Control+v');
+  };
+  await paste('Oak\tO\nPine\tP');
+  await expect(name(page, 1)).toHaveValue('Original');
+  await expect(page.locator('#history')).toContainText('Export Blank');
+  await paste('Pine\r\n');
+  await expect(name(page, 1)).toHaveValue('Pine');
+  await paste('Oak');
+  await expect(name(page, 1)).toHaveValue('Oak');
+  await save(page);
+  await page.reload();
+  await openClasses(page);
+  await expect(name(page, 1)).toHaveValue('Oak');
+});

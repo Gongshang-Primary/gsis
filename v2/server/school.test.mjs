@@ -396,9 +396,11 @@ test('Program lists delete only explicit IDs, preserve order and copy independen
     await submit(rows, [...rows].reverse(), [], 400);
     await submit(rows, rows.slice(1), [{ id: rows[0].id, revision: plan.revision - 1 }], 409);
     plan = (await submit(rows, rows.slice(1), [{ id: rows[0].id, revision: plan.revision }])).plans.at(-1);
-    assert.deepEqual(plan[kind], [rows[1]]);
+    // Legacy PLTs omit the flag. Saving must retain them as PLTs, even though new UI rows default to IMP.
+    assert.deepEqual(plan[kind], [kind === 'plts' ? { ...rows[1], imp: false } : rows[1]]);
   }
   const copy = (await api('duplicate', { id, revision: plan.revision, name: 'Program copied' })).plans.at(-1);
+  assert.deepEqual(copy.plts, plan.plts);
   assert.deepEqual(copy.events, plan.events);
   assert.deepEqual(copy.duties, plan.duties);
   assert.notEqual(copy.duties[0].id, copy.events[0].id);
@@ -791,6 +793,8 @@ test('deployment grids validate Plan links and replace only the selected saved g
   for (const status of ['Active', 'Inactive'])
     await api('teachers', { id, edits: [{ id: a, values: { status } }] }, 409);
   const copy = (await api('duplicate', { id, revision, name: 'Deployment copy' })).plans.at(-1);
+  assert.deepEqual(copy.plts, plan.plts);
+  assert.equal(copy.plts[1].imp, true);
   assert.deepEqual(copy.placements, plan.placements);
   plan = (await api('publish', { id, revision })).plans.at(-2);
   assert.deepEqual(plan.placements, copy.placements);

@@ -156,9 +156,11 @@ export function ip(root, ctx) {
     for (const node of grid.querySelectorAll('[data-editor]')) {
       const td = node.closest('td'),
         lock = peer({ id: td.dataset.row }, node.dataset.editor);
-      node.inert = !!lock;
-      if (lock) node.dataset.lock = alias(lock.email) + ' is editing';
-      else delete node.dataset.lock;
+      if (node.inert !== !!lock) node.inert = !!lock;
+      if (lock) {
+        const message = alias(lock.email) + ' is editing';
+        if (node.dataset.lock !== message) node.dataset.lock = message;
+      } else if (node.dataset.lock) delete node.dataset.lock;
     }
   }
   function close() {
@@ -175,6 +177,22 @@ export function ip(root, ctx) {
     remember();
     render();
   }
+  // Keep the current sheet only when the saved rows, order and rendering inputs match.
+  // A sorted or filtered sheet must reapply its view after a teacher changes.
+  function acceptSave() {
+    const next = ctx.plan;
+    const inputs = ['id', 'classes', 'subjects', 'types', 'loads', 'teachers', 'venues', 'exclusions', 'palFormTeachers'];
+    const confirmed = savedRows(next);
+    if (split || grid.querySelector('th.sheet-filtered, th[aria-sort]') ||
+        !same(rows, confirmed) || inputs.some((key) => !same(plan[key], next[key]))) {
+      reset();
+      return;
+    }
+    plan = next;
+    base = confirmed;
+    ctx.alert();
+    remember();
+  }
   async function submit() {
     close();
     busy = true;
@@ -183,7 +201,7 @@ export function ip(root, ctx) {
     try {
       await ctx.mutate('ip', { id: plan.id, revision: plan.revision, rows });
       if (toolbar.isConnected) {
-        reset();
+        acceptSave();
         ctx.status('IP saved');
       } else {
         if (sessionStorage.getItem(key) === submitted) sessionStorage.removeItem(key);
@@ -317,7 +335,24 @@ export function ip(root, ctx) {
     tag.title = 'Excluded in Settings › HR › Exclusions';
     line.append(tag);
   }
+  // Sticky cells can cover a focused button even when it is inside the scrollport.
+  // Measure the header so merged venue rows and folded columns use the same boundary.
+  function revealTeacher(button) {
+    const scroller = button.closest('.sheet-scroll');
+    const rect = button.getBoundingClientRect();
+    const viewport = scroller.getBoundingClientRect();
+    const frozen = scroller.querySelectorAll('thead .sheet-pin');
+    const left = (frozen[frozen.length - 1]?.getBoundingClientRect().right ?? viewport.left);
+    const right = viewport.left + scroller.clientWidth;
+    if (rect.left < left - 1) scroller.scrollLeft -= left - rect.left + 3;
+    else if (rect.right > right + 1) scroller.scrollLeft += rect.right - right + 3;
+  }
+  grid.addEventListener('focusin', ({ target }) => {
+    // Moving a pointer target between mousedown and mouseup could cancel the click.
+    if (target.matches('.ip-editor button:focus-visible')) revealTeacher(target);
+  });
   function choose(trigger, row, s) {
+    revealTeacher(trigger);
     close();
     if (!ctx.lock(row.id, s.id)) return;
     const pop = (picker = el('div', null, 'ip-picker'));
@@ -327,17 +362,29 @@ export function ip(root, ctx) {
     search.type = 'search';
     search.placeholder = 'Find a teacher';
     search.setAttribute('aria-label', 'Find a teacher');
+    const choices = staff()
+      .filter((t) => !(row.teachers[s.id] ?? []).includes(t.id))
+      .map((t) => {
+        const option = button(t.ttbName, () => change(row, s, [...(row.teachers[s.id] ?? []), t.id]));
+        option.setAttribute('aria-label', t.ttbName);
+        showExclusion(option, row, t.id);
+        return { option, name: normal(t.ttbName) };
+      });
+    const empty = el('p', 'No matching teachers', 'muted');
+    let matches;
     function filter() {
-      list.replaceChildren();
-      for (const t of staff())
-        if (!(row.teachers[s.id] ?? []).includes(t.id) && normal(t.ttbName).includes(normal(search.value))) {
-          const option = button(t.ttbName, () => change(row, s, [...(row.teachers[s.id] ?? []), t.id]));
-          option.setAttribute('aria-label', t.ttbName);
-          showExclusion(option, row, t.id);
-          list.append(option);
-        }
-      if (!list.children.length) list.append(el('p', 'No matching teachers', 'muted'));
+      const query = normal(search.value);
+      matches = choices.filter(({ name }) => name.includes(query));
+      list.replaceChildren(...(matches.length ? matches.map(({ option }) => option) : [empty]));
+      pop.scrollTop = 0;
     }
+    search.onkeydown = (event) => {
+      if (event.isComposing || event.repeat) return;
+      if (event.key === 'ArrowDown' && matches.length) {
+        event.preventDefault();
+        matches[0].option.focus();
+      }
+    };
     search.oninput = filter;
     filter();
     pop.append(search, list);
@@ -354,12 +401,16 @@ export function ip(root, ctx) {
   }
   function change(r, s, ids) {
     close();
-    if (!ctx.online || busy || peer(r, s.id)) return;
+    if (!ctx.online || busy || peer(r, s.id)) {
+      ctx.status('No change to ' + title(r) + ' · ' + (s.short || s.name) +
+        (!ctx.online ? '. Reconnect and try again.' : busy ? '. Wait for the save.' : '. Another planner is editing.'));
+      return;
+    }
     if (ids.length) r.teachers[s.id] = ids;
     else delete r.teachers[s.id];
     const tr = records.get(r);
     for (const subject of plan.subjects)
-      if (subject === s || palSubject(subject)) {
+      if (subject.id === s.id || palSubject(subject)) {
         tr.querySelector('[data-field="' + subject.id + '"]').replaceChildren(editor(r, subject));
       }
     remember();
@@ -410,7 +461,12 @@ export function ip(root, ctx) {
   function imported(matrix) {
     if (busy || !ctx.online || plan !== ctx.plan) throw Error('Reload the latest Plan before importing.');
     const next = structuredClone(rows),
+      eligible = new Map(),
       seen = new Set();
+    for (const t of staff()) {
+      const name = normal(t.ttbName);
+      eligible.set(name, eligible.has(name) ? null : t.id);
+    }
     for (const [room, name, ...values] of matrix) {
       const matches = next.filter((r) => normal(title(r)) === normal(name));
       if (matches.length !== 1 || seen.has(matches[0].id)) throw Error('Check Class / TG: ' + name);
@@ -425,9 +481,10 @@ export function ip(root, ctx) {
           .split(/\r?\n/)
           .filter((t) => t.trim())
           .map((t) => {
-            const person = staff().find((x) => normal(x.ttbName) === normal(t));
+            const person = eligible.get(normal(t));
+            if (person === null) throw Error('Ambiguous teacher: ' + t);
             if (!person) throw Error('Unknown teacher: ' + t);
-            return person.id;
+            return person;
           });
         if (same(ids, r.teachers[s.id] ?? [])) return;
         if (

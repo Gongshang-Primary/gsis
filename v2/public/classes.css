@@ -135,7 +135,7 @@
   flex-direction: column;
   gap: 0.05rem;
 }
-:is(.specific-grid, .split-grid, .group-grid, .teacher-grid) [role='switch'][type='checkbox'] {
+:is(.specific-grid, .split-grid, .group-grid, .teacher-grid, .plt-grid) [role='switch'][type='checkbox'] {
   appearance: none;
   width: 2.4rem;
   height: 1.28rem;
@@ -145,7 +145,7 @@
   padding: 0.15rem;
   border: 0;
 }
-:is(.specific-grid, .split-grid, .group-grid, .teacher-grid) [role='switch']::before {
+:is(.specific-grid, .split-grid, .group-grid, .teacher-grid, .plt-grid) [role='switch']::before {
   content: '';
   display: block;
   background: white;
@@ -153,13 +153,13 @@
   height: 0.98rem;
   border-radius: 50%;
 }
-:is(.specific-grid, .split-grid, .group-grid, .teacher-grid) [role='switch']:checked {
+:is(.specific-grid, .split-grid, .group-grid, .teacher-grid, .plt-grid) [role='switch']:checked {
   background: #007593;
 }
-:is(.specific-grid, .split-grid, .group-grid, .teacher-grid) [role='switch']:checked::before {
+:is(.specific-grid, .split-grid, .group-grid, .teacher-grid, .plt-grid) [role='switch']:checked::before {
   transform: translateX(1.12rem);
 }
-:is(.specific-grid, .split-grid, .group-grid, .teacher-grid) [role='switch']:disabled {
+:is(.specific-grid, .split-grid, .group-grid, .teacher-grid, .plt-grid) [role='switch']:disabled {
   opacity: 0.55;
 }
 .split-grid small {

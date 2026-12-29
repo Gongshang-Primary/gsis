@@ -141,7 +141,7 @@ jobs:
   # Preserve the required check. A skipped job is valid only when scope excluded it.
   full-suite:
     needs: [scope, regression-shards, v2]
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

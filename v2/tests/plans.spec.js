@@ -72,3 +72,19 @@ test('a stalled initial plan read retries once and offers recovery', async ({ pa
   await page.getByRole('button', { name: 'Reload plans' }).click();
   await expect(page.getByRole('button', { name: 'New plan' })).toBeVisible({ timeout: 15000 });
 });
+
+test('a new UI build prompts for a reload without replacing the current editor', async ({ page }) => {
+  let build = 'aaaaaaaaaa';
+  await page.clock.install();
+  await page.route('**/deploy/deploy-build.json', (route) => route.fulfill({ json: { build } }));
+  await page.goto('/deploy/');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await menu.click();
+  await expect(page.getByText('Build aaaaaaaaaa')).toBeVisible();
+  await page.keyboard.press('Escape');
+  build = 'bbbbbbbbbb';
+  await page.clock.fastForward(61000);
+  await menu.click();
+  await expect(page.locator('#drawer')).toContainText('Update available');
+  await expect(page.locator('#drawer')).toContainText('Build aaaaaaaaaa');
+});
