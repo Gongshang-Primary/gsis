@@ -1,6 +1,7 @@
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
 import { contacts } from './wa.mjs';
+import { lordChannels, lordStatus, lordHistory } from './lord-dispatch.mjs';
 import { lordNotices } from './lord-notices.mjs';
 import { Problem } from './classes.mjs';
 import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
@@ -11,6 +12,7 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
+  "CREATE INDEX IF NOT EXISTS equipment_notices ON equipment_bookings(json_extract(record,'$.createdAt')) WHERE status IN ('Booked','Collected') AND json_extract(record,'$.notifyV2') IS NOT NULL",
   'CREATE INDEX IF NOT EXISTS equipment_daily ON equipment_bookings(day,status)',
   'CREATE TABLE IF NOT EXISTS equipment_events (id TEXT PRIMARY KEY, module TEXT, revision INTEGER, record TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS equipment_audit ON equipment_events(module,revision)',
@@ -199,6 +201,15 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     return { user, data: { items: [], bookings, events: [] } };
   }
   const { revision, data, summary } = await read(db, app, user);
+  function present(rows) {
+    const result = view(decorate(data, rows), user, app);
+    for (const b of result.bookings) {
+      if (b.notifyV2?.whatsapp && b.notice && school.v2Workspace)
+        b.notice.whatsapp = lordStatus(school, b) || b.notice.whatsapp;
+      delete b.notifyV2;
+    }
+    return result;
+  }
   const proofEnabled =
     !!(school.env.LORD_SCRIPT_AUDIENCE && school.env.LORD_SCRIPT_EMAIL) && app !== 'starlord';
   checkAccess();
@@ -222,12 +233,16 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     }
     if (body.data.action === 'book') {
       const booking = data.bookings.at(-1);
+      const channels = school.v2Workspace ? lordChannels(school) : {};
+      if (channels.whatsapp || channels.telegram) booking.notifyV2 = channels;
       // Store the initial outcome with the booking. Do not persist phone numbers,
       // secondary addresses, provider payloads or an actionable cancellation token.
       try {
         const notices = lordNotices({
           booking,
           actor: email,
+          whatsappEnabled: channels.whatsapp && String(school.env.LORD_V2_LINKS_READY) === 'true',
+          schoolAgreement: channels.whatsapp,
           contacts: contacts(school.sql, { includeCes: true }),
         });
         const borrower = notices.find((n) => n.key.includes(':borrower:email'));
@@ -240,7 +255,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
         }
         booking.notice = {
           email: borrower?.skipped || (proofEnabled ? 'Queued' : 'Sender not configured'),
-          whatsapp: whatsapp?.skipped || 'No approved V2 template',
+          whatsapp: whatsapp?.skipped || 'Queued',
           preview: borrower?.text || '',
         };
       } catch {
@@ -250,17 +265,18 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     checkAccess();
     const updated = await commit(db, app, revision, body.data, data, jobs);
     checkAccess();
-    return { revision: revision + 1, proofEnabled, data: view(decorate(data, updated), user, app) };
+    return { revision: revision + 1, proofEnabled, data: present(updated) };
   }
   const result = {
     user,
     revision,
     googleClientId: school.suite.client,
     proofEnabled,
-    data: view(decorate(data, summary), user, app),
+    data: present(summary),
   };
   if (role === 'admin') {
     if (app === 'overlord') {
+      if (school.v2Workspace) result.lordHistory = lordHistory(school);
       result.reignFolderId = school.env.REIGN_FOLDER_ID || '';
       result.googlePickerApiKey = school.env.GOOGLE_PICKER_API_KEY || '';
     }

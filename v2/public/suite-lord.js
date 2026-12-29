@@ -32,12 +32,20 @@ const groups = [
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 
+export function bookingWhatsApp(notice) {
+  const value = notice?.whatsapp;
+  if (!value) return 'No record';
+  return ['Queued', 'Accepted', 'Rejected', 'Review', 'Skipped'].includes(value)
+    ? value
+    : 'Skipped · ' + value;
+}
+
 function linkedBooking() {
   const params = new URLSearchParams(location.search);
-  const id = params.get('bookingId');
-  return params.get('flow') === 'view' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
-    ? id.toLowerCase()
-    : null;
+  const id = params.get('bookingId'), flow = params.get('flow');
+  if (params.getAll('bookingId').length !== 1 || params.getAll('flow').length !== 1) return null;
+  if (!['view', 'collect', 'return', 'collection-response', 'return-response'].includes(flow)) return null;
+  return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ? { id: id.toLowerCase(), flow } : null;
 }
 
 export function landing(area, ctx, go) {
@@ -100,7 +108,7 @@ export function loanList(area, ctx, { tab, controls, go }) {
     url.searchParams.delete('bookingId');
     url.searchParams.delete('flow');
     history.replaceState(history.state, '', url);
-    search.value = loanReference({ id: target });
+    search.value = loanReference(target);
   }
   search.type = 'search';
   search.placeholder = 'Find equipment, date or borrower';
@@ -117,7 +125,7 @@ export function loanList(area, ctx, { tab, controls, go }) {
     list.replaceChildren();
     const q = search.value.trim().toLowerCase();
     for (const b of rows) {
-      if (target && b.id !== target) continue;
+      if (target && b.id.toLowerCase() !== target.id) continue;
       if (
         ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
           .join(' ')
@@ -126,6 +134,14 @@ export function loanList(area, ctx, { tab, controls, go }) {
       )
         continue;
       const row = el('article', null, 'loan-record');
+      if (target && target.flow !== 'view') {
+        const collect = ['collect', 'collection-response'].includes(target.flow);
+        const action = collect ? 'Collect' : 'Return';
+        const current = b.status === (collect ? 'Booked' : 'Collected');
+        row.append(el('p', current
+          ? 'Check the booking, then choose ' + action + ' to complete your declaration.'
+          : action + ' is unavailable for the current booking status.', 'muted'));
+      }
       row.append(
         el('strong', b.name + ' · ' + b.status),
         el('span', b.date + ' · ' + b.from + ' to ' + b.to),
@@ -149,7 +165,7 @@ export function loanList(area, ctx, { tab, controls, go }) {
       if (manage && b.notice) {
         const email = bookingEmail(b.notice);
         row.append(el('span', email.startsWith('Skipped') ? 'Email not sent · ' + b.notice.email : 'Email · ' + email),
-          el('span', 'WhatsApp skipped · ' + b.notice.whatsapp));
+          el('span', 'WhatsApp · ' + bookingWhatsApp(b.notice)));
         if (b.notice.preview) row.append(button('View original receipt', () => {
           const dialog = modal('Original booking receipt');
           const message = el('p', b.notice.preview);
