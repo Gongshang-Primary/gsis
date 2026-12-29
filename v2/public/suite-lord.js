@@ -40,6 +40,16 @@ export function bookingWhatsApp(notice) {
     : 'Skipped · ' + value;
 }
 
+export function linkedLoanAccess(booking, user, link) {
+  if (!link || booking.id.toLowerCase() !== link.id || !user.email) return false;
+  if (booking.owner === user.email) return true;
+  // A manager can collect on behalf of the owner. Only show that manager's
+  // existing, active custody for a return link, never for a receipt link.
+  return ['return', 'return-response'].includes(link.flow) &&
+    ['admin', 'power'].includes(user.role) && booking.status === 'Collected' &&
+    booking.collectedBy === user.email;
+}
+
 function linkedBooking() {
   const params = new URLSearchParams(location.search);
   const id = params.get('bookingId'), flow = params.get('flow');
@@ -93,16 +103,16 @@ export function landing(area, ctx, go) {
 export function loanList(area, ctx, { tab, controls, go }) {
   const manage = tab === 'Manage Bookings',
     collect = tab === 'Collect Devices';
+  let target = manage && linkedBooking();
   const rows = (ctx.data.bookings || []).filter((b) =>
-    manage ? b.owner === ctx.user.email : b.owner && b.status === (collect ? 'Booked' : 'Collected'),
+    manage ? b.owner === ctx.user.email || linkedLoanAccess(b, ctx.user, target)
+      : b.owner && b.status === (collect ? 'Booked' : 'Collected'),
   );
   rows.sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from));
   const card = el('section', null, 'card');
   const search = el('input'),
     list = el('div', null, 'loan-list');
-  // Resolve only within the signed-in borrower's own rows. A link never
-  // authorises access or makes a change, even for a manager.
-  let target = manage && linkedBooking();
+  // Resolve only within the signed-in account's existing access.
   if (target) {
     const url = new URL(location.href);
     url.searchParams.delete('bookingId');
@@ -125,7 +135,8 @@ export function loanList(area, ctx, { tab, controls, go }) {
     list.replaceChildren();
     const q = search.value.trim().toLowerCase();
     for (const b of rows) {
-      if (target && b.id.toLowerCase() !== target.id) continue;
+      if (target && !linkedLoanAccess(b, ctx.user, target)) continue;
+      if (!target && manage && b.owner !== ctx.user.email) continue;
       if (
         ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
           .join(' ')
@@ -162,10 +173,11 @@ export function loanList(area, ctx, { tab, controls, go }) {
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
       if (proofLabel(b.proofStatus)) row.append(el('span', 'Photos · ' + proofLabel(b.proofStatus)));
-      if (manage && b.notice) {
+      if (manage && b.owner === ctx.user.email && b.notice) {
         const email = bookingEmail(b.notice);
+        const whatsapp = bookingWhatsApp(b.notice);
         row.append(el('span', email.startsWith('Skipped') ? 'Email not sent · ' + b.notice.email : 'Email · ' + email),
-          el('span', 'WhatsApp · ' + bookingWhatsApp(b.notice)));
+          el('span', whatsapp.startsWith('Skipped') ? 'WhatsApp skipped' + whatsapp.slice(7) : 'WhatsApp · ' + whatsapp));
         if (b.notice.preview) row.append(button('View original receipt', () => {
           const dialog = modal('Original booking receipt');
           const message = el('p', b.notice.preview);

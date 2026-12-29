@@ -95,10 +95,16 @@ export async function seedScenario(f, { date = futureDate(), roomLabel = "Synthe
         field, value: field === "eo", revision: 0, ownerReviewReference: "Synthetic owner review" });
   }
   const end = new Date(Date.parse(date) + 6 * 86400000).toISOString().slice(0, 10);
-  const year = Number(date.slice(0, 4)), calendar = await f.db("calendar");
-  await calendar.prepare("INSERT INTO calendar_years VALUES(?,?,1,1,'ACTIVE','{}')").bind(schoolId, year).run();
-  await calendar.prepare("INSERT INTO calendar_metadata VALUES(?,'yearStructure','synthetic-term',?,1,?)")
-    .bind(schoolId, year, JSON.stringify({ Kind: "TERM_WEEK", StartDate: date, EndDate: end, Term: 1, Week: 1 })).run();
+  const calendar = await f.db("calendar");
+  // Calendar checks each date against its own released year, even within one baseline week.
+  for (let year = Number(date.slice(0, 4)); year <= Number(end.slice(0, 4)); year++) {
+    await calendar.prepare("INSERT INTO calendar_years VALUES(?,?,1,1,'ACTIVE','{}')").bind(schoolId, year).run();
+    const StartDate = date.startsWith(String(year)) ? date : year + "-01-01";
+    const EndDate = end.startsWith(String(year)) ? end : year + "-12-31";
+    await calendar.prepare("INSERT INTO calendar_metadata VALUES(?,'yearStructure',?,?,1,?)")
+      .bind(schoolId, "synthetic-term-" + year, year,
+        JSON.stringify({ Kind: "TERM_WEEK", StartDate, EndDate, Term: 1, Week: 1 })).run();
+  }
   const venues = await f.db("venues");
   for (const letter of ["a", "b"]) {
     const id = "synthetic-room-" + letter;

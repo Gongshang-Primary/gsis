@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../../lord-suite/Source/lord/_worker.js';
-import { bookingWhatsApp } from '../public/suite-lord.js';
+import { bookingWhatsApp, linkedLoanAccess } from '../public/suite-lord.js';
 
 const id = '12345678-1111-4444-8888-123456789012';
 const flows = ['view', 'collect', 'return', 'collection-response', 'return-response'];
@@ -9,6 +9,23 @@ const request = (path, method = 'GET') =>
   worker.fetch(new Request('https://lord.gsps.edu.sg' + path, { method }), {
     ASSETS: { fetch: () => new Response('legacy') },
   });
+
+test('manager collection only admits that active collector to the matching return link', () => {
+  const owner = 'owner@example.test', email = 'collector@example.test';
+  const booking = { id, status: 'Collected', owner, collectedBy: email };
+  for (const flow of flows) {
+    const link = { id, flow };
+    assert.equal(linkedLoanAccess(booking, { role: 'user', email: owner }, link), true);
+    for (const role of ['admin', 'power', 'user']) {
+      const user = { role, email };
+      assert.equal(linkedLoanAccess(booking, user, link),
+        role !== 'user' && ['return', 'return-response'].includes(flow));
+      assert.equal(linkedLoanAccess(booking, { role, email: 'another@example.test' }, link), false);
+      assert.equal(linkedLoanAccess({ ...booking, status: 'Returned' }, user, link), false);
+      assert.equal(linkedLoanAccess({ ...booking, id: id + '0' }, user, link), false);
+    }
+  }
+});
 
 test('explicit V2 booking buttons redirect to the fixed sign in boundary', async () => {
   for (const method of ['GET', 'HEAD'])
