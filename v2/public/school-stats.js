@@ -3,7 +3,7 @@ import { allowed, classRows, ftSubject, tgLoad } from "./ip-policy.js";
 import { canDeploy, groupIds, ids, shortName } from "./teacher-policy.js";
 import { dutyTotals } from "./safety-policy.js";
 import { sheet } from "./table.js";
-import { excelButtons } from "./excel.js";
+import { excelExport } from "./excel.js";
 import { button, el } from "./ui.js";
 
 const levels = ["P1", "P2", "P3", "P4", "P5", "P6"];
@@ -363,7 +363,7 @@ export function schoolStats(root, ctx) {
       tables.push(table);
       bar.append(
         button("Columns", (e) => table.columnsMenu(e.currentTarget)),
-        excelButtons({ name: name.slice(0, 31), rows, columns, sheet: table }),
+        excelExport({ name: name.slice(0, 31), rows, columns, sheet: table }),
       );
     }
   }

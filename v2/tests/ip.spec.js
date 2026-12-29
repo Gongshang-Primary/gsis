@@ -322,10 +322,12 @@ test('Info lists form classes in Settings order and repeats a shared TG under ea
   const download = page.waitForEvent('download');
   await button(page, 'Export All').click();
   const path = await (await download).path();
-  await button(one, 'Import Excel').click();
-  await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles(path);
-  await expect(page.getByRole('dialog')).toContainText('3 matched · 0 unmatched');
-  await button(page, 'Close').click();
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(path);
+  expect(book.worksheets[0].rowCount).toBe(4);
+  await expect(button(sheets, 'Import Excel')).toHaveCount(0);
+  await expect(button(sheets, 'Export Excel')).toHaveCount(6);
 });
 
 test('TG coverage follows class settings regardless of selection or venue order', async () => {
@@ -487,6 +489,8 @@ test('Duty Cards count saved Safety Duties, grouping recess and ignoring Program
   await page.locator('nav summary').getByText('Info', { exact: true }).click();
   await page.locator('nav button[data-page="Duty Cards"]').click();
   const cards = page.locator('.duty-cards');
+  await expect(button(cards, 'Export Excel')).toHaveCount(2);
+  await expect(button(cards, 'Import Excel')).toHaveCount(0);
   await expect(cards.locator('table')).toHaveCount(2);
   const left = cards.locator('section').first(),
     right = cards.locator('section').last();
@@ -527,6 +531,8 @@ test('School Stats shows five read only reports before IP is saved', async ({ pa
   await page.locator('nav summary').getByText('Info', { exact: true }).click();
   await page.locator('nav button[data-page="School Stats"]').click();
   const stats = page.locator('.school-stats');
+  await expect(button(stats, 'Export Excel')).toHaveCount(5);
+  await expect(button(stats, 'Import Excel')).toHaveCount(0);
   await expect(stats.locator('table')).toHaveCount(5);
   await expect(stats.locator('dd')).toHaveText(['77', '0', '3', '0']);
   await expect(stats.locator('td input,td button,td select')).toHaveCount(0);
@@ -588,6 +594,8 @@ test('Teacher Ttb Load uses the current plan, formula headers and read only cell
   await page.locator('nav summary').getByText('Info', { exact: true }).click();
   await page.locator('nav button[data-page="Teacher Ttb Load"]').click();
   const grid = page.locator('.teacher-load');
+  await expect(button(grid, 'Export Excel')).toHaveCount(1);
+  await expect(button(grid, 'Import Excel')).toHaveCount(0);
   await expect(grid.locator('tbody tr')).toHaveCount(3);
   await expect(grid.locator('th').nth(10)).toContainText(/FT|Form/);
   expect(

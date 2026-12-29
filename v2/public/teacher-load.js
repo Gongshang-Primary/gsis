@@ -2,7 +2,7 @@ import { schoolReport, pd } from './school-stats.js';
 import { ftSubject, rowName, classRows } from './ip-policy.js';
 import { ids, shortName, teacherOrder } from './teacher-policy.js';
 import { sheet } from './table.js';
-import { excelButtons } from './excel.js';
+import { excelExport } from './excel.js';
 import { button, el } from './ui.js';
 
 export function loadBand(demand, actual, retainedPercent) {
@@ -148,7 +148,7 @@ export function teacherLoad(root, ctx) {
     bar.replaceChildren(
       button('Compact', () => table.compact()),
       button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-      excelButtons({ name: 'Teacher Ttb Load', rows, columns, sheet: table }),
+      excelExport({ name: 'Teacher Ttb Load', rows, columns, sheet: table }),
     );
   }
   update();

@@ -124,20 +124,9 @@ function compareRows(name, cols, rows, matrix) {
   preview.show();
 }
 
-export function excelButtons({
-  name,
-  rows,
-  columns,
-  sheet,
-  validate,
-  onImport,
-  hint,
-  applyLabel,
-  previewText,
-  maxRows = 500,
-}) {
+export function excelExport({ name, rows, columns, sheet }) {
   const cols = columns.filter((c) => c.value);
-  const exportButton = button('Export Excel', () => {
+  return button('Export Excel', () => {
     const m = modal(name + ' · Export Excel');
     function exportChoice(label, visible, blank = false) {
       m.add(
@@ -159,6 +148,22 @@ export function excelButtons({
     exportChoice('Export Blank', false, true);
     m.show();
   });
+}
+
+export function excelButtons({
+  name,
+  rows,
+  columns,
+  sheet,
+  validate,
+  onImport,
+  hint,
+  applyLabel,
+  previewText,
+  maxRows = 500,
+}) {
+  const cols = columns.filter((c) => c.value);
+  const exportButton = excelExport({ name, rows, columns, sheet });
   const importButton = button('Import Excel', () => {
     const m = modal(name + ' · Import Excel');
     if (!onImport)

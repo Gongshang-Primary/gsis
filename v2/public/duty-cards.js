@@ -1,6 +1,6 @@
 import { button, el } from './ui.js';
 import { sheet } from './table.js';
-import { excelButtons } from './excel.js';
+import { excelExport } from './excel.js';
 import { dutyTotals } from './safety-policy.js';
 
 export function cardRows({ safety, teachers }) {
@@ -53,7 +53,7 @@ export function dutyCards(root, ctx) {
     tables.push(table);
     toolbar.append(
       button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-      excelButtons({ name, rows, columns, sheet: table }),
+      excelExport({ name, rows, columns, sheet: table }),
     );
   }
   function update() {

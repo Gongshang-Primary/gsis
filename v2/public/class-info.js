@@ -1,7 +1,7 @@
 import { classRows, rowName } from './ip-policy.js';
 import { button, el, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
-import { excelButtons } from './excel.js';
+import { excelExport } from './excel.js';
 
 export function levelRows(plan) {
   const levels = new Map(Array.from({ length: 6 }, (_, i) => ['P' + (i + 1), []]));
@@ -96,7 +96,7 @@ export function classInfo(root, ctx) {
       tables.push(table);
       toolbar.append(
         button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-        excelButtons({
+        excelExport({
           name: level + ' Classes & TGs',
           rows,
           columns,
