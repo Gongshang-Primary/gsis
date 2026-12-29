@@ -18,6 +18,39 @@ const name = (c) => {
   for (; c; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + ((c - 1) % 26)) + s;
   return s;
 };
+// These labels are part of classroom.svg, independent of Plan venue records.
+const fixedLabels = {
+  G12: 'LAN4', N27: 'EAS Room', N28: 'EA/Store', N29: 'P&E',
+  O39: 'Flexi', O40: 'Mtg Rm1', O41: 'Mtg Rm2', O42: 'FamRm',
+  H46: 'LANSER', E48: 'L1', N57: 'Janitor Room', N58: 'Mtg Room', I64: 'LAN5',
+};
+
+// A merged Excel edge is indivisible in some readers. End each merge before
+// a doorway and draw only the wall segments present on the campus map.
+const officeRanges = {
+  'A1-24B': 'G40:I40', 'A1-24A': 'J40:J41', 'A1-24': 'G42:H45',
+  'A1-30': 'G46:G47', 'A1-27': 'H47', 'A1-26': 'J47', 'A1-29': 'J43', 'A1-25': 'J45',
+  'C1-19A': 'L29', 'C1-19': 'J30:K31', 'C1-21': 'J34:L35',
+};
+// Unmerged floor cells inherit the colour of the adjoining room, including
+// the passage down the east side of the General Office.
+const extensions = {
+  'A1-24B': ['G41:I41'], 'A1-24': ['I42:I48', 'J42'],
+  'A1-30': ['G48'], 'A1-27': ['H48'], 'A1-26': ['J48'], 'A1-29': ['J44'], 'A1-25': ['J46'],
+  'C1-19': ['J29:K29', 'L30:L31', 'J32:L32'], 'C1-21': ['J33:L33'],
+  'E2-12A': ['G10:H11'],
+};
+const walls = {
+  // L, R, T and B mark the left, right, top and bottom of each range.
+  'G10:H11': 'LRT', H12: 'LRB', I64: 'LRTB',
+  'J29:K29': 'LT', L29: 'RTB', 'J30:K31': 'L', L30: 'RB', L31: 'R',
+  J32: 'L', K32: 'B', L32: 'R', J33: 'L', K33: 'T', L33: 'R', 'J34:L35': 'LRB',
+  'G40:I40': 'LRT', 'G41:H41': 'LB', I41: 'R', 'J40:J41': 'LRT',
+  'G42:H45': 'LTB', I42: '', J42: 'B', I43: 'R', I44: '', I45: 'R',
+  'E46:F47': 'LR', 'E48:F48': 'LB', 'G46:G47': 'LRT', G48: 'RB',
+  H46: 'LRTB', H47: 'LRT', H48: 'LB', I46: 'L', I47: 'LR', I48: 'B',
+  J43: 'LRT', J44: 'RB', J45: 'LRT', J46: 'RB', J47: 'LRT', J48: 'RB',
+};
 function build(template, snapshot) {
   const { rooms = [], colors = {}, title = '', date = '', version } = snapshot;
   const ids = new Map();
@@ -35,6 +68,7 @@ function build(template, snapshot) {
   const data = children(sheet, 'sheetData')[0],
     merges = children(sheet, 'mergeCells')[0],
     fills = children(styles, 'fills')[0],
+    borders = children(styles, 'borders')[0],
     xfs = children(styles, 'cellXfs')[0];
   const create = (doc, tag, attrs = {}) => {
     const prefix = doc.documentElement.prefix,
@@ -141,29 +175,36 @@ function build(template, snapshot) {
       row(r).setAttribute('ht', Math.min(409, h));
       row(r).setAttribute('customHeight', '1');
     };
+  function paintArea(ref, color) {
+    const [c1, r1, c2, r2] = range(ref);
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) paint(cell(name(c) + r), color);
+  }
   function put(ref, labels, color) {
     const [c1, r1, c2, r2] = range(ref),
-      lines = labels.flatMap((v) => wrap(v, (c2 - c1 + 1) * 70 - 8));
+      lines = labels.flatMap((v, i) => wrap(v, (c2 - c1 + 1) * 70 - (i ? 8 : 15)));
     text(name(c1) + r1, labels.join('\n'), labels.length > 1);
-    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) paint(cell(name(c) + r), color);
+    paintArea(ref, color);
     const actual = Array.from({ length: r2 - r1 + 1 }, (_, i) => height(r1 + i)).reduce((a, b) => a + b, 0),
-      needed = lines.length * 13 + 8;
+      needed = lines.length * 14 + 10;
     if (needed > actual)
       for (let r = r1; r <= r2; r++) setHeight(r, height(r) + (needed - actual) / (r2 - r1 + 1));
   }
+  const placements = { ...template.placements, ...officeRanges };
+  const replaced = new Set(['G10:H10', ...Object.keys(officeRanges).map((id) => template.placements[id])]);
+  for (const merge of children(merges, 'mergeCell'))
+    if (replaced.has(merge.getAttribute('ref'))) merge.remove();
+  for (const ref of [...Object.values(officeRanges), 'G10:H11', 'E48:F48'])
+    if (ref.includes(':')) merges.append(create(sheet, 'mergeCell', { ref }));
   const roomColors = Object.fromEntries(
-    Object.entries(template.placements).map(([id, ref]) => {
+    Object.entries(placements).map(([id, ref]) => {
       const style = xfs.children[Number(cell(ref.split(':')[0]).getAttribute('s') || 0)],
         fill = fills.children[Number(style.getAttribute('fillId') || 0)],
         rgb = children(fill, 'fgColor')[0]?.getAttribute('rgb');
       return [id, rgb && rgb.length === 8 ? '#' + rgb.slice(2) : '#ffffff'];
     }),
   );
-  paint(cell('I64'), '#ffffff');
-  for (const ref of Object.values(template.placements)) {
-    const [c1, r1, c2, r2] = range(ref);
-    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) paint(cell(name(c) + r), '#ffffff');
-  }
+  for (const ref of [...Object.values(placements), ...Object.values(extensions).flat()])
+    paintArea(ref, '#ffffff');
   const roomName = (r) => (r.name === 'Classroom' ? r.shortName || r.short || '' : r.name || '');
   const labels = (r) => [
     ...(roomName(r) ? [roomName(r)] : []),
@@ -182,18 +223,64 @@ function build(template, snapshot) {
   }
   for (const r of rooms) {
     const geometry = r.geometry || r.id,
-      ref = template.placements[geometry];
+      ref = placements[geometry];
     if (!r.id || ids.get(r.id) > 1 || !ref || counts.get(geometry) > 1) {
       unmapped.push(r);
       continue;
     }
-    put(
-      ref,
-      labels(r),
-      colors[r.level] ||
-        (!(r.name === 'Classroom' || r.form || r.groups?.length) ? roomColors[geometry] : '#ffffff'),
-    );
+    const color = colors[r.level] ||
+      (!(r.name === 'Classroom' || r.form || r.groups?.length) ? roomColors[geometry] : '#ffffff');
+    const content = labels(r);
+    for (const area of extensions[geometry] || []) paintArea(area, color);
+    // The Music Store spans both columns above LAN4. Its number sits beside LAN4.
+    if (geometry === 'E2-12A') put('G10:H11', content.splice(0, content.length - 1), color);
+    put(ref, content, color);
     placed.push({ id: r.id, range: ref });
+  }
+  for (const [address, value] of Object.entries(fixedLabels)) {
+    text(address, value);
+    const r = range(address)[1];
+    setHeight(r, Math.max(height(r), wrap(value, 55).length * 14 + 6));
+  }
+  paintArea('E46:F48', '#fce5cd');
+  const borderIds = new Map(), wallStyles = new Map();
+  function wallStyle(target, sides) {
+    if (!borderIds.has(sides)) {
+      const border = create(styles, 'border');
+      for (const edge of ['left', 'right', 'top', 'bottom']) {
+        if (!sides.includes(edge[0].toUpperCase())) continue;
+        const side = create(styles, edge, { style: 'thin' });
+        side.append(create(styles, 'color', { rgb: 'FF222222' }));
+        border.append(side);
+      }
+      borderIds.set(sides, borders.children.length);
+      borders.append(border);
+    }
+    const base = Number(target.getAttribute('s') || 0), key = base + '|' + sides;
+    if (!wallStyles.has(key)) {
+      const xf = xfs.children[base].cloneNode(true);
+      xf.setAttribute('borderId', borderIds.get(sides));
+      xf.setAttribute('applyBorder', '1');
+      wallStyles.set(key, xfs.children.length);
+      xfs.append(xf);
+    }
+    target.setAttribute('s', wallStyles.get(key));
+  }
+  for (const [ref, sides] of Object.entries(walls)) {
+    const [left, top, right, bottom] = range(ref);
+    for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) {
+      const boundary = (c === left ? 'L' : '') + (c === right ? 'R' : '') +
+        (r === top ? 'T' : '') + (r === bottom ? 'B' : '');
+      wallStyle(cell(name(c) + r), [...sides].filter((side) => boundary.includes(side)).join(''));
+    }
+  }
+  // The template uses unwrapped styles on several narrow static cells.
+  for (const address of [...Object.keys(fixedLabels), 'G10']) {
+    const target = cell(address);
+    const xf = xfs.children[Number(target.getAttribute('s'))].cloneNode(true);
+    children(xf, 'alignment')[0].setAttribute('wrapText', '1');
+    target.setAttribute('s', xfs.children.length);
+    xfs.append(xf);
   }
   text('A1', title + (version ? ' · ' + version : ''));
   text('O1', 'Updated ' + date);
@@ -225,7 +312,8 @@ function build(template, snapshot) {
     .sort((a, b) => Number(a.getAttribute('r')) - Number(b.getAttribute('r')))
     .forEach((r) => data.append(r));
   for (const n of children(sheet, 'dimension')) n.remove();
-  const end = Math.max(72, ...[...data.children].map((r) => Number(r.getAttribute('r'))));
+  const end = 72; // Blank template rows below the drawing are outside the print area.
+  for (const r of [...data.children]) if (Number(r.getAttribute('r')) > end) r.remove();
   sheet.documentElement.prepend(create(sheet, 'dimension', { ref: 'A1:R' + end }));
   setHeight(1, Math.max(30, wrap(title + (version ? ' · ' + version : ''), 860).length * 14 + 6));
   // Fit one page across while allowing more pages down for dense allocations.
@@ -249,7 +337,7 @@ function build(template, snapshot) {
   const printArea = create(book, 'definedName', { name: '_xlnm.Print_Area', localSheetId: 0 });
   printArea.textContent = "'Layout'!$A$1:$R$" + end;
   names.append(printArea);
-  for (const n of [fills, xfs, merges]) n.setAttribute('count', n.children.length);
+  for (const n of [fills, borders, xfs, merges]) n.setAttribute('count', n.children.length);
   files['xl/worksheets/sheet1.xml'] = serialize(sheet);
   files['xl/styles.xml'] = serialize(styles);
   files['xl/workbook.xml'] = serialize(book);
