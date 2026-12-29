@@ -117,3 +117,11 @@ The local deployment grid test and all ten placement browser tests passed, inclu
 ### Teacher picker access, 29 December 2026
 
 The Appointment, Employment and Subject modifier lists identify the field and the current timetable name on opening, even after sorting. Done closes the list without changing any selections. Escape remains supported. The narrow viewport Teachers browser test passed locally, including multiple tags, an acting appointment, a manual offload and a save and reload. No server changes. Revert the frontend version if the picker cannot be closed.
+
+### Contacts directory, 30 December 2026
+
+The optional Status column uses the published Deploy status or the independent profile status. Only Contacts administrators receive inactive entries in a separate directory list. Show inactive staff starts unchecked. Signatures and personal editing still use the active list. The temporary directory retains its previous layout and order.
+
+The initial order is SL, HOD, Jnr KP, form teachers by level and class (Gc, Gt, P, Rp, Rs, I, D, E), then other primary staff. Unrecognised classes follow known classes within the same level. MK follows primary, with Centre Head, Deputy Centre Head, general MK staff, FAJTs and OSOs. Inactive contacts come last. Ties use TTb Name. Assign the leadership titles in the source to distinguish MK heads from other staff.
+
+No migration or permission grant. Reverting the Contacts change restores the old directory. Verify the administrator toggle, ordinary user response and class order after release.

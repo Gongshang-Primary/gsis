@@ -5,6 +5,7 @@ import { buildContactVCard } from './contacts-vcard.js';
 
 const labels = {
   name: 'TTb Name',
+  status: 'Status',
   statutoryName: 'Statutory Name',
   gsps: 'GSPS Email',
   icon: 'iCON Email',
@@ -94,6 +95,49 @@ export function compareStaff(a, b) {
       numeric: true,
     }) ||
     String(a?.id || a?.email || '').localeCompare(String(b?.id || b?.email || ''))
+  );
+}
+
+// The V2 directory is a display order only. Never infer access from a title.
+const classOrder = ['gc', 'gt', 'p', 'rp', 'rs', 'i', 'd', 'e'];
+function formRank(person) {
+  let best = Infinity;
+  for (const a of person.teachingAssignments || []) {
+    if (a.subject !== 'FT' || !/^P?[1-6]$/i.test(a.level)) continue;
+    const code = normal(a.groupName || '').replace(/^p?[1-6]\s*/, '');
+    const index = classOrder.indexOf(code);
+    const level = Number(asLevel(a.level).slice(1));
+    best = Math.min(best, level * (classOrder.length + 1) + (index < 0 ? classOrder.length : index));
+  }
+  return best;
+}
+function directoryRank(p) {
+  if (p.active === 'N' || p.status === 'Inactive') return 10;
+  const groups = (p.groups || []).map(normal);
+  const roles = [p.role, p.formalRole, p.eoApptLevel]
+    .flatMap((value) => String(value || '').split(';'))
+    .map((s) => normal(s).replace(/^ag\.?\s+/, ''));
+  const has = (pattern) => roles.some((r) => pattern.test(r));
+  if (p.mk === 'MK' || groups.includes('mk') || has(/^mk(?:e|\s|$)/)) {
+    if (has(/^(mk )?(ctr hd|centre head)$/)) return 5;
+    if (has(/^(mk )?(dy|deputy) (ctr hd|centre head)$/)) return 6;
+    const mods = [...groups, ...tokens(p.employment).map(normal)].map((s) => s.replace(/^mk /, ''));
+    if (mods.includes('oso') || has(/^(mk )?oso$/)) return 9;
+    if (mods.includes('fajt') || has(/^(mk )?fajt$/)) return 8;
+    return 7;
+  }
+  if (groups.includes('sl') || has(/^(sl|p|principal|vp|vice principal)(?:$|\s|\()/)) return 0;
+  if (groups.includes('hod') || has(/^(hod|yh|ssd)(?:$|\s)/)) return 1;
+  if (groups.includes('jnr kp') || has(/^(jnr kp|sh|lh|ayh)(?:$|\s)/)) return 2;
+  return 3;
+}
+function compareDirectory(a, b) {
+  const rank = directoryRank(a);
+  return (
+    rank - directoryRank(b) ||
+    (rank === 3 && (formRank(a) - formRank(b) || compare(a.formTeacher, b.formTeacher))) ||
+    compare(a.name, b.name) ||
+    compare(a.id, b.id)
   );
 }
 
@@ -251,14 +295,16 @@ function check(text, checked, onChange) {
   return label;
 }
 
-export function renderDirectory(root, state, { status }) {
+export function renderDirectory(root, state, { status, temp = false }) {
   const previous = views.get(root);
   if (previous?.state === state) {
     previous.refreshTeaching();
     return previous.destroy;
   }
   previous?.destroy();
-  const keys = Object.keys(labels).filter((key) => key !== 'duties' || state.organisations?.duties);
+  const keys = Object.keys(labels).filter(
+    (key) => !(temp && key === 'status') && (key !== 'duties' || state.organisations?.duties),
+  );
   const media = matchMedia('(max-width: 660px), (max-height: 500px) and (max-width: 950px)');
   const initial = defaults(media.matches);
   const settings = {
@@ -268,9 +314,8 @@ export function renderDirectory(root, state, { status }) {
     view: { hidden: keys.filter((k) => !initial.includes(k)), filters: {}, sort: null },
   };
   const { view } = settings;
-  const rows = (state.people || [])
-    .slice()
-    .sort(compareStaff)
+  const rows = [...(state.people || []), ...(state.inactivePeople || [])]
+    .sort(temp ? compareStaff : compareDirectory)
     .map((p) => directoryRow(p, state, keys));
   const area = el('div', null, 'directory');
   const bar = el('div', null, 'directory-bar');
@@ -680,7 +725,7 @@ export function renderDirectory(root, state, { status }) {
   const summary = el('div', null, 'directory-summary');
   summary.append(count, clear);
   const excelRows = rows.filter((r) => !r.inactive);
-  if (rows.some((r) => r.inactive))
+  if (state.inactivePeople || rows.some((r) => r.inactive))
     summary.append(
       check('Show inactive staff', settings.inactive, (v) => {
         settings.inactive = v;

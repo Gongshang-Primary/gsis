@@ -185,7 +185,7 @@ export class Contacts {
       }));
     if (action === 'bootstrap')
       return {
-        ...projection(this.store, profiles, extra),
+        ...projection(this.store, profiles, extra, { includeInactive: admin }),
         user: { email, role },
         ...(admin ? { access: this.members.read() } : {}),
         signatureSettings: this.settings(),

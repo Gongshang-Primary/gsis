@@ -72,7 +72,7 @@ function contact(teacher, plan, profile = {}) {
     name: teacher.ttbName,
     basicName: teacher.basicName,
     status: teacher.status,
-    active: 'Y',
+    active: isActive(teacher) ? 'Y' : 'N',
     role: roleLabel(teacher, plan.appointments || []),
     formalRole: roleLabel(teacher, plan.appointments || [], (a) => a.name),
     groups,
@@ -115,11 +115,16 @@ function contact(teacher, plan, profile = {}) {
   };
 }
 
-export function projection(store, profiles = new Map(), extra = []) {
+export function projection(store, profiles = new Map(), extra = [], { includeInactive = false } = {}) {
   const plan = publication(store);
   const people = new Map();
+  const inactivePeople = [];
   for (const teacher of [...(plan?.teachers ?? []), ...extra]) {
-    if (!isActive(teacher)) continue;
+    if (!isActive(teacher)) {
+      if (includeInactive && teacher.status === 'Inactive')
+        inactivePeople.push(contact(teacher, plan ?? {}, profiles.get(teacher.staffId)));
+      continue;
+    }
     people.set(teacher.id, contact(teacher, plan ?? {}, teacher.staffId && profiles.get(teacher.staffId)));
   }
   return {
@@ -131,5 +136,6 @@ export function projection(store, profiles = new Map(), extra = []) {
     subjectHeaders: teachingAssignments(plan ?? {}, people),
     organisations: organisationMemberships(plan ?? {}, people),
     people: [...people.values()],
+    ...(includeInactive ? { inactivePeople } : {}),
   };
 }
