@@ -45,6 +45,8 @@ export async function staplerTemplate() {
                 'whatsappView',
                 'setupRosterFolder',
                 'uploadRosterReport',
+                'pickAllocationFolder',
+                'uploadAllocationLog',
                 'connectDrive',
                 'hasDrive',
                 'prepareDrive',
