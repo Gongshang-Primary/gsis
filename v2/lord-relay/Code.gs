@@ -80,7 +80,10 @@ function mail_(job) {
   const recent = JSON.parse(props.getProperty('LORD_RECENT_MAIL') || '[]');
   if (recent.includes(job.id)) throw Error('Mail already attempted.');
   props.setProperty('LORD_RECENT_MAIL', JSON.stringify(recent.concat(job.id).slice(-64)));
-  MailApp.sendEmail(job.to, job.subject, job.text);
+  const notice = 'This sending mailbox is not monitored. For assistance, contact helpdesk@gsps.edu.sg.';
+  MailApp.sendEmail(job.to, job.subject, job.text.trimEnd() + '\n\n' + notice, {
+    name: 'LORD Device Booking'
+  });
 }
 
 function runLORDRelay() {

@@ -207,6 +207,10 @@ test("restricted mail and no repeat delivery", () => {
   );
   script.runLORDRelay();
   assert.equal(state.sent.length, 2);
+  for (const [, , body, options] of state.sent) {
+    assert.equal(body, mail.text + "\n\nThis sending mailbox is not monitored. For assistance, contact helpdesk@gsps.edu.sg.");
+    assert.equal(options.name, "LORD Device Booking");
+  }
   assert.deepEqual(state.request, {
     url: "https://gsis.gsps.edu.sg/v2/lord-relay",
     redirects: false,
