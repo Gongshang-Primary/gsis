@@ -116,4 +116,4 @@ The local deployment grid test and all ten placement browser tests passed, inclu
 
 ### Teacher picker access, 29 December 2026
 
-The Appointment, Employment and Subject modifier lists identify the field and row. Done closes the list without changing any selections. Escape remains supported. The narrow viewport Teachers browser test passed locally, including multiple tags, an acting appointment, a manual offload and a save and reload. No server changes. Revert the frontend version if the picker cannot be closed.
+The Appointment, Employment and Subject modifier lists identify the field and the current timetable name on opening, even after sorting. Done closes the list without changing any selections. Escape remains supported. The narrow viewport Teachers browser test passed locally, including multiple tags, an acting appointment, a manual offload and a save and reload. No server changes. Revert the frontend version if the picker cannot be closed.

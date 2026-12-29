@@ -37,8 +37,14 @@ function pickerHeader(menu, label) {
   done.type = 'button';
   done.popoverTargetElement = menu;
   done.popoverTargetAction = 'hide';
-  bar.append(el('strong', label), done);
+  const heading = el('strong');
+  bar.append(heading, done);
   menu.prepend(bar);
+  // The stored row order is independent of the sorted and filtered teacher list.
+  return (row) => {
+    const name = row?.ttbName || row?.basicName || 'New teacher';
+    heading.textContent = label.replace(/ for row [0-9]+$/, '') + ' · ' + name;
+  };
 }
 
 function picker(box, items, label) {
@@ -48,7 +54,11 @@ function picker(box, items, label) {
   const menu = el('div', null, 'teacher-choices');
   menu.popover = 'auto';
   trigger.popoverTargetElement = menu;
-  pickerHeader(menu, label);
+  const showName = pickerHeader(menu, label);
+  let current;
+  menu.addEventListener('beforetoggle', (event) => {
+    if (event.newState === 'open') showName(current);
+  });
   if (!items.length) menu.append(el('span', 'No choices configured'));
   for (const item of items) {
     const line = el('label'),
@@ -61,7 +71,8 @@ function picker(box, items, label) {
   }
   box.append(trigger, menu);
   box.read = () => Array.from(menu.querySelectorAll(':checked'), (item) => item.value).join(',');
-  box.sync = (value, disabled) => {
+  box.sync = (value, disabled, row) => {
+    current = row;
     trigger.disabled = disabled;
     if (disabled && menu.matches(':popover-open')) menu.hidePopover();
     trigger.textContent = (display(items, value) || 'Choose') + ' ▾';
@@ -82,10 +93,12 @@ function appointmentPicker(box, items, label) {
   trigger.popoverTargetElement = menu;
   box.append(trigger, menu);
   const fields = [];
+  const showName = pickerHeader(menu, label);
   let current;
   menu.addEventListener('beforetoggle', (e) => {
-    if (e.newState !== 'open' || menu.childElementCount) return;
-    pickerHeader(menu, label);
+    if (e.newState !== 'open') return;
+    showName(current);
+    if (menu.childElementCount > 1) return;
     if (!items.length) menu.append(el('span', 'No appointments configured'));
     for (const item of items) {
       const line = el('div', null, 'teacher-role');
