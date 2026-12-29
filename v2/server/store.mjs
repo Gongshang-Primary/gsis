@@ -2,6 +2,7 @@ import { setup, history, snapshot, changes as recordChanges } from './recovery.m
 import { dutyConflicts } from '../public/safety-policy.js';
 import { defaultSafety, saveSafety } from './safety.mjs';
 import { saveIP, reconcileIP } from './ip.mjs';
+import { resolveReporting, overlapsTeacher } from './span-contacts.mjs';
 import { officers, spanError } from '../public/span-policy.js';
 import { refreshTeachers, mergeTeachers } from './teachers.mjs';
 import { exclusionErrors } from '../public/exclusions.js';
@@ -165,6 +166,7 @@ export class Store {
       plan.exclusions ??= [];
       plan.teachers ??= [];
       plan.span ??= {};
+      plan.spanContacts ??= [];
       plan.placements ??= {};
       plan.safety ??= defaultSafety();
       plan.pdPeriods ??= 2;
@@ -175,6 +177,8 @@ export class Store {
     if (!internal) for (const p of plans) p.audit = history(this.sql, user, p.id);
     const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
     const published = snapshot ? JSON.parse(snapshot.data) : null;
+    if (!internal) for (const plan of [...plans, published])
+      for (const officer of plan?.spanContacts ?? []) delete officer.staffId;
     if (!internal && user.role !== 'admin') {
       for (const plan of [...plans, published]) {
         for (const t of plan?.teachers ?? []) delete t.staffId;
@@ -389,6 +393,7 @@ export class Store {
           exclusions: original?.exclusions ?? [],
           teachers: original?.teachers ?? [],
           span: original?.span ?? {},
+          spanContacts: original?.spanContacts ?? [],
           safety: original?.safety ?? defaultSafety(),
           pdPeriods: original?.pdPeriods ?? 2,
           placements: original?.placements ?? {},
@@ -429,13 +434,15 @@ export class Store {
         detail += JSON.stringify(plan.note);
         break;
       case 'span': {
+        const priorStaff = officers(plan);
+        const changes = Object.hasOwn(body, 'spanContacts')
+          ? resolveReporting(this, user, plan, published, body.spanContacts) : [];
         const staff = officers(plan);
         const error = spanError(staff, body.span);
         if (error) throw new Problem(error);
-        const changes = [];
-        for (const [id, person] of staff) {
+        for (const [id, person] of new Map([...priorStaff, ...staff])) {
           if (plan.span[id] === body.span[id]) continue;
-          const label = (key) => staff.get(key)?.name || 'Unassigned';
+          const label = (key) => (staff.get(key) ?? priorStaff.get(key))?.name || 'Unassigned';
           changes.push(person.name + ' · ' + label(plan.span[id]) + ' → ' + label(body.span[id]));
         }
         if (!changes.length) return this.read(user);
@@ -611,6 +618,8 @@ export class Store {
       );
       if (changes.length) detail += '\nIP · ' + changes.join('\nIP · ');
     }
+    if (plan.spanContacts?.some((r) => overlapsTeacher(plan, r)))
+      throw new Problem('Remove the duplicate reporting contact in Span before adding that teacher.', 409);
     // A change of status or SL membership affects only the direct links concerned.
     if (
       ['teachers', 'groups', 'memberships', 'appointments'].includes(action) &&
