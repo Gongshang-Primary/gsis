@@ -1,3 +1,4 @@
+import { whatsappView } from './suite-whatsapp.js';
 import { quotaView } from './suite-quota.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
@@ -64,7 +65,13 @@ const fields = {
   ],
 };
 export function mount(root, ctx) {
-  let date = today(),
+  const params = new URLSearchParams(location.search);
+  const requestedDate = params.get('date');
+  const validDate =
+    /^20\d\d-\d\d-\d\d$/.test(requestedDate) &&
+    Number.isFinite(Date.parse(requestedDate)) &&
+    new Date(requestedDate).toISOString().slice(0, 10) === requestedDate;
+  let date = validDate ? requestedDate : today(),
     tab = 'Relief',
     version = '';
   const admin = ctx.user.role === 'admin',
@@ -80,13 +87,18 @@ export function mount(root, ctx) {
   const data = () => structuredClone({ days: {}, published: {}, runs: [], ...ctx.data });
   const dayAt = () =>
     structuredClone(
-      ctx.data.days?.[date] || { ...emptyDay(date), ...(ctx.data.policy ? { policy: ctx.data.policy } : {}) },
+      ctx.data.days?.[date] || {
+        ...emptyDay(date),
+        ...(ctx.data.policy ? { policy: ctx.data.policy } : {}),
+      },
     );
   const canPublish = (d = date) => admin || !!ctx.data.onDuty?.[d]?.includes(ctx.user.email);
   const requestPayload = () =>
     canPublish()
       ? data()
-      : { requests: structuredClone((ctx.data.requests || []).filter((r) => r.by === ctx.user.email)) };
+      : {
+          requests: structuredClone((ctx.data.requests || []).filter((r) => r.by === ctx.user.email)),
+        };
   const visible = () => ctx.data.visibility?.[date] === true;
   const outstanding = () => {
     const current = new Map();
@@ -115,17 +127,28 @@ export function mount(root, ctx) {
         });
         if (destroyed) break;
         const next = data();
-        (next.drive ??= {})[r.id] = { file: receipt.id, by: email, at: new Date().toISOString() };
+        (next.drive ??= {})[r.id] = {
+          file: receipt.id,
+          by: email,
+          at: new Date().toISOString(),
+        };
         await ctx.save(next);
       }
       if (ctx.data.folderId)
         for (const record of outstanding()) {
           if (destroyed || !hasDrive(email) || !ctx.data.visibility?.[record.date]) break;
           ctx.status('Uploading published relief for ' + record.date + ' to the school folder…');
-          const result = await uploadRosterReport({ record, folderId: ctx.data.folderId });
+          const result = await uploadRosterReport({
+            record,
+            folderId: ctx.data.folderId,
+          });
           if (destroyed) break;
           const next = data();
-          (next.schoolDrive ??= {})[record.id] = { file: result.id, by: email, at: new Date().toISOString() };
+          (next.schoolDrive ??= {})[record.id] = {
+            file: result.id,
+            by: email,
+            at: new Date().toISOString(),
+          };
           await ctx.save(next);
         }
       attempt = 0;
@@ -213,7 +236,12 @@ export function mount(root, ctx) {
       const rows = display(day);
       next.published[day.date] = rows;
       (next.visibility ??= {})[day.date] = true;
-      (next.archive ??= []).push({ id: id(), date: day.date, at: new Date().toISOString(), rows });
+      (next.archive ??= []).push({
+        id: id(),
+        date: day.date,
+        at: new Date().toISOString(),
+        rows,
+      });
     }
     await ctx.save(next);
     render();
@@ -235,11 +263,16 @@ export function mount(root, ctx) {
     const projection = (r) => ({
       ...r,
       ...(kind === 'staff'
-        ? { baseline: r.group === 'Daily ad hoc' || r.baseline === false ? 'No' : 'Yes' }
+        ? {
+            baseline: r.group === 'Daily ad hoc' || r.baseline === false ? 'No' : 'Yes',
+          }
         : {}),
       ...(kind === 'absences' ? { staff: asName(r.staff) } : {}),
       ...(kind === 'lessons'
-        ? { teachers: r.teachers.map(asName).join(', '), suspended: r.suspended ? 'Yes' : 'No' }
+        ? {
+            teachers: r.teachers.map(asName).join(', '),
+            suspended: r.suspended ? 'Yes' : 'No',
+          }
         : {}),
     });
     const resolve = (n) => {
@@ -248,7 +281,13 @@ export function mount(root, ctx) {
       return who.id;
     };
     const decode = (r, excel = false) => {
-      if (adhoc) Object.assign(r, { group: 'Daily ad hoc', quota: '', annual: '', baseline: false });
+      if (adhoc)
+        Object.assign(r, {
+          group: 'Daily ad hoc',
+          quota: '',
+          annual: '',
+          baseline: false,
+        });
       if (kind === 'staff' && !adhoc) {
         if (excel) {
           requireThat(/^(yes|no|true|false|)$/i.test(r.baseline), 'Baseline accepts Yes or No.');
@@ -268,7 +307,11 @@ export function mount(root, ctx) {
     function open(row) {
       const init = row
         ? projection(row)
-        : { available: '1-16', periods: kind === 'absences' ? '0-16' : '', group: 'EO' };
+        : {
+            available: '1-16',
+            periods: kind === 'absences' ? '0-16' : '',
+            group: 'EO',
+          };
       if (row && kind === 'absences') init.staff = row.staff;
       if (kind === 'staff') init.baseline = row?.baseline !== false && row?.group !== 'Daily ad hoc';
       if (kind === 'lessons') init.suspended = row?.suspended || false;
@@ -453,6 +496,52 @@ export function mount(root, ctx) {
         (viewer ? '' : ' · Record approved absences separately.'),
     );
   }
+  function personalDuties(day) {
+    const duty = ctx.waDuties?.[day];
+    if (!duty?.publication || typeof ctx.whatsapp !== 'function') return;
+    const { publication, acknowledged, periods: assignments = [] } = duty;
+    const oldLink =
+      day === requestedDate && params.get('publication') && params.get('publication') !== publication;
+    ui.tools.append(
+      button(
+        acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties',
+        () => {
+          const dialog = modal('My published relief · ' + day);
+          if (oldLink)
+            dialog.add(
+              el('strong', 'This message links to an earlier roster. Review the latest duties below.'),
+            );
+          const list = el('ul');
+          for (const row of assignments) {
+            list.append(
+              el('li', ['P' + row.period, row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
+            );
+          }
+          dialog.add(list);
+          if (acknowledged) dialog.add(el('p', 'You have acknowledged these duties.'));
+          else {
+            dialog.add(el('p', 'Confirm you have read the published duties for this date.'));
+            dialog.submit('Acknowledge', async () => {
+              const result = await ctx.whatsapp('ack', {
+                date: day,
+                publication,
+              });
+              if (!result?.acknowledged) throw Error('Acknowledgement was not saved. Refresh and try again.');
+              if (ctx.waDuties?.[day]?.publication === publication) {
+                ctx.waDuties[day] = { ...duty, acknowledged: true };
+              }
+              if (!destroyed) {
+                render();
+                ctx.status('Relief acknowledged for ' + day + '.');
+              }
+            });
+          }
+          dialog.show();
+        },
+        acknowledged ? '' : 'primary',
+      ),
+    );
+  }
   function render() {
     const viewer = !canPublish();
     const day = dayAt();
@@ -471,6 +560,7 @@ export function mount(root, ctx) {
           'Archive',
         ];
     tabs.push('Relief calculations');
+    if (admin || power) tabs.push('WhatsApp testing', 'WhatsApp dispatch');
     if (!tabs.includes(tab)) tab = 'Relief';
     ui.tabs.replaceChildren(
       ...tabs.map((t) =>
@@ -490,6 +580,8 @@ export function mount(root, ctx) {
         render();
       }),
     );
+    if (tab === 'Relief') personalDuties(date);
+    if (tab.startsWith('WhatsApp ')) return whatsappView({ ctx, ui, tab, render });
     const reportColumns = [
       ['period', 'Period'],
       ['className', 'Class / TG'],
@@ -564,7 +656,9 @@ export function mount(root, ctx) {
             'Publication ' +
               (history.length - i) +
               ' · ' +
-              new Date(x.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }),
+              new Date(x.at).toLocaleString('en-SG', {
+                timeZone: 'Asia/Singapore',
+              }),
           ]),
           selected?.id,
           (value) => {
@@ -699,7 +793,10 @@ export function mount(root, ctx) {
           button('Assign', () => {
             const a = day.assignments.find((a) => a.demandId === r.id);
             const choices = inspectCapacity(
-              { ...s, assignments: s.assignments.filter((c) => c.demandId !== r.id) },
+              {
+                ...s,
+                assignments: s.assignments.filter((c) => c.demandId !== r.id),
+              },
               day.policy,
               [r.period],
             ).periods[0].green;

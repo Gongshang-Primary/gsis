@@ -1,0 +1,1380 @@
+[
+  {
+    "key": "inbox_alert",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "sender_name"
+    ],
+    "name": "gsis_v1_inbox_new_message",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "MARKETING",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*New School WhatsApp Message*\n\nHi {{1}}, a new message from {{2}} is waiting in the GSiS WhatsApp Inbox.\n\nOpen Roster to review and reply using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://gsis.gsps.edu.sg/roster/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "stapler_timetable",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details"
+    ],
+    "name": "gsis_v1_timetable_updated",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Your timetable for today has changed*\n\nHi {{1}}, your timetable for today, {{2}}, has updates.\n\nSpecifically, the changes are:\n{{3}}\n\nPlease use the button below to view your updated timetable alongside your usual timetable and acknowledge this update.\n\nThank you.\nAccess https://gsis.gsps.edu.sg for more info."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent_smc",
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_v1_relief_urgent_smc",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Cover*\n\nHi {{1}}, {{2}} has been assigned relief on {{3}}. The lesson starts in {{4}} minutes.\n\n{{5}}\n\nThe duty has not yet been acknowledged. Please check that cover is confirmed.\n\nView the current status using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://gsis.gsps.edu.sg/roster/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_v1_relief_urgent",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you a relief duty on {{2}} that starts in {{3}} minutes.\n\n{{4}}\n\nPlease view the relief instructions and acknowledge your duty now using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_unacknowledged",
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_v1_relief_unacknowledged",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Not Acknowledged*\n\nHi {{1}}, {{2}} has not acknowledged the relief duty on {{3}}.\n\n{{4}}\n\nThe lesson starts in 10 minutes. Please contact the teacher and confirm cover.\n\nView the current status using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://gsis.gsps.edu.sg/roster/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_reminder",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lesson_period_time_venue"
+    ],
+    "name": "gsis_v1_relief_reminder",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Reminder*\n\nHi {{1}}, your relief duty on {{2}} starts in 20 minutes and has not been acknowledged in Roster.\n\n{{3}}\n\nView the relief instructions and acknowledge your duty using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_updated",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "changed_or_cancelled_duties"
+    ],
+    "name": "gsis_v1_relief_updated",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment Updated*\n\nHi {{1}}, Relief Team has changed your relief duties for {{2}}.\n\n{{3}}\n\nView your updated timetable and acknowledge the change using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_assignment",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lessons_periods_venues"
+    ],
+    "name": "gsis_v1_relief_assignment",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you relief duties on {{2}}.\n\n{{3}}\n\nView the relief instructions and acknowledge your duties using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "contact_review",
+    "fields": [
+      "recipient_name",
+      "request_date",
+      "contact_review_details"
+    ],
+    "name": "gsis_v1_contact_review",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Contact Details for Ad Hoc External Relief*\n\nHi {{1}}.\n\nOn https://gsis.gsps.edu.sg, contact details for an ad hoc external relief teacher were added or updated on {{2}}.\n\nPlease review these details as a Contacts Admin:\n\n{{3}}\n\nReview and confirm the details in Contacts using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Contacts",
+            "url": "https://gsis.gsps.edu.sg/contacts/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "mutual_override",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details"
+    ],
+    "name": "gsis_v1_relief_changed",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement Updated*\n\nHi {{1}}, Relief Team has changed the peer relief arrangement for {{2}}.\n\n{{3}}\n\nView the published arrangement using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View arrangement",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "mutual_request",
+    "fields": [
+      "recipient_name",
+      "requesting_teacher_name",
+      "duty_date",
+      "lessons_and_periods"
+    ],
+    "name": "gsis_v1_relief_request",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement*\n\nHi {{1}}, {{2}} has requested on https://gsis.gsps.edu.sg that you cover his/her lesson(s) on {{3}}: {{4}}.\n\nPlease use the button below to review and accept or reject this request.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Review request",
+            "url": "https://gsis.gsps.edu.sg/roster/external/#token={{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "system_alert",
+    "fields": [
+      "recipient_name",
+      "request_date",
+      "attention_details",
+      "roster_status_url"
+    ],
+    "name": "gsis_system_alert_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*GSiS System Alert*\n\nHi {{1}}, this system alert is for GSiS Admins.\n\nDate: {{2}}\n\nIssue: {{3}}\n\nOpen System Health to review: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "lse_notice",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "absent_teacher_name",
+      "duty_date"
+    ],
+    "name": "gsis_lse_notice_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Leave School Early*\n\nHi {{1}}, {{2}} has applied for LSE on {{3}}.\n\nFor info, thank you!"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://roster.gsps.edu.sg/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "smc_attention",
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "attention_details"
+    ],
+    "name": "gsis_relief_attention_v3",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*School Relief Allocation Requires Action*\n\nHi {{1}}, you are on SMC relief duty at Gongshang Primary School on {{2}}.\n\nThe following issue has been recorded in the teacher relief allocation for your duty date:\n\n{{3}}\n\nPlease review the affected lessons and confirm or correct their teacher coverage in Roster using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://roster.gsps.edu.sg/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent_smc",
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_relief_urgent_smc_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Cover*\n\nHi {{1}}, {{2}} has been assigned relief on {{3}}. The lesson starts in {{4}} minutes.\n\n{{5}}\n\nThe duty has not yet been acknowledged. Please check that cover is confirmed.\n\nView the current status using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://roster.gsps.edu.sg/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_unacknowledged",
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_relief_unacknowledged_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Not Acknowledged*\n\nHi {{1}}, {{2}} has not acknowledged the relief duty on {{3}}.\n\n{{4}}\n\nThe lesson starts in 10 minutes. Please contact the teacher and confirm cover.\n\nView the current status using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Roster",
+            "url": "https://roster.gsps.edu.sg/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "contact_review",
+    "fields": [
+      "recipient_name",
+      "request_date",
+      "contact_review_details"
+    ],
+    "name": "gsis_contact_review_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Contact Details for Ad Hoc External Relief*\n\nHi {{1}}.\n\nOn https://roster.gsps.edu.sg, contact details for an ad hoc external relief teacher were added or updated on {{2}}.\n\nPlease review these details as a Contacts Admin:\n\n{{3}}\n\nReview and confirm the details in Contacts using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Open Contacts",
+            "url": "https://contacts.gsps.edu.sg/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "mutual_override",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details"
+    ],
+    "name": "gsis_relief_changed_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement Updated*\n\nHi {{1}}, Relief Team has changed the peer relief arrangement for {{2}}.\n\n{{3}}\n\nView the published arrangement using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View arrangement",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue"
+    ],
+    "name": "gsis_relief_urgent_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you a relief duty on {{2}} that starts in {{3}} minutes.\n\n{{4}}\n\nPlease view the relief instructions and acknowledge your duty now using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_reminder",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lesson_period_time_venue"
+    ],
+    "name": "gsis_relief_reminder_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Reminder*\n\nHi {{1}}, your relief duty on {{2}} starts in 20 minutes and has not been acknowledged in Roster.\n\n{{3}}\n\nView the relief instructions and acknowledge your duty using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_updated",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "changed_or_cancelled_duties"
+    ],
+    "name": "gsis_relief_updated_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment Updated*\n\nHi {{1}}, Relief Team has changed your relief duties for {{2}}.\n\n{{3}}\n\nView your updated timetable and acknowledge the change using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "relief_assignment",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lessons_periods_venues"
+    ],
+    "name": "gsis_relief_assignment_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you relief duties on {{2}}.\n\n{{3}}\n\nView the relief instructions and acknowledge your duties using the button below.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View and acknowledge",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "absence_on_behalf_request",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "requesting_teacher_name",
+      "duty_date",
+      "absence_details"
+    ],
+    "name": "gsis_absence_on_behalf_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Absence Reported For You*\n\nHi {{1}}, {{2}} has reported on your behalf that you will be absent on {{3}}: {{4}}.\n\nPlease approve or deny using the button below. No relief is arranged until you approve.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Approve or deny",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "mutual_request",
+    "fields": [
+      "recipient_name",
+      "requesting_teacher_name",
+      "duty_date",
+      "lessons_and_periods"
+    ],
+    "name": "gsis_relief_request_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement*\n\nHi {{1}}, {{2}} has requested on https://roster.gsps.edu.sg that you cover his/her lesson(s) on {{3}}: {{4}}.\n\nPlease use the button below to review and accept or reject this request.\n\nThank you."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Review request",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "stapler_timetable",
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details"
+    ],
+    "name": "gsis_timetable_updated_button_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Your timetable for today has changed*\n\nHi {{1}}, your timetable for today, {{2}}, has updates.\n\nSpecifically, the changes are:\n{{3}}\n\nPlease use the buttons below to view your updated timetable alongside your usual timetable and acknowledge this update.\n\nThank you.\nAccess https://roster.gsps.edu.sg for more info."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View Detail",
+            "url": "https://roster.gsps.edu.sg/external.html#{{1}}"
+          },
+          {
+            "type": "URL",
+            "text": "Acknowledge",
+            "url": "https://roster.gsps.edu.sg/external.html?action=ack#{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "lord_bookingSuccess",
+    "fields": [
+      "booked_by",
+      "cart",
+      "devices_count",
+      "date",
+      "start_time",
+      "end_time",
+      "class_group"
+    ],
+    "name": "lord_booking_success_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Device booking\n\n{{1}} booked {{2}} comprising {{3}} devices:\nDate: {{4}}\nTime: {{5}} to {{6}}\nClass/group: {{7}}\n\nBooking has been successfully recorded.\n\nDo remember to \"collect\" when the devices reach your classroom, by logging photos."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "View booking",
+            "url": "https://lord.gsps.edu.sg/{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "lord_returnReminder",
+    "fields": [
+      "recipient_name",
+      "cart",
+      "devices_count",
+      "class_group",
+      "subject"
+    ],
+    "name": "lord_return_reminder_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Device return reminder\n\nHi {{1}}, your booking for {{2}} with {{3}} devices for {{4}} meant for {{5}} is ending soon.\n\nPlease log the device return photos before having students send the devices back. Do so here:"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Return devices",
+            "url": "https://lord.gsps.edu.sg/{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "lord_collectReminder",
+    "fields": [
+      "recipient_name",
+      "cart",
+      "devices_count",
+      "class_group",
+      "subject",
+      "start_time"
+    ],
+    "name": "lord_collect_reminder_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Device collection reminder\n\nHi {{1}}, your booking for {{2}} with {{3}} devices for {{4}} meant for {{5}} starts at {{6}} today.\n\nPlease send 4 students to the ICT workroom next to the library on Level 3 to collect the devices. When the devices reach your classroom, log the photos:"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Collect devices",
+            "url": "https://lord.gsps.edu.sg/{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "lord_forceClose",
+    "fields": [
+      "sessions_count",
+      "closed_at",
+      "cart_collector_summary"
+    ],
+    "name": "lord_force_close_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "LORD administrative close\n\nOpen cart sessions closed: {{1}}\nClosed at: {{2}}\nCart / collector summary: {{3}}\n\nThese are administrative closes only. Physical returns, return photos and return declarations have not been confirmed. Check OVERLORD for the full list and follow up on the equipment."
+      }
+    ]
+  },
+  {
+    "key": "lord_overdue",
+    "fields": [
+      "cart",
+      "booked_by",
+      "collected_by",
+      "class_group",
+      "subject",
+      "booking_time",
+      "collected_at",
+      "devices_out",
+      "contact_url"
+    ],
+    "name": "lord_cart_overdue_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "LORD equipment overdue\n\nCart: {{1}}\nBooked by: {{2}}\nCollected by: {{3}}\nClass/group: {{4}}\nSubject: {{5}}\nBooking time: {{6}}\nCollected at: {{7}}\nDevices out: {{8}}\n\nContact the teacher here: {{9}}.\n\nThe booking has passed the 30 minute return grace period. Please check the equipment status in OVERLORD."
+      }
+    ]
+  },
+  {
+    "key": "lord_returnFollowup",
+    "fields": [
+      "recipient_name",
+      "cart",
+      "devices_count",
+      "class_group",
+      "subject"
+    ],
+    "name": "lord_return_followup_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Device return check\n\nHi {{1}}, your booking for {{2}} with {{3}} devices for {{4}} meant for {{5}} ended over 30 minutes ago, but the loan is still open.\n\nPlease be mindful that other teachers may need the devices next. If all the devices were already returned and you forgot to log the photos, declare this here. Your loan will close immediately and a missing-photo incident will be logged."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Update return",
+            "url": "https://lord.gsps.edu.sg/{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "lord_collectionFollowup",
+    "fields": [
+      "recipient_name",
+      "cart",
+      "devices_count",
+      "class_group",
+      "subject"
+    ],
+    "name": "lord_collection_followup_v18",
+    "language": "en",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Device collection check\n\nHi {{1}}, your booking for {{2}} with {{3}} devices for {{4}} meant for {{5}} started over 30 minutes ago, but collection has not been logged.\n\nIf you no longer need the devices, cancel the booking so that another teacher can use them. If they are already collected and in use (i.e. forgot to take initial photo), indicate via the link; a missing-photo incident will be logged.\n\nYou may ignore this message if you intend to collect the devices later within your booking time."
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Update booking",
+            "url": "https://lord.gsps.edu.sg/{{1}}"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "key": "stapler_decision",
+    "preferred": true,
+    "fields": [
+      "requesting_teacher_name",
+      "duty_date",
+      "change_details",
+      "roster_plan_url"
+    ],
+    "name": "gsis_timetable_access_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Suspended timetable request outcome*\n\n{{1}} made a request to plan a suspended timetable for {{2}}.\n\nThe request has been reviewed and the outcome is:\n{{3}}\n\nView the request and decision here:\n{{4}}\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "stapler_request",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "requesting_teacher_name",
+      "duty_date",
+      "roster_plan_url"
+    ],
+    "name": "gsis_timetable_sponsor_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Request to plan Suspended Timetable*\n\nHi {{1}}, {{2}} has requested your approval to plan and publish a suspended timetable for {{3}}.\n\nPlease review the request and approve or reject it here:\n{{4}}\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "stapler_timetable",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details",
+      "private_timetable_url"
+    ],
+    "name": "gsis_timetable_updated_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Your timetable for today has changed*\n\nHi {{1}}, your timetable for today, {{2}}, has updates.\n\nSpecifically, the changes are:\n{{3}}\n\nView your updated timetable alongside your usual timetable:\n{{4}}\n\nThank you.\nGSiS Roster"
+      }
+    ]
+  },
+  {
+    "key": "conditional_relief_instruction",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "class",
+      "duty_date",
+      "period_and_time",
+      "conditional_instruction",
+      "absent_teacher_name",
+      "absent_teacher_contact"
+    ],
+    "name": "gsis_relief_instruction_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Instructions for relief lesson*\n\nHi {{1}}, please note the following instructions for your assigned relief lesson at Gongshang Primary School.\n\nClass: {{2}}\nDate: {{3}}\nPeriod and time: {{4}}\n\nLesson instructions:\n{{5}}\n\nFor clarification, please contact {{6}}, the absent teacher:\n{{7}}\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "smc_attention",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "attention_details",
+      "roster_status_url"
+    ],
+    "name": "gsis_relief_attention_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*School Relief Allocation Requires Action*\n\nHi {{1}}, you are on SMC relief duty at Gongshang Primary School on {{2}}.\n\nThe following issue has been recorded in the teacher relief allocation for your duty date:\n\n{{3}}\n\nPlease review the affected lessons and confirm or correct their teacher coverage in Roster: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "urgent_forward",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "original_message",
+      "sender_name",
+      "sender_contact"
+    ],
+    "name": "gsis_urgent_forward_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Message to Relief Team*\n\nHi {{1}}, a staff member has sent this urgent message:\n\n{{2}}\n\nFrom: {{3}}\nContact: {{4}}\n\nPlease contact the sender directly. This message does not create an absence report or confirm relief cover."
+      }
+    ]
+  },
+  {
+    "key": "relief_final",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "allocation_summary",
+      "relief_health_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_final_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Final Draft Relief Allocation*\n\nHi {{1}}, the final scheduled relief allocation for {{2}} is complete.\n\n{{3}}\n\nRelief Health: {{4}}\n\nReview and publish the draft in Roster: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "capacity_warning",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "capacity_details",
+      "relief_health_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_capacity_warning_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Capacity Warning*\n\nHi {{1}}, relief capacity for {{2}} needs your attention.\n\n{{3}}\n\nRelief Health: {{4}}\n\nReview the affected periods in Roster: {{5}}.\n\nPlease consider external ad hoc relief where needed. External staff are not activated automatically."
+      }
+    ]
+  },
+  {
+    "key": "relief_evening",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "absence_allocation_uncovered_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_evening_v2",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*School Relief Allocation Review*\n\nHi {{1}}, as an SMC member on Relief duty, you need to review lesson cover for {{2}}.\n\nReported absences, draft cover and uncovered lesson periods:\n{{3}}\n\nThese allocations are drafts pending publication. Please check for periods pending relief and confirm the relief plan in Roster: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_manual_review",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "uncovered_periods_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_manual_review_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Allocation Requires Review*\n\nHi {{1}}, please review the relief plan for {{2}}.\n\nThe final scheduled allocation run is complete.\n{{3}}\n\nPlease allocate the remaining cover and publish the relief plan here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "absence_update",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "new_absence_count",
+      "duty_date",
+      "additional_periods_allocation_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_absence_update_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*New Absence Update*\n\nHi {{1}}, {{2}} new absence(s) have been reported for {{3}} since the previous update.\n\n{{4}}\n\nReview the latest allocation and publication status here: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_morning",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "overnight_absence_allocation_summary",
+      "relief_health_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_morning_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Morning Relief Summary*\n\nHi {{1}}, here is the relief summary for {{2}}.\n\n{{3}}\n\nRelief Health: {{4}}\n\nThese allocations are drafts pending publication.\n\nReview the plan here: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_evening",
+    "fields": [
+      "duty_smc_name",
+      "duty_date",
+      "absence_allocation_uncovered_summary",
+      "roster_plan_url"
+    ],
+    "name": "gsis_relief_evening_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Planning Update*\n\nHi {{1}}, here is the relief planning update for {{2}}.\n\n{{3}}\n\nThese allocations are drafts pending publication.\n\nReview the plan here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent_smc",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue",
+      "roster_status_url"
+    ],
+    "name": "gsis_relief_urgent_smc_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Cover*\n\nHi {{1}}, {{2}} has been assigned relief on {{3}}. The lesson starts in {{4}} minutes.\n\n{{5}}\n\nThe duty has not yet been acknowledged. Please check that cover is confirmed.\n\nView the current status here: {{6}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_urgent",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "minutes_remaining",
+      "lesson_period_start_venue",
+      "private_timetable_url"
+    ],
+    "name": "gsis_relief_urgent_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Urgent Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you a relief duty on {{2}} that starts in {{3}} minutes.\n\n{{4}}\n\nPlease view the relief instructions and acknowledge your duty now: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_unacknowledged",
+    "preferred": true,
+    "fields": [
+      "duty_smc_name",
+      "assigned_teacher_name",
+      "duty_date",
+      "lesson_period_start_venue",
+      "roster_status_url"
+    ],
+    "name": "gsis_relief_unacknowledged_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Not Acknowledged*\n\nHi {{1}}, {{2}} has not acknowledged the relief duty on {{3}}.\n\n{{4}}\n\nThe lesson starts in 10 minutes. Please contact the teacher and confirm cover.\n\nView the current status here: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_reminder",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lesson_period_time_venue",
+      "private_timetable_url"
+    ],
+    "name": "gsis_relief_reminder_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Duty Reminder*\n\nHi {{1}}, your relief duty on {{2}} starts in 20 minutes and has not been acknowledged in Roster.\n\n{{3}}\n\nView the relief instructions and acknowledge your duty here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_updated",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "changed_or_cancelled_duties",
+      "private_timetable_url"
+    ],
+    "name": "gsis_relief_updated_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment Updated*\n\nHi {{1}}, Relief Team has changed your relief duties for {{2}}.\n\n{{3}}\n\nView your updated timetable and acknowledge the change here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "relief_assignment",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "lessons_periods_venues",
+      "private_timetable_url"
+    ],
+    "name": "gsis_relief_assignment_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Relief Assignment*\n\nHi {{1}}, Relief Team has assigned you relief duties on {{2}}.\n\n{{3}}\n\nView the relief instructions and acknowledge your duties here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "contact_review",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "request_date",
+      "contact_review_details",
+      "contacts_review_url"
+    ],
+    "name": "gsis_contact_review_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Contact Details for Ad Hoc External Relief*\n\nHi {{1}}.\n\nOn https://roster.gsps.edu.sg, contact details for an ad hoc external relief teacher were added or updated on {{2}}.\n\nPlease review these details as a Contacts Admin:\n\n{{3}}\n\nReview and confirm the details in Contacts: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "mutual_override",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "duty_date",
+      "change_details",
+      "private_published_duties_url"
+    ],
+    "name": "gsis_relief_changed_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement Updated*\n\nHi {{1}}, Relief Team has changed the peer relief arrangement for {{2}}.\n\n{{3}}\n\nView the published arrangement here: {{4}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "mutual_request",
+    "preferred": true,
+    "fields": [
+      "recipient_name",
+      "requesting_teacher_name",
+      "duty_date",
+      "lessons_and_periods",
+      "private_approval_url"
+    ],
+    "name": "gsis_relief_request_v1",
+    "language": "en_GB",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*Peer Relief Arrangement*\n\nHi {{1}}, {{2}} has requested on https://roster.gsps.edu.sg that you cover his/her lesson(s) on {{3}}: {{4}}.\n\nAccept or reject using this link: {{5}}.\n\nThank you."
+      }
+    ]
+  },
+  {
+    "key": "hello_world",
+    "fields": [],
+    "name": "hello_world",
+    "language": "en_US",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "Hello World"
+      },
+      {
+        "type": "BODY",
+        "text": "Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta. Thank you for taking the time to test with us."
+      },
+      {
+        "type": "FOOTER",
+        "text": "WhatsApp Business Platform sample message"
+      }
+    ]
+  }
+]

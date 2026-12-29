@@ -1,3 +1,4 @@
+import { targets, controls, checkProtected } from './suite-calendar-targets.mjs';
 import { snapshot } from '../public/suite-calendar-policy.js';
 import { uuid } from './classes.mjs';
 
@@ -99,8 +100,11 @@ export function validate(next, previous, user) {
   }
 }
 export function view(data, user) {
-  if (['power', 'admin'].includes(user.role)) return data;
+  const calendars = targets(data);
+  if (user.role === 'admin') return { ...data, calendars };
+  if (user.role === 'power') return { years: data.years || {}, requests: data.requests || [], calendars };
   return {
+    calendars,
     ...(data.requests ? { requests: data.requests.filter((r) => r.by === user.email) } : {}),
     years: Object.fromEntries(
       Object.entries(data?.years || {})
@@ -112,6 +116,7 @@ export function view(data, user) {
 
 // Requests change one server-owned record. Never accept a user's published view as a draft.
 export function apply(next, previous = {}, user) {
+  if (next.calendarControl) return controls(next.calendarControl, previous, user);
   const cmd = next.eventRequest;
   if (!cmd) {
     validate(next, previous, user);
@@ -119,7 +124,9 @@ export function apply(next, previous = {}, user) {
       JSON.stringify(previous.requests || []) === JSON.stringify(next.requests || []),
       'Use the submissions queue to change a request.',
     );
-    return next;
+    const result = { ...previous, years: next.years };
+    checkProtected(next, previous);
+    return result;
   }
   const result = structuredClone(previous);
   const queue = (result.requests ??= []);

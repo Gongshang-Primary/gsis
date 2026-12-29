@@ -76,6 +76,10 @@ export function writeRoster(sql, data) {
     published: Object.keys(published),
     runs: ids,
     archive: publications,
+    noticeIndex: {
+      latest: Object.fromEntries((archive || []).map(({ date, id, at }) => [date, { date, id, at }])),
+      runs: runs.map(({ date, at }) => ({ date, at })),
+    },
     other,
   });
   for (const part of records.keys()) {
@@ -83,4 +87,34 @@ export function writeRoster(sql, data) {
     if (part.startsWith('run/')) throw Error('Cannot remove saved auto relief reports.');
     sql.exec('DELETE FROM suite_roster_data WHERE part=?', part);
   }
+}
+
+// Alarms only need the current day, the next configured day and publication identity.
+// Read older manifests normally until their next save writes the lightweight index.
+export function noticeRoster(sql, from, until, headersOnly = false) {
+  setup(sql);
+  function part(name) {
+    const rows = [...sql.exec('SELECT content FROM suite_roster_data WHERE part=? ORDER BY seq', name)];
+    return rows.length ? JSON.parse(rows.map((r) => r.content).join('')) : null;
+  }
+  const index = part('index');
+  if (!index) return {};
+  if (!index.noticeIndex) return readRoster(sql);
+  const { latest, runs } = index.noticeIndex;
+  const data = {
+    visibility: index.other.visibility,
+    onDuty: index.other.onDuty,
+    archive: Object.values(latest),
+    runs,
+    days: {},
+    published: {},
+  };
+  if (headersOnly) return data;
+  const next = index.days.filter((d) => d > from && d <= until).sort()[0];
+  for (const date of [from, next]) {
+    if (!date || !index.days.includes(date)) continue;
+    data.days[date] = part('day/' + date);
+    if (index.published.includes(date)) data.published[date] = part('publish/' + date);
+  }
+  return data;
 }

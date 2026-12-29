@@ -1,0 +1,61 @@
+.wa-panel {
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.wa-panel > div,
+.wa-editor > div,
+.wa-params {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  align-content: start;
+}
+.wa-panel .buttons {
+  justify-content: start;
+}
+.wa-panel [role='status']:not(:empty) {
+  margin-bottom: 10px;
+  background: #fff5dc;
+  padding: 9px 12px;
+}
+.wa-panel h3 {
+  margin: 8px 0 0;
+}
+.wa-editor {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 16px;
+  max-width: 1060px;
+}
+.wa-editor label {
+  font-weight: 600;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.wa-editor :is(input, select) {
+  font-weight: normal;
+  width: 100%;
+}
+.wa-editor a {
+  color: var(--accent);
+}
+.wa-editor button {
+  justify-self: start;
+}
+.wa-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #eff8f6;
+  border-left: 3px solid var(--accent);
+  padding: 14px;
+}
+@media (max-width: 680px) {
+  .wa-editor :is(input, select),
+  .wa-panel button {
+    font-size: 16px;
+    min-height: 42px;
+  }
+}

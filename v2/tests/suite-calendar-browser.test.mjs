@@ -70,3 +70,87 @@ test('Venues adds room and books, amends and cancels a weekly series', async (t)
   assert.equal(await page.getByText('Cancelled', { exact: true }).count(), 3);
   assert.deepEqual(errors, []);
 });
+test('Calendar admin reviews a parent sync against a simulated Google account before committing', async (t) => {
+  const { apply, view } = await import('../server/suite-calendar.mjs');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const writes = [],
+    user = { role: 'admin', email: 'test@gsps.edu.sg' };
+  const item = {
+    id: crypto.randomUUID(),
+    start: '2027-03-01',
+    end: '2027-03-01',
+    from: '',
+    to: '',
+    title: 'Private school memo',
+    parentText: 'Parent assembly',
+    audience: 'Staff and parents',
+    venue: 'Hall',
+    notes: 'Never send',
+    lane: 'Day',
+  };
+  const y = { terms: [], lanes: ['Day'], events: [item] };
+  let doc = { years: { 2027: { ...y, published: y } } };
+  await page.exposeFunction('save', (data) => {
+    doc = apply(data, doc, user);
+    return view(doc, user);
+  });
+  await page.route('**/*', async (route) => {
+    const request = route.request(),
+      url = new URL(request.url()),
+      path = url.pathname;
+    if (url.host === 'www.googleapis.com') {
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,POST,OPTIONS',
+        'access-control-allow-headers': 'Authorization, Content-Type',
+      };
+      if (request.method() === 'OPTIONS') return route.fulfill({ headers, status: 204 });
+      if (path.endsWith('userinfo'))
+        return route.fulfill({ headers, json: { email: user.email, email_verified: true } });
+      if (request.method() === 'GET')
+        return route.fulfill({
+          headers,
+          json: { accessRole: 'owner', summary: 'Parent calendar', items: [] },
+        });
+      writes.push(request.postDataJSON());
+      return route.fulfill({ headers, json: request.postDataJSON() });
+    }
+    if (url.host !== 'modules.test') return route.abort();
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<link rel="stylesheet" href="/base.css"><main></main><script type="module">
+     import {mount} from './suite-calendar.js';
+     window.google={accounts:{oauth2:{initTokenClient:o=>({requestAccessToken:()=>o.callback({scope:o.scope,access_token:'fake'})})}}};
+     const ctx={data:${JSON.stringify(view(doc, user))},user:${JSON.stringify(user)},googleClientId:'mock',save:async data=>ctx.data=await window.save(data),status:()=>{}};
+     mount(document.querySelector('main'),ctx);
+   </script>`,
+      });
+    await route.fulfill({
+      contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
+      body: await readFile(new URL('../public' + path, import.meta.url)),
+    });
+  });
+  await page.goto('https://modules.test/');
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  await click('Google calendars');
+  assert.equal(await page.getByRole('link').count(), 2);
+  await click('Calendar settings');
+  await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
+  await click('Save settings');
+  await click('Connect Google Calendar');
+  await click('Connect');
+  await click('Review parent calendar');
+  await page.getByText(/Parent assembly/).waitFor();
+  assert.equal(writes.length, 0);
+  assert.doesNotMatch(await page.locator('dialog').innerText(), /Private school memo|Never send/);
+  await page.getByLabel('I verified the destination and the selected changes.').check();
+  await click('Sync selected changes');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(writes.length, 1);
+  assert.equal(doc.lastSync.parent.completed, 1);
+  assert.equal(doc.lastSync.school, undefined);
+});

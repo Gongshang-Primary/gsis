@@ -2,7 +2,12 @@ import { el, button } from './ui.js';
 import { users } from './users.js';
 const app = location.pathname.split('/').filter(Boolean).at(-1);
 const label =
-  { roster: 'Roster', venues: 'Venues', calendar: 'Calendar', layout: 'Layout' }[app] || app.toUpperCase();
+  {
+    roster: 'Roster',
+    venues: 'Venues',
+    calendar: 'Calendar',
+    layout: 'Layout',
+  }[app] || app.toUpperCase();
 const root = document.querySelector('#content'),
   bar = document.querySelector('#suite-actions'),
   account = document.querySelector('#account');
@@ -17,7 +22,11 @@ async function api(action, body) {
   const res = await fetch(
     './api/' + action,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
       : {},
   );
   const result = await res.json();
@@ -43,11 +52,18 @@ async function start() {
     venues: state.venues || [],
     status,
     alert: status,
+    whatsapp: (operation, values = {}) =>
+      api('whatsapp', { ...values, operation, expectedActor: user.email }),
     save: async (data) => {
       try {
-        const saved = await api('save', { expectedActor: user.email, revision: ctx.revision, data });
+        const saved = await api('save', {
+          expectedActor: user.email,
+          revision: ctx.revision,
+          data,
+        });
         ctx.data = saved.data;
         if (app === 'roster') {
+          ctx.waDuties = saved.waDuties;
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
         }
@@ -59,7 +75,10 @@ async function start() {
       }
     },
     mutate: async (_, change) => {
-      state.access = await api('members', { ...change, expectedActor: user.email });
+      state.access = await api('members', {
+        ...change,
+        expectedActor: user.email,
+      });
       status('Access updated');
       draw(true);
     },

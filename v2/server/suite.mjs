@@ -1,3 +1,4 @@
+import { setupDispatch, changeNotices, whatsapp, ownDuties } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
 import { readRoster, writeRoster } from './suite-roster-storage.mjs';
 import { Members } from './members.mjs';
@@ -22,7 +23,10 @@ const schoolApps = new Set(['calendar', 'venues', 'roster', 'lord']);
 const guest = { email: '', role: 'user' };
 export const isApp = (app) => Object.hasOwn(apps, app);
 const json = (body, status = 200) =>
-  Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
+  Response.json(body, {
+    status,
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
 const fail = (error, status = 403) => json({ error }, status);
 export async function suiteFetch(request, env, app) {
   const url = new URL(request.url),
@@ -88,7 +92,12 @@ function rosterInputs(sql, state, user) {
     weeklyGivenByDate[date] = counts;
   }
   return {
-    quotaInputs: { ...inputs, weeklyGivenByDate, planName: plan?.name || '', revision: plan?.revision },
+    quotaInputs: {
+      ...inputs,
+      weeklyGivenByDate,
+      planName: plan?.name || '',
+      revision: plan?.revision,
+    },
     staff: inputs.staff.map(({ id, name }) => ({ id, ttbName: name })),
   };
 }
@@ -103,6 +112,7 @@ export class Suite {
   }
   constructor(sql, env) {
     this.sql = sql;
+    setupDispatch(sql);
     this.client = env.GOOGLE_CLIENT_ID;
     this.members = new Map(Object.keys(apps).map((app) => [app, new Members(sql, app, env)]));
     sql.exec(
@@ -142,7 +152,10 @@ export class Suite {
       try {
         if (app === 'roster' && Object.hasOwn(data, 'quotaSettings') && Object.keys(data).length === 1) {
           if (role !== 'admin') throw new Problem('Only administrators can change R calculations.', 403);
-          data = { ...previous, quotaSettings: validateQuotaSettings(data.quotaSettings) };
+          data = {
+            ...previous,
+            quotaSettings: validateQuotaSettings(data.quotaSettings),
+          };
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
@@ -156,6 +169,7 @@ export class Suite {
         }
         writeRoster(this.sql, data);
       }
+      changeNotices(this.sql, app, data, previous, email, revision + 1);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
       if (new TextEncoder().encode(raw).length > 1800000)
         throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
@@ -170,7 +184,12 @@ export class Suite {
       );
       return {
         revision: revision + 1,
-        ...(app === 'roster' ? rosterInputs(this.sql, data, user) : {}),
+        ...(app === 'roster'
+          ? {
+              ...rosterInputs(this.sql, data, user),
+              waDuties: ownDuties(this.sql, data, email),
+            }
+          : {}),
         data: handler.view ? handler.view(data, user, app) : data,
       };
     }
@@ -189,19 +208,37 @@ export class Suite {
         .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
         .toArray();
     }
-    if (app === 'roster') Object.assign(result, rosterInputs(this.sql, previous, user));
+    if (app === 'roster')
+      Object.assign(result, rosterInputs(this.sql, previous, user), {
+        waDuties: ownDuties(this.sql, previous, email),
+      });
     if (['layout', 'venues', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
         const p = JSON.parse(snapshot.data);
-        result.venues = p.venues.map(({ id, unit, name, short }) => ({ id, unit, name, short }));
+        result.venues = p.venues.map(({ id, unit, name, short }) => ({
+          id,
+          unit,
+          name,
+          short,
+        }));
         if (app === 'layout') {
           const venues = {};
           for (const { id } of result.venues) {
             const entry = p.ip?.venues?.[id];
-            if (entry) venues[id] = { form: entry.form, groups: entry.groups, level: entry.level };
+            if (entry)
+              venues[id] = {
+                form: entry.form,
+                groups: entry.groups,
+                level: entry.level,
+              };
           }
-          result.plan = { name: p.name, revision: p.revision, venues: result.venues, ip: { venues } };
+          result.plan = {
+            name: p.name,
+            revision: p.revision,
+            venues: result.venues,
+            ip: { venues },
+          };
         }
       }
     }
@@ -218,7 +255,10 @@ export async function suiteRequest(school, request, identity, app, action) {
       (sessionId && school.lookupSession(sessionId, app)?.email !== user.email)
     )
       return fail('Session expired.', 401);
-    return json(school.ctx.storage.transactionSync(() => school.suite.run(app, action, user, body)));
+    if (app === 'roster' && action === 'whatsapp' && body) return json(await whatsapp(school, user, body));
+    const result = school.ctx.storage.transactionSync(() => school.suite.run(app, action, user, body));
+    if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
+    return json(result);
   } catch (e) {
     return e instanceof Problem ? fail(e.message, e.status) : fail('Unable to process request.', 400);
   }

@@ -1,3 +1,4 @@
+import { nextDispatch, dispatch } from './wa.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
 import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
@@ -15,7 +16,10 @@ import { Contacts, contactsFetch } from './contacts.mjs';
 import { Store, operations } from './store.mjs';
 
 const json = (body, status = 200) =>
-  Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
+  Response.json(body, {
+    status,
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
 const fail = (error, status) => json({ error }, status);
 const prefix = '/deploy/api/';
 
@@ -115,7 +119,11 @@ export class School extends DurableObject {
   }
   state(user, data = this.store.read(user)) {
     return user.role === 'admin'
-      ? { ...data, googleClientId: this.env.GOOGLE_CLIENT_ID, access: this.members.read() }
+      ? {
+          ...data,
+          googleClientId: this.env.GOOGLE_CLIENT_ID,
+          access: this.members.read(),
+        }
       : data;
   }
   createSession(id, email, challenge, exp, contacts = false) {
@@ -185,7 +193,12 @@ export class School extends DurableObject {
       }
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ sessionId, email: user.email, clientId, expires: exp * 1000 });
+      server.serializeAttachment({
+        sessionId,
+        email: user.email,
+        clientId,
+        expires: exp * 1000,
+      });
       this.sendLocks();
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -252,7 +265,11 @@ export class School extends DurableObject {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const session = ws.deserializeAttachment();
       if (session?.expires > Date.now() && session.until > Date.now() && session.lock) {
-        active.push({ ...session.lock, email: session.email, clientId: session.clientId });
+        active.push({
+          ...session.lock,
+          email: session.email,
+          clientId: session.clientId,
+        });
       }
     }
     return active;
@@ -336,7 +353,7 @@ export class School extends DurableObject {
   }
 
   async scheduleExpiry() {
-    let next = Infinity;
+    let next = nextDispatch(this.sql, this.env);
     for (const ws of this.ctx.getWebSockets()) {
       const s = ws.deserializeAttachment();
       if (s?.lock && s.until > Date.now()) next = Math.min(next, s.until);
@@ -346,7 +363,11 @@ export class School extends DurableObject {
 
   async alarm() {
     this.sendLocks();
-    await this.scheduleExpiry();
+    try {
+      await dispatch(this);
+    } finally {
+      await this.scheduleExpiry();
+    }
   }
 
   webSocketClose(ws, code, reason) {

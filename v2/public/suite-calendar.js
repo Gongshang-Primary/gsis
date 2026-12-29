@@ -1,3 +1,5 @@
+import { calendarControls } from './suite-calendar-controls.js';
+import { disconnectCalendar } from './suite-calendar-google.js';
 import { button, el } from './ui.js';
 import {
   today,
@@ -241,6 +243,7 @@ export function mount(root, ctx) {
       'Weekly view',
       'Stats',
       'Parent view',
+      ...(ctx.data.calendars ? ['Google calendars'] : []),
       editor ? 'Submissions' : 'My submissions',
       ...(editor ? ['Published'] : []),
       ...(admin ? ['Year setup'] : []),
@@ -261,6 +264,7 @@ export function mount(root, ctx) {
     tools.replaceChildren(
       pick('Calendar year', [...new Set([...Object.keys(years), year])].sort(), year, changeYear),
     );
+    if (tab === 'Google calendars') return calendarControls({ board, ctx, year, draw });
     if (tab === 'Submissions' || tab === 'My submissions') {
       tools.replaceChildren(button('Propose event', propose));
       return submissions();
@@ -424,5 +428,11 @@ export function mount(root, ctx) {
     board.render('Calendar ' + tab, rows, fields, options);
   }
   draw();
-  return board;
+  return {
+    ...board,
+    destroy() {
+      disconnectCalendar();
+      board.destroy();
+    },
+  };
 }

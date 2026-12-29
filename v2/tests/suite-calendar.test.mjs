@@ -33,7 +33,7 @@ test('Calendar visible only after publish and never includes private draft notes
   const d = create(),
     live = structuredClone(d);
   validate(d, {}, admin);
-  assert.deepEqual(view(d, user), { years: {} });
+  assert.deepEqual(view(d, user).years, {});
   live.years[2027].published = snapshot(live.years[2027]);
   validate(live, d, power);
   const saved = structuredClone(live);
