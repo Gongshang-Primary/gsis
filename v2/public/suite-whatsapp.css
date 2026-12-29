@@ -545,7 +545,12 @@
     min-height: 44px;
     font-size: 16px;
   }
-  .wa-panel :is(.inbox-routing, .inbox-compose) button {
+  .wa-panel .inbox-routing button {
+    flex: 1 1 calc(50% - 6px);
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .wa-panel .inbox-compose button {
     flex: 1;
     white-space: normal;
   }

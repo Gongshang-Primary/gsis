@@ -4,7 +4,9 @@ import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
 async function setup(t, role = 'admin', inbox = true, windowMs = 300000) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
+  });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
   page.setDefaultTimeout(6000);
@@ -70,7 +72,7 @@ async function setup(t, role = 'admin', inbox = true, windowMs = 300000) {
   const calls = (op) =>
     page.evaluate((key) => window.calls.filter((row) => row[0] === key).map((row) => row[1]), op);
   const noOverflow = async () =>
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width);
   return { page, calls, btn, click, errors, noOverflow };
 }
 
@@ -203,6 +205,24 @@ test('Admin confirms archive, unarchive and removal for the selected unverified 
   await page.locator('.inbox-conversation').click();
   await page.getByText(/Unverified WhatsApp profile/).waitFor();
   await noOverflow();
+  for (const width of [360, 375]) {
+    await page.setViewportSize({ width, height: 760 });
+    await noOverflow();
+    assert.ok(
+      await page
+        .locator('.inbox-routing button')
+        .evaluateAll(
+          (buttons) =>
+            buttons.length >= 3 &&
+            buttons.every(
+              (button) =>
+                button.scrollWidth <= button.clientWidth &&
+                button.clientHeight >= 42 &&
+                getComputedStyle(button).whiteSpace === 'nowrap',
+            ),
+        ),
+    );
+  }
   for (const [action, label, archived] of [
     ['Archive', 'Archive conversation', false],
     ['Unarchive', 'Unarchive conversation', true],
