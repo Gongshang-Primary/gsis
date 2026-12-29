@@ -224,7 +224,7 @@ test('Explicit layers and verified baseline required, manual commitments count t
   d.policy.layers.reverse();
   assert.equal(auto(d).day.assignments[1].staffId, 'B');
 });
-test('Annual Given on updated entitlement is recomputed as each period fills', () => {
+test('Largest R gap and rotation supersede annual preferences and saved legacy rotate settings', () => {
   const d = baseline();
   d.staff[1].given = 0;
   d.staff[1].entitlement = 2;
@@ -233,7 +233,7 @@ test('Annual Given on updated entitlement is recomputed as each period fills', (
   d.policy.layers[2].spiral = false;
   assert.deepEqual(
     auto(d).day.assignments.map((a) => a.staffId),
-    ['B', 'C', 'C'],
+    ['B', 'C', 'B'],
   );
 });
 test('Wildcard exclusions and shared cover work across separate teacher lines at one venue', () => {
@@ -267,4 +267,47 @@ test('PAL locks each 3 period block without joining separate blocks', () => {
   locked.lessons[0].subject = 'PAL';
   locked.assignments.push({ origin: 'manual', staffId: 'C', demandId: schedule(locked).demands[1].id });
   assert.ok(auto(locked).day.assignments.every((a) => a.staffId === 'C'));
+});
+
+test('R is the remaining gap after protected commitments. Ties rotate before optional preferences.', () => {
+  const d = baseline();
+  d.lessons[0].periods = '1-6';
+  d.policy.layers[2].maxRelief = 6;
+  d.policy.layers[2].maxConsecutive = 6;
+  d.policy.layers[2].preferences = ['annualUtilisation'];
+  d.staff[1].quota = '5';
+  d.staff[2].quota = '3';
+  d.staff[1].annual = '99';
+  d.staff[2].annual = '1';
+  assert.deepEqual(
+    auto(d).day.assignments.map((a) => a.staffId),
+    ['B', 'B', 'C', 'B', 'C', 'B'],
+  );
+  d.assignments = [{ staffId: 'B', demandId: schedule(d).demands[0].id, origin: 'manual' }];
+  const replay = auto(d);
+  assert.equal(replay.day.assignments[0].origin, 'manual');
+  assert.deepEqual(
+    replay.day.assignments.map((a) => a.staffId),
+    ['B', 'B', 'C', 'B', 'C', 'B'],
+  );
+  d.staff.push(teacher('D', { quota: '1', group: 'FAJT' }));
+  assert.equal(auto(d).day.assignments[1].staffId, 'D');
+});
+test('Ad hoc receives first opportunity and levels Given without R quotas', () => {
+  const d = baseline();
+  d.staff.push(teacher('D', { group: 'Daily ad hoc', quota: '' }));
+  d.staff.push(teacher('E', { group: 'Daily ad hoc', quota: '' }));
+  d.staff[1].quota = '100';
+  d.lessons[0].periods = '1-4';
+  assert.deepEqual(
+    auto(d).day.assignments.map((a) => a.staffId),
+    ['D', 'E', 'D', 'E'],
+  );
+});
+test('CAJT starts in the FAJT and SRE layer, before higher EO gaps', () => {
+  const d = baseline();
+  d.staff[2].group = 'CAJT';
+  d.staff[2].quota = '1';
+  assert.deepEqual(d.policy.layers[1].groups, ['FAJT', 'CAJT', 'SRE']);
+  assert.equal(auto(d).day.assignments[0].staffId, 'C');
 });

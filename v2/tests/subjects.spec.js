@@ -45,8 +45,9 @@ test('editable subject names, fixed order, drafts, filtering and Excel', async (
   const book = new ExcelJS.Workbook();
   await book.xlsx.readFile(await (await event).path());
   const tab = book.worksheets[0];
-  expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Long name', 'Short name']);
-  expect(tab.getRow(2).values.slice(1)).toEqual(['1', 'Form Teacher Period', 'FTX']);
+  expect(tab.getRow(1).values.slice(1)).toEqual(['Order', 'Long name', 'Short name', '_PlanRowId']);
+  expect(tab.getColumn(4).hidden).toBe(true);
+  expect(tab.getRow(2).values.slice(1,4)).toEqual(['1', 'Form Teacher Period', 'FTX']);
   tab.getCell('B2').value = 'Form period';
   await button(page, 'Import Excel').click();
   await page.getByLabel('Workbook (.xlsx)', { exact: true }).setInputFiles({

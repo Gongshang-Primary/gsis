@@ -11,6 +11,7 @@ import {
 export const groups = [
   'EO',
   'FAJT',
+  'CAJT',
   'SRE',
   'Daily ad hoc',
   'HOD',
@@ -322,11 +323,15 @@ export function run(day, id, mode, at) {
       lines.push([d.period, d.classId, d.subject, gap.reason].join(' | '));
     }
   }
-  lines.push('', 'Selection policy');
+  lines.push(
+    '',
+    'Selection policy',
+    'Employment layers first. Largest remaining R gap then rotation. Daily ad hoc staff level Given first.',
+  );
   for (const l of day.policy.layers)
     lines.push(
       l.groups.join(', ') +
-        (l.spiral ? ' | level Given' : '') +
+        ' | R gap then rotation' +
         ' | daily ' +
         l.maxTotal +
         ' | relief ' +

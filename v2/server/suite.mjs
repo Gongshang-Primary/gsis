@@ -1,3 +1,4 @@
+import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
 import { readRoster, writeRoster } from './suite-roster-storage.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
@@ -63,6 +64,35 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
+function rosterInputs(sql, state, user) {
+  const authorised =
+    user.role === 'admin' || Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
+  if (!authorised) return {};
+  const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+  const plan = publication && JSON.parse(publication.data);
+  const inputs = quotaInputs(plan);
+  // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
+  const weeklyGivenByDate = {};
+  for (const [date, rows] of Object.entries(state.published || {})) {
+    const counts = {};
+    const visible =
+      user.role === 'admin' ||
+      state.visibility?.[date] === true ||
+      state.onDuty?.[date]?.includes(user.email);
+    if (!visible || rows.some((row) => row.cover && !row.coverStaffId)) {
+      weeklyGivenByDate[date] = null;
+      continue;
+    }
+    for (const row of rows)
+      if (row.cover && row.coverStaffId) counts[row.coverStaffId] = (counts[row.coverStaffId] || 0) + 1;
+    weeklyGivenByDate[date] = counts;
+  }
+  return {
+    quotaInputs: { ...inputs, weeklyGivenByDate, planName: plan?.name || '', revision: plan?.revision },
+    staff: inputs.staff.map(({ id, name }) => ({ id, ttbName: name })),
+  };
+}
+
 export class Suite {
   role(app, email) {
     if (!email) return openApps.has(app) ? 'user' : null;
@@ -110,12 +140,22 @@ export class Suite {
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Problem('Invalid data.');
       try {
-        if (handler.apply) data = handler.apply(data, previous, user, app);
+        if (app === 'roster' && Object.hasOwn(data, 'quotaSettings') && Object.keys(data).length === 1) {
+          if (role !== 'admin') throw new Problem('Only administrators can change R calculations.', 403);
+          data = { ...previous, quotaSettings: validateQuotaSettings(data.quotaSettings) };
+        } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
+        if (err instanceof Problem) throw err;
         throw new Problem(err.message);
       }
-      if (app === 'roster') writeRoster(this.sql, data);
+      if (app === 'roster') {
+        if (Object.keys(body.data).length !== 1 || !Object.hasOwn(body.data, 'quotaSettings')) {
+          if (JSON.stringify(data.quotaSettings) !== JSON.stringify(previous.quotaSettings))
+            throw new Problem('Save R calculation settings separately.', 403);
+        }
+        writeRoster(this.sql, data);
+      }
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
       if (new TextEncoder().encode(raw).length > 1800000)
         throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
@@ -128,7 +168,11 @@ export class Suite {
         Date.now(),
         'save',
       );
-      return { revision: revision + 1, data: handler.view ? handler.view(data, user, app) : data };
+      return {
+        revision: revision + 1,
+        ...(app === 'roster' ? rosterInputs(this.sql, data, user) : {}),
+        data: handler.view ? handler.view(data, user, app) : data,
+      };
     }
     if (action !== 'state' || body) throw new Problem('Unknown operation.', 404);
     const result = {
@@ -139,22 +183,18 @@ export class Suite {
     };
     if (role === 'admin') {
       result.access = directory.read();
-      if (app === 'roster' && (role === 'admin' || Object.keys(result.data.onDuty || {}).length))
+      if (app === 'roster')
         result.adminEmails = result.access.members.filter((m) => m.role === 'admin').map((m) => m.email);
       result.history = this.sql
         .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
         .toArray();
     }
-    if (['layout', 'venues', 'calendar'].includes(app) || (app === 'roster' && role !== 'user')) {
+    if (app === 'roster') Object.assign(result, rosterInputs(this.sql, previous, user));
+    if (['layout', 'venues', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
         const p = JSON.parse(snapshot.data);
-        if (app === 'roster' && (role === 'admin' || Object.keys(result.data.onDuty || {}).length))
-          result.staff = p.teachers
-            .filter((t) => t.status === 'Deploy')
-            .map((t) => ({ id: t.staffId || t.id, ttbName: t.ttbName }));
-        if (['venues', 'layout', 'calendar'].includes(app))
-          result.venues = p.venues.map(({ id, unit, name, short }) => ({ id, unit, name, short }));
+        result.venues = p.venues.map(({ id, unit, name, short }) => ({ id, unit, name, short }));
         if (app === 'layout') {
           const venues = {};
           for (const { id } of result.venues) {

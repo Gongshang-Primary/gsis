@@ -28,7 +28,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
    let mounted;
    window.start=(user,data)=>{
      mounted?.destroy();
-     const ctx={data,user,staff:[],save:async data=>{ctx.data=await window.store(data,user)},status:text=>document.querySelector('#status').textContent=text};
+     const ctx={data,user,staff:[],quotaInputs:{weeklyGivenByDate:{},headcount:1,average:10,demand:10,staff:[{id:'t1',name:'Sensitive teacher',employment:'Full time',offload:0,teaching:10,form:2,pd:2,duties:0,other:0}]},save:async data=>{ctx.data=await window.store(data,user)},status:text=>document.querySelector('#status').textContent=text};
      mounted=mount(root,ctx);
    };
    window.start({email:'roster@gsps.edu.sg',role:'admin'},{});
@@ -89,7 +89,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await confirm();
   assert.equal(doc.days['2099-09-09'].staff.length, 0);
   assert.equal(doc.policy.layers.length, 1);
-  assert.equal(doc.policy.layers[0].groups.length, 10);
+  assert.equal(doc.policy.layers[0].groups.length, 11);
   await click('Publish');
   await confirm('Publish');
   assert.ok(doc.visibility['2099-09-09']);
@@ -97,6 +97,10 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await confirm('Hide roster');
   assert.deepEqual(view(doc, viewer).published, {});
   await page.evaluate(([user, data]) => window.start(user, data), [viewer, view(doc, viewer)]);
+  await click('Relief calculations');
+  assert.doesNotMatch(await page.locator('main').innerText(), /Sensitive teacher|Apply R|Apply settings/);
+  assert.ok((await page.getByLabel('Preparation and marking SIUE %').isEditable()) === false);
+  await click('Relief');
   await click('Request relief');
   await field('Periods').fill('1-3');
   await field('Operational note (optional)').fill('Test');
@@ -134,7 +138,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await click('Close');
   await click('On duty SMC');
   const power = { email: 'smc@gsps.edu.sg', role: 'power' };
-  await field('Power User email addresses, separated by commas').fill(power.email);
+  await field('School email addresses, separated by commas').fill(power.email);
   await confirm();
   await page.evaluate(([user, data]) => window.start(user, data), [power, view(doc, power)]);
   assert.doesNotMatch(
@@ -142,7 +146,8 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
     /Approve|Decline|Publish|Auto relief|Today Only/,
   );
   await click('System config');
-  await confirm();
+  assert.ok(await field('Number of layers').isDisabled());
+  await click('Close');
   await click('Request relief');
   await confirm('Submit request');
   assert.equal(doc.requests.at(-1).by, power.email);
@@ -155,5 +160,16 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await page.getByLabel('Roster date').fill(source);
   assert.doesNotMatch(await page.locator('main').innerText(), /Base teacher|Duty only|Publish/);
   assert.equal(doc.days[next].staff.length, 2);
+  await click('On duty SMC');
+  await field('School email addresses, separated by commas').fill(viewer.email);
+  await confirm();
+  await page.evaluate(([user, data]) => window.start(user, data), [viewer, view(doc, viewer)]);
+  await click('Relief calculations');
+  assert.match(await page.locator('main').innerText(), /Sensitive teacher/);
+  assert.doesNotMatch(await page.locator('main').innerText(), /Apply settings/);
+  await click('Apply R');
+  await field('Add missing teachers').check();
+  await confirm('Confirm apply R');
+  assert.equal(doc.days[source].staff.find((s) => s.id === 't1').quota, '36');
   assert.deepEqual(errors, []);
 });

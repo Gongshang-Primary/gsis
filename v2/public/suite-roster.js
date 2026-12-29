@@ -1,3 +1,4 @@
+import { quotaView } from './suite-quota.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
 import {
@@ -81,7 +82,7 @@ export function mount(root, ctx) {
     structuredClone(
       ctx.data.days?.[date] || { ...emptyDay(date), ...(ctx.data.policy ? { policy: ctx.data.policy } : {}) },
     );
-  const canPublish = (d = date) => admin || (power && ctx.data.onDuty?.[d]?.includes(ctx.user.email));
+  const canPublish = (d = date) => admin || !!ctx.data.onDuty?.[d]?.includes(ctx.user.email);
   const requestPayload = () =>
     canPublish()
       ? data()
@@ -469,6 +470,7 @@ export function mount(root, ctx) {
           'Runs',
           'Archive',
         ];
+    tabs.push('Relief calculations');
     if (!tabs.includes(tab)) tab = 'Relief';
     ui.tabs.replaceChildren(
       ...tabs.map((t) =>
@@ -498,24 +500,52 @@ export function mount(root, ctx) {
     if (!viewer) ctx.status(tab + ' · ' + date);
     if (tab === 'Manage ad hoc relief') return editRows('staff', true);
     if (tab === 'My requests' || tab === 'Requests') return requests();
-    if (viewer) {
-      ui.tools.append(button('Request relief', request));
-      if (power)
-        ui.tools.append(
-          button('System config', () => {
-            const config = emptyDay(date);
-            if (ctx.data.policy) config.policy = structuredClone(ctx.data.policy);
-            editSetting(
-              config,
-              async ({ policy }) => {
-                await ctx.save({ policy });
-                render();
-                ctx.status('Defaults saved for new dates.');
-              },
-              true,
+    if (tab === 'Relief calculations')
+      return quotaView({ ctx, ui, day, admin, visible: !viewer, save, render });
+    if (tab === 'Relief' && (admin || power)) {
+      ui.tools.append(
+        button('On duty SMC', () => {
+          const m = modal('On duty SMC · ' + date);
+          m.add(
+            el(
+              'p',
+              'Choose individual school accounts. Each selected officer may see and change proposals for this date and show or hide the published roster.',
+            ),
+          );
+          const emails = m.field(
+            'School email addresses, separated by commas',
+            (ctx.data.onDuty?.[date] || []).join(', '),
+          );
+          const chosen = el('div', null, 'toolbar');
+          function refresh() {
+            const selected = [...new Set(asList(emails.value.toLowerCase()))];
+            chosen.replaceChildren(
+              ...selected.map((email) =>
+                button(email + ' ×', () => {
+                  emails.value = selected.filter((x) => x !== email).join(', ');
+                  refresh();
+                }),
+              ),
             );
-          }),
-        );
+          }
+          emails.oninput = refresh;
+          refresh();
+          m.add(chosen);
+          m.submit('Save changes', async () => {
+            const onDuty = structuredClone(ctx.data.onDuty || {});
+            onDuty[date] = [...new Set(asList(emails.value.toLowerCase()))];
+            await ctx.save({ onDuty });
+            render();
+          });
+          m.show();
+        }),
+      );
+    }
+    if (viewer) {
+      ui.tools.append(
+        button('Request relief', request),
+        button('System config', () => editSetting(day, null, true)),
+      );
       const rows = ctx.data.published?.[date] || [];
       ui.render('Published relief', rows, reportColumns);
       ctx.status(rows.length + ' published periods' + (power ? ' · Off duty' : ''));
@@ -727,7 +757,19 @@ export function mount(root, ctx) {
         ),
       );
     ui.tools.append(
-      button('Settings', () => editSetting(day, (current, defaults) => save(current, null, false, defaults))),
+      admin
+        ? button('Settings', () =>
+            editSetting(day, (current, defaults) => save(current, null, false, defaults)),
+          )
+        : button('System config', () => editSetting(day, null)),
+      button('Started periods', () =>
+        form(
+          'Exclude started periods',
+          [['started', 'Periods', 'text', { placeholder: pHint }]],
+          { started: day.started },
+          ({ started }) => save({ ...day, started }),
+        ),
+      ),
       button('Copy day', () => copyDialog(ctx.data, day, save, admin)),
       ...(canPublish()
         ? [
@@ -744,22 +786,6 @@ export function mount(root, ctx) {
           ]
         : []),
     );
-    if (admin)
-      ui.tools.append(
-        button('On duty SMC', () =>
-          form(
-            'On duty SMC · ' + date,
-            [['emails', 'Power User email addresses, separated by commas']],
-            { emails: (ctx.data.onDuty?.[date] || []).join(', ') },
-            async ({ emails }) => {
-              const next = data();
-              (next.onDuty ??= {})[date] = [...new Set(asList(emails.toLowerCase()))];
-              await ctx.save(next);
-              render();
-            },
-          ),
-        ),
-      );
     if (canPublish() && ctx.data.published?.[date]) {
       const label = visible() ? 'Hide roster' : 'Show roster';
       ui.tools.append(

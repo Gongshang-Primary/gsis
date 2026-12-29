@@ -96,7 +96,18 @@ function choices(subjects, picked, label, save) {
 }
 
 export function editSetting(day, save, defaultsOnly = false) {
-  const policy = day.policy;
+  const readonly = !save;
+  const policy = structuredClone(day.policy);
+  day = { ...day, policy };
+  function lockFields() {
+    if (!readonly) return;
+    for (const control of body.querySelectorAll('button,input,select')) {
+      if (control.getAttribute('aria-label') === 'Choose layer') continue;
+      control.disabled = true;
+    }
+    for (const node of body.querySelectorAll('[draggable]')) node.draggable = false;
+    for (const node of body.querySelectorAll('.roster-layer,.roster-pref')) node.ondrop = null;
+  }
   const dialog = modal(defaultsOnly ? 'System config · Defaults' : 'System config · ' + day.date, true);
   const nav = row(),
     body = el('div', null, 'roster-body');
@@ -190,7 +201,7 @@ export function editSetting(day, save, defaultsOnly = false) {
       selected,
       (v) => {
         selected = Number(v);
-        showRules();
+        changeSection('Layer rules');
       },
     );
     const limits = join(
@@ -202,11 +213,11 @@ export function editSetting(day, save, defaultsOnly = false) {
     );
     const prefs = el('div');
     const enable = new Set(layer.preferences);
-    let order = unique([...(layer.preferenceOrder || layer.preferences), ...PREFERENCES]).filter((k) =>
-      PREFERENCES.includes(k),
+    let order = unique([...(layer.preferenceOrder || layer.preferences), ...PREFERENCES]).filter(
+      (k) => PREFERENCES.includes(k) && k !== 'rotation',
     );
     function refresh() {
-      layer.preferenceOrder = order;
+      layer.preferenceOrder = [...order, ...PREFERENCES.filter((k) => k === 'rotation')];
       layer.preferences = order.filter((key) => enable.has(key));
       prefs.replaceChildren(
         ...order.map((key, i) => {
@@ -299,7 +310,7 @@ export function editSetting(day, save, defaultsOnly = false) {
       el('h3', 'Maximum periods'),
       limits,
       el('p', 'Leave a maximum blank to remove that limit.'),
-      check('Rotate before repeats', layer.spiral, (v) => (layer.spiral = v)),
+      el('p', 'Apply the R gap and rotation before the enabled preferences.'),
       el('h3', 'Same relief teacher for consecutive periods'),
       rules,
       el('h3', 'Business preferences'),
@@ -309,7 +320,7 @@ export function editSetting(day, save, defaultsOnly = false) {
       ),
       prefs,
       button('Restore default order', () => {
-        order = [...PREFERENCES];
+        order = PREFERENCES.filter((k) => k !== 'rotation');
         refresh();
       }),
     );
@@ -472,6 +483,7 @@ export function editSetting(day, save, defaultsOnly = false) {
       ...Object.keys(sections).map((n) => button(n, () => changeSection(n), n === section ? 'primary' : '')),
     );
     sections[section]();
+    lockFields();
     body.scrollTop = 0;
   }
   for (const tag of tags.map(groupKey))
@@ -484,11 +496,13 @@ export function editSetting(day, save, defaultsOnly = false) {
     check('Use these rules for new dates too', true, (v) => (useAsDefault = v)),
     el('small', 'Other saved dates stay unchanged. Started periods apply to this date only.'),
   );
-  dialog.add(defaultsOnly ? el('p', 'These rules apply to new dates. Saved dates stay unchanged.') : scope);
-  dialog.submit('Save changes', async () => {
-    periods(day.started);
-    await save(day, useAsDefault);
-  });
+  dialog.add(readonly ? el('p', 'Only administrators can change these rules.') : scope);
+  if (!readonly)
+    dialog.submit('Save changes', async () => {
+      periods(day.started);
+      for (const l of lines()) l.spiral = true;
+      await save(day, useAsDefault);
+    });
   dialog.show();
   body.closest('dialog').classList.add('roster-settings');
 }

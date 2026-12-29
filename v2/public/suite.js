@@ -47,6 +47,10 @@ async function start() {
       try {
         const saved = await api('save', { expectedActor: user.email, revision: ctx.revision, data });
         ctx.data = saved.data;
+        if (app === 'roster') {
+          ctx.quotaInputs = saved.quotaInputs;
+          ctx.staff = saved.staff || [];
+        }
         ctx.revision = saved.revision;
         status('Saved');
       } catch (e) {

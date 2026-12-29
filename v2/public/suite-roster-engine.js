@@ -1,6 +1,6 @@
 // Based on v1/allocator/index.mjs, with V0.9 annual utilisation ranking.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/3';
+export const ENGINE_VERSION = 'gsis-layered/4';
 export const PREFERENCES = Object.freeze([
   'annualUtilisation',
   'dailyCapacity',
@@ -62,7 +62,7 @@ export function defaultPolicy() {
     version: 'initial/1',
     layers: [
       layer(1, ['dailyAdhoc'], true),
-      layer(2, ['FAJT', 'SRE'], true),
+      layer(2, ['FAJT', 'CAJT', 'SRE'], true),
       layer(3, ['EO', 'HOD', 'JnrKP', 'TLs', 'BT', 'UT', '4/5'], true),
     ],
     noReliefSubjects: ['PD*', 'BLK*', 'BLOCK', 'IMP', 'RRP', 'SDR', 'CCE-EL'],
@@ -511,6 +511,14 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       .map((d) => [d.id, d]),
   );
   const staff = s.staff.map((p) => ({ ...p, layer: resolveLayer(p, policy) }));
+  // An opening quota is already net of earlier dates. Subtract today's
+  // retained and new charges once. Ad hoc has no quota, so rank by fewest
+  // duties within its pool. The pool goes first in a mixed priority layer.
+  const priority = (p, state) =>
+    p.dailyAdhoc && !p.hasBaseline
+      ? Number.MAX_SAFE_INTEGER - state.rel.length
+      : (quotaRemaining(p, state) ?? 0);
+  for (const a of assigned) rotation.set(a.staffId, ++pickNumber);
   const assignedDuty = (p, d, layer, round, key) => ({
     id: `auto:${s.runId}:${d.id}`,
     demandId: d.id,
@@ -627,11 +635,14 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
           p,
           values,
           round: check.state.rel.length,
+          gap: priority(p, check.state),
           requiredLength,
         });
     }
     candidates.sort((a, b) => {
-      if (layer.spiral && a.round !== b.round) return a.round - b.round;
+      if (a.gap !== b.gap) return b.gap - a.gap;
+      const turn = rotation.get(a.p.staffId) - rotation.get(b.p.staffId);
+      if (turn) return turn;
       for (const key of layer.preferences) {
         for (let i = 0; i < a.values[key].length; i++) {
           const diff = a.values[key][i] - b.values[key][i];
@@ -652,9 +663,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     // A group's eligibility can only shrink as assignments are added.
     const members = staff.filter((p) => p.layer === layer.id);
     if (!members.length) continue;
-    const counts = new Map(
-      members.map((p) => [p.staffId, assigned.filter((a) => a.staffId === p.staffId).length]),
-    );
+    const gaps = new Map(members.map((p) => [p.staffId, priority(p, stateFor(p, assigned, policy))]));
     const units = unitsFor([...remaining.values()], layer, assigned).sort(
       (a, b) => a.demands[0].period - b.demands[0].period || (a.demands[0].id > b.demands[0].id ? 1 : -1),
     );
@@ -663,12 +672,14 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     for (const d of remaining.values()) active.set(d.period, (active.get(d.period) || 0) + 1);
     const open = new Set(units);
     const blocked = new Map(units.map((u) => [u, new Set()]));
-    // Workers in an earlier round have first choice of all remaining
-    // vacancies. A completed block moves its owner on by the block size.
+    // Keep the largest eligible gap first, then choose the least recently
+    // used staff member in that cohort. A block consumes its entire length.
     while (open.size && !exhausted) {
-      const round = layer.spiral ? Math.min(...counts.values()) : 0;
-      if (!Number.isFinite(round)) break;
-      const cohort = layer.spiral ? members.filter((p) => counts.get(p.staffId) === round) : members;
+      const largest = Math.max(...gaps.values());
+      if (!Number.isFinite(largest)) break;
+      const tied = members.filter((p) => gaps.get(p.staffId) === largest);
+      const turn = Math.min(...tied.map((p) => rotation.get(p.staffId)));
+      const cohort = tied.filter((p) => rotation.get(p.staffId) === turn);
       let choice;
       for (const unit of open) {
         const skip = blocked.get(unit);
@@ -685,12 +696,10 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
           choice = { unit, candidate: list[0] };
           break;
         }
-        if (!layer.spiral) open.delete(unit);
       }
       if (exhausted) break;
       if (!choice) {
-        if (!layer.spiral) break;
-        for (const p of cohort) counts.set(p.staffId, Infinity);
+        for (const p of cohort) gaps.set(p.staffId, -Infinity);
         continue;
       }
       const { unit, candidate: c } = choice;
@@ -702,7 +711,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         if (!active.get(d.period))
           for (const entry of capacityCache.values()) entry.eligiblePeriodSet?.delete(d.period);
       }
-      counts.set(c.p.staffId, c.round + unit.demands.length);
+      gaps.set(c.p.staffId, Math.max(0, c.gap - unit.demands.length));
       rotation.set(c.p.staffId, ++pickNumber);
       capacityCache.delete(c.p.staffId);
       audit.push({

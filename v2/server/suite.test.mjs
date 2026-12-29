@@ -103,3 +103,42 @@ test('LORD school users book but cannot change inventory or see private details 
     /open booking/,
   );
 });
+
+test('R uses published staff only, settings are visible to school and only admin can save settings', async (t) => {
+  const { defaultQuotaSettings } = await import('../public/roster-quota.js');
+  const s = fixture(t);
+  const settings = { ...defaultQuotaSettings(), siuePercent: 175 };
+  const save = (actor, data, revision = 0) =>
+    s.run('roster', 'save', actor, { data, revision, expectedActor: actor.email });
+  const power = { email: 'officer@gsps.edu.sg', role: 'power' };
+  s.members.get('roster').write(admin.email, power.email, null, 'power');
+  assert.throws(() => save(user, { quotaSettings: settings }), /administrators/);
+  assert.throws(() => save(power, { quotaSettings: settings }), /administrators/);
+  assert.throws(() => save(admin, { quotaSettings: { ...settings, weeklyPeriods: -2 } }), /positive/);
+  const saved = save(admin, { quotaSettings: settings });
+  assert.equal(saved.data.quotaSettings.siuePercent, 175);
+  assert.deepEqual(saved.quotaInputs.staff, []);
+  const person = {
+    id: crypto.randomUUID(),
+    staffId: crypto.randomUUID(),
+    ttbName: 'Example',
+    status: 'Deploy',
+  };
+  s.sql.exec(
+    'INSERT INTO publications VALUES(?)',
+    JSON.stringify({ name: 'UAT', revision: 2, teachers: [person] }),
+  );
+  const state = (actor) => s.run('roster', 'state', actor);
+  assert.equal(state(admin).quotaInputs.staff[0].id, person.staffId);
+  for (const actor of [power, user]) {
+    const read = state(actor);
+    assert.equal(read.data.quotaSettings.siuePercent, 175);
+    assert.equal(read.quotaInputs, undefined);
+    assert.doesNotMatch(JSON.stringify(read), /Example/);
+  }
+  save(power, { onDuty: { '2027-01-05': [user.email] } }, 1);
+  assert.equal(state(user).quotaInputs.staff[0].id, person.staffId);
+  assert.equal(state(power).quotaInputs, undefined);
+  save(power, { onDuty: {} }, 2);
+  assert.equal(state(user).quotaInputs, undefined);
+});

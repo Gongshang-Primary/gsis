@@ -1,0 +1,279 @@
+import { button, el, modal } from './ui.js';
+import { plusDays } from './suite-calendar-ui.js';
+import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas } from './roster-quota.js';
+import { groups } from './suite-roster-policy.js';
+
+const round = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : '');
+const known = (v) => v !== null && v !== undefined && v !== '';
+const key = (v) => v.trim().toLowerCase();
+const stat = (label, value) => el('span', label + ' ' + (known(value) ? value : 'Unavailable'));
+
+export function quotaPreview(rows, day, history, { add = false, overwrite = false } = {}) {
+  const target = structuredClone(day),
+    entries = [];
+  const byId = new Map(target.staff.map((r) => [r.id, r]));
+  const names = new Set(target.staff.map((r) => key(r.name)));
+  const first = plusDays(day.date, -((new Date(day.date).getUTCDay() + 6) % 7));
+  const prior = new Map();
+  let unknown = false,
+    changes = 0;
+  // Use only the latest publication per date. The engine subtracts today's allocations itself.
+  for (let date = first; date < day.date; date = plusDays(date, 1)) {
+    if (!Object.hasOwn(history, date)) continue;
+    if (!history[date]) {
+      unknown = true;
+      continue;
+    }
+    for (const [id, n] of Object.entries(history[date])) prior.set(id, (prior.get(id) || 0) + n);
+  }
+  for (const r of rows) {
+    const person = byId.get(r.id),
+      count = prior.get(r.id) || 0;
+    const entry = {
+      name: r.name,
+      current: person?.quota ?? '',
+      weekly: r.quota ?? '',
+      given: unknown ? '' : count,
+      opening: '',
+      status: '',
+    };
+    entries.push(entry);
+    if (!Number.isFinite(r.quota)) {
+      entry.status = r.reason || 'Unavailable';
+      continue;
+    }
+    if (unknown) {
+      entry.status = 'Missing publication IDs';
+      continue;
+    }
+    if (person?.group === 'Daily ad hoc' || person?.group === 'Excluded' || person?.baseline === false) {
+      entry.status = 'Outside baseline';
+      continue;
+    }
+    const value = String(Math.max(0, r.quota - count));
+    entry.opening = value;
+    if (person) {
+      if (known(person.quota) && Number(person.quota) === Number(value)) {
+        entry.status = 'Unchanged';
+        continue;
+      }
+      if (known(person.quota) && !overwrite) {
+        entry.status = 'Preserve existing';
+        continue;
+      }
+      entry.status = known(person.quota) ? 'Replace' : 'Set R';
+      person.quota = value;
+    } else {
+      if (names.has(key(r.name))) {
+        entry.status = 'Name already linked to a different ID';
+        continue;
+      }
+      if (!add) {
+        entry.status = 'Missing from Staff';
+        continue;
+      }
+      const group =
+        [r.employment, ...(r.employmentTags || [])].find(
+          (g) => groups.includes(g) && !['Daily ad hoc', 'Excluded', 'EO'].includes(g),
+        ) || 'EO';
+      const item = {
+        id: r.id,
+        name: r.name,
+        group,
+        baseline: true,
+        available: '',
+        quota: value,
+        given: '',
+        entitlement: '',
+        annual: '',
+      };
+      target.staff.push(item);
+      names.add(key(item.name));
+      byId.set(item.id, item);
+      entry.status = 'Add to Staff';
+    }
+    changes++;
+  }
+  return { day: target, entries, changes, unknown };
+}
+
+function preview(rows, day, inputs, save) {
+  const m = modal('Apply R · ' + day.date, true);
+  const notice = el(
+    'p',
+    'Weekly R less published cover from Monday through the previous day. Today’s relief counts separately. New teachers have blank availability. Check Staff before allocation.',
+  );
+  const options = el('div', null, 'roster-copy-options');
+  function choice(label) {
+    const field = el('input'),
+      wrap = el('label');
+    field.type = 'checkbox';
+    field.onchange = draw;
+    wrap.append(field, label);
+    options.append(wrap);
+    return field;
+  }
+  const add = choice('Add missing teachers'),
+    overwrite = choice('Replace existing R');
+  const summary = el('strong'),
+    grid = el('div', null, 'sheet-scroll');
+  grid.style.maxHeight = '40vh';
+  m.add(notice, options, summary, grid);
+  function current() {
+    return quotaPreview(rows, day, inputs.weeklyGivenByDate || {}, {
+      add: add.checked,
+      overwrite: overwrite.checked,
+    });
+  }
+  function draw() {
+    const result = current();
+    summary.textContent = result.unknown
+      ? 'Missing staff IDs in an earlier publication. Review weekly R manually.'
+      : result.changes + ' staff records will change.';
+    const sheet = el('table', null, 'sheet-grid');
+    const head = sheet.createTHead().insertRow();
+    for (const name of ['Teacher', 'Current R', 'Weekly R', 'Prior given', 'Calculated opening R', 'Action'])
+      head.append(el('th', name));
+    const body = sheet.createTBody();
+    for (const entry of result.entries) {
+      const tr = body.insertRow();
+      for (const value of [entry.name, entry.current, entry.weekly, entry.given, entry.opening, entry.status])
+        tr.append(el('td', value));
+    }
+    grid.replaceChildren(sheet);
+  }
+  draw();
+  m.submit('Confirm apply R', async () => {
+    const result = current();
+    if (!result.changes) throw Error('No records selected for change.');
+    await save(result.day);
+  });
+  m.show();
+}
+
+export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
+  const inputs = visible ? ctx.quotaInputs : null;
+  const settings = ctx.data.quotaSettings || defaultQuotaSettings();
+  const wrap = el('div');
+  wrap.style.width = '100%';
+  const heading = el('h2', 'Relief calculations');
+  const form = el('form');
+  const fields = el('div', null, 'toolbar');
+  const actions = el('div', null, 'toolbar');
+  const feedback = el('p', null, 'error');
+  feedback.setAttribute('role', 'alert');
+  const controls = [];
+  function control(name, key, special = false) {
+    const value = special ? settings.siuePercentBySpecialism[key] : settings[key];
+    const label = el('label', name);
+    const input = el('input');
+    input.type = 'number';
+    input.step = 'any';
+    input.min = 0;
+    input.value = value ?? '';
+    input.required = !special;
+    input.readOnly = !admin;
+    input.style.display = 'block';
+    input.style.width = '100%';
+    label.style.flex = '1 1 155px';
+    label.append(input);
+    fields.append(label);
+    controls.push({ input, key, special });
+  }
+  control('Full time weekly budget periods', 'weeklyPeriods');
+  control('4/5 budget fraction', 'fourFifthsFraction');
+  control('FAJT weekly budget periods', 'fajtWeeklyPeriods');
+  control('Weekly timetable window periods', 'timetablePeriods');
+  control('Preparation and marking SIUE %', 'siuePercent');
+  for (const label of ['PE', 'Art', 'Music']) control(label + ' SIUE %', label, true);
+  const apply = el('button', 'Apply settings', 'primary');
+  apply.type = 'submit';
+  const use = button('Apply R', () => preview(rows, day, inputs, save));
+  const reset = button('Reset fields', () => {
+    form.reset();
+    for (const { input, key, special } of controls)
+      input.value = (special ? settings.siuePercentBySpecialism[key] : settings[key]) ?? '';
+    use.disabled = false;
+    feedback.textContent = '';
+  });
+  if (admin) actions.append(apply, reset);
+  else actions.append(el('span', 'Administrators can change these settings.'));
+  if (visible && inputs?.staff?.length) actions.append(use);
+  form.oninput = () => {
+    use.disabled = true;
+    feedback.textContent = 'Apply settings or reset fields to use the saved figures.';
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!admin || apply.disabled) return;
+    apply.disabled = reset.disabled = use.disabled = true;
+    try {
+      const draft = defaultQuotaSettings();
+      for (const { input, key, special } of controls) {
+        if (special) draft.siuePercentBySpecialism[key] = input.value === '' ? null : Number(input.value);
+        else draft[key] = Number(input.value);
+      }
+      await ctx.save({ quotaSettings: validateQuotaSettings(draft) });
+      render();
+      ctx.status('Relief settings saved. Apply R separately for the selected date.');
+    } catch (error) {
+      feedback.textContent = error.message;
+      apply.disabled = reset.disabled = false;
+    }
+  };
+  form.append(
+    fields,
+    el(
+      'p',
+      'Blank specialist SIUE uses the general rate. For multiple specialist rates, the lowest applies.',
+    ),
+    actions,
+    feedback,
+  );
+  const formula = el('details');
+  formula.open = true;
+  formula.append(
+    el('summary', 'Calculation formulas'),
+    el('p', 'Allowance = OFᵢ × average teaching periods. SIUE periods = (Tᵢ + allowance) × SIUE %.'),
+    el('p', 'Wᵢ = Tᵢ + allowance + SIUE periods + FTT + PD + duties + other non teaching periods.'),
+    el(
+      'p',
+      'Rᵢ = floor of (weekly budget − Wᵢ) × timetable factor, limited by remaining weekly capacity and never below zero. The timetable factor is the weekly window divided by the full time budget, or 1 for the FAJT budget.',
+    ),
+  );
+  wrap.append(heading, formula, form);
+  ui.tools.append(wrap);
+  if (!inputs?.staff?.length) {
+    wrap.append(
+      el(
+        'p',
+        visible
+          ? 'No published Deploy workload is available.'
+          : 'Teacher calculations are visible to administrators and the SMC on duty.',
+      ),
+    );
+    ui.render('Relief calculations', [], [['name', 'Teacher']]);
+    return;
+  }
+  const rows = calculateQuotas(inputs, settings);
+  const stats = el('div', null, 'toolbar');
+  stats.append(
+    stat('Teaching periods', round(inputs.demand)),
+    stat('Eligible headcount', inputs.headcount),
+    stat('Average', round(inputs.average)),
+    stat('Unavailable', rows.filter((r) => r.quota === null).length),
+  );
+  wrap.append(stats);
+  ui.render('Relief calculations', rows, [
+    ['name', 'Teacher'],
+    ['offload', 'OFᵢ', null, (r) => (known(r.offload) ? round(100 * r.offload) + '%' : '')],
+    ['teaching', 'Tᵢ'],
+    ['weight', 'Wᵢ', null, (r) => round(r.weight)],
+    ['form', 'FTT'],
+    ['pd', 'PD'],
+    ['duties', 'Duties'],
+    ['other', 'Other non teaching'],
+    ['quota', 'Rᵢ', (r) => el('strong', r.quota ?? 'Unavailable'), (r) => r.quota ?? 'Unavailable'],
+    ['details', 'Details', null, (r) => r.reason || r.details],
+  ]);
+}

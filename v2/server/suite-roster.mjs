@@ -1,12 +1,13 @@
 import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
-import { validatePolicy } from '../public/suite-roster-engine.js';
+import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
   !Number.isNaN(Date.parse(d)) &&
   new Date(d).toISOString().slice(0, 10) === d;
 const schoolEmail = (email) => typeof email === 'string' && /^[-._a-z0-9]+@gsps\.edu\.sg$/.test(email);
 const canPublish = (user, previous, date) =>
-  user.role === 'admin' || (user.role === 'power' && previous.onDuty?.[date]?.includes(user.email));
+  user.role === 'admin' ||
+  (['user', 'power'].includes(user.role) && previous.onDuty?.[date]?.includes(user.email));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function reports(data) {
   return (data?.runs ?? []).map(({ id, text }) => ({ id, text }));
@@ -31,18 +32,26 @@ export function view(data, user) {
     }));
   }
   const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
-  if (user.role !== 'power') return { published, requests };
+  const settings = {
+    ...(data.policy ? { policy: data.policy } : {}),
+    ...(data.quotaSettings ? { quotaSettings: data.quotaSettings } : {}),
+  };
+  if (user.role === 'user' && !Object.keys(data.onDuty || {}).some(onDuty))
+    return { published, requests, ...settings };
   const datedMap = (source) =>
     Object.fromEntries(Object.entries(source || {}).filter(([date]) => onDuty(date)));
   return {
     published,
     requests,
-    ...(data.policy ? { policy: data.policy } : {}),
-    onDuty: Object.fromEntries(
-      Object.keys(data.onDuty || {})
-        .filter(onDuty)
-        .map((date) => [date, [user.email]]),
-    ),
+    ...settings,
+    onDuty:
+      user.role === 'power'
+        ? data.onDuty || {}
+        : Object.fromEntries(
+            Object.keys(data.onDuty || {})
+              .filter(onDuty)
+              .map((date) => [date, [user.email]]),
+          ),
     days: datedMap(data.days),
     visibility: datedMap(data.visibility),
     runs: (data.runs || []).filter((r) => onDuty(r.date)),
@@ -101,18 +110,20 @@ function requestChanges(next, previous, user, scope = 'full') {
   return [...old.map((r) => updates.get(r.id) || r), ...requests.slice(prior.length)];
 }
 
-// Power users receive only dates explicitly assigned by an administrator.
+// Ordinary users and power users only see proposals on their assigned dates.
 // Merge their projection into the canonical document before independent
 // validation. Hidden records never depend on a client round trip.
-function mergePower(next, previous, user) {
+function mergeDuty(next, previous, user) {
   const scoped = view(previous, user);
   requireThat(
-    Object.keys(next).every((k) => k === 'policy' || Object.hasOwn(scoped, k)) &&
-      same(next.onDuty || {}, scoped.onDuty),
-    'Only administrators can manage duty assignments and storage.',
+    Object.keys(next).every((k) => Object.hasOwn(scoped, k)) &&
+      (user.role === 'power' || same(next.onDuty || {}, scoped.onDuty || {})) &&
+      (next.policy === undefined || same(next.policy, scoped.policy)) &&
+      (next.quotaSettings === undefined || same(next.quotaSettings, scoped.quotaSettings)),
+    'Only administrators can edit business rules or R calculations. Only administrators and power users can schedule SMC.',
   );
   const merged = { ...previous };
-  if (next.policy !== undefined) merged.policy = next.policy;
+  if (user.role === 'power' && next.onDuty !== undefined) merged.onDuty = next.onDuty;
   if (next.requests) merged.requests = requestChanges(next, previous, user, 'projected');
   for (const key of ['days', 'published', 'visibility']) {
     merged[key] = { ...previous[key] };
@@ -153,17 +164,34 @@ function mergePower(next, previous, user) {
 
 export function apply(next, previous = {}, user) {
   const keys = Object.keys(next);
-  if (user.role === 'user' || (user.role === 'power' && keys.length === 1 && keys[0] === 'requests')) {
-    requireThat(keys.length === 1 && Array.isArray(next.requests), 'Only personal requests are editable.');
+  if (keys.length === 1 && keys[0] === 'onDuty') {
+    requireThat(
+      ['admin', 'power'].includes(user.role),
+      'Scheduling requires administrator or power access.',
+    );
+    const merged = { ...previous, onDuty: next.onDuty };
+    visibility(merged, previous, user);
+    return merged;
+  }
+  if (keys.length === 1 && keys[0] === 'policy') {
+    requireThat(
+      user.role === 'admin' && next.policy?.schemaVersion === 1,
+      'Only administrators can edit business rules.',
+    );
+    validatePolicy(next.policy);
+    return { ...previous, policy: next.policy };
+  }
+  if (keys.length === 1 && keys[0] === 'requests') {
+    requireThat(Array.isArray(next.requests), 'Expected personal requests.');
     return { ...previous, requests: requestChanges(next, previous, user, 'own') };
   }
-  if (user.role === 'power') {
-    if (keys.length === 1 && keys[0] === 'policy') {
-      requireThat(next.policy?.schemaVersion === 1, 'Invalid system settings.');
-      validatePolicy(next.policy);
-      return { ...previous, policy: next.policy };
-    }
-    next = mergePower(next, previous, user);
+  if (user.role === 'power' || user.role === 'user') {
+    requireThat(
+      user.role === 'power' ||
+        Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+      'Only assigned SMC staff can edit a roster.',
+    );
+    next = mergeDuty(next, previous, user);
   }
   validate(next, previous, user);
   return next;
@@ -172,10 +200,20 @@ function visibility(next, previous, user) {
   const duty = next.onDuty || {},
     admin = user.role === 'admin',
     visible = next.visibility || {};
-  requireThat(admin || same(duty, previous.onDuty || {}), 'Only administrators can schedule on duty SMC.');
+  requireThat(
+    admin || user.role === 'power' || same(duty, previous.onDuty || {}),
+    'Only administrators and power users can schedule on duty SMC.',
+  );
+  requireThat(
+    typeof duty === 'object' && !Array.isArray(duty) && next.onDuty !== null,
+    'Invalid SMC schedule.',
+  );
   for (const [date, emails] of Object.entries(duty))
     requireThat(
-      validDate(date) && Array.isArray(emails) && emails.every(schoolEmail),
+      validDate(date) &&
+        Array.isArray(emails) &&
+        new Set(emails).size === emails.length &&
+        emails.every(schoolEmail),
       'On duty SMC must have school accounts.',
     );
   for (const date of new Set([...Object.keys(visible), ...Object.keys(previous.visibility || {})])) {
@@ -212,7 +250,17 @@ function visibility(next, previous, user) {
   }
 }
 export function validate(next, previous = {}, user) {
-  requireThat(user.role === 'admin' || user.role === 'power', 'Only roster editors can save.');
+  requireThat(
+    user.role === 'admin' ||
+      user.role === 'power' ||
+      Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+    'Only roster editors can save.',
+  );
+  requireThat(
+    user.role === 'admin' ||
+      (same(next.policy, previous.policy) && same(next.quotaSettings, previous.quotaSettings)),
+    'Only administrators can change business rules and R calculations.',
+  );
   requestChanges(next, previous, user);
   if (next.policy !== undefined) {
     requireThat(next.policy?.schemaVersion === 1, 'Invalid policy.');
@@ -277,6 +325,10 @@ export function validate(next, previous = {}, user) {
     requireThat(
       canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
       'Editing this date requires the on duty SMC or an administrator.',
+    );
+    requireThat(
+      user.role === 'admin' || same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),
+      'Only administrators can edit business rules.',
     );
     if (added?.date !== date)
       for (const a of day.assignments)

@@ -1,3 +1,4 @@
+import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
 import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
 import { teacherFields } from '../public/teacher-policy.js';
@@ -88,6 +89,22 @@ export class School extends DurableObject {
     this.suite = ctx.storage.transactionSync(() => new Suite(this.sql, env));
     this.store = new Store(ctx.storage.sql);
     this.contacts = ctx.storage.transactionSync(() => new Contacts(this.sql, this.store, env));
+    this.uat =
+      !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') &&
+      ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
+    if (this.uat) ctx.storage.transactionSync(() => prepareWorkspace(this.store));
+  }
+
+  // Internal binding RPC only. Never exposed by the HTTP router.
+  priorDrafts() {
+    if (!this.ctx.id.equals(this.env.SCHOOL.idFromName('school'))) throw Error('Invalid migration source.');
+    return [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
+  }
+
+  async archiveOldWorkspace() {
+    if (this.sql.exec("SELECT step FROM workspace_setup WHERE step='prior plans'").toArray().length) return;
+    const plans = await this.env.SCHOOL.getByName('school').priorDrafts();
+    this.ctx.storage.transactionSync(() => saveEarlierPlans(this.sql, plans));
   }
 
   entryRole(email, contacts = false) {
@@ -173,6 +190,15 @@ export class School extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
     if (action === 'state' && request.method === 'GET') {
+      if (this.uat && user.role === 'admin') {
+        try {
+          await this.archiveOldWorkspace();
+        } catch {
+          return fail('Could not load earlier V2 plans into recovery. Refresh to retry.', 503);
+        }
+        if (this.entryRole(user.email) !== 'admin' || (sessionId && !this.lookupSession(sessionId)))
+          return fail('Session expired.', 401);
+      }
       const response = json(this.state(user));
       if (sessionId) response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;

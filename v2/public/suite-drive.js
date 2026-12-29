@@ -254,7 +254,7 @@ export async function setupRosterFolder(adminEmails = []) {
           { fields: 'id' },
           createOptions({
             id,
-            name: 'GSiS Roster · Published relief',
+            name: 'GSiS Auto Relief',
             mimeType: folderType,
             appProperties: { [rosterTag]: school },
           }),

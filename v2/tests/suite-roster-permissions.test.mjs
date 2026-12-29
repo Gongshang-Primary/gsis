@@ -107,7 +107,7 @@ test('Power projections omit private dates and restore evidence on every save', 
     folderId: 'Restricted_folder',
   };
   const projection = view(state, smc);
-  assert.doesNotMatch(JSON.stringify(projection), /"restricted|other@/i);
+  assert.doesNotMatch(JSON.stringify(projection), /"restricted/i);
   assert.equal(projection.published[off][0].cover, 'Public Cover');
   assert.deepEqual(projection.requests, [local, own]);
   assert.deepEqual(Object.keys(projection.days), [date]);
@@ -136,7 +136,7 @@ test('Power projections omit private dates and restore evidence on every save', 
     { days: { [secret]: emptyDay(secret) } },
     { visibility: { [off]: false } },
     { published: { [off]: [] } },
-    { onDuty: { [secret]: [smc.email] } },
+
     { requests: [req] },
     { runs: [{ date: secret, id }] },
     { archive: [{ date: secret, id }] },
@@ -147,7 +147,8 @@ test('Power projections omit private dates and restore evidence on every save', 
   const policy = structuredClone(duty.policy);
   policy.layers[1].maxRelief = 4;
   const offDuty = actor('offduty', 'power');
-  assert.deepEqual(apply({ policy }, state, offDuty), { ...state, policy });
+  assert.throws(() => apply({ policy }, state, offDuty));
+  assert.deepEqual(apply({ policy }, state, admin), { ...state, policy });
   assert.deepEqual(view(state, offDuty).days, {});
   assert.throws(() => apply({ policy }, state, teacher));
 });
@@ -182,4 +183,47 @@ test('On duty editor can allocate and publish while previous private evidence re
   assert.ok(!('coverStaffId' in view(final, other).published[date][0]));
   assert.deepEqual(final.runs, [old, next.report]);
   assert.throws(() => apply(projected, { ...base, onDuty: {} }, smc));
+});
+
+test('Admin alone edits R and layer policy. Power schedules individuals. Any scheduled account works only its date.', () => {
+  const policy = emptyDay(date).policy;
+  policy.layers[0].maxTotal = 10;
+  const quotaSettings = { maximum: 10 };
+  const start = { days: {}, runs: [], published: {}, policy, quotaSettings };
+  for (const user of [teacher, smc]) {
+    const read = view(start, user);
+    assert.deepEqual(read.policy, policy);
+    assert.deepEqual(read.quotaSettings, quotaSettings);
+    assert.throws(() => apply({ policy }, start, user));
+    assert.throws(() => apply({ ...read, quotaSettings: { maximum: 99 } }, start, user));
+  }
+  const shift = { onDuty: { [date]: [teacher.email, smc.email] } };
+  assert.throws(() => apply(shift, start, teacher));
+  assert.throws(() => apply({ onDuty: { [date]: ['outsider@example.com'] } }, start, smc));
+  assert.throws(() => apply({ onDuty: { [date]: [teacher.email, teacher.email] } }, start, admin));
+  const state = apply(shift, start, smc);
+  assert.deepEqual(view(state, smc).onDuty, shift.onDuty);
+  assert.deepEqual(view(state, teacher).onDuty, { [date]: [teacher.email] });
+  const day = { ...emptyDay(date), policy };
+  for (const user of [smc, teacher]) {
+    const doc = structuredClone(view(state, user));
+    doc.days[date] = day;
+    const saved = apply(doc, state, user);
+    assert.deepEqual(saved.days[date], day);
+    assert.deepEqual(saved.onDuty, state.onDuty);
+    assert.throws(() => apply({ ...doc, policy: emptyDay(date).policy }, state, user));
+    assert.throws(() => apply({ ...doc, days: { [date]: emptyDay(date) } }, state, user));
+    assert.throws(() => apply({ ...doc, days: { '2027-01-05': emptyDay('2027-01-05') } }, state, user));
+    doc.published[date] = [];
+    doc.visibility[date] = true;
+    doc.archive.push({ id, date, at, rows: [] });
+    const shown = apply(doc, saved, user);
+    assert.deepEqual(view(shown, actor('outside')).published, { [date]: [] });
+    doc.visibility[date] = false;
+    const hidden = apply(doc, shown, user);
+    assert.deepEqual(view(hidden, actor('outside')).published, {});
+    const revoked = apply({ onDuty: {} }, hidden, smc);
+    assert.throws(() => apply(doc, revoked, user));
+    assert.equal(view(revoked, user).days?.[date], undefined);
+  }
 });
