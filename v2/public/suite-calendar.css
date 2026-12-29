@@ -444,3 +444,20 @@ dialog:has(.cal-shift-config) form {
 .cal-save-error:empty, .cal-recurrence-days[hidden] { display: none; }
 .cal-editor .cal-recurrence { grid-column: 1 / -1; }
 @media print { .cal-local { display: none; } }
+.calendar-app .cal-parent-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.calendar-app .cal-parent-toggle::before {
+  content: '';
+  box-sizing: border-box;
+  width: 2em;
+  height: 1.15em;
+  border: 1px solid currentColor;
+  border-radius: 1em;
+  background: radial-gradient(circle at 28% center, currentColor 0.35em, transparent 0.38em);
+}
+.calendar-app .cal-parent-toggle[aria-pressed='true']::before {
+  background: radial-gradient(circle at 72% center, currentColor 0.35em, transparent 0.38em);
+}

@@ -35,11 +35,11 @@ export function calendarDays(year, { terms, events }) {
   const days = new Map();
   for (let date = year + '-01-01'; date.startsWith(year); date = plusDays(date, 1)) {
     const term = terms.find((t) => t.start <= date && date <= t.end);
-    const week = term && 1 + daysBetween(monday(term.start), monday(date)) / 7;
+    const week = term && (term.weekZero ? 0 : 1) + daysBetween(monday(term.start), monday(date)) / 7;
     days.set(date, {
       id: date,
       term: term?.name || '',
-      week: week ? 'W' + week + (week % 2 ? ' Odd' : ' Even') : '',
+      week: week === 0 ? 'W0' : week ? 'W' + week + (week % 2 ? ' Odd' : ' Even') : '',
       day: weekdays[dayIndex(date)],
       events: [],
     });
@@ -199,6 +199,7 @@ export function calendarGrid({
       }
       if (weekly)
         card.append(el('small', [event.lane, shiftLabel(current, event)].filter(Boolean).join(' · ')));
+      if (editor && event.hidden) card.append(el('small', 'Hidden from publication'));
       card.append(el('b', format.label(event)));
       format.event(card, event);
       const progress =

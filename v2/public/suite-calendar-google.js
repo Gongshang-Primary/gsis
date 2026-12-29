@@ -86,7 +86,7 @@ export function feed(publication, target, year) {
         id: 'gsis2' + target[0] + year + e.id.replaceAll('-', '').toLowerCase(),
         summary: !parent && e.tag ? '[' + e.tag + '] ' + title : title,
         ...(parent ? { description: e.parentDetails || '' } : {}),
-        location: e.venue || '',
+        location: parent && e.staffVenueOnly ? '' : e.venue || '',
         start: e.from ? date(e.start, e.from) : { date: e.start },
         end: e.to
           ? date(e.end, e.to)

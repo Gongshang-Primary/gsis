@@ -46,7 +46,7 @@ export function snapshot(entry) {
           active,
         })),
     }),
-    events: events.map(
+    events: events.filter(e => !e.hidden).map(
       ({
         id,
         title,
@@ -56,6 +56,7 @@ export function snapshot(entry) {
         to,
         lane,
         venue,
+        staffVenueOnly,
         parentText,
         parentDetails,
         audience,
@@ -72,6 +73,7 @@ export function snapshot(entry) {
         ...(shift && { shift }),
         ...(tag && { tag }),
         venue,
+        ...(staffVenueOnly && { staffVenueOnly: true }),
         parentText: audience === 'Staff' ? '' : parentText,
         ...(audience === 'Staff and parents' && parentDetails ? { parentDetails } : {}),
         audience,
