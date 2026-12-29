@@ -1,0 +1,141 @@
+// Rebase event edits only. Publication, Google sync and year setup always
+// require the exact reviewed revision. The server validates every retry.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const index = (rows) => new Map(rows.map((r) => [r.id, r]));
+function conflict(field) {
+  throw Error(
+    field + ' changed in another session. Copy your edits, then close and reopen the event to review.',
+  );
+}
+export function mergeEvents(base, edited, fresh) {
+  if (!edited.years || !same(Object.keys(base.years || {}), Object.keys(edited.years))) return null;
+  const result = structuredClone(fresh);
+  let changed = false;
+  for (const [year, entry] of Object.entries(edited.years)) {
+    const old = base.years[year],
+      target = result.years?.[year];
+    if (!target || !same({ ...entry, events: null }, { ...old, events: null })) return null;
+    const before = index(old.events),
+      mine = index(entry.events),
+      theirs = index(target.events);
+    for (const [id, row] of before) {
+      const draft = mine.get(id),
+        latest = theirs.get(id);
+      if (same(draft, row)) continue;
+      changed = true;
+      if (!draft) {
+        if (latest && !same(row, latest)) conflict(row.title);
+        theirs.delete(id);
+        continue;
+      }
+      if (!latest) conflict(row.title);
+      for (const [key, value] of Object.entries(draft)) {
+        if (value === row[key]) continue;
+        if (latest[key] !== row[key] && latest[key] !== value) conflict(row.title + ' (' + key + ')');
+        latest[key] = value;
+      }
+    }
+    for (const [id, row] of mine) {
+      if (before.has(id)) continue;
+      if (theirs.has(id)) conflict(row.title);
+      changed = true;
+      theirs.set(id, row);
+    }
+    target.events = [...theirs.values()];
+  }
+  return changed ? result : null;
+}
+
+export function liveCalendar(ctx, api, redraw) {
+  let socket,
+    retry,
+    pending = 0,
+    saving = false,
+    reading = false,
+    backoff = 1000;
+  const busy = () =>
+    saving ||
+    document.hidden ||
+    document.querySelector('dialog[open]') ||
+    document.activeElement?.matches('input, textarea, select, [contenteditable=true]');
+  function verify(state) {
+    if (state.user.email !== ctx.user.email || state.user.role !== ctx.user.role)
+      throw Error('Your Calendar access changed. Reload before editing.');
+    return state;
+  }
+  async function refresh() {
+    if (pending <= ctx.revision || reading || busy()) return;
+    reading = true;
+    try {
+      const latest = verify(await api('state'));
+      if (latest.revision > ctx.revision && !busy()) {
+        ctx.data = latest.data;
+        ctx.revision = latest.revision;
+        redraw();
+        ctx.status('Calendar updated');
+      }
+    } catch (e) {
+      ctx.status(e.message);
+      setTimeout(refresh, 10000);
+    } finally {
+      reading = false;
+    }
+  }
+  function connect() {
+    if (socket && socket.readyState < 2) return;
+    const url = new URL('./api/live', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(url);
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.type === 'signedOut') return location.replace('/v2/');
+      if (message.type !== 'calendar') return;
+      backoff = 1000;
+      pending = Math.max(pending, message.revision);
+      if (pending > ctx.revision && busy() && !saving)
+        ctx.status('New calendar changes will appear when you finish editing.');
+      refresh();
+    };
+    socket.onclose = () => {
+      clearTimeout(retry);
+      retry = setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, 30000);
+    };
+  }
+  document.addEventListener('close', refresh, true);
+  document.addEventListener('focusout', () => queueMicrotask(refresh));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      connect();
+      refresh();
+    }
+  });
+  connect();
+  return async (data) => {
+    if (saving) throw Error('Wait for the current save to finish.');
+    const save = (revision, data) => api('save', { expectedActor: ctx.user.email, revision, data });
+    saving = true;
+    try {
+      let result;
+      try {
+        result = await save(ctx.revision, data);
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        const latest = verify(await api('state'));
+        pending = Math.max(pending, latest.revision);
+        const merged = mergeEvents(ctx.data, data, latest.data);
+        if (!merged) throw e;
+        result = await save(latest.revision, merged);
+      }
+      ctx.data = result.data;
+      ctx.revision = result.revision;
+      ctx.status('Saved');
+    } catch (e) {
+      ctx.status(e.message);
+      throw e;
+    } finally {
+      saving = false;
+      refresh();
+    }
+  };
+}

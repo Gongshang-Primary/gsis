@@ -9,6 +9,7 @@ const $ = (s) => document.querySelector(s),
   root = $('#page'),
   drawer = $('#drawer');
 const temp = location.pathname === '/' || location.pathname.startsWith('/temp/');
+const guard = temp ? null : await import('./session-guard.js');
 const base = temp ? '/api/' : '/contacts/api/';
 const status = (message) => {
   $('#history').textContent = message;
@@ -205,6 +206,11 @@ async function load(saved = false) {
           : 'user';
       next.deploymentPending = true;
     }
+    if (!state && guard)
+      guard.watchSession('contacts', next.user, () => {
+        clear('Session changed. Sign in again.');
+        guard.clearSession();
+      });
     state = next;
     status(saved ? 'Changes saved.' : temp ? 'Loading teaching information…' : '');
     show(view);
@@ -267,6 +273,7 @@ $('#account').onclick = () => {
         clear('Signing out…');
         try {
           await api('logout', {});
+          guard?.sessionChanged('logout');
           location.reload();
         } catch {
           status('Could not sign out. Retry or close this browser session.');

@@ -1,6 +1,6 @@
 # GSiS V2 acceptance guide
 
-Open https://gsis.gsps.edu.sg/ for V2. The previous workspace remains at https://gsis-v1.gsps.edu.sg/. Each service has its own sign in and access list. The first two administrators are Ngiam Song Wee and Cleo Tan. Employment, appointment, committee and reporting line never grant permissions.
+Open https://gsis.gsps.edu.sg/ for V2. The previous workspace remains at https://gsis-v1.gsps.edu.sg/. Sign in once with a school account. Each module checks its own access list. A fresh login is required after the update. Sign out ends this browser session across V2. The first two administrators are Ngiam Song Wee and Cleo Tan. Employment, appointment, committee and reporting line never grant permissions.
 
 ## Initial access and data
 
@@ -16,7 +16,31 @@ Open https://gsis.gsps.edu.sg/ for V2. The previous workspace remains at https:/
 | STARLORD | Public | Verify availability and status without borrower names or notes. |
 | OVERLORD | Named accounts | Create assets, group them by cart and inspect outstanding returns as a manager. |
 
-User is the ordinary role. Power User manages operations. Admin manages configuration, access and recovery. Select Users inside each product to grant a role by email. Removing a specific role returns a school account to the product's default access. Public products have a Staff sign in button. Use synthetic entries during acceptance. Published Layout details and STARLORD displays are public.
+User is the ordinary role. Power User manages operations. Admin manages configuration, access and recovery. Select Users inside each product to grant a role by email. Removing a specific role returns a school account to the product's default access. Layout has a staff sign in button. STARLORD always opens in public display mode. Managers use /v2/starlord/signin. Use synthetic entries during acceptance. Published Layout details and STARLORD displays are public.
+
+## V2 workspace
+
+The nine rounded icons use the same links on mobile and desktop. Calendar retains the original school artwork. Public pages work without a login. The shared session lasts eight hours. Sign out before changing users on a shared device.
+
+## Calendar collaboration and parent details
+
+The calendar shows changes after each save. Two editors can update separate fields on the same event. Simultaneous changes to the same field show a warning and keep the second form open. Copy the conflicting value before closing the form, then review the current version. Publication, year setup and Google sync require the revision the editor reviewed. During a network interruption, reopen Calendar if the latest version does not appear.
+
+Choose Staff and parents to enter the Parent title and Parent details. Check Parent view before publishing. Parent details becomes the Google event description when an administrator synchronises the parent calendar. Clearing that field also clears its previous description on sync. Staff planning notes remain private. Publishing inside GSiS and sending updates to Google are separate steps.
+
+## Offline Roster
+
+Choose Download STAPLER on the Roster relief page. STAPLER v4.3 opens existing timetable Excel files and its own JSON backups. Roster V2 offline runs the V2 relief rules and accepts its own Excel and JSON formats. Both downloads are single HTML files. They cannot send messages or synchronise changes. Save a backup before closing. Protect populated copies as staff records. See [offline instructions](offline/README.md).
+
+## Equipment and REIGN
+
+LORD books, collects and returns devices. A partial return keeps the remaining quantity open. Use the loan reference to identify the same record in OVERLORD and STARLORD. The class or activity and subject are optional public labels. Do not put private information there. The public board shows only today's Singapore bookings without staff accounts or notes.
+
+The EQUIPMENT binding points to the separate gsis-v2-equipment D1 database. On first access it copies the prior V2 equipment document once. A matching revision is required to write inventory, bookings and the audit event in one transaction. The prior document remains available for recovery. V1 and v0.9 data are separate. Reconcile outstanding equipment before using V2 for operational loans. If reverting to a version before D1, suspend writes and reconcile the D1 records before allowing bookings.
+
+In OVERLORD, an administrator selects REIGN, checks the date range and chooses Connect Google Drive. Use the same school account and the existing REIGN Archives folder. Export to Google Drive creates a JSON archive, HTML report and Markdown statistics. It does not purge records or change sharing. The reports reflect current recorded quantities for the chosen bookings. Three local downloads are available without Google authorisation.
+
+Configure REIGN_FOLDER_ID on the V2 Worker. The browser requests drive.file. If the app has no access to the existing folder, select it in Google Picker. The Google project needs Drive and Picker enabled. If a browser key is required, use GOOGLE_PICKER_API_KEY restricted to Picker and the V2 origin. Check the account and exact folder, then verify the three receipts before relying on live archiving.
 
 ## Relief allocation
 
@@ -52,13 +76,13 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 3. Refresh the list from Meta. Only approved templates with supported fields can send. A manual test works independently of automatic dispatch. Provider acceptance does not prove delivery. Check uncertain outcomes in Meta before repeating a send. Ten manual attempts per account per minute are allowed.
 4. Only Roster Admin can enable automatic dispatch under WhatsApp dispatch. Default is off. Switching off cancels pending sends. It cannot recall a request already sent. Inspect the latest 100 entries. The service masks numbers and removes message payloads on claim or cancellation. Job history expires after 90 days. Switch changes remain recorded.
 5. Check a visible assignment, revision, cancellation, and teacher acknowledgement. The latest publication and permanent staff ID identify the recipient. Missing or ambiguous mobile numbers stop dispatch. Acknowledging cancels reminders for the current publication. Scheduled checks use Singapore time, the next configured roster day and period starts from 07:00 for P0 at 30 minute intervals. A reminder is due 20 minutes before an unacknowledged lesson, with escalation to on duty SMC at 10 minutes. The morning check at 06:30 reports on the 06:29 run. It does not run the allocator.
-6. Venue notifications need approval of the exact gsis_venue_booking_v1 contract in server/wa-catalog.mjs, followed by a refresh. Peer requests, absence on behalf, contact review, conditional instructions, Stapler, inbox and forwarding have template contracts only until their V2 event sources are connected. LORD booking remains deferred. No legacy notification service is used.
+6. Venue notifications need approval of the exact gsis_venue_booking_v1 contract in server/wa-catalog.mjs, followed by a refresh. Peer requests, absence on behalf, contact review, conditional instructions, Stapler, inbox and forwarding have template contracts only until their V2 event sources are connected. LORD messaging remains deferred. No legacy notification service is used.
 
 ## Verification and recovery
 
 Local checks use simulated provider responses. Run node --test server/*.test.mjs tests/*.test.mjs, node tests/suite-roster.mjs and npx playwright test suite.spec.js whatsapp with TZ=Asia/Singapore. Check phones and calendar targets separately before any real test. No external messages or calendar mutations are needed for automated tests.
 
-For rollback, turn off automatic dispatch, stop calendar sync and restore the preceding V2 Worker version 1568ea13 with its assets and existing bindings. Preserve job history, acknowledgements and the original publication records. A code rollback cannot reverse confirmed Google updates or provider submissions.
+For rollback, turn off automatic dispatch, stop calendar sync and restore the last compatible V2 Worker version with its assets and bindings. Never mix legacy equipment writes with active D1 writes. Preserve job history, acknowledgements and the original publication records. A code rollback cannot reverse confirmed Google updates or provider submissions.
 
 ## Rollback and limits
 

@@ -6,6 +6,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [{ "binding": "EQUIPMENT", "database_name": "gsis-v2-equipment", "database_id": "da8b7bab-fcc1-4eb3-ab48-43d6beffdbd5" }],
   "durable_objects": { "bindings": [{ "name": "SCHOOL", "class_name": "School" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["School"] }],
 }

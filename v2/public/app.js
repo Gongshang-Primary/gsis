@@ -1,3 +1,4 @@
+import { sessionChanged, watchSession } from './session-guard.js';
 import { teacherLoad } from './teacher-load.js';
 import { schoolStats } from './school-stats.js';
 import { dutyCards } from './duty-cards.js';
@@ -331,6 +332,7 @@ get('account').onclick = () => {
           body: '{}',
         });
         if (!r.ok) throw Error();
+        sessionChanged('logout');
         location.replace('/deploy/');
       } catch {
         link.disabled = false;
@@ -499,6 +501,10 @@ function connect() {
   socket.onmessage = async (e) => {
     if (socket !== ws) return;
     const message = JSON.parse(e.data);
+    if (message.type === 'signedOut') {
+      sessionChanged();
+      return location.reload();
+    }
     try {
       if (message.type === 'locks') {
         ctx.locks = message.locks;
@@ -539,6 +545,7 @@ window.addEventListener('online', () => {
 async function start() {
   try {
     state = await request('state');
+    watchSession('deploy', ctx.user);
     branches(menu.querySelector('nav'), tree);
     selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
     if (!ctx.plan) selected = null;

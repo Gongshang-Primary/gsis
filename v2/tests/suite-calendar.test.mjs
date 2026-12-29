@@ -97,3 +97,22 @@ test('Calendar accepts private proposals, authorises decisions and only copies a
   assert.throws(() => submit(approved, { action: 'accept', id, lane: 'Assembly' }, admin));
   assert.equal(submit(pending, { action: 'withdraw', id }, me).requests[0].status, 'Withdrawn');
 });
+
+test('Calendar supports legacy events, publishes only parent details and hides editor notes', () => {
+  const d = create(),
+    year = d.years[2027],
+    event = year.events[0];
+  validate(d, {}, admin);
+  event.parentDetails = 'Private draft';
+  assert.throws(() => validate(d, {}, admin));
+  event.audience = 'Staff and parents';
+  event.parentDetails = 'x'.repeat(2001);
+  assert.throws(() => validate(d, {}, admin));
+  event.parentDetails = 'Gate 3\nBring water.';
+  year.published = snapshot(year);
+  validate(d, {}, admin);
+  assert.equal(view(d, user).years[2027].events[0].parentDetails, event.parentDetails);
+  assert.equal(view(d, user).years[2027].events[0].notes, undefined);
+  event.parentDetails = '';
+  assert.equal(snapshot(year).events[0].parentDetails, undefined);
+});

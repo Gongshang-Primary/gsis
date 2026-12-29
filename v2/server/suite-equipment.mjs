@@ -86,7 +86,10 @@ export function apply(cmd, data, user, app) {
       to: cmd.to,
       requested,
       name: first.cart || first.name,
+      className: text(cmd.className ?? '', 100, true).trim(),
+      subject: text(cmd.subject ?? '', 100, true).trim(),
       notes: text(cmd.notes || '', 300, true),
+      createdAt: new Date().toISOString(),
       status: 'Booked',
       items: group.map(({ name, id, capacity }) => ({ name, id, capacity, out: 0, returned: 0 })),
     };
@@ -99,6 +102,7 @@ export function apply(cmd, data, user, app) {
     if (action === 'cancel') {
       check(b.status === 'Booked', 'Return collected assets first.');
       b.status = 'Cancelled';
+      b.cancelledAt = new Date().toISOString();
     } else if (action === 'collect') {
       check(b.status === 'Booked', 'Already collected.');
       let total = 0;
@@ -115,6 +119,7 @@ export function apply(cmd, data, user, app) {
       }
       check(total, 'Record a quantity collected.');
       b.status = 'Collected';
+      b.collectedAt = new Date().toISOString();
     } else if (action === 'return') {
       check(b.status === 'Collected', 'Collect equipment first.');
       let total = 0;
@@ -125,7 +130,10 @@ export function apply(cmd, data, user, app) {
         detail += ' · ' + i.name + ' × ' + qty;
       }
       check(total, 'Record a return quantity.');
-      if (b.items.every((i) => i.out === i.returned)) b.status = 'Returned';
+      if (b.items.every((i) => i.out === i.returned)) {
+        b.status = 'Returned';
+        b.returnedAt = new Date().toISOString();
+      }
     } else throw Error('Unknown operation.');
   }
   events.push({ id: uid(), action, at: new Date().toISOString(), actor: user.email, detail });

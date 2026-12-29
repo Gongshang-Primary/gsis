@@ -31,6 +31,9 @@
         align-items: center;
         gap: 14px;
         min-height: 68px;
+        flex-wrap: wrap;
+        padding: 10px 0;
+        box-sizing: border-box;
       }
       .line strong {
         font-size: 22px;
@@ -45,67 +48,133 @@
         color: white;
         font-size: 14px;
       }
+      #school-account {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      #school-account a,
+      #school-account button {
+        background: #e3f8f5;
+        color: #12324b;
+        font: inherit;
+        font-weight: 600;
+        text-decoration: none;
+        padding: 9px 14px;
+        border-radius: 6px;
+        border: 0;
+        cursor: pointer;
+      }
+      #school-account:empty {
+        display: none;
+      }
       main {
-        padding: 32px 0 60px;
+        padding: 24px 0 40px;
       }
       h1 {
-        margin: 0 0 26px;
-        font-size: clamp(26px, 4vw, 36px);
+        margin: 0;
+        font-size: clamp(26px, 4vw, 32px);
         letter-spacing: -0.035em;
       }
       h2 {
-        text-transform: uppercase;
+        margin: 19px 0 10px;
         font-size: 12px;
-        letter-spacing: 0.13em;
         color: #506877;
-        margin: 24px 0 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
       }
       section {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
       }
       section a {
-        position: relative;
-        display: block;
-        padding: 17px 36px 18px 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 20px 14px 18px;
+        border: 1px solid #d8e3ea;
+        border-radius: 18px;
         background: white;
-        border: 1px solid #d4e0e7;
-        border-radius: 9px;
         color: inherit;
         text-decoration: none;
+        text-align: center;
+        box-shadow: 0 2px 4px #14354c04;
       }
-      section a:after {
-        content: '›';
+      .icon {
+        display: grid;
+        place-items: center;
+        width: 72px;
+        aspect-ratio: 1;
+        border-radius: 24%;
+        background: linear-gradient(150deg, var(--light), var(--dark));
+        box-shadow:
+          inset 0 0 0 1px #08274e10,
+          inset 0 2px 1px #ffffff29,
+          0 3px 5px #09254013;
+      }
+      .icon svg {
+        display: block;
+        width: 100%;
+        filter: drop-shadow(0 2px 1px #09254020);
+      }
+      .icon img {
+        display: block;
+        width: 100%;
+        height: 100%;
         position: absolute;
-        top: 10px;
-        right: 18px;
-        color: #167974;
-        font-weight: bold;
-        font-size: 26px;
+        object-fit: contain;
+        padding: 9%;
+      }
+      .calendar {
+        position: relative;
+        background: #eef9ee;
+        box-shadow:
+          inset 0 0 0 1px #cee8d6,
+          0 3px 5px #0925400c;
       }
       section a:hover,
       section a:focus-visible {
         border-color: #00756d;
-        box-shadow: 0 4px 14px #173f5512;
+        box-shadow: 0 5px 16px #173f5512;
       }
       b {
+        margin-top: 10px;
         font-size: 19px;
-        color: #006f69;
+        line-height: 1.35;
       }
       small {
-        display: block;
         font-size: 14px;
-        color: #445e72;
+        line-height: 1.45;
+        color: #50677b;
         margin-top: 4px;
+        text-wrap: balance;
       }
       @media (max-width: 760px) {
+        #school-account:not(:empty) {
+          width: 100%;
+          justify-content: space-between;
+        }
         section {
           grid-template-columns: 1fr;
           gap: 8px;
         }
         section a {
-          padding: 10px 34px 11px 15px;
+          display: grid;
+          grid-template-columns: auto 1fr;
+          column-gap: 14px;
+          align-items: end;
+          text-align: left;
+          padding: 13px 15px;
+          border-radius: 14px;
+        }
+        .icon {
+          grid-row: span 2;
+          width: 54px;
+          align-self: center;
         }
         main {
           padding-top: 18px;
@@ -113,11 +182,14 @@
         h2 {
           margin-top: 14px;
         }
-        h1 {
-          margin-bottom: 14px;
+        b {
+          margin: 0;
+          font-size: 17px;
         }
         small {
-          margin: 0;
+          align-self: start;
+          margin-top: 2px;
+          text-wrap: pretty;
         }
       }
     </style>
@@ -130,27 +202,157 @@
           <path fill="#fff" d="M2 15l16 8 16-8v6l-16 8-16-8z" />
           <path fill="#f6ba51" d="M2 25l16 8 16-8-16 11z" /></svg
         ><strong>GSiS</strong><span>V2</span><a href="https://gsis-v1.gsps.edu.sg/">V1 workspace</a>
+        <div id="school-account" aria-live="polite"></div>
       </div>
     </header>
+    <script src="/v2/home.js" defer></script>
     <main>
       <h1>Staff workspace</h1>
       <h2>Staff and planning</h2>
       <section>
-        <a href="/deploy/"><b>Deploy</b><small>Staff assignments, classes and workload</small></a>
-        <a href="/v2/roster/"><b>Roster</b><small>Absences and relief assignments</small></a>
-        <a href="/contacts/"><b>Contacts</b><small>Directory, personal details and signatures</small></a>
+        <a href="/deploy/"
+          ><span class="icon" aria-hidden="true" style="--light: #10b6a7; --dark: #006673"
+            ><svg viewBox="0 0 72 72">
+              <path fill="#9ef5dd" d="m13 47 23 11 23-11v5L36 63 13 52z" />
+              <path fill="#fff" d="m13 36 23 11 23-11v6L36 53 13 42z" />
+              <path fill="#fff" d="M11 27 36 14l25 13-25 13z" />
+              <path fill="#ffca54" d="m11 27 25 13 25-13v5L36 45 11 32z" />
+              <path fill="#009387" d="m26 27 10-5 10 5-10 5z" /></svg></span
+          ><b>Deploy</b><small>Staff assignments, classes and workload</small></a
+        >
+        <a href="/v2/roster/"
+          ><span class="icon" aria-hidden="true" style="--light: #459ffc; --dark: #1750c3"
+            ><svg viewBox="0 0 72 72">
+              <rect x="14" y="16" width="39" height="46" rx="6" fill="#b1dbff" transform="rotate(-9 33 39)" />
+              <rect x="18" y="13" width="39" height="45" rx="6" fill="#fff" />
+              <rect x="28" y="10" width="19" height="8" rx="3" fill="#ffca55" />
+              <path
+                fill="none"
+                stroke="#2667c4"
+                stroke-width="3.8"
+                stroke-linecap="round"
+                d="M26 27h22M26 36h14M26 45h7"
+              />
+              <circle cx="50" cy="48" r="13" fill="#0da881" stroke="white" stroke-width="3" />
+              <path
+                fill="none"
+                stroke="white"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                d="m44 48 4 4 8-9"
+              /></svg></span
+          ><b>Roster</b><small>Absences and relief assignments</small></a
+        >
+        <a href="/contacts/"
+          ><span class="icon" aria-hidden="true" style="--light: #8975ea; --dark: #533ab4"
+            ><svg viewBox="0 0 72 72">
+              <rect x="17" y="13" width="39" height="48" rx="6" fill="#372784" />
+              <path stroke-width="6" stroke-linecap="round" stroke="#ffcb69" d="M55 19v8" />
+              <path stroke-width="6" stroke-linecap="round" stroke="#ff928d" d="M55 33v7" />
+              <path stroke-width="6" stroke-linecap="round" stroke="#72e2c8" d="M55 46v7" />
+              <rect x="14" y="12" width="39" height="47" rx="5" fill="#fff" />
+              <path stroke="#d6d2fa" stroke-width="3" d="M20 12v47" />
+              <circle cx="36" cy="29" r="7" fill="#7458cc" />
+              <path fill="#7458cc" d="M24 48c0-13 24-13 24 0a1 1 0 0 1-1 1H25a1 1 0 0 1-1-1" /></svg></span
+          ><b>Contacts</b><small>Directory, personal details and signatures</small></a
+        >
       </section>
       <h2>School and campus</h2>
       <section>
-        <a href="/v2/calendar/"><b>Calendar</b><small>School events and weekly schedules</small></a>
-        <a href="/v2/venues/"><b>Venues</b><small>Room availability and bookings</small></a>
-        <a href="/v2/layout/"><b>Layout</b><small>Classroom allocations and 3D campus</small></a>
+        <a href="/v2/calendar/"
+          ><span class="icon calendar"><img src="/v2/gsps-calendar-logo.png" alt="" /></span><b>Calendar</b
+          ><small>School events and weekly schedules</small></a
+        >
+        <a href="/v2/venues/"
+          ><span class="icon" aria-hidden="true" style="--light: #ff9f54; --dark: #dc532e"
+            ><svg viewBox="0 0 72 72">
+              <path
+                stroke="white"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="5"
+                fill="#9f301c"
+                d="M18 56V17h35v39M13 56h46"
+              />
+              <path d="M20 19 44 12v48l-24-6z" fill="#ffda8a" />
+              <path d="M20 19 41 12v47l-21-5z" fill="#fff3db" />
+              <circle cx="35" cy="36" r="2.7" fill="#d96624" /></svg></span
+          ><b>Venues</b><small>Room availability and bookings</small></a
+        >
+        <a href="/v2/layout/"
+          ><span class="icon" aria-hidden="true" style="--light: #44abc3; --dark: #19618e"
+            ><svg viewBox="0 0 72 72">
+              <path fill="white" d="M10 26 27 20l18 6 17-6v32l-17 6-18-6-17 6z" />
+              <path fill="#96dfbd" d="m14 29 13-5v24l-13 5zM45 30l13-5v24l-13 5z" />
+              <path fill="#68b69e" d="m27 24 18 6v24l-18-6z" />
+              <path stroke="white" stroke-width="4" fill="none" d="m13 44 14-6 18 8 14-10" />
+              <path
+                fill="#ff715b"
+                stroke="#fff"
+                stroke-width="2"
+                d="M36 40S24 28 24 21a12 12 0 0 1 24 0c0 7-12 19-12 19Z"
+              />
+              <circle cx="36" cy="21" r="4.7" fill="#fff" /></svg></span
+          ><b>Layout</b><small>Classroom allocations and 3D campus</small></a
+        >
       </section>
       <h2>Equipment</h2>
       <section>
-        <a href="/v2/lord/"><b>LORD</b><small>Book, collect and return equipment</small></a>
-        <a href="/v2/starlord/"><b>STARLORD</b><small>Equipment display board</small></a>
-        <a href="/v2/overlord/"><b>OVERLORD</b><small>Inventory and outstanding returns</small></a>
+        <a href="/v2/lord/"
+          ><span class="icon" aria-hidden="true" style="--light: #447bd1; --dark: #203f82"
+            ><svg viewBox="0 0 72 72">
+              <rect x="13" y="16" width="46" height="34" rx="4" fill="white" />
+              <rect x="17" y="20" width="38" height="26" rx="2" fill="#183965" />
+              <path fill="#dbf0ff" d="M8 52h56c0 4-3 6-7 6H15c-4 0-7-2-7-6Z" />
+              <path
+                fill="none"
+                stroke="#67edd7"
+                stroke-width="4.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M25 33h22m-9-8 9 8-9 8"
+              /></svg></span
+          ><b>LORD</b><small>Book, collect and return equipment</small></a
+        >
+        <a href="/v2/starlord/"
+          ><span class="icon" aria-hidden="true" style="--light: #2b4976; --dark: #0e1e45"
+            ><svg viewBox="0 0 72 72">
+              <rect x="11" y="15" width="50" height="35" rx="5" fill="#fff" />
+              <rect x="15" y="19" width="42" height="27" rx="2" fill="#1e3767" />
+              <path fill="#b7d6ff" d="M30 50h12v5h5a3 3 0 0 1 3 3H22a3 3 0 0 1 3-3h5Z" />
+              <path
+                fill="#ffca4f"
+                stroke="#ffca4f"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="m36 21 3.7 7.4 8.2 1.2-6 5.8 1.5 8.1L36 39.6l-7.4 3.9 1.5-8.1-6-5.8 8.2-1.2Z"
+              /></svg></span
+          ><b>STARLORD</b><small>Equipment display board</small></a
+        >
+        <a href="/v2/overlord/"
+          ><span class="icon" aria-hidden="true" style="--light: #288c9f; --dark: #094962"
+            ><svg viewBox="0 0 72 72">
+              <rect x="15" y="14" width="42" height="47" rx="6" fill="#b8e4ea" />
+              <rect x="15" y="12" width="42" height="46" rx="6" fill="#fff" />
+              <rect x="27" y="9" width="18" height="8" rx="3" fill="#ffca55" />
+              <path
+                fill="none"
+                stroke="#108980"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="m22 27 2.5 2.5 5-6M22 38l2.5 2.5 5-6"
+              />
+              <path
+                stroke="#22536c"
+                stroke-linecap="round"
+                stroke-width="3.5"
+                d="M36 27h12M36 38h12M36 49h12"
+              />
+              <rect x="22" y="46" width="7" height="6" rx="2" fill="#ffb456" /></svg></span
+          ><b>OVERLORD</b><small>Inventory and outstanding returns</small></a
+        >
       </section>
     </main>
   </body>

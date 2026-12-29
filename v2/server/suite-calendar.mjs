@@ -62,6 +62,13 @@ function validateYear(year, entry) {
     text(e.venue, 160, true);
     text(e.notes, 2000, true);
     text(e.parentText, 500, true);
+    if (e.parentDetails !== undefined) {
+      text(e.parentDetails, 2000, true);
+      check(
+        e.audience === 'Staff and parents' || !e.parentDetails,
+        'Parent details require the parent audience.',
+      );
+    }
     check(lanes.includes(e.lane), 'Select an existing category for ' + e.title + '.');
     check(
       date(e.start) <= date(e.end) && e.start.startsWith(year) && e.end.startsWith(year),
@@ -109,7 +116,7 @@ export function view(data, user) {
     years: Object.fromEntries(
       Object.entries(data?.years || {})
         .filter(([, y]) => y.published)
-        .map(([k, y]) => [k, y.published]),
+        .map(([k, y]) => [k, snapshot(y.published)]),
     ),
   };
 }

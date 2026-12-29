@@ -11,8 +11,10 @@ import {
 const labels = { school: 'School calendar', parent: 'Parent calendar' };
 const when = (time) =>
   time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
-const details = (event) =>
-  [event.summary, when(event.start), when(event.end), event.location].filter(Boolean).join(' · ');
+const details = (event, parent) =>
+  [event.summary, when(event.start), when(event.end), event.location, parent && event.description]
+    .filter(Boolean)
+    .join(' · ');
 
 export function calendarControls({ board, ctx, year, draw }) {
   const { calendars, years, lastSync } = ctx.data;
@@ -129,8 +131,8 @@ export function calendarControls({ board, ctx, year, draw }) {
             : c.action;
         for (const text of [
           action,
-          c.before ? details(c.before) : '',
-          c.action !== 'Remove' ? details(c.event) : '',
+          c.before ? details(c.before, r.key === 'parent') : '',
+          c.action !== 'Remove' ? details(c.event, r.key === 'parent') : '',
         ])
           tr.append(el('td', text));
       }

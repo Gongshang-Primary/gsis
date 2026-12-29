@@ -10,7 +10,7 @@ import { splitFields } from '../public/split-policy.js';
 import { venueFields } from '../public/venue-fields.js';
 import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
-import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
+import { authenticate, loginAction, signIn, schoolStore, moduleName } from './auth.mjs';
 import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { Store, operations } from './store.mjs';
@@ -22,12 +22,54 @@ const json = (body, status = 200) =>
   });
 const fail = (error, status) => json({ error }, status);
 const prefix = '/deploy/api/';
+const workspaceAssets = new Map([
+  ['/', '/home'],
+  ['/v2/', '/home'],
+  ['/v2/home.js', '/home.js'],
+  ['/v2/gsps-calendar-logo.png', '/gsps-calendar-logo.png'],
+]);
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
-    if (url.pathname === '/v2/' || url.pathname === '/') return env.ASSETS.fetch(new URL('/home', url));
+    if (url.pathname === '/v2/api/login' || url.pathname === '/v2/api/logout')
+      return loginAction(request, env, url.pathname.split('/').at(-1), 'home');
+    const workspaceAsset = workspaceAssets.get(url.pathname);
+    if (workspaceAsset || url.pathname === '/v2/signin' || url.pathname === '/v2/api/session') {
+      if (!['GET', 'HEAD'].includes(request.method)) return fail('Method not allowed.', 405);
+      if (!workspaceAsset) {
+        const module = url.searchParams.get('module');
+        if (url.pathname === '/v2/api/session' && module) {
+          if (module !== 'contacts' && module !== 'deploy' && !isApp(module))
+            return fail('Unknown module.', 404);
+          const scope = module === 'contacts' ? true : module === 'deploy' ? false : module;
+          const current = await authenticate(request, env, scope);
+          return json({
+            enabled: !!env.GOOGLE_CLIENT_ID,
+            email: current?.user.email || '',
+            role: current?.user.role || '',
+          });
+        }
+        const identity = await authenticate(request, env, 'home');
+        if (url.pathname === '/v2/api/session')
+          return json({ enabled: !!env.GOOGLE_CLIENT_ID, email: identity?.user.email || '' });
+        return identity || !env.GOOGLE_CLIENT_ID
+          ? Response.redirect(url.origin + '/v2/', 302)
+          : signIn(env, 'home');
+      }
+      const asset = await env.ASSETS.fetch(new URL(workspaceAsset, url));
+      const response = new Response(asset.body, asset);
+      response.headers.set('Cache-Control', 'no-cache');
+      response.headers.set('X-Content-Type-Options', 'nosniff');
+      response.headers.set(
+        'Content-Security-Policy',
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      );
+      return response;
+    }
+    if (/^\/v2\/(contacts|deploy)\/?$/.test(url.pathname) && ['GET', 'HEAD'].includes(request.method))
+      return Response.redirect(url.origin + '/' + url.pathname.split('/')[2] + '/' + url.search, 302);
     if (url.pathname.startsWith('/v2/')) {
       url.pathname = url.pathname.slice(3);
       const name = url.pathname.split('/')[1];
@@ -48,7 +90,7 @@ export default {
       ['/deploy', '/deploy/'].includes(url.pathname) &&
       ['GET', 'HEAD'].includes(request.method)
     )
-      return signIn(env);
+      return signIn(env, false, request);
     if (!identity) return fail('Sign in with an authorised account.', 401);
     if (url.pathname.startsWith(prefix)) {
       const origin = request.headers.get('Origin');
@@ -77,8 +119,7 @@ export default {
   },
 };
 
-const matchesSession = (id, module) =>
-  module ? id.startsWith((module === true ? 'contacts' : module) + ':') : !id.includes(':');
+const isSchoolSession = (id) => /^school-v2:[a-f0-9]{64}$/.test(id);
 const lockDuration = 15_000;
 const same = (a, b) => a.planId === b.planId && a.rowId === b.rowId && a.field === b.field;
 
@@ -87,7 +128,7 @@ export class School extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(
-      'CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS school_sessions_v2 (id TEXT PRIMARY KEY, email TEXT NOT NULL, challenge TEXT UNIQUE NOT NULL, exp INTEGER NOT NULL, accessRevision INTEGER NOT NULL)',
     );
     this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
     this.suite = ctx.storage.transactionSync(() => new Suite(this.sql, env));
@@ -112,6 +153,7 @@ export class School extends DurableObject {
   }
 
   entryRole(email, contacts = false) {
+    if (contacts === 'home') return /^[^@\s]+@gsps\.edu\.sg$/.test(email) ? 'user' : null;
     if (typeof contacts === 'string') return this.suite.role(contacts, email);
     if (contacts) return this.contacts.role(email);
     const role = this.members.role(email);
@@ -126,45 +168,74 @@ export class School extends DurableObject {
         }
       : data;
   }
-  createSession(id, email, challenge, exp, contacts = false) {
-    if (!matchesSession(id, contacts) || !this.entryRole(email, contacts)) return false;
-    this.sql.exec('DELETE FROM auth_sessions WHERE exp <= ?', Math.floor(Date.now() / 1000));
-    return (
-      this.sql
-        .exec(
-          'INSERT OR IGNORE INTO auth_sessions VALUES (?, ?, ?, ?) RETURNING id',
-          id,
-          email,
-          challenge,
-          exp,
-        )
-        .toArray().length === 1
+  createSession(id, email, challenge, exp, module = false, previousId = null) {
+    if (!isSchoolSession(id) || !this.entryRole(email, module)) return false;
+    this.sql.exec('DELETE FROM school_sessions_v2 WHERE exp <= ?', Math.floor(Date.now() / 1000));
+    const [issued] = this.sql.exec(
+      'INSERT OR IGNORE INTO school_sessions_v2 VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(rowid),0) FROM membership_history)) RETURNING id',
+      id,
+      email,
+      challenge,
+      exp,
     );
+    if (issued && previousId) this.endSession(previousId);
+    return !!issued;
   }
-  lookupSession(id, contacts = false) {
-    if (!matchesSession(id, contacts)) return null;
-    const row =
-      this.sql
-        .exec(
-          "SELECT email,exp FROM auth_sessions WHERE id=? AND exp>? AND email<>''",
-          id,
-          Math.floor(Date.now() / 1000),
-        )
-        .toArray()[0] ?? null;
-    const role = row && this.entryRole(row.email, contacts);
+  lookupSession(id, module = false) {
+    if (!isSchoolSession(id)) return null;
+    // Role changes require fresh authentication in that module alone. Checking
+    // the append-only membership revision also catches remove followed by re-add.
+    const [row] = this.sql.exec(
+      `SELECT s.email,s.exp FROM school_sessions_v2 s WHERE s.id=? AND s.exp>? AND s.email<>''
+       AND NOT EXISTS (SELECT 1 FROM membership_history h WHERE h.rowid>s.accessRevision AND h.email=s.email AND h.module=?)`,
+      id,
+      Math.floor(Date.now() / 1000),
+      moduleName(module),
+    );
+    const role = row && this.entryRole(row.email, module);
     return role ? { ...row, role } : null;
   }
   endSession(id) {
     // Retain the consumed challenge until expiry, including after sign out.
-    this.sql.exec("UPDATE auth_sessions SET email='' WHERE id=?", id);
-    for (const ws of this.ctx.getWebSockets())
-      if (ws.deserializeAttachment()?.sessionId === id) ws.close(4001, 'Signed out');
+    this.sql.exec("UPDATE school_sessions_v2 SET email='' WHERE id=?", id);
+    this.closeSessions((session) => session.sessionId === id, 'Signed out');
+  }
+  closeSessions(matches, reason) {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN || !matches(ws.deserializeAttachment())) continue;
+      // The close handshake may be delayed by a proxy. Clear the old account's UI immediately.
+      try {
+        ws.send(JSON.stringify({ type: 'signedOut' }));
+      } catch {
+        /* Already disconnected. */
+      }
+      ws.close(4001, reason);
+    }
     this.sendLocks();
   }
   async fetch(request) {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const [, app, api, op] = url.pathname.split('/');
+    if (app === 'calendar' && api === 'api' && op === 'live') {
+      if (
+        request.method !== 'GET' ||
+        request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
+        request.headers.get('Origin') !== url.origin
+      )
+        return fail('Invalid calendar connection.', 403);
+      if (
+        this.entryRole(user.email, app) !== user.role ||
+        (sessionId && this.lookupSession(sessionId, app)?.email !== user.email)
+      )
+        return fail('Session expired.', 401);
+      const [client, server] = Object.values(new WebSocketPair());
+      this.ctx.acceptWebSocket(server, ['calendar']);
+      server.serializeAttachment({ module: app, sessionId, email: user.email, expires: exp * 1000 });
+      const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='calendar'");
+      server.send(JSON.stringify({ type: 'calendar', revision: row?.revision || 0 }));
+      return new Response(null, { status: 101, webSocket: client });
+    }
     if (isApp(app) && api === 'api') return suiteRequest(this, request, { user, sessionId }, app, op);
     if (url.pathname.startsWith('/contacts/api/')) {
       const action = url.pathname.slice('/contacts/api/'.length);
@@ -184,7 +255,10 @@ export class School extends DurableObject {
       }
     }
     const action = url.pathname.slice(prefix.length);
-    if (this.entryRole(user.email) !== user.role || (sessionId && !this.lookupSession(sessionId)))
+    if (
+      this.entryRole(user.email) !== user.role ||
+      (sessionId && this.lookupSession(sessionId)?.email !== user.email)
+    )
       return fail('Session expired.', 401);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');
@@ -209,7 +283,10 @@ export class School extends DurableObject {
         } catch {
           return fail('Could not load earlier V2 plans into recovery. Refresh to retry.', 503);
         }
-        if (this.entryRole(user.email) !== 'admin' || (sessionId && !this.lookupSession(sessionId)))
+        if (
+          this.entryRole(user.email) !== 'admin' ||
+          (sessionId && this.lookupSession(sessionId)?.email !== user.email)
+        )
           return fail('Session expired.', 401);
       }
       const response = json(this.state(user));
@@ -231,18 +308,14 @@ export class School extends DurableObject {
       return fail('Invalid JSON.', 400);
     }
     try {
-      if (this.entryRole(user.email) !== user.role || (sessionId && !this.lookupSession(sessionId)))
+      if (
+        this.entryRole(user.email) !== user.role ||
+        (sessionId && this.lookupSession(sessionId)?.email !== user.email)
+      )
         return fail('Session expired.', 401);
       if (action === 'users') {
-        const changed = this.ctx.storage.transactionSync(() => {
-          const emails = this.members.apply(user.email, body);
-          for (const email of emails)
-            this.sql.exec("UPDATE auth_sessions SET email='' WHERE email=? AND instr(id, ':')=0", email);
-          return emails;
-        });
-        for (const ws of this.ctx.getWebSockets()) {
-          if (changed.includes(ws.deserializeAttachment()?.email)) ws.close(4001, 'Access changed');
-        }
+        const changed = this.ctx.storage.transactionSync(() => this.members.apply(user.email, body));
+        this.closeSessions((session) => !session.module && changed.includes(session.email), 'Access changed');
         this.send({ type: 'changed' });
         if (changed.includes(user.email)) return json({ signedOut: true });
         return json(this.state(user));
@@ -258,13 +331,19 @@ export class School extends DurableObject {
     }
   }
 
+  // A hibernated socket can outlive the Worker version that created it.
+  activeSocket(session) {
+    return (
+      session?.expires > Date.now() && (!this.env.GOOGLE_CLIENT_ID || isSchoolSession(session.sessionId))
+    );
+  }
   // Socket attachments survive hibernation and contain no draft values.
   locks() {
     const active = [];
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const session = ws.deserializeAttachment();
-      if (session?.expires > Date.now() && session.until > Date.now() && session.lock) {
+      if (this.activeSocket(session) && session.until > Date.now() && session.lock) {
         active.push({
           ...session.lock,
           email: session.email,
@@ -275,12 +354,32 @@ export class School extends DurableObject {
     return active;
   }
 
+  // Calendar receives revision numbers only. The normal authenticated
+  // state request applies each reader's publication and role restrictions.
+  calendarChanged(revision) {
+    for (const ws of this.ctx.getWebSockets('calendar')) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      try {
+        const session = ws.deserializeAttachment();
+        if (
+          !this.activeSocket(session) ||
+          (session.sessionId && !this.lookupSession(session.sessionId, 'calendar'))
+        )
+          ws.close(1008, 'Session expired');
+        else ws.send(JSON.stringify({ type: 'calendar', revision }));
+      } catch {
+        ws.close(1011, 'Connection lost');
+      }
+    }
+  }
+
   send(message) {
     const data = JSON.stringify(message);
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
-        if (ws.deserializeAttachment()?.expires <= Date.now()) ws.close(1008, 'Session expired');
+        if (ws.deserializeAttachment()?.module === 'calendar') continue;
+        if (!this.activeSocket(ws.deserializeAttachment())) ws.close(1008, 'Session expired');
         else ws.send(data);
       } catch {
         // A disconnected viewer cannot turn a committed save into a failed response.
@@ -294,8 +393,13 @@ export class School extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
+    if (ws.deserializeAttachment()?.module === 'calendar') return ws.close(1008, 'Read only');
     const session = ws.deserializeAttachment();
-    if (!session || session.expires <= Date.now()) return ws.close(1008, 'Session expired');
+    if (
+      !this.activeSocket(session) ||
+      (session.sessionId && this.lookupSession(session.sessionId)?.email !== session.email)
+    )
+      return ws.close(1008, 'Session expired');
     if (typeof raw !== 'string' || raw.length > 1024) return ws.close(1008, 'Invalid message');
     let message;
     try {
@@ -341,7 +445,7 @@ export class School extends DurableObject {
     const conflict = this.ctx.getWebSockets().some((other) => {
       if (other === ws || other.readyState !== WebSocket.OPEN) return false;
       const s = other.deserializeAttachment();
-      return s?.lock && s.until > Date.now() && s.expires > Date.now() && same(s.lock, message);
+      return s?.lock && s.until > Date.now() && this.activeSocket(s) && same(s.lock, message);
     });
     if (!conflict) {
       session.lock = { planId, rowId, field };

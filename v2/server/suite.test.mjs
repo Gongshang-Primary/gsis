@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { equipmentRequest, initialise } from './equipment-db.mjs';
 import { Suite, suiteFetch } from './suite.mjs';
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -13,14 +15,31 @@ function fixture(t) {
     },
   };
   sql.exec('CREATE TABLE publications(data TEXT NOT NULL)');
-  sql.exec('CREATE TABLE auth_sessions(id TEXT PRIMARY KEY,email TEXT)');
-  return new Suite(sql, { ADMIN_EMAILS: 'admin@gsps.edu.sg,second@gsps.edu.sg' });
+  return new Suite(sql, {
+    ADMIN_EMAILS: 'admin@gsps.edu.sg,second@gsps.edu.sg',
+  });
+}
+async function withEquipment(t, suite) {
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default {}',
+      d1Databases: ['EQUIPMENT'],
+    }),
+  );
+  t.after(() => mf.dispose());
+  return {
+    suite,
+    sql: suite.sql,
+    env: { EQUIPMENT: await mf.getD1Database('EQUIPMENT') },
+  };
 }
 const admin = { email: 'admin@gsps.edu.sg', role: 'admin' };
 const user = { email: 'staff@gsps.edu.sg', role: 'user' };
 const guest = { email: '', role: 'user' };
-test('school defaults, distinct roles, same school only and revocation', (t) => {
+test('school defaults, distinct roles, same school only and revocation', async (t) => {
   const s = fixture(t);
+  const school = await withEquipment(t, s);
   for (const app of ['lord', 'venues', 'calendar', 'roster', 'overlord', 'starlord', 'layout']) {
     assert.equal(
       s.role(app, user.email),
@@ -29,13 +48,16 @@ test('school defaults, distinct roles, same school only and revocation', (t) => 
     assert.equal(s.role(app, 'someone@gsps.edu.sg.other'), null);
     assert.equal(s.role(app, ''), ['layout', 'starlord'].includes(app) ? 'user' : null);
     assert.deepEqual(
-      s.run(app, 'state', admin).access.members.map((m) => m.role),
+      s.members
+        .get(app)
+        .read()
+        .members.map((m) => m.role),
       ['admin', 'admin'],
     );
     assert.throws(() => s.run(app, 'members', user, { expectedActor: user.email }), /Administrator|Access/);
   }
   const directory = s.run('roster', 'state', admin).access;
-  s.sql.exec("INSERT INTO auth_sessions VALUES ('roster:one',?),('calendar:one',?)", user.email, user.email);
+  const calendarRevision = s.run('calendar', 'state', admin).access.revision;
   const body = {
     expectedActor: admin.email,
     revision: directory.revision,
@@ -46,10 +68,14 @@ test('school defaults, distinct roles, same school only and revocation', (t) => 
   const changed = s.run('roster', 'members', admin, body);
   assert.equal(s.role('roster', user.email), 'power');
   assert.equal(s.role('calendar', user.email), 'user');
-  assert.equal(s.sql.exec("SELECT email FROM auth_sessions WHERE id='roster:one'")[0].email, '');
-  assert.equal(s.sql.exec("SELECT email FROM auth_sessions WHERE id='calendar:one'")[0].email, user.email);
+  assert.ok(changed.revision > directory.revision);
+  assert.equal(s.run('calendar', 'state', admin).access.revision, calendarRevision);
   assert.throws(() => s.run('roster', 'state', user), /Access/);
-  s.run('roster', 'members', admin, { ...body, operation: 'remove', revision: changed.revision });
+  s.run('roster', 'members', admin, {
+    ...body,
+    operation: 'remove',
+    revision: changed.revision,
+  });
   assert.equal(s.role('roster', user.email), 'user');
 });
 test('public views project published data only. Anonymous POST rejected before storage', async (t) => {
@@ -77,14 +103,26 @@ test('public views project published data only. Anonymous POST rejected before s
     assert.equal((await suiteFetch(new Request(url + 'save', { method: 'POST' }), env, app)).status, 401);
   }
 });
-test('LORD school users book but cannot change inventory or see private details of other bookings', (t) => {
+test('LORD school users book but cannot change inventory or see private details of other bookings', async (t) => {
   const s = fixture(t);
+  const school = await withEquipment(t, s);
   const write = (app, user, revision, data) =>
-    s.run(app, 'save', user, { expectedActor: user.email, revision, data });
-  const item = { action: 'item', name: 'Cameras', capacity: 5, enabled: true, buffer: 10, location: 'Desk' };
-  const base = write('overlord', admin, 0, item);
-  assert.throws(() => write('lord', user, 1, item), /OVERLORD/);
-  const booking = write('lord', user, 1, {
+    equipmentRequest(school, app, 'save', user, {
+      expectedActor: user.email,
+      revision,
+      data,
+    });
+  const item = {
+    action: 'item',
+    name: 'Cameras',
+    capacity: 5,
+    enabled: true,
+    buffer: 10,
+    location: 'Desk',
+  };
+  const base = await write('overlord', admin, 0, item);
+  await assert.rejects(() => write('lord', user, 1, item), /OVERLORD/);
+  const booking = await write('lord', user, 1, {
     action: 'book',
     item: base.data.items[0].id,
     date: '2027-08-02',
@@ -96,10 +134,20 @@ test('LORD school users book but cannot change inventory or see private details 
   });
   assert.equal(booking.data.bookings[0].owner, user.email);
   const other = { email: 'other@gsps.edu.sg', role: 'user' };
-  assert.doesNotMatch(JSON.stringify(s.run('lord', 'state', other)), /Personal|staff@/);
-  assert.doesNotMatch(JSON.stringify(s.run('starlord', 'state', guest)), /Personal|staff@|Desk/);
-  assert.throws(
-    () => write('lord', other, 2, { action: 'cancel', id: booking.data.bookings[0].id }),
+  assert.doesNotMatch(
+    JSON.stringify(await equipmentRequest(school, 'lord', 'state', other)),
+    /Personal|staff@/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await equipmentRequest(school, 'starlord', 'state', guest)),
+    /Personal|staff@|Desk/,
+  );
+  await assert.rejects(
+    () =>
+      write('lord', other, 2, {
+        action: 'cancel',
+        id: booking.data.bookings[0].id,
+      }),
     /open booking/,
   );
 });
@@ -109,7 +157,11 @@ test('R uses published staff only, settings are visible to school and only admin
   const s = fixture(t);
   const settings = { ...defaultQuotaSettings(), siuePercent: 175 };
   const save = (actor, data, revision = 0) =>
-    s.run('roster', 'save', actor, { data, revision, expectedActor: actor.email });
+    s.run('roster', 'save', actor, {
+      data,
+      revision,
+      expectedActor: actor.email,
+    });
   const power = { email: 'officer@gsps.edu.sg', role: 'power' };
   s.members.get('roster').write(admin.email, power.email, null, 'power');
   assert.throws(() => save(user, { quotaSettings: settings }), /administrators/);
@@ -141,4 +193,61 @@ test('R uses published staff only, settings are visible to school and only admin
   assert.equal(state(power).quotaInputs, undefined);
   save(power, { onDuty: {} }, 2);
   assert.equal(state(user).quotaInputs, undefined);
+});
+
+test('D1 migrates the V2 inventory once and conflicting writers cannot duplicate movements', async (t) => {
+  const s = fixture(t),
+    school = await withEquipment(t, s),
+    db = school.env.EQUIPMENT;
+  const item = {
+    id: crypto.randomUUID(),
+    name: 'Tablet',
+    location: 'Office',
+    enabled: true,
+    capacity: 10,
+    buffer: 0,
+  };
+  const data = {
+    items: [item],
+    bookings: [],
+    events: [{ id: 'prior', action: 'item' }],
+  };
+  s.sql.exec('INSERT INTO suite_documents VALUES(?,?,?)', 'equipment', 23, JSON.stringify(data));
+  const read = () => equipmentRequest(school, 'overlord', 'state', admin);
+  school.env.REIGN_FOLDER_ID = 'archive_folder';
+  school.env.GOOGLE_PICKER_API_KEY = 'browser_key';
+  assert.equal((await read()).revision, 23);
+  assert.equal((await read()).reignFolderId, 'archive_folder');
+  for (const [module, actor] of [
+    ['lord', admin],
+    ['starlord', guest],
+    ['lord', user],
+  ]) {
+    const state = await equipmentRequest(school, module, 'state', actor);
+    assert.equal(state.reignFolderId, undefined);
+    assert.equal(state.googlePickerApiKey, undefined);
+  }
+  const write = () =>
+    equipmentRequest(school, 'lord', 'save', user, {
+      expectedActor: user.email,
+      revision: 23,
+      data: {
+        action: 'book',
+        item: item.id,
+        requested: 4,
+        date: '2027-07-14',
+        from: '10:00',
+        to: '10:30',
+      },
+    });
+  const race = await Promise.allSettled([write(), write()]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(race.find((r) => r.status === 'rejected').reason.status, 409);
+  await initialise(db, s.sql);
+  const result = await read();
+  assert.equal(result.revision, 24);
+  assert.equal(result.data.bookings.length, 1);
+  assert.equal(result.data.events.length, 2);
+  assert.equal(result.data.items.length, 1);
+  assert.equal(s.sql.exec("SELECT revision FROM suite_documents WHERE module='equipment'")[0].revision, 23);
 });

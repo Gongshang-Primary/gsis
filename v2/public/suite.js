@@ -1,3 +1,4 @@
+import { clearSession, sessionChanged, watchSession } from './session-guard.js';
 import { el, button } from './ui.js';
 import { users } from './users.js';
 const app = location.pathname.split('/').filter(Boolean).at(-1);
@@ -20,7 +21,7 @@ document.querySelector('#brand').textContent = document.title;
 document.querySelector('#path').textContent = '› ' + label;
 async function api(action, body) {
   const res = await fetch(
-    './api/' + action,
+    './api/' + action + (app === 'starlord' ? '?manage=1' : ''),
     body
       ? {
           method: 'POST',
@@ -29,12 +30,17 @@ async function api(action, body) {
         }
       : {},
   );
+  if (res.status === 401) {
+    clearSession();
+    throw Error('Sign in again.');
+  }
   const result = await res.json();
-  if (!res.ok) throw Error(result.error || 'Request failed.');
+  if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), {status: res.status});
   return result;
 }
 account.onclick = async () => {
   await api('logout', {});
+  sessionChanged('logout');
   location.replace('/v2/');
 };
 window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
@@ -43,6 +49,7 @@ window.addEventListener('online', () => status('Connected · check for changes')
 async function start() {
   const state = await api('state'),
     { user } = state;
+  watchSession(app, user);
   const ctx = {
     ...state,
     state,
@@ -90,6 +97,10 @@ async function start() {
     './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
   );
   let page;
+  if (app === 'calendar') {
+    const { liveCalendar } = await import('./calendar-live.js');
+    ctx.save = liveCalendar(ctx, api, () => page?.refresh?.());
+  }
   function draw(access = false) {
     page?.destroy?.();
     root.replaceChildren();

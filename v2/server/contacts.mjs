@@ -12,6 +12,7 @@ const sharedAssets = new Set([
   'table.css',
   'table.js',
   'ui.js',
+  'session-guard.js',
   'excel.js',
   'exceljs.min.js',
 ]);
@@ -33,7 +34,7 @@ export async function contactsFetch(request, env) {
   const identity = await authenticate(request, env, true);
   const get = ['GET', 'HEAD'].includes(request.method);
   if (!identity) {
-    if (!path && get && env.GOOGLE_CLIENT_ID) return signIn(env, true);
+    if (!path && get && env.GOOGLE_CLIENT_ID) return signIn(env, true, request);
     return error(401, 'Sign in with your school account.');
   }
   if (path.startsWith('api/')) {

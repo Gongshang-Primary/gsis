@@ -36,6 +36,7 @@ const labels = {
   venue: 'Venue',
   audience: 'Audience',
   parentText: 'Parent title',
+  parentDetails: 'Parent details',
   notes: 'Planning notes',
 };
 const eventColumns = Object.entries(labels);
@@ -80,7 +81,7 @@ export function mount(root, ctx) {
   }
   function propose() {
     const fields = eventColumns
-      .filter(([key]) => !['lane', 'audience', 'parentText'].includes(key))
+      .filter(([key]) => !['lane', 'audience', 'parentText', 'parentDetails'].includes(key))
       .map(([key, label]) => [
         key,
         key === 'notes' ? 'Message to calendar editors' : label,
@@ -179,6 +180,7 @@ export function mount(root, ctx) {
         from: 'time',
         to: 'time',
         notes: 'area',
+        parentDetails: 'area',
         lane: current.lanes,
         audience: ['Staff', 'Staff and parents'],
       }[k] || 'text',
@@ -192,10 +194,23 @@ export function mount(root, ctx) {
     const inputs = form(row ? 'Edit event' : 'Add event', fields, initial, (v) =>
       save((y) => {
         const entry = { id: row?.id || crypto.randomUUID(), ...v };
+        if (entry.audience === 'Staff') entry.parentDetails = '';
         if (row) y.events[y.events.findIndex((e) => e.id === row.id)] = entry;
         else y.events.push(entry);
       }),
     );
+    inputs.parentDetails.maxLength = 2000;
+    inputs.parentDetails.rows = 4;
+    inputs.parentDetails.placeholder =
+      'Optional information shown to parents and sent to the parent calendar.';
+    inputs.notes.placeholder = 'For calendar editors only.';
+    function audienceChanged() {
+      const staff = inputs.audience.value === 'Staff';
+      for (const field of [inputs.parentText, inputs.parentDetails]) field.closest('label').hidden = staff;
+      inputs.parentText.required = !staff;
+    }
+    inputs.audience.onchange = audienceChanged;
+    audienceChanged();
     inputs.start.onchange = () => {
       if (!row || inputs.end.value < inputs.start.value) inputs.end.value = inputs.start.value;
     };
@@ -390,7 +405,7 @@ export function mount(root, ctx) {
     const parents = tab === 'Parent view',
       published = tab === 'Published';
     const rows = (published ? current.published?.events || [] : events)
-      .filter((e) => !parents || e.audience !== 'Staff')
+      .filter((e) => !parents || e.audience === 'Staff and parents')
       .sort(eventOrder);
     const fields = eventColumns.filter(([k]) =>
       parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),
@@ -416,6 +431,7 @@ export function mount(root, ctx) {
         save((y) => {
           for (const row of matrix) {
             const data = Object.fromEntries(eventColumns.map(([k], i) => [k, row[i]]));
+            if (data.audience === 'Staff') data.parentDetails = '';
             const matches = y.events.filter(
               (e) => e.start === data.start && e.from === data.from && e.title === data.title,
             );
@@ -430,6 +446,7 @@ export function mount(root, ctx) {
   draw();
   return {
     ...board,
+    refresh: draw,
     destroy() {
       disconnectCalendar();
       board.destroy();

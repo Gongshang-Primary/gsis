@@ -4,10 +4,21 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/v2/');
   await expect(page.locator('main a')).toHaveCount(9);
+  await expect(page.locator('main a .icon svg')).toHaveCount(8);
+  await expect(page.locator('main .calendar img')).toHaveJSProperty('naturalWidth', 961);
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
   for (const link of await page
     .locator('main a')
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('href')))) {
     await page.goto(link);
+    if (link === '/v2/starlord/') {
+      await expect(page.locator('#activeGrid')).not.toBeEmpty();
+      await expect(page.locator('.product-name')).toHaveText('STARLORD');
+      await expect(page.getByRole('button', { name: 'Users' })).toHaveCount(0);
+      await page.goto(link + '?manage=1');
+    }
     if (!link.startsWith('/v2/')) {
       await expect(page.locator('header')).toBeVisible();
       continue;
@@ -36,30 +47,39 @@ test('equipment inventory, request, collection and return with restricted signag
   for (const name of ['Tablet A', 'Tablet B'])
     r = await post(
       'overlord',
-      { action: 'item', name, cart: 'Lab', capacity: 20, enabled: true, location: 'Store', buffer: 10 },
+      {
+        action: 'item',
+        name,
+        cart: 'Lab',
+        capacity: 20,
+        enabled: true,
+        location: 'Store',
+        buffer: 10,
+      },
       r.revision,
     );
+  const getToday = async () => (await (await page.request.get('/v2/starlord/api/board')).json()).date;
   const b = {
     action: 'book',
-    item: r.data.items[0].id,
+    item: r.data.items.find((i) => i.name === 'Tablet A').id,
     requested: 12,
     from: '08:00',
     to: '10:00',
-    date: '2027-05-01',
+    date: await getToday(),
     notes: 'Private',
   };
   r = await post('lord', b, r.revision);
   await post('lord', b, r.revision - 1, 409);
   await post('lord', { ...b, from: '10:05', to: '11:00' }, r.revision, 400);
-  const [a, c] = r.data.items.map((i) => i.id),
-    id = r.data.bookings[0].id;
+  const [a, c] = r.data.items.filter((i) => i.cart === 'Lab').map((i) => i.id),
+    id = r.data.bookings.find((b) => b.name === 'Lab').id;
   r = await post('lord', { action: 'collect', id, [a]: 11, [c]: 2 }, r.revision);
   r = await post('lord', { action: 'return', id, [a]: 11, [c]: 1 }, r.revision);
-  expect(r.data.bookings[0].status).toBe('Collected');
+  expect(r.data.bookings.find((b) => b.name === 'Lab').status).toBe('Collected');
   const display = await get('starlord');
-  expect(display.data.bookings[0].name).toBe('Lab');
-  expect(display.data.bookings[0].owner).toBeUndefined();
+  expect(display.data.bookings.find((b) => b.resource === 'Lab').resource).toBe('Lab');
+  expect(display.data.bookings.find((b) => b.resource === 'Lab').owner).toBeUndefined();
   expect(JSON.stringify(display.data)).not.toContain('Private');
   r = await post('overlord', { action: 'return', id, [a]: 0, [c]: 1 }, r.revision);
-  expect(r.data.bookings[0].status).toBe('Returned');
+  expect(r.data.bookings.find((b) => b.name === 'Lab').status).toBe('Returned');
 });

@@ -1,0 +1,231 @@
+// The three V2 surfaces share one revision. Never mirror updates into the old
+// suite document. It is a read-only migration source and recovery point.
+import { Problem } from './classes.mjs';
+import { apply, view } from './suite-equipment.mjs';
+
+const schema = [
+  'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS equipment_daily ON equipment_bookings(day,status)',
+  'CREATE TABLE IF NOT EXISTS equipment_events (id TEXT PRIMARY KEY, module TEXT, revision INTEGER, record TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS equipment_audit ON equipment_events(module,revision)',
+];
+const records = (result) => result.results.map((row) => JSON.parse(row.record));
+const seedTables = [
+  ['inventory', 'id,record', 'items'],
+  ['bookings', 'id,day,status,record', 'bookings'],
+  ['events', 'id,record', 'events'],
+];
+
+export async function initialise(db, sql) {
+  await db.batch(schema.map((q) => db.prepare(q)));
+  if (await db.prepare('SELECT revision FROM equipment_version WHERE id=1').first()) return;
+  const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='equipment'");
+  const data = JSON.parse(doc?.data || '{}'),
+    op = crypto.randomUUID();
+  const seed = [
+    db.prepare('INSERT OR IGNORE INTO equipment_version VALUES(1,?,?)').bind(doc?.revision || 0, op),
+  ];
+  for (const [table, columns, key] of seedTables) {
+    const rows = data[key] || [];
+    if (!rows.length) continue;
+    const details = key === 'bookings' ? ", json_extract(value,'$.date'),json_extract(value,'$.status')" : '';
+    seed.push(
+      db
+        .prepare(
+          `INSERT INTO equipment_${table}(${columns})
+      SELECT json_extract(value,'$.id')${details}, value FROM json_each(?)
+      WHERE (SELECT operation FROM equipment_version WHERE id=1)=?`,
+        )
+        .bind(JSON.stringify(rows), op),
+    );
+  }
+  await db.batch(seed);
+}
+
+function ensureReady(school) {
+  if (!school.env.EQUIPMENT) throw new Problem('Equipment database is unavailable.', 503);
+  return (school.equipmentReady ??= initialise(school.env.EQUIPMENT, school.sql).catch(() => {
+    school.equipmentReady = null;
+    throw new Problem('Unable to initialise equipment storage.', 503);
+  }));
+}
+async function read(db, app, user) {
+  const manager = user.role !== 'user' && app !== 'starlord';
+  const [version, items, bookings, events] = await db.batch([
+    db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
+    db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
+    db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid'),
+    db.prepare('SELECT record FROM equipment_events WHERE ?=1 ORDER BY rowid').bind(Number(manager)),
+  ]);
+  return {
+    revision: version.results[0].revision,
+    data: {
+      items: records(items),
+      bookings: records(bookings),
+      events: records(events),
+    },
+  };
+}
+
+// D1 batch is atomic. All row changes depend on winning the same compare and
+// swap, including the append-only audit event. A concurrent writer gets 409.
+export async function commit(db, app, revision, command, data) {
+  const event = data.events.at(-1);
+  const operation = crypto.randomUUID();
+  const version = db
+    .prepare('UPDATE equipment_version SET revision=revision+1, operation=? WHERE id=1 AND revision=?')
+    .bind(operation, revision);
+  const guard = ' WHERE (SELECT operation FROM equipment_version WHERE id=1)=?';
+  let write;
+  if (command.action === 'item') {
+    const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
+    write = db
+      .prepare(
+        'INSERT INTO equipment_inventory(id,record) SELECT ?,?' +
+          guard +
+          ' ON CONFLICT(id) DO UPDATE SET record=excluded.record',
+      )
+      .bind(item.id, JSON.stringify(item), operation);
+  } else {
+    const b =
+      command.action === 'book' ? data.bookings.at(-1) : data.bookings.find((row) => row.id === command.id);
+    write = db
+      .prepare(
+        'INSERT INTO equipment_bookings(id,day,status,record) SELECT ?,?,?,?' +
+          guard +
+          ' ON CONFLICT(id) DO UPDATE SET day=excluded.day,status=excluded.status,record=excluded.record',
+      )
+      .bind(b.id, b.date, b.status, JSON.stringify(b), operation);
+  }
+  const audit = db
+    .prepare('INSERT INTO equipment_events(id,module,revision,record) SELECT ?,?,?,?' + guard)
+    .bind(event.id, app, revision + 1, JSON.stringify(event), operation);
+  const [result] = await db.batch([version, write, audit]);
+  if (result.meta.changes !== 1)
+    throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+}
+
+// STARLORD reads only today's public fields. No account, free text notes,
+// teacher identities or transaction history are transferred to the signage.
+export async function board(db, now = Date.now()) {
+  const date = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+  const { results } = await db
+    .prepare(
+      `SELECT 'Loan ' || upper(substr(id,1,8)) AS reference,status,json_extract(record,'$.name') AS resource,
+    json_extract(record,'$.className') AS classOrActivity,
+    json_extract(record,'$.subject') AS subject,
+    json_extract(record,'$.from') AS start,json_extract(record,'$.to') AS finish,
+    json_extract(record,'$.requested') AS requestedQuantity,
+    json_extract(record,'$.items[0].name') AS asset
+    FROM equipment_bookings WHERE day=? AND status IN ('Booked','Collected','Returned') ORDER BY start,rowid`,
+    )
+    .bind(date)
+    .all();
+  const epoch = (t) => Date.parse(date + 'T' + t + ':00+08:00');
+  const time = (t) => (Number(t.slice(0, 2)) % 12 || 12) + t.slice(2) + (t < '12:00' ? ' AM' : ' PM');
+  return {
+    ok: true,
+    date,
+    bookings: results.map(
+      ({
+        reference,
+        classOrActivity,
+        subject,
+        resource,
+        asset,
+        start,
+        finish,
+        status,
+        requestedQuantity,
+      }) => ({
+        reference,
+        classOrActivity,
+        subject,
+        resource,
+        requestedQuantity,
+        movementState: status,
+        deviceType:
+          [resource, asset].join(' ').match(/MacBook|iPad|Laptop|Notebook|Android|Windows/i)?.[0] || 'Device',
+        epochStart: epoch(start),
+        epochEnd: epoch(finish),
+        startTime: time(start),
+        endTime: time(finish),
+      }),
+    ),
+  };
+}
+
+export async function equipmentRequest(school, app, action, user, body, sessionId) {
+  const { email, role } = user;
+  const checkAccess = () => {
+    if (
+      !role ||
+      school.suite.role(app, email) !== role ||
+      (sessionId && school.lookupSession(sessionId, app)?.email !== email) ||
+      (body && body.expectedActor !== email)
+    )
+      throw new Problem('Access changed.', 403);
+  };
+  checkAccess();
+  await ensureReady(school);
+  const db = school.env.EQUIPMENT;
+  if (action === 'board' && app === 'starlord' && !body) return board(db);
+  if (!((action === 'state' && !body) || (action === 'save' && body)))
+    throw new Problem('Unknown operation.', 404);
+  if (body && (app === 'starlord' || (app === 'overlord' && role === 'user')))
+    throw new Problem('Editing is restricted.', 403);
+  if (app === 'starlord' && !email) {
+    const { bookings } = await board(db);
+    return { user, data: { items: [], bookings, events: [] } };
+  }
+  const { revision, data } = await read(db, app, user);
+  checkAccess();
+  if (body) {
+    if (body.revision !== revision)
+      throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+    if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))
+      throw new Problem('Invalid equipment action.');
+    try {
+      apply(body.data, data, user, app);
+    } catch (err) {
+      throw new Problem(err.message);
+    }
+    await commit(db, app, revision, body.data, data);
+    checkAccess();
+    return { revision: revision + 1, data: view(data, user, app) };
+  }
+  const result = {
+    user,
+    revision,
+    googleClientId: school.suite.client,
+    data: view(data, user, app),
+  };
+  if (role === 'admin') {
+    if (app === 'overlord') {
+      result.reignFolderId = school.env.REIGN_FOLDER_ID || '';
+      result.googlePickerApiKey = school.env.GOOGLE_PICKER_API_KEY || '';
+    }
+    result.access = school.suite.members.get(app).read();
+    result.history = (
+      await db
+        .prepare(
+          `SELECT revision,record FROM equipment_events WHERE module=? ORDER BY revision DESC LIMIT 100`,
+        )
+        .bind(app)
+        .all()
+    ).results.map((r) => {
+      const event = JSON.parse(r.record);
+      return {
+        module: app,
+        revision: r.revision,
+        at: Date.parse(event.at),
+        action: event.action,
+        actor: event.actor,
+      };
+    });
+  }
+  checkAccess();
+  return result;
+}

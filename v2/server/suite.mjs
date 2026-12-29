@@ -7,7 +7,8 @@ import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import * as calendar from './suite-calendar.mjs';
 import * as venues from './suite-venues.mjs';
 import * as roster from './suite-roster.mjs';
-import * as equipment from './suite-equipment.mjs';
+import { equipmentRequest } from './equipment-db.mjs';
+const equipment = {};
 
 const apps = {
   calendar,
@@ -32,15 +33,25 @@ export async function suiteFetch(request, env, app) {
   const url = new URL(request.url),
     prefix = '/' + app + '/',
     file = url.pathname.slice(prefix.length);
-  if (url.pathname === '/' + app) return Response.redirect(url.origin + '/v2' + prefix, 302);
+  if (url.pathname === '/' + app) return Response.redirect(url.origin + '/v2' + prefix + url.search, 302);
   if (file === 'api/login' || file === 'api/logout') return loginAction(request, env, file.slice(4), app);
-  const publicView = openApps.has(app);
-  if (publicView && file === 'signin' && env.GOOGLE_CLIENT_ID) return signIn(env, app);
+  const read = ['GET', 'HEAD'].includes(request.method);
+  const board = app === 'starlord';
+  const manage = board && url.searchParams.get('manage') === '1';
+  if (read && openApps.has(app) && file === 'signin') {
+    if (await authenticate(request, env, app))
+      return Response.redirect(url.origin + '/v2' + prefix + (board ? '?manage=1' : ''), 302);
+    return env.GOOGLE_CLIENT_ID
+      ? signIn(env, app, request)
+      : fail('Sign in with an authorised account.', 401);
+  }
+  // The public display never inherits an administrator session from another tab.
+  const signage = board && (!manage || file === 'api/board');
   const identity =
-    (await authenticate(request, env, app)) ||
-    (publicView && ['GET', 'HEAD'].includes(request.method) ? { user: guest } : null);
+    (!signage && (await authenticate(request, env, app))) ||
+    ((signage || app === 'layout') && read ? { user: guest } : null);
   if (!identity) {
-    if (!file && env.GOOGLE_CLIENT_ID) return signIn(env, app);
+    if (!file && read && env.GOOGLE_CLIENT_ID) return signIn(env, app, request);
     return fail('Sign in with an authorised account.', 401);
   }
   if (file.startsWith('api/')) {
@@ -54,16 +65,35 @@ export async function suiteFetch(request, env, app) {
     headers.set('X-Verified-User', JSON.stringify(identity));
     return schoolStore(env).fetch(new Request(request, { headers }));
   }
-  if (!['GET', 'HEAD'].includes(request.method) || !/^([a-z0-9.-]+\.(js|css|svg|json)|landmark)?$/.test(file))
+  if (
+    !['GET', 'HEAD'].includes(request.method) ||
+    !/^([a-z0-9.-]+\.(js|css|svg|json|jpg|webp)|landmark)?$/.test(file)
+  )
     return fail('Not found', 404);
-  url.pathname = '/' + (file || 'suite');
+  if (file.startsWith('stapler-') && app !== 'roster') return fail('Not found', 404);
+  url.pathname = '/' + (file || (signage ? 'starlord' : 'suite'));
   const asset = await env.ASSETS.fetch(new Request(url, request));
   const response = new Response(asset.body, asset);
   response.headers.set('Cache-Control', 'private, no-store');
   response.headers.set('X-Content-Type-Options', 'nosniff');
+  const picker = app === 'overlord';
   response.headers.set(
     'Content-Security-Policy',
-    "default-src 'self'; frame-ancestors 'self'; script-src 'self' https://accounts.google.com/gsi/client; frame-src 'self' https://accounts.google.com; connect-src 'self' https://accounts.google.com https://www.googleapis.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'",
+    [
+      "default-src 'self'",
+      "frame-ancestors 'self'",
+      "script-src 'self' https://accounts.google.com/gsi/client" +
+        (picker ? ' https://apis.google.com https://www.gstatic.com' : ''),
+      "frame-src 'self' https://accounts.google.com" +
+        (picker ? ' https://docs.google.com https://*.googleusercontent.com' : ''),
+      "connect-src 'self' https://accounts.google.com https://www.googleapis.com" +
+        (app === 'calendar' ? ' ' + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host : '') +
+        (picker ? ' https://content.googleapis.com https://docs.google.com' : ''),
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+      "img-src 'self' blob: data:" + (picker ? ' https://*.gstatic.com https://*.googleusercontent.com' : ''),
+      "object-src 'none'",
+      "base-uri 'self'",
+    ].join('; '),
   );
   return response;
 }
@@ -128,13 +158,12 @@ export class Suite {
     if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
     if (body && body.expectedActor !== email) throw new Problem('Account changed.', 403);
     if (action === 'members' && body) {
-      for (const target of directory.apply(email, body)) {
-        this.sql.exec("UPDATE auth_sessions SET email='' WHERE email=? AND instr(id,?)=1", target, app + ':');
-      }
+      directory.apply(email, body);
       return directory.read();
     }
     const handler = apps[app],
-      key = handler === equipment ? 'equipment' : app;
+      key = app;
+    if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0,
       previous = app === 'roster' ? readRoster(this.sql) : doc ? JSON.parse(doc.data) : {};
@@ -255,8 +284,11 @@ export async function suiteRequest(school, request, identity, app, action) {
       (sessionId && school.lookupSession(sessionId, app)?.email !== user.email)
     )
       return fail('Session expired.', 401);
+    if (apps[app] === equipment && action !== 'members')
+      return json(await equipmentRequest(school, app, action, user, body, sessionId));
     if (app === 'roster' && action === 'whatsapp' && body) return json(await whatsapp(school, user, body));
     const result = school.ctx.storage.transactionSync(() => school.suite.run(app, action, user, body));
+    if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
     return json(result);
   } catch (e) {

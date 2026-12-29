@@ -1,0 +1,344 @@
+import { alias, button, el } from './ui.js';
+import { actions, pick } from './suite-calendar-ui.js';
+
+// The three actions and their labels follow the original LORD self-service menu.
+const groups = [
+  [
+    'Book',
+    'Reserve devices',
+    'Reserve devices in advance.',
+    [
+      ['Book Devices', 'Reserve a cart for a class or student group'],
+      ['Manage Bookings', 'View or cancel your own bookings'],
+    ],
+  ],
+  [
+    'Collect',
+    'First sight of devices',
+    'When you first have sight of the devices.',
+    [['Collect Devices', 'Declare collection against an existing booking']],
+  ],
+  [
+    'Return',
+    'Send devices back',
+    'When the devices are sent back.',
+    [
+      ['Return Devices', 'Complete a device return declaration'],
+      ['Pending Return', 'See devices that have not yet been returned'],
+    ],
+  ],
+];
+
+export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
+
+export function landing(area, ctx, go) {
+  const card = el('section', null, 'card menu-card'),
+    identity = el('div', null, 'signed-in-strip');
+  const user = el('div');
+  user.append(
+    el('span', 'Signed in as'),
+    el('strong', ctx.user.ttbName || ctx.user.name || alias(ctx.user.email)),
+    el('small', ctx.user.email),
+  );
+  identity.append(
+    user,
+    button('Sign out', () => document.getElementById('account')?.click(), 'text-button'),
+  );
+  const steps = el('div', null, 'bcr-strip');
+  steps.setAttribute('aria-label', 'Book, Collect, Return process overview');
+  card.append(identity, steps);
+  groups.forEach(([name, summary, description, choices], i) => {
+    const key = name.toLowerCase(),
+      step = el('div', null, 'bcr-step step-' + key),
+      caption = el('div');
+    caption.append(el('strong', name), el('small', summary));
+    step.append(el('span', i + 1, 'bcr-step-number'), caption);
+    if (i) steps.append(el('div', '→', 'bcr-arrow'));
+    steps.append(step);
+    const group = el('div', null, 'function-group'),
+      band = el('div', null, 'function-band band-' + key);
+    band.append(el('strong', name), el('span', description));
+    const options = el('div', null, 'menu-section');
+    choices.forEach(([label, help], j) => {
+      const action = button('', () => go(label), 'menu-action' + (j ? '' : ' primary-' + key));
+      action.append(el('strong', label), el('span', help));
+      action.setAttribute('aria-label', label);
+      options.append(action);
+    });
+    group.append(band, options);
+    if (i) card.append(el('div', null, 'menu-divider'));
+    card.append(group);
+  });
+  area.append(card);
+}
+
+export function loanList(area, ctx, { tab, controls, go }) {
+  const manage = tab === 'Manage Bookings',
+    collect = tab === 'Collect Devices';
+  const rows = (ctx.data.bookings || []).filter((b) =>
+    manage ? b.owner === ctx.user.email : b.owner && b.status === (collect ? 'Booked' : 'Collected'),
+  );
+  rows.sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from));
+  const card = el('section', null, 'card');
+  const search = el('input'),
+    list = el('div', null, 'loan-list');
+  search.type = 'search';
+  search.placeholder = 'Find equipment, date or borrower';
+  search.setAttribute('aria-label', search.placeholder);
+  const heading = el('div', null, 'loan-heading');
+  heading.append(
+    el('h2', tab),
+    button('Back', () => go('Home')),
+  );
+  card.append(heading, search, list);
+  if (collect || manage) card.append(button('Book Devices', () => go('Book Devices'), 'primary'));
+  area.append(card);
+  function draw() {
+    list.replaceChildren();
+    const q = search.value.trim().toLowerCase();
+    for (const b of rows) {
+      if (
+        ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+      )
+        continue;
+      const row = el('article', null, 'loan-record');
+      row.append(
+        el('strong', b.name + ' · ' + b.status),
+        el('span', b.date + ' · ' + b.from + ' to ' + b.to),
+        el('span', [loanReference(b), b.className, b.subject].filter(Boolean).join(' · ')),
+      );
+      if (b.owner !== ctx.user.email) row.append(el('span', b.owner));
+      if (b.status === 'Collected')
+        row.append(
+          el(
+            'span',
+            'Outstanding · ' +
+              b.items
+                .filter((i) => i.out > i.returned)
+                .map((i) => i.name + ' × ' + (i.out - i.returned))
+                .join(', '),
+          ),
+        );
+      else row.append(el('span', 'Requested · ' + b.requested));
+      if (b.notes) row.append(el('span', b.notes, 'muted'));
+      row.append(controls(b));
+      list.append(row);
+    }
+    if (!list.childElementCount)
+      list.append(
+        el(
+          'p',
+          q
+            ? 'No matching records.'
+            : manage
+              ? 'No bookings yet.'
+              : collect
+                ? 'No bookings awaiting collection.'
+                : 'No devices awaiting return.',
+          'muted',
+        ),
+      );
+  }
+  search.oninput = draw;
+  draw();
+}
+
+function availableCarts(items) {
+  const map = new Map();
+  for (const item of items.filter((i) => i.enabled)) {
+    const key = item.cart ? 'cart:' + item.cart : item.id;
+    if (!map.has(key))
+      map.set(key, {
+        name: item.cart || item.name,
+        id: item.id,
+        capacity: 0,
+        buffer: 0,
+        location: item.location,
+        ids: new Set(),
+      });
+    const cart = map.get(key);
+    cart.capacity += item.capacity;
+    cart.buffer = Math.max(cart.buffer, item.buffer);
+    cart.ids.add(item.id);
+  }
+  return [...map.values()];
+}
+const minute = (value) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+const time = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function input(form, label, type, value) {
+  const field = el('input'),
+    wrapper = el('label', label);
+  field.type = type;
+  field.value = value;
+  field.required = true;
+  wrapper.append(field);
+  form.append(wrapper);
+  return field;
+}
+
+export function bookingForm(area, ctx, { day, manager, go, save }) {
+  const { items = [], bookings = [] } = ctx.data;
+  const carts = availableCarts(items);
+  const card = el('form', null, 'card booking-card');
+  area.append(card);
+  const heading = el('div', null, 'loan-heading');
+  heading.append(
+    el('h2', 'Book Devices'),
+    button('Back', () => go('Home')),
+  );
+  card.append(heading);
+  if (!carts.length) {
+    card.append(el('p', 'No equipment is available. Add inventory in OVERLORD.'));
+    return;
+  }
+  const group = el('div', null, 'booking-context-grid');
+  card.append(group);
+  const date = input(group, 'Date', 'date', day);
+  const borrower = manager ? input(group, 'Borrower', 'email', ctx.user.email) : null;
+  if (!borrower) group.append(el('strong', ctx.user.email));
+  const viewport = el('div', null, 'resource-timetable-wrap');
+  const schedule = el('div', null, 'resource-timetable');
+  viewport.append(schedule);
+  const hints = el(
+    'p',
+    'Select the first and last half hour on one row, or enter exact times below. Grey cells include the turnaround buffer.',
+    'muted',
+  );
+  card.append(hints, viewport);
+  const details = el('div', null, 'booking-context-grid');
+  card.append(details);
+  const choice = pick(
+    'Equipment',
+    carts.map((c) => [c.id, c.name + ' · ' + c.capacity]),
+    carts[0].id,
+  );
+  const label = el('label', 'Equipment');
+  label.append(choice);
+  details.append(label);
+  const requested = input(details, 'Quantity requested', 'number', '1');
+  requested.min = 1;
+  const from = input(details, 'Start', 'time', '08:00'),
+    to = input(details, 'End', 'time', '09:00');
+  const className = input(details, 'Class / TG or activity (public)', 'text', '');
+  const subject = input(details, 'Subject (public)', 'text', '');
+  className.required = subject.required = false;
+  className.maxLength = subject.maxLength = 100;
+  const publicInfo = el(
+    'p',
+    'Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
+    'muted',
+  );
+  const notes = el('textarea'),
+    wrapper = el('label', 'Notes');
+  notes.rows = 2;
+  notes.maxLength = 300;
+  wrapper.append(notes);
+  const info = el('p'),
+    error = el('p', null, 'error');
+  error.setAttribute('role', 'alert');
+  const submit = el('button', 'Confirm booking', 'primary');
+  const toolbar = actions(
+    button('Cancel', () => go('Home')),
+    submit,
+  );
+  card.append(publicInfo, wrapper, info, error, toolbar);
+  let start = null;
+  function draw() {
+    const current = carts.find((c) => c.id === choice.value);
+    const x = minute(from.value),
+      y = minute(to.value);
+    requested.max = Math.min(200, current.capacity);
+    const today = bookings.filter((b) => b.date === date.value && ['Booked', 'Collected'].includes(b.status));
+    const clashes = (cart, a, z) =>
+      today.some(
+        (b) =>
+          (b.items ? b.items.some((item) => cart.ids.has(item.id)) : cart.name === b.name) &&
+          a < minute(b.to) + cart.buffer &&
+          z + cart.buffer > minute(b.from),
+      );
+    info.textContent = [
+      current.location,
+      current.capacity + ' devices',
+      current.buffer + ' min buffer',
+      'The whole cart is reserved.',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const invalid = !date.value || !from.value || !to.value || x >= y;
+    const busy = !invalid && clashes(current, x, y);
+    error.textContent = invalid
+      ? 'Choose a date and a valid time range.'
+      : busy
+        ? 'This time overlaps a reservation or turnaround buffer.'
+        : '';
+    submit.disabled = invalid || busy;
+    const old = viewport.scrollLeft;
+    schedule.replaceChildren(el('strong', 'Cart', 'resource-name'));
+    for (let t = 420; t < 1080; t += 30) schedule.append(el('span', time(t), 'slot-time'));
+    for (const cart of carts) {
+      schedule.append(el('strong', cart.name, 'resource-name'));
+      for (let t = 420; t < 1080; t += 30) {
+        const occupied = clashes(cart, t, t + 30),
+          selected = cart === current && t < y && t + 30 > x;
+        const cell = button(
+          '',
+          () => {
+            if (start !== null && cart === current) {
+              from.value = time(Math.min(t, start));
+              to.value = time(Math.max(t, start) + 30);
+              start = null;
+            } else {
+              choice.value = cart.id;
+              from.value = time(t);
+              to.value = time(t + 30);
+              start = t;
+            }
+            draw();
+            schedule.querySelector('[data-slot="' + cart.id + ':' + t + '"]')?.focus({ preventScroll: true });
+          },
+          'timetable-cell' +
+            (selected ? ' selected' : '') +
+            (selected && start === t ? ' start-selected' : ''),
+        );
+        cell.dataset.slot = cart.id + ':' + t;
+        cell.setAttribute('aria-label', cart.name + ' · ' + time(t));
+        cell.setAttribute('aria-pressed', String(selected));
+        cell.disabled = occupied;
+        schedule.append(cell);
+      }
+    }
+    viewport.scrollLeft = old;
+  }
+  for (const field of [date, choice, from, to])
+    field.onchange = () => {
+      start = null;
+      draw();
+    };
+  card.onsubmit = async (event) => {
+    event.preventDefault();
+    draw();
+    if (submit.disabled) return;
+    card.inert = true;
+    try {
+      await save('book', {
+        item: choice.value,
+        requested: requested.value,
+        date: date.value,
+        from: from.value,
+        to: to.value,
+        owner: borrower?.value.trim().toLowerCase() || ctx.user.email,
+        className: className.value.trim(),
+        subject: subject.value.trim(),
+        notes: notes.value.trim(),
+      });
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      card.inert = false;
+    }
+  };
+  draw();
+}

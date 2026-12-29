@@ -77,7 +77,14 @@ test('Google login, private session, replay rejection, origin and logout', async
   const set = response.headers.getSetCookie()[0];
   assert.match(set, /Secure; HttpOnly; SameSite=Lax/);
   const req = request(set.split(';')[0]);
-  assert.equal((await authenticate(req, env)).user.role, 'admin');
+  const identity = await authenticate(req, env);
+  assert.equal(identity.user.role, 'admin');
+  const active = sessions.get(identity.sessionId);
+  sessions.set(identity.sessionId, { ...active, exp: Math.floor(Date.now() / 1000) });
+  assert.equal(await authenticate(req, env), null);
+  sessions.set(identity.sessionId, { ...active, role: null });
+  assert.equal(await authenticate(req, env), null);
+  sessions.set(identity.sessionId, active);
   assert.equal((await loginAction(req, env, 'logout')).status, 200);
   assert.equal(await authenticate(req, env), null);
 });

@@ -85,6 +85,7 @@ export function feed(publication, target, year) {
       return {
         id: 'gsis2' + target[0] + year + e.id.replaceAll('-', '').toLowerCase(),
         summary,
+        ...(parent ? { description: e.parentDetails || '' } : {}),
         location: e.venue || '',
         start: e.from ? date(e.start, e.from) : { date: e.start },
         end: e.to
@@ -125,6 +126,7 @@ export function reviewChanges(wanted, remote, target, year) {
         action =
           sameTime(current, desired) &&
           current.summary === desired.summary &&
+          (target !== 'parent' || (current.description || '') === desired.description) &&
           (current.location || '') === desired.location
             ? 'Unchanged'
             : 'Update';
@@ -162,7 +164,7 @@ export async function review(email, calendarId, publication, target, year) {
       showDeleted: 'false',
       maxAttendees: '1',
       fields:
-        'accessRole,summary,nextPageToken,items(id,etag,summary,start,end,location,locked,recurringEventId,attendees(self),attendeesOmitted,extendedProperties(private))',
+        'accessRole,summary,nextPageToken,items(id,etag,summary,start,end,location,description,locked,recurringEventId,attendees(self),attendeesOmitted,extendedProperties(private))',
       ...(pageToken ? { pageToken } : {}),
     });
     if (!['owner', 'writer'].includes(page.accessRole))
@@ -193,8 +195,8 @@ export async function sendChange(email, calendarId, change) {
     path = '/' + encodeURIComponent(before.id);
     options.method = action === 'Remove' ? 'DELETE' : 'PATCH';
     if (options.method === 'PATCH') {
-      const { summary, start, end, location } = event;
-      options.body = JSON.stringify({ summary, start, end, location });
+      const { summary, start, end, location, description } = event;
+      options.body = JSON.stringify({ summary, start, end, location, description });
     }
   }
   const saved = await api(email, calendarId, { sendUpdates: 'none' }, options, path);

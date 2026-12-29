@@ -2,46 +2,58 @@ import { convertV4MiniflareOptions, Miniflare, Response } from 'miniflare';
 import { SignJWT, generateKeyPair, exportJWK } from 'jose';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+
 const { privateKey, publicKey } = await generateKeyPair('RS256');
 const jwk = await exportJWK(publicKey);
 const origin = 'https://gsis.example.invalid',
-  email = 'test@gsps.edu.sg';
+  admin = 'test@gsps.edu.sg',
+  staff = 'sample.person@gsps.edu.sg';
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     modules: true,
-    script: readFileSync('.wrangler/build/index.js', 'utf8'),
+    script: readFileSync(process.env.TEST_WORKER || '.wrangler/build/index.js', 'utf8'),
     compatibilityDate: '2026-06-01',
-    bindings: { GOOGLE_CLIENT_ID: 'local-test', ADMIN_EMAILS: email + ',second@gsps.edu.sg' },
+    bindings: { GOOGLE_CLIENT_ID: 'local-test', ADMIN_EMAILS: admin + ',second@gsps.edu.sg' },
     durableObjects: { SCHOOL: { className: 'School', useSQLite: true } },
+    d1Databases: ['EQUIPMENT'],
+    serviceBindings: { ASSETS: (request) => new Response(new URL(request.url).pathname) },
     outboundService: (request) => {
       assert.equal(request.url, 'https://www.googleapis.com/oauth2/v3/certs');
       return Response.json({ keys: [{ ...jwk, kid: 'test' }] });
     },
   }),
 );
-try {
-  const get = (path, cookie = '') => mf.dispatchFetch(origin + '/deploy' + path, { headers: { cookie } });
-  const post = (action, cookie, credential) =>
-    mf.dispatchFetch(origin + '/deploy/api/' + action, {
-      method: 'POST',
-      headers: { cookie, origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ credential }),
-    });
-  for (const route of [
-    '/landmark',
-    '/campus-model.js',
-    '/classroom.svg',
-    '/layout-excel-template.json',
-    '/api/state',
-  ]) {
-    assert.equal((await get(route)).status, 401, route);
-  }
-  const page = await get('/');
-  const cookie = page.headers.get('set-cookie').split(';')[0];
-  const nonce = (await page.text()).match(/nonce:'([a-f0-9]+)'/)[1];
-  const jwt = await new SignJWT({
+
+const get = (path, cookie = '') =>
+  mf.dispatchFetch(origin + path, { headers: { cookie }, redirect: 'manual' });
+const post = (path, cookie, data = {}, source = origin) =>
+  mf.dispatchFetch(origin + path, {
+    method: 'POST',
+    headers: { cookie, origin: source, 'content-type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+const state = async (path, cookie, expected = 200) => {
+  const r = await get(path, cookie);
+  const text = await r.text();
+  assert.equal(r.status, expected, path + ' ' + text.slice(0, 100));
+  return JSON.parse(text);
+};
+const deploy = '/deploy/api/state',
+  contacts = '/contacts/api/bootstrap',
+  home = '/v2/api/session';
+const apps = ['roster', 'calendar', 'venues', 'lord', 'overlord', 'starlord', 'layout'];
+const route = (app) => '/v2/' + app + '/api/state' + (app === 'starlord' ? '?manage=1' : '');
+const all = [deploy, contacts, ...apps.map(route)];
+async function challenge(path, email) {
+  const page = await get(path);
+  const cookie = cookieOf(page);
+  const html = await page.text();
+  const nonce = html.match(/nonce:'([a-f0-9]+)'/)[1];
+  const endpoint = html.match(/fetch\('([^']+api\/login)'/)[1];
+  const credential = await new SignJWT({
     iss: 'https://accounts.google.com',
-    sub: 'user',
+    sub: 'sample',
     aud: 'local-test',
     email,
     email_verified: true,
@@ -52,85 +64,185 @@ try {
     .setExpirationTime('5m')
     .setProtectedHeader({ alg: 'RS256', kid: 'test' })
     .sign(privateKey);
-  const login = await post('login', cookie, jwt);
-  assert.equal(login.status, 200, await login.text());
-  const auth = login.headers.get('set-cookie').split(';')[0];
-  assert.equal((await post('login', cookie, jwt)).status, 403);
-  assert.equal((await (await get('/api/state', auth)).json()).user.email, email);
-  const change = async (operation, role, emails) => {
-    const revision = (await (await get('/api/state', auth)).json()).access.revision;
-    const result = await mf.dispatchFetch(origin + '/deploy/api/users', {
-      method: 'POST',
-      headers: { cookie: auth, origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ expectedActor: email, operation, role, emails, revision }),
-    });
-    assert.equal(result.status, 200, await result.text());
-  };
-  const address = 'sample.person@gsps.edu.sg';
-  async function signAs(contacts = false) {
-    const doc = contacts ? await mf.dispatchFetch(origin + '/contacts/') : await get('/');
-    const challenge = doc.headers.get('set-cookie').split(';')[0];
-    const nonce = (await doc.text()).match(/nonce:'([a-f0-9]+)'/)[1];
-    const token = await new SignJWT({
-      iss: 'https://accounts.google.com',
-      sub: 'sample',
-      aud: 'local-test',
-      email: address,
-      email_verified: true,
-      hd: 'gsps.edu.sg',
-      nonce,
-    })
-      .setIssuedAt()
-      .setExpirationTime('5m')
-      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
-      .sign(privateKey);
-    if (contacts)
-      return mf.dispatchFetch(origin + '/contacts/api/login', {
-        method: 'POST',
-        headers: { cookie: challenge, origin, 'content-type': 'application/json' },
-        body: JSON.stringify({ credential: token }),
-      });
-    return post('login', challenge, token);
+  return { cookie, html, credential, endpoint };
+}
+async function signIn(path, email, previous = '', status = 200) {
+  const { cookie, credential, endpoint } = await challenge(path, email);
+  const result = await post(endpoint, [cookie, previous].filter(Boolean).join('; '), { credential });
+  assert.equal(result.status, status, await result.text());
+  if (status === 200) {
+    assert.match(
+      result.headers.get('set-cookie'),
+      /^__Host-gsis_school_v2=.*; Path=\/; Max-Age=28800; Secure; HttpOnly; SameSite=Lax/,
+    );
+    return cookieOf(result);
   }
-  const loginContacts = await signAs(true);
-  assert.equal(loginContacts.status, 200);
-  const contactCookie = loginContacts.headers.get('set-cookie').split(';')[0];
-  const contacts = () =>
-    mf.dispatchFetch(origin + '/contacts/api/bootstrap', { headers: { cookie: contactCookie } });
-  const directory = await (await contacts()).json();
-  assert.equal(directory.user.role, 'user');
-  assert.equal(directory.access, undefined);
-  assert.equal(directory.plans, undefined);
-  assert.equal((await get('/api/state', contactCookie)).status, 401);
-  assert.equal(
-    (await mf.dispatchFetch(origin + '/contacts/api/bootstrap', { headers: { cookie: auth } })).status,
-    401,
-  );
-  assert.equal((await signAs()).status, 403);
-  await change('add', 'user', address);
-  assert.equal((await signAs()).status, 403);
-  await change('change', 'power', address);
-  const loginPower = await signAs();
-  assert.equal(loginPower.status, 200);
-  const powerCookie = loginPower.headers.get('set-cookie').split(';')[0];
-  const powerState = await (await get('/api/state', powerCookie)).json();
-  assert.equal(powerState.user.role, 'power');
-  assert.equal(powerState.access, undefined);
-  await change('remove', 'power', address);
-  assert.equal((await get('/api/state', powerCookie)).status, 401);
-  assert.equal((await signAs()).status, 403);
-  assert.equal((await contacts()).status, 200);
-  const logout = await mf.dispatchFetch(origin + '/contacts/api/logout', {
-    method: 'POST',
-    headers: { cookie: contactCookie, origin, 'content-type': 'application/json' },
-    body: '{}',
+}
+async function change(userCookie, module, operation, role) {
+  const path = module === 'deploy' ? deploy : module === 'contacts' ? contacts : route(module);
+  const revision = (await state(path, userCookie)).access.revision;
+  const endpoint =
+    module === 'deploy'
+      ? '/deploy/api/users'
+      : module === 'contacts'
+        ? '/contacts/api/users'
+        : '/v2/' + module + '/api/members';
+  const result = await post(endpoint, userCookie, {
+    revision,
+    expectedActor: admin,
+    operation,
+    emails: staff,
+    role,
   });
-  assert.equal(logout.status, 200);
-  assert.equal((await contacts()).status, 401);
-  assert.equal((await post('logout', auth)).status, 200);
-  assert.equal((await post('login', cookie, jwt)).status, 403);
-  assert.equal((await get('/api/state', auth)).status, 401);
-  console.log('PASS Worker Google test token, SQLite session, replay and logout');
+  assert.equal(result.status, 200, await result.text());
+}
+async function deploySocket(cookie) {
+  const result = await mf.dispatchFetch(origin + '/deploy/api/live?clientId=' + crypto.randomUUID(), {
+    headers: { cookie, origin, Upgrade: 'websocket' },
+  });
+  assert.equal(result.status, 101);
+  const socket = result.webSocket;
+  socket.accept();
+  const revoked = new Promise((resolve) =>
+    socket.addEventListener('message', (event) => {
+      if (JSON.parse(event.data).type === 'signedOut') resolve();
+    }),
+  );
+  return async () => {
+    let timer;
+    try {
+      await Promise.race([
+        revoked,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('Session socket stayed open')), 3000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      socket.close();
+    }
+  };
+}
+try {
+  for (const path of [
+    '/deploy/landmark',
+    '/deploy/campus-model.js',
+    '/deploy/classroom.svg',
+    '/deploy/layout-excel-template.json',
+    ...all.filter((p) => p !== route('layout')),
+  ]) {
+    assert.equal((await get(path)).status, 401, path);
+  }
+  assert.equal(await (await get('/')).text(), '/home');
+  assert.equal(await (await get('/v2/')).text(), '/home');
+  assert.equal(await (await get('/v2/home.js')).text(), '/home.js');
+  assert.equal(await (await get('/v2/gsps-calendar-logo.png')).text(), '/gsps-calendar-logo.png');
+  assert.deepEqual(await state(home), { enabled: true, email: '' });
+  assert.equal((await state(route('layout'))).user.email, '');
+  const start = await challenge('/v2/signin', admin);
+  assert.equal(start.endpoint, '/v2/api/login');
+  assert.equal((await post('/deploy/api/login', start.cookie, { credential: start.credential })).status, 403);
+  assert.equal(
+    (await post(start.endpoint, start.cookie, { credential: start.credential }, 'https://elsewhere.invalid'))
+      .status,
+    403,
+  );
+  const login = await post(start.endpoint, start.cookie, { credential: start.credential });
+  assert.equal(login.status, 200, await login.text());
+  const auth = cookieOf(login);
+  assert.equal((await post(start.endpoint, start.cookie, { credential: start.credential })).status, 403);
+  assert.equal((await state(home, auth)).email, admin);
+  assert.equal((await get('/v2/signin', auth)).headers.get('location'), origin + '/v2/');
+  for (const path of all) {
+    const result = await state(path, auth);
+    assert.equal(result.user.email, admin, path);
+    assert.equal(result.user.role, 'admin', path);
+    assert.ok(result.access, path);
+  }
+  for (const legacyName of ['__Host-gsis_v2', '__Host-gsis_contacts', '__Host-gsis_roster']) {
+    await state(deploy, auth.replace('__Host-gsis_school_v2', legacyName), 401);
+  }
+  for (const module of ['deploy', 'contacts', ...apps]) {
+    assert.deepEqual(await state(home + '?module=' + module, auth), {
+      enabled: true,
+      email: admin,
+      role: 'admin',
+    });
+  }
+  await state(home + '?module=unknown', auth, 404);
+  const board = '/v2/starlord/';
+  assert.equal(await (await get(board, auth)).text(), '/starlord');
+  assert.equal(await (await get(board + '?manage=1', auth)).text(), '/suite');
+  assert.equal((await get(board + 'signin', auth)).headers.get('location'), origin + board + '?manage=1');
+  assert.match(
+    (await challenge(board + 'signin', admin)).html,
+    /location\.replace\('\/v2\/starlord\/\?manage=1'\)/,
+  );
+  for (const path of [board + 'api/state', board + 'api/board', board + 'api/board?manage=1']) {
+    const result = await state(path, auth);
+    assert.equal(result.access, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /@gsps|membership_history|admin/);
+  }
+  assert.equal((await post(board + 'api/members', auth, {})).status, 401);
+  assert.equal((await post('/v2/api/logout', auth, {}, 'https://elsewhere.invalid')).status, 403);
+  assert.equal((await state(home, auth)).email, admin);
+  await signIn('/v2/signin', 'other@example.org', '', 403);
+  const ordinary = await signIn('/contacts/', staff);
+  assert.match(await (await get('/deploy/', ordinary)).text(), /does not have access/);
+  for (const path of [contacts, ...['roster', 'calendar', 'venues', 'lord'].map(route)]) {
+    const result = await state(path, ordinary);
+    assert.equal(result.user.role, 'user');
+    assert.equal(result.access, undefined);
+    assert.equal(result.plans, undefined);
+  }
+  for (const path of [deploy, route('overlord'), route('starlord')]) await state(path, ordinary, 401);
+  await signIn('/deploy/', staff, '', 403);
+  await change(auth, 'deploy', 'add', 'user');
+  await signIn('/deploy/', staff, '', 403);
+  await change(auth, 'deploy', 'change', 'power');
+  await state(deploy, ordinary, 401);
+  assert.match(await (await get('/deploy/', ordinary)).text(), /access changed/);
+  const power = await signIn('/v2/roster/', staff, ordinary);
+  await state(contacts, ordinary, 401);
+  const p = await state(deploy, power);
+  assert.equal(p.user.role, 'power');
+  assert.equal(p.access, undefined);
+  assert.equal((await state(contacts, power)).user.role, 'user');
+  await change(auth, 'roster', 'add', 'admin');
+  await state(route('roster'), power, 401);
+  assert.deepEqual(await state(home + '?module=roster', power), { enabled: true, email: '', role: '' });
+  assert.deepEqual(await state(home + '?module=calendar', power), {
+    enabled: true,
+    email: staff,
+    role: 'user',
+  });
+  assert.equal((await state(route('calendar'), power)).user.role, 'user');
+  await change(auth, 'roster', 'remove', 'admin');
+  await state(route('roster'), power, 401);
+  const powerSocket = await deploySocket(power);
+  await change(auth, 'deploy', 'remove', 'power');
+  await powerSocket();
+  await state(deploy, power, 401);
+  await signIn('/deploy/', staff, '', 403);
+  assert.equal((await state(contacts, power)).user.role, 'user');
+  assert.equal((await post('/contacts/api/logout', power)).status, 200);
+  await state(contacts, power, 401);
+  await state(route('calendar'), power, 401);
+  assert.equal((await state(home, power)).email, '');
+  const alternate = await signIn('/deploy/', admin);
+  assert.equal((await state(contacts, alternate)).user.role, 'admin');
+  const logoutSocket = await deploySocket(alternate);
+  assert.equal((await post('/v2/venues/api/logout', alternate)).status, 200);
+  await logoutSocket();
+  await state(deploy, alternate, 401);
+  assert.equal((await state(home, auth)).email, admin);
+  assert.equal((await post('/v2/api/logout', auth)).status, 200);
+  assert.equal((await post(start.endpoint, start.cookie, { credential: start.credential })).status, 403);
+  for (const path of all.filter((p) => p !== route('layout'))) await state(path, auth, 401);
+  assert.equal((await state(route('layout'), auth)).user.email, '');
+  console.log(
+    'PASS Shared school sign in, nine independent modules, kiosk privacy, challenge replay, permission changes and logout',
+  );
 } finally {
   await mf.dispose();
 }

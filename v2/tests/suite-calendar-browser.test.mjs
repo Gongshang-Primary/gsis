@@ -86,6 +86,7 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
     to: '',
     title: 'Private school memo',
     parentText: 'Parent assembly',
+    parentDetails: 'Bring a water bottle.',
     audience: 'Staff and parents',
     venue: 'Hall',
     notes: 'Never send',
@@ -146,11 +147,52 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
   await click('Review parent calendar');
   await page.getByText(/Parent assembly/).waitFor();
   assert.equal(writes.length, 0);
+  assert.match(await page.locator('dialog').innerText(), /Bring a water bottle/);
   assert.doesNotMatch(await page.locator('dialog').innerText(), /Private school memo|Never send/);
   await page.getByLabel('I verified the destination and the selected changes.').check();
   await click('Sync selected changes');
   await page.locator('dialog').waitFor({ state: 'detached' });
   assert.equal(writes.length, 1);
+  assert.equal(writes[0].description, 'Bring a water bottle.');
+  assert.doesNotMatch(JSON.stringify(writes), /Never send|Private school memo/);
   assert.equal(doc.lastSync.parent.completed, 1);
   assert.equal(doc.lastSync.school, undefined);
+});
+
+test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Add event');
+  assert.equal(await field('Parent details').isVisible(), false);
+  await field('Audience').selectOption('Staff and parents');
+  await fill('Event', 'Internal scheduling');
+  await fill('Parent title', 'Parent assembly');
+  await fill('Parent details', 'Arrive by 8 am.\nUse Gate 3.');
+  await fill('Planning notes', 'Confidential arrangements');
+  await click('Save changes');
+  await click('Publish year');
+  await click('Publish');
+  await click('Parent view');
+  const parent = await page.locator('tbody').innerText();
+  assert.match(parent, /Use Gate 3/);
+  assert.doesNotMatch(parent, /Confidential|Internal/);
+  const pending = page.waitForEvent('download');
+  await click('Export Excel');
+  await click('Export All');
+  const book = await pending;
+  const { default: Excel } = await import('exceljs');
+  const xlsx = new Excel.Workbook();
+  await xlsx.xlsx.readFile(await book.path());
+  const values = xlsx.worksheets[0].getSheetValues().flat().join(' ');
+  assert.match(values, /Parent details/);
+  assert.match(values, /Use Gate 3/);
+  assert.doesNotMatch(values, /Confidential|Internal|Planning notes/);
+  await click('Events');
+  await click('Edit');
+  assert.match(await field('Parent details').inputValue(), /Use Gate 3/);
+  await field('Audience').selectOption('Staff');
+  assert.equal(await field('Parent details').isVisible(), false);
+  await click('Save changes');
+  await click('Parent view');
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Gate 3/);
+  assert.deepEqual(errors, []);
 });

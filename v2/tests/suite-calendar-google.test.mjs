@@ -137,7 +137,10 @@ test('Verified account, review only reads, writes require etag and suppress noti
     if (url.includes('userinfo')) return Response.json({ email, email_verified: true });
     calls.push({ url, init });
     if (!init.method)
-      return Response.json({ accessRole: 'writer', items: [{ ...a, summary: 'Old', etag: '"e1"' }] });
+      return Response.json({
+        accessRole: 'writer',
+        items: [{ ...a, description: 'Old parent information', etag: '"e1"' }],
+      });
     return Response.json(a);
   });
   await assert.rejects(connectCalendar('test', admin.email), /same verified/);
@@ -146,9 +149,38 @@ test('Verified account, review only reads, writes require etag and suppress noti
   const { rows } = await review(email, 'test@group.calendar.google.com', publication, 'parent', '2027');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].init.method, undefined);
+  assert.match(calls[0].url, /description/);
+  assert.equal(rows[0].action, 'Update');
   await sendChange(email, 'test@group.calendar.google.com', rows[0]);
   assert.equal(calls[1].init.method, 'PATCH');
+  assert.equal(JSON.parse(calls[1].init.body).description, '');
   assert.equal(calls[1].init.headers['If-Match'], '"e1"');
   assert.match(calls[1].url, /sendUpdates=none/);
   assert.doesNotMatch(calls[1].init.body, /Internal|Staff|Never send/);
+});
+
+test('Parent description changes update managed parent events only', () => {
+  const entry = { ...item, parentDetails: 'Bring an umbrella.\nMeet at the hall.' };
+  const parent = feed({ events: [entry] }, 'parent', '2027');
+  const [prior] = feed(publication, 'parent', '2027');
+  delete prior.description;
+  prior.etag = 'v1';
+  assert.equal(parent[0].description, entry.parentDetails);
+  assert.equal(reviewChanges(parent, [prior], 'parent', '2027')[0].action, 'Update');
+  assert.equal(
+    reviewChanges(parent, [{ ...prior, description: entry.parentDetails }], 'parent', '2027')[0].action,
+    'Unchanged',
+  );
+  const school = feed({ events: [entry] }, 'school', '2027');
+  assert.equal(school[0].description, undefined);
+  assert.equal(
+    reviewChanges(
+      school,
+      [{ ...school[0], description: 'Existing school information', etag: 'v2' }],
+      'school',
+      '2027',
+    )[0].action,
+    'Unchanged',
+  );
+  assert.doesNotMatch(JSON.stringify(parent), /Never send|Staff detail/);
 });

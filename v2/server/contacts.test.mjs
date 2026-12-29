@@ -87,22 +87,22 @@ test('Contacts roles, signature configuration and access are independent of Depl
     /changed/,
   );
 });
-test('school sign in uses separate session and challenge cookies and rejects cross origin writes', async () => {
+test('school sign in shares identity, checks Contacts access and rejects cross origin writes', async () => {
   const origin = 'https://gsis.gsps.edu.sg';
   const env = {
     GOOGLE_CLIENT_ID: 'test',
     SCHOOL: {
       getByName: () => ({
         lookupSession: (key, contacts) =>
-          contacts && key.startsWith('contacts:') ? { email, role: 'user', exp: Date.now() } : null,
+          contacts && key.startsWith('school-v2:') ? { email, role: 'user', exp: Date.now() } : null,
       }),
     },
   };
   const screen = await signIn(env, true);
-  assert.match(screen.headers.get('Set-Cookie'), /^__Host-gsis_contacts_login=/);
+  assert.match(screen.headers.get('Set-Cookie'), /^__Host-gsis_school_v2_contacts_login=/);
   assert.match(await screen.text(), /\/contacts\/api\/login/);
   const headers = {
-    Cookie: '__Host-gsis_contacts=sample',
+    Cookie: '__Host-gsis_school_v2=sample',
     Origin: 'https://other.example',
     'Content-Type': 'application/json',
   };
