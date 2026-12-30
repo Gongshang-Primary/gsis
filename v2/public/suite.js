@@ -1,0 +1,167 @@
+import { clearSession, sessionChanged, watchSession } from './session-guard.js';
+import { el, button } from './ui.js';
+import { users } from './users.js';
+const app = location.pathname.split('/').filter(Boolean).at(-1);
+const label =
+  {
+    roster: 'Roster',
+    venues: 'Venues',
+    calendar: 'Calendar',
+    layout: 'Layout',
+  }[app] || app.toUpperCase();
+const roster = app === 'roster';
+const root = document.querySelector('#content'),
+  bar = document.querySelector('#suite-actions'),
+  account = document.querySelector('#account'),
+  logout = roster ? document.querySelector('#logout') : account;
+const status = (message) => {
+  const node = document.querySelector(roster ? '#status' : '#connection');
+  node.title = node.textContent = message;
+};
+document.title = 'GSiS ' + label;
+if (!roster) {
+  document.querySelector('#brand').textContent = document.title;
+  document.querySelector('#path').textContent = '› ' + label;
+} else {
+  document.querySelector('#refresh').onclick = () => location.reload();
+}
+async function api(action, body) {
+  const res = await fetch(
+    './api/' + action + (app === 'starlord' ? '?manage=1' : ''),
+    body
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(action === 'helper' ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  if (res.status === 401) {
+    clearSession();
+    throw Error('Sign in again.');
+  }
+  if (res.ok && action==='whatsapp' && body?.operation==='inboxMedia') return res.blob();
+  const result = await res.json();
+  if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), { status: res.status });
+  return result;
+}
+logout.onclick = async () => {
+  await api('logout', {});
+  sessionChanged('logout');
+  location.replace('/v2/');
+};
+window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
+window.addEventListener('offline', () => status('Offline · changes are not saved'));
+window.addEventListener('online', () => status('Connected · check for changes'));
+async function start() {
+  const state = await api('state'),
+    { user } = state;
+  watchSession(app, user);
+  const ctx = {
+    ...state,
+    state,
+    module: app,
+    online: true,
+    staff: state.staff || [],
+    venues: state.venues || [],
+    status,
+    alert: status,
+    whatsapp: (operation, values = {}) =>
+      api('whatsapp', { ...values, operation, expectedActor: user.email }),
+    save: async (data) => {
+      try {
+        const saved = await api('save', {
+          expectedActor: user.email,
+          revision: ctx.revision,
+          data,
+        });
+        ctx.data = saved.data;
+        if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
+        if (app === 'roster') {
+          ctx.waDuties = saved.waDuties;
+          ctx.exchange = saved.exchange;
+          ctx.timetableAbsences = saved.timetableAbsences;
+          ctx.rosterInbox = saved.rosterInbox;
+          ctx.rosterSummary = saved.rosterSummary;
+          ctx.quotaInputs = saved.quotaInputs;
+          ctx.staff = saved.staff || [];
+          ctx.adHocContacts = saved.adHocContacts || [];
+          ctx.absenceContacts = saved.absenceContacts || [];
+          ctx.periodStarts = saved.periodStarts ?? ctx.periodStarts;
+          ctx.allocationLogs = saved.allocationLogs ?? [];
+          ctx.allocationFolderId = saved.allocationFolderId ?? '';
+        }
+        ctx.revision = saved.revision;
+        status('Saved');
+      } catch (e) {
+        status(e.message);
+        throw e;
+      }
+    },
+    mutate: async (_, change) => {
+      state.access = await api('members', {
+        ...change,
+        expectedActor: user.email,
+      });
+      status('Access updated');
+      draw(true);
+    },
+    redraw: () => draw(true),
+  };
+  account.textContent = roster ? user.email : user.email ? user.email + ' · Sign out' : 'Staff sign in';
+  if (!user.email) account.onclick = () => location.assign('./signin');
+  const mod = await import(
+    './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
+  );
+  let page;
+  if (app === 'calendar') {
+    if (state.helperSetup && location.hash === '#helper') {
+      const { helperSetup } = await import('./calendar-helper-setup.js');
+      return helperSetup(root, ctx, api);
+    }
+    const { liveCalendar } = await import('./calendar-live.js');
+    ctx.save = liveCalendar(ctx, api, () => page?.refresh?.());
+    const signOut = logout.onclick;
+    logout.onclick = async () => {
+      if (ctx.calendarDraft.dirty && !confirm('Discard local calendar changes and sign out?')) return;
+      ctx.calendarDraft.clear();
+      await signOut();
+    };
+  }
+  function draw(access = false) {
+    page?.destroy?.();
+    root.replaceChildren();
+    if (roster) {
+      const members = document.querySelector('#users');
+      members.hidden = user.role !== 'admin';
+      members.textContent = access ? 'Back to Roster' : 'Users';
+      members.onclick = () => draw(!access);
+      if (access) {
+        document.querySelector('#nav').replaceChildren(button('Home', () => draw()));
+        document.querySelector('#rosterHome').onclick = () => draw();
+        status('Users');
+      }
+    } else {
+      bar.replaceChildren(
+        el('h1', access ? 'Users' : label),
+        button('Refresh', () => location.reload()),
+      );
+      if (app === 'calendar' && state.helperSetup)
+        bar.append(button('Helper setup', () => {
+          if (ctx.calendarDraft.dirty) return status('Save or discard changes first.');
+          location.hash = 'helper';
+          location.reload();
+        }));
+      if (user.role === 'admin')
+        bar.append(button(access ? 'Back to ' + label : 'Users', () => draw(!access)));
+    }
+    page = access ? users(root, ctx) : mod.mount(root, ctx);
+  }
+  status(
+    !user.email
+      ? 'Public view'
+      : { admin: 'Administrator', power: 'Power User', 'parent-cal': 'Parent Calendar', user: 'User' }[user.role],
+  );
+  draw();
+}
+start().catch((error) => status(error.message));

@@ -1,0 +1,482 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createHmac, createHash } from 'node:crypto';
+import { webhook, settleReceipt } from '../server/wa-inbox.mjs';
+import { setupDispatch, whatsapp, rosterInbox } from '../server/wa.mjs';
+import { graph, account, sender } from '../server/wa-provider.mjs';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+
+const admin = { email: 'admin@gsps.edu.sg', role: 'admin' };
+const power = { email: 'power@gsps.edu.sg', role: 'power' };
+const duty = { email: 'duty@gsps.edu.sg', role: 'user' };
+const viewer = { email: 'viewer@gsps.edu.sg', role: 'user' };
+const base = 'https://example.org/v2/roster/api/whatsapp/webhook';
+const phone = '6581110000';
+const timestamp = (age = 0) => String(Math.floor(Date.now() / 1000) - age);
+const message = (id = 'wamid.a', body = 'Hello', age = 0) => ({
+  from: phone,
+  id,
+  type: 'text',
+  text: { body },
+  timestamp: timestamp(age),
+});
+const status = (id, action) => ({
+  id,
+  status: action,
+  timestamp: timestamp(),
+  errors: [{ code: 12345, message: 'sensitive provider text' }],
+});
+const payload = (messages = [], statuses = []) => ({
+  object: 'whatsapp_business_account',
+  entry: [
+    {
+      id: account,
+      changes: [
+        {
+          field: 'messages',
+          value: {
+            messaging_product: 'whatsapp',
+            metadata: { phone_number_id: sender },
+            contacts: [{ wa_id: phone, profile: { name: 'Test Name' } }],
+            messages,
+            statuses,
+          },
+        },
+      ],
+    },
+  ],
+});
+const sent = (id = 'out.a') => Response.json({ messages: [{ id }] });
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sql = { exec: (q, ...args) => db.prepare(q).all(...args) };
+  setupDispatch(sql);
+  sql.exec('CREATE TABLE module_members(module TEXT,email TEXT,role TEXT)');
+  for (const u of [admin, power, viewer])
+    sql.exec("INSERT INTO module_members VALUES('roster',?,?)", u.email, u.role);
+  const date = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  writeRoster(sql, { onDuty: { [date]: [duty.email] } });
+  const alerts = [];
+  const school = {
+    sql,
+    env: {
+      WHATSAPP_APP_SECRET: 'example-app',
+      WHATSAPP_ACCESS_TOKEN: 'example-token',
+      WHATSAPP_VERIFY_TOKEN: 'verify',
+    },
+    suite: { role: (app, email) => [admin, power, duty, viewer].find((u) => u.email === email)?.role },
+    rosterInbox: (email) => rosterInbox(sql, school.suite.role('roster', email), email),
+    inboxAlert: (e) => alerts.push(e),
+    ctx: {
+      storage: {
+        transactionSync: (fn) => {
+          db.exec('BEGIN');
+          try {
+            const result = fn();
+            db.exec('COMMIT');
+            return result;
+          } catch (e) {
+            db.exec('ROLLBACK');
+            throw e;
+          }
+        },
+      },
+    },
+  };
+  const post = async (data, secret = 'example-app') => {
+    const body = typeof data === 'string' ? data : JSON.stringify(data);
+    const signature = createHmac('sha256', secret).update(body).digest('hex');
+    return webhook(
+      school,
+      new Request(base, { method: 'POST', body, headers: { 'X-Hub-Signature-256': 'sha256=' + signature } }),
+    );
+  };
+  const call = (
+    operation,
+    values = {},
+    user = admin,
+    send = () => {
+      throw Error('Unexpected network request.');
+    },
+  ) =>
+    whatsapp(
+      school,
+      user,
+      { expectedActor: user.email, operation: 'inbox' + operation, phone, ...values },
+      send,
+    );
+  return { school, sql, call, post, alerts };
+}
+
+test('Webhook verifies subscription, exact signed bytes and pinned business and sender before writing', async (t) => {
+  const { school, post, call } = fixture(t);
+  const challenge = (token) =>
+    webhook(school, new Request(base + '?hub.mode=subscribe&hub.challenge=00123&hub.verify_token=' + token));
+  assert.equal(await (await challenge('verify')).text(), '00123');
+  assert.equal((await challenge('bad')).status, 403);
+  assert.equal((await post(payload([message()]), 'wrong')).status, 403);
+  assert.equal((await post('{')).status, 400);
+  assert.equal((await post('a'.repeat(1048577))).status, 413);
+  const bad = payload([message()]);
+  bad.entry[0].id = 'not-ours';
+  assert.equal((await post(bad)).status, 403);
+  const other = payload([message()]);
+  other.entry[0].changes[0].value.metadata.phone_number_id = 'wrong';
+  assert.equal((await post(other)).status, 403);
+  assert.equal((await post(payload([message(), { ...message('b'), from: 'not a phone' }]))).status, 400);
+  const [before] = school.sql.exec('SELECT challengeAt,eventAt FROM wa_connection');
+  assert.ok(before.challengeAt);
+  assert.equal(before.eventAt, null);
+  assert.equal((await post(payload([message()]))).status, 200);
+  assert.ok(school.sql.exec('SELECT eventAt FROM wa_connection')[0].eventAt);
+  delete school.env.WHATSAPP_APP_SECRET;
+  assert.equal((await post(payload([message()]))).status, 503);
+  assert.equal((await call('List')).threads.length, 1);
+});
+
+test('Inbox authorization is fresh, separate from template testing and restricted to individual actors', async (t) => {
+  const { school, call, post } = fixture(t);
+  await post(payload([message()]));
+  for (const operation of ['List', 'Thread', 'Templates', 'Media', 'Reply', 'Assign', 'Read', 'Resolve']) {
+    await assert.rejects(call(operation, {}, viewer), { status: 403 });
+    await assert.rejects(call(operation, { expectedActor: power.email }), { status: 403 });
+  }
+  const list = await call('List', {}, duty);
+  assert.deepEqual(list.people, [admin.email, duty.email, power.email]);
+  assert.equal(list.ready, true);
+  assert.equal(list.configured, true);
+  assert.doesNotMatch(JSON.stringify(list), /example-token|example-app|wamid/);
+  await assert.rejects(call('List', {}, { ...duty, role: 'admin' }), { status: 403 });
+  school.rosterInbox = () => false;
+  await assert.rejects(call('Thread', {}, duty), { status: 403 });
+});
+
+test('Shared read watermark, assignment, resolve and reopen preserve new messages on stale actions and replay', async (t) => {
+  const { post, call, alerts } = fixture(t);
+  for (let i = 0; i < 2; i++) assert.equal((await post(payload([message()]))).status, 200);
+  const { thread, messages } = await call('Thread');
+  assert.equal(alerts.length, 1);
+  assert.equal(thread.unread, 1);
+  assert.equal(thread.name, 'Test Name');
+  assert.equal((await call('List', { q: 'ello', filter: 'unread' })).threads.length, 1);
+  assert.equal((await call('List', { q: '%' })).threads.length, 0);
+  const through = messages[0].id;
+  await assert.rejects(call('Assign', { through, assignedTo: viewer.email }));
+  assert.equal((await call('Assign', { through, assignedTo: duty.email })).thread.assignedTo, duty.email);
+  await call('Resolve', { through, resolved: true });
+  assert.equal((await call('List', { filter: 'resolved' })).threads[0].unread, 0);
+  await post(payload([message()]));
+  assert.equal((await call('Thread')).thread.resolved, true);
+  await post(payload([message('second', '2')]));
+  assert.equal(alerts.at(-1).menuResponse, true);
+  assert.equal((await call('Read', { through })).thread.unread, 1);
+  await assert.rejects(call('Resolve', { through, resolved: true }), { status: 409 });
+  assert.equal((await call('Thread')).audit.length, 2);
+  assert.equal((await call('List', { filter: 'open' })).threads.length, 1);
+});
+
+test('History cursor and search include old text, even when a delayed message arrives', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload(Array.from({ length: 55 }, (_, i) => message('item' + i, 'item ' + i, i))));
+  const page = await call('Thread');
+  assert.equal(page.messages.length, 50);
+  assert.equal(page.more, true);
+  const older = await call('Thread', { before: page.messages[0].id });
+  assert.equal(older.messages.length, 5);
+  assert.equal(older.more, false);
+  assert.equal((await call('List', { q: 'ITEM 0' })).threads.length, 1);
+  assert.equal((await call('List', { q: '+65 8111' })).threads.length, 1);
+  assert.ok(page.thread.replyUntil > Date.now() + 86390000);
+});
+
+test('Text reply claims once, retries share the receipt, wrong content cannot reuse an ID', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const args = { requestId: crypto.randomUUID(), text: 'Hello back' };
+  const calls = [];
+  const send = async (url, opts) => {
+    calls.push({ url, opts });
+    return sent();
+  };
+  await Promise.all([call('Reply', args, power, send), call('Reply', args, power, send)]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, graph + sender + '/messages');
+  assert.equal(JSON.parse(calls[0].opts.body).to, phone);
+  assert.equal((await call('Reply', args, power, send)).status, 'accepted');
+  await assert.rejects(call('Reply', { ...args, text: 'Other' }, power, send), { status: 409 });
+  await assert.rejects(call('Reply', { ...args, phone: '6582220000' }, power, send), { status: 404 });
+  assert.equal((await call('Thread')).messages.length, 2);
+  assert.equal(calls.length, 1);
+});
+
+test('Expired text blocked. A template requires a matching approved live definition and fresh access', async (t) => {
+  const { call, post, school } = fixture(t);
+  await post(payload([message('old', 'Hello', 86400)]));
+  const requestId = crypto.randomUUID();
+  await assert.rejects(call('Reply', { requestId, text: 'late' }), { status: 409 });
+  const { templates, updatedAt } = await call('Templates', {}, duty);
+  const { name, language, components } = templates.find((r) => r.name === 'hello_world');
+  const args = { name, language, updatedAt, requestId, fields: {} };
+  const meta = () =>
+    Response.json({ data: [{ name, language, components, category: 'UTILITY', status: 'APPROVED' }] });
+  await assert.rejects(
+    call('Reply', args, duty, async () => Response.json({ data: [] })),
+    { status: 409 },
+  );
+  let count = 0;
+  assert.equal(
+    (
+      await call('Reply', args, duty, async (url, opts) => {
+        if (!opts.method) return meta();
+        count++;
+        return sent();
+      })
+    ).status,
+    'accepted',
+  );
+  await assert.rejects(
+    call('Reply', { ...args, requestId: crypto.randomUUID() }, duty, async () => {
+      school.rosterInbox = () => false;
+      return meta();
+    }),
+    { status: 403 },
+  );
+  assert.equal(count, 1);
+});
+
+test('Delivery receipts are monotone, accept early events, never leak errors or change inbound content', async (t) => {
+  const { call, post, sql } = fixture(t);
+  await post(payload([message()], [status('out.a', 'delivered'), status('template', 'failed')]));
+  const args = { requestId: crypto.randomUUID(), text: 'OK' };
+  assert.equal((await call('Reply', args, admin, async () => sent())).status, 'delivered');
+  sql.exec("INSERT INTO wa_jobs(id,status,receipt) VALUES('id','accepted','template')");
+  settleReceipt(sql, 'template');
+  const [job] = sql.exec('SELECT status,detail FROM wa_jobs');
+  assert.equal(job.status, 'failed');
+  assert.match(job.detail, /12345/);
+  assert.doesNotMatch(job.detail, /sensitive/);
+  await post(
+    payload(
+      [],
+      [
+        status('out.a', 'read'),
+        status('out.a', 'sent'),
+        status('out.a', 'failed'),
+        status('wamid.a', 'failed'),
+      ],
+    ),
+  );
+  const { messages } = await call('Thread');
+  assert.deepEqual(
+    messages.map((m) => m.status),
+    ['received', 'read'],
+  );
+});
+
+test('Unconfirmed sends cannot automatically replay', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const args = { requestId: crypto.randomUUID(), text: 'Hi' };
+  assert.equal((await call('Reply', args)).status, 'uncertain');
+  let count = 0;
+  assert.equal(
+    (
+      await call('Reply', args, admin, async () => {
+        count++;
+        return sent();
+      })
+    ).status,
+    'uncertain',
+  );
+  assert.equal(count, 0);
+});
+
+test('Attachments use only verified thread IDs, fetch from allowlisted hosts and recheck access', async (t) => {
+  const { call, school, post } = fixture(t);
+  const image = { ...message(), type: 'image', image: { id: '1234', caption: 'Image' }, text: undefined };
+  await post(payload([image]));
+  const [m] = (await call('Thread')).messages;
+  assert.equal(m.media, true);
+  assert.equal(Object.hasOwn(m, 'mediaId'), false);
+  assert.equal(Object.hasOwn(m, 'receipt'), false);
+  const jpeg = new Uint8Array([255, 216, 255, 224, 255, 217]);
+  const meta = (url = 'https://lookaside.fbsbx.com/image', data = jpeg) =>
+    Response.json({
+      id: '1234',
+      mime_type: 'image/jpeg',
+      url,
+      sha256: createHash('sha256').update(data).digest('base64'),
+    });
+  let requests = 0;
+  await assert.rejects(
+    call('Media', { id: m.id }, admin, async () => {
+      requests++;
+      return meta('https://lookaside.fbsbx.com.example.org');
+    }),
+    { status: 502 },
+  );
+  assert.equal(requests, 1);
+  const file = (data = jpeg) => new Response(data, { headers: { 'Content-Type': 'image/jpeg' } });
+  await assert.rejects(
+    call('Media', { id: m.id }, admin, async (url) =>
+      String(url).startsWith(graph) ? meta() : file(jpeg.slice(0, 4)),
+    ),
+    { status: 502 },
+  );
+  const invalid = new TextEncoder().encode('<script>');
+  await assert.rejects(
+    call('Media', { id: m.id }, admin, async (url) =>
+      String(url).startsWith(graph) ? meta(undefined, invalid) : file(invalid),
+    ),
+    { status: 502 },
+  );
+  const response = await call('Media', { id: m.id }, admin, async (url) =>
+    String(url).startsWith(graph) ? meta() : file(),
+  );
+  assert.equal(response.headers.get('Content-Type'), 'image/jpeg');
+  assert.match(response.headers.get('Cache-Control'), /no-store/);
+  assert.equal((await response.arrayBuffer()).byteLength, jpeg.length);
+  await assert.rejects(
+    call('Media', { id: m.id }, admin, async (url) => {
+      if (String(url).startsWith(graph)) return meta();
+      school.rosterInbox = () => false;
+      return file();
+    }),
+    { status: 403 },
+  );
+});
+
+test('Message and alert commit together. Media never acts as urgent text or menu input', async (t) => {
+  const { call, post, school, alerts } = fixture(t);
+  const queue = school.inboxAlert;
+  school.inboxAlert = () => {
+    throw Error('Queue unavailable');
+  };
+  await assert.rejects(post(payload([message()])), /Queue unavailable/);
+  assert.deepEqual((await call('List')).threads, []);
+  school.inboxAlert = queue;
+  await post(
+    payload([
+      message(),
+      { ...message('pic'), type: 'image', text: undefined, image: { caption: '2', id: '1234' } },
+    ]),
+  );
+  assert.equal(alerts.length, 2);
+  assert.equal(alerts[0].threadId, alerts[1].threadId);
+  assert.equal(alerts[1].menuResponse, false);
+  assert.equal(alerts[1].text, '');
+  assert.equal((await call('Thread')).messages.at(-1).text, '2');
+});
+
+test('Delayed older messages enter history without reopening, alerting or extending the reply window', async (t) => {
+  const { post, call, alerts } = fixture(t);
+  await post(payload([message()]));
+  const { thread } = await call('Thread');
+  await call('Resolve', { through: thread.lastId, resolved: true });
+  await post(payload([message('late', 'Earlier', 60)]));
+  const history = await call('Thread');
+  assert.equal(history.messages.length, 2);
+  assert.equal(history.thread.resolved, true);
+  assert.equal(history.thread.unread, 0);
+  assert.equal(history.thread.replyUntil, thread.replyUntil);
+  assert.equal(alerts.length, 1);
+});
+
+test('Archiving and unarchiving are explicit admin actions independent of resolving or marking read', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const body = { through, archived: false, confirmed: true };
+  for (const operation of ['Archive', 'Unarchive', 'Remove']) {
+    for (const user of [power, duty, viewer])
+      await assert.rejects(call(operation, body, user), { status: 403 });
+    await assert.rejects(call(operation, { ...body, confirmed: false }), /Confirm/);
+  }
+  assert.equal((await call('Archive', body)).thread.archived, true);
+  assert.equal((await call('List', { filter: 'open' })).threads.length, 0);
+  assert.equal((await call('List', { filter: 'unread' })).threads[0].archived, true);
+  assert.equal((await call('List', { filter: 'archived' })).threads.length, 1);
+  await assert.rejects(call('Remove', body), { status: 409 });
+  await post(payload([message('new', 'Still visible')]));
+  await assert.rejects(call('Unarchive', { ...body, archived: true }), { status: 409 });
+  const latest = (await call('Thread', {}, power)).thread;
+  assert.equal(latest.archived, true);
+  assert.equal(latest.unread, 2);
+  await call('Resolve', { through: latest.lastId, resolved: true }, power);
+  assert.equal((await call('List', { filter: 'resolved' })).threads.length, 0);
+  await call('Unarchive', { through: latest.lastId, archived: true, confirmed: true });
+  assert.equal((await call('List', { filter: 'resolved' })).threads.length, 1);
+  const { audit, messages } = await call('Thread');
+  assert.deepEqual(
+    audit.map((a) => a.action),
+    ['Unarchived', 'Resolved', 'Archived'],
+  );
+  assert.equal(messages.length, 2);
+});
+
+test('Dispatch cleanup preserves old resolved conversations including archived ones', async (t) => {
+  const { school, sql, call, post } = fixture(t);
+  await post(payload([message(), { ...message('b'), from: '6581110001' }]));
+  for (const thread of (await call('List')).threads) {
+    await call('Resolve', { phone: thread.phone, through: thread.lastId, resolved: true });
+    if (thread.phone === phone)
+      await call('Archive', { through: thread.lastId, archived: false, confirmed: true });
+  }
+  sql.exec('UPDATE wa_messages SET at=1');
+  sql.exec('UPDATE wa_actions SET at=1');
+  sql.exec('UPDATE wa_threads SET inboundAt=1');
+  await whatsapp(school, admin, { operation: 'state', expectedActor: admin.email });
+  assert.equal((await call('List')).threads.length, 2);
+  assert.equal((await call('Thread')).messages.length, 1);
+  assert.equal((await call('Thread')).audit.length, 2);
+  assert.equal((await call('Thread')).thread.archived, true);
+});
+
+test('Confirmed removal only clears that thread. Replayed webhooks cannot restore it', async (t) => {
+  const { sql, call, post, alerts } = fixture(t);
+  const other = { ...message('another'), from: '6581110001' };
+  await post(payload([message(), other]));
+  const through = (await call('Thread')).thread.lastId;
+  await call('Assign', { through, assignedTo: power.email });
+  await call('Archive', { through, archived: false, confirmed: true });
+  sql.exec('INSERT INTO wa_menu_sessions VALUES(?,?,?,?)', phone, 'staff', 1, 2);
+  sql.exec("INSERT INTO wa_jobs(id,status,payload) VALUES('menu:wamid.a','queued','secret')");
+  const result = await call('Remove', { through, archived: true, confirmed: true });
+  assert.deepEqual(result, { removed: true });
+  assert.equal(sql.exec('SELECT * FROM wa_archives').length, 0);
+  assert.equal(sql.exec('SELECT * FROM wa_actions').length, 0);
+  assert.equal(sql.exec('SELECT * FROM wa_menu_sessions').length, 0);
+  assert.equal(sql.exec('SELECT payload FROM wa_jobs')[0].payload, null);
+  assert.deepEqual(
+    sql.exec('SELECT phone FROM wa_messages').map((r) => r.phone),
+    [other.from],
+  );
+  assert.equal(sql.exec('SELECT actor FROM wa_removed')[0].actor, admin.email);
+  assert.doesNotMatch(JSON.stringify(sql.exec('SELECT * FROM wa_replay')), /wamid|Hello|6581110000/);
+  await post(payload([message()]));
+  assert.equal(alerts.length, 2);
+  await assert.rejects(call('Thread'), { status: 404 });
+  await post(payload([message('fresh')]));
+  const fresh = await call('Thread');
+  assert.equal(fresh.messages.length, 1);
+  assert.equal(fresh.thread.archived, false);
+  assert.equal(fresh.thread.assignedTo, '');
+  await assert.rejects(call('Remove', { through, archived: false, confirmed: true }), { status: 409 });
+});
+
+test('Duty access expires immediately when removed and never includes the testing dashboard', async (t) => {
+  const { school, sql, call, post } = fixture(t);
+  await post(payload([message()]));
+  assert.equal((await call('List', {}, duty)).threads.length, 1);
+  await assert.rejects(whatsapp(school, duty, { expectedActor: duty.email, operation: 'state' }), {
+    status: 403,
+  });
+  writeRoster(sql, { onDuty: {} });
+  await assert.rejects(call('Thread', {}, duty), { status: 403 });
+  await assert.rejects(
+    call('Assign', { assignedTo: duty.email, through: (await call('Thread')).thread.lastId }),
+  );
+  assert.deepEqual((await call('List', {}, power)).people, [admin.email, power.email]);
+});

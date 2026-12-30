@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GSiS STAPLER · Offline Roster</title>
+  <style>{{CSS}}</style>
+</head>
+<body>
+  <header class="bar"><h1>GSiS STAPLER</h1><span>Offline Roster</span><strong id="status" role="status"></strong></header>
+  <section class="file-tools" aria-label="Local files">
+    <button type="button" class="primary" id="save">Save HTML copy</button>
+    <button type="button" id="export">Export JSON</button>
+    <button type="button" id="open">Open JSON</button>
+    <button type="button" id="compare">Compare baseline</button>
+    <button type="button" id="print">Print</button>
+    <span id="state" role="status">Private file. Changes stay in this tab until you save a copy.</span>
+  </section>
+  <main id="content"></main>
+  <noscript>Enable JavaScript and open this file in a desktop browser.</noscript>
+  <script id="stapler-data" type="application/json">__STAPLER_DATA__</script>
+  <script>{{EXCEL}}</script>
+  <script>{{APP}}</script>
+</body>
+</html>

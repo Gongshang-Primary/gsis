@@ -1,0 +1,146 @@
+import { Problem } from './classes.mjs';
+import { contacts } from './wa.mjs';
+import { startFor } from './wa-roster.mjs';
+import { preferences } from './wa-settings.mjs';
+import { periods, schedule } from '../public/suite-roster-policy.js';
+
+const mayManage = (data, user, date) =>
+  ['admin', 'power'].includes(user.role) || !!data.onDuty?.[date]?.includes(user.email);
+
+// Never match a timetable name or an absence calendar alias.
+function staffLink(sql, user) {
+  const matches = contacts(sql).filter((row) => row.email === user.email);
+  return matches.length === 1 ? matches[0].id : null;
+}
+function editable(day, row, starts, now) {
+  const today = new Date(now + 28800000).toISOString().slice(0, 10);
+  if (day.date < today) return [];
+  const started = new Set(periods(day.started));
+  return periods(row.periods, false).filter(
+    (period) => !started.has(period) && (startFor({ period }, day.date, starts) ?? Infinity) > now,
+  );
+}
+
+// Kept outside the editable document. People can release their own periods
+// without seeing hidden assignments, notes or another officer's absences.
+export function timetableAbsences(sql, data, user, now = Date.now()) {
+  const days = Object.values(data.days || {}).filter((day) => day.absences?.length);
+  if (!days.length) return [];
+  const staff = staffLink(sql, user);
+  const starts = preferences(sql).timing.periodStarts;
+  const result = [];
+  for (const day of days) {
+    const manage = mayManage(data, user, day.date);
+    for (const row of day.absences) {
+      const mine = row.staff === staff;
+      if (!mine && !manage) continue;
+      const available = editable(day, row, starts, now);
+      if (!available.length) continue;
+      result.push({
+        id: row.id,
+        date: day.date,
+        name: day.staff.find((p) => p.id === row.staff)?.name || '',
+        mine,
+        periods: available,
+      });
+    }
+  }
+  return result;
+}
+
+const sharedLinks = (demands) =>
+  Object.fromEntries(demands.filter((d) => d.sharedKey).map((d) => [d.id, d.absentStaffIds]));
+
+// A general save cannot bypass confirmation by removing an absence and
+// clearing draft assignments while leaving a visible publication unchanged.
+export function protectAbsences(previous, next) {
+  for (const [date, prior] of Object.entries(previous.days || {})) {
+    const day = next.days?.[date];
+    if (!prior.absences?.length || prior === day) continue;
+    const byId = new Map(day.absences.map((r) => [r.id, r]));
+    for (const old of prior.absences) {
+      const updated = byId.get(old.id);
+      if (
+        !updated ||
+        updated.staff !== old.staff ||
+        (updated.periods !== old.periods &&
+          periods(old.periods).some((p) => !periods(updated.periods).includes(p)))
+      )
+        throw new Problem(
+          'Use Shorten or cancel to release timetable cover before changing this absence.',
+          409,
+        );
+    }
+  }
+  if ((next.archive?.length || 0) > (previous.archive?.length || 0)) {
+    // Shared rows do not encode absent staff in their ID. Remember the
+    // published links so subsequent timetable edits cannot redirect a release.
+    const record = next.archive.at(-1);
+    const links = sharedLinks(schedule(next.days[record.date]).demands);
+    if (Object.keys(links).length) record.sharedAbsences = links;
+    else delete record.sharedAbsences;
+  }
+}
+
+export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
+  const input = command.releaseAbsence;
+  if (
+    Object.keys(command).length !== 1 ||
+    !input ||
+    Object.keys(input).some((k) => !['date', 'id', 'periods', 'confirmed'].includes(k)) ||
+    typeof input.date !== 'string' ||
+    !/^20\d\d-\d\d-\d\d$/.test(input.date) ||
+    typeof input.id !== 'string'
+  )
+    throw new Problem('Save one timetable absence at a time.');
+  const { date, id } = input;
+  const day = previous.days?.[date];
+  const row = day?.absences.find((a) => a.id === id);
+  if (!row || (!mayManage(previous, user, date) && row.staff !== staffLink(sql, user)))
+    throw new Problem('You cannot change this timetable absence.', 403);
+  if (input.confirmed !== true) throw new Problem('Confirm the periods to release.');
+  const allowed = editable(day, row, preferences(sql).timing.periodStarts, now);
+  if (
+    !Array.isArray(input.periods) ||
+    !input.periods.length ||
+    input.periods.length > 40 ||
+    !input.periods.every((p) => allowed.includes(p)) ||
+    new Set(input.periods).size !== input.periods.length
+  )
+    throw new Problem('Choose only unstarted periods still recorded on this absence.', 409);
+
+  const remove = new Set(input.periods);
+  const keep = periods(row.periods).filter((p) => !remove.has(p));
+  const absences = day.absences.flatMap((a) =>
+    a !== row ? [a] : keep.length ? [{ ...row, periods: keep.join(',') }] : [],
+  );
+  // Two overlapping records still require cover until both have been lifted.
+  for (const a of absences) if (a.staff === row.staff) for (const p of periods(a.periods)) remove.delete(p);
+  const prior = schedule(day);
+  const affected = new Set(
+    prior.demands
+      .filter((d) => remove.has(d.period) && d.absentStaffIds.includes(row.staff))
+      .map((d) => d.id),
+  );
+  const revised = { ...day, absences, assignments: day.assignments.filter((a) => !affected.has(a.demandId)) };
+  schedule(revised);
+  const result = { ...previous, days: { ...previous.days, [date]: revised } };
+  const before = previous.published?.[date];
+  if (!before?.length || !remove.size) return result;
+  const old = previous.archive?.findLast((record) => record.date === date);
+  const links = old?.sharedAbsences ?? sharedLinks(prior.demands);
+  const rows = before.filter((r) => {
+    if (!remove.has(r.period)) return true;
+    if (r.id.endsWith(':shared')) return !links[r.id]?.includes(row.staff);
+    return !r.id.endsWith(':' + row.staff);
+  });
+  if (rows.length === before.length) return result;
+  // Filter the saved publication itself. Never substitute the current draft.
+  // A hidden publication stays hidden when updated.
+  const record = { id: crypto.randomUUID(), date, at: new Date(now).toISOString(), rows };
+  const shared = Object.fromEntries(rows.filter((r) => links[r.id]).map((r) => [r.id, links[r.id]]));
+  if (Object.keys(shared).length) record.sharedAbsences = shared;
+  result.published = { ...previous.published, [date]: rows };
+  result.archive = [...(previous.archive || []), record];
+  return result;
+}

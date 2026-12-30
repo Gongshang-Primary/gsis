@@ -387,6 +387,19 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
+      // Only the explicit V2 template suffix crosses to the new sign-in boundary.
+      if (url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) {
+        const params = url.searchParams, bookingId = params.get('bookingId'), flow = params.get('flow');
+        if (params.get('v2') === '1' && [...params].length === 3 &&
+            /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(bookingId) &&
+            ['view', 'collect', 'return', 'collection-response', 'return-response'].includes(flow)) {
+          const target = new URL('https://gsis.gsps.edu.sg/v2/lord/');
+          target.search = new URLSearchParams({ bookingId, flow });
+          return new Response(null, { status: 302, headers: {
+            Location: target.href, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
+          } });
+        }
+      }
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/auth/logout') backendUrl(env);
       if (url.pathname === '/api/auth/config') return json({ ok: true, clientId: env.GOOGLE_CLIENT_ID });
       if (url.pathname === '/api/auth/google' && request.method === 'POST') {

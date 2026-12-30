@@ -1,0 +1,420 @@
+import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
+import { exchangeAction, exchangeView } from './roster-exchange.mjs';
+import { preferences } from './wa-settings.mjs';
+import { noticeDirectory } from './wa-roster.mjs';
+import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
+import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
+import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
+import { publishedCounts } from '../public/suite-roster-policy.js';
+import { readRoster, writeRoster } from './suite-roster-storage.mjs';
+import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
+import { Members } from './members.mjs';
+import { Problem } from './classes.mjs';
+import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
+import * as calendar from './suite-calendar.mjs';
+import * as venues from './suite-venues.mjs';
+import * as roster from './suite-roster.mjs';
+import { equipmentRequest } from './equipment-db.mjs';
+const equipment = {};
+
+const apps = {
+  calendar,
+  venues,
+  roster,
+  layout: {},
+  lord: equipment,
+  starlord: equipment,
+  overlord: equipment,
+};
+const openApps = new Set(['layout', 'starlord']);
+const schoolApps = new Set(['calendar', 'venues', 'roster', 'lord']);
+const guest = { email: '', role: 'user' };
+export const isApp = (app) => Object.hasOwn(apps, app);
+const json = (body, status = 200) =>
+  Response.json(body, {
+    status,
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
+const fail = (error, status = 403) => json({ error }, status);
+export async function suiteFetch(request, env, app) {
+  const url = new URL(request.url),
+    prefix = '/' + app + '/',
+    file = url.pathname.slice(prefix.length);
+  if (url.pathname === '/' + app)
+    return Response.redirect(url.origin + '/v2' + prefix + url.search, 302);
+  if (file === 'api/login' || file === 'api/logout')
+    return loginAction(request, env, file.slice(4), app);
+  const read = ['GET', 'HEAD'].includes(request.method);
+  const board = app === 'starlord';
+  const manage = board && url.searchParams.get('manage') === '1';
+  if (read && openApps.has(app) && file === 'signin') {
+    if (await authenticate(request, env, app))
+      return Response.redirect(url.origin + '/v2' + prefix + (board ? '?manage=1' : ''), 302);
+    return env.GOOGLE_CLIENT_ID
+      ? signIn(env, app, request)
+      : fail('Sign in with an authorised account.', 401);
+  }
+  // The public display never inherits an administrator session from another tab.
+  const signage = board && (!manage || file === 'api/board');
+  const identity =
+    (!signage && (await authenticate(request, env, app))) ||
+    ((signage || app === 'layout') && read ? { user: guest } : null);
+  if (!identity) {
+    if (!file && read && env.GOOGLE_CLIENT_ID) return signIn(env, app, request);
+    return fail('Sign in with an authorised account.', 401);
+  }
+  if (file.startsWith('api/')) {
+    if (
+      request.method === 'POST' &&
+      (request.headers.get('Origin') !== url.origin ||
+        !request.headers.get('Content-Type')?.startsWith('application/json'))
+    )
+      return fail('Origin rejected.');
+    const headers = new Headers(request.headers);
+    headers.set('X-Verified-User', JSON.stringify(identity));
+    return schoolStore(env).fetch(new Request(request, { headers }));
+  }
+  if (
+    !['GET', 'HEAD'].includes(request.method) ||
+    !/^([a-z0-9.-]+\.(js|css|svg|json|jpg|webp)|landmark)?$/.test(file)
+  )
+    return fail('Not found', 404);
+  if (file.startsWith('stapler-') && app !== 'roster') return fail('Not found', 404);
+  url.pathname = '/' + (file || (signage ? 'starlord' : app === 'roster' ? 'roster' : 'suite'));
+  const asset = await env.ASSETS.fetch(new Request(url, request));
+  const response = new Response(asset.body, asset);
+  response.headers.set('Cache-Control', 'private, no-store');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  const picker = app === 'overlord' || app === 'roster';
+  response.headers.set(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "frame-ancestors 'self'",
+      "script-src 'self' https://accounts.google.com/gsi/client" +
+        (picker ? ' https://apis.google.com https://www.gstatic.com' : ''),
+      "frame-src 'self' https://accounts.google.com" +
+        (picker ? ' https://docs.google.com https://*.googleusercontent.com' : ''),
+      "connect-src 'self' https://accounts.google.com https://www.googleapis.com" +
+        (app === 'calendar'
+          ? ' ' + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host
+          : '') +
+        (picker ? ' https://content.googleapis.com https://docs.google.com' : ''),
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+      "media-src 'self' blob:",
+      "img-src 'self' blob: data:" +
+        (picker ? ' https://*.gstatic.com https://*.googleusercontent.com' : ''),
+      "object-src 'none'",
+      "base-uri 'self'",
+    ].join('; '),
+  );
+  return response;
+}
+
+function rosterInputs(sql, state, user) {
+  const periodStarts = preferences(sql).timing.periodStarts;
+  const authorised =
+    user.role === 'admin' ||
+    Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
+  if (!authorised && user.role !== 'power') return { periodStarts };
+  // Only return timetable IDs an editor already sees. Other managers use
+  // names and school addresses for the absence picker.
+  const rosterIds = new Set(Object.values(state.days || {})
+    .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
+    .flatMap((day) => day.staff.map((p) => p.id)));
+  const profiles = contacts(sql);
+  const absenceContacts = profiles
+    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
+    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
+    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!authorised) return { absenceContacts, periodStarts };
+  const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+  const plan = publication && JSON.parse(publication.data);
+  const inputs = quotaInputs(plan);
+  const verified = noticeDirectory(profiles);
+  // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
+  const weeklyGivenByDate = {};
+  for (const [date, rows] of Object.entries(state.published || {})) {
+    const visible =
+      user.role === 'admin' ||
+      state.visibility?.[date] === true ||
+      state.onDuty?.[date]?.includes(user.email);
+    weeklyGivenByDate[date] = visible ? publishedCounts(rows) : null;
+  }
+  return {
+    absenceContacts,
+    periodStarts,
+    quotaInputs: {
+      ...inputs,
+      weeklyGivenByDate,
+      planName: plan?.name || '',
+      revision: plan?.revision,
+    },
+    staff: inputs.staff.map(({ id, name }) => ({ id, ttbName: name })),
+    adHocContacts: profiles
+      .filter(({ id }) => verified(id))
+      .map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export class Suite {
+  role(app, email) {
+    if (!email) return openApps.has(app) ? 'user' : null;
+    return (
+      this.members.get(app)?.role(email) ||
+      (schoolApps.has(app) && /^[^@\s]+@gsps\.edu\.sg$/.test(email) ? 'user' : null)
+    );
+  }
+  constructor(sql, env) {
+    this.sql = sql;
+    setupDispatch(sql);
+    setupAllocationLogs(sql);
+    this.client = env.GOOGLE_CLIENT_ID;
+    this.googlePickerApiKey = env.GOOGLE_PICKER_API_KEY || '';
+    this.rosterStaffGroup = env.ROSTER_STAFF_GROUP || '';
+    this.rosterManagerGroup = env.ROSTER_MANAGER_GROUP || '';
+    this.members = new Map(Object.keys(apps).map((app) => [app, new Members(sql, app, env)]));
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS suite_documents(module TEXT PRIMARY KEY,revision INTEGER,data TEXT)',
+    );
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS suite_history(module TEXT,revision INTEGER,actor TEXT,at INTEGER,action TEXT)',
+    );
+  }
+  run(app, action, user, body) {
+    const directory = this.members.get(app),
+      { role, email } = user;
+    if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
+    if (body && body.expectedActor !== email) throw new Problem('Account changed.', 403);
+    if (action === 'members' && body) {
+      directory.apply(email, body);
+      return directory.read();
+    }
+    const handler = apps[app],
+      key = app;
+    if (handler === equipment) throw new Problem('Use the equipment database.', 400);
+    const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
+    const revision = doc?.revision || 0,
+      previous = app === 'roster' ? readRoster(this.sql) : doc ? JSON.parse(doc.data) : {};
+    if (action === 'save' && body) {
+      if (
+        (!handler.validate && !handler.apply) ||
+        (role === 'user' && !['venues', 'lord', 'roster', 'calendar'].includes(app)) ||
+        app === 'starlord'
+      )
+        throw new Problem('Editing is restricted.', 403);
+      if (body.revision !== revision)
+        throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+      let data = body.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data))
+        throw new Problem('Invalid data.');
+      try {
+        if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
+          data = releaseAbsence(this.sql, data, previous, user);
+        } else if (
+          app === 'roster' &&
+          Object.hasOwn(data, 'quotaSettings') &&
+          Object.keys(data).length === 1
+        ) {
+          if (role !== 'admin')
+            throw new Problem('Only administrators can change R calculations.', 403);
+          data = {
+            ...previous,
+            quotaSettings: validateQuotaSettings(data.quotaSettings),
+          };
+        } else if (app === 'roster' && Object.hasOwn(data, 'lessonAction')) {
+          if (Object.keys(data).length !== 1) throw new Problem('Save lesson actions separately.');
+          data = exchangeAction(
+            previous,
+            contacts(this.sql),
+            user,
+            data.lessonAction,
+            preferences(this.sql).timing.periodStarts,
+          );
+        } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
+          data = roster.confirmRelief(data, previous, user, contacts(this.sql),
+            preferences(this.sql).timing.periodStarts);
+        } else if (app === 'roster' && Object.hasOwn(data, 'absenceEntry')) {
+          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
+        } else if (handler.apply) data = handler.apply(data, previous, user, app);
+        else handler.validate(data, previous, user, app);
+      } catch (err) {
+        if (err instanceof Problem) throw err;
+        throw new Problem(err.message);
+      }
+      if (app === 'roster') {
+        if (Object.keys(body.data).length !== 1 || !Object.hasOwn(body.data, 'quotaSettings')) {
+          if (JSON.stringify(data.quotaSettings) !== JSON.stringify(previous.quotaSettings))
+            throw new Problem('Save R calculation settings separately.', 403);
+        }
+        if (!Object.hasOwn(body.data, 'releaseAbsence')) protectAbsences(previous, data);
+        if (!Object.hasOwn(body.data, 'lessonAction')) {
+          if (previous.exchange) data = { ...data, exchange: previous.exchange };
+          else if (Object.hasOwn(data, 'exchange'))
+            throw new Problem('Save lesson actions separately.');
+        }
+        if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
+          const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));
+          for (const id of Object.keys(data.allocationDrive))
+            if (!previous.allocationDrive?.[id] && !available.has(id))
+              throw new Problem('Only staff visible allocation logs can be shared.');
+        }
+        recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
+        writeRoster(this.sql, data);
+      }
+      changeNotices(this.sql, app, data, previous, email, revision + 1);
+      const raw = app === 'roster' ? '{}' : JSON.stringify(data);
+      if (new TextEncoder().encode(raw).length > 1800000)
+        throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
+      this.sql.exec(
+        'INSERT OR REPLACE INTO suite_documents VALUES (?,?,?)',
+        key,
+        revision + 1,
+        raw,
+      );
+      this.sql.exec(
+        'INSERT INTO suite_history VALUES (?,?,?,?,?)',
+        app,
+        revision + 1,
+        email,
+        Date.now(),
+        app === 'roster' && body.data.confirmRelief
+          ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
+            body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
+          : app === 'calendar' && body.data.publishYear
+            ? (body.data.visible ? 'Published ' : 'Hid from staff ') + body.data.publishYear
+          : app === 'calendar' && ['start','finish'].includes(body.data.calendarControl?.action)
+            ? 'Helper sync ' + body.data.calendarControl.action + ' ' +
+              (previous.sync?.target || data.sync?.target) + ' ' + (previous.sync?.year || data.sync?.year) +
+              (body.data.calendarControl.action === 'finish' ? ' ' + body.data.calendarControl.completed + '/' + previous.sync.count : '')
+            : 'save',
+      );
+      return {
+        revision: revision + 1,
+        ...(app === 'roster'
+          ? {
+              ...rosterInputs(this.sql, data, user),
+              ...allocationView(this.sql, data),
+              timetableAbsences: timetableAbsences(this.sql, data, user),
+              waDuties: ownDuties(this.sql, data, email),
+              exchange: exchangeView(
+                data,
+                contacts(this.sql),
+                user,
+                preferences(this.sql).timing.periodStarts,
+              ),
+              rosterInbox: rosterInbox(this.sql, role, email, data),
+              rosterSummary: roster.dashboard(data, user),
+            }
+          : {}),
+        data: handler.view ? handler.view(data, user, app) : data,
+      };
+    }
+    if (action !== 'state' || body) throw new Problem('Unknown operation.', 404);
+    const result = {
+      googleClientId: this.client,
+      user,
+      revision,
+      data: handler.view ? handler.view(previous, user, app) : role === 'user' ? {} : previous,
+    };
+    if (role === 'admin') {
+      result.access = directory.read();
+      if (app === 'roster') {
+        result.googlePickerApiKey = this.googlePickerApiKey;
+        result.rosterStaffGroup = this.rosterStaffGroup;
+        result.rosterManagerGroup = this.rosterManagerGroup;
+        result.adminEmails = result.access.members
+          .filter((m) => m.role === 'admin')
+          .map((m) => m.email);
+      }
+      result.history = this.sql
+        .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
+        .toArray();
+    }
+    if (app === 'roster')
+      Object.assign(result, rosterInputs(this.sql, previous, user), {
+        ...allocationView(this.sql, previous),
+        timetableAbsences: timetableAbsences(this.sql, previous, user),
+        waDuties: ownDuties(this.sql, previous, email),
+        exchange: exchangeView(
+          previous,
+          contacts(this.sql),
+          user,
+          preferences(this.sql).timing.periodStarts,
+        ),
+        rosterInbox: rosterInbox(this.sql, role, email, previous),
+        rosterSummary: roster.dashboard(previous, user),
+      });
+    if (['layout', 'venues', 'calendar'].includes(app)) {
+      const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+      if (snapshot) {
+        const p = JSON.parse(snapshot.data);
+        result.venues = p.venues.map(({ id, unit, name, short }) => ({
+          id,
+          unit,
+          name,
+          short,
+        }));
+        if (app === 'layout') {
+          const venues = {};
+          for (const { id } of result.venues) {
+            const entry = p.ip?.venues?.[id];
+            if (entry)
+              venues[id] = {
+                form: entry.form,
+                groups: entry.groups,
+                level: entry.level,
+              };
+          }
+          result.plan = {
+            name: p.name,
+            revision: p.revision,
+            venues: result.venues,
+            ip: { venues },
+          };
+        }
+      }
+    }
+    return result;
+  }
+}
+export async function suiteRequest(school, request, identity, app, action) {
+  const { user, sessionId } = identity;
+  try {
+    if (request.method !== 'GET' && request.method !== 'POST')
+      return fail('Method not allowed', 405);
+    const body = request.method === 'POST' ? await request.json() : null;
+    if (
+      (request.method === 'POST' && !body) ||
+      (sessionId && school.lookupSession(sessionId, app)?.email !== user.email)
+    )
+      return fail('Session expired.', 401);
+    if (app === 'calendar' && action === 'helper' && body)
+      return json(await calendarHelper(school, identity, request, body));
+    if (app === 'calendar' && action === 'save' && body?.data?.calendarControl &&
+        body.data.calendarControl.action !== 'settings')
+      return fail('Reload Calendar to use Helper sync.', 409);
+    if (apps[app] === equipment && action !== 'members')
+      return json(await equipmentRequest(school, app, action, user, body, sessionId));
+    if (app === 'roster' && action === 'whatsapp' && body) {
+      const result = await whatsapp(school, user, body);
+      return result instanceof Response ? result : json(result);
+    }
+    const result = school.ctx.storage.transactionSync(() =>
+      school.suite.run(app, action, user, body),
+    );
+    if (app === 'calendar' && action === 'state' && setupAllowed(school.env, user)) {
+      result.helperSetup = true;
+      result.helperClientId = helperClientId(school.env);
+    }
+    if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
+    if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
+    return json(result);
+  } catch (e) {
+    return e instanceof Problem
+      ? fail(e.message, e.status)
+      : fail('Unable to process request.', 400);
+  }
+}

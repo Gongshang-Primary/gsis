@@ -1,0 +1,917 @@
+// Based on v1/allocator/index.mjs, with V0.9 annual utilisation ranking.
+/** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
+export const ENGINE_VERSION = 'gsis-layered/4';
+export const PREFERENCES = Object.freeze([
+  'annualUtilisation',
+  'dailyCapacity',
+  'alternatives',
+  'weeklyRemaining',
+  'rotation',
+  'subjectMatch',
+  'levelMatch',
+]);
+const clone = (x) => structuredClone(x);
+const fail = (message) => {
+  throw Object.assign(new Error(message), {
+    code: 'ALLOCATION_INPUT_INVALID',
+    status: 400,
+  });
+};
+const integer = (x, min = 0, max = 1000000) => Number.isSafeInteger(x) && x >= min && x <= max;
+const identity = (x) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9:_.\/-]{0,127}$/.test(x);
+const normal = (x) =>
+  String(x ?? '')
+    .normalize('NFKC')
+    .trim()
+    .toUpperCase();
+export function matches(subject, patterns = []) {
+  const name = normal(subject);
+  return patterns.some((p) => {
+    const value = normal(typeof p === 'string' ? p : p.value);
+    const wildcard = (typeof p === 'string' || p.type === 'wildcard') && value.includes('*');
+    if (!wildcard) return name === value;
+    // Match literal chunks linearly. Avoid exponential regular expressions
+    // for long, editable patterns that contain many repeated * characters.
+    const pieces = value.split('*'),
+      prefix = pieces.shift(),
+      suffix = pieces.pop();
+    if (!name.startsWith(prefix) || !name.endsWith(suffix)) return false;
+    let at = prefix.length;
+    for (const piece of pieces) {
+      const found = name.indexOf(piece, at);
+      if (found < 0) return false;
+      at = found + piece.length;
+    }
+    return at + suffix.length <= name.length;
+  });
+}
+export function defaultPolicy() {
+  const layer = (id, groups, spiral) => ({
+    id,
+    groups,
+    spiral,
+    maxTotal: 8,
+    maxRelief: 3,
+    maxConsecutive: 5,
+    continuity: { PAL: 3, FORM: 2 },
+    preferences: [...PREFERENCES],
+    preferenceOrder: [...PREFERENCES],
+  });
+  return {
+    schemaVersion: 1,
+    version: 'initial/1',
+    layers: [
+      layer(1, ['dailyAdhoc'], true),
+      layer(2, ['FAJT', 'CAJT', 'SRE'], true),
+      layer(3, ['EO', 'HOD', 'JnrKP', 'TLs', 'BT', 'UT', '4/5'], true),
+    ],
+    noReliefSubjects: ['PD*', 'BLK*', 'BLOCK', 'IMP', 'RRP', 'SDR', 'CCE-EL'],
+    consecutiveBreakSubjects: ['BLK*'],
+    sharedCoverSubjects: ['FORM', 'PAL'],
+    sharedCoverOff: [],
+    employmentRestrictedPeriods: {
+      FAJT: [0, 13, 14, 15, 16],
+      SRE: [0, 13, 14, 15, 16],
+    },
+    maxComparisons: 50000,
+  };
+}
+export function validatePolicy(value) {
+  const p = clone(value ?? defaultPolicy());
+  if (
+    p.schemaVersion !== 1 ||
+    !identity(p.version) ||
+    !Array.isArray(p.layers) ||
+    p.layers.length < 1 ||
+    p.layers.length > 9
+  )
+    fail('Supply one to nine versioned layers.');
+  const ids = new Set(),
+    groups = new Set();
+  for (const l of p.layers) {
+    if (!integer(l.id, 1, 9) || ids.has(l.id) || !Array.isArray(l.groups) || typeof l.spiral !== 'boolean')
+      fail('Each layer must have a unique identity and groups.');
+    ids.add(l.id);
+    for (const g of l.groups) {
+      if (!identity(g) || groups.has(g)) fail('A group may belong to only one layer.');
+      groups.add(g);
+    }
+    for (const key of ['maxTotal', 'maxRelief', 'maxConsecutive'])
+      if (l[key] !== null && !integer(l[key], 1, 40))
+        fail('Limits must be enabled positive period counts or null.');
+    if (
+      !l.continuity ||
+      typeof l.continuity !== 'object' ||
+      Object.entries(l.continuity).some(([s, n]) => !s || !integer(n, 1, 40))
+    )
+      fail('Invalid continuity rules.');
+    if (
+      l.preferenceOrder !== undefined &&
+      (!Array.isArray(l.preferenceOrder) ||
+        l.preferenceOrder.length !== PREFERENCES.length ||
+        !PREFERENCES.every((k) => l.preferenceOrder.includes(k)))
+    )
+      fail('Invalid stored preference order.');
+    if (
+      !Array.isArray(l.preferences) ||
+      new Set(l.preferences).size !== l.preferences.length ||
+      l.preferences.some((x) => !PREFERENCES.includes(x))
+    )
+      fail('Invalid preference order.');
+  }
+  for (const k of [
+    ...(p.sharedCoverOff === undefined ? [] : ['sharedCoverOff']),
+    'noReliefSubjects',
+    'consecutiveBreakSubjects',
+    'sharedCoverSubjects',
+  ])
+    if (
+      !Array.isArray(p[k]) ||
+      p[k].length > 500 ||
+      p[k].some((x) =>
+        typeof x === 'string'
+          ? !x.trim() || x.length > 120
+          : !x || typeof x.value !== 'string' || !x.value.trim() || x.value.length > 120,
+      )
+    )
+      fail('Invalid subject rules.');
+  if (
+    !p.employmentRestrictedPeriods ||
+    Object.values(p.employmentRestrictedPeriods).some(
+      (ps) => !Array.isArray(ps) || ps.some((x) => !integer(x, 0, 39)),
+    )
+  )
+    fail('Invalid employment restrictions.');
+  if (!integer(p.maxComparisons, 1, 1000000)) fail('Invalid search budget.');
+  return p;
+}
+export function resolveLayer(person, policy) {
+  if (person.dailyAdhoc === true && person.hasBaseline === false)
+    return policy.layers.find((l) => l.groups.includes('dailyAdhoc'))?.id ?? null;
+  const employment = policy.layers.filter((l) =>
+    l.groups.some((group) => [person.employment, ...(person.employmentTags || [])].includes(group)),
+  );
+  if (employment.length) return employment[0].id;
+  const appointments = policy.layers.filter((l) =>
+    (person.appointments || []).some((a) => l.groups.includes(a)),
+  );
+  if (appointments.length > 1) fail('A person resolves to conflicting appointment layers.');
+  if (appointments.length) return appointments[0].id;
+  return person.eo === true ? (policy.layers.find((l) => l.groups.includes('EO'))?.id ?? null) : null;
+}
+function validateSnapshot(s) {
+  if (
+    !s ||
+    s.schemaVersion !== 1 ||
+    !identity(s.schoolId) ||
+    !identity(s.runId) ||
+    typeof s.inputDigest !== 'string' ||
+    !s.inputDigest ||
+    !/^20\d\d-\d\d-\d\d$/.test(s.date) ||
+    !integer(s.observedAt, 0, Number.MAX_SAFE_INTEGER)
+  )
+    fail('Invalid allocation snapshot identity.');
+  if (
+    !Array.isArray(s.staff) ||
+    s.staff.length > 512 ||
+    !Array.isArray(s.demands) ||
+    s.demands.length > 2000 ||
+    !Array.isArray(s.assignments) ||
+    s.assignments.length > 4000
+  )
+    fail('Allocation snapshot bounds exceeded.');
+  const staff = new Set(),
+    demands = new Set();
+  for (const p of s.staff) {
+    if (
+      !identity(p.staffId) ||
+      staff.has(p.staffId) ||
+      typeof p.active !== 'boolean' ||
+      typeof p.eo !== 'boolean' ||
+      !Array.isArray(p.occupied) ||
+      !Array.isArray(p.available) ||
+      p.available.some((n) => !integer(n, 0, 39)) ||
+      p.occupied.some((x) => !integer(x.period, 0, 39))
+    )
+      fail('Invalid or duplicate staff evidence.');
+    staff.add(p.staffId);
+  }
+  for (const d of s.demands) {
+    if (
+      !identity(d.id) ||
+      demands.has(d.id) ||
+      !integer(d.period, 0, 39) ||
+      typeof d.subject !== 'string' ||
+      !d.lessonId
+    )
+      fail('Invalid or duplicate demand.');
+    demands.add(d.id);
+  }
+  for (const a of s.assignments)
+    if (!identity(a.id) || !staff.has(a.staffId) || !integer(a.period, 0, 39) || !identity(a.demandId))
+      fail('Invalid assignment.');
+  return clone(s);
+}
+export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
+  if (!Array.isArray(lessons) || lessons.length > 20000 || !Array.isArray(absences))
+    fail('Invalid demand sources.');
+  const recorded = new Map();
+  for (const a of absences) {
+    if (a.deletedAt) continue;
+    if (!recorded.has(a.staffId)) recorded.set(a.staffId, new Set());
+    for (const n of a.periods) recorded.get(a.staffId).add(n);
+  }
+  const absent = (id, p) => recorded.get(id)?.has(p) === true;
+  const groups = new Map(),
+    out = [];
+  for (const l of lessons) {
+    if (!identity(l.id) || !integer(l.period, 0, 39) || !Array.isArray(l.staffIds))
+      fail('Invalid effective lesson.');
+    if (matches(l.subject, policy.noReliefSubjects)) continue;
+    if (matches(l.subject, policy.sharedCoverSubjects) && l.venueId) {
+      const key = JSON.stringify([l.period, l.venueId, normal(l.subject), l.sharedGroupId || null]);
+      const g = groups.get(key) || { lessons: [], staff: new Set() };
+      g.lessons.push(l);
+      l.staffIds.forEach((id) => g.staff.add(id));
+      groups.set(key, g);
+    } else
+      for (const id of l.staffIds.filter((id) => absent(id, l.period)))
+        out.push({
+          ...clone(l),
+          id: l.id + ':' + id,
+          lessonId: l.lessonId || l.id,
+          absentStaffIds: [id],
+        });
+  }
+  for (const [key, g] of groups) {
+    if ([...g.staff].some((id) => !absent(id, g.lessons[0].period))) continue;
+    const l = g.lessons[0];
+    out.push({
+      ...clone(l),
+      id: l.id + ':shared',
+      lessonId: l.lessonId || l.id,
+      sharedKey: JSON.stringify([l.venueId, l.sharedGroupId || null]),
+      absentStaffIds: [...g.staff].sort(),
+    });
+  }
+  return out;
+}
+function fixed(a, s, mode) {
+  return (
+    mode === 'fill-only' ||
+    a.protected === true ||
+    ['manual', 'smc', 'peer', 'mutual'].includes(a.origin) ||
+    ['published', 'completed'].includes(a.status) ||
+    s.startedPeriods?.includes(a.period) ||
+    a.endAt <= s.observedAt
+  );
+}
+export function blockKey(d) {
+  return JSON.stringify([
+    d.lessonId,
+    d.classId || null,
+    d.groupId || null,
+    normal(d.subject),
+    d.sharedKey || null,
+    d.absentStaffIds?.length === 1 && !d.sharedKey ? d.absentStaffIds[0] : null,
+  ]);
+}
+function consecutive(occupied, breaks) {
+  let max = 0,
+    run = 0,
+    last = -2;
+  for (const p of [...occupied].sort((a, b) => a - b)) {
+    if (breaks.has(p)) {
+      run = 0;
+      last = p;
+      continue;
+    }
+    run = p === last + 1 ? run + 1 : 1;
+    max = Math.max(run, max);
+    last = p;
+  }
+  return max;
+}
+function stateFor(p, assignments, policy) {
+  const rel = assignments.filter((a) => a.staffId === p.staffId),
+    occupied = new Set(p.occupied.filter((x) => x.occupied !== false).map((x) => x.period));
+  rel.forEach((a) => occupied.add(a.period));
+  const breaks = new Set(
+    p.occupied.filter((x) => matches(x.subject, policy.consecutiveBreakSubjects)).map((x) => x.period),
+  );
+  return { rel, occupied, breaks };
+}
+function quotaRemaining(p, state) {
+  return p.dailyAdhoc === true && p.hasBaseline === false
+    ? 40
+    : ['verified', 'estimated'].includes(p.weekly?.quality) && Number.isFinite(p.weekly.remaining)
+      ? Math.max(0, p.weekly.remaining - state.rel.reduce((n, a) => n + (a.charge ?? 1), 0))
+      : null;
+}
+function eligibility(p, unit, assignments, s, policy, layer, state = stateFor(p, assignments, policy)) {
+  const reasons = [];
+  const periods = unit.map((d) => d.period),
+    remaining = quotaRemaining(p, state);
+  if (p.active !== true && !(p.dateActive === true && p.dailyAdhoc === true && p.adhocEligible === true))
+    reasons.push('inactive');
+  if (p.eo !== true && !(p.dailyAdhoc === true && p.hasBaseline === false && p.adhocEligible === true))
+    reasons.push('not-eligible-EO');
+  if (!p.dailyAdhoc && p.hasBaseline === false) reasons.push('no-timetable');
+  if (remaining === null) reasons.push('quota-unverified');
+  else if (remaining < periods.length) reasons.push('quota-exhausted');
+  if (periods.some((n) => !p.available.includes(n) || state.occupied.has(n))) reasons.push('unavailable');
+  if (periods.some((n) => s.absences?.some((a) => a.staffId === p.staffId && a.periods.includes(n))))
+    reasons.push('absent');
+  if (
+    periods.some((n) =>
+      s.peerReservations?.some(
+        (a) => a.staffId === p.staffId && a.periods.includes(n) && a.status === 'pending',
+      ),
+    )
+  )
+    reasons.push('peer-reserved');
+  if (
+    periods.some((n) =>
+      [p.employment, ...(p.employmentTags || [])].some((tag) =>
+        (policy.employmentRestrictedPeriods[tag] || []).includes(n),
+      ),
+    )
+  )
+    reasons.push('employment-period');
+  if (periods.some((n) => s.startedPeriods?.includes(n))) reasons.push('started');
+  if (p.exempt === true) reasons.push('exempt');
+  const final = new Set([...state.occupied, ...periods]);
+  if (layer.maxTotal !== null && final.size > layer.maxTotal) reasons.push('daily-total');
+  if (layer.maxRelief !== null && state.rel.length + periods.length > layer.maxRelief)
+    reasons.push('daily-relief');
+  if (layer.maxConsecutive !== null && consecutive(final, state.breaks) > layer.maxConsecutive)
+    reasons.push('consecutive');
+  if (p.employmentCapRequired === true && !Number.isFinite(p.actualWeeklyCap))
+    reasons.push('employment-cap-unverified');
+  if (
+    p.actualWeeklyCap !== null &&
+    p.actualWeeklyCap !== undefined &&
+    (!Number.isFinite(p.actualWeeklyOccupied) ||
+      p.actualWeeklyOccupied +
+        new Set(
+          state.rel
+            .filter((a) => !p.occupied.some((o) => o.period === a.period && o.occupied !== false))
+            .map((a) => a.period),
+        ).size +
+        periods.length >
+        p.actualWeeklyCap)
+  )
+    reasons.push('employment-cap');
+  return { reasons, state, remaining };
+}
+/** Per-period reserve choices, not additive quota or a promise of whole-lesson cover.
+ * Known demand/continuity feasibility is evaluated separately by runEngine.
+ * This deliberately shares the allocator's eligibility and quota functions.
+ */
+export function inspectCapacity(input, rawPolicy, periods) {
+  const s = validateSnapshot(input),
+    policy = validatePolicy(rawPolicy);
+  if (
+    !Array.isArray(periods) ||
+    periods.length > 40 ||
+    periods.some((p) => !integer(p, 0, 39)) ||
+    new Set(periods).size !== periods.length
+  )
+    fail('Invalid capacity periods.');
+  const staff = s.staff.map((person) => ({
+    person,
+    layer: policy.layers.find((l) => l.id === resolveLayer(person, policy)),
+  }));
+  const balances = staff
+    .filter(
+      (x) =>
+        x.layer &&
+        (x.person.active === true ||
+          (x.person.dateActive === true &&
+            x.person.dailyAdhoc === true &&
+            x.person.adhocEligible === true)) &&
+        (x.person.eo === true ||
+          (x.person.dailyAdhoc === true &&
+            x.person.hasBaseline === false &&
+            x.person.adhocEligible === true)),
+    )
+    .map(({ person, layer }) => {
+      const state = stateFor(person, s.assignments, policy);
+      const usable =
+        quotaRemaining(person, state) !== null &&
+        !(person.employmentCapRequired && !Number.isFinite(person.actualWeeklyCap)) &&
+        !(person.actualWeeklyCap != null && !Number.isFinite(person.actualWeeklyOccupied));
+      return {
+        staffId: person.staffId,
+        remainingR: quotaRemaining(person, state),
+        layer: layer.id,
+        quality: person.weekly?.quality || 'unavailable',
+        usable,
+        verified: usable && person.weekly?.quality !== 'estimated',
+      };
+    });
+  return {
+    engineVersion: ENGINE_VERSION,
+    policyVersion: policy.version,
+    balances,
+    usable: balances.every((x) => x.usable),
+    verified: balances.every((x) => x.usable && x.quality !== 'estimated'),
+    quality: !balances.every((x) => x.usable)
+      ? 'unavailable'
+      : balances.some((x) => x.quality === 'estimated')
+        ? 'estimated'
+        : 'verified',
+    periods: periods.map((period) => {
+      const green = [],
+        exclusions = {};
+      for (const { person, layer } of staff) {
+        if (!layer) continue;
+        const check = eligibility(person, [{ period }], s.assignments, s, policy, layer);
+        if (!check.reasons.length) green.push(person.staffId);
+        else for (const reason of check.reasons) exclusions[reason] = (exclusions[reason] || 0) + 1;
+      }
+      return { period, green, exclusions };
+    }),
+    note: 'Each green entry is a choice for one period. Choices share R and daily limits; whole-lesson continuity and simultaneous demand are checked by the forecast.',
+  };
+}
+
+function unitsFor(demands, layer, assignments) {
+  const blocks = new Map(),
+    units = [];
+  for (const d of demands) {
+    const key = blockKey(d),
+      length = layer.continuity[normal(d.subject)] || 1;
+    if (length === 1) {
+      units.push({ demands: [d], key, anchors: [], length });
+      continue;
+    }
+    if (!blocks.has(key)) blocks.set(key, []);
+    blocks.get(key).push(d);
+  }
+  for (const [key, members] of blocks) {
+    const d = members[0],
+      length = layer.continuity[normal(d.subject)];
+    const byPeriod = new Map(members.map((d) => [d.period, d]));
+    const fixed = new Map(
+      assignments
+        .filter((a) =>
+          a.blockKey
+            ? a.blockKey === key
+            : a.lessonId === d.lessonId &&
+              (a.classId || null) === (d.classId || null) &&
+              (a.groupId || null) === (d.groupId || null) &&
+              normal(a.subject) === normal(d.subject),
+        )
+        .map((a) => [a.period, a]),
+    );
+    const periods = [...new Set([...byPeriod.keys(), ...fixed.keys()])].sort((a, b) => a - b);
+    let current,
+      previous = -2,
+      count = 0;
+    for (const n of periods) {
+      if (n !== previous + 1 || count === length) {
+        current = { demands: [], key, anchors: [], length };
+        units.push(current);
+        count = 0;
+      }
+      if (byPeriod.has(n)) current.demands.push(byPeriod.get(n));
+      if (fixed.has(n)) current.anchors.push(fixed.get(n));
+      previous = n;
+      count++;
+    }
+  }
+  return units.filter((u) => u.demands.length);
+}
+/** Result includes all bounded comparisons and honest unresolved/search status. */
+export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
+  const s = validateSnapshot(input),
+    policy = validatePolicy(rawPolicy),
+    mode = options.mode || 'auto';
+  if (!['auto', 'fill-only'].includes(mode)) fail('Unknown allocation mode.');
+  const retained = s.assignments.filter((a) => fixed(a, s, mode)),
+    assigned = clone(retained),
+    retainedIds = new Set(retained.map((a) => a.demandId)),
+    excluded = [],
+    audit = [],
+    backfill = [],
+    layerRows = [];
+  let comparisons = 0,
+    exhausted = false,
+    capacityCache = new Map();
+  const rotation = new Map(s.staff.map((p) => [p.staffId, p.rotation || 0]));
+  let pickNumber = Math.max(0, ...rotation.values());
+  const maxComparisons = Math.min(policy.maxComparisons, options.maxComparisons ?? policy.maxComparisons);
+  const excludedDemands = s.demands.filter(
+    (d) => matches(d.subject, policy.noReliefSubjects) || s.manualNoCover?.includes(d.id),
+  );
+  const remaining = new Map(
+    s.demands
+      .filter((d) => !retainedIds.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
+      .map((d) => [d.id, d]),
+  );
+  const staff = s.staff.map((p) => ({ ...p, layer: resolveLayer(p, policy) }));
+  // An opening quota is already net of earlier dates. Subtract today's
+  // retained and new charges once. Ad hoc has no quota, so rank by fewest
+  // duties within its pool. The pool goes first in a mixed priority layer.
+  const priority = (p, state) =>
+    p.dailyAdhoc && !p.hasBaseline
+      ? Number.MAX_SAFE_INTEGER - state.rel.length
+      : (quotaRemaining(p, state) ?? 0);
+  for (const a of assigned) rotation.set(a.staffId, ++pickNumber);
+  const assignedDuty = (p, d, layer, round, key) => ({
+    id: `auto:${s.runId}:${d.id}`,
+    demandId: d.id,
+    staffId: p.staffId,
+    period: d.period,
+    subject: d.subject,
+    lessonId: d.lessonId,
+    classId: d.classId || null,
+    groupId: d.groupId || null,
+    venueId: d.venueId || null,
+    blockKey: key,
+    origin: 'automatic',
+    status: 'draft',
+    protected: false,
+    charge: 1,
+    layer: layer.id,
+    round,
+  });
+  function candidates(unit, layer, list = assigned, members = staff.filter((x) => x.layer === layer.id)) {
+    const candidates = [];
+    let anchorIds = new Set(unit.anchors.map((a) => a.staffId));
+    if (anchorIds.size > 1) {
+      excluded.push({
+        demandIds: unit.demands.map((d) => d.id),
+        reason: 'incompatible-block-anchors',
+      });
+      return candidates;
+    }
+    const requiredLength = Math.max(unit.length, ...unit.anchors.map((a) => a.blockLength || 1));
+    if (unit.anchors.some((a) => a.blockLength > 1 && unit.length !== a.blockLength)) {
+      excluded.push({
+        demandIds: unit.demands.map((d) => d.id),
+        reason: 'incompatible-layer-block-rule',
+      });
+      return candidates;
+    }
+    for (const p of members) {
+      if (++comparisons > maxComparisons) {
+        exhausted = true;
+        break;
+      }
+      let cache = list === assigned ? capacityCache.get(p.staffId) : null;
+      if (!cache) {
+        const state = stateFor(p, list, policy);
+        cache = { state, byPeriod: new Map(), eligiblePeriodSet: null };
+        if (list === assigned) capacityCache.set(p.staffId, cache);
+      }
+      const single = (d) => {
+        let result = cache.byPeriod.get(d.period);
+        if (!result) {
+          result = eligibility(p, [d], list, s, policy, layer, cache.state);
+          cache.byPeriod.set(d.period, result);
+        }
+        return result;
+      };
+      const check =
+        unit.demands.length === 1
+          ? single(unit.demands[0])
+          : eligibility(p, unit.demands, list, s, policy, layer, cache.state);
+      const reasons = [...check.reasons];
+      if (anchorIds.size && !anchorIds.has(p.staffId)) reasons.push('block-anchor');
+      if (reasons.length) {
+        audit.push({
+          layer: layer.id,
+          demandIds: unit.demands.map((d) => d.id),
+          staffId: p.staffId,
+          reasons,
+        });
+        continue;
+      }
+      if (!cache.eligiblePeriodSet) {
+        cache.eligiblePeriodSet = new Set();
+        const periods = new Map([...remaining.values()].map((d) => [d.period, d]));
+        for (const d of periods.values()) {
+          if (!cache.byPeriod.has(d.period) && ++comparisons > maxComparisons) {
+            exhausted = true;
+            break;
+          }
+          if (!single(d).reasons.length) cache.eligiblePeriodSet.add(d.period);
+        }
+      }
+      if (exhausted) break;
+      const { eligiblePeriodSet } = cache;
+      const terms = [eligiblePeriodSet.size, check.remaining ?? 0];
+      if (layer.maxTotal !== null) terms.push(layer.maxTotal - check.state.occupied.size);
+      if (layer.maxRelief !== null) terms.push(layer.maxRelief - check.state.rel.length);
+      const values = {
+        annualUtilisation: [
+          p.annualEntitlement > 0 && Number.isFinite(p.annualGiven)
+            ? Math.floor((100 * (p.annualGiven + check.state.rel.length)) / p.annualEntitlement)
+            : Number.isFinite(p.annualPercent)
+              ? Math.floor(p.annualPercent)
+              : 100,
+        ],
+        dailyCapacity: [check.state.occupied.size, -Math.max(0, Math.min(...terms))],
+        alternatives: [eligiblePeriodSet.size],
+        weeklyRemaining: [-(check.remaining ?? 0)],
+        rotation: [rotation.get(p.staffId)],
+        subjectMatch: [
+          unit.demands.every((d) => (p.subjects || []).map(normal).includes(normal(d.subject))) ? -1 : 0,
+        ],
+        levelMatch: [unit.demands.every((d) => (p.levels || []).includes(d.level)) ? -1 : 0],
+      };
+      audit.push({
+        layer: layer.id,
+        demandIds: unit.demands.map((d) => d.id),
+        staffId: p.staffId,
+        reasons: check.reasons,
+        values,
+        reliefCount: check.state.rel.length,
+      });
+      if (!check.reasons.length)
+        candidates.push({
+          p,
+          values,
+          round: check.state.rel.length,
+          gap: priority(p, check.state),
+          requiredLength,
+        });
+    }
+    candidates.sort((a, b) => {
+      if (a.gap !== b.gap) return b.gap - a.gap;
+      const turn = rotation.get(a.p.staffId) - rotation.get(b.p.staffId);
+      if (turn) return turn;
+      for (const key of layer.preferences) {
+        for (let i = 0; i < a.values[key].length; i++) {
+          const diff = a.values[key][i] - b.values[key][i];
+          if (diff) return diff;
+        }
+      }
+      return a.p.staffId > b.p.staffId ? 1 : a.p.staffId < b.p.staffId ? -1 : 0;
+    });
+    return candidates;
+  }
+  for (const layer of policy.layers) {
+    layerRows.push({
+      layer: layer.id,
+      staffIds: staff.filter((p) => p.layer === layer.id).map((p) => p.staffId),
+    });
+    // Each layer exhausts its own opportunities before the next layer runs.
+    // Index the units once. Fixed commitments count from the first round.
+    // A group's eligibility can only shrink as assignments are added.
+    const members = staff.filter((p) => p.layer === layer.id);
+    if (!members.length) continue;
+    const gaps = new Map(members.map((p) => [p.staffId, priority(p, stateFor(p, assigned, policy))]));
+    const units = unitsFor([...remaining.values()], layer, assigned).sort(
+      (a, b) => a.demands[0].period - b.demands[0].period || (a.demands[0].id > b.demands[0].id ? 1 : -1),
+    );
+    const active = new Map();
+    capacityCache.clear();
+    for (const d of remaining.values()) active.set(d.period, (active.get(d.period) || 0) + 1);
+    const open = new Set(units);
+    const blocked = new Map(units.map((u) => [u, new Set()]));
+    // Keep the largest eligible gap first, then choose the least recently
+    // used staff member in that cohort. A block consumes its entire length.
+    while (open.size && !exhausted) {
+      const largest = Math.max(...gaps.values());
+      if (!Number.isFinite(largest)) break;
+      const tied = members.filter((p) => gaps.get(p.staffId) === largest);
+      const turn = Math.min(...tied.map((p) => rotation.get(p.staffId)));
+      const cohort = tied.filter((p) => rotation.get(p.staffId) === turn);
+      let choice;
+      for (const unit of open) {
+        const skip = blocked.get(unit);
+        const list = candidates(
+          unit,
+          layer,
+          assigned,
+          cohort.filter((p) => !skip.has(p.staffId)),
+        );
+        if (!list.length) for (const p of cohort) skip.add(p.staffId);
+        if (skip.size === members.length) open.delete(unit);
+        if (exhausted) break;
+        if (list.length) {
+          const [candidate, runnerUp] = list;
+          const tieBreak = runnerUp && (layer.preferences.find((key) =>
+            candidate.values[key].some((value, i) => value !== runnerUp.values[key][i])) || 'staff ID');
+          choice = { unit, candidate, eligible: list.length, tieBreak };
+          break;
+        }
+      }
+      if (exhausted) break;
+      if (!choice) {
+        for (const p of cohort) gaps.set(p.staffId, -Infinity);
+        continue;
+      }
+      const { unit, candidate: c } = choice;
+      open.delete(unit);
+      for (const d of unit.demands) {
+        assigned.push({ ...assignedDuty(c.p, d, layer, c.round, unit.key), blockLength: c.requiredLength });
+        remaining.delete(d.id);
+        active.set(d.period, active.get(d.period) - 1);
+        if (!active.get(d.period))
+          for (const entry of capacityCache.values()) entry.eligiblePeriodSet?.delete(d.period);
+      }
+      gaps.set(c.p.staffId, Math.max(0, c.gap - unit.demands.length));
+      rotation.set(c.p.staffId, ++pickNumber);
+      capacityCache.delete(c.p.staffId);
+      audit.push({
+        selected: c.p.staffId,
+        eligible: choice.eligible,
+        tieBreak: choice.tieBreak,
+        gap: c.p.dailyAdhoc && !c.p.hasBaseline ? null : c.gap,
+        turn,
+        layer: layer.id,
+        round: c.round,
+        demandIds: unit.demands.map((d) => d.id),
+        blockJump: unit.demands.length,
+      });
+    }
+  }
+  // Bounded conservative one-move backfill. Fixed commitments are never candidates.
+  if (!exhausted && options.backfill !== false) {
+    for (const gap of [...remaining.values()]) {
+      if (exhausted) break;
+      for (const old of assigned.filter(
+        (a) => a.origin === 'automatic' && !retainedIds.has(a.demandId) && a.blockLength === 1,
+      )) {
+        const p = staff.find((p) => p.staffId === old.staffId),
+          layer = policy.layers.find((l) => l.id === old.layer),
+          oldDemand = s.demands.find((d) => d.id === old.demandId);
+        if (!p || !layer || !oldDemand || (layer.continuity[normal(gap.subject)] || 1) > 1) continue;
+        const rest = assigned.filter((a) => a.id !== old.id);
+        if (++comparisons > maxComparisons) {
+          exhausted = true;
+          break;
+        }
+        if (eligibility(p, [gap], rest, s, policy, layer).reasons.length) continue;
+        const moved = assignedDuty(p, gap, layer, stateFor(p, rest, policy).rel.length, blockKey(gap));
+        let replacement = null;
+        for (const lower of policy.layers.filter(
+          (l) => policy.layers.indexOf(l) >= policy.layers.indexOf(layer),
+        )) {
+          if ((lower.continuity[normal(oldDemand.subject)] || 1) > 1) continue;
+          const cs = candidates(
+            {
+              demands: [oldDemand],
+              key: blockKey(oldDemand),
+              anchors: [],
+              length: 1,
+            },
+            lower,
+            [...rest, moved],
+          );
+          const c = cs.find((c) => c.p.staffId !== p.staffId);
+          if (c) {
+            replacement = {
+              ...assignedDuty(c.p, oldDemand, lower, c.round, blockKey(oldDemand)),
+              blockLength: 1,
+            };
+            break;
+          }
+        }
+        if (replacement) {
+          assigned.splice(
+            assigned.findIndex((a) => a.id === old.id),
+            1,
+            moved,
+            replacement,
+          );
+          remaining.delete(gap.id);
+          backfill.push({
+            fromDemandId: old.demandId,
+            toDemandId: gap.id,
+            movedStaffId: p.staffId,
+            replacementStaffId: replacement.staffId,
+            reason: 'preserve-higher-layer-use',
+          });
+          break;
+        }
+      }
+    }
+  }
+  return {
+    schemaVersion: 1,
+    engineVersion: ENGINE_VERSION,
+    schoolId: s.schoolId,
+    date: s.date,
+    runId: s.runId,
+    inputDigest: s.inputDigest,
+    revisions: clone(s.revisions || {}),
+    policyVersion: policy.version,
+    assignments: assigned.filter((a) => !retainedIds.has(a.demandId)),
+    retained: clone(retained),
+    unresolved: [...remaining.values()].map((d) => ({
+      demandId: d.id,
+      reason: exhausted ? 'search-budget' : 'no-valid-assignment-found',
+    })),
+    noRelief: excludedDemands.map((d) => d.id),
+    layers: layerRows,
+    comparisons: audit,
+    exclusions: excluded,
+    backfill,
+    search: {
+      status: exhausted ? 'bounded' : 'complete-greedy-with-bounded-backfill',
+      comparisons: Math.min(comparisons, maxComparisons),
+      budget: maxComparisons,
+      optimalityProven: false,
+    },
+  };
+}
+/** Validate any engine adapter's output independently before it can reach storage. */
+export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
+  const s = validateSnapshot(snapshot),
+    p = validatePolicy(rawPolicy);
+  if (
+    !proposal ||
+    proposal.schemaVersion !== 1 ||
+    proposal.date !== s.date ||
+    proposal.policyVersion !== p.version ||
+    proposal.schoolId !== s.schoolId ||
+    proposal.runId !== s.runId ||
+    proposal.inputDigest !== s.inputDigest ||
+    JSON.stringify(proposal.revisions) !== JSON.stringify(s.revisions || {}) ||
+    !Array.isArray(proposal.assignments) ||
+    !Array.isArray(proposal.retained)
+  )
+    fail('Engine response is not bound to its snapshot.');
+  const expected = s.assignments.filter((a) => fixed(a, s, options.mode || 'auto'));
+  if (JSON.stringify(proposal.retained) !== JSON.stringify(expected))
+    fail('Engine changed a protected commitment.');
+  const excluded = new Set(
+      s.demands
+        .filter((d) => matches(d.subject, p.noReliefSubjects) || s.manualNoCover?.includes(d.id))
+        .map((d) => d.id),
+    ),
+    used = new Set(expected.map((a) => a.demandId)),
+    list = clone(expected);
+  for (const a of proposal.assignments) {
+    const d = s.demands.find((d) => d.id === a.demandId),
+      person = s.staff.find((p) => p.staffId === a.staffId),
+      layer = p.layers.find((l) => l.id === resolveLayer(person || {}, p));
+    if (
+      !d ||
+      !person ||
+      !layer ||
+      used.has(d.id) ||
+      excluded.has(d.id) ||
+      a.subject !== d.subject ||
+      a.lessonId !== d.lessonId ||
+      a.period !== d.period ||
+      a.charge !== 1 ||
+      a.origin !== 'automatic' ||
+      a.status !== 'draft' ||
+      a.protected !== false ||
+      (a.classId || null) !== (d.classId || null) ||
+      (a.groupId || null) !== (d.groupId || null) ||
+      (a.venueId || null) !== (d.venueId || null) ||
+      !integer(a.round, 0, 4000) ||
+      a.layer !== layer.id ||
+      a.blockKey !== blockKey(d) ||
+      (a.blockLength ?? 1) !== (layer.continuity[normal(d.subject)] || 1)
+    )
+      fail('Engine response contains invalid or duplicate cover.');
+    if (eligibility(person, [d], list, s, p, layer).reasons.length)
+      fail('Engine response violates an allocation limit.');
+    used.add(d.id);
+    list.push(a);
+  }
+  for (const layer of p.layers)
+    for (const unit of unitsFor(s.demands, layer, list)) {
+      if (unit.length <= 1) continue;
+      const rows = list.filter((a) => unit.demands.some((d) => d.id === a.demandId));
+      if (
+        rows.some(
+          (a) =>
+            !expected.some((e) => e.id === a.id) &&
+            resolveLayer(
+              s.staff.find((p) => p.staffId === a.staffId),
+              p,
+            ) === layer.id,
+        ) &&
+        (rows.length !== unit.demands.length ||
+          new Set([...rows, ...unit.anchors].map((a) => a.staffId)).size > 1)
+      )
+        fail('Engine response split a continuous block.');
+    }
+  const missing = s.demands
+    .filter((d) => !used.has(d.id) && !excluded.has(d.id))
+    .map((d) => d.id)
+    .sort();
+  if (
+    !Array.isArray(proposal.unresolved) ||
+    JSON.stringify(proposal.unresolved.map((x) => x.demandId).sort()) !== JSON.stringify(missing)
+  )
+    fail('Engine response omitted an unresolved demand.');
+  return proposal;
+}
+export function runEngine(snapshot, policy, options = {}, engine = allocate) {
+  return validateProposal(
+    snapshot,
+    policy,
+    engine(clone(snapshot), clone(policy), clone(options)),
+    options,
+  );
+}

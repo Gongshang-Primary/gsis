@@ -1,0 +1,249 @@
+.safety .push {
+  margin-left: auto;
+}
+.safety summary {
+  cursor: pointer;
+  color: #174760;
+  font-weight: 600;
+}
+.safety-definitions,
+.safety-week {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.safety-week label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.safety-week input {
+  width: auto;
+}
+.safety-definitions button {
+  font-size: 13px;
+}
+.safety-title {
+  text-align: center;
+  margin: 6px 0 10px;
+  font-size: 14px;
+}
+.safety-scroll {
+  overflow: auto;
+  max-height: max(300px, calc(100dvh - 280px));
+}
+.safety-grid {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.safety-grid :is(td, th) {
+  border: solid #afc6d4;
+  border-width: 0 1px 1px 0;
+  padding: 0;
+  vertical-align: top;
+}
+.safety-grid th {
+  padding: 7px;
+  text-align: left;
+}
+.safety-grid small {
+  display: block;
+  font-weight: 400;
+}
+.safety-grid thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f6b761;
+  color: #16384d;
+}
+.safety-grid thead th:first-child,
+.safety-grid tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #f6b761;
+  min-width: 68px;
+}
+.safety-grid tbody th {
+  vertical-align: middle;
+  background: #e5eff5;
+}
+.safety-grid tbody tr:nth-child(even) {
+  background: #f0f6fa;
+}
+.safety-grid .unscheduled {
+  background: #e2e7eb;
+}
+.safety-item {
+  padding: 4px;
+  min-width: 133px;
+}
+.safety-item + .safety-item {
+  border-top: 1px solid #c8d7e0;
+}
+.safety-item:has(> div) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 90px minmax(130px, 1fr);
+  min-width: 233px;
+}
+.safety-item > div {
+  font-weight: 600;
+}
+.safety-item select {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 6px 2px;
+  border: 1px solid #b9ccda;
+  background: white;
+  color: inherit;
+  border-radius: 4px;
+}
+.safety-item.unfilled select {
+  color: #755118;
+  background: #fffaec;
+}
+.safety-item select[aria-invalid='true'] {
+  outline: 2px solid #b41b35;
+}
+.safety-lock:not(:empty) {
+  background: #ec7132;
+  color: white;
+  padding: 2px 4px;
+  grid-column: 1/-1;
+}
+.safety-print {
+  display: none;
+}
+.safety-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  font-size: 13px;
+}
+.safety-notes p {
+  white-space: pre-line;
+}
+.dense .safety-item {
+  padding: 2px;
+  min-width: 103px;
+}
+.dense .safety-item:has(> div) {
+  grid-template-columns: 76px minmax(100px, 1fr);
+  min-width: 182px;
+}
+.dense select {
+  font-size: 12px;
+  padding: 3px 0;
+}
+@page safetyRoster {
+  size: A4 landscape;
+  margin: 7mm;
+}
+@media print {
+  body:has(.safety) {
+    page: safetyRoster;
+    print-color-adjust: exact;
+    background: white;
+  }
+  body:has(.safety) :is(header, h1, #notice, dialog, .toolbar, details, select, .safety-lock) {
+    display: none !important;
+  }
+  body:has(.safety),
+  main:has(.safety) {
+    margin: 0;
+    padding: 0;
+  }
+  .safety-scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  .safety-grid {
+    table-layout: fixed;
+    font-size: 7pt;
+  }
+  .safety-grid thead,
+  .safety-grid th {
+    position: static !important;
+  }
+  .safety-grid thead th:first-child {
+    width: 6%;
+    min-width: 0;
+  }
+  .safety-grid .safety-outer {
+    width: 16%;
+  }
+  .safety-grid th {
+    padding: 3px;
+  }
+  .safety-grid tr {
+    break-inside: avoid;
+  }
+  .safety-grid [hidden] {
+    display: table-cell !important;
+  }
+  .safety .safety-grid .safety-item {
+    padding: 2px;
+    min-width: 0;
+    grid-template-columns: 45% 55%;
+    overflow-wrap: anywhere;
+  }
+  .safety-print {
+    display: block;
+  }
+  .safety-notes {
+    font-size: 7pt;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3mm;
+  }
+  .safety-notes p,
+  .safety-notes h3 {
+    margin: 4px 0;
+  }
+}
+
+.duty-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.duty-cards section {
+  min-width: 0;
+}
+.duty-cards .toolbar {
+  flex-wrap: wrap;
+}
+.duty-cards h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.duty-cards .sheet-scroll {
+  max-height: max(18rem, calc(100dvh - 215px));
+}
+.duty-cards .sheet-grid thead {
+  position: sticky;
+  top: 0;
+}
+.duty-cards td {
+  vertical-align: top;
+}
+.duty-cards td[data-field='staff'] {
+  white-space: pre-line;
+  line-height: 1.55;
+}
+.duty-cards td:is([data-field='no'], [data-field='total']) {
+  text-align: center;
+}
+@media (max-width: 940px) {
+  .duty-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duty-cards .sheet-scroll {
+    max-height: 50vh;
+  }
+}

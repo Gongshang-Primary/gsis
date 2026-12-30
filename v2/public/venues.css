@@ -1,0 +1,108 @@
+.pal-setting {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.pal-setting input {
+  appearance: none;
+  min-width: 42px;
+  height: 24px;
+  border: 0;
+  border-radius: 15px;
+  background: #637785;
+  padding: 3px;
+  margin: 0;
+  cursor: pointer;
+}
+.pal-setting input::before {
+  content: '';
+  display: block;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  background: white;
+}
+.pal-setting input:checked {
+  background: #006d65;
+}
+.pal-setting input:checked::before {
+  transform: translateX(18px);
+}
+.pal-setting input:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.layout-viewport {
+  overflow-x: auto;
+  background: #f3f6f7;
+}
+.layout-viewport svg {
+  display: block;
+  width: var(--scale, 100%);
+  height: auto;
+  background: white;
+  margin: auto;
+}
+main:has(.campus-viewer) {
+  padding: 0;
+}
+main:has(.campus-viewer) h1 {
+  display: none;
+}
+body:has(.campus-viewer) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+}
+body:has(.campus-viewer) main,
+#page:has(.campus-viewer) {
+  height: 100%;
+  min-width: 0;
+}
+.campus-viewer {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+.layout-register {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 6px 18px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.layout-register h2 {
+  grid-column: 1 / -1;
+  font-size: 15px;
+}
+@media print {
+  .layout-register {
+    display: none;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 5mm;
+  }
+  body:has(.layout-viewport) :is(header, h1, #notice, .toolbar, dialog) {
+    display: none !important;
+  }
+  body:has(.layout-viewport),
+  main:has(.layout-viewport) {
+    padding: 0;
+    margin: 0;
+    background: white;
+  }
+  .layout-viewport {
+    overflow: visible;
+    background: white;
+    break-inside: avoid;
+  }
+  .layout-viewport svg {
+    width: 100% !important;
+    height: 285mm;
+    print-color-adjust: exact;
+  }
+}

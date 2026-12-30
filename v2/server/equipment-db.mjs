@@ -1,0 +1,333 @@
+// The three V2 surfaces share one revision. Never mirror updates into the old
+// suite document. It is a read-only migration source and recovery point.
+import { custodySchema, custodyWrite, handoffInput, handoff } from './lord-adhoc.mjs';
+import { publishedGroups } from './lord-groups.mjs';
+import { contacts } from './wa.mjs';
+import { bookingChannels, lordStatus, lordHistory, lordReadiness, receiptCheck } from './lord-dispatch.mjs';
+import { lordNotices } from './lord-notices.mjs';
+import { Problem } from './classes.mjs';
+import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
+import { apply, view } from './suite-equipment.mjs';
+
+const schema = [
+  ...outboxSchema,
+  ...custodySchema,
+  'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
+  "CREATE INDEX IF NOT EXISTS equipment_notices ON equipment_bookings(json_extract(record,'$.createdAt')) WHERE status IN ('Booked','Collected') AND json_extract(record,'$.notifyV2') IS NOT NULL",
+  'CREATE INDEX IF NOT EXISTS equipment_daily ON equipment_bookings(day,status)',
+  'CREATE TABLE IF NOT EXISTS equipment_events (id TEXT PRIMARY KEY, module TEXT, revision INTEGER, record TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS equipment_audit ON equipment_events(module,revision)',
+];
+const records = (result) => result.results.map((row) => JSON.parse(row.record));
+const seedTables = [
+  ['inventory', 'id,record', 'items'],
+  ['bookings', 'id,day,status,record', 'bookings'],
+  ['events', 'id,record', 'events'],
+];
+
+export async function initialise(db, sql) {
+  await db.batch(schema.map((q) => db.prepare(q)));
+  if (await db.prepare('SELECT revision FROM equipment_version WHERE id=1').first()) return;
+  const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='equipment'");
+  const data = JSON.parse(doc?.data || '{}'),
+    op = crypto.randomUUID();
+  const seed = [
+    db.prepare('INSERT OR IGNORE INTO equipment_version VALUES(1,?,?)').bind(doc?.revision || 0, op),
+  ];
+  for (const [table, columns, key] of seedTables) {
+    const rows = data[key] || [];
+    if (!rows.length) continue;
+    const details = key === 'bookings' ? ", json_extract(value,'$.date'),json_extract(value,'$.status')" : '';
+    seed.push(
+      db
+        .prepare(
+          `INSERT INTO equipment_${table}(${columns})
+      SELECT json_extract(value,'$.id')${details}, value FROM json_each(?)
+      WHERE (SELECT operation FROM equipment_version WHERE id=1)=?`,
+        )
+        .bind(JSON.stringify(rows), op),
+    );
+  }
+  await db.batch(seed);
+}
+
+function ensureReady(school) {
+  if (!school.env.EQUIPMENT) throw new Problem('Equipment database is unavailable.', 503);
+  return (school.equipmentReady ??= initialise(school.env.EQUIPMENT, school.sql).catch(() => {
+    school.equipmentReady = null;
+    throw new Problem('Unable to initialise equipment storage.', 503);
+  }));
+}
+async function read(db, app, user) {
+  const manager = user.role !== 'user' && app !== 'starlord';
+  const [version, items, bookings, events, summary] = await db.batch([
+    db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
+    db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
+    db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid'),
+    db.prepare('SELECT record FROM equipment_events WHERE ?=1 ORDER BY rowid').bind(Number(manager)),
+    summaries(db),
+  ]);
+  return {
+    summary: summary.results,
+    revision: version.results[0].revision,
+    data: {
+      items: records(items),
+      bookings: records(bookings),
+      events: records(events),
+    },
+  };
+}
+
+// D1 batch is atomic. All row changes depend on winning the same compare and
+// swap, including the append-only audit event. A concurrent writer gets 409.
+export async function commit(db, app, revision, command, data, jobs = [], contact) {
+  const event = data.events.at(-1);
+  const operation = crypto.randomUUID();
+  const version = db
+    .prepare('UPDATE equipment_version SET revision=revision+1, operation=? WHERE id=1 AND revision=?')
+    .bind(operation, revision);
+  const guard = ' WHERE (SELECT operation FROM equipment_version WHERE id=1)=?';
+  let write;
+  if (command.action === 'item') {
+    const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
+    write = db
+      .prepare(
+        'INSERT INTO equipment_inventory(id,record) SELECT ?,?' +
+          guard +
+          ' ON CONFLICT(id) DO UPDATE SET record=excluded.record',
+      )
+      .bind(item.id, JSON.stringify(item), operation);
+  } else {
+    const b =
+      command.action === 'book' ? data.bookings.at(-1) : data.bookings.find((row) => row.id === command.id);
+    write = db
+      .prepare(
+        'INSERT INTO equipment_bookings(id,day,status,record) SELECT ?,?,?,?' +
+          guard +
+          ' ON CONFLICT(id) DO UPDATE SET day=excluded.day,status=excluded.status,record=excluded.record',
+      )
+      .bind(b.id, b.date, b.status, JSON.stringify(b), operation);
+  }
+  const audit = db
+    .prepare('INSERT INTO equipment_events(id,module,revision,record) SELECT ?,?,?,?' + guard)
+    .bind(event.id, app, revision + 1, JSON.stringify(event), operation);
+  const statements = [version, write, audit, ...outboxWrites(db, jobs, operation)];
+  if (contact) statements.push(custodyWrite(db, event, command, contact, operation));
+  if (command.action === 'cancel') {
+    statements.push(
+      db
+        .prepare(
+          "UPDATE lord_outbox SET status='cancelled', payload=NULL WHERE booking=? AND type='mail' AND status='queued' AND (SELECT operation FROM equipment_version WHERE id=1)=?",
+        )
+        .bind(command.id, operation),
+    );
+  }
+  const resultSet = await db.batch([...statements, summaries(db)]);
+  const result = resultSet[0];
+  if (result.meta.changes !== 1)
+    throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+  return resultSet.at(-1).results;
+}
+
+// STARLORD reads only today's public fields. No account, free text notes,
+// teacher identities or transaction history are transferred to the signage.
+export async function board(db, now = Date.now()) {
+  const date = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+  const { results } = await db
+    .prepare(
+      `SELECT 'Loan ' || upper(substr(id,1,8)) AS reference,status,json_extract(record,'$.name') AS resource,
+    json_extract(record,'$.className') AS classOrActivity,
+    json_extract(record,'$.subject') AS subject,
+    json_extract(record,'$.from') AS start,json_extract(record,'$.to') AS finish,
+    json_extract(record,'$.requested') AS requestedQuantity,
+    json_extract(record,'$.items[0].name') AS asset
+    FROM equipment_bookings WHERE day=? AND status IN ('Booked','Collected','Returned') ORDER BY start,rowid`,
+    )
+    .bind(date)
+    .all();
+  const epoch = (t) => Date.parse(date + 'T' + t + ':00+08:00');
+  const time = (t) => (Number(t.slice(0, 2)) % 12 || 12) + t.slice(2) + (t < '12:00' ? ' AM' : ' PM');
+  return {
+    ok: true,
+    date,
+    bookings: results.map(
+      ({
+        reference,
+        classOrActivity,
+        subject,
+        resource,
+        asset,
+        start,
+        finish,
+        status,
+        requestedQuantity,
+      }) => ({
+        reference,
+        classOrActivity,
+        subject,
+        resource,
+        requestedQuantity,
+        movementState: status,
+        deviceType:
+          [resource, asset].join(' ').match(/MacBook|iPad|Laptop|Notebook|Android|Windows/i)?.[0] || 'Device',
+        epochStart: epoch(start),
+        epochEnd: epoch(finish),
+        startTime: time(start),
+        endTime: time(finish),
+      }),
+    ),
+  };
+}
+
+export async function equipmentRequest(school, app, action, user, body, sessionId) {
+  const { email, role } = user;
+  const checkAccess = () => {
+    if (
+      !role ||
+      school.suite.role(app, email) !== role ||
+      (sessionId && school.lookupSession(sessionId, app)?.email !== email) ||
+      (body && body.expectedActor !== email)
+    )
+      throw new Problem('Access changed.', 403);
+  };
+  checkAccess();
+  await ensureReady(school);
+  const db = school.env.EQUIPMENT;
+  if (action === 'board' && app === 'starlord' && !body) return board(db);
+  if (!((action === 'state' && !body) || (action === 'save' && body)))
+    throw new Problem('Unknown operation.', 404);
+  if (body && (app === 'starlord' || (app === 'overlord' && role === 'user')))
+    throw new Problem('Editing is restricted.', 403);
+  if (app === 'starlord' && !email) {
+    const { bookings } = await board(db);
+    return { user, data: { items: [], bookings, events: [] } };
+  }
+  const { revision, data, summary } = await read(db, app, user);
+  function present(rows) {
+    const result = view(decorate(data, rows), user, app);
+    const check = receiptCheck(school), now = Date.now();
+    for (const b of result.bookings) {
+      if (b.notifyV2?.whatsapp && b.notice && school.v2Workspace)
+        b.notice.whatsapp = lordStatus(school, b, now, check) || b.notice.whatsapp;
+      delete b.notifyV2;
+      // Unrelated viewers only need the public loan reference.
+      if (school.v2Workspace && (app === 'starlord' || (role === 'user' && b.owner !== email)))
+        b.id = b.id.slice(0, 8);
+    }
+    if (school.v2Workspace && app === 'lord' && school.sql?.exec) result.groupChoices = publishedGroups(school.sql);
+    return result;
+  }
+  const proofEnabled =
+    !!(school.env.LORD_SCRIPT_AUDIENCE && school.env.LORD_SCRIPT_EMAIL) && app !== 'starlord';
+  checkAccess();
+  if (body) {
+    if (body.revision !== revision)
+      throw new Problem('Another user saved changes. Refresh before retrying.', 409);
+    if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))
+      throw new Problem('Invalid equipment action.');
+    try {
+      apply(body.data, data, user, app);
+    } catch (err) {
+      throw new Problem(err.message);
+    }
+    const jobs = [];
+    const custody = ['collect', 'return'].includes(body.data.action);
+    if (custody && proofEnabled) {
+      const booking = data.bookings.find((b) => b.id === body.data.id);
+      jobs.push(...(await photoJobs(body.data, booking, data.events.at(-1))));
+    } else if (body.data.proofs != null) {
+      throw new Problem('Photo requirements changed. Reload before continuing.', 409);
+    }
+    if (body.data.action === 'book') {
+      const booking = data.bookings.at(-1);
+      const channels = school.v2Workspace ? bookingChannels(school, booking, email) : {};
+      if (school.v2Workspace && /^LORD-UAT-/i.test(booking.notes)) {
+        if (!channels.uat) throw new Problem('Test booking is not authorised.', 403);
+        if (data.bookings.some((b) => b !== booking && b.notifyV2?.uat === channels.uat))
+          throw new Problem('This test booking has already been recorded.', 409);
+      }
+      if (channels.whatsapp || channels.telegram || channels.uat) booking.notifyV2 = channels;
+      // Store the initial outcome with the booking. Do not persist phone numbers,
+      // secondary addresses, provider payloads or an actionable cancellation token.
+      try {
+        const notices = lordNotices({
+          booking,
+          actor: email,
+          whatsappEnabled: channels.whatsapp && String(school.env.LORD_V2_LINKS_READY) === 'true',
+          schoolAgreement: channels.whatsapp,
+          contacts: contacts(school.sql, { includeCes: !channels.uat }),
+        });
+        const borrower = notices.find((n) => n.key.includes(':borrower:email'));
+        const whatsapp = notices.find((n) => n.channel === 'whatsapp');
+        if (proofEnabled) {
+          for (const { channel, skipped, to, subject, text } of notices) {
+            if (channel === 'email' && !skipped)
+              jobs.push({ type: 'mail', booking: booking.id, payload: { to, subject, text } });
+          }
+        }
+        booking.notice = {
+          email: borrower?.skipped || (proofEnabled ? 'Queued' : 'Sender not configured'),
+          whatsapp: whatsapp?.skipped || 'Queued',
+          preview: borrower?.text || '',
+        };
+      } catch {
+        booking.notice = { email: 'Receipt unavailable', whatsapp: 'Contact lookup unavailable' };
+      }
+    }
+    checkAccess();
+    const updated = await commit(db, app, revision, body.data, data, jobs);
+    checkAccess();
+    return { revision: revision + 1, proofEnabled, data: present(updated) };
+  }
+  const result = {
+    user,
+    revision,
+    googleClientId: school.suite.client,
+    proofEnabled,
+    data: present(summary),
+  };
+  if (role === 'admin') {
+    if (app === 'overlord') {
+      if (school.v2Workspace) {
+        result.lordHistory = lordHistory(school);
+        result.lordReadiness = lordReadiness(school, summary);
+      }
+      result.reignFolderId = school.env.REIGN_FOLDER_ID || '';
+      result.googlePickerApiKey = school.env.GOOGLE_PICKER_API_KEY || '';
+    }
+    result.access = school.suite.members.get(app).read();
+    result.history = (
+      await db
+        .prepare(
+          `SELECT revision,record FROM equipment_events WHERE module=? ORDER BY revision DESC LIMIT 100`,
+        )
+        .bind(app)
+        .all()
+    ).results.map((r) => {
+      const event = JSON.parse(r.record);
+      return {
+        module: app,
+        revision: r.revision,
+        at: Date.parse(event.at),
+        action: event.action,
+        actor: event.actor,
+      };
+    });
+  }
+  checkAccess();
+  return result;
+}
+
+export async function adhocRequest(school, body) {
+  if (!school.v2Workspace || !school.env.LORD_SCRIPT_AUDIENCE || !school.env.LORD_SCRIPT_EMAIL)
+    throw new Problem('Photo evidence is unavailable. Contact the equipment administrator.', 503);
+  const contact = handoffInput(body);
+  await ensureReady(school);
+  try { return await handoff(school.env.EQUIPMENT, body, contact, commit); }
+  catch (error) {
+    if (error instanceof Problem) throw error;
+    throw new Problem('Unable to confirm this handoff. Check its status before retrying.', 503);
+  }
+}

@@ -1,0 +1,11 @@
+node_modules
+.wrangler
+.dev.vars*
+.env*
+test-results
+playwright-report
+public/exceljs.min.js
+
+public/stapler-offline.json
+public/stapler-4.3.json
+public/deploy-build.json

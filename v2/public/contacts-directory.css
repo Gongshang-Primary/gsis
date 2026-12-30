@@ -1,0 +1,510 @@
+.directory {
+  max-width: 100%;
+  min-width: 0;
+}
+.directory-bar,
+.directory-tools,
+.directory-summary,
+.directory-chips,
+.directory-dialog header,
+.directory-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.directory input[type='search'],
+.directory-dialog select {
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid #abc0d1;
+  border-radius: 5px;
+  background: white;
+  min-height: 32px;
+}
+.directory-bar input {
+  width: clamp(190px, 25vw, 320px);
+}
+.directory-more {
+  display: none;
+}
+.directory-summary {
+  min-height: 36px;
+  font-size: 13px;
+  gap: 14px;
+}
+.directory-summary label,
+.directory-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.directory-summary input,
+.directory-dialog input[type='checkbox'] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.directory-chips:not(:empty) {
+  margin-bottom: 10px;
+}
+.directory-chips button {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  background: #e4f3f1;
+  color: #005c55;
+  border-color: #b1dbd7;
+  border-radius: 15px;
+  padding: 2px 9px;
+  min-height: 28px;
+  font-size: 13px;
+}
+.directory .sheet-folded {
+  display: none;
+}
+.directory .sheet-grid th[data-field='add'] {
+  text-align: center;
+  min-width: 42px;
+}
+.directory .sheet-grid td[data-field='add'] {
+  padding: 0;
+  text-align: center;
+}
+.directory .sheet-grid td[data-field='mobile'] a {
+  white-space: nowrap;
+}
+.directory .sheet-grid tr:hover td:not(.sheet-folded) {
+  background: #dff2f1;
+}
+.directory .sheet-grid th button:hover:enabled {
+  background: #246383;
+}
+.directory .sheet-grid th:has(.column-copy) {
+  padding-inline-end: 34px;
+}
+.directory .sheet-grid th .column-copy {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 34px;
+  height: 100%;
+  justify-content: center;
+  padding: 0;
+  font-size: 16px;
+}
+.directory-name,
+.directory-add,
+.directory-clear {
+  border: 0;
+  color: #005e80;
+  background: transparent;
+  min-height: 0;
+  padding: 0;
+}
+.directory-name {
+  color: #12324b;
+  font-weight: 650;
+  white-space: normal;
+  text-align: left;
+}
+.directory-name:hover:enabled,
+.directory-clear:hover:enabled {
+  text-decoration: underline;
+}
+.directory-add {
+  font-size: 19px;
+  line-height: 1;
+  min-width: 40px;
+  font-weight: 500;
+}
+.directory a {
+  color: #005e80;
+  text-decoration: underline;
+  text-decoration-color: #86b6c7;
+  text-underline-offset: 3px;
+}
+.directory-file:not(:empty) {
+  background: #eef7fb;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}
+.directory-file button {
+  float: right;
+}
+.directory-file summary {
+  cursor: pointer;
+  color: #005e80;
+}
+.directory-dialog {
+  padding: 0;
+  max-height: 90dvh;
+}
+.directory-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.directory-dialog header,
+.directory-dialog footer {
+  padding: 12px 16px;
+  box-shadow: 0 1px 0 #dae3ea;
+  justify-content: space-between;
+  flex: none;
+}
+.directory-dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid #dae3ea;
+}
+.directory-dialog footer:empty {
+  display: none;
+}
+.directory-dialog h2 {
+  overflow-wrap: anywhere;
+  font-size: 18px;
+}
+.directory-content {
+  overflow: auto;
+  padding: 14px 16px;
+  overscroll-behavior: contain;
+}
+.directory-content > button {
+  margin: 0 7px 7px 0;
+}
+.directory-content dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 0;
+  gap: 9px 16px;
+}
+.directory-content dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.directory-content dt {
+  font-weight: 650;
+  color: #415f72;
+}
+.directory-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.directory-choices label,
+.directory-values label {
+  padding: 6px 3px;
+  overflow-wrap: anywhere;
+}
+.directory-choices label:hover,
+.directory-values label:hover {
+  background: #eaf3f9;
+}
+.directory-values {
+  overflow: auto;
+  max-height: min(40dvh, 22rem);
+}
+.directory-content > select,
+.directory-content > input {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+}
+@media (max-width: 660px), (max-height: 500px) and (max-width: 950px) {
+  .directory-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+    position: sticky;
+    top: 0;
+    background: white;
+    padding: 4px 0;
+    z-index: 5;
+  }
+  .directory-bar input {
+    width: 100%;
+    font-size: 16px;
+  }
+  .directory-bar button,
+  .directory-bar input[type='search'],
+  .directory-dialog button,
+  .directory-dialog label {
+    min-height: 42px;
+  }
+  .directory-bar button {
+    padding: 5px 9px;
+  }
+  .directory-more {
+    display: inline-block;
+  }
+  .directory-tools {
+    display: none;
+    grid-column: 1/-1;
+  }
+  .directory-tools.open {
+    display: flex;
+  }
+  .directory-bar:has(.directory-tools.open) {
+    position: static;
+  }
+  .directory:has(.directory-tools.open) .sheet-scroll {
+    --sheet-top: 0px;
+  }
+  .directory-summary {
+    gap: 9px;
+    justify-content: space-between;
+  }
+  .directory-summary label,
+  .directory-clear {
+    min-height: 36px;
+  }
+  .directory-chips button {
+    flex: none;
+    min-height: 36px;
+  }
+  .directory .sheet-scroll {
+    --sheet-top: 50px;
+  }
+  .directory .sheet-grid td:not(.sheet-folded) {
+    height: 46px;
+  }
+  .directory .sheet-grid th button {
+    min-height: 42px;
+    padding: 5px;
+    gap: 3px;
+  }
+  .directory .sheet-grid td:not(.sheet-folded, [data-field='add']) {
+    padding: 3px 5px;
+  }
+  .directory .sheet-grid a,
+  .directory .sheet-grid button {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  .directory .sheet-grid .directory-name {
+    display: block;
+    width: 100%;
+  }
+  .directory-add {
+    justify-content: center;
+    font-size: 22px;
+    width: 100%;
+  }
+  .directory-compact .sheet-grid th:has(.column-copy) {
+    padding-inline-end: 0;
+  }
+  .directory-compact .sheet-grid th .column-copy {
+    position: static;
+    width: 100%;
+    height: auto;
+  }
+  .directory-compact .sheet-grid {
+    width: 100% !important;
+    table-layout: fixed !important;
+  }
+  .directory-compact .sheet-grid th:not(.sheet-folded) {
+    width: auto !important;
+  }
+  .directory-compact .sheet-grid th[data-field='add']:not(.sheet-folded) {
+    width: 42px !important;
+  }
+  .directory-compact .sheet-grid th[data-field='mobile']:not(.sheet-folded) {
+    width: 92px !important;
+  }
+  .directory-compact .sheet-grid th[data-field='formTeacher']:not(.sheet-folded) {
+    width: 50px !important;
+  }
+  .directory-dialog input,
+  .directory-dialog select {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .directory-dialog input[type='checkbox'] {
+    min-height: unset;
+    width: 19px;
+    height: 19px;
+  }
+  .directory-dialog {
+    width: 100%;
+    max-width: 100%;
+    margin: auto auto 0;
+    border-radius: 12px 12px 0 0;
+  }
+  .directory-dialog footer {
+    padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  }
+  .directory-dialog header,
+  .directory-dialog footer,
+  .directory-content {
+    padding-inline: 12px;
+  }
+  .directory-content dl {
+    gap: 9px 10px;
+  }
+}
+.directory-pill {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  background: #e4f3f1;
+  border: 1px solid #abd9d1;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.directory-pill button {
+  background: transparent;
+  white-space: nowrap;
+  border: none;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-radius: 0;
+  padding-inline: 12px;
+}
+.directory-pill button:last-child {
+  flex: 0 0 34px;
+  padding: 0;
+  font-size: 18px;
+  border-left: 1px solid #bdded9;
+}
+.directory-pill button:focus-visible {
+  outline-offset: -3px;
+}
+.directory-filters .directory-chips {
+  max-height: 22dvh;
+  overflow: auto;
+}
+.directory-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  margin-bottom: 9px;
+}
+.directory-filter-head h3 {
+  font-size: 16px;
+  margin: 0;
+  outline: none;
+}
+.directory-filter-head button {
+  color: #00635b;
+  border-color: #8abbba;
+  font-weight: 600;
+}
+.directory-categories,
+.directory-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.directory-categories button {
+  text-align: left;
+  min-height: 38px;
+}
+.directory-categories .chosen {
+  border-color: #80bcb5;
+  background: #e4f3f1;
+  color: #005950;
+  font-weight: 600;
+}
+.directory-categories .chosen::after {
+  content: '✓';
+  float: right;
+}
+.directory-modes {
+  gap: 0;
+  margin-bottom: 10px;
+}
+.directory-modes button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.directory-modes button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.directory-modes button[aria-pressed='true'] {
+  background: #16465d;
+  color: white;
+  border-color: #16465d;
+  font-weight: 650;
+}
+.directory-filters .directory-values {
+  max-height: none;
+  overflow: visible;
+}
+/* Keep the controls visible while scrolling long lists. When the keyboard
+   leaves little room, let the whole panel scroll above the action bar. */
+@media (min-height: 600px) {
+  .directory-filters .directory-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .directory-filters .directory-content > * {
+    flex: none;
+  }
+  .directory-filters .directory-categories,
+  .directory-filters .directory-values {
+    flex: 0 1 auto;
+    overflow: auto;
+    min-height: 60px;
+  }
+}
+.directory-values label:has(:checked) {
+  background: #eaf5f3;
+  color: #005a54;
+  font-weight: 600;
+}
+.directory-values label {
+  border-bottom: 1px solid #e1eaf0;
+  padding-inline: 9px;
+  gap: 10px;
+}
+.directory-form-level {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.directory-form-level label {
+  border: 1px solid #dae3ea;
+  border-radius: 5px;
+  gap: 7px;
+}
+.directory-form-level label:first-child {
+  grid-column: 1 / -1;
+  background: #eaf3f9;
+  font-weight: 650;
+}
+.directory-form-level label:has(:checked) {
+  border-color: #69afa5;
+}
+.directory-filters footer {
+  justify-content: space-between;
+}
+@media (max-width: 660px), (max-height: 500px) and (max-width: 950px) {
+  .directory-filters .directory-content {
+    padding-top: 10px;
+  }
+  .directory-filters .directory-categories button,
+  .directory-filters footer button,
+  .directory-filters label {
+    min-height: 44px;
+  }
+  .directory-filters footer button {
+    padding-inline: 9px;
+  }
+  .directory-filters footer {
+    font-size: 14px;
+  }
+  .directory-filters .directory-chips {
+    max-height: 18dvh;
+  }
+  .directory-filters[open] {
+    height: min(88dvh, 660px);
+  }
+  .directory-filters .directory-content {
+    flex: 1;
+  }
+  .directory-bar button {
+    padding-inline: 7px;
+  }
+}

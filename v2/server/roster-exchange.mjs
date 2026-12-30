@@ -1,0 +1,330 @@
+// Only school accounts uniquely linked to a roster staff ID can act for it.
+// Keep personal instructions out of public rows, run reports and Drive exports.
+import { schedule, requireThat } from '../public/suite-roster-policy.js';
+import { startFor } from './wa-roster.mjs';
+const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
+function directory(rows) {
+  const people = new Map(),
+    emails = new Map();
+  for (const r of rows) {
+    const e = r.email?.trim().toLowerCase();
+    if (!e?.match(/^[^@\s]+@gsps\.edu\.sg$/)) continue;
+    emails.set(e, emails.has(e) ? null : r.id);
+    people.set(r.id, { ...r, email: e });
+  }
+  for (const [id, r] of people) if (emails.get(r.email) !== id) people.delete(id);
+  return { people, emails };
+}
+function blocks(day, staffId, starts) {
+  if (!day?.absences?.some((a) => a.staff === staffId)) return [];
+  const state = schedule(day),
+    result = [];
+  for (const d of state.demands
+    .filter((d) => d.absentStaffIds.includes(staffId))
+    .sort((a, b) => String(a.lessonId).localeCompare(String(b.lessonId)) || a.period - b.period)) {
+    let block = result.at(-1);
+    if (!block || block.lesson !== d.lessonId || d.period !== block.last + 1) {
+      block = {
+        lesson: d.lessonId,
+        rows: [],
+        first: d.period,
+        at: startFor(d, day.date, starts),
+        state,
+      };
+      result.push(block);
+    }
+    block.rows.push(d);
+    block.last = d.period;
+    block.id = JSON.stringify([
+      staffId,
+      d.lessonId,
+      d.subject,
+      d.classId,
+      d.venueId,
+      block.rows.map((r) => r.id),
+    ]);
+    block.label =
+      'P' +
+      block.first +
+      (block.last === block.first ? '' : ' to P' + block.last) +
+      ' · ' +
+      d.classId +
+      ' · ' +
+      d.subject;
+  }
+  return result;
+}
+function open(data, date, block, now) {
+  if (!block || now >= block.at || data.visibility?.[date]) return false;
+  return block.rows.every(
+    (d) =>
+      !block.state.startedPeriods.includes(d.period) &&
+      !block.state.assignments.some((a) => a.demandId === d.id && a.origin !== 'automatic'),
+  );
+}
+function eligible(block, id) {
+  const s = block.state,
+    p = s.staff.find((p) => p.staffId === id);
+  return (
+    p?.eo &&
+    block.rows.every(
+      (d) =>
+        p.available.includes(d.period) &&
+        !p.occupied.some((a) => a.period === d.period) &&
+        !s.absences.some((a) => a.staffId === id && a.periods.includes(d.period)) &&
+        !s.assignments.some(
+          (a) => a.staffId === id && a.period === d.period && a.demandId !== d.id,
+        ),
+    )
+  );
+}
+function status(data, r, now, starts) {
+  const day = data.days?.[r.date];
+  if (r.status === 'accepted')
+    return r.rows.every((id) =>
+      day?.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
+    )
+      ? 'accepted'
+      : 'replaced';
+  if (r.status !== 'pending') return r.status;
+  const b = blocks(day, r.from, starts).find((x) => x.id === r.block);
+  return open(data, r.date, b, now) && eligible(b, r.to) ? 'pending' : 'expired';
+}
+export function exchangeView(data, contacts, user, starts, now = Date.now()) {
+  const { people, emails } = directory(contacts),
+    me = emails.get(user.email),
+    out = {};
+  const requests = data.exchange?.requests || [],
+    notes = data.exchange?.notes || [];
+  for (const [date, day] of Object.entries(data.days || {})) {
+    if (date < currentDate(now)) continue;
+    const duty = user.role === 'admin' || data.onDuty?.[date]?.includes(user.email);
+    const visible = requests
+      .filter((r) => r.date === date && (duty || me === r.from || me === r.to))
+      .map((r) => ({
+        id: r.id,
+        label: r.label,
+        from: r.fromName,
+        to: r.toName,
+        mine: me === r.from,
+        incoming: me === r.to,
+        status: status(data, r, now, starts),
+      }));
+    const mine = me
+      ? blocks(day, me, starts).map((b) => {
+          const pending = requests.some(
+            (r) =>
+              r.date === date && r.block === b.id && status(data, r, now, starts) === 'pending',
+          );
+          const choices =
+            open(data, date, b, now) && !pending
+              ? day.staff
+                  .filter((p) => p.id !== me && people.has(p.id) && eligible(b, p.id))
+                  .map(({ id, name }) => ({ id, name }))
+              : [];
+          return {
+            id: b.id,
+            label: b.label,
+            instruction: notes.find((n) => n.date === date && n.block === b.id)?.text || '',
+            choices,
+          };
+        })
+      : [];
+    if (mine.length || visible.length) out[date] = { blocks: mine, requests: visible };
+  }
+  return out;
+}
+export function exchangeAction(data, contacts, user, input, starts, now = Date.now()) {
+  const { people, emails } = directory(contacts),
+    me = emails.get(user.email);
+  const { date, id, action, recipientId, text } = input || {},
+    day = data.days?.[date];
+  requireThat(
+    me && typeof date === 'string' && date >= currentDate(now) && day?.date === date,
+    'Check your school account and timetable date.',
+  );
+  const requests = data.exchange?.requests || [],
+    notes = data.exchange?.notes || [];
+  const at = new Date(now).toISOString();
+  if (action === 'ask' || action === 'instruct') {
+    const b = blocks(day, me, starts).find((b) => b.id === id);
+    requireThat(b, 'Refresh your lesson blocks.');
+    const record = {
+      id: crypto.randomUUID(),
+      date,
+      at,
+      block: id,
+      from: me,
+      label: b.label,
+      rows: b.rows.map((d) => d.id),
+      fromName: day.staff.find((p) => p.id === me).name,
+    };
+    if (action === 'instruct') {
+      requireThat(typeof text === 'string' && text.length <= 500, 'Use up to 500 characters.');
+      const next = notes.filter((n) => n.block !== id || n.date !== date);
+      if (text.trim()) next.push({ ...record, text: text.trim() });
+      return { ...data, exchange: { requests, notes: next } };
+    }
+    requireThat(
+      open(data, date, b, now) &&
+        recipientId !== me &&
+        people.has(recipientId) &&
+        eligible(b, recipientId),
+      'This colleague or lesson is unavailable.',
+    );
+    requireThat(
+      !requests.some(
+        (r) => r.date === date && r.block === id && status(data, r, now, starts) === 'pending',
+      ),
+      'Withdraw the existing request first.',
+    );
+    return {
+      ...data,
+      exchange: {
+        notes,
+        requests: [
+          ...requests,
+          {
+            ...record,
+            status: 'pending',
+            to: recipientId,
+            toName: day.staff.find((p) => p.id === recipientId).name,
+            expiresAt: b.at,
+          },
+        ],
+      },
+    };
+  }
+  const r = requests.find((r) => r.date === date && r.id === id);
+  requireThat(
+    r &&
+      status(data, r, now, starts) === 'pending' &&
+      people.has(r.from) &&
+      (action === 'withdraw'
+        ? me === r.from
+        : ['accept', 'decline'].includes(action) && me === r.to),
+    'Request expired or not yours.',
+  );
+  const outcome = { accept: 'accepted', decline: 'declined', withdraw: 'withdrawn' }[action];
+  const next = {
+    ...data,
+    exchange: {
+      notes,
+      requests: requests.map((v) => (v === r ? { ...v, status: outcome, decidedAt: at } : v)),
+    },
+  };
+  if (action === 'accept') {
+    const assignments = [
+      ...day.assignments.filter((a) => !r.rows.includes(a.demandId)),
+      ...r.rows.map((demandId) => ({ demandId, staffId: me, origin: 'peer' })),
+    ];
+    const updated = { ...day, assignments };
+    schedule(updated);
+    next.days = { ...data.days, [date]: updated };
+  }
+  return next;
+}
+// Check the live block as well as its saved row IDs. Reused IDs after a timetable
+// change must never forward instructions to another class.
+export function instructions(data, date, row) {
+  return (data.exchange?.notes || []).filter(
+    (n) =>
+      n.date === date &&
+      n.rows.includes(row.id) &&
+      blocks(data.days?.[date], n.from).some(
+        (b) =>
+          b.id === n.block &&
+          b.rows.some(
+            (d) =>
+              d.id === row.id &&
+              d.period === row.period &&
+              d.subject === row.subject &&
+              d.classId === row.className,
+          ),
+      ),
+  );
+}
+export function exchangeEvents(data, previous, starts, now) {
+  const out = [];
+  for (const r of data.exchange?.requests || []) {
+    if (
+      r.status !== 'pending' ||
+      previous.exchange?.requests?.some((x) => x.id === r.id) ||
+      status(data, r, now, starts) !== 'pending'
+    )
+      continue;
+    out.push({
+      date: r.date,
+      id: r.id,
+      type: 'mutual_request',
+      recipientId: r.to,
+      requesterId: r.from,
+      status: r.status,
+      summary: r.label,
+      expiresAt: r.expiresAt,
+      linkToken: 'Requests',
+    });
+  }
+  for (const n of data.exchange?.notes || []) {
+    if (!data.visibility?.[n.date] || n.date < currentDate(now)) continue;
+    const existing = previous.exchange?.notes?.some((note) => note.id === n.id);
+    if (
+      existing &&
+      previous.visibility?.[n.date] &&
+      previous.published?.[n.date] === data.published?.[n.date]
+    )
+      continue;
+    const pub = data.archive?.findLast((p) => p.date === n.date);
+    if (!pub) continue;
+    const targets = new Map();
+    for (const row of pub.rows) {
+      if (
+        !row.coverStaffId ||
+        !n.rows.includes(row.id) ||
+        !instructions(data, n.date, row).includes(n) ||
+        startFor(row, n.date, starts) <= now
+      )
+        continue;
+      if (!targets.has(row.coverStaffId)) targets.set(row.coverStaffId, []);
+      targets.get(row.coverStaffId).push(row);
+    }
+    for (const [staff, rows] of targets) {
+      const unchanged =
+        previous.visibility?.[n.date] &&
+        existing &&
+        rows.every((row) =>
+          previous.published?.[n.date]?.some((p) => p.id === row.id && p.coverStaffId === staff),
+        );
+      if (unchanged) continue;
+      out.push({
+        date: n.date,
+        id: n.id + ':' + pub.id,
+        type: 'conditional_relief_instruction',
+        noteId: n.id,
+        absentStaffId: n.from,
+        publicationId: pub.id,
+        rowId: rows[0].id,
+        rowIds: rows.map((r) => r.id),
+        instruction: n.text,
+      });
+    }
+  }
+  return out;
+}
+export function exchangeCurrent(data, job, starts, now) {
+  const { date, recipient } = job;
+  if (job.templateKey === 'mutual_request') {
+    const r = data.exchange?.requests?.find((x) => x.id === job.exchangeId && x.date === date);
+    return r?.to === recipient.id && status(data, r, now, starts) === 'pending';
+  }
+  return (
+    data.visibility?.[date] &&
+    job.rowIds.every((id) => {
+      const row = data.published?.[date]?.find((x) => x.id === id);
+      return (
+        row?.coverStaffId === recipient.id &&
+        instructions(data, date, row).some((n) => n.id === job.exchangeId)
+      );
+    })
+  );
+}

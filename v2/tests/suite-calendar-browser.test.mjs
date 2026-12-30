@@ -1,0 +1,587 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+const boot = async (app, t, initial = {}, role = 'admin', now) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (now) {
+    await page.setViewportSize({ width: 600, height: 800 });
+    await page.clock.setFixedTime(new Date(now));
+  }
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const saves = [];
+  await page.exposeFunction('saveDraft', data => { saves.push(data); return data; });
+  const calls = [];
+  await page.exposeFunction('publish', async (next, saved) => {
+    calls.push(next);
+    const { apply } = await import('../server/suite-calendar.mjs');
+    return apply(next, saved, { role });
+  });
+  await page.route('https://modules.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
+   import {mount} from './suite-${app}.js';
+   const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:[],
+     save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):await window.saveDraft(data)},
+     status:text=>document.querySelector('#status').textContent=text};
+   window.calendar = mount(document.querySelector('main'),ctx);
+   </script>`,
+      });
+    const body = await readFile(new URL('../public' + path, import.meta.url));
+    await route.fulfill({ contentType: path.endsWith('js') ? 'text/javascript' : 'text/css', body });
+  });
+  await page.goto('https://modules.test/');
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const field = (label) => page.getByLabel(label, { exact: true });
+  const fill = (label, value) => field(label).fill(value);
+  return { page, click, field, fill, errors, calls, saves };
+};
+test('Calendar can create, save, publish and switch views', async (t) => {
+  const { page, click, fill, errors } = await boot('calendar', t);
+  await page.getByLabel('Week containing', { exact: true }).waitFor();
+  assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'Staff meeting');
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish');
+  await click('Show to teachers');
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Staff meeting/);
+  await click('Events');
+  await click('Edit');
+  await fill('Event', 'Revised meeting');
+  await click('Apply changes');
+  await click('Save');
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Staff meeting/);
+  await click('Publish changes');
+  await click('Show to teachers');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.match(await page.locator('tbody').innerText(), /Revised meeting/);
+  await click('Weekly view');
+  assert.match(await page.locator('tbody').innerText(), /Revised meeting/);
+  await click('Stats');
+  await click('Parent view');
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Revised meeting/);
+  assert.deepEqual(errors, []);
+});
+test('Teacher visibility changes are independent of Google sync and preserve hidden drafts', async (t) => {
+  const event = {
+    id: crypto.randomUUID(), start: '2027-01-04', end: '2027-01-04', title: 'Meeting',
+    lane: 'Day', venue: '', audience: 'Staff', parentText: '', notes: '', from: '', to: '',
+  };
+  const hidden = { ...event, hidden: true, title: 'Under review', id: crypto.randomUUID() };
+  const data = { years: { 2027: { terms: [], lanes: ['Day'], events: [event, hidden] } } };
+  const { page, click, calls, errors } = await boot('calendar', t, data, 'power');
+  const dialog = page.getByRole('dialog');
+  const closed = () => dialog.waitFor({ state: 'detached' });
+  await click('Publish');
+  assert.match(await dialog.innerText(), /1 event.*1 hidden/);
+  await click('Cancel');
+  assert.equal(calls.length, 0);
+  await click('Publish');
+  await click('Show to teachers');
+  await closed();
+  assert.equal(await page.locator('dialog').count(), 0);
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Meeting/);
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Under review/);
+  await click('Hide from teachers');
+  await click('Hide calendar');
+  await closed();
+  await page.getByText('Hidden from teachers', { exact: true }).waitFor();
+  assert.match(await page.locator('tbody').innerText(), /Meeting/);
+  await click('Events');
+  assert.match(await page.locator('tbody').textContent(), /Under review/);
+  assert.deepEqual(calls, [
+    { publishYear: '2027', visible: true },
+    { publishYear: '2027', visible: false },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar hides legacy generator notes in the grid, list and editor', async (t) => {
+  const { page, click, field, fill, errors } = await boot('calendar', t);
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'T1W1');
+  const header = '[[GSPS_YEAR_STRUCTURE:TERM_WEEK:T1W1]]\n' +
+    'Generated automatically from Year Setup. Rerun the term/vacation generator to update this event.';
+  await fill('Planning notes', header);
+  await click('Apply changes');
+  await page.locator('.cal-event').waitFor();
+  assert.doesNotMatch(await page.locator('table').textContent(), /Event notes|GSPS_YEAR_STRUCTURE|Rerun/);
+  await click('Edit');
+  assert.equal(await field('Planning notes').inputValue(), '');
+  await fill('Planning notes', 'Bring folders');
+  await click('Apply changes');
+  await click('Save');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  for (const view of ['Grid', 'List']) {
+    if (view === 'List') await click('List');
+    const text = await page.locator('table').textContent();
+    assert.match(text, /Bring folders/);
+    assert.doesNotMatch(text, /GSPS_YEAR_STRUCTURE|Rerun/);
+  }
+  await click('Edit');
+  assert.equal(await field('Planning notes').inputValue(), 'Bring folders');
+  assert.deepEqual(errors, []);
+});
+test('Calendar repeats on selected days and edits one occurrence or the whole series', async (t) => {
+  const { page, click, field, fill, errors } = await boot('calendar', t);
+  await click('Events');
+  const year = await field('Calendar year').inputValue();
+  const firstMonday = 1 + ((8 - new Date(year + '-01-01').getUTCDay()) % 7);
+  const date = (offset) => year + '-01-' + String(firstMonday + offset).padStart(2, '0');
+  const card = (offset) => page.locator('[data-row="' + date(offset) + '"] .cal-event');
+  const dialog = page.locator('dialog[open]');
+  await click('Add event');
+  await fill('Date', date(0));
+  await fill('Event', 'Training');
+  await field('Repeat').selectOption('custom');
+  await field('Wednesday').check();
+  await field('Ends').selectOption('until');
+  await fill('End date', date(9));
+  await click('Apply changes');
+  assert.equal(await page.locator('.cal-event').count(), 4);
+  assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).isDisabled(), true);
+  await card(2).click();
+  assert.equal(await dialog.getByLabel('Edit', { exact: true }).inputValue(), 'one');
+  await fill('Date', date(3));
+  await fill('Venue', 'Studio');
+  await click('Apply changes');
+  assert.equal(await card(2).count(), 0);
+  await card(9).click();
+  await dialog.getByLabel('Edit', { exact: true }).selectOption('all');
+  assert.equal(await field('Series start').inputValue(), date(0));
+  await fill('Event', 'Workshop');
+  await field('Ends').selectOption('count');
+  await fill('Occurrences', '5');
+  await click('Apply changes');
+  assert.equal(await page.getByText('Workshop', { exact: true }).count(), 5);
+  assert.match(await card(3).innerText(), /Studio/);
+  assert.doesNotMatch(await card(7).innerText(), /Studio/);
+  await click('Save');
+  await card(0).click();
+  await click('Delete');
+  await dialog.getByLabel('Delete', { exact: true }).selectOption('all');
+  await click('Delete');
+  assert.equal(await page.locator('.cal-event').count(), 0);
+  assert.deepEqual(errors, []);
+});
+test('Venues adds room and books, amends and cancels a weekly series', async (t) => {
+  const { page, click, field, fill, errors } = await boot('venues', t);
+  await click('Room settings');
+  await click('Add venue');
+  await fill('Unit number', 'A1');
+  await fill('Venue name', 'Gym');
+  await field('Open for bookings').selectOption('Yes');
+  await click('Save changes');
+  await click('Room dashboard');
+  await click('Book');
+  await fill('Purpose', 'Testing');
+  await fill('Number of weekly occurrences', '3');
+  await click('Save');
+  await click('My bookings');
+  assert.equal(await page.locator('tbody tr').count(), 3);
+  await click('Amend');
+  await fill('Purpose', 'School');
+  await click('Save');
+  assert.match(await page.locator('tbody').innerText(), /School/);
+  await click('Cancel remaining');
+  await page.locator('dialog button').last().click();
+  assert.equal(await page.getByText('Cancelled', { exact: true }).count(), 3);
+  assert.deepEqual(errors, []);
+});
+for (const role of ['admin', 'power'])
+  test(`Calendar ${role} reviews each Helper destination and only applies confirmed changes once`, (t) => checkHelper(t, role));
+
+async function checkHelper(t, role) {
+  const { apply, view } = await import('../server/suite-calendar.mjs');
+  const { feed } = await import('../public/suite-calendar-google.js');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const calls = [], external = [];
+  const user = { role, email: 'test@gsps.edu.sg' };
+  const item = {
+    id: crypto.randomUUID(), start: '2027-03-01', end: '2027-03-01', from: '', to: '',
+    title: 'Private school memo', parentText: 'Parent assembly', parentDetails: 'Bring a water bottle.',
+    audience: 'Staff and parents', venue: 'Hall', notes: 'Never send', lane: 'Day',
+  };
+  const y = { terms: [], lanes: ['Day'], events: [item] };
+  let doc = { years: { 2027: { ...y, published: y } } };
+  await page.exposeFunction('save', (data) => {
+    doc = apply(data, doc, user);
+    return view(doc, user);
+  });
+  await page.exposeFunction('helperSync', (body) => {
+    calls.push(body);
+    const { operation, target, year } = body;
+    const [event] = feed(y, target, year);
+    const before = { ...event, summary: 'Old title' };
+    if (operation === 'preview') return {
+      name: target, reviewId: 'review' + calls.length,
+      rows: [{ action: 'Create', event }, { action: 'Remove', before, event: before }],
+    };
+    if (target === 'school') throw Error('Review expired.');
+    return { count: 1, completed: 1 };
+  });
+  await page.route('**/*', async (route) => {
+    const { host, pathname: path } = new URL(route.request().url());
+    if (host !== 'modules.test') {
+      external.push(host);
+      return route.abort();
+    }
+    if (path === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<link rel="stylesheet" href="/base.css"><main></main><span id="status"></span><script type="module">
+     import {mount} from './suite-calendar.js';
+     const ctx={data:${JSON.stringify(view(doc, user))},user:${JSON.stringify(user)},save:async data=>ctx.data=await window.save(data),
+       helperSync:window.helperSync,status:text=>document.querySelector('#status').textContent=text};
+     mount(document.querySelector('main'),ctx);
+   </script>`,
+      });
+    await route.fulfill({
+      contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
+      body: await readFile(new URL('../public' + path, import.meta.url)),
+    });
+  });
+  await page.goto('https://modules.test/');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const click = (name) => button(name).click();
+  const confirmation = page.getByLabel('I verified the destination and the selected changes.');
+  const submit = button('Sync selected changes');
+  await click('Google calendars');
+  assert.equal(await page.getByRole('link').count(), 2);
+  assert.equal(await button('Connect Google Calendar').count(), 0);
+  assert.equal(await button('Sync staff').isEnabled(), true);
+  assert.equal(await button('Sync parent').isEnabled(), true);
+  await click('Hide from teachers');
+  await click('Hide calendar');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(calls.length, 0);
+  assert.equal(await button('Sync staff').isEnabled(), true);
+  if (role === 'admin') {
+    await click('Calendar settings');
+    await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
+    await click('Save settings');
+  } else {
+    assert.equal(await button('Calendar settings').count(), 0);
+    assert.equal(await button('Connect Helper').count(), 0);
+  }
+  await click('Events');
+  await click('Sync parent');
+  await confirmation.waitFor();
+  assert.match(await page.locator('dialog').innerText(), /last publication/);
+  assert.deepEqual(calls, [{ operation: 'preview', target: 'parent', year: '2027' }]);
+  assert.equal(await submit.isDisabled(), true);
+  await click('Cancel');
+  await click('Review parent calendar');
+  await confirmation.waitFor();
+  assert.equal(calls.length, 2);
+  assert.match(await page.locator('dialog').innerText(), /Bring a water bottle/);
+  assert.doesNotMatch(await page.locator('dialog').innerText(), /Private school memo|Never send/);
+  await confirmation.check();
+  await submit.click();
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.deepEqual(calls[2], { operation: 'apply', target: 'parent', year: '2027', reviewId: 'review2', remove: false });
+  assert.match(await page.locator('#status').innerText(), /1 of 1/);
+  await click('Review school calendar');
+  await confirmation.check();
+  await page.getByLabel(/Include removal/).check();
+  await confirmation.check();
+  await page.getByRole('combobox', { name: /^Sync selection/ }).selectOption('1');
+  assert.equal(await page.locator('dialog tbody tr').count(), 1);
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await confirmation.isChecked(), false);
+  await confirmation.check();
+  await submit.click();
+  await page.getByText(/Review expired/).waitFor();
+  assert.deepEqual(calls[4], { operation: 'apply', target: 'school', year: '2027', reviewId: 'review4', remove: true, only: 1 });
+  assert.equal(calls.length, 5);
+  assert.equal(await submit.isVisible(), false);
+  assert.deepEqual(external, []);
+}
+
+for (const role of ['user', 'parent-cal'])
+  test(`Calendar ${role} can view Google links but cannot review or sync`, async (t) => {
+    const { view } = await import('../server/suite-calendar.mjs');
+    const initial = roleCalendar();
+    initial.years[2027].published = structuredClone(initial.years[2027]);
+    const { page, click, errors } = await boot('calendar', t, view(initial, { role }), role);
+    await click('Google calendars');
+    assert.equal(await page.getByRole('link').count(), 2);
+    for (const name of ['Sync staff', 'Sync parent', 'Calendar settings', 'Review school calendar', 'Review parent calendar'])
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+    assert.deepEqual(errors, []);
+  });
+
+test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
+  await click('Add event');
+  assert.equal(await field('Parent details').isVisible(), false);
+  await field('Audience').selectOption('Staff and parents');
+  await fill('Event', 'Internal scheduling');
+  await fill('Parent title', 'Parent assembly');
+  await fill('Parent details', 'Arrive by 8 am.\nUse Gate 3.');
+  await fill('Planning notes', 'Confidential arrangements');
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish');
+  await click('Show to teachers');
+  await click('Parent view');
+  const parent = await page.locator('tbody').innerText();
+  assert.match(parent, /Use Gate 3/);
+  assert.doesNotMatch(parent, /Confidential|Internal/);
+  const pending = page.waitForEvent('download');
+  await click('Export Excel');
+  await click('Export All');
+  const book = await pending;
+  const { default: Excel } = await import('exceljs');
+  const xlsx = new Excel.Workbook();
+  await xlsx.xlsx.readFile(await book.path());
+  const values = xlsx.worksheets[0].getSheetValues().flat().join(' ');
+  assert.match(values, /Parent details/);
+  assert.match(values, /Use Gate 3/);
+  assert.doesNotMatch(values, /Confidential|Internal|Planning notes/);
+  await click('Events');
+  await click('Edit');
+  assert.match(await field('Parent details').inputValue(), /Use Gate 3/);
+  await field('Audience').selectOption('Staff');
+  assert.equal(await field('Parent details').isVisible(), false);
+  await click('Apply changes');
+  await click('Parent view');
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Gate 3/);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar day cells, weekly rows, date search and parent publishing retain the same event', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
+  const year = await field('Calendar year').inputValue();
+  const rows = page.locator('tbody tr');
+  assert.equal(await rows.count(), new Date(Date.UTC(+year, 1, 29)).getUTCMonth() === 1 ? 366 : 365);
+  await fill('Find date', '02/03');
+  assert.equal(await rows.count(), 1);
+  await click('Add · ' + year + '-03-02 · Assembly');
+  assert.equal(await field('Date').inputValue(), year + '-03-02');
+  assert.equal(await field('Category').inputValue(), 'Assembly');
+  await fill('Until', year + '-03-03');
+  await fill('Event', 'Reading week');
+  await fill('Planning notes', 'Book microphones');
+  await click('Apply changes');
+  await fill('Find date', '03/' + year);
+  assert.equal(await rows.count(), 31);
+  assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
+  await page
+    .getByText('Reading week', { exact: true })
+    .first()
+    .dragTo(page.getByRole('button', { name: 'Add · ' + year + '-03-06 · FTT', exact: true }));
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await page.locator('[data-row="' + year + '-03-06"][data-field="lane2"]').getByText('Reading week').waitFor();
+  assert.equal(
+    await page
+      .locator('[data-row="' + year + '-03-07"][data-field="lane2"]')
+      .getByText('Reading week')
+      .count(),
+    1,
+  );
+  await click('List');
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.getByRole('button', { name: 'Import Excel' }).count(), 1);
+  await click('Weekly view');
+  assert.deepEqual(
+    (await page.locator('thead th').allTextContents()).map((label) => label.replace('▾', '')),
+    [year, 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  );
+  assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
+  await click('Parent publishing');
+  await click('No');
+  await fill('Parent title', '   ');
+  await click('Apply changes');
+  await page.getByText('Enter the parent event title.', { exact: true }).waitFor();
+  await fill('Parent title', 'Reading days');
+  await fill('Parent details', 'Bring a book');
+  await click('Apply changes');
+  await click('Parent view');
+  const parent = await page.locator('tbody').innerText();
+  assert.match(parent, /Bring a book/);
+  assert.doesNotMatch(parent, /Reading week|microphones/);
+  assert.deepEqual(errors, []);
+});
+
+test('Weekly centres Singapore today once and keeps manual scroll on refresh', async (t) => {
+  const year = { terms: [], lanes: ['Day'], events: [], formatting: [] };
+  const { page, errors } = await boot('calendar', t, { years: { 2027: year } }, 'teacher', '2027-06-15T16:30:00Z');
+  const marker = page.locator('.cal-cell[aria-current="date"]');
+  await marker.waitFor();
+  assert.equal(await marker.locator('strong').innerText(), '16/06');
+  const position = await marker.evaluate((node) => {
+    const cell = node.closest('td');
+    const box = cell.getBoundingClientRect();
+    const scroll = cell.closest('.sheet-scroll');
+    const viewport = scroll.getBoundingClientRect();
+    const header = scroll.querySelector('thead').offsetHeight;
+    const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
+    return {
+      orange: getComputedStyle(cell).outlineColor,
+      x: box.left + box.width / 2 - viewport.left - (scroll.clientWidth + pinned) / 2,
+      y: box.top + box.height / 2 - viewport.top - (scroll.clientHeight + header) / 2,
+    };
+  });
+  assert.equal(position.orange, 'rgb(242, 140, 40)');
+  assert.ok(Math.abs(position.x) < 3 && Math.abs(position.y) < 3, JSON.stringify(position));
+  const offsets = await page.evaluate(() => {
+    const sheet = () => document.querySelector('.sheet-scroll');
+    sheet().scrollTo(12, 120);
+    window.calendar.refresh();
+    return [sheet().scrollLeft, sheet().scrollTop];
+  });
+  assert.deepEqual(offsets, [12, 120]);
+  assert.deepEqual(errors, []);
+});
+
+test('Weekly leaves a future year selected without marking a false today', async (t) => {
+  const years = { 2027: { terms: [], lanes: ['Day'], events: [] } };
+  const { page, field } = await boot('calendar', t, { years }, 'admin', '2026-12-30T00:00:00Z');
+  assert.equal(await field('Week containing').inputValue(), '2027-01-01');
+  assert.equal(await page.locator('.cal-cell[aria-current="date"]').count(), 0);
+});
+
+test('an editor can hide and restore an event without deleting it', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'Tentative assembly');
+  await field('Keep hidden from publication').check();
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish');
+  await click('Show to teachers');
+  await click('Published');
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Tentative assembly/);
+  await click('Events');
+  await click('Edit');
+  await field('Keep hidden from publication').uncheck();
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish changes');
+  await click('Show to teachers');
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Tentative assembly/);
+  assert.deepEqual(errors, []);
+});
+
+function roleCalendar() {
+  const meeting = {
+    id: crypto.randomUUID(), title: 'School meeting', start: '2027-01-04', end: '2027-01-04',
+    lane: 'Day', from: '', to: '', venue: 'Hall', audience: 'Staff', parentText: '', parentDetails: '',
+  };
+  return { years: { 2027: { terms: [], lanes: ['Day'], events: [meeting] } } };
+}
+
+test('Parent Calendar can include and remove a parent entry without changing the school event', async t => {
+  const initial = roleCalendar();
+  const { page, click, fill, field, saves, calls, errors } = await boot('calendar', t, initial, 'parent-cal');
+  const absent = async names => {
+    for (const name of names)
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  };
+  await click('Events');
+  await absent(['Add event', 'Edit', 'Delete', 'Import Excel', 'Propose event', 'Submissions', 'My submissions',
+    'Publish', 'Publish changes', 'Hide from teachers', 'Sync staff', 'Sync parent', 'New year', 'Year setup']);
+  await click('Parent publishing');
+  await click('No');
+  for (const label of ['Event', 'Planning notes', 'Date', 'Venue']) assert.equal(await field(label).count(), 0);
+  await fill('Parent title', 'Family meeting');
+  await fill('Parent details', 'Please arrive early');
+  await click('Apply changes');
+  assert.equal(saves.length, 0);
+  await click('Save');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  const original = initial.years[2027].events[0];
+  assert.deepEqual(saves[0].years[2027].events, [{
+    ...original, audience: 'Staff and parents', parentText: 'Family meeting', parentDetails: 'Please arrive early',
+  }]);
+  await click('Parent view');
+  assert.match(await page.locator('tbody').innerText(), /Family meeting/);
+  await click('Parent publishing');
+  await click('Yes');
+  await field('Audience').selectOption('Staff');
+  await click('Apply changes');
+  await click('Save');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  assert.deepEqual(saves[1].years[2027].events, [original]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar Power User can manage school and parent entries and publish without changing settings', async t => {
+  const { page, click, fill, saves, calls, errors } = await boot('calendar', t, roleCalendar(), 'power');
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'Temporary activity');
+  await click('Apply changes');
+  await click('List');
+  const row = page.locator('tbody tr').filter({ hasText: 'Temporary activity' });
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await click('Edit');
+  await fill('Event', 'Revised meeting');
+  await click('Apply changes');
+  await click('Parent publishing');
+  await click('No');
+  await fill('Parent title', 'Public title');
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish');
+  await click('Show to teachers');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(saves[0].years[2027].events.length, 1);
+  assert.equal(saves[0].years[2027].events[0].title, 'Revised meeting');
+  assert.equal(saves[0].years[2027].events[0].parentText, 'Public title');
+  assert.deepEqual(calls, [{ publishYear: '2027', visible: true }]);
+  for (const name of ['Year setup', 'New year'])
+    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar Users distinguishes User and Parent Calendar and offers the parent role only in Calendar', async t => {
+  const { page, click, errors } = await boot('calendar', t);
+  await page.getByLabel('Week containing', { exact: true }).waitFor();
+  for (const module of ['calendar', 'roster']) {
+    await page.evaluate(async module => {
+      const { users } = await import('/users.js');
+      const main = document.querySelector('main');
+      main.replaceChildren();
+      const members = [{ email: 'reader@gsps.edu.sg', role: 'user' }];
+      if (module === 'calendar') members.push({ email: 'parent@gsps.edu.sg', role: 'parent-cal' });
+      users(main, {
+        module, online: true, user: { email: 'test@gsps.edu.sg', role: 'admin' },
+        state: { access: { members, history: [], revision: 1 } },
+      });
+    }, module);
+    const roles = page.locator('tbody [data-field="role"]');
+    assert.deepEqual(await roles.allTextContents(), module === 'calendar' ? ['User', 'Parent Calendar'] : ['User']);
+    await click('Add users');
+    const option = page.locator('dialog select option[value="parent-cal"]');
+    assert.equal(await option.count(), module === 'calendar' ? 1 : 0);
+    if (module === 'calendar') assert.equal(await option.innerText(), 'Parent Calendar');
+    await click('Cancel');
+  }
+  assert.deepEqual(errors, []);
+});

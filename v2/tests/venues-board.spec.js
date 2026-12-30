@@ -1,0 +1,371 @@
+import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { validate, view } from '../server/suite-venues.mjs';
+
+// Use the real suite shell, projections and validator. Intercept all traffic in memory.
+const origin = 'https://example.invalid';
+const today = '2027-02-01';
+const person = (role) => ({ role, email: 'example.' + role + '@gsps.edu.sg' });
+const room = (unit, name, extra = {}) => ({
+  id: randomUUID(),
+  unit,
+  name,
+  capacity: 10,
+  buffer: 0,
+  enabled: true,
+  notes: '',
+  link: '',
+  ...extra,
+});
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const cells = (page, venue) => page.locator('button.grid-cell[data-venue="' + venue.id + '"]');
+
+async function fixture(page, role = 'user', extra = [], setup = {}) {
+  const hall = room('A1', 'Hall'),
+    linked = room('A2', 'Annex', { link: hall.id, buffer: 10 });
+  const studio = room('B1', 'Studio'),
+    closed = room('C1', 'Lab', { enabled: false });
+  const other = {
+    id: randomUUID(),
+    room: hall.id,
+    date: today,
+    from: '09:00',
+    to: '09:30',
+    kind: 'Booking',
+    purpose: 'Private meeting',
+    size: 4,
+    owner: person('admin').email,
+    status: 'Confirmed',
+    series: '',
+  };
+  let data = setup.empty
+    ? { rooms: [], bookings: [] }
+    : { rooms: [hall, linked, studio, closed, ...extra], bookings: [other] };
+  let user = person(role),
+    revision = 7;
+  const state = () => ({
+    user,
+    revision,
+    data: view(data, user),
+    venues: setup.venues ?? [
+      { unit: 'A1', name: 'Existing' },
+      { unit: 'D1', name: 'New room' },
+    ],
+  });
+  await page.clock.setFixedTime(new Date(today + 'T08:00:00+08:00'));
+  await page.route('**/*', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/v2/venues/api/state') return route.fulfill({ json: state() });
+    if (url.pathname === '/v2/venues/api/save') {
+      const body = req.postDataJSON();
+      if (req.method() !== 'POST' || body.revision !== revision || body.expectedActor !== user.email)
+        return route.fulfill({ status: 409, json: { error: 'Stale booking' } });
+      try {
+        validate(body.data, data, user);
+      } catch (err) {
+        return route.fulfill({ status: 400, json: { error: err.message } });
+      }
+      revision++;
+      data = body.data;
+      return route.fulfill({ json: state() });
+    }
+    if (url.pathname === '/v2/api/session') return route.fulfill({ json: { enabled: true, ...user } });
+    if (!/^\/v2\/venues\/([a-z0-9.-]+\.(js|css))?$/.test(url.pathname)) return route.abort();
+    const file = url.pathname.slice('/v2/venues/'.length) || 'suite.html';
+    const contentType = file.endsWith('.css')
+      ? 'text/css'
+      : file.endsWith('.js')
+        ? 'text/javascript'
+        : 'text/html';
+    return route.fulfill({
+      contentType,
+      body: await readFile(new URL('../public/' + file, import.meta.url)),
+    });
+  });
+  await page.goto(origin + '/v2/venues/');
+  return {
+    hall,
+    linked,
+    studio,
+    closed,
+    other,
+    read: () => data,
+    concurrentSave() {
+      revision++;
+    },
+    async as(next) {
+      user = person(next);
+      await page.reload();
+    },
+  };
+}
+
+test('Venues keeps private occupancy anonymous and blocks linked room conflicts across a range', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const { hall, linked, closed, read } = await fixture(page);
+  await expect(button(page, 'Book a venue')).toBeVisible();
+  for (const name of [
+    'Users',
+    'Approvals',
+    'All bookings',
+    'Room settings',
+    'Add closure',
+    'Block timetable',
+  ])
+    await expect(button(page, name)).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Private meeting');
+  await expect(page.locator('body')).not.toContainText(person('admin').email);
+  const spaces = cells(page, linked);
+  await expect(spaces.nth(4)).toBeDisabled();
+  await expect(spaces.nth(3)).toBeDisabled();
+  await expect(spaces.nth(5)).toBeDisabled();
+  await expect(cells(page, hall).nth(3)).toBeEnabled();
+  await expect(cells(page, closed).and(page.locator(':enabled'))).toHaveCount(0);
+  await spaces.nth(2).click();
+  await spaces.nth(6).click();
+  await expect(spaces.nth(4)).not.toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(read().bookings).toHaveLength(1);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1);
+});
+
+test('Staff can request a series, recover from rejection and see an approval after reload', async ({
+  page,
+}) => {
+  const { studio, other, read, as } = await fixture(page);
+  const slots = cells(page, studio);
+  await slots.nth(2).press('Enter');
+  await slots.nth(3).press('Space');
+  await expect(slots.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(slots.nth(3)).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Repeating').click();
+  await page.getByLabel('Purpose or preparation').fill('Practice');
+  await button(page, 'Review booking').click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByLabel('Booked for')).toHaveCount(0);
+  await expect(modal.getByLabel('Purpose')).toHaveValue('Practice');
+  await expect(modal.getByLabel('Number of weekly occurrences')).toHaveValue('2');
+  await expect(modal.getByLabel('Start', { exact: true })).toHaveValue('08:00');
+  await expect(modal.getByLabel('End', { exact: true })).toHaveValue('09:00');
+  await modal.getByLabel('Group size').fill('11');
+  await button(modal, 'Request approval').click();
+  await expect(modal.getByRole('alert')).toContainText('capacity');
+  await expect(modal.getByLabel('Number of weekly occurrences')).toHaveValue('2');
+  expect(read().bookings).toHaveLength(1);
+  await modal.getByLabel('Group size').fill('6');
+  await button(modal, 'Request approval').click();
+  await expect(modal).toHaveCount(0);
+  const [privateBooking, first, second] = read().bookings;
+  expect(privateBooking).toEqual(other);
+  expect(first).toMatchObject({
+    room: studio.id,
+    owner: person('user').email,
+    status: 'Pending',
+    purpose: 'Practice',
+    date: today,
+    size: 6,
+  });
+  expect(first.series).toBeTruthy();
+  expect(second).toMatchObject({ series: first.series, date: '2027-02-08', status: 'Pending' });
+  expect(second.id).not.toBe(first.id);
+  await as('power');
+  await expect(button(page, 'Room settings')).toHaveCount(0);
+  await button(page, 'Approvals').click();
+  await button(page, 'Approve').first().click();
+  await button(modal, 'Approve').click();
+  await expect(modal).toHaveCount(0);
+  await as('user');
+  await button(page, 'My bookings').click();
+  await expect(page.locator('tbody')).toContainText('Confirmed');
+  await expect(page.locator('tbody')).toContainText('Pending');
+  expect(read().bookings[1]).toEqual({ ...first, status: 'Confirmed' });
+  expect(read().bookings[2]).toEqual(second);
+  const show = page.getByLabel('Show', { exact: true });
+  await show.selectOption('Pending');
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody')).toContainText('2027-02-08');
+  await page.getByLabel('To date', { exact: true }).fill(today);
+  await expect(page.locator('tbody')).not.toContainText('Practice');
+  await button(page, 'Clear filters').click();
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  await button(page, 'Cancel remaining').first().click();
+  await button(modal, 'Cancel series').click();
+  await expect(modal).toHaveCount(0);
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await expect(page.getByRole('cell', { name: 'Cancelled', exact: true })).toHaveCount(2);
+  expect(read().bookings[0]).toEqual(other);
+});
+
+test('Admin can copy a register without replacing an existing room or enabling new rooms', async ({
+  page,
+}) => {
+  const { read, hall, other } = await fixture(page, 'admin');
+  await button(page, 'Room settings').click();
+  await button(page, 'Copy from Deploy').click();
+  await button(page.getByRole('dialog'), 'Copy rooms').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await button(page, 'Room settings').click();
+  await expect(page.locator('tbody')).toContainText('New room');
+  expect(read().rooms).toHaveLength(5);
+  expect(read().rooms[0]).toEqual(hall);
+  expect(read().rooms.at(-1)).toMatchObject({ enabled: false, unit: 'D1' });
+  expect(read().bookings).toEqual([other]);
+});
+
+test('Closures and timetable blocks persist and ordinary staff see only availability', async ({ page }) => {
+  const { studio, read, as } = await fixture(page, 'admin');
+  await button(page, 'Room dashboard').click();
+  for (const [action, reason, from, to] of [
+    ['Add closure', 'Maintenance', '08:00', '09:00'],
+    ['Block timetable', 'Reserved lesson', '10:00', '10:30'],
+  ]) {
+    await button(page, action).click();
+    const modal = page.getByRole('dialog');
+    await modal.getByLabel('Venue', { exact: true }).selectOption(studio.id);
+    await modal.getByLabel('Reason').fill(reason);
+    await modal.getByLabel('Start').fill(from);
+    await modal.getByLabel('End').fill(to);
+    await button(modal, 'Save').click();
+    await expect(modal).toHaveCount(0);
+  }
+  expect(
+    read()
+      .bookings.slice(1)
+      .map((b) => b.kind),
+  ).toEqual(['Closure', 'Timetable']);
+  await as('user');
+  await button(page, 'Room dashboard').click();
+  for (const name of ['Add closure', 'Block timetable', 'Settings'])
+    await expect(button(page, name)).toHaveCount(0);
+  const row = page.getByRole('row').filter({ hasText: 'Studio' });
+  await expect(row).toContainText('Busy');
+  await expect(row).not.toContainText(/Maintenance|Reserved lesson/);
+  await button(page, 'Clear rooms').click();
+  await page.getByLabel('Find rooms').fill('studio');
+  await expect(page.locator('.room-choices input')).toHaveCount(1);
+  await button(page, 'Select filtered').click();
+  const entries = page.locator('.booking-row');
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText('Occupied');
+  await expect(page.locator('body')).not.toContainText(/Maintenance|Reserved lesson/);
+  await page.getByLabel('Find rooms').fill('Hall');
+  await button(page, 'Select filtered').click();
+  await expect(entries).toHaveCount(3);
+  await button(page, 'Clear rooms').click();
+  await expect(entries).toHaveCount(0);
+});
+
+test('A stale room edit keeps the input open and cannot overwrite a later save', async ({ page }) => {
+  const { concurrentSave, read, hall } = await fixture(page, 'admin');
+  await button(page, 'Room settings').click();
+  await button(page.getByRole('row').filter({ hasText: 'Hall' }), 'Edit').click();
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel('Venue name').fill('Renamed hall');
+  concurrentSave();
+  await button(modal, 'Save changes').click();
+  await expect(modal.getByRole('alert')).toContainText('Stale booking');
+  await expect(modal.getByLabel('Venue name')).toHaveValue('Renamed hall');
+  expect(read().rooms[0]).toEqual(hall);
+});
+
+test('A large register filters by room and catches a clash in a later week before review', async ({
+  page,
+}) => {
+  const extra = Array.from({ length: 139 }, (_, i) => room('R' + i, 'Classroom ' + i));
+  const { hall, read } = await fixture(page, 'user', extra);
+  const search = page.getByLabel('Find a room');
+  await expect(page.locator('.timetable tbody tr')).toHaveCount(143);
+  await search.fill('hall');
+  await expect(page.locator('.timetable tbody tr:visible')).toHaveCount(1);
+  await page.getByLabel('Booking date').fill('2027-01-25');
+  await cells(page, hall).nth(4).click();
+  await expect(button(page, 'Review booking')).toBeEnabled();
+  await button(page, 'Repeating').click();
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText(today);
+  await button(page, 'Single').click();
+  await button(page, 'Review booking').click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByLabel('Number of weekly occurrences')).toHaveValue('1');
+  await expect(modal.getByLabel('Start', { exact: true })).toHaveValue('09:00');
+  await expect(modal.getByLabel('End', { exact: true })).toHaveValue('09:30');
+  await button(modal, 'Cancel').click();
+  expect(read().bookings).toHaveLength(1);
+});
+
+test('UAT 20. Empty register explains how to add rooms without a published Deploy list', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { read, as } = await fixture(page, 'admin', [], { empty: true, venues: [] });
+  const view = page.locator('.venue-board');
+  for (const tab of ['Book a venue', 'Room settings', 'Room dashboard']) {
+    await button(page, tab).click();
+    await expect(view).toContainText('No rooms are available to copy from a published Deploy plan.');
+    await expect(button(page, 'Copy from Deploy')).toHaveCount(0);
+    await expect(button(page, 'Add venue')).toBeVisible();
+  }
+  await button(page, 'Add venue').click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByLabel('Open for bookings')).toHaveValue('No');
+  await button(modal, 'Cancel').click();
+  expect(read().rooms).toHaveLength(0);
+  for (const role of ['power', 'user']) {
+    await as(role);
+    await expect(view).toContainText('Ask a Venues administrator to add rooms.');
+    for (const action of ['Add venue', 'Copy from Deploy', 'Room settings'])
+      await expect(button(page, action)).toHaveCount(0);
+  }
+});
+
+test('UAT 20. Copy needs a published room list and explicit confirmation. Rooms start closed', async ({
+  page,
+}) => {
+  const { read } = await fixture(page, 'admin', [], { empty: true });
+  const view = page.locator('.venue-board');
+  await expect(view).toContainText('latest published Deploy plan');
+  await expect(view).not.toContainText('Select the first and last slots');
+  await button(page, 'Copy from Deploy').click();
+  const modal = page.getByRole('dialog');
+  expect(read().rooms).toHaveLength(0);
+  await button(modal, 'Copy rooms').click();
+  await expect(modal).toHaveCount(0);
+  await page.reload();
+  await expect(view).toContainText('Open for bookings');
+  expect(read().rooms).toHaveLength(2);
+  expect(read().rooms.every((r) => !r.enabled)).toBe(true);
+  await button(page, 'Room settings').click();
+  await button(page.getByRole('row').filter({ hasText: 'New room' }), 'Edit').click();
+  await modal.getByLabel('Open for bookings').selectOption('Yes');
+  await button(modal, 'Save changes').click();
+  await expect(modal).toHaveCount(0);
+  await page.reload();
+  await expect(view).toContainText('Select the first and last slots');
+  expect(read().rooms.filter((r) => r.enabled)).toHaveLength(1);
+});
+
+test('UAT 18. A successful save closes the dialog and leaves one booking after reload', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { studio, read } = await fixture(page, 'admin');
+  await cells(page, studio).nth(3).click();
+  await page.getByLabel('Purpose or preparation').fill('One rehearsal');
+  await button(page, 'Review booking').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'Save').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#connection')).toHaveText('Booking saved.');
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await expect(page.getByRole('row').filter({ hasText: 'One rehearsal' })).toHaveCount(1);
+  expect(read().bookings.filter((r) => r.purpose === 'One rehearsal')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

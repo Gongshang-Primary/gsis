@@ -1,0 +1,906 @@
+import { instructions, exchangeEvents, exchangeCurrent } from './roster-exchange.mjs';
+import {
+  setupAcknowledgements,
+  carryAcknowledgements,
+  dutyOrigins,
+  rosterWarnings,
+} from './suite-roster-ack.mjs';
+import { Problem, uuid } from './classes.mjs';
+import { linkedContacts } from './contacts-projection.mjs';
+import { readRoster, noticeRoster } from './suite-roster-storage.mjs';
+import { mergeTemplates, snapshotTemplates, renderTemplate, templateFor } from './wa-catalog.mjs';
+import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } from './wa-provider.mjs';
+import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
+import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
+import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
+import { rosterNotices, noticeDirectory, rosterChangeDates } from './wa-roster.mjs';
+import { venueNotices } from './wa-venues.mjs';
+
+const minute = 60000,
+  day = 1440 * minute;
+const singapore = (at) => new Date(at + 480 * minute).toISOString().slice(0, 10);
+const masked = (n) => '•••• ' + n.slice(-4);
+const latest = (data, date) => data.archive?.findLast((x) => x.date === date)?.id;
+const first = (sql, q, ...args) => [...sql.exec(q, ...args)][0];
+const config = (sql) => first(sql, 'SELECT enabled,updatedAt FROM wa_settings WHERE id=1');
+export const catalogue = (sql) => {
+  const rows = first(sql, 'SELECT catalog FROM wa_settings WHERE id=1').catalog;
+  return rows ? mergeTemplates(JSON.parse(rows)) : snapshotTemplates;
+};
+export function setupDispatch(sql) {
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS wa_settings(id INTEGER PRIMARY KEY,enabled INTEGER,updatedAt INTEGER,catalog TEXT)',
+  );
+  sql.exec('INSERT OR IGNORE INTO wa_settings VALUES(1,0,0,NULL)');
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS wa_ack(publication TEXT,staff TEXT,at INTEGER,PRIMARY KEY(publication,staff))',
+  );
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS wa_jobs(id TEXT PRIMARY KEY,at INTEGER,actor TEXT,name TEXT,recipient TEXT,status TEXT,detail TEXT,due INTEGER,payload TEXT,receipt TEXT)',
+  );
+  sql.exec('CREATE INDEX IF NOT EXISTS wa_due ON wa_jobs(status,due)');
+  sql.exec('CREATE INDEX IF NOT EXISTS wa_history ON wa_jobs(at)');
+  setupConnection(sql);
+  setupInbox(sql);
+  setupOptions(sql);
+  setupAcknowledgements(sql);
+}
+export function contacts(sql, { includeCes = false } = {}) {
+  const profiles = new Map([...sql.exec('SELECT staff,data FROM contact_profiles')]
+    .map(r => [r.staff, JSON.parse(r.data)]));
+  const linked = new Map(linkedContacts({ sql }, profiles).map(t => [t.staffId, t]));
+  const rows = [];
+  for (const [staff, profile] of profiles) {
+    const { directoryName, directoryStatus, email, mobile, ces } = profile;
+    const teacher = linked.get(staff);
+    if ((teacher?.status ?? directoryStatus) === 'Inactive') continue;
+    const name = teacher?.ttbName || directoryName;
+    if (name) rows.push({ id: staff, name, email, mobile, ...(includeCes ? { ces } : {}) });
+  }
+  return rows;
+}
+export function ownDuties(sql, data, email) {
+  const result = {};
+  if (!data.archive?.length) return result;
+  const matches = contacts(sql).filter((c) => c.email === email);
+  if (matches.length !== 1) return result;
+  const id = matches[0].id;
+  for (const [date, rows] of Object.entries(data.published || {})) {
+    const publication = latest(data, date);
+    if (!data.visibility?.[date] || !publication) continue;
+    const periods = rows
+      .filter((r) => r.coverStaffId === id)
+      .map((row) => {
+        const { period, className, subject, venue } = row;
+        const instruction = instructions(data, date, row)
+          .map((n) => n.fromName + ' · ' + n.text)
+          .join('\n');
+        return { period, className, subject, venue, ...(instruction ? { instruction } : {}) };
+      });
+    if (periods.length)
+      result[date] = {
+        publication,
+        periods,
+        acknowledged: acked(sql, publication, id),
+      };
+  }
+  return result;
+}
+const acked = (sql, publication, id) =>
+  !!first(sql, 'SELECT 1 FROM wa_ack WHERE publication=? AND staff=?', publication, id);
+function acknowledge(sql, email, body) {
+  const data = readRoster(sql);
+  const duty = ownDuties(sql, data, email)[body.date];
+  if (!uuid(body.publication) || body.publication !== duty?.publication)
+    throw new Problem('Refresh and review your current published duties.', 409);
+  const staff = contacts(sql).find((c) => c.email === email).id;
+  sql.exec('INSERT OR IGNORE INTO wa_ack VALUES(?,?,?)', body.publication, staff, Date.now());
+  return { acknowledged: true };
+}
+function log(sql, id, actor, name, recipient, status, detail = '', due = null, payload = null) {
+  sql.exec(
+    'INSERT OR IGNORE INTO wa_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)',
+    id,
+    Date.now(),
+    actor,
+    name,
+    recipient,
+    status,
+    detail,
+    due,
+    payload,
+  );
+}
+function finish(sql, id, { status, detail, receipt }) {
+  sql.exec(
+    'UPDATE wa_jobs SET status=?,detail=?,receipt=?,payload=NULL WHERE id=?',
+    status,
+    detail,
+    receipt || null,
+    id,
+  );
+  if (receipt) settleReceipt(sql, receipt);
+  return { status, detail };
+}
+function report(sql, env) {
+  const { enabled, updatedAt } = config(sql);
+  return {
+    enabled: !!enabled,
+    updatedAt,
+    ready: ready(env),
+    connection: connectionState(sql,env),
+    webhookReady: !!(env.WHATSAPP_APP_SECRET?.trim() && env.WHATSAPP_VERIFY_TOKEN?.trim()),
+    ...describe(sql),
+    templates: catalogue(sql),
+    history: [
+      ...sql.exec(
+        `SELECT j.at,j.actor,j.name,j.recipient,j.status,j.detail,j.due,r.id
+         FROM wa_jobs j LEFT JOIN wa_retry r ON r.original=j.id AND r.expires>?
+         ORDER BY j.at DESC,j.rowid DESC LIMIT 100`,
+        Date.now(),
+      ),
+    ].map((row) => ({ ...row, retryable: !!(enabled && row.id && row.status === 'rejected') })),
+  };
+}
+function recover(sql, now) {
+  sql.exec('DELETE FROM wa_retry WHERE expires<=?', now);
+  sql.exec('DELETE FROM wa_menu_sessions WHERE until<=?', now);
+  sql.exec(
+    "UPDATE wa_jobs SET status='uncertain',detail='Interrupted. Check Meta before sending again.',payload=NULL WHERE status='sending' AND at<?",
+    now - minute,
+  );
+  sql.exec(
+    "DELETE FROM wa_jobs WHERE at<? AND status NOT IN ('queued','sending','enabled','disabled')",
+    now - 90 * day,
+  );
+}
+export async function whatsapp(school, user, body, send = fetch) {
+  const { sql, env, suite } = school;
+  const { role, email } = user;
+  if (!body || body.expectedActor !== email || !role || suite.role('roster', email) !== role)
+    throw new Problem('Access changed.', 403);
+  const op = body.operation;
+  if (op === 'dailyNotices' || op === 'dailySend')
+    return dailyNotices(school, user, body, Date.now());
+  if (op === 'rosterWarnings') return rosterWarnings(sql, user);
+  if (op === 'ack') return acknowledge(sql, email, body);
+  if (typeof op === 'string' && op.startsWith('inbox')) return inbox(school, user, body, send);
+  if (!['admin', 'power'].includes(role))
+    throw new Problem('Roster Administrator or Power User required.', 403);
+  const now = Date.now();
+  recover(sql, now);
+  if (op === 'state') return report(sql, env);
+  if(op==='checkConnection'||op==='connect'){
+    await checkConnection(school,user,body,send);
+    return report(sql,env);
+  }
+  if (op === 'preview') return preview(sql, body.date, now, user);
+  if (op === 'categories' || op === 'retry') {
+    if (role !== 'admin') throw new Problem('Administrator required.', 403);
+    school.ctx.storage.transactionSync(() => {
+      if (op === 'categories') {
+        savePreferences(sql, body);
+        log(
+          sql,
+          crypto.randomUUID(),
+          email,
+          'Notification settings',
+          '',
+          'updated',
+          body.enabled.join(', ') || 'All categories off',
+        );
+      } else retry(sql, env, body, email, now);
+    });
+    await school.scheduleExpiry();
+    return report(sql, env);
+  }
+  if (op === 'configure') {
+    if (role !== 'admin' || typeof body.enabled !== 'boolean')
+      throw new Problem('Administrator required.', 403);
+    if (body.enabled && !ready(env)) throw new Problem('Configure the WhatsApp credential first.');
+    school.ctx.storage.transactionSync(() => {
+      sql.exec('UPDATE wa_connection SET generation=generation+1 WHERE id=1');
+      sql.exec('UPDATE wa_settings SET enabled=? WHERE id=1', Number(body.enabled));
+      if (!body.enabled) {
+        sql.exec('DELETE FROM wa_retry');
+        sql.exec('DELETE FROM wa_menu_sessions');
+        sql.exec(
+          "UPDATE wa_jobs SET status='cancelled',detail='Automatic dispatch disabled.',payload=NULL WHERE status='queued'",
+        );
+      }
+      log(
+        sql,
+        crypto.randomUUID(),
+        email,
+        'Automatic dispatch',
+        '',
+        body.enabled ? 'enabled' : 'disabled',
+      );
+    });
+    await school.scheduleExpiry();
+    return report(sql, env);
+  }
+  if (!ready(env)) throw new Problem('WhatsApp sending credential is missing.', 503);
+  if (op === 'refresh') {
+    const rows = await retrieve(env, send);
+    if (suite.role('roster', email) !== role) throw new Problem('Access changed.', 403);
+    sql.exec(
+      'UPDATE wa_settings SET updatedAt=?,catalog=? WHERE id=1 AND updatedAt<=?',
+      now,
+      JSON.stringify(rows),
+      now,
+    );
+    return report(sql, env);
+  }
+  if (op !== 'test' || !uuid(body.requestId)) throw new Problem('Invalid WhatsApp operation.');
+  const id = 'test:' + email + ':' + body.requestId;
+  const prior = first(sql, 'SELECT status,detail FROM wa_jobs WHERE id=?', id);
+  if (prior) return prior;
+  if (body.updatedAt !== config(sql).updatedAt)
+    throw new Problem('Templates changed. Refresh and review the message again.', 409);
+  if (
+    first(
+      sql,
+      "SELECT COUNT(*) AS n FROM wa_jobs WHERE actor=? AND at>? AND id LIKE 'test:%'",
+      email,
+      now - minute,
+    ).n >= 10
+  )
+    throw new Problem('Wait one minute before sending more tests.', 429);
+  const to = phone(body.mobile);
+  const row = catalogue(sql).find((t) => t.name === body.name && t.language === body.language);
+  let template;
+  try {
+    template = renderTemplate(row, body.fields || {});
+  } catch (e) {
+    throw new Problem(e.message);
+  }
+  log(sql, id, email, row.name, masked(to), 'sending', 'Waiting for Meta.');
+  return finish(sql, id, await submit(env, to, template, send));
+}
+
+const forTeacher = new Set([
+  'mutual_override',
+  'relief_assignment',
+  'relief_updated',
+  'relief_urgent',
+  'relief_reminder',
+]);
+function enqueue(sql, jobs, data, actor) {
+  if (!jobs.length) return;
+  const { enabled, timing } = preferences(sql);
+  for (const job of jobs) {
+    if (!enabled.includes(job.ruleKey || job.templateKey)) continue;
+    const { key, date, templateKey, recipient, bookingId } = job;
+    if (job.ruleKey) job.timing = JSON.stringify(timing);
+    if (bookingId) job.booking = data.bookings.find((b) => b.id === bookingId);
+    else if (forTeacher.has(templateKey) || job.ackStaffId) job.publication = latest(data, date);
+    log(
+      sql,
+      key,
+      actor,
+      templateKey,
+      masked(recipient.mobile),
+      'queued',
+      date,
+      job.dueAt,
+      JSON.stringify(job),
+    );
+  }
+}
+function blocked(sql, actor) {
+  return ({ date, templateKey, id, reason, bookingId }) => {
+    if (!preferences(sql).enabled.includes(templateKey)) return;
+    log(
+      sql,
+      JSON.stringify(['blocked', date, templateKey, id, bookingId, reason]),
+      actor,
+      templateKey,
+      '',
+      'blocked',
+      date + ' · ' + reason,
+    );
+  };
+}
+function managers(sql) {
+  return [
+    ...sql.exec(
+      "SELECT email FROM module_members WHERE module='venues' AND role IN ('admin','power')",
+    ),
+  ].map((m) => m.email);
+}
+// Run in the same transaction as the source edit. Pending records are rechecked on dequeue.
+export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now()) {
+  if (module === 'roster') carryAcknowledgements(sql, previous, data);
+  if (!['roster', 'venues'].includes(module) || !config(sql).enabled) return;
+  const common = {
+    ...preferences(sql).timing,
+    data,
+    previous,
+    now,
+    contacts: contacts(sql),
+    onBlocked: blocked(sql, actor),
+  };
+  if (module === 'venues') {
+    enqueue(sql, venueNotices({ ...common, revision, managerEmails: managers(sql) }), data, actor);
+    return;
+  }
+  if (data.exchange) {
+    for (const event of exchangeEvents(data, previous, common.periodStarts, now)) {
+      const jobs = rosterNotices({ ...common, mode: 'event', date: event.date, event });
+      for (const job of jobs) {
+        job.exchangeId = event.noteId || event.id;
+        job.rowIds = event.rowIds;
+        job.requesterId = event.requesterId || event.absentStaffId;
+      }
+      enqueue(sql, jobs, data, actor);
+    }
+  }
+  for (const date of rosterChangeDates(data, previous, singapore(now)))
+    enqueue(sql, rosterNotices({ ...common, date, revision, mode: 'diff' }), data, actor);
+}
+function timedNotices(sql, now) {
+  const today = singapore(now);
+  const data = noticeRoster(sql, today, singapore(now + 7 * day));
+  const nextSchoolDay = Object.keys(data.days || {})
+    .filter((d) => d > today && d <= singapore(now + 7 * day))
+    .sort()[0];
+  for (const date of [today, nextSchoolDay]) {
+    if (!date || !data.days?.[date]) continue;
+    const id = latest(data, date);
+    const acks = id ? [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?', id)] : [];
+    const acknowledgements = {
+      [id]: Object.fromEntries(acks.map((r) => [r.staff, true])),
+    };
+    const jobs = rosterNotices({
+      ...preferences(sql).timing,
+      mode: 'scheduled',
+      date,
+      nextSchoolDay,
+      now,
+      data,
+      acknowledgements,
+      origins: dutyOrigins(sql, date, id),
+      contacts: contacts(sql),
+      onBlocked: blocked(sql, 'Roster'),
+    });
+    enqueue(sql, jobs, data, 'Roster');
+  }
+}
+function valid(sql, job, now) {
+  if (now >= job.expiresAt) return false;
+  const prefs = preferences(sql);
+  if (job.menu)
+    return (
+      prefs.menu.enabled &&
+      !!first(sql, 'SELECT 1 FROM wa_threads WHERE phone=? AND inboundAt>?', job.to, now - day)
+    );
+  if (!prefs.enabled.includes(job.ruleKey || job.templateKey)) return false;
+  if (job.ruleKey && job.timing && job.timing !== JSON.stringify(prefs.timing)) return false;
+  const { recipient, bookingId, date, publication, ackStaffId } = job;
+  const current = noticeDirectory(contacts(sql))(recipient.id);
+  if (
+    !current ||
+    current.mobile !== recipient.mobile ||
+    current.email !== recipient.email ||
+    current.name !== recipient.name
+  )
+    return false;
+  if (bookingId) {
+    const saved = first(sql, "SELECT data FROM suite_documents WHERE module='venues'");
+    const b = saved && JSON.parse(saved.data).bookings.find((b) => b.id === bookingId);
+    return (
+      b &&
+      JSON.stringify(b) === JSON.stringify(job.booking) &&
+      (b.owner === current.email ||
+        (b.status === 'Pending' && managers(sql).includes(current.email)))
+    );
+  }
+  const data = noticeRoster(sql, date, date, true);
+  if (job.exchangeId) {
+    const source = noticeDirectory(contacts(sql))(job.requesterId);
+    if (
+      !source ||
+      source.name !== (job.fields.absent_teacher_name || job.fields.requesting_teacher_name)
+    )
+      return false;
+    return exchangeCurrent(readRoster(sql), job, prefs.timing.periodStarts, now);
+  }
+  if (job.source) return false; // Retire legacy calendar and duty list notifications.
+  if (job.senderId) {
+    const from = verifiedUrgentSender(sql, job.fields.sender_contact, date);
+    if (!from || from.id !== job.senderId || from.name !== job.fields.sender_name) return false;
+  }
+  if (publication) {
+    if (!data.visibility?.[date]) return false;
+    const currentPublication = latest(data, date);
+    if (currentPublication !== publication) {
+      if (
+        !ackStaffId ||
+        !job.dutyOrigin ||
+        dutyOrigins(sql, date, currentPublication).get(ackStaffId)?.id !== job.dutyOrigin
+      )
+        return false;
+    }
+    if (ackStaffId && acked(sql, currentPublication, ackStaffId)) return false;
+  }
+  if (forTeacher.has(job.templateKey)) return !!publication;
+  return data.onDuty?.[date]?.includes(current.email);
+}
+export function nextDispatch(sql, env, now = Date.now()) {
+  if (!ready(env) || !config(sql).enabled) return Infinity;
+  const due = first(sql, "SELECT MIN(due) AS due FROM wa_jobs WHERE status='queued'").due;
+  return Math.min(
+    due === null ? Infinity : Math.max(now + 150, due),
+    now - (now % minute) + minute + 1000,
+  );
+}
+// The Durable Object also owns editing locks. Only one minute tick and a bounded batch per wake.
+export async function dispatch(school, send = fetch, now = Date.now()) {
+  const { sql, env } = school;
+  if (!ready(env) || !config(sql).enabled) return;
+  const tick = Math.floor(now / minute);
+  if (school.lastNoticeTick !== tick) {
+    school.lastNoticeTick = tick;
+    if (tick % 60 === 0) recover(sql, now);
+    else sql.exec('DELETE FROM wa_retry WHERE expires<=?', now);
+    timedNotices(sql, now);
+  }
+  const rows = [
+    ...sql.exec(
+      "SELECT id FROM wa_jobs WHERE status='queued' AND due<=? ORDER BY due,rowid LIMIT 12",
+      now,
+    ),
+  ];
+  if (!rows.length) return;
+  const catalog = catalogue(sql);
+  const process = async () => {
+    while (rows.length && config(sql).enabled) {
+      const { id } = rows.shift();
+      const row = first(sql, "SELECT payload FROM wa_jobs WHERE id=? AND status='queued'", id);
+      if (!row) continue;
+      const job = JSON.parse(row.payload);
+      if (!valid(sql, job, Date.now())) {
+        finish(sql, id, {
+          status: 'cancelled',
+          detail:
+            'Expired or superseded. Check current recipients, visibility and acknowledgements.',
+        });
+        continue;
+      }
+      if (job.menu) {
+        await sendMenu(school, job, send);
+        continue;
+      }
+      let template;
+      try {
+        template = templateFor(job.templateKey, job.fields, catalog);
+      } catch (e) {
+        finish(sql, id, { status: 'blocked', detail: e.message });
+        continue;
+      }
+      // The output gate persists the claim before a network request can leave the Worker.
+      sql.exec(
+        "UPDATE wa_jobs SET status='sending',at=?,name=?,payload=NULL WHERE id=?",
+        Date.now(),
+        template.name,
+        id,
+      );
+      const outcome = await submit(env, job.recipient.mobile, template, send);
+      finish(sql, id, outcome);
+      if (
+        outcome.status === 'rejected' &&
+        !job.retried &&
+        config(sql).enabled &&
+        job.expiresAt > Date.now()
+      ) {
+        sql.exec(
+          'INSERT OR IGNORE INTO wa_retry VALUES (?,?,?,?)',
+          crypto.randomUUID(),
+          id,
+          Math.min(job.expiresAt, Date.now() + 15 * minute),
+          row.payload,
+        );
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, process));
+}
+
+export function rosterInbox(sql, role, email, data) {
+  if (role === 'admin' || role === 'power') return true;
+  if (role !== 'user') return false;
+  const date = singapore(Date.now());
+  return !!(data || noticeRoster(sql, date, date, true)).onDuty?.[date]?.includes(email);
+}
+
+function retry(sql, env, body, actor, now) {
+  if (!ready(env) || !config(sql).enabled || !uuid(body.id) || !uuid(body.requestId))
+    throw new Problem('Check the message and automatic dispatch setting.');
+  const key = 'retry:' + actor + ':' + body.requestId;
+  if (first(sql, 'SELECT 1 FROM wa_jobs WHERE id=?', key)) return;
+  const row = first(
+    sql,
+    "SELECT r.payload FROM wa_retry r JOIN wa_jobs j ON j.id=r.original WHERE r.id=? AND r.expires>? AND j.status='rejected'",
+    body.id,
+    now,
+  );
+  if (!row) throw new Problem('This message is no longer eligible for a retry.', 409);
+  const job = JSON.parse(row.payload);
+  if (!valid(sql, job, now))
+    throw new Problem('The recipient, schedule or visibility has changed.', 409);
+  sql.exec('DELETE FROM wa_retry WHERE id=?', body.id);
+  log(
+    sql,
+    key,
+    actor,
+    job.templateKey,
+    masked(job.recipient.mobile),
+    'queued',
+    'Manual retry',
+    now,
+    JSON.stringify({ ...job, retried: true }),
+  );
+}
+
+// Preview only the current visible publication, with the same contract checks as dispatch.
+// A preview neither acknowledges a duty nor creates jobs.
+function preview(sql, date, now, user) {
+  if (
+    typeof date !== 'string' ||
+    !/^20\d\d-\d\d-\d\d$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    !new Date(date).toISOString().startsWith(date)
+  )
+    throw new Problem('Choose a valid date.');
+  const data = noticeRoster(sql, date, date);
+  const messages = [];
+  const enabled = preferences(sql).enabled;
+  const templates = catalogue(sql);
+  const common = {
+    ...preferences(sql).timing,
+    date,
+    data,
+    now,
+    contacts: contacts(sql),
+    onBlocked: ({ templateKey, reason }) =>
+      messages.push({ templateKey, status: 'Blocked', detail: reason }),
+  };
+  const jobs = rosterNotices({ ...common, mode: 'resend' });
+  if (user.role === 'admin' || data.onDuty?.[date]?.includes(user.email)) {
+    const id = latest(data, date);
+    const acknowledgements = {
+      [id]: id
+        ? Object.fromEntries(
+            [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?', id)].map((r) => [
+              r.staff,
+              true,
+            ]),
+          )
+        : {},
+    };
+    jobs.push(
+      ...rosterNotices({
+        ...common,
+        mode: 'scheduled',
+        acknowledgements,
+        origins: dutyOrigins(sql, date, id),
+      }),
+    );
+  }
+  for (const job of jobs) {
+    const { templateKey, recipient, fields } = job;
+    const item = {
+      templateKey,
+      recipient: masked(recipient.mobile),
+      status: enabled.includes(job.ruleKey || templateKey) ? 'Preview' : 'Category off',
+    };
+    try {
+      templateFor(templateKey, fields, templates);
+      item.fields = Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [
+          key,
+          /url|token|contact/i.test(key) ? '[Private link or contact]' : value,
+        ]),
+      );
+    } catch (e) {
+      item.status = 'Blocked';
+      item.detail = e.message;
+    }
+    messages.push(item);
+  }
+  return { messages };
+}
+
+const menuRows = schoolMenu.action.sections[0].rows;
+const selections = new Map(
+  menuRows.flatMap(({ id, title }, i) =>
+    [id, title.toLowerCase(), title.slice(3).toLowerCase(), String(i + 1)].map((k) => [
+      k,
+      String(i + 1),
+    ]),
+  ),
+);
+
+// A signed Meta sender must match exactly one Contacts profile. Never match a
+// timetable name or trust a profile name or number supplied in a message.
+export function verifiedUrgentSender(sql, from, date) {
+  const profiles = [];
+  for (const { staff, data } of sql.exec('SELECT staff,data FROM contact_profiles')) {
+    const profile = JSON.parse(data);
+    const mobile = String(profile.mobile || '').replace(/[ +()-]/g, '');
+    if ((/^[89]\d{7}$/.test(mobile) ? '65' + mobile : mobile) === from) profiles.push(staff);
+  }
+  if (profiles.length !== 1) return null;
+  const [id] = profiles;
+  const directory = contacts(sql);
+  const row = noticeDirectory(directory)(id);
+  const staff = noticeRoster(sql, date, date).days?.[date]?.staff?.find((p) => p.id === id);
+  if (staff?.group === 'Daily ad hoc')
+    return String(staff.available ?? '').trim() && row?.mobile === from ? row : null;
+  return row?.mobile === from &&
+    /^[^@\s]+@gsps\.edu\.sg$/.test(row.email) &&
+    noticeDirectory(directory)(row.email, true)?.id === id
+    ? row
+    : null;
+}
+
+// Only trusted, deduplicated webhook events reach this transaction.
+export function inboxAlert(school, event) {
+  const { sql, env } = school;
+  if (!ready(env) || !config(sql).enabled) return;
+  const now = Date.now(),
+    date = singapore(now);
+  const { from, id, timestamp } = event;
+  if (timestamp > now + minute || timestamp < now - 10 * minute) return;
+  const { menu, enabled } = preferences(sql);
+  const text = (event.text || '').trim();
+  const selected = selections.get(event.selection || text.toLowerCase());
+  const respond = (body = schoolMenu.body.text, kind = 'text') => {
+    const key = 'menu:' + id;
+    log(
+      sql,
+      key,
+      'Roster',
+      'School menu',
+      masked(from),
+      'queued',
+      date,
+      now,
+      JSON.stringify({
+        key,
+        menu: true,
+        to: from,
+        text: body,
+        kind,
+        ...(kind === 'contacts' ? { office: menu.links[3].url } : {}),
+        expiresAt: timestamp + 10 * minute,
+      }),
+    );
+  };
+  function notify(e) {
+    const jobs = rosterNotices({
+      mode: 'event',
+      now,
+      date,
+      contacts: contacts(sql),
+      data: noticeRoster(sql, date, date, true),
+      event: { id, ...e },
+      onBlocked: blocked(sql, 'Roster'),
+    });
+    if (e.type === 'urgent_forward') for (const job of jobs) job.senderId = e.senderId;
+    enqueue(sql, jobs, {}, 'Roster');
+    return jobs.length;
+  }
+  if (!menu.enabled) {
+    if (!event.menuResponse && enabled.includes('inbox_alert')) {
+      const sender = verifiedUrgentSender(sql, from, date);
+      notify({ type: 'inbox_alert', senderId: sender?.id || 'unknown-thread-' + event.threadId });
+    }
+    return;
+  }
+
+  sql.exec('DELETE FROM wa_menu_rate WHERE at<=?', now - minute);
+  const { attempts } = first(
+    sql,
+    'INSERT INTO wa_menu_rate VALUES(?,?,1) ON CONFLICT(phone) DO UPDATE SET attempts=attempts+1 RETURNING attempts',
+    from,
+    now,
+  );
+  if (attempts > 6) {
+    if (attempts === 7)
+      respond(
+        'Please wait a minute before sending another menu request. For urgent help, call the school directly.',
+      );
+    return;
+  }
+  const session = first(sql, 'SELECT staff,at,until FROM wa_menu_sessions WHERE phone=?', from);
+  if (session && timestamp < session.at) return;
+  const clear = () => sql.exec('DELETE FROM wa_menu_sessions WHERE phone=?', from);
+  const showMenu = () => respond(schoolMenu.body.text, 'interactive');
+  if (selected || /^(menu|cancel)$/i.test(text) || !session || now >= session.until) {
+    clear();
+    if (selected === '5') return respond('General Office · ' + menu.links[3].url, 'contacts');
+    const item = menu.links[['1', '3', '4'].indexOf(selected)];
+    if (item)
+      return respond(
+        item.label +
+          ': ' +
+          item.url +
+          (item.key === 'absence' && item.url === 'https://gsis.gsps.edu.sg/v2/roster/'
+            ? '#Report'
+            : ''),
+      );
+    if (selected !== '2') return showMenu();
+  }
+  // A stale or unrecognised button is never forwarded as urgent content.
+  if (!selected && (event.selection || (event.type && event.type !== 'text') || !text))
+    return respond(
+      'Please type your urgent message as text. Voice notes, pictures and attachments are not forwarded.',
+    );
+  const sender = verifiedUrgentSender(sql, from, date);
+  const office = menu.links[3].url;
+  if (!sender || (!selected && sender.id !== session.staff)) {
+    clear();
+    return respond(
+      'Urgent Message is available only to registered staff and engaged relief teachers with one matching school record. Call ' +
+        office +
+        '.',
+    );
+  }
+  const duty = noticeRoster(sql, date, date, true).onDuty?.[date] || [];
+  const resolve = noticeDirectory(contacts(sql));
+  if (!enabled.includes('urgent_forward') || !duty.some((mail) => resolve(mail, true))) {
+    clear();
+    return respond('No duty officer available. Call ' + office + '.');
+  }
+  if (selected === '2') {
+    sql.exec(
+      'INSERT INTO wa_menu_sessions VALUES(?,?,?,?)',
+      from,
+      sender.id,
+      timestamp,
+      timestamp + 15 * minute,
+    );
+    return respond(
+      'Type your urgent message for the Relief Team within 15 minutes. Duty officers will receive your name, phone number and text. Reply Cancel to stop.',
+    );
+  }
+  clear();
+  let queued = 0;
+  const parts = text.replace(/\s+/gu, ' ').match(/[\s\S]{1,730}(?![\uDC00-\uDFFF])/g);
+  for (const [index, part] of parts.entries())
+    queued += notify({
+      type: 'urgent_forward',
+      senderId: sender.id,
+      id: id + ':' + index,
+      message: parts.length === 1 ? part : '(' + (index + 1) + '/' + parts.length + ') ' + part,
+    });
+  respond(
+    queued
+      ? 'Queued for duty officers. Delivery is unconfirmed. For immediate help, call ' +
+          office +
+          '.'
+      : 'No duty officer available. Call ' + office + '.',
+  );
+}
+
+async function sendMenu(school, job, send) {
+  const { sql, ctx, env } = school;
+  const key = job.key;
+  ctx.storage.transactionSync(() => {
+    sql.exec("UPDATE wa_jobs SET status='sending',at=?,payload=NULL WHERE id=?", Date.now(), key);
+    const row = first(
+      sql,
+      "INSERT INTO wa_messages(phone,at,direction,type,text,actor,status,detail,requestKey) VALUES(?,?,'out',?,?,'Roster','sending','Waiting for Meta.',?) RETURNING id",
+      job.to,
+      Date.now(),
+      job.kind || 'text',
+      job.text,
+      key,
+    );
+    sql.exec('UPDATE wa_threads SET lastId=? WHERE phone=?', row.id, job.to);
+  });
+  const result = ['interactive', 'contacts'].includes(job.kind)
+    ? await submitMenu(env, job.to, job.office, send)
+    : await submitText(env, job.to, job.text, send);
+  ctx.storage.transactionSync(() => {
+    sql.exec(
+      'UPDATE wa_messages SET status=?,detail=?,receipt=? WHERE requestKey=?',
+      result.status,
+      result.detail,
+      result.receipt || null,
+      key,
+    );
+    finish(sql, key, result);
+  });
+}
+
+// Daily Notify uses the last visible snapshot, never an unpublished edit or client-supplied phone.
+async function dailyNotices(school, user, body, now) {
+  const { sql, env } = school;
+  const { date } = body;
+  if (
+    typeof date !== 'string' ||
+    !/^20\d\d-\d\d-\d\d$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    !new Date(date).toISOString().startsWith(date)
+  )
+    throw new Problem('Choose a valid date.');
+  const data = noticeRoster(sql, date, date);
+  if (user.role !== 'admin' && !data.onDuty?.[date]?.includes(user.email))
+    throw new Problem(
+      'Only an administrator or the duty officer can review individual messages.',
+      403,
+    );
+  const publication = latest(data, date);
+  if (!publication || !data.visibility?.[date])
+    throw new Problem('Make the roster visible before reviewing published notices.', 409);
+  const prefs = preferences(sql);
+  const jobs = rosterNotices({
+    mode: 'resend',
+    date,
+    now,
+    data,
+    contacts: contacts(sql),
+    ...prefs.timing,
+  });
+  const groups = new Map();
+  const enabled = !!config(sql).enabled && ready(env);
+  const catalog = catalogue(sql);
+  for (const row of data.published?.[date] || []) {
+    const id = row.coverStaffId;
+    if (!id) continue;
+    if (!groups.has(id)) groups.set(id, { id, name: row.cover, periods: [] });
+    groups.get(id).periods.push('P' + row.period + ' ' + row.className);
+  }
+  const messages = [];
+  for (const row of groups.values()) {
+    const job = jobs.find((j) => j.recipient.id === row.id);
+    const prior = job && first(sql, 'SELECT status FROM wa_jobs WHERE id=?', job.key);
+    const key = 'manual:' + publication + ':' + row.id;
+    const manual = first(sql, 'SELECT status FROM wa_jobs WHERE id=?', key);
+    const acknowledged = acked(sql, publication, row.id);
+    let problem = '';
+    if (!job) problem = date < singapore(now) ? 'Expired' : 'Check contact or shared number';
+    else if (!prefs.enabled.includes(job.templateKey)) problem = 'Category off';
+    else if (!enabled) problem = 'Dispatch off';
+    else if (!acknowledged && !manual) {
+      try {
+        templateFor(job.templateKey, job.fields, catalog);
+      } catch (e) {
+        problem = e.message;
+      }
+    }
+    const status = manual?.status || prior?.status || 'No send recorded';
+    const canSend =
+      !problem &&
+      !manual &&
+      !acknowledged &&
+      !['queued', 'sending', 'uncertain', 'rejected'].includes(status);
+    messages.push({
+      ...row,
+      recipient: job ? masked(job.recipient.mobile) : '',
+      status,
+      problem,
+      acknowledged,
+      canSend,
+    });
+    if (body.operation !== 'dailySend' || body.staff !== row.id) continue;
+    if (!uuid(body.requestId) || body.publication !== publication)
+      throw new Problem('Refresh this publication first.', 409);
+    if (manual)
+      throw new Problem(
+        'This teacher has already been sent a manual notice for this publication.',
+        409,
+      );
+    if (!canSend || body.recipient !== masked(job.recipient.mobile) || body.status !== status)
+      throw new Problem('The message has changed or is unavailable. Review before sending.', 409);
+    enqueue(sql, [{ ...job, key }], data, user.email);
+    await school.scheduleExpiry();
+    return { queued: true };
+  }
+  if (body.operation === 'dailySend')
+    throw new Problem('This assignment is no longer current.', 409);
+  return { messages, enabled, publication };
+}

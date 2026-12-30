@@ -1,0 +1,311 @@
+import { button, modal, el } from './ui.js';
+let loader;
+function excel() {
+  if (!loader)
+    loader = new Promise((resolve, reject) => {
+      const script = el('script');
+      script.src = new URL('./exceljs.min.js', import.meta.url).href;
+      script.onload = () => resolve(window.ExcelJS);
+      script.onerror = () => {
+        loader = null;
+        reject(Error('Excel tools unavailable. Try again.'));
+      };
+      document.head.append(script);
+    });
+  return loader;
+}
+async function download(name, columns, rows, blank, rowIds) {
+  const lib = await excel();
+  const book = new lib.Workbook(),
+    tab = book.addWorksheet(name);
+  tab.views = [{ state: 'frozen', ySplit: 1 }];
+  tab.columns = columns.map((c) => ({
+    header: c.label,
+    width: Math.min(60, Math.max(13, c.label.length + 3, ...rows.map((r) => String(c.value(r)).length + 3))),
+  }));
+  for (const row of rows)
+    tab.addRow(columns.map((c) => (c.excel ? c.excel(row) : String(c.value(row) ?? ''))));
+  if (rowIds && !blank) {
+    const match = tab.getColumn(columns.length + 1);
+    match.values = ['_PlanRowId', ...rows.map((row) => row.id)];
+    match.hidden = true;
+  }
+  tab.eachRow((row, i) =>
+    row.eachCell((cell) => {
+      cell.alignment = { wrapText: true, vertical: 'middle' };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: i === 1 ? 'FF154961' : i % 2 ? 'FFEAF3F9' : 'FFFFFFFF' },
+      };
+      if (i === 1) cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    }),
+  );
+  const link = el('a');
+  link.href = URL.createObjectURL(
+    new Blob([await book.xlsx.writeBuffer()], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+  );
+  link.download = name + (blank ? ' Template' : '') + '.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+async function read(file, headers, maxRows, rowIds) {
+  if (file.size > 2_000_000) throw Error('Choose a workbook smaller than 2 MB.');
+  const lib = await excel(),
+    book = new lib.Workbook();
+  await book.xlsx.load(await file.arrayBuffer());
+  const tab = book.worksheets[0];
+  // Older templates omit the last switch. Keep row IDs and saved classifications.
+  const hasIds = rowIds && tab?.columnCount && tab.getCell(1, tab.columnCount).value === '_PlanRowId';
+  const missingFlag = ['Staff Devt', 'IMP'].includes(headers.at(-1)) &&
+    tab?.columnCount === headers.length - (hasIds ? 0 : 1);
+  if (missingFlag) headers = headers.slice(0, -1);
+  const keyed =
+    rowIds &&
+    tab &&
+    tab.columnCount === headers.length + 1 &&
+    tab.getCell(1, tab.columnCount).value === '_PlanRowId';
+  if (
+    book.worksheets.length !== 1 ||
+    !tab ||
+    tab.rowCount < 1 ||
+    tab.rowCount > maxRows + 1 ||
+    (!keyed && tab.columnCount !== headers.length)
+  )
+    throw Error('Use one sheet with the template columns and up to ' + maxRows + ' rows.');
+  const matrix = Array.from({ length: tab.rowCount }, (_, i) =>
+    (keyed ? [...headers, '_PlanRowId'] : headers).map((_, j) => {
+      const cell = tab.getCell(i + 1, j + 1);
+      let value = cell.value;
+      if (value && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value)) {
+        if (!i || value.result == null || typeof value.result === 'object')
+          throw Error('No usable cached value in ' + cell.address + '. Recalculate and save in Excel.');
+        value = value.result;
+      }
+      if (typeof value === 'boolean') value = value ? 'Yes' : 'No';
+      if (
+        i &&
+        ['Offload %', 'Acting offload %'].includes(headers[j]) &&
+        typeof value === 'number' &&
+        cell.numFmt?.includes('%')
+      )
+        return String(Number((value * 100).toFixed(10)));
+      if (i && headers[j] === 'Offload' && typeof value === 'number' && cell.numFmt?.includes('%'))
+        return Number((value * 100).toFixed(10)) + '%';
+      if (value != null && !['number', 'string'].includes(typeof value))
+        throw Error('Use plain values in row ' + (i + 1) + '.');
+      return String(value ?? '').trim();
+    }),
+  );
+  if (keyed) {
+    const seen = new Set();
+    for (const row of matrix) {
+      const id = row.pop();
+      if (!id || id === '_PlanRowId') continue;
+      if (seen.has(id)) throw Error('Duplicate row ID. Use a blank ID for a new row.');
+      seen.add(id);
+      row.rowId = id;
+    }
+  }
+  if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match the template.');
+  const filled = matrix.filter((row) => row.some(Boolean));
+  if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
+  if (missingFlag)
+    for (const row of filled) row.push('');
+  return filled;
+}
+// Read only imports are local comparisons. Count duplicate rows independently of workbook order.
+function compareRows(name, cols, rows, matrix) {
+  const counts = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify(cols.map((c) => String(c.value(row) ?? '').trim()));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let matched = 0;
+  const preview = modal('Compare ' + name.toLowerCase(), true);
+  const box = el('div', null, 'preview'),
+    table = el('table');
+  const header = el('tr');
+  header.append(el('th', 'Result'), ...cols.map((c) => el('th', c.label)));
+  table.append(header);
+  for (const cells of matrix) {
+    const key = JSON.stringify(cells);
+    const matches = counts.get(key) ?? 0;
+    if (matches) {
+      matched++;
+      counts.set(key, matches - 1);
+    }
+    const tr = el('tr');
+    tr.append(el('td', matches ? 'Match' : 'Unmatched'), ...cells.map((v) => el('td', v)));
+    table.append(tr);
+  }
+  box.append(table);
+  preview.add(
+    el(
+      'p',
+      matched +
+        ' matched · ' +
+        (matrix.length - matched) +
+        ' unmatched · ' +
+        (rows.length - matched) +
+        ' saved rows absent from workbook. Saved data unchanged.',
+    ),
+    box,
+  );
+  preview.show();
+}
+
+export function excelExport({ name, rows, columns, sheet, rowIds = false }) {
+  const cols = columns.filter((c) => c.value);
+  return button('Export Excel', () => {
+    const m = modal(name + ' · Export Excel');
+    function exportChoice(label, visible, blank = false) {
+      m.add(
+        button(label, async () => {
+          try {
+            const chosen = visible ? sheet.visibleColumns().filter((c) => c.value) : cols;
+            const list = blank ? [] : visible ? sheet.visibleRows() : rows;
+            if (!chosen.length || (visible && !list.length)) throw Error('No data to export.');
+            await download(name, chosen, list, blank, rowIds && !visible);
+            m.close();
+          } catch (e) {
+            m.error.textContent = e.message;
+          }
+        }),
+      );
+    }
+    exportChoice('Export All', false);
+    exportChoice('Export Visible', true);
+    exportChoice('Export Blank', false, true);
+    m.show();
+  });
+}
+
+export function excelButtons({
+  name,
+  rows,
+  columns,
+  sheet,
+  validate,
+  onImport,
+  hint,
+  applyLabel,
+  previewText,
+  maxRows = 500,
+  rowIds = false,
+  allowReplace = false,
+}) {
+  const cols = columns.filter((c) => c.value);
+  const exportButton = excelExport({ name, rows, columns, sheet, rowIds });
+  const importButton = button('Import Excel', () => {
+    const m = modal(name + ' · Import Excel');
+    if (!onImport)
+      m.add(el('small', 'Import to compare with the current sheet only. Saved records cannot be changed.'));
+    if (hint) m.add(el('small', hint));
+    const overwrite = allowReplace
+      ? m.field('Replace all rows, including removal of omitted rows', '', 'checkbox')
+      : null;
+    const file = m.field('Workbook (.xlsx)', '', 'file');
+    const repair = el('div', null, 'preview');
+    m.add(repair);
+    file.accept = '.xlsx';
+    file.onchange = async () => {
+      if (!file.files.length) return;
+      try {
+        const headers = cols.map((c) => c.label);
+        const selected = file.files[0];
+        repair.replaceChildren();
+        m.error.textContent = '';
+        const matrix = await read(
+          selected,
+          headers,
+          onImport ? maxRows : Math.max(maxRows, rows.length),
+          rowIds,
+        );
+        if (file.files[0] !== selected || !file.isConnected || !file.closest('dialog')?.open) return;
+        if (!importButton.isConnected) throw Error('Page changed. Reopen Excel.');
+        if (!onImport) {
+          m.close();
+          compareRows(name, cols, rows, matrix);
+          return;
+        }
+        function stage() {
+          const replaceAll = !!overwrite?.checked;
+          const previewRows = validate(matrix, replaceAll) ?? matrix;
+          const preview = modal('Preview ' + name.toLowerCase(), true);
+          const box = el('div', null, 'preview'),
+            table = el('table');
+          for (const [i, row] of [headers, ...previewRows].entries()) {
+            const tr = el('tr');
+            row.forEach((v, j) => {
+              const td = el(i ? 'td' : 'th', v);
+              if (i && (!rows[i - 1] || String(cols[j].value(rows[i - 1])) !== v))
+                td.style.background = '#d4f5e9';
+              tr.append(td);
+            });
+            table.append(tr);
+          }
+          box.append(table);
+          preview.add(
+            el('p', previewText || 'Changes are highlighted. Apply to your draft, then Save changes.'),
+            box,
+          );
+          preview.submit(applyLabel || 'Apply to draft', () => {
+            if (!importButton.isConnected) throw Error('Page changed. Preview the workbook again.');
+            if (replaceAll && !confirm('Replace all rows? Omitted rows will be removed from your draft.'))
+              throw Error('Replacement cancelled.');
+            return onImport(matrix, replaceAll);
+          });
+          m.close();
+          preview.show();
+        }
+        // Keep every submitted value editable locally if source sheet validation fails.
+        function tryStage() {
+          try {
+            stage();
+          } catch (err) {
+            m.error.textContent = err.message;
+            const match = /row (\d+)/i.exec(err.message);
+            if (!repair.childElementCount) {
+              const table = el('table');
+              const titles = el('tr');
+              titles.append(...headers.map((h) => el('th', h)));
+              table.append(titles);
+              for (const [i, cells] of matrix.entries()) {
+                const tr = el('tr');
+                for (const [j, value] of cells.entries()) {
+                  const td = el('td'),
+                    input = el('textarea');
+                  input.rows = 1;
+                  input.value = value;
+                  input.setAttribute('aria-label', headers[j] + ' in import row ' + (i + 1));
+                  input.oninput = () => (cells[j] = input.value);
+                  td.append(input);
+                  tr.append(td);
+                }
+                table.append(tr);
+              }
+              repair.append(button('Check changes', tryStage), table);
+            }
+            for (const row of repair.querySelectorAll('tr')) {
+              const invalid = row.rowIndex > 0 && (!match || row.rowIndex === Number(match[1]));
+              row.style.background = invalid ? '#ffe4e6' : '';
+            }
+          }
+        }
+        tryStage();
+      } catch (e) {
+        m.error.textContent = e.message;
+        file.value = '';
+      }
+    };
+    m.show();
+  });
+  const controls = document.createDocumentFragment();
+  controls.append(importButton, exportButton);
+  return controls;
+}
+
+export { read as readWorkbook };

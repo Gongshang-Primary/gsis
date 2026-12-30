@@ -1,0 +1,531 @@
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  changeNotices,
+  dispatch,
+  nextDispatch,
+  ownDuties,
+  setupDispatch,
+  whatsapp,
+} from '../server/wa.mjs';
+import { phone, submit, retrieve } from '../server/wa-provider.mjs';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { emptyDay } from '../public/suite-roster-policy.js';
+
+const admin = { email: 'admin@gsps.edu.sg', role: 'admin' },
+  power = { email: 'power@gsps.edu.sg', role: 'power' },
+  viewer = { email: 'staff@gsps.edu.sg', role: 'user' };
+const ok = async () => Response.json({ messages: [{ id: 'receipt' }] });
+const testMessage = () => ({
+  updatedAt: 0,
+  requestId: crypto.randomUUID(),
+  mobile: '80000000',
+  fields: {},
+  name: 'hello_world',
+  language: 'en_US',
+});
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sql = {
+    exec(q, ...args) {
+      return db.prepare(q).all(...args);
+    },
+  };
+  const school = {
+    sql,
+    env: {},
+    ctx: { storage: { transactionSync: (fn) => fn() } },
+    scheduleExpiry: async () => {},
+    suite: { role: (app, email) => [admin, power, viewer].find((r) => r.email === email)?.role },
+  };
+  setupDispatch(sql);
+  sql.exec('CREATE TABLE publications(data TEXT)');
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT,data TEXT)');
+  sql.exec(
+    'INSERT INTO contact_profiles VALUES(?,?)',
+    'staff',
+    JSON.stringify({ directoryName: 'Sample', mobile: '80000000', email: viewer.email }),
+  );
+  const call = (
+    user,
+    operation,
+    values = {},
+    send = async () => assert.fail('unexpected request'),
+  ) => whatsapp(school, user, { operation, expectedActor: user.email, ...values }, send);
+  return { school, sql, call };
+}
+test('Default off. Enforce roles, actor and credential independently of the client', async (t) => {
+  const { school, sql, call } = fixture(t);
+  const s = await call(power, 'state');
+  assert.equal(s.enabled, false);
+  assert.equal(s.ready, false);
+  assert.equal(s.templates.length, 55);
+  assert.equal(nextDispatch(sql, school.env), Infinity);
+  await assert.rejects(call(viewer, 'test', testMessage()), /Power User/);
+  await assert.rejects(call(power, 'state', { expectedActor: admin.email }), /changed/);
+  await assert.rejects(call(power, 'configure', { enabled: true }), /Administrator/);
+  await assert.rejects(call(admin, 'configure', { enabled: true }), /credential/);
+  await assert.rejects(call(admin, 'test', testMessage()), /credential/);
+});
+test('Explicit manual sends are idempotent, masked and separate from the automatic switch', async (t) => {
+  const { school, call } = fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+  let count = 0;
+  const sample = testMessage();
+  const send = async (url, options) => {
+    count++;
+    assert.equal(url, 'https://graph.facebook.com/v23.0/1330932803442822/messages');
+    assert.equal(JSON.parse(options.body).to, '6580000000');
+    return ok();
+  };
+  for (const who of [admin, power]) {
+    assert.equal((await call(who, 'test', sample, send)).status, 'accepted');
+    assert.equal((await call(who, 'test', sample, send)).status, 'accepted');
+  }
+  assert.equal(count, 2);
+  const state = await call(admin, 'state');
+  assert.equal(state.enabled, false);
+  assert.doesNotMatch(JSON.stringify(state), /test-only|80000000/);
+  assert.match(state.history[0].recipient, /•••• 0000/);
+  await assert.rejects(
+    call(admin, 'test', { ...testMessage(), name: 'unapproved' }),
+    /not approved/,
+  );
+  await assert.rejects(call(admin, 'test', { ...testMessage(), updatedAt: 2 }), /changed/);
+  const uncertain = testMessage();
+  assert.equal(
+    (
+      await call(admin, 'test', uncertain, async () => {
+        throw Error('timeout');
+      })
+    ).status,
+    'uncertain',
+  );
+  assert.equal((await call(admin, 'test', uncertain, send)).status, 'uncertain');
+  assert.equal(count, 2);
+});
+test('Only pinned Graph endpoints receive credentials and provider errors stay private', async () => {
+  assert.equal(phone('+65 8000 0000'), '6580000000');
+  assert.equal(phone('+44 1234567890'), '441234567890');
+  assert.throws(() => phone('123'));
+  const result = await submit(credentials, '6580000000', {}, async () =>
+    Response.json({ error: { message: 'PRIVATE', code: 100 } }, { status: 400 }),
+  );
+  assert.equal(result.status, 'rejected');
+  assert.doesNotMatch(result.detail, /PRIVATE/);
+  const urls = [];
+  const rows = await retrieve(credentials, async (url) => {
+    urls.push(url.href);
+    return Response.json({
+      data: [
+        {
+          name: 'test',
+          language: 'en_GB',
+          status: 'APPROVED',
+          components: [{ type: 'BODY', text: 'Hello', example: 'SECRET' }],
+        },
+      ],
+      ...(urls.length === 1 && {
+        paging: { next: 'https://invalid.example', cursors: { after: 'page2' } },
+      }),
+    });
+  });
+  assert.equal(rows.length, 2);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET/);
+  assert.ok(
+    urls.every((u) =>
+      u.startsWith('https://graph.facebook.com/v23.0/971916692625997/message_templates?'),
+    ),
+  );
+});
+function publication() {
+  const date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const id = crypto.randomUUID(),
+    rows = [
+      {
+        id: 'a',
+        className: '1A',
+        subject: 'EL',
+        period: 3,
+        venue: 'A',
+        coverStaffId: 'staff',
+        cover: 'Sample',
+      },
+    ];
+  const data = {
+    archive: [{ date, id, rows, at: new Date().toISOString() }],
+    published: { [date]: rows },
+    days: { [date]: emptyDay(date) },
+    visibility: { [date]: true },
+  };
+  return { date, id, data };
+}
+test('No backfill. Visible assignments dispatch once, only recipient can acknowledge the latest publication', async (t) => {
+  const { school, sql, call } = fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+  const { date, id, data } = publication();
+  writeRoster(sql, data);
+  changeNotices(sql, 'roster', data, {}, admin.email, 1);
+  await call(admin, 'configure', { enabled: true });
+  const send = async () => {
+    n++;
+    return ok();
+  };
+  let n = 0;
+  await dispatch(school, send);
+  assert.equal(n, 0);
+  changeNotices(sql, 'roster', data, {}, admin.email, 1);
+  assert.ok(Number.isFinite(nextDispatch(sql, school.env)));
+  await dispatch(school, send);
+  await dispatch(school, send);
+  assert.equal(n, 1);
+  await assert.rejects(call(admin, 'ack', { date, publication: id }), /Refresh/);
+  await assert.rejects(call(viewer, 'ack', { date, publication: crypto.randomUUID() }), /Refresh/);
+  await call(viewer, 'ack', { date, publication: id });
+  assert.equal(ownDuties(sql, data, viewer.email)[date].acknowledged, true);
+  assert.deepEqual(ownDuties(sql, data, admin.email), {});
+});
+test('Disabling dispatch, changing a contact and hiding a roster each cancel queued notices', async (t) => {
+  for (const reason of ['hide', 'disable', 'new phone']) {
+    const { school, sql, call } = fixture(t);
+    school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+    const { date, data } = publication();
+    await call(admin, 'configure', { enabled: true });
+    changeNotices(sql, 'roster', data, {}, admin.email, 1);
+    if (reason === 'hide') data.visibility[date] = false;
+    if (reason === 'disable') await call(admin, 'configure', { enabled: false });
+    if (reason === 'new phone') sql.exec('DELETE FROM contact_profiles');
+    writeRoster(sql, data);
+    await dispatch(school, async () => assert.fail('stale send'));
+    assert.equal(sql.exec("SELECT COUNT(*) AS n FROM wa_jobs WHERE status='cancelled'")[0].n, 1);
+  }
+});
+test('Timer reads only current and next configured date without historical reports', async (t) => {
+  const { sql } = fixture(t);
+  const { noticeRoster } = await import('../server/suite-roster-storage.mjs');
+  const { date, id, data } = publication();
+  data.days['2020-01-01'] = {};
+  data.days['2099-01-01'] = {};
+  data.runs = [{ date, at: '2027-01-01', id: 'one', text: 'PRIVATE HISTORY' }];
+  writeRoster(sql, data);
+  const lite = noticeRoster(sql, date, date);
+  assert.deepEqual(Object.keys(lite.days), [date]);
+  assert.equal(lite.archive[0].id, id);
+  assert.equal(lite.published[date].length, 1);
+  assert.doesNotMatch(JSON.stringify(lite), /PRIVATE HISTORY/);
+  assert.deepEqual(noticeRoster(sql, date, date, true).days, {});
+});
+
+test('Admins can set notification rules, preview without side effects and suppress individual categories', async (t) => {
+  const { sql, call, school } = fixture(t);
+  const { date, data } = publication();
+  writeRoster(sql, data);
+  const initial = await call(admin, 'state');
+  const options = {
+    revision: initial.revision,
+    enabled: ['inbox_alert'],
+    timing: { ...initial.timing, reminderMinutes: 15, escalationMinutes: 7 },
+  };
+  await assert.rejects(call(power, 'categories', options), /Administrator/);
+  await assert.rejects(
+    call(admin, 'categories', { ...options, timing: { ...options.timing, escalationMinutes: 16 } }),
+    /lead times/,
+  );
+  await assert.rejects(
+    call(admin, 'categories', {
+      ...options,
+      menu: {
+        enabled: true,
+        links: initial.menu.links.map((x) => (x.key === 'office' ? { ...x, url: '' } : x)),
+      },
+    }),
+    /Office number/,
+  );
+  await assert.rejects(
+    call(admin, 'categories', {
+      ...options,
+      menu: {
+        enabled: false,
+        links: initial.menu.links.map((l) => ({ ...l, url: 'https://gsps.edu.sg.fake.invalid/' })),
+      },
+    }),
+    /school link/,
+  );
+  const changed = await call(admin, 'categories', options);
+  assert.equal(changed.timing.reminderMinutes, 15);
+  await assert.rejects(call(admin, 'categories', options), /Refresh/);
+  const result = await call(power, 'preview', { date });
+  assert.equal(result.messages[0].status, 'Category off');
+  assert.doesNotMatch(JSON.stringify(result), /80000000|publication=/);
+  assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_jobs WHERE status='queued'")[0].n, 0);
+  school.env.WHATSAPP_ACCESS_TOKEN = 'fake';
+  await call(admin, 'configure', { enabled: true });
+  changeNotices(sql, 'roster', data, {}, admin.email, 1);
+  assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_jobs WHERE status='queued'")[0].n, 0);
+});
+test('Only a rejected automatic notice can be retried once and only while current', async (t) => {
+  const { sql, call, school } = fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN = 'fake';
+  await call(admin, 'configure', { enabled: true });
+  const { data } = publication();
+  writeRoster(sql, data);
+  changeNotices(sql, 'roster', data, {}, admin.email, 1);
+  const reject = async () => Response.json({ error: { code: 100 } }, { status: 400 });
+  await dispatch(school, reject);
+  const rejected = (await call(admin, 'state')).history.find((r) => r.status === 'rejected');
+  assert.equal(rejected.retryable, true);
+  const req = { id: rejected.id, requestId: crypto.randomUUID() };
+  await assert.rejects(call(power, 'retry', req), /Administrator/);
+  await call(admin, 'retry', req);
+  await call(admin, 'retry', req);
+  assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_jobs WHERE status='queued'")[0].n, 1);
+  await dispatch(school, reject);
+  assert.equal(
+    (await call(admin, 'state')).history.some((r) => r.retryable),
+    false,
+  );
+  await assert.rejects(
+    call(admin, 'retry', { ...req, requestId: crypto.randomUUID() }),
+    /no longer/,
+  );
+});
+test('Verified inbound menu supports public links and restricted urgent handoff, no unsolicited retransmission', async (t) => {
+  const { sql, school, call } = fixture(t);
+  const { inboxAlert } = await import('../server/wa.mjs');
+  school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+  const date = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  writeRoster(sql, { onDuty: { [date]: [admin.email] } });
+  sql.exec(
+    'INSERT INTO contact_profiles VALUES(?,?)',
+    'boss',
+    JSON.stringify({ email: admin.email, mobile: '81111111', directoryName: 'Test Officer' }),
+  );
+  const state = await call(admin, 'state');
+  const menu = state.menu;
+  menu.links[3].url = '+6560000000';
+  menu.enabled = true;
+  await call(admin, 'categories', { menu, enabled: state.categories.map((c) => c.key) });
+  const known = '6580000000',
+    guest = '6581000000';
+  for (const number of [known, guest])
+    sql.exec(
+      "INSERT INTO wa_threads(phone,name,inboundAt,lastId) VALUES(?,'',?,0)",
+      number,
+      Date.now(),
+    );
+  const input = (from, text) =>
+    inboxAlert(school, {
+      id: crypto.randomUUID(),
+      from,
+      text,
+      timestamp: Date.now(),
+      threadId: from === known ? 1 : 2,
+    });
+  input(guest, '1');
+  assert.equal(sql.exec('SELECT * FROM wa_jobs WHERE payload IS NOT NULL').length, 0);
+  await call(admin, 'configure', { enabled: true });
+  input(guest, '1');
+  input(guest, '2');
+  assert.equal(sql.exec('SELECT * FROM wa_menu_sessions').length, 0);
+  input(known, '2');
+  assert.equal(sql.exec('SELECT * FROM wa_menu_sessions').length, 1);
+  input(known, 'Help with P3');
+  const outbound = [];
+  await dispatch(school, async (url, init) => {
+    outbound.push(JSON.parse(init.body));
+    return Response.json({ messages: [{ id: crypto.randomUUID() }] });
+  });
+  assert.ok(
+    outbound.some((m) => m.to === guest && m.text?.body.includes('https://roster.gsps.edu.sg/')),
+  );
+  assert.ok(outbound.some((m) => m.to === guest && m.text?.body.includes('registered staff')));
+  const forwards = outbound.filter((m) => m.template?.name === 'gsis_urgent_forward_v1');
+  assert.equal(forwards.length, 1);
+  assert.equal(forwards[0].to, '6581111111');
+  assert.match(JSON.stringify(forwards[0]), /Help with P3/);
+  assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_messages WHERE direction='out'")[0].n, 4);
+  await dispatch(school, async () => assert.fail('replayed message'));
+});
+
+test('Daily Notify permits a single reviewed manual send to the current visible recipient only', async (t) => {
+  const { sql, call, school } = fixture(t);
+  const { date, data } = publication();
+  data.onDuty = { [date]: [viewer.email] };
+  school.env.WHATSAPP_ACCESS_TOKEN = 'test';
+  writeRoster(sql, data);
+  await call(admin, 'configure', { enabled: true });
+  await assert.rejects(call(power, 'dailyNotices', { date }), /duty officer/);
+  const result = await call(viewer, 'dailyNotices', { date });
+  const [teacher] = result.messages;
+  assert.equal(teacher.canSend, true);
+  assert.doesNotMatch(JSON.stringify(result), /6580000000/);
+  const req = {
+    date,
+    publication: result.publication,
+    requestId: crypto.randomUUID(),
+    staff: teacher.id,
+    recipient: teacher.recipient,
+    status: teacher.status,
+  };
+  await assert.rejects(call(admin, 'dailySend', { ...req, recipient: 'somebody else' }), /changed/);
+  assert.equal((await call(viewer, 'dailySend', req)).queued, true);
+  await assert.rejects(call(viewer, 'dailySend', req), /already/);
+  let sends = 0;
+  await dispatch(school, async () => {
+    sends++;
+    return ok();
+  });
+  assert.equal(sends, 1);
+  const refreshed = await call(admin, 'dailyNotices', { date });
+  assert.equal(refreshed.messages[0].canSend, false);
+  assert.equal(refreshed.messages[0].status, 'accepted');
+  data.visibility[date] = false;
+  writeRoster(sql, data);
+  await assert.rejects(call(viewer, 'dailyNotices', { date }), /visible/);
+});
+
+const credentials = {
+  WHATSAPP_ACCESS_TOKEN: 'example-token',
+  WHATSAPP_APP_SECRET: 'example-secret',
+  WHATSAPP_VERIFY_TOKEN: 'example-verify',
+};
+function mockConnection(number = '1330932803442822') {
+  return async (url, options) => {
+    assert.equal(url.origin, 'https://graph.facebook.com');
+    assert.equal(options.headers.Authorization, 'Bearer example-token');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.method, undefined);
+    if (url.pathname.endsWith('/1330932803442822')) {
+      assert.ok(url.searchParams.get('fields').includes('display_phone_number'));
+      return Response.json({
+        id: number,
+        display_phone_number: '+65 9783 6300',
+        status: 'CONNECTED',
+        code_verification_status: 'VERIFIED',
+      });
+    }
+    assert.ok(url.pathname.endsWith('/message_templates'));
+    const { default: templates } = await import('../server/wa-templates.json', {
+      with: { type: 'json' },
+    });
+    return Response.json({ data: templates });
+  };
+}
+test('Admin checks only read the school account. Activation preserves categories and records no secrets', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  await assert.rejects(call(power, 'connect', { revision: 0 }), /Administrator/);
+  await assert.rejects(call(power, 'checkConnection'), /Administrator/);
+  const check = await call(admin, 'checkConnection', {}, mockConnection());
+  assert.equal(check.enabled, false);
+  assert.equal(check.menu.enabled, false);
+  assert.equal(check.connection.problem, '');
+  assert.ok(check.updatedAt && check.connection.checkedAt);
+  assert.equal(check.connection.eventAt, null);
+  assert.deepEqual(check.connection.missing, []);
+  const prefs = await call(admin, 'categories', { revision: 0, enabled: ['relief_assignment'] });
+  const activated = await call(admin, 'connect', { revision: prefs.revision }, mockConnection());
+  assert.equal(activated.enabled, true);
+  assert.equal(activated.menu.enabled, true);
+  assert.deepEqual(
+    activated.categories.filter((r) => r.enabled).map((r) => r.key),
+    ['relief_assignment'],
+  );
+  assert.doesNotMatch(JSON.stringify(activated), /example-(token|secret|verify)/);
+  assert.equal(activated.history[0].status, 'enabled');
+});
+test('No activation with missing secrets, wrong sender, failed or partial catalogue', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { WHATSAPP_ACCESS_TOKEN: credentials.WHATSAPP_ACCESS_TOKEN };
+  await assert.rejects(call(admin, 'connect', { revision: 0 }), /three/);
+  school.env = { ...credentials };
+  const first = await call(admin, 'checkConnection', {}, mockConnection());
+  const mismatch = await call(admin, 'connect', { revision: 0 }, mockConnection('other'));
+  assert.equal(mismatch.enabled, false);
+  assert.match(mismatch.connection.problem, /unexpected sender ID/);
+  const failed = await call(admin, 'connect', { revision: 0 }, (url, options) =>
+    url.pathname.endsWith('/1330932803442822')
+      ? mockConnection()(url, options)
+      : Response.json({ error: { code: 190, message: 'private' } }, { status: 401 }),
+  );
+  assert.match(failed.connection.problem, /access token/);
+  assert.doesNotMatch(failed.connection.problem, /private/);
+  assert.equal(failed.updatedAt, first.updatedAt);
+  assert.equal(failed.enabled, false);
+  const partial = await call(admin, 'connect', { revision: 0 }, (url, options) =>
+    url.pathname.endsWith('/1330932803442822')
+      ? mockConnection()(url, options)
+      : Response.json({ data: [], paging: { next: 'never' } }),
+  );
+  assert.equal(partial.enabled, false);
+  assert.match(partial.connection.problem, /Incomplete/);
+  assert.equal(partial.updatedAt, first.updatedAt);
+});
+test('Revocation, newer settings or a switch off during the probe override activation', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  const interrupted = async (fn) =>
+    call(admin, 'connect', { revision: 0 }, async (url, options) => {
+      if (url.pathname.endsWith('/message_templates')) await fn();
+      return mockConnection()(url, options);
+    });
+  await assert.rejects(
+    interrupted(() => call(admin, 'configure', { enabled: false })),
+    /changed/,
+  );
+  await assert.rejects(
+    interrupted(() => call(admin, 'categories', { revision: 0, enabled: [] })),
+    /changed/,
+  );
+  await assert.rejects(
+    interrupted(() => {
+      school.suite.role = () => 'power';
+    }),
+    /Access changed/,
+  );
+  assert.equal((await call(power, 'state')).enabled, false);
+});
+test('Timeouts and contradictory receipts are held. Meta quality review is not delivery', async () => {
+  for (const [status, data] of [
+    [408, { error: { code: 100 } }],
+    [503, { error: { code: 190 } }],
+    [400, { error: { code: 100 }, messages: [{ id: 'receipt' }] }],
+  ]) {
+    const result = await submit(credentials, '6580000000', {}, async () =>
+      Response.json(data, { status }),
+    );
+    assert.equal(result.status, 'uncertain');
+  }
+  const held = await submit(credentials, '6580000000', {}, async () =>
+    Response.json({ messages: [{ id: 'receipt', message_status: 'held_for_quality_assessment' }] }),
+  );
+  assert.equal(held.status, 'accepted');
+  assert.match(held.detail, /Held/);
+});
+
+test('Read the pinned phone directly and reject a different number or disconnected sender', async (t) => {
+  const { school, call } = fixture(t);
+  school.env = { ...credentials };
+  const direct = {
+    id: '1330932803442822',
+    display_phone_number: '+6597836300',
+    status: 'CONNECTED',
+    code_verification_status: 'EXPIRED',
+  };
+  for (const [fields, expected] of [
+    [{ display_phone_number: '+6580000000' }, /display number/],
+    [{ status: 'DISCONNECTED', code_verification_status: 'VERIFIED' }, /active registration/],
+    [{ status: undefined }, /active registration/],
+    [{}, /^$/],
+  ]) {
+    const state = await call(admin, 'checkConnection', {}, (url, options) =>
+      url.pathname.endsWith('/1330932803442822')
+        ? Response.json({ ...direct, ...fields })
+        : mockConnection()(url, options),
+    );
+    assert.match(state.connection.problem, expected);
+    assert.equal(state.enabled, false);
+  }
+});

@@ -1,0 +1,808 @@
+import { calendarDraft } from './calendar-draft.js';
+import { importYear, eventNotes, editedNotes } from './calendar-import.js';
+import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
+import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
+import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
+import { relocatedEvent } from './calendar-move.js';
+import { calendarControls } from './suite-calendar-controls.js';
+import { button, el } from './ui.js';
+import {
+  today,
+  plusDays,
+  pick,
+  dateControl,
+  form,
+  actions,
+  confirmAction,
+  panel,
+} from './suite-calendar-ui.js';
+import { publicationActions } from './calendar-publications.js';
+import { editOccurrences } from './calendar-series.js';
+import { repeatEditor, scopes } from './calendar-series-ui.js';
+
+const empty = () => ({
+  events: [],
+  terms: [],
+  lanes: ['Day', 'Assembly', 'FTT', 'CCE / FTGP', 'In-Curriculum', 'After School', 'Evening', 'Assessments'],
+});
+const labels = {
+  start: 'Date',
+  end: 'Until',
+  from: 'From',
+  to: 'To',
+  title: 'Event',
+  lane: 'Category',
+  venue: 'Venue',
+  audience: 'Audience',
+  parentText: 'Parent title',
+  parentDetails: 'Parent details',
+  notes: 'Planning notes',
+};
+const eventColumns = Object.entries(labels);
+function tagFields(current, row) {
+  const choices = tagOptions(current, row?.tag);
+  return choices.length > 1 ? [['tag', 'Tag', choices, { required: !row || !!row.tag }]] : [];
+}
+
+export function mount(root, ctx) {
+  const board = panel(root, ctx.user.email),
+    admin = ctx.user.role === 'admin',
+    editor = admin || ctx.user.role === 'power',
+    parentEditor = editor || ctx.user.role === 'parent-cal',
+    canPropose = ctx.user.role === 'user';
+  if (!document.querySelector('#calendar-styles')) {
+    const link = el('link');
+    link.rel = 'stylesheet';
+    link.href = new URL('./suite-calendar.css', import.meta.url);
+    link.id = 'calendar-styles';
+    document.head.append(link);
+  }
+  root.classList.add('calendar-app');
+  const yearBar = el('div', null, 'cal-year');
+  const publicationBar = el('div', null, 'cal-publications');
+  const heading = document.querySelector('#suite-actions h1');
+  if (heading) heading.after(yearBar);
+  else root.prepend(yearBar);
+  if (editor) {
+    if (heading) heading.parentElement.append(publicationBar);
+    else yearBar.after(publicationBar);
+  }
+  board.tabs.classList.add('cal-tabs');
+  board.tools.classList.add('cal-tools');
+  board.tools.nextElementSibling.classList.add('cal-sheet-tools');
+  let query = '',
+    list = false,
+    totals = false,
+    lastView = '';
+  let tab = 'Weekly view',
+    day = today();
+  let year =
+    Object.keys(ctx.data.years || {})
+      .sort()
+      .at(-1) || day.slice(0, 4);
+  if (ctx.data.years?.[day.slice(0, 4)]) year = day.slice(0, 4);
+  const selectedDate = () => (day.startsWith(year) ? day : year + '-01-01');
+  const changeYear = (y) => {
+    query = '';
+    year = y;
+    day = selectedDate();
+    draw();
+  };
+  const changeDate = (d) => {
+    if (!/^20\d\d-/.test(d)) return ctx.status('Choose a date from 2000 to 2099.');
+    day = d;
+    year = d.slice(0, 4);
+    draw(true);
+  };
+  const draft = ctx.calendarDraft ??= calendarDraft(ctx, () => sessionStorage, ctx.status);
+  if (draft.restoredYear) year = draft.restoredYear;
+  let committing = false;
+  async function commit() {
+    if (!draft.dirty || committing) return;
+    committing = true;
+    root.inert = yearBar.inert = publicationBar.inert = true;
+    ctx.status('Saving calendar…');
+    try {
+      await ctx.save(ctx.data);
+      if (draft.dirty) draft.clear();
+      draw();
+    } catch (e) {
+      ctx.status(e.message);
+      const alert = yearBar.querySelector('.cal-save-error');
+      if (alert) alert.textContent = e.message;
+    } finally {
+      committing = false;
+      root.inert = yearBar.inert = publicationBar.inert = false;
+    }
+  }
+  function renderDraftActions() {
+    if (!parentEditor) return;
+    const controls = el('div', null, 'cal-local');
+    const label = el('small', draft.dirty
+      ? 'Unsaved · ' + draft.changedYears.join(', ')
+      : 'No unsaved edits');
+    label.setAttribute('role', 'status');
+    const submit = button('Save', commit, 'primary');
+    submit.disabled = !draft.dirty;
+    controls.append(label, submit);
+    if (draft.dirty) {
+      controls.append(button('Discard', () => confirmAction(
+        'Discard local changes?',
+        'Reload the shared calendar and discard unsaved changes for ' + draft.changedYears.join(', ') + '.',
+        'Discard changes',
+        async () => {
+          await ctx.discardCalendar();
+          if (!ctx.data.years?.[year]) changeYear(Object.keys(ctx.data.years || {}).sort().at(-1) || today().slice(0, 4));
+        },
+      )));
+      const alert = el('small', draft.warning, 'cal-save-error');
+      alert.setAttribute('role', 'alert');
+      controls.append(alert);
+    }
+    yearBar.prepend(controls);
+  }
+  async function save(edit, notice, patch) {
+    if (committing) throw Error('Wait for Save to finish.');
+    const prior = ctx.data.years?.[year] ?? empty();
+    // A drop replaces one event. The untouched rows and settings are immutable.
+    const entry = patch ? { ...prior, events: prior.events.slice() } : structuredClone(prior);
+    edit(entry);
+    draft.stage(year, entry);
+    let updated = false;
+    try { updated = patch?.(entry); } catch { /* A stale cell can be rebuilt from the staged year. */ }
+    if (updated) renderYearBar();
+    else draw();
+    ctx.status((patch && notice ? notice + ' ' : '') + 'Local changes only. Select Save to share the draft.');
+  }
+  async function submitRequest(eventRequest) {
+    await ctx.save({ eventRequest });
+    tab = editor ? 'Submissions' : 'My submissions';
+    draw();
+  }
+  function propose(date = selectedDate()) {
+    const fields = eventColumns
+      .filter(([key]) => !['lane', 'audience', 'parentText', 'parentDetails'].includes(key))
+      .map(([key, label]) => [
+        key,
+        key === 'notes' ? 'Message to calendar editors' : label,
+        { start: 'date', end: 'date', from: 'time', to: 'time', notes: 'area' }[key] || 'text',
+        key === 'notes' ? { maxLength: 500 } : {},
+      ]);
+    const input = form(
+      'Propose an event',
+      fields,
+      { start: date, end: date },
+      (v) => submitRequest({ action: 'submit', ...v }),
+      'Submit',
+    );
+    input.start.onchange = () => {
+      if (input.end.value < input.start.value || input.end.value === date)
+        input.end.value = input.start.value;
+    };
+  }
+  function submissions() {
+    const rows = (ctx.data.requests || []).filter((r) => editor || r.by === ctx.user.email).sort(eventOrder);
+    const controls = (r) => {
+      if (r.status !== 'Pending') return '';
+      const buttons = [];
+      if (r.by === ctx.user.email)
+        buttons.push(
+          button('Withdraw', () =>
+            confirmAction('Withdraw submission', 'Withdraw ' + r.title + '?', 'Withdraw', () =>
+              submitRequest({ action: 'withdraw', id: r.id }),
+            ),
+          ),
+        );
+      if (editor) {
+        buttons.push(
+          button('Add to draft', () => {
+            const y = r.start.slice(0, 4),
+              categories = ctx.data.years?.[y]?.lanes;
+            if (!categories) {
+              ctx.status('Create year ' + y + ' before adding this event.');
+              return;
+            }
+            const selected = ctx.data.years[y];
+            const inputs = form(
+              'Add ' + r.title + ' to the ' + y + ' draft',
+              [['lane', 'Category', categories], ...shiftFields(selected), ...tagFields(selected)],
+              { lane: categories[0] },
+              (values) => submitRequest({ action: 'accept', id: r.id, ...values }),
+              'Add to draft',
+            );
+            bindShift(inputs, selected);
+          }),
+          button('Decline', () =>
+            confirmAction('Decline submission', 'Decline ' + r.title + '?', 'Decline', () =>
+              submitRequest({ action: 'decline', id: r.id }),
+            ),
+          ),
+        );
+      }
+      return actions(...buttons);
+    };
+    board.render(tab, rows, [
+      ['status', 'Status'],
+      ['title', 'Event'],
+      ['start', 'Date'],
+      ['end', 'Until'],
+      ['from', 'From'],
+      ['to', 'To'],
+      ['venue', 'Venue'],
+      ['by', 'Submitted by'],
+      ['notes', 'Message to editors'],
+      ['actions', 'Actions', controls],
+    ]);
+    ctx.status(rows.filter((r) => r.status === 'Pending').length + ' pending · all years');
+  }
+  function yearSetup() {
+    form(
+      'New calendar year',
+      [['year', 'Year', 'number', { min: 2000, max: 2099, required: true }]],
+      { year: Number(year) + (ctx.data.years?.[year] ? 1 : 0) },
+      async (v) => {
+        if (ctx.data.years?.[v.year]) throw Error('That year already exists.');
+        draft.stage(v.year, empty());
+        tab = 'Year setup';
+        changeYear(v.year);
+      },
+      'Create year',
+    );
+  }
+  function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
+    const fields = eventColumns.map(([k, l]) => [
+      k,
+      l,
+      {
+        start: 'date',
+        end: 'date',
+        from: 'time',
+        to: 'time',
+        notes: 'area',
+        parentDetails: 'area',
+        lane: current.lanes,
+        audience: ['Staff', 'Staff and parents'],
+      }[k] || 'text',
+    ]);
+    fields.splice(
+      fields.findIndex(([k]) => k === 'lane') + 1,
+      0,
+      ...shiftFields(current),
+      ...tagFields(current, row),
+    );
+    const initial = row ? { ...row, notes: eventNotes(row) } : {
+      shift,
+      start: date,
+      end: date,
+      lane,
+      audience: 'Staff',
+    };
+    fields.push(['hidden', 'Keep hidden from publication', 'checkbox']);
+    const inputs = form(
+      row ? 'Edit event' : 'Add event', fields, initial,
+      (v) => save((y) => {
+        // Do not unhide other occurrences when editing a visible series member.
+        if (!v.hidden && !row?.hidden) delete v.hidden;
+        v.notes = editedNotes(row, v.notes);
+        y.events = editOccurrences(y.events, year, row, v, repeat.read());
+      }),
+      'Apply changes',
+    );
+    const repeat = repeatEditor(inputs, current.events, year, row);
+    bindShift(inputs, current, initial.shift, !!row);
+    inputs.title.closest('dialog').classList.add('cal-editor');
+    inputs.title.required = true;
+    inputs.title.maxLength = 200;
+    inputs.venue.maxLength = 160;
+    inputs.parentText.maxLength = 500;
+    inputs.notes.maxLength = 2000;
+    if (row) {
+      const del = button(
+        'Delete',
+        () => {
+          inputs.title.closest('dialog').close();
+          remove('events', row, repeat.scope.value);
+        },
+        'danger',
+      );
+      inputs.title.closest('form').querySelector('.buttons').prepend(del);
+    }
+    inputs.parentDetails.maxLength = 2000;
+    inputs.parentDetails.rows = 4;
+    inputs.parentDetails.placeholder = 'Shown on the parent calendar.';
+    inputs.notes.placeholder = 'Editors only.';
+    function audienceChanged() {
+      const staff = inputs.audience.value === 'Staff';
+      for (const field of [inputs.parentText, inputs.parentDetails]) field.closest('label').hidden = staff;
+      inputs.parentText.required = !staff;
+    }
+    inputs.audience.onchange = audienceChanged;
+    audienceChanged();
+    if (ctx.venues?.length) {
+      const list = el('datalist');
+      list.id = 'event-venues';
+      for (const room of ctx.venues) list.append(new Option(room.name, room.unit));
+      inputs.venue.after(list);
+      inputs.venue.setAttribute('list', list.id);
+    }
+  }
+  function term(row) {
+    form(
+      'School term',
+      [
+        ['name', 'Name'],
+        ['start', 'First day', 'date'],
+        ['end', 'Last day', 'date'],
+        ['weekZero', 'First week is week zero', 'checkbox'],
+      ],
+      row || { start: selectedDate(), end: selectedDate() },
+      (v) =>
+        save((y) => {
+          if (row)
+            Object.assign(
+              y.terms.find((t) => t.id === row.id),
+              v,
+            );
+          else y.terms.push({ ...v, id: crypto.randomUUID() });
+        }),
+      'Apply changes',
+    );
+  }
+  function remove(key, row, scope = 'one') {
+    if (key === 'events' && row.seriesId) {
+      const count = ctx.data.years[year].events.filter((e) => e.seriesId === row.seriesId).length;
+      form(
+        'Delete ' + row.title + '?',
+        [['scope', 'Delete', scopes.map(([id, label]) => [id, id === 'all' ? label + ' (' + count + ')' : label])]],
+        { scope },
+        (v) => save((y) => {
+          y.events = y.events.filter((e) => v.scope === 'all' ? e.seriesId !== row.seriesId : e.id !== row.id);
+        }),
+        'Delete',
+      );
+      return;
+    }
+    confirmAction('Delete ' + (row.name || row.title) + '?', 'This changes the draft only.', 'Delete', () =>
+      save((y) => {
+        y[key] = y[key].filter((e) => e.id !== row.id);
+      }),
+    );
+  }
+  function relocate(event, destination, patch) {
+    const current = ctx.data.years[year];
+    async function apply(values) {
+      const latest = ctx.data.years[year];
+      const source = latest.events.find((e) => e.id === event.id);
+      if (!source || JSON.stringify(source) !== JSON.stringify(event))
+        throw Error('This event changed. Reopen it and try again.');
+      const target = relocatedEvent(latest, source, values);
+      if (!target) return;
+      const copy = target.id !== source.id;
+      await save(
+        (y) => {
+          if (copy) y.events.push(target);
+          else y.events[y.events.findIndex((e) => e.id === source.id)] = target;
+        },
+        (copy ? 'Copied' : 'Moved') + ' to ' + target.start + ' · ' + target.lane + '.',
+        () => patch?.(source, target),
+      );
+    }
+    if (destination) return apply(destination).catch((error) => ctx.status(error.message));
+    const inputs = form(
+      'Move or copy ' + event.title,
+      [
+        ['action', 'Action', ['Move', 'Copy']],
+        ['date', 'Date', 'date', { required: true, min: year + '-01-01', max: year + '-12-31' }],
+        ['lane', 'Category', current.lanes],
+        ...shiftFields(current),
+      ],
+      { action: 'Move', date: event.start, lane: event.lane },
+      apply,
+      'Apply',
+    );
+    bindShift(inputs, current, event.shift);
+  }
+  function parentPublishing(events) {
+    board.render('Parent publishing', [...events].sort(eventOrder), [
+      ['start', 'Date'],
+      ['title', 'Staff event'],
+      [
+        'audience',
+        'Clone to parent',
+        (e) => {
+          if (e.hidden) return el('small', 'Hidden from publication');
+          const active = e.audience === 'Staff and parents';
+          const toggle = button(
+            active ? 'Yes' : 'No',
+            () => {
+              form(
+                'Parent event',
+                [
+                  ['audience', 'Audience', ['Staff', 'Staff and parents']],
+                  ['parentText', 'Parent title', 'text', { maxLength: 500 }],
+                  ['parentDetails', 'Parent details', 'area', { maxLength: 2000, rows: 4 }],
+                ],
+                {
+                  ...e,
+                  audience: 'Staff and parents',
+                  parentText: e.parentText || '',
+                },
+                (v) =>
+                  save((y) => {
+                    const entry = y.events.find((item) => item.id === e.id);
+                    if (v.audience === 'Staff') v.parentText = v.parentDetails = '';
+                    else if (!v.parentText) throw Error('Enter the parent event title.');
+                    Object.assign(entry, v);
+                  }),
+                'Apply changes',
+              );
+            },
+            active ? 'cal-parent-toggle primary' : 'cal-parent-toggle',
+          );
+          toggle.setAttribute('aria-pressed', String(active));
+          toggle.setAttribute('aria-haspopup', 'dialog');
+          toggle.title = 'Edit parent visibility and details for ' + e.title;
+          toggle.setAttribute('aria-description', toggle.title);
+          return toggle;
+        },
+      ],
+      ['parentText', 'Parent title'],
+      ['parentDetails', 'Parent details'],
+    ]);
+  }
+  function renderYearBar() {
+    const years = ctx.data.years || {};
+    yearBar.replaceChildren(
+      pick('Calendar year', [...new Set([...Object.keys(years), year])].sort().reverse(), year, changeYear),
+    );
+    if (admin) yearBar.append(button('New year', yearSetup));
+    renderDraftActions();
+    if (editor) publicationActions(publicationBar, ctx, year, draw, (target) => {
+      tab = 'Google calendars';
+      draw(false, target);
+    });
+  }
+  function draw(jump = false, reviewTarget) {
+    const years = ctx.data.years || {};
+    const current = years[year] || empty();
+    const { terms, events, lanes } = current;
+    const viewKey = [year, tab, list].join('/');
+    const prev = root.querySelector('.sheet-scroll');
+    const initial = !lastView;
+    const top = !jump && lastView === viewKey ? prev?.scrollTop : undefined;
+    const left = prev?.scrollLeft ?? 0;
+    lastView = viewKey;
+    root.dataset.view = tab === 'Events' && !list ? 'days' : tab === 'Weekly view' ? 'weeks' : 'list';
+    const tabs = [
+      'Events',
+      'Weekly view',
+      'Stats',
+      'Glossary',
+      ...(parentEditor ? ['Parent publishing'] : []),
+      'Parent view',
+      ...(ctx.data.calendars ? ['Google calendars'] : []),
+      ...(editor ? ['Submissions'] : canPropose ? ['My submissions'] : []),
+      ...(editor ? ['Published'] : []),
+      ...(admin ? ['Year setup', 'Conditional Formatting'] : []),
+    ];
+    const tabScroll = board.tabs.scrollLeft;
+    board.tabs.replaceChildren(
+      ...tabs.map((name) =>
+        button(
+          name,
+          () => {
+            tab = name;
+            draw();
+          },
+          tab === name ? 'primary' : '',
+        ),
+      ),
+    );
+    board.tabs.scrollLeft = tabScroll;
+    const active = board.tabs.querySelector('.primary');
+    if (active) {
+      active.setAttribute('aria-current', 'page');
+      const selectedRect = active.getBoundingClientRect(),
+        tabsRect = board.tabs.getBoundingClientRect();
+      if (selectedRect.left < tabsRect.left || selectedRect.right > tabsRect.right)
+        board.tabs.scrollLeft += selectedRect.left - tabsRect.left;
+    }
+    const tools = board.tools;
+    tools.replaceChildren();
+    renderYearBar();
+    if (draft.dirty && ['Google calendars', 'Submissions'].includes(tab)) {
+      board.render(tab, [], [['info', 'Save or discard your calendar changes before continuing.']]);
+      return;
+    }
+    if (tab === 'Google calendars') return calendarControls({ board, ctx, year, draw, reviewTarget });
+    if (tab === 'Submissions' || tab === 'My submissions') {
+      tools.append(button('Propose event', () => propose()));
+      return submissions();
+    }
+    if (tab === 'Glossary' || tab === 'Conditional Formatting')
+      return calendarSettings({ board, year, current, admin, save, tab, ctx });
+    if (tab === 'Parent publishing') return parentPublishing(events);
+    if (tab === 'Year setup') {
+      tools.append(
+        button('Add term', () => term(), 'primary'),
+        button('Import planning year', () => importYear(year, current, save)),
+        button('Split shifts', () => editShifts(current, save)),
+        button('Edit categories', () =>
+          form(
+            'Categories',
+            [['lanes', 'One category per line', 'area', { rows: 10 }]],
+            { lanes: lanes.join('\n') },
+            (v) =>
+              save((y) => {
+                y.lanes = v.lanes
+                  .split('\n')
+                  .map((x) => x.trim())
+                  .filter(Boolean);
+              }),
+            'Apply changes',
+          ),
+        ),
+      );
+      board.render(
+        'School terms',
+        [...terms].sort((a, b) => a.start.localeCompare(b.start)),
+        [
+          ['name', 'Term'],
+          ['start', 'First day'],
+          ['end', 'Last day'],
+          [
+            'actions',
+            'Actions',
+            (r) =>
+              actions(
+                button('Edit', () => term(r)),
+                button('Delete', () => remove('terms', r), 'danger'),
+              ),
+          ],
+        ],
+      );
+      return;
+    }
+    if (tab === 'Stats') {
+      tools.append(
+        button(totals ? 'Event frequency' : 'Category totals', () => {
+          totals = !totals;
+          draw();
+        }),
+      );
+      if (!totals) {
+        const groups = new Map();
+        for (const event of [...events].sort(eventOrder)) {
+          const id = event.title.trim().replace(/\s+/g, ' ').toLowerCase();
+          if (!groups.has(id))
+            groups.set(id, {
+              id,
+              title: event.title,
+              first: event.start,
+              count: 0,
+              lanes: new Set(),
+            });
+          const row = groups.get(id);
+          row.count++;
+          row.last = event.start;
+          row.lanes.add(event.lane);
+        }
+        board.render(
+          'Event frequency',
+          [...groups.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title)),
+          [
+            ['title', 'Event'],
+            ['count', 'Count'],
+            ['first', 'First'],
+            ['last', 'Last'],
+            ['lanes', 'Categories', undefined, (r) => [...r.lanes].join(', ')],
+          ],
+        );
+        return;
+      }
+      board.render(
+        'Calendar stats',
+        lanes.map((lane, id) => {
+          const rows = events.filter((e) => e.lane === lane);
+          return {
+            id,
+            lane,
+            total: rows.length,
+            parents: rows.filter((e) => e.audience !== 'Staff').length,
+            days: new Set(rows.map((e) => e.start)).size,
+          };
+        }),
+        [
+          ['lane', 'Category'],
+          ['total', 'Events'],
+          ['parents', 'Parent events'],
+          ['days', 'Distinct start dates'],
+        ],
+      );
+      return;
+    }
+    const canEdit = editor && (admin || !!years[year]);
+    let filteredDate;
+    if (tab === 'Events') {
+      if (canPropose) tools.append(button('Propose event', () => propose(filteredDate), 'primary'));
+      if (canEdit)
+        tools.append(button('Add event', () => editEvent(ctx.data.years?.[year] || current, null, filteredDate), 'primary'));
+      tools.append(
+        button(list ? 'Grid' : 'List', () => {
+          list = !list;
+          draw();
+        }),
+      );
+    }
+    if (tab === 'Weekly view' || (tab === 'Events' && !list)) {
+      const weekly = tab === 'Weekly view';
+      const search = el('input'),
+        count = el('small');
+      search.type = 'search';
+      search.placeholder = 'Find date';
+      search.setAttribute('aria-label', 'Find date');
+      search.title = 'DD/MM, MM/YYYY or DD/MM/YYYY';
+      search.value = query;
+      const render = (top) => {
+        const latest = ctx.data.years?.[year] || current;
+        const rows = calendarGrid({
+          board,
+          year,
+          current: { ...latest, events: [...latest.events].sort(eventOrder) },
+          weekly,
+          query,
+          editor: canEdit,
+          admin,
+          save,
+          onAdd: canEdit
+            ? (date, lane, shift) => editEvent(ctx.data.years?.[year] || current, null, date, lane, shift)
+            : canPropose
+              ? propose
+              : null,
+          onEdit: (row) => editEvent(ctx.data.years?.[year] || current, row),
+          onDrop: relocate,
+        });
+        if (!weekly) filteredDate = query && rows.length ? rows[0].id : undefined;
+        if (!weekly) count.textContent = query ? rows.length + (rows.length === 1 ? ' day' : ' days') : '';
+        const scroller = root.querySelector('.sheet-scroll');
+        const key = weekly ? monday(selectedDate()) : selectedDate();
+        const target = scroller.querySelector('[data-row="' + key + '"]');
+        const offset = target
+          ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+          : 0;
+        scroller.scrollTop = top ?? Math.max(0, offset - 58);
+        scroller.scrollLeft = top === undefined ? 0 : left;
+        // Centre once within the scrollable portion, leaving the date visible even in a tall week.
+        const cell = initial && weekly && scroller.querySelector('[aria-current="date"]')?.closest('td');
+        if (cell) {
+          const rect = cell.getBoundingClientRect();
+          const viewport = scroller.getBoundingClientRect();
+          const header = scroller.querySelector('thead').offsetHeight;
+          const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
+          scroller.scrollTop += rect.top - viewport.top - header - Math.max(0, (scroller.clientHeight - header - rect.height) / 2);
+          scroller.scrollLeft += rect.left - viewport.left - (scroller.clientWidth + pinned - rect.width) / 2;
+        }
+      };
+      if (weekly) {
+        tools.append(
+          button('‹ Week', () => changeDate(plusDays(monday(selectedDate()), -7))),
+          dateControl('Week containing', selectedDate(), changeDate),
+          button('Week ›', () => changeDate(plusDays(monday(selectedDate()), 7))),
+          button('Print / Save PDF', () => window.print()),
+        );
+      } else {
+        search.oninput = () => {
+          query = search.value;
+          render(query ? 0 : undefined);
+        };
+        tools.append(
+          search,
+          button('Clear', () => {
+            search.value = '';
+            search.oninput();
+            search.focus();
+          }),
+          count,
+        );
+      }
+      tools.append(
+        button('Today', () => {
+          query = '';
+          changeDate(today());
+        }),
+      );
+      if (canEdit) tools.append(el('small', 'Drag to move · Ctrl or Option + drag to copy', 'cal-drag-hint'));
+      render(top);
+      return;
+    }
+    const parents = tab === 'Parent view',
+      published = tab === 'Published';
+    const rows = (published ? current.published?.events || [] : events)
+      .filter((e) => !parents || (!e.hidden && e.audience === 'Staff and parents'))
+      .map(e => parents && e.staffVenueOnly ? { ...e, venue: '' } : e)
+      .sort(eventOrder);
+    const fields = eventColumns.filter(([k]) =>
+      parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),
+    );
+    const display = published ? current.published || empty() : current;
+    const columns = [...eventColumns];
+    if (!parents) {
+      const formatter = calendarFormatter(display);
+      const index = fields.findIndex(([k]) => k === 'title');
+      fields[index] = [
+        'title',
+        labels.title,
+        (event) => {
+          const node = el('span', event.title);
+          formatter.event(node, event);
+          return node;
+        },
+      ];
+      if (display.glossary?.length || rows.some((e) => e.tag)) columns.push(['tag', 'Tag']);
+      if (display.shifts?.length) columns.push(['shift', 'Shift', undefined, (e) => shiftLabel(display, e)]);
+      fields.push(...columns.slice(eventColumns.length));
+    }
+    const options = {};
+    if (editor && !parents && !published && (admin || years[year])) {
+      const notesIndex = fields.findIndex(([key]) => key === 'notes');
+      fields[notesIndex] = ['notes', labels.notes, undefined, eventNotes];
+      fields.push([
+        'actions',
+        'Actions',
+        (r) =>
+          actions(
+            button('Edit', () => editEvent(current, r)),
+            button('Delete', () => remove('events', r), 'danger'),
+          ),
+      ]);
+      options.hint =
+        'Use YYYY-MM-DD dates and 24 hour times as text. An exact match on date, start time and title updates that event.';
+      options.applyLabel = 'Apply events';
+      options.previewText = 'Apply imported events locally. Select Save to commit. Omitted events remain.';
+      options.validate = (matrix) => matrix;
+      options.onImport = (matrix) =>
+        save((y) => {
+          for (const row of matrix) {
+            const data = Object.fromEntries(columns.map(([k], i) => [k, row[i]]));
+            if (data.shift) {
+              const value = data.shift;
+              data.shift = ['PM_I', 'PM_II', 'BOTH'].find(
+                (shift) => shiftLabel(y, { lane: data.lane, shift }) === value,
+              );
+              if (!data.shift)
+                throw Error('Unknown shift for ' + data.title + '. Use the configured shift label.');
+            }
+            if (data.audience === 'Staff') data.parentDetails = '';
+            const matches = y.events.filter(
+              (e) => e.start === data.start && e.from === data.from && e.title === data.title,
+            );
+            if (matches.length > 1) throw Error('Ambiguous event ' + data.title);
+            if (matches.length) Object.assign(matches[0], data, { notes: editedNotes(matches[0], data.notes) });
+            else y.events.push({ id: crypto.randomUUID(), ...data });
+          }
+        });
+    }
+    board.render('Calendar ' + tab, rows, fields, options);
+  }
+  // The sheet measures and fixes its column widths on first render.
+  const styles = document.querySelector('#calendar-styles');
+  const start = () => {
+    if (board.tabs.isConnected) draw();
+  };
+  if (styles.sheet) start();
+  else {
+    styles.addEventListener('load', start, { once: true });
+    styles.addEventListener('error', start, { once: true });
+  }
+  return {
+    ...board,
+    refresh: draw,
+    destroy() {
+      root.classList.remove('calendar-app');
+      delete root.dataset.view;
+      yearBar.remove();
+      publicationBar.remove();
+      board.destroy();
+    },
+  };
+}

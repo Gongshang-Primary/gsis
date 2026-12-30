@@ -1,0 +1,143 @@
+.contacts-diy,
+.contacts-signature {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.diy-workbook,
+.personal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.personal-actions {
+  margin: 12px 0;
+}
+
+.contacts-diy {
+  width: 38rem;
+}
+.contacts-diy .sheet-grid {
+  width: 100% !important;
+  table-layout: fixed;
+}
+.contacts-diy .sheet-grid th[data-field='field']:not(.sheet-folded) {
+  width: 36% !important;
+}
+.contacts-diy .sheet-grid th[data-field='value']:not(.sheet-folded) {
+  width: auto !important;
+}
+.contacts-diy td[data-field='field'] {
+  font-weight: 600;
+}
+.contacts-diy .sheet-grid td input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #b7ccdb;
+  border-radius: 4px;
+  background: white;
+}
+.contacts-diy input:read-only {
+  color: #536c80;
+}
+.contacts-diy .sheet-grid input.modified {
+  border-color: var(--accent);
+  background: #f0faf8;
+}
+.contacts-diy .sheet-grid input[aria-invalid='true'] {
+  border-color: #ae2336;
+  background: #fff5f4;
+}
+
+.contacts-signature {
+  width: 900px;
+  overflow-wrap: anywhere;
+}
+.signature-preview {
+  border: 1px solid #c7d7e3;
+  width: fit-content;
+  max-width: 100%;
+}
+.signature-preview p {
+  padding: 12px;
+}
+.signature-identity {
+  display: none;
+}
+.contacts-signature canvas,
+.contacts-signature img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.contacts-signature h2 {
+  margin: 1.6rem 0 0.6rem;
+  font-size: 1.2rem;
+}
+.contacts-signature details {
+  border-bottom: 1px solid #c7d7e3;
+}
+.contacts-signature summary {
+  cursor: pointer;
+  padding: 12px;
+  background: #eaf3f9;
+  font-weight: 600;
+}
+.contacts-signature summary:hover {
+  background: #d7e9f3;
+}
+.contacts-signature ol {
+  list-style-position: outside;
+  padding-inline-start: 2rem;
+  margin: 0;
+}
+.contacts-signature li {
+  padding: 16px 0;
+}
+.contacts-signature li + li {
+  border-top: 1px solid #d9e4ed;
+}
+.contacts-signature li::marker {
+  color: var(--accent);
+  font-weight: bold;
+}
+.contacts-signature h3 {
+  margin: 0 0 4px;
+  font-size: 1.08rem;
+}
+.contacts-signature a {
+  color: #005e90;
+}
+.contacts-signature img {
+  max-height: 360px;
+  margin: 10px 0;
+  border: 1px solid #c7d7e3;
+  cursor: zoom-in;
+}
+
+@media (max-width: 600px) {
+  .signature-identity {
+    display: grid;
+    gap: 2px;
+    border-top: 1px solid #c7d7e3;
+    background: #f5f8fa;
+  }
+  .diy-workbook {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .contacts-diy .personal-actions .primary {
+    margin-left: auto;
+  }
+  .personal-actions button,
+  .contacts-diy .sheet-grid th button {
+    min-height: 44px;
+  }
+  .contacts-diy .sheet-grid td input:not([type='checkbox'], [type='radio']) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .contacts-signature ol {
+    padding-inline-start: 1.5rem;
+  }
+}

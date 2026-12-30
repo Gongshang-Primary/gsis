@@ -1,0 +1,236 @@
+import { button, el, modal } from './ui.js';
+import { actions } from './suite-calendar-ui.js';
+import { plannedChanges } from './suite-calendar-google.js';
+const labels = { school: 'School calendar', parent: 'Parent calendar' };
+const when = (time) =>
+  time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
+const details = (event, parent) =>
+  [event.summary, when(event.start), when(event.end), event.location, parent && event.description]
+    .filter(Boolean)
+    .join(' · ');
+
+export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
+  const { calendars, years, lastSync } = ctx.data;
+  const admin = ctx.user.role === 'admin';
+  const canSync = admin || ctx.user.role === 'power';
+  const published = years?.[year]?.published;
+  const data = Object.entries(labels).map(([id, label]) => ({
+    key: id,
+    label,
+    ...calendars[id],
+    count: published
+      ? published.events.filter((e) => id === 'school' || e.audience === 'Staff and parents').length
+      : 'Unpublished',
+    last: lastSync?.[id]
+      ? lastSync[id].year +
+        ' · ' +
+        lastSync[id].completed +
+        ' of ' +
+        lastSync[id].count +
+        ' · ' +
+        new Date(lastSync[id].at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })
+      : 'No V2 sync recorded',
+  }));
+  function settings() {
+    const m = modal('Calendar settings', true);
+    m.add(
+      el(
+        'p',
+        'Paste a Google Calendar subscription URL or a shared calendar ID. Saving settings never sends events. Use separate destinations for school and parents.',
+      ),
+    );
+    const fields = data.map((r) => {
+      const input = m.field(r.label, r.url);
+      input.disabled = !!ctx.data.usedTargets?.[r.key];
+      if (input.disabled)
+        m.add(el('small', 'This destination has a sync history. Reconcile existing links before moving it.'));
+      return [r.key, input];
+    });
+    m.submit('Save settings', async () => {
+      await ctx.save({
+        calendarControl: { action: 'settings', ...Object.fromEntries(fields.map(([k, f]) => [k, f.value])) },
+      });
+      draw();
+      ctx.status('Calendar links saved. No events sent.');
+    });
+    m.show();
+  }
+  function preview(r) {
+    const m = modal('Review ' + r.label.toLowerCase() + ' · ' + year, true);
+    const destination = { target: r.key, year };
+    const state = el('p', 'Helper is reading Google Calendar. No changes sent.');
+    const wrap = el('div', null, 'sheet-scroll');
+    wrap.style.maxHeight = '43vh';
+    const remove = el('input');
+    remove.type = 'checkbox';
+    remove.style.width = 'auto';
+    const label = el('label');
+    label.append(remove, 'Include removal of V2 events missing from this publication');
+    label.hidden = true;
+    if (years[year].visible === false)
+      m.add(el('p', 'Hidden from teachers in GSiS. Google sync uses the last publication. Hiding a year does not remove Google events.'));
+    const scope = el('select');
+    const selection = el('label', 'Sync selection ');
+    selection.append(scope);
+    selection.hidden = true;
+    scope.style.maxWidth = '100%';
+    m.add(state, label, selection, wrap);
+    const check = el('input');
+    check.type = 'checkbox';
+    check.style.width = 'auto';
+    const confirm = el('label');
+    confirm.append(check, 'I verified the destination and the selected changes.');
+    confirm.hidden = true;
+    m.add(confirm);
+    let changes = [],
+      planned = [],
+      reviewId,
+      name = '';
+    const submit = m.error.nextElementSibling;
+    const send = () => submit.lastElementChild;
+    check.onchange = () => {
+      send().disabled = !reviewId || !check.checked || !planned.length;
+    };
+    const selectionIndex = () => scope.value === '' ? undefined : Number(scope.value);
+    function options() {
+      const previous = scope.value;
+      scope.replaceChildren(new Option('Next batch (up to 50 changes)', ''));
+      changes.forEach((c, index) => {
+        if (plannedChanges([c], remove.checked).length) {
+          const item = c.event || c.before;
+          scope.add(new Option(c.action + ' · ' + when(item.start) + ' · ' + item.summary, String(index)));
+        }
+      });
+      if (previous && [...scope.options].some(o => o.value === previous)) scope.value = previous;
+      selection.hidden = scope.options.length < 2;
+      refresh();
+    }
+    function refresh() {
+      const syncable = changes.filter(
+        (c) => c.action === 'Update' || c.action === 'Create' || (remove.checked && c.action === 'Remove'),
+      );
+      const index = selectionIndex();
+      const shown = index === undefined ? changes : [changes[index]];
+      planned = plannedChanges(shown, remove.checked);
+      state.textContent =
+        r.label +
+        ' · ' +
+        name +
+        ' · ' +
+        r.id +
+        ' · ' +
+        planned.length +
+        ' of ' +
+        syncable.length +
+        ' changes selected. Existing external events are preserved. All day end dates are exclusive.';
+      const table = el('table', null, 'sheet-grid');
+      const head = table.createTHead().insertRow();
+      for (const title of ['Action', 'Google event now', 'Published event']) head.append(el('th', title));
+      const body = table.createTBody();
+      for (const c of shown) {
+        const tr = body.insertRow();
+        const action = planned.includes(c)
+          ? c.action
+          : ['Update', 'Create', 'Remove'].includes(c.action)
+            ? 'Skipped · ' + c.action
+            : c.action;
+        for (const text of [
+          action,
+          c.before ? details(c.before, r.key === 'parent') : '',
+          c.action !== 'Remove' ? details(c.event, r.key === 'parent') : '',
+        ])
+          tr.append(el('td', text));
+      }
+      wrap.replaceChildren(table);
+      check.checked = false;
+      confirm.hidden = !planned.length;
+      check.onchange();
+    }
+    remove.onchange = options;
+    scope.onchange = refresh;
+    m.submit('Sync selected changes', async () => {
+      if (!check.checked || !planned.length || !reviewId)
+        throw Error('Review the changes and tick the confirmation box first.');
+      const request = { operation: 'apply', ...destination, reviewId, remove: remove.checked };
+      if (selectionIndex() !== undefined) request.only = selectionIndex();
+      scope.disabled = true;
+      // Never retry a possibly applied batch without a fresh preview.
+      reviewId = null;
+      check.disabled = remove.disabled = true;
+      send().hidden = true;
+      submit.firstElementChild.textContent = 'Close';
+      state.textContent = 'Helper is syncing ' + planned.length + ' changes to ' + r.label + '.';
+      let result;
+      try {
+        result = await ctx.helperSync(request);
+      } catch (error) {
+        state.textContent = 'Sync outcome unconfirmed. Refresh and review again before retrying.';
+        throw error;
+      }
+      draw();
+      const { completed, count, error } = result;
+      if (count !== planned.length || !Number.isInteger(completed) || completed < 0 || completed > count)
+        throw Error('Unexpected sync receipt. Refresh and review again.');
+      const receipt = completed + ' of ' + count + ' changes confirmed · ' + r.label + ' ' + year;
+      ctx.status(receipt);
+      state.textContent = receipt;
+      if (error || completed !== count) throw Error((error || 'Incomplete batch.') + ' Review again.');
+    });
+    send().disabled = true;
+    m.show();
+    ctx.helperSync({ operation: 'preview', ...destination })
+      .then((result) => {
+        if (!wrap.isConnected) return;
+        if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
+        reviewId = result.reviewId;
+        name = result.name || r.id;
+        changes = result.rows.sort(
+          (a, b) => Number(a.action === 'Unchanged') - Number(b.action === 'Unchanged'),
+        );
+        label.hidden = !changes.some((c) => c.action === 'Remove');
+        options();
+      })
+      .catch((err) => {
+        state.textContent = err.message + ' No changes sent.';
+      });
+  }
+  const fields = [
+    ['label', 'Destination'],
+    [
+      'url',
+      'Subscription',
+      (r) => {
+        const a = el('a', 'Open ' + r.label.toLowerCase());
+        a.href = r.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        return a;
+      },
+    ],
+    ['count', 'Published events · ' + year],
+  ];
+  if (admin) board.tools.append(button('Calendar settings', settings));
+  if (canSync) {
+    fields.push(
+      ['last', 'Last sync batch'],
+      [
+        'actions',
+        'Review',
+        (r) => {
+          const b = button('Review ' + r.label.toLowerCase(), () => preview(r));
+          b.disabled = !published;
+          b.title = published ? 'Review changes without sending them.' : 'Publish the selected year first.';
+          return actions(b);
+        },
+      ],
+    );
+    ctx.status(
+      !published
+        ? 'Publish this year before syncing.'
+        : 'Helper syncs published events only. Review each destination separately.',
+    );
+  }
+  board.render('Google calendars', data, fields);
+  const target = data.find((r) => r.key === reviewTarget);
+  if (canSync && published && target) preview(target);
+}

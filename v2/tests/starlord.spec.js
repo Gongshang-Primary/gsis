@@ -1,0 +1,79 @@
+import { test, expect } from '@playwright/test';
+
+test('Original public display, school time, no app chrome or staff details', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1638, height: 594 });
+  await page.clock.setFixedTime(new Date('2026-12-29T05:32:00Z'));
+  await page.route('**/api/board', (route) =>
+    route.fulfill({ json: { ok: true, date: '2026-12-29', bookings: [] } }),
+  );
+  await page.goto('/v2/starlord/');
+  await expect(page.locator('.empty-past')).toHaveText('No past or returned bookings yet.');
+  await expect(page.locator('.empty-card')).toHaveText('No active or upcoming bookings for today.');
+  await expect(page.locator('#feedStatus')).toHaveText('Updated 13:32');
+  await expect(page.locator('#currentDayLabel')).toHaveText('Tuesday');
+  await expect(page.locator('#currentDateTime')).toHaveText('29 Dec 2026, 13:32');
+  await expect(page.locator('img.wordmark')).toHaveJSProperty('complete', true);
+  expect(await page.locator('img.wordmark').evaluate((i) => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('button,nav,#account')).toHaveCount(0);
+  await expect(page.locator('.top-banner')).toHaveCSS('display', 'flex');
+  await page.screenshot({ path: info.outputPath('empty.png') });
+});
+test('School equipment is displayed on collection, late and return, without borrower data', async ({
+  page,
+  baseURL,
+}, info) => {
+  const get = async (app) => (await page.request.get('/v2/' + app + '/api/state')).json();
+  const update = async (app, data) => {
+    const { revision } = await get(app);
+    const res = await page.request.post('/v2/' + app + '/api/save', {
+      headers: { Origin: new URL(baseURL).origin },
+      data: { revision, expectedActor: 'admin@gsps.edu.sg', data },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    return res.json();
+  };
+  const sign = async () => (await page.request.get('/v2/starlord/api/board')).json();
+  const { date } = await sign();
+  let result = await update('overlord', {
+    action: 'item',
+    name: 'iPad 33',
+    cart: 'Test Cart',
+    capacity: 30,
+    location: 'Store',
+    buffer: 0,
+    enabled: true,
+  });
+  const item = result.data.items.at(-1).id;
+  result = await update('lord', {
+    action: 'book',
+    item,
+    requested: 7,
+    date,
+    from: '08:00',
+    to: '09:00',
+    className: '3CL1',
+    subject: 'CL',
+    notes: 'NEVER ON SIGN',
+  });
+  const id = result.data.bookings.at(-1).id;
+  expect(JSON.stringify(await sign())).not.toMatch(/NEVER ON SIGN|owner|@gsps|email|notes|admin/i);
+  const show = async (time, selector) => {
+    await page.clock.setFixedTime(new Date(date + 'T' + time + ':00+08:00'));
+    await page.goto('/v2/starlord/');
+    await expect(page.locator(selector).filter({ hasText: 'Test Cart' })).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('NEVER ON SIGN');
+  };
+  await show('07:00', '.tile.upcoming');
+  await show('08:30', '.tile.now');
+  await expect(page.locator('.tile.now').filter({ hasText: 'Test Cart' })).toContainText('3CL1');
+  await expect(page.locator('.tile.now').filter({ hasText: 'Test Cart' })).toContainText(
+    'Loan ' + id.slice(0, 8).toUpperCase(),
+  );
+  await update('lord', { action: 'collect', id, [item]: 7 });
+  await show('09:10', '.tile.collected');
+  await expect(page.locator('.tile-media img').first()).toHaveAttribute('src', 'device-ipad.webp');
+  await show('09:31', '.tile.late');
+  await page.screenshot({ path: info.outputPath('active.png') });
+  await update('lord', { action: 'return', id, [item]: 7 });
+  await show('09:35', '.past-card');
+});

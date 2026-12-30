@@ -1,0 +1,365 @@
+import { bookingEmail, custodyPhotos, proofLabel } from './suite-lord-proof.js';
+import { button, el } from './ui.js';
+import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
+import { loanReference, landing, loanList, bookingForm, bookingWhatsApp } from './suite-lord.js';
+import { dashboard, records } from './suite-overlord.js';
+
+function brand(ctx) {
+  const lord = ctx.module === 'lord';
+  const header = el('header', null, lord ? 'app-header' : 'topbar'),
+    identity = el('div', null, 'header-identity');
+  const home = el('a'),
+    logo = el('img', null, 'school-wordmark'),
+    lockup = el('div', null, 'product-lockup');
+  home.href = '/v2/';
+  home.title = 'GSiS home';
+  logo.src = new URL('./gsps-wordmark.webp', import.meta.url);
+  logo.alt = 'Gongshang Primary School';
+  home.append(logo);
+  lockup.append(
+    el('h1', ctx.module.toUpperCase()),
+    el(
+      'p',
+      lord
+        ? 'Loan Out & Return of Devices'
+        : 'Operations View for Equipment Loans, Oversight, Returns and Device Tracking',
+      'subtitle',
+    ),
+  );
+  identity.append(home, lockup);
+  const controls = el('div', null, 'header-actions');
+  const refresh = button('↻', () => location.reload(), 'icon-button');
+  refresh.title = lord ? 'Start over' : 'Refresh schedule';
+  refresh.setAttribute('aria-label', refresh.title);
+  if (!lord) {
+    const signout = button('Sign out', () => document.getElementById('account')?.click());
+    signout.title = ctx.user.email;
+    controls.append(signout);
+  }
+  controls.append(refresh);
+  header.append(identity, controls);
+  return header;
+}
+
+function when(b) {
+  return b.status === 'Collected' && Date.parse(b.date + 'T' + b.to + ':00+08:00') < Date.now()
+    ? 'Overdue'
+    : b.status;
+}
+const commonFields = [
+  ['name', 'Equipment'],
+  ['date', 'Date'],
+  ['from', 'From'],
+  ['to', 'To'],
+  ['status', 'Status', null, when],
+];
+function bookings(data, day, all) {
+  return (data.bookings || [])
+    .filter((b) => all || b.date === day)
+    .sort((a, b) => (a.date + a.from).localeCompare(b.date + b.from));
+}
+
+// Keep the existing read-only display separate from both signed-in workspaces.
+function signage(root, ctx) {
+  const ui = panel(root, ctx.user.email);
+  let day = today(),
+    all = false;
+  function draw() {
+    ui.tools.replaceChildren(
+      dateControl('Day', day, (v) => {
+        day = v;
+        all = false;
+        draw();
+      }),
+      button(all ? 'Selected day' : 'All dates', () => {
+        all = !all;
+        draw();
+      }),
+      button('Full screen', () => root.requestFullscreen()),
+    );
+    ui.render('Equipment bookings', bookings(ctx.data, day, all), commonFields);
+  }
+  draw();
+  const timer = setInterval(() => {
+    if (!document.hidden) location.reload();
+  }, 120000);
+  return {
+    destroy() {
+      clearInterval(timer);
+      ui.destroy();
+    },
+  };
+}
+
+export function mount(root, ctx) {
+  if (ctx.module === 'starlord') return signage(root, ctx);
+  const lord = ctx.module === 'lord',
+    manager = ['admin', 'power'].includes(ctx.user.role);
+  const canExport = !lord && ctx.user.role === 'admin';
+  let link = document.querySelector('link[data-equipment]');
+  if (!link) {
+    link = el('link');
+    link.rel = 'stylesheet';
+    link.href = new URL('./suite-equipment.css', import.meta.url);
+    link.dataset.equipment = '';
+    document.head.append(link);
+  }
+  document.body.classList.add('equipment', ctx.module);
+  const shell = el('div', null, 'equipment-shell'),
+    main = el('div', null, 'equipment-content');
+  const nav = el('nav', null, 'equipment-nav'),
+    status = el('div', null, 'equipment-status');
+  nav.setAttribute('aria-label', ctx.module.toUpperCase());
+  status.setAttribute('role', 'status');
+  const users = document.querySelector('#suite-actions button:last-child');
+  const connection = document.getElementById('connection');
+  const listener = new MutationObserver(() => (status.textContent = connection.textContent));
+  if (connection) listener.observe(connection, { childList: true, subtree: true, characterData: true });
+  // The wordmark and timeline bars need the module styles before the first paint.
+  if (!link.sheet) {
+    shell.hidden = true;
+    link.addEventListener(
+      'load',
+      () => {
+        shell.hidden = false;
+      },
+      { once: true },
+    );
+    link.addEventListener(
+      'error',
+      () => {
+        link.remove();
+        shell.replaceChildren(
+          el('p', 'Equipment styles could not load.'),
+          button('Reload', () => location.reload()),
+        );
+        shell.hidden = false;
+      },
+      { once: true },
+    );
+  }
+  shell.append(brand(ctx), status, main);
+  root.replaceChildren(shell);
+  const first = lord ? 'Home' : 'Dashboard';
+  let tab = first,
+    day = today(),
+    all = !lord,
+    current,
+    closed = false;
+  function go(next) {
+    tab = next;
+    status.textContent = '';
+    draw();
+    window.scrollTo(0, 0);
+  }
+  async function save(action, values) {
+    await ctx.save({ ...values, action });
+    if (closed) return;
+    if (action === 'book') {
+      day = values.date;
+      tab = values.owner === ctx.user.email ? 'Manage Bookings' : 'Bookings';
+      all = true;
+    }
+    draw();
+    if (action === 'book') window.scrollTo(0, 0);
+    status.textContent = {
+      book: 'Booking confirmed.',
+      collect: 'Collection recorded.',
+      return: 'Return recorded.',
+      cancel: 'Booking cancelled.',
+      item: 'Inventory saved.',
+    }[action];
+    if (action === 'collect' || action === 'return') {
+      const receipt = ctx.data.bookings.find((b) => b.id === values.id);
+      const state = proofLabel(receipt?.proofStatus);
+      if (state) status.textContent += ' Photos · ' + state;
+    }
+  }
+  function edit(row = {}) {
+    form(
+      row.id ? 'Edit asset' : 'Add asset',
+      [
+        ['name', 'Asset name'],
+        ['cart', 'Cart name (optional)'],
+        ['location', 'Collection point'],
+        ['capacity', 'Quantity', 'number', { min: 1, max: 200 }],
+        ['buffer', 'Turnaround minutes', 'number', { min: 0, max: 120 }],
+        ['enabled', 'Available', 'checkbox'],
+      ],
+      { capacity: 1, buffer: 0, enabled: true, ...row },
+      (v) => save('item', { ...v, id: row.id }),
+    );
+  }
+  function custody(b) {
+    const collect = b.status === 'Booked',
+      label = collect ? 'Collect' : 'Return';
+    let remaining = b.requested;
+    const defaults = {},
+      fields = b.items.map((i) => {
+        const max = collect ? i.capacity : i.out - i.returned;
+        defaults[i.id] = collect ? Math.min(max, remaining) : max;
+        remaining -= defaults[i.id];
+        return [i.id, i.name + ' · up to ' + max, 'number', { min: 0, max, required: true }];
+      });
+    let photos;
+    const inputs = form(
+      label + ' · ' + b.name + ' · ' + loanReference(b),
+      fields,
+      defaults,
+      (v) => save(collect ? 'collect' : 'return', {
+        ...v, id: b.id, ...(photos ? { proofs: photos(v) } : {}),
+      }),
+      label,
+    );
+    if (ctx.proofEnabled === true && fields.length) photos = custodyPhotos(b.items, inputs);
+  }
+  function controls(b) {
+    if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
+    return actions(
+      button(b.status === 'Booked' ? 'Collect' : 'Return', () => custody(b)),
+      b.status === 'Booked' &&
+        button(
+          'Cancel',
+          () =>
+            confirmAction(
+              'Cancel booking',
+              b.name + ' · ' + b.date + ' · ' + b.from + ' · ' + b.owner,
+              'Cancel booking',
+              () => save('cancel', { id: b.id }),
+            ),
+          'danger',
+        ),
+    );
+  }
+  function draw() {
+    current?.destroy?.();
+    current = undefined;
+    const area = el('div', null, 'equipment-area');
+    const options = [
+      first,
+      'Bookings',
+      'Inventory',
+      ...(manager ? ['Activity'] : []),
+      ...(canExport && ctx.lordHistory ? ['Notifications'] : []),
+      ...(canExport ? ['REIGN'] : []),
+    ];
+    nav.replaceChildren(
+      ...options.map((name) => {
+        const b = button(name, () => go(name), name === tab ? 'primary' : '');
+        if (name === tab) b.setAttribute('aria-current', 'page');
+        return b;
+      }),
+    );
+    if (ctx.user.role === 'admin' && users?.textContent === 'Users') nav.append(users);
+    const home = lord && tab === 'Home';
+    main.replaceChildren(...(home ? [area, nav] : [nav, area]));
+    shell.classList.toggle(
+      'wide',
+      !lord || ['Bookings', 'Inventory', 'Activity', 'Book Devices'].includes(tab),
+    );
+    const { items = [], events = [] } = ctx.data;
+    if (home) return landing(area, ctx, go);
+    if (lord && tab === 'Book Devices') return bookingForm(area, ctx, { day, manager, save, go });
+    if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go });
+    if (!lord && tab === 'Dashboard') {
+      current = dashboard(area, ctx, {
+        day,
+        controls,
+        change: (v) => {
+          day = v;
+          draw();
+        },
+        inventory: () => go('Inventory'),
+      });
+      return;
+    }
+    if (canExport && tab === 'REIGN') {
+      current = records(area, ctx);
+      return;
+    }
+    area.classList.add('equipment-sheet');
+    current = panel(area, ctx.user.email);
+    const ui = current;
+    if (tab === 'Inventory') {
+      if (!lord && manager) ui.tools.append(button('Add asset', () => edit(), 'primary'));
+      return ui.render('Equipment', items, [
+        ['name', 'Asset'],
+        ['cart', 'Cart'],
+        ['location', 'Collection point'],
+        ['capacity', 'Quantity'],
+        ['buffer', 'Buffer (min)'],
+        ['enabled', 'Available', null, (r) => (r.enabled ? 'Yes' : 'No')],
+        ...(!lord && manager ? [['actions', '', (r) => button('Edit', () => edit(r))]] : []),
+      ]);
+    }
+    if (canExport && tab === 'Notifications') {
+      if (ctx.lordReadiness) {
+        const checks = el('details');
+        checks.append(el('summary', 'Notification readiness'));
+        for (const [label, value] of ctx.lordReadiness)
+          checks.append(el('p', label + ' · ' + value));
+        checks.append(el('p', 'Configured means settings are present. Check the mailbox or Drive to confirm receipt.'));
+        ui.tools.append(checks);
+      }
+      ui.tools.append(el('p', 'Refresh for the latest 100 attempts. Accepted means the provider took the request. Check delivery before resending any entry marked Review.'));
+      return ui.render('Notification history', ctx.lordHistory, [
+        ['at', 'Time', null, (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
+        ['reference', 'Reference'],
+        ['channel', 'Channel'],
+        ['kind', 'Notice', null, (r) => r.kind.replace(/([A-Z])/g, ' $1').toLowerCase()],
+        ['status', 'Outcome'],
+      ]);
+    }
+    if (tab === 'Activity')
+      return ui.render('Equipment activity', events.slice().reverse(), [
+        ['at', 'Time', null, (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
+        ['actor', 'Operator'],
+        ['action', 'Action'],
+        ['detail', 'Details'],
+      ]);
+    ui.tools.append(
+      dateControl('Day', day, (v) => {
+        day = v;
+        all = false;
+        draw();
+      }),
+      button(all ? 'Selected day' : 'All dates', () => {
+        all = !all;
+        draw();
+      }),
+    );
+    if (lord) ui.tools.append(button('Book equipment', () => go('Book Devices'), 'primary'));
+    ui.render('Equipment bookings', bookings(ctx.data, day, all), [
+      ...commonFields,
+      ['reference', 'Reference', null, loanReference],
+      ['className', 'Class / TG or activity'],
+      ['subject', 'Subject'],
+      ['owner', 'Borrower'],
+      ['requested', 'Requested'],
+      [
+        'balance',
+        'Outstanding',
+        null,
+        (b) => b.items?.map((i) => i.name + ' × ' + (i.out - i.returned)).join('\n') || '',
+      ],
+      ['notes', 'Notes'],
+      ...(ctx.proofEnabled || ctx.data.bookings.some((b) => b.proofStatus)
+        ? [['proof', 'Photos', null, (b) => proofLabel(b.proofStatus)]]
+        : []),
+      ...(manager ? [
+        ['receipt', 'Booking email', null, b => b.notice ? bookingEmail(b.notice) : 'No record'],
+        ['waReceipt', 'Booking WhatsApp', null, b => bookingWhatsApp(b.notice)],
+      ] : []),
+      ['actions', '', controls],
+    ]);
+  }
+  draw();
+  return {
+    destroy() {
+      closed = true;
+      listener.disconnect();
+      current?.destroy?.();
+      document.body.classList.remove('equipment', ctx.module);
+    },
+  };
+}

@@ -1,0 +1,96 @@
+const timezone = 'Asia/Singapore';
+
+export function feed(publication, target, year) {
+  if (!publication || !['parent', 'school'].includes(target))
+    throw Error('Select a published year and calendar.');
+  const parent = target === 'parent';
+  return publication.events
+    .filter((e) => !parent || e.audience === 'Staff and parents')
+    .map((e) => {
+      const title = parent ? e.parentText : e.title;
+      if (!title?.trim()) throw Error('A published event is missing its display title.');
+      const date = (d, time) => ({ dateTime: d + 'T' + time + ':00+08:00', timeZone: timezone });
+      return {
+        id: 'gsis2' + target[0] + year + e.id.replaceAll('-', '').toLowerCase(),
+        summary: !parent && e.tag ? '[' + e.tag + '] ' + title : title,
+        ...(parent ? { description: e.parentDetails || '' } : {}),
+        location: parent && e.staffVenueOnly ? '' : e.venue || '',
+        start: e.from ? date(e.start, e.from) : { date: e.start },
+        end: e.to
+          ? date(e.end, e.to)
+          : { date: new Date(Date.parse(e.end) + 86400000).toISOString().slice(0, 10) },
+        extendedProperties: { private: { gsisSource: 'gsis-v2-' + target + '-' + year, gsisKey: e.id } },
+      };
+    });
+}
+
+const stamp = (t) => t?.date || Date.parse(t?.dateTime);
+const sameTime = (x, y) => stamp(x.start) === stamp(y.start) && stamp(x.end) === stamp(y.end);
+const norm = (s) => s?.trim().toLowerCase();
+// Legacy school calendars omitted category prefixes and older birthday
+// entries used different timetable qualifiers. Never claim those Google IDs.
+function legacyTitle(title) {
+  const plain = norm(title)?.replace(/^\[[^\]]+\]\s*/, '');
+  return plain?.startsWith('happy bday ') ? plain.replace(/(?:\s+\([^()]+\))+$/, '') : plain;
+}
+const managed = (item, source) => item.extendedProperties?.private?.gsisSource === source;
+const unsafe = (item) =>
+  item.attendees?.length ||
+  item.attendeesOmitted ||
+  item.recurringEventId ||
+  item.recurrence?.length ||
+  item.locked ||
+  !item.etag;
+export function reviewChanges(wanted, remote, target, year) {
+  const actual = new Map(remote.map((e) => [e.id, e])),
+    planned = new Set(wanted.map((e) => e.id));
+  const source = 'gsis-v2-' + target + '-' + year;
+  const output = [];
+  for (const desired of wanted) {
+    const current = actual.get(desired.id);
+    let action;
+    if (current) {
+      if (
+        !managed(current, source) ||
+        current.extendedProperties.private.gsisKey !== desired.extendedProperties.private.gsisKey ||
+        unsafe(current)
+      )
+        action = 'Protected';
+      else
+        action =
+          sameTime(current, desired) &&
+          current.summary === desired.summary &&
+          (target !== 'parent' || (current.description || '') === desired.description) &&
+          (current.location || '') === desired.location
+            ? 'Unchanged'
+            : 'Update';
+    } else {
+      const existing = remote.find(
+        (r) => norm(r.summary) === norm(desired.summary) && stamp(r.start) === stamp(desired.start),
+      );
+      const legacy = !existing && target === 'school' && remote.some((r) =>
+        !r.extendedProperties?.private?.gsisSource && sameTime(r, desired) &&
+        legacyTitle(r.summary) === legacyTitle(desired.summary));
+      action = existing ? 'Existing external event' : legacy ? 'Legacy title match' : 'Create';
+    }
+    output.push({ action, event: desired, before: current });
+  }
+  for (const r of remote) {
+    const key = r.extendedProperties?.private?.gsisKey;
+    if (
+      !planned.has(r.id) &&
+      managed(r, source) &&
+      typeof key === 'string' &&
+      r.id === 'gsis2' + target[0] + year + key.replaceAll('-', '').toLowerCase()
+    )
+      output.push({ action: unsafe(r) ? 'Protected' : 'Remove', event: r, before: r });
+  }
+  return output;
+}
+
+// Preview and apply must agree on the exact batch and order.
+export function plannedChanges(rows, remove = false) {
+  return rows.filter(({ action }) =>
+    action === 'Create' || action === 'Update' || (remove === true && action === 'Remove'),
+  ).slice(0, 50);
+}

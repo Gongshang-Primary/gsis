@@ -12,33 +12,84 @@ concurrency:
   group: gsis-verify-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Owner 22 Nov 2026: v1-only changes do not run the v0.9 regression shards.
-  # A push is v1-only when every file changed since main is a v1 path or a v1 or
-  # coordination document. Anything else, including shared/, runs every shard.
+  # Compare the whole branch, including both sides of moves across product boundaries.
+  # V1 has its own product workflow. Shared and mixed changes retain the existing shards.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      v1only: ${{ steps.scope.outputs.v1only }}
+      legacy: ${{ steps.scope.outputs.legacy }}
+      v2: ${{ steps.scope.outputs.v2 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
       - id: scope
+        shell: bash
         run: |
-          git fetch --no-tags origin main
           base=$(git merge-base origin/main HEAD)
-          changed=$(git diff --name-only "$base" HEAD)
-          other=$(printf '%s\n' "$changed" | grep -vE '^(v1/|scripts/v1/|tests/v1-|docs/v1/|docs/coordination/|\.github/workflows/v1-)' | grep -v '^$' || true)
-          if [ -n "$changed" ] && [ -z "$other" ]; then v1only=true; else v1only=false; fi
-          echo "v1only=$v1only" >> "$GITHUB_OUTPUT"
-          echo "v1-only change: $v1only"
-          [ -z "$other" ] || printf 'Non-v1 paths:\n%s\n' "$other"
+          git diff --no-renames --name-only -z "$base" HEAD > "$RUNNER_TEMP/changed"
+          v1=false v2=false other=false workflow=false shared=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              v2/*) v2=true ;;
+              v1/*|scripts/v1/*|tests/v1-*|docs/v1/*|docs/coordination/*|.github/workflows/v1-*) v1=true ;;
+              .github/workflows/verify-queue.yml) workflow=true ;;
+              shared/*|calendar-backend/Code.gs|contacts-update/public/index.html|notification-worker/template-contracts.json)
+                other=true shared=true ;;
+              *) other=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed"
+          legacy=true
+          case "$v1:$v2:$other:$workflow" in
+            true:false:false:false|false:true:false:*) legacy=false ;;
+          esac
+          # Changes to inputs read by both suites must pass both.
+          if [[ "$shared" == true || "$workflow" == true ]]; then v2=true; fi
+          printf 'legacy=%s\nv2=%s\n' "$legacy" "$v2" | tee -a "$GITHUB_OUTPUT"
+  v2:
+    name: V2 build and tests
+    needs: scope
+    if: ${{ needs.scope.outputs.v2 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: v2
+    env:
+      TZ: Asia/Singapore
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+      - run: npm ci
+      - name: Prepare Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          browser=$(node -p "require('@playwright/test').chromium.executablePath()")
+          test -x "$browser"
+          echo "CHROMIUM=$browser" >> "$GITHUB_ENV"
+      - name: Build without publishing
+        run: npm run build
+      - name: Check V2 services, Roster scenarios and sign in
+        run: |
+          node --test server/*.test.mjs tests/*.test.mjs
+          node tests/suite-roster.mjs
+          node tests/google-session.mjs
+      - name: Check V2 browser flows
+        run: npm test
   regression-shards:
     name: Regression shard ${{ matrix.shard }}/4
     needs: scope
-    if: ${{ needs.scope.outputs.v1only != 'true' }}
+    if: ${{ needs.scope.outputs.legacy == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -87,24 +138,28 @@ jobs:
           node tests/stapler098h-recovery-browser.cjs
       - name: Run regression shard and all LORD checks
         run: npm test
-  # Preserve the existing required check. Failed, cancelled or skipped shards stay red.
+  # Preserve the required check. A skipped job is valid only when scope excluded it.
   full-suite:
-    needs: [scope, regression-shards]
-    if: ${{ always() }}
+    needs: [scope, regression-shards, v2]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every regression shard
+      - name: Require every selected suite
         env:
-          SHARD_RESULT: ${{ needs.regression-shards.result }}
           SCOPE_RESULT: ${{ needs.scope.result }}
-          V1_ONLY: ${{ needs.scope.outputs.v1only }}
+          LEGACY: ${{ needs.scope.outputs.legacy }}
+          SHARD_RESULT: ${{ needs.regression-shards.result }}
+          V2: ${{ needs.scope.outputs.v2 }}
+          V2_RESULT: ${{ needs.v2.result }}
+        shell: bash
         run: |
-          if [ "$SCOPE_RESULT" = 'success' ] && [ "$V1_ONLY" = 'true' ] && [ "$SHARD_RESULT" = 'skipped' ]; then
-            echo "v1-only change: v0.9 regression shards not required (v1 product workflow covers it)."
-            exit 0
-          fi
-          if [ "$SHARD_RESULT" != 'success' ]; then
-            echo "Regression shards did not all succeed: $SHARD_RESULT" >&2
-            exit 1
-          fi
+          test "$SCOPE_RESULT" = success
+          check_suite() {
+            case "$2:$3" in
+              true:success|false:skipped) echo "$1 $3" ;;
+              *) echo "::error::$1 required=$2 result=$3"; return 1 ;;
+            esac
+          }
+          check_suite "Regression shards" "$LEGACY" "$SHARD_RESULT"
+          check_suite "V2" "$V2" "$V2_RESULT"

@@ -1,0 +1,685 @@
+import { configuredSchoolDay } from './suite-roster-days.mjs';
+// Pure notification planning. No provider calls, writes or tokens generated here.
+// Timing follows shared/roster-operations.js and the V1 final run split.
+import { display, schedule, inspectCapacity, periods } from '../public/suite-roster-policy.js';
+
+const minute = 60000;
+// V0.9 baseline fixture P0=07:00, P1=07:30. Configured day times win.
+export const defaultPeriodStarts = Object.freeze(
+  Object.fromEntries(
+    Array.from({ length: 17 }, (_, p) => [
+      p,
+      String(7 + Math.floor(p / 2)).padStart(2, '0') + ':' + (p % 2 ? '30' : '00'),
+    ]),
+  ),
+);
+const local = (now) => new Date(now + 480 * minute).toISOString();
+const dayStart = (date) => Date.parse(date + 'T00:00:00+08:00');
+const clean = (value) =>
+  String(value ?? '')
+    .replace(/[\s\u0000-\u001f]+/gu, ' ')
+    .trim();
+const email = (value) => clean(value).toLowerCase();
+const dateText = (date) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Singapore',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(dayStart(date));
+const minutes = (now, start) => Math.ceil((start - now) / minute);
+const startMinutes = (raw) => {
+  if (Number.isInteger(raw) && raw >= 0 && raw < 1440) return raw;
+  if (typeof raw === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw))
+    return Number(raw.slice(0, 2)) * 60 + Number(raw.slice(3));
+  return null;
+};
+export function startFor(r, date, starts) {
+  const n = startMinutes(
+    starts?.[r.period] ??
+      starts?.['P' + r.period] ??
+      r.startMinutes ??
+      r.timeStart ??
+      defaultPeriodStarts[r.period],
+  );
+  return n === null ? null : dayStart(date) + n * minute;
+}
+const time = (at) => local(at).slice(11, 16);
+const sorted = (rows) =>
+  rows.slice().sort((a, b) => a.period - b.period || String(a.id).localeCompare(String(b.id)));
+function line(r, date, starts) {
+  const at = startFor(r, date, starts);
+  return clean(
+    [
+      'P' + r.period,
+      at === null ? '' : time(at),
+      r.subject,
+      r.className,
+      r.venue && 'at ' + r.venue,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+}
+function summary(values) {
+  const text = values.map(clean).filter(Boolean).join(' · ');
+  if (text.length <= 750) return text;
+  return text.slice(0, 710) + '… See Roster for the full list.';
+}
+// A renamed teacher or an operational note does not change an assignment.
+// A new class, time, subject, venue or teacher does.
+export const rowKey = (r) =>
+  JSON.stringify([r.period, r.subject, r.className, r.venue || '', r.coverStaffId]);
+const keyFor = (...parts) => parts.map((x) => encodeURIComponent(String(x))).join(':');
+export function rosterChangeDates(data, previous, today) {
+  const dates = new Set();
+  const latest = new Map((data.archive || []).map((r) => [r.date, r.id]));
+  const prior = new Map((previous.archive || []).map((r) => [r.date, r.id]));
+  for (const date of Object.keys(data.days || {})) {
+    if (
+      date >= today &&
+      (data.visibility?.[date] !== previous.visibility?.[date] ||
+        latest.get(date) !== prior.get(date) ||
+        JSON.stringify(data.days[date]) !== JSON.stringify(previous.days?.[date]))
+    )
+      dates.add(date);
+  }
+  return [...dates].sort();
+}
+
+export function noticeDirectory(contacts) {
+  const records =
+    contacts instanceof Map
+      ? [...contacts].map(([id, p]) => ({ id, ...p }))
+      : Array.isArray(contacts)
+        ? contacts
+        : Object.entries(contacts || {}).map(([id, p]) => ({ id, ...p }));
+  const byStaff = new Map(),
+    byEmail = new Map(),
+    byMobile = new Map();
+  const put = (map, k, r) => {
+    if (k) map.set(k, map.has(k) ? null : r);
+  };
+  for (const p of records) {
+    if (!p || p.status === 'Inactive' || [false, 'N'].includes(p.active)) continue;
+    const id = p.staffId || p.id,
+      mail = email(p.email || p.emails?.gsps);
+    const phone = clean(p.mobile).replace(/[ +()-]/g, '');
+    const mobile = /^[89]\d{7}$/.test(phone)
+      ? '65' + phone
+      : /^65[89]\d{7}$/.test(phone)
+        ? phone
+        : '';
+    const r = {
+      id: id || mail,
+      email: mail,
+      mobile,
+      name: clean(p.ttbName || p.name || p.statutoryName),
+    };
+    put(byStaff, id, r);
+    put(byEmail, mail, r);
+    put(byMobile, mobile, r);
+  }
+  return (id, smc = false) => {
+    const row = smc ? byEmail.get(email(id)) : byStaff.get(id);
+    return row?.name && row.mobile && byMobile.get(row.mobile) === row ? row : null;
+  };
+}
+function context(o) {
+  const {
+    date,
+    now = Date.now(),
+    data = {},
+    previous = {},
+    baseUrl = 'https://gsis.gsps.edu.sg/v2/roster/',
+    periodStarts,
+    reminderMinutes = 20,
+    escalationMinutes = 10,
+    contacts,
+  } = o;
+  if (
+    !/^20\d\d-\d\d-\d\d$/.test(date) ||
+    !Number.isFinite(now) ||
+    !Number.isFinite(dayStart(date)) ||
+    local(dayStart(date)).slice(0, 10) !== date
+  )
+    throw Error('Invalid roster notice date.');
+  const today = local(now).slice(0, 10),
+    clock = Math.floor((now - dayStart(today)) / minute);
+  const start = dayStart(date),
+    day = data.days?.[date];
+  const starts = periodStarts?.[date] || periodStarts || day?.periodStarts || {};
+  const resolver = noticeDirectory(contacts),
+    jobs = [],
+    used = new Set();
+  const onDuty = [...new Set((data.onDuty?.[date] || []).map(email))];
+  const url = new URL(baseUrl);
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw Error('A secure Roster URL is required.');
+  url.searchParams.set('date', date);
+  const records = (data.archive || []).filter((x) => x.date === date);
+  if (records.length && data.visibility?.[date])
+    url.searchParams.set('publication', records.at(-1).id);
+  const link = url.href;
+  const emit = (templateKey, id, detail, identity, options = {}) => {
+    const recipient = resolver(id, options.smc);
+    if (!recipient) {
+      o.onBlocked?.({
+        date,
+        templateKey,
+        id,
+        reason: 'Missing, inactive or ambiguous contact or mobile.',
+      });
+      return;
+    }
+    const key = keyFor('roster', date, identity, recipient.id);
+    if (used.has(key)) return;
+    const quiet = clock >= 1290 || clock < 345;
+    const dueAt =
+      quiet && !options.urgent
+        ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute
+        : now;
+    const expiresAt = options.expiresAt ?? start + 1440 * minute;
+    if (expiresAt <= dueAt) return;
+    used.add(key);
+    const fields = {
+      ...(options.smc ? { duty_smc_name: recipient.name } : { recipient_name: recipient.name }),
+      duty_date: dateText(date),
+      ...detail,
+    };
+    jobs.push({
+      key,
+      templateKey,
+      date,
+      recipient,
+      fields,
+      dueAt,
+      expiresAt,
+      urgent: !!options.urgent,
+
+      ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
+      ...(options.ackStaffId
+        ? { ackStaffId: options.ackStaffId, dutyOrigin: options.dutyOrigin }
+        : {}),
+    });
+  };
+  const smc = (templateKey, detail, identity, options = {}) => {
+    if (!onDuty.length) o.onBlocked?.({ date, templateKey, reason: 'No duty SMC scheduled.' });
+    for (const id of onDuty) emit(templateKey, id, detail, identity, { ...options, smc: true });
+  };
+  return {
+    date,
+    now,
+    data,
+    previous,
+    today,
+    clock,
+    start,
+    day,
+    starts,
+    reminderMinutes,
+    escalationMinutes,
+    jobs,
+    emit,
+    smc,
+    link,
+    onDuty,
+    resolver,
+    records,
+    latest: records.at(-1),
+  };
+}
+
+function publication(c, o) {
+  const { date, now, data, previous, starts, emit, latest, link, records } = c;
+  if (!data.visibility?.[date] || !latest || !data.published?.[date]) return;
+  const previousRecord = records.at(-2);
+  const old = o.mode === 'resend' ? [] : previous.published?.[date] || previousRecord?.rows || [];
+  const rows = data.published[date];
+  const ids = new Set([...rows, ...old].map((r) => r.coverStaffId).filter(Boolean));
+  for (const id of ids) {
+    const before = sorted(old.filter((r) => r.coverStaffId === id));
+    const after = sorted(rows.filter((r) => r.coverStaffId === id));
+    const removed = before.filter((r) => !after.some((b) => rowKey(b) === rowKey(r)));
+    const added = after.filter((r) => !before.some((b) => rowKey(b) === rowKey(r)));
+    if (!removed.length && !added.length) continue;
+    const first = added
+      .map((r) => startFor(r, date, starts))
+      .filter((at) => at > now)
+      .sort((a, b) => a - b)[0];
+    const changed = removed.length > 0;
+    const peer = removed.some((r) => r.origin === 'peer');
+    const urgent = !changed && first > now && minutes(now, first) <= c.reminderMinutes;
+    const text = summary([
+      ...removed.map((r) => 'Cancelled ' + line(r, date, starts)),
+      ...added.map((r) => (changed ? 'Added ' : '') + line(r, date, starts)),
+    ]);
+    const key = peer
+      ? 'mutual_override'
+      : changed
+        ? 'relief_updated'
+        : urgent
+          ? 'relief_urgent'
+          : 'relief_assignment';
+    const fields = peer
+      ? { change_details: text, private_published_duties_url: link }
+      : {
+          private_timetable_url: link,
+          ...(changed
+            ? { changed_or_cancelled_duties: text }
+            : urgent
+              ? { minutes_remaining: minutes(now, first), lesson_period_start_venue: text }
+              : { lessons_periods_venues: text }),
+        };
+    emit(key, id, fields, 'publication:' + latest.id, {
+      urgent: true,
+      expiresAt: urgent ? first : undefined,
+    });
+  }
+}
+function currentDay(c) {
+  if (!c.day) return { rows: [], health: 'No roster saved.' };
+  const s = schedule(c.day),
+    rows = display(c.day, s);
+  const active = rows.filter(
+    (r) =>
+      !s.startedPeriods.includes(r.period) &&
+      (startFor(r, c.date, c.starts) ?? Number.MAX_SAFE_INTEGER) > c.now,
+  );
+  const open = active.filter((r) => !r.cover);
+  const capacity = inspectCapacity(s, c.day.policy, [...new Set(active.map((r) => r.period))]);
+  const low = capacity.periods.filter((p) => p.green.length <= 2);
+  const health = !capacity.usable
+    ? 'Capacity not verified. Check weekly R.'
+    : low.length
+      ? 'Eligible choices by period: ' +
+        summary(low.map((x) => 'P' + x.period + ' = ' + x.green.length))
+      : 'No low capacity periods.';
+  const totals =
+    new Set(c.day.absences.map((a) => a.staff)).size +
+    ' absent. ' +
+    rows.filter((r) => r.cover).length +
+    ' covered. ' +
+    open.length +
+    ' still need cover.';
+  return { rows, health, totals, open, low: capacity.usable ? low : [] };
+}
+function rosterChange(c) {
+  const { day, previous, date, now, start, today, clock, smc, link, starts } = c;
+  if (!day || date < today) return;
+  const before = previous.days?.[date];
+  const alerts = [];
+  const oldAbsences = new Map((before?.absences || []).map((a) => [a.id, a]));
+  for (const a of day.absences) {
+    const old = oldAbsences.get(a.id);
+    const staff = day.staff.find((p) => p.id === a.staff);
+    if (old?.staff === a.staff && old.periods === a.periods && old.typeId === a.typeId) continue;
+    if (a.typeId === 'lse') {
+      if (!old && staff) smc('lse_notice', { absent_teacher_name: staff.name }, 'lse:' + a.staff);
+      continue;
+    }
+    if (date !== today) continue;
+    const published = !!previous.published?.[date];
+    const emergency = !old && published && clock < 840;
+    const started = periods(a.periods).some((period) => startFor({ period }, date, starts) <= now);
+    if (!emergency && ((!old && published) || !((clock >= 390 && clock <= 450) || started)))
+      continue;
+    if (old)
+      smc(
+        'smc_attention',
+        {
+          attention_details:
+            'Absence periods changed for ' +
+            clean(staff?.name) +
+            '. Review cover for P' +
+            a.periods +
+            '.',
+          roster_status_url: link,
+        },
+        'absence-edit:' + a.id + ':' + a.staff + ':' + a.periods,
+      );
+    else alerts.push(a);
+  }
+  if (alerts.length)
+    smc(
+      'absence_update',
+      {
+        new_absence_count: alerts.length,
+        additional_periods_allocation_summary:
+          summary(
+            alerts.map((a) => day.staff.find((p) => p.id === a.staff)?.name + ' P' + a.periods),
+          ) + ' needs review.',
+        roster_plan_url: link,
+      },
+      'absences:' +
+        alerts
+          .map((a) => a.id)
+          .sort()
+          .join(','),
+      { urgent: !!previous.published?.[date], expiresAt: start + 840 * minute },
+    );
+  if (date !== today || JSON.stringify(day) === JSON.stringify(before)) return;
+  const state = currentDay(c);
+  if (!state.open.length && !state.low.length) return;
+  const baseline = before ? currentDay({ ...c, day: before }) : { open: [], low: [] };
+  const newLow = state.low.filter(
+    (x) => !baseline.low.some((y) => y.period === x.period && y.green.length <= x.green.length),
+  );
+  const newOpen = state.open.filter((x) => !baseline.open.some((y) => y.id === x.id));
+  if (newLow.length || newOpen.length) {
+    smc(
+      'capacity_warning',
+      {
+        capacity_details: state.totals,
+        relief_health_summary: state.health,
+        roster_plan_url: link,
+      },
+      'capacity:' +
+        newLow.map((x) => x.period + '=' + x.green.length).join(',') +
+        ':' +
+        newOpen
+          .map((r) => r.id)
+          .sort()
+          .join(','),
+    );
+  }
+}
+function scheduled(c, o) {
+  const { data, date, day, now, today, clock, latest, start, link, starts, smc, emit } = c;
+  const { reminderMinutes, escalationMinutes } = c;
+  if (o.schoolDay === false) return;
+  if (!day) return;
+  if (day && date === today && latest && data.visibility?.[date] === true) {
+    const ack = (o.acknowledgements || data.acknowledgements || {})[latest.id] || {};
+    for (const row of data.published[date] || []) {
+      const id = row.coverStaffId;
+      if (
+        !id ||
+        ack[id] === true ||
+        Number.isFinite(ack[id]) ||
+        Number.isFinite(Date.parse(ack[id]))
+      )
+        continue;
+      const at = startFor(row, date, starts);
+      if (
+        at === null ||
+        at <= now ||
+        at - now > Math.max(reminderMinutes, escalationMinutes) * minute
+      )
+        continue;
+      const left = minutes(now, at),
+        detail = line(row, date, starts),
+        origin = o.origins?.get(id) || latest,
+        identity = origin.id + ':' + row.period + ':' + id;
+      // Keep one deduplication key across the normal and urgent windows.
+      // The first publication itself may already have been an urgent alert.
+      // Approved fixed templates say "20 minutes" and "10 minutes" literally.
+      // Other times need the dynamic template under the same reminder setting.
+      if (left <= reminderMinutes && Date.parse(origin.at) < at - reminderMinutes * minute)
+        emit(
+          left === 20 ? 'relief_reminder' : 'relief_urgent',
+          id,
+          {
+            private_timetable_url: link,
+            ...(left === 20
+              ? { lesson_period_time_venue: detail }
+              : { lesson_period_start_venue: detail, minutes_remaining: left }),
+          },
+          'reminder:' + identity,
+          { expiresAt: at, ackStaffId: id, dutyOrigin: origin.id, ruleKey: 'relief_reminder' },
+        );
+      if (left <= escalationMinutes)
+        smc(
+          left === 10 ? 'relief_unacknowledged' : 'relief_urgent_smc',
+          {
+            assigned_teacher_name: row.cover,
+            lesson_period_start_venue: detail,
+            roster_status_url: link,
+            ...(left !== 10 ? { minutes_remaining: left } : {}),
+          },
+          'escalation:' + identity,
+          {
+            expiresAt: at,
+            ackStaffId: id,
+            dutyOrigin: origin.id,
+            ruleKey: 'relief_unacknowledged',
+          },
+        );
+    }
+  }
+  if (configuredSchoolDay(day) && date === today && clock === 390) {
+    const final = (data.runs || []).some(
+      (r) =>
+        r.date === date &&
+        Date.parse(r.at) >= start + 389 * minute &&
+        Date.parse(r.at) < start + 390 * minute,
+    );
+    const state = currentDay(c);
+    if (!final)
+      smc(
+        'smc_attention',
+        {
+          attention_details: 'The 06:29 allocation has not completed. Check the latest draft.',
+          roster_status_url: link,
+        },
+        'final-outcome',
+      );
+    else if (state.open.length)
+      smc(
+        'relief_manual_review',
+        {
+          uncovered_periods_summary: summary(state.open.map((r) => line(r, date, starts))),
+          roster_plan_url: link,
+        },
+        'final-outcome',
+      );
+    else
+      smc(
+        'relief_final',
+        {
+          allocation_summary: state.totals,
+          relief_health_summary: state.health,
+          roster_plan_url: link,
+        },
+        'final-outcome',
+      );
+    return;
+  }
+  const evening =
+    date === (o.nextSchoolDay || local(now + 86400000).slice(0, 10)) &&
+    clock >= 960 &&
+    clock < 1290 &&
+    clock % 30 === 0;
+  const morning = date === today && [345, 360, 375].includes(clock);
+  if (!evening && !morning) return;
+  const { totals = '', health } = currentDay(c);
+  const report = totals;
+  const key = (evening ? 'evening' : 'morning') + ':' + totals + ':' + health;
+  if (evening)
+    smc(
+      'relief_evening',
+      {
+        absence_allocation_uncovered_summary: report + ' ' + health,
+        roster_plan_url: link,
+      },
+      key,
+    );
+  else
+    smc(
+      'relief_morning',
+      {
+        overnight_absence_allocation_summary: report,
+        relief_health_summary: health,
+        roster_plan_url: link,
+      },
+      key,
+    );
+}
+
+// Additional V1 event contracts. Callers must supply a trusted domain event
+// (including its validated recipient or approved reviewers). Never infer
+// instructions, phone numbers or forwards from a private absence note.
+function eventNotice(c, o) {
+  const { event: e } = o;
+  if (!e || !e.id || !e.type) throw Error('A named, persistent event is required.');
+  const { emit, smc, link, date, data, latest, starts, resolver } = c;
+  const key = 'event:' + e.type + ':' + e.id;
+  const text = (field) => {
+    const v = clean(e[field]);
+    if (!v || v.length > 750) throw Error('Check WhatsApp event field ' + field + '.');
+    return v;
+  };
+  const privateLink = () => {
+    const token = text('linkToken');
+    if (!/^[a-zA-Z0-9._~-]{1,256}$/.test(token)) throw Error('Invalid private event link.');
+    const url = new URL(link);
+    url.hash = token;
+    return { linkToken: token, private_approval_url: url.href };
+  };
+  const recipients = (fields, ids = [e.recipientId], extra = {}) => {
+    for (const id of new Set(ids)) emit(e.type, id, fields, key, { urgent: true, ...extra });
+  };
+  switch (e.type) {
+    case 'mutual_request':
+    case 'absence_on_behalf_request': {
+      if (e.status !== 'pending' || !Number.isFinite(e.expiresAt) || e.expiresAt <= c.now) return;
+      const requester = resolver(e.requesterId);
+      if (!requester)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.requesterId,
+          reason: 'Check requesting teacher contact.',
+        });
+      const field = e.type === 'mutual_request' ? 'lessons_and_periods' : 'absence_details';
+      recipients(
+        { requesting_teacher_name: requester.name, [field]: text('summary'), ...privateLink() },
+        [e.recipientId],
+        { expiresAt: e.expiresAt },
+      );
+      break;
+    }
+    case 'contact_review':
+      recipients(
+        {
+          request_date: dateText(date),
+          contact_review_details: text('summary'),
+          contacts_review_url: 'https://gsis.gsps.edu.sg/contacts/',
+        },
+        e.reviewerIds || [],
+      );
+      break;
+    case 'conditional_relief_instruction': {
+      if (!latest || latest.id !== e.publicationId || !data.visibility?.[date]) return;
+      const row = latest.rows.find((r) => r.id === e.rowId);
+      const teacher = resolver(e.absentStaffId);
+      if (!teacher?.email)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.absentStaffId,
+          reason: 'Check absent teacher contact.',
+        });
+      const demand = c.day && schedule(c.day).demands.find((d) => d.id === e.rowId);
+      if (!row?.coverStaffId || !teacher || !demand?.absentStaffIds.includes(e.absentStaffId))
+        return;
+      const at = startFor(row, date, starts);
+      if (at !== null && at <= c.now) return;
+      recipients(
+        {
+          class: row.className,
+          period_and_time:
+            (e.rowIds || [row.id])
+              .map((id) => 'P' + latest.rows.find((r) => r.id === id).period)
+              .join(', ') + (at === null ? '' : ' · ' + time(at)),
+          conditional_instruction: text('instruction'),
+          absent_teacher_name: teacher.name,
+          absent_teacher_contact: link + '#Duties',
+        },
+        [row.coverStaffId],
+        { expiresAt: at ?? undefined },
+      );
+      break;
+    }
+    case 'urgent_forward': {
+      const from = resolver(e.senderId);
+      if (!from) return;
+      for (const address of c.onDuty) {
+        const target = resolver(address, true);
+        if (target)
+          emit(
+            e.type,
+            address,
+            {
+              recipient_name: target.name,
+              sender_name: from.name,
+              sender_contact: from.mobile,
+              original_message: text('message'),
+            },
+            key,
+            { smc: true, urgent: true },
+          );
+      }
+      break;
+    }
+    case 'inbox_alert':
+      if (e.menuResponse || e.forwarded || !e.senderId) return;
+      smc(
+        e.type,
+        { sender_name: resolver(e.senderId)?.name || 'Unknown sender', roster_status_url: link },
+        'inbox:' + e.senderId,
+        { urgent: true },
+      );
+      break;
+    case 'stapler_timetable':
+      if (!data.visibility?.[date] || !latest || e.publicationId !== latest.id) return;
+      recipients({ change_details: text('summary'), private_timetable_url: link });
+      break;
+    case 'stapler_request':
+    case 'stapler_decision': {
+      const requester = resolver(e.requesterId);
+      if (!requester)
+        return o.onBlocked?.({
+          date,
+          templateKey: e.type,
+          id: e.requesterId,
+          reason: 'Check requesting teacher contact.',
+        });
+      const ask = e.type === 'stapler_request';
+      if (ask ? e.status !== 'pending' : !['approved', 'declined', 'rejected'].includes(e.status))
+        return;
+      recipients(
+        {
+          requesting_teacher_name: requester.name,
+          roster_plan_url: link,
+          ...(ask ? {} : { change_details: text('summary') }),
+        },
+        ask
+          ? [e.sponsorId]
+          : [e.requesterId, ...(e.sponsorId && e.sponsorId !== e.actorId ? [e.sponsorId] : [])],
+      );
+      break;
+    }
+    default:
+      throw Error('No active roster trigger for this event.');
+  }
+}
+
+export function rosterNotices(options) {
+  const c = context(options),
+    mode = options.mode || 'diff';
+  if (mode === 'event') eventNotice(c, options);
+  else if (['schedule', 'scheduled'].includes(mode)) scheduled(c, options);
+  else if (['publish', 'published', 'resend'].includes(mode)) publication(c, options);
+  else if (mode === 'diff') {
+    if (
+      c.latest?.id &&
+      (!c.previous.visibility?.[c.date] || !c.previous.archive?.some((r) => r.id === c.latest.id))
+    )
+      publication(c, options);
+
+    rosterChange(c);
+  } else throw Error('Unknown roster notification mode.');
+  return c.jobs;
+}

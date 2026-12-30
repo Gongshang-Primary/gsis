@@ -1,0 +1,56 @@
+# GSiS Contacts V2
+
+Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Contacts v0.9](https://contacts.gsps.edu.sg/) for current staff. The existing /temp/ bookmark also works. Each page shows its data source in the top bar.
+
+## Getting started
+
+1. A Deploy administrator publishes a Plan. Contacts shows its Deploy and Active staff. Unpublished edits and Inactive staff stay out.
+2. A Contacts administrator opens **Edit Info** and fills in GSPS email for each person. Use the full address. To work in Excel, export all rows, keep TTb Name intact, import, review and save. Blank imported fields clear values. Use an exact, unique published TTb Name. Never infer an email address from a name.
+3. Staff sign in with their school account. Use **DIY edit** to set Statutory Name and Mobile No. Both DIY editing and **My signature** require exactly one linked profile. Supply a statutory name before downloading the PNG. Open the Outlook or Gmail guide below it.
+4. In Directory, tap a name for details and call options. The plus button creates a contact file. On phones, open Tools to select columns, copy a column, use Excel or change display density.
+5. Select Refresh to pick up a newly published Plan. Profiles follow the staff ID across Plan duplication and renames. A newly created teacher has a fresh ID and needs a new link. Email, contact details and Contacts roles do not change the Plan.
+
+## Combine directory filters
+
+Choose **+ Add filter**, select a field and tick values. Repeat for each field. Contacts must match every field. Within a field, **Match ANY** accepts one or more selected values and **Match ALL** requires every selected value. For example, select P1 under Levels and EL and Science under Subjects with **Match ALL** to find teachers who teach both at P1. If both fields use **Match ALL**, each subject must be taught at every selected level.
+
+Under **FT**, choose a class such as **1Gc** to find its form teachers. Use **All P1** for the whole level. Choosing a specific class replaces the whole level selection and vice versa. Other levels stay selected. Use **Match ANY** to see form teachers from several classes. Only classes with form teachers in the directory appear.
+
+**Show contacts** displays the current count including search and sheet filters. Select it to apply. Tap a pill to change its choices or use × to remove it. **Close** discards pending choices. **Reset choices** clears the panel. **Clear filters** in the directory also clears search and sheet filters.
+
+## Access and storage
+
+Google verifies the hosted domain, email, nonce and audience. A separate login cookie and session namespace give every verified school account directory access. Contacts uses its own module membership list with two initial administrators and a minimum of two. Power users can read Edit Info. Administrators can edit profiles, manage Users and select signature subjects.
+
+The existing School object reads only the latest publication for the directory. Its projection omits staff IDs, private notes, draft Plans, audit and workload data. The contact_profiles, contact_receipts and contact_signature tables hold personal fields, save references and signature subject choices. Writes use the verified account and compare expected values in a transaction. Sensitive filters stay in memory. No automatic migration or sync from the old directory takes place.
+
+## Edit Contacts v0.9
+
+On the original host, choose **DIY edit** to update your own statutory name and mobile number. Use **Save to v0.9**. Administrators can open **Edit Info**, search by TTb Name, edit cells or add a row and select **Save changes**. TTb Name and EO Appt Level are calculated by the existing service. For Excel, start with Export All and match existing rows by unchanged, unique TTb Name. Blank editable cells clear the saved value. Changes are staged until Save changes. SMC members retain view access. Pending recovery blocks edits.
+
+The sheet sends the original staff ID, field, expected value and replacement for each edit. Additions use a stable ID. A save can include up to 300 cells, with each addition counting as 17. Retry save retains the same request while its outcome is uncertain. A confirmed save triggers a fresh load. Classic Contacts at /temp/classic retains the original user management, recalculation and recovery tools. This site uses the existing session and v0.9 API only.
+
+## Verification and operations
+
+Run from v2 with Node 24, dependencies installed and TZ set to Asia/Singapore.
+
+```sh
+npm run build
+node contacts-temp/build.mjs
+node --test server/*.test.mjs
+node tests/google-session.mjs
+npm test -- tests/contacts*.spec.js tests/users.spec.js
+npx wrangler dev --local --config contacts-temp/wrangler.jsonc --port 8800
+```
+
+Use synthetic identities and fixtures for browser checks. Local Wrangler serves /contacts/ alongside /deploy/. The v0.9 static build requires the existing same origin /api service, mocked in browser tests. The fonts, image template and illustrated setup steps are copies of the school's signature assets. Keep contacts-OFL.txt with the fonts.
+
+The published V2 site uses gsis.gsps.edu.sg/contacts and gsis.gsps.edu.sg/contacts/* on gsis-v2-deploy. The V1 redirect excludes both paths. Neither route changes during the v0.9 rollout.
+
+Route exactly contacts.gsps.edu.sg/ plus the existing /temp and /temp/* paths to gsis-v2-contacts-temp. Leave /api/* and all original static paths with Pages. The old homepage is reconstructed from the identical original template stamped with the deployed Pages version 0.9.9o. Compare it with the original when the Pages version changes. To revert the homepage, remove only the exact root route. If the asset changes must also be reverted, restore the previous viewer Worker version 70e6b53d after removing that route. Confirm no newer updates first. No database or API rollback is required.
+
+## Directory rollout for v0.9
+
+Codex owns the V2 viewer work on codex/v2-deploy-plans-classes from 5c756573. The owner requested the main v0.9 viewport and working edits. Scope is limited to the static Contacts viewer, a root route and tests. Keep the original Pages deployment, authenticated APIs, Apps Script, Google data and published V2 service intact. Check role restrictions, receipt handling, edits, the old admin tools, the mobile layout and sign in before release.
+
+Released 04d8232a on the v0.9 viewer as Worker version 33797ed0. The exact root route now serves the same assets as /temp/. All 17 Contacts browser tests passed with synthetic staff, including a failed save retry, conflicting edits, role restrictions, account switching, an Excel import and DIY. The live root and classic HTML and changed assets matched the build. Anonymous requests to session, data and DIY returned 401. Live Google sign in and a real staff save were not tested.

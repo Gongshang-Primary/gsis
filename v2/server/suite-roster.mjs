@@ -1,0 +1,585 @@
+import { absenceOverlap } from '../public/absence-periods.js';
+import { previewRelief } from '../public/roster-confirm.js';
+import { defaultPeriodStarts } from './wa-roster.mjs';
+import { configuredSchoolDay } from './suite-roster-days.mjs';
+import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
+import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
+const validDate = (d) =>
+  /^20\d\d-\d\d-\d\d$/.test(d) &&
+  !Number.isNaN(Date.parse(d)) &&
+  new Date(d).toISOString().slice(0, 10) === d;
+const schoolEmail = (email) => typeof email === 'string' && /^[-._a-z0-9]+@gsps\.edu\.sg$/.test(email);
+const canPublish = (user, previous, date) =>
+  user.role === 'admin' ||
+  (['user', 'power'].includes(user.role) && previous.onDuty?.[date]?.includes(user.email));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const validReason = (text) => typeof text === 'string' && text.length <= 250 &&
+  !/[@\x00-\x1f]|(?:\d[ .-]*){8}/.test(text);
+const mayRecord = (user, data, email, date) =>
+  user.email === email || user.role === 'power' || canPublish(user, data, date);
+
+export function confirmRelief(command, previous, user, directory, starts, now = Date.now()) {
+  const input = command.confirmRelief;
+  requireThat(Object.keys(command).length === 1 && input?.confirmed === true &&
+    typeof input.id === 'string' && validDate(input.date) &&
+    Object.keys(input).every((key) => ['confirmed', 'date', 'id', 'staffId', 'periods'].includes(key)),
+    'Confirm one reported absence at a time.');
+  requireThat(canPublish(user, previous, input.date),
+    'Only the assigned SMC or an administrator can confirm timetable relief.');
+  const report = previous.absenceCalendar?.find((r) => r.id === input.id && r.date === input.date);
+  const day = previous.days?.[input.date];
+  const { staff, selected, draft } = previewRelief(report, day, directory, starts, now);
+  requireThat(input.staffId === staff.id && same(input.periods, selected),
+    'The teacher or eligible periods changed. Review the report again.');
+  return { ...previous, days: { ...previous.days, [input.date]: draft } };
+}
+
+// A calendar entry has no timetable identity. Check both sides of a move against
+// the saved duty list, including when an officer switches dates or aliases.
+function recordAbsence(input, previous, user, starts) {
+  requireThat(
+    ['admin', 'power', 'user'].includes(user.role) &&
+      schoolEmail(user.email) &&
+      input &&
+      typeof input === 'object' &&
+      !Array.isArray(input) &&
+      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until'].includes(k)),
+    'Invalid absence entry.',
+  );
+  const rows = previous.absenceCalendar || [];
+  const before = rows.find((r) => r.id === input.id);
+  if (Object.hasOwn(input, 'id') || input.cancel) {
+    requireThat(
+      before && mayRecord(user, previous, before.email, before.date),
+      'Cannot change this absence.',
+    );
+  }
+  if (input.cancel === true) {
+    return {
+      ...previous,
+      absenceCalendar: rows.filter((r) => r.id !== before.id),
+    };
+  }
+  const { date, start = '', end = '' } = input;
+  const alias = typeof input.alias === 'string' ? input.alias.trim().toLowerCase() : '';
+  const email = alias.includes('@') ? alias : alias + '@gsps.edu.sg';
+  requireThat(typeof date === 'string' && validDate(date), 'Choose a valid date.');
+  requireThat(
+    schoolEmail(email) &&
+      email.length <= 64 + '@gsps.edu.sg'.length &&
+      /^[a-z0-9]/.test(email) &&
+      !email.includes('..') &&
+      !email.includes('.@'),
+    'Enter a school alias or @gsps.edu.sg email.',
+  );
+  const selection = Object.hasOwn(input, 'periods');
+  const { until = date } = input;
+  if (Object.hasOwn(input, 'until')) {
+    requireThat(
+      !before && typeof until === 'string' && validDate(until) && until >= date &&
+        Date.parse(until) - Date.parse(date) <= 365 * 86400000,
+      'Choose up to 366 calendar days for a new absence.',
+    );
+  }
+  const record = { email, start, end, by: user.email, at: new Date().toISOString() };
+  if (selection) {
+    const picks = input.periods;
+    requireThat(
+      start === '' && end === '' &&
+        Array.isArray(picks) && picks.length > 0 && picks.length <= 17 &&
+        picks.every((p) => Number.isInteger(p) && p >= 0 && p <= 16) &&
+        new Set(picks).size === picks.length,
+      'Choose one or more distinct periods from P0 to P16 without entering times.',
+    );
+    record.periods = [...picks].sort((a, b) => a - b);
+  } else {
+    const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+    requireThat(
+      (start === '' && end === '') || (time(start) && time(end) && start < end),
+      'Enter both times with the end after the start, or leave both blank for all day.',
+    );
+  }
+  // Validate the whole range against the saved duty list before any mutation.
+  const additions = [];
+  for (let ms = Date.parse(date); ms <= Date.parse(until); ms += 86400000) {
+    const day = new Date(ms).toISOString().slice(0, 10);
+    requireThat(
+      mayRecord(user, previous, email, day),
+      'You can only record your own absence on this date.',
+    );
+    additions.push({ ...record, date: day, id: before?.id ?? crypto.randomUUID() });
+  }
+  const conflict = rows.find(
+    (r) => r !== before && r.email === email && r.date >= date && r.date <= until &&
+      absenceOverlap(record, r, starts),
+  );
+  requireThat(!conflict, 'An absence already covers this time on ' + conflict?.date + '.');
+  return {
+    ...previous,
+    absenceCalendar: before ? rows.map((r) => (r === before ? additions[0] : r)) : [...rows, ...additions],
+  };
+}
+
+export function reports(data) {
+  return (data?.runs ?? []).map(({ id, text }) => ({ id, text }));
+}
+// Supply the classic dashboard without exposing other accounts, draft days
+// or any personal absence details. This projection is never part of a save.
+export function dashboard(data, user) {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const manage = user.role === 'admin' || user.role === 'power';
+  const dates = new Set([
+    today,
+    ...Object.keys(data.published || {}),
+    ...Object.keys(data.onDuty || {}),
+  ]);
+  if (manage)
+    for (const [date, day] of Object.entries(data.days || {})) {
+      if (configuredSchoolDay(day)) dates.add(date);
+    }
+  const result = {};
+  for (const date of dates) {
+    const published = data.visibility?.[date] === true && !!data.published?.[date];
+    const staff = data.onDuty?.[date] || [];
+    const duty = canPublish(user, data, date);
+    if (!manage && !duty && !published && date !== today) continue;
+    result[date] = {
+      published,
+      ...(manage && !staff.length && configuredSchoolDay(data.days?.[date])
+        ? { missingDuty: true }
+        : {}),
+      officers:
+        manage || duty
+          ? (manage ? staff : [user.email]).map((email) =>
+              email
+                .split('@')[0]
+                .split('.')
+                .map((name) => name.charAt(0).toUpperCase() + name.slice(1))
+                .join(' '),
+            )
+          : null,
+    };
+  }
+  return result;
+}
+
+export function view(data, user) {
+  if (user.role === 'admin') return data;
+  const onDuty = (date) => canPublish(user, data, date);
+  const published = {};
+  for (const [date, rows] of Object.entries(data.published || {})) {
+    if (onDuty(date)) {
+      published[date] = rows;
+      continue;
+    }
+    if (data.visibility?.[date] !== true) continue;
+    published[date] = rows.map(({ period, className, subject, venue, cover }, id) => ({
+      id,
+      period,
+      className,
+      subject,
+      venue,
+      cover,
+    }));
+  }
+  const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
+  const entries = (data.absenceCalendar || []).filter((r) => mayRecord(user, data, r.email, r.date));
+  const settings = {
+    ...(entries.length ? { absenceCalendar: entries } : {}),
+    ...(data.policy ? { policy: data.policy } : {}),
+    ...(data.quotaSettings ? { quotaSettings: data.quotaSettings } : {}),
+  };
+  if (user.role === 'user' && !Object.keys(data.onDuty || {}).some(onDuty))
+    return { published, requests, ...settings };
+  const datedMap = (source) =>
+    Object.fromEntries(Object.entries(source || {}).filter(([date]) => onDuty(date)));
+  return {
+    published,
+    requests,
+    ...settings,
+    onDuty:
+      user.role === 'power'
+        ? data.onDuty || {}
+        : Object.fromEntries(
+            Object.keys(data.onDuty || {})
+              .filter(onDuty)
+              .map((date) => [date, [user.email]]),
+          ),
+    days: datedMap(data.days),
+    visibility: datedMap(data.visibility),
+    runs: (data.runs || []).filter((r) => onDuty(r.date)),
+    archive: (data.archive || []).filter((r) => onDuty(r.date)),
+  };
+}
+
+function requestChanges(next, previous, user, scope = 'full') {
+  const owned = (r) => r.by === user.email;
+  const old = previous.requests || [],
+    editor = scope !== 'own';
+  const prior =
+      scope === 'full'
+        ? old
+        : old.filter((r) => owned(r) || (editor && canPublish(user, previous, r.date))),
+    requests = next.requests || [];
+  requireThat(
+    Array.isArray(requests) && requests.length >= prior.length && requests.length <= prior.length + 1,
+    'Cannot remove requests.',
+  );
+  const updates = new Map();
+  for (const [i, row] of requests.entries()) {
+    const before = prior[i];
+    if (!before) {
+      requireThat(
+        schoolEmail(user.email) &&
+          row.by === user.email &&
+          /^[a-f0-9-]{36}$/.test(row.id) &&
+          !old.some((r) => r.id === row.id) &&
+          row.status === 'pending' &&
+          validDate(row.date) &&
+          new Date(row.at).toISOString() === row.at &&
+          typeof row.periods === 'string' &&
+          row.periods.length <= 160 &&
+          typeof (row.note ?? '') === 'string' &&
+          (row.note || '').length <= 120 &&
+          Object.keys(row).every((k) =>
+            ['id', 'date', 'by', 'periods', 'note', 'at', 'status'].includes(k),
+          ),
+        'Invalid personal request.',
+      );
+      periods(row.periods, false);
+    } else {
+      if (same(row, before)) continue;
+      requireThat(
+        same({ ...before, status: row.status }, row) &&
+          before.status === 'pending' &&
+          ((row.status === 'withdrawn' && owned(row)) ||
+            (['approved', 'declined'].includes(row.status) && canPublish(user, previous, row.date))),
+        'Only on duty SMC or administrators can decide pending requests.',
+      );
+    }
+    updates.set(row.id, row);
+  }
+  if (!editor) requireThat(updates.size === 1, 'Save one personal request at a time.');
+  return [...old.map((r) => updates.get(r.id) || r), ...requests.slice(prior.length)];
+}
+
+// Ordinary users and power users only see proposals on their assigned dates.
+// Merge their projection into the canonical document before independent
+// validation. Hidden records never depend on a client round trip.
+function mergeDuty(next, previous, user) {
+  const scoped = view(previous, user);
+  requireThat(
+    Object.keys(next).every((k) => Object.hasOwn(scoped, k)) &&
+      (user.role === 'power' || same(next.onDuty || {}, scoped.onDuty || {})) &&
+      (next.policy === undefined || same(next.policy, scoped.policy)) &&
+      (next.quotaSettings === undefined || same(next.quotaSettings, scoped.quotaSettings)),
+    'Only administrators can edit business rules or R calculations. Only administrators and power users can schedule SMC.',
+  );
+  const merged = { ...previous };
+  if (user.role === 'power' && next.onDuty !== undefined) merged.onDuty = next.onDuty;
+  if (next.requests) merged.requests = requestChanges(next, previous, user, 'projected');
+  for (const key of ['days', 'published', 'visibility']) {
+    merged[key] = { ...previous[key] };
+    if (next[key] === undefined) continue;
+    requireThat(
+      next[key] && typeof next[key] === 'object' && !Array.isArray(next[key]),
+      'Invalid roster map.',
+    );
+    for (const [date, value] of Object.entries(next[key])) {
+      if (same(scoped[key][date], value)) continue;
+      requireThat(
+        validDate(date) && canPublish(user, previous, date),
+        'This date requires the on duty SMC or an administrator.',
+      );
+      merged[key][date] = value;
+    }
+  }
+  for (const key of ['runs', 'archive']) {
+    const rows = next[key] ?? scoped[key],
+      visible = scoped[key];
+    requireThat(
+      Array.isArray(rows) &&
+        rows.length >= visible.length &&
+        rows.length <= visible.length + 1 &&
+        visible.every((r, i) => same(r, rows[i])),
+      'Saved evidence cannot change.',
+    );
+    const extra = rows.slice(visible.length);
+    if (extra.length)
+      requireThat(
+        canPublish(user, previous, extra[0].date),
+        'This date requires the on duty SMC or an administrator.',
+      );
+    if (key === 'runs' || extra.length) merged[key] = [...(previous[key] || []), ...extra];
+  }
+  return merged;
+}
+
+export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts) {
+  if (Object.hasOwn(next, 'overrideClear')) {
+    const { overrideClear, ...rest } = next;
+    const { date, demandId, reason } = overrideClear || {};
+    requireThat(validDate(date) && canPublish(user, previous, date) && validReason(reason) &&
+      previous.days?.[date]?.assignments.some((a) => a.demandId === demandId) &&
+      Array.isArray(rest.days?.[date]?.assignments) &&
+      !rest.days[date].assignments.some((a) => a.demandId === demandId),
+      'Clear one assigned cover. Omit emails and phone numbers from the reason.');
+    next = rest;
+  }
+  const keys = Object.keys(next);
+  if (Object.hasOwn(next, 'absenceEntry')) {
+    requireThat(keys.length === 1, 'Save calendar entries separately.');
+    return recordAbsence(next.absenceEntry, previous, user, periodStarts);
+  }
+  // A full roster save cannot replace or clear private calendar records.
+  if (Object.hasOwn(next, 'absenceCalendar')) {
+    requireThat(
+      same(next.absenceCalendar, view(previous, user).absenceCalendar),
+      'Save calendar entries separately.',
+    );
+  }
+  if (keys.length === 1 && keys[0] === 'onDuty') {
+    requireThat(
+      ['admin', 'power'].includes(user.role),
+      'Scheduling requires administrator or power access.',
+    );
+    const merged = { ...previous, onDuty: next.onDuty };
+    visibility(merged, previous, user);
+    return merged;
+  }
+  if (keys.length === 1 && keys[0] === 'policy') {
+    requireThat(
+      user.role === 'admin' && next.policy?.schemaVersion === 1,
+      'Only administrators can edit business rules.',
+    );
+    validatePolicy(next.policy);
+    return { ...previous, policy: next.policy };
+  }
+  if (keys.length === 1 && keys[0] === 'requests') {
+    requireThat(Array.isArray(next.requests), 'Expected personal requests.');
+    return {
+      ...previous,
+      requests: requestChanges(next, previous, user, 'own'),
+    };
+  }
+  if (user.role === 'power' || user.role === 'user') {
+    requireThat(
+      user.role === 'power' ||
+        Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+      'Only assigned SMC staff can edit a roster.',
+    );
+    next = mergeDuty(next, previous, user);
+  }
+  if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
+  validate(next, previous, user);
+  return next;
+}
+function visibility(next, previous, user) {
+  const duty = next.onDuty || {},
+    admin = user.role === 'admin',
+    visible = next.visibility || {};
+  requireThat(
+    admin || user.role === 'power' || same(duty, previous.onDuty || {}),
+    'Only administrators and power users can schedule on duty SMC.',
+  );
+  requireThat(
+    typeof duty === 'object' && !Array.isArray(duty) && next.onDuty !== null,
+    'Invalid SMC schedule.',
+  );
+  for (const [date, emails] of Object.entries(duty))
+    requireThat(
+      validDate(date) &&
+        Array.isArray(emails) &&
+        new Set(emails).size === emails.length &&
+        emails.every(schoolEmail),
+      'On duty SMC must have school accounts.',
+    );
+  for (const date of new Set([...Object.keys(visible), ...Object.keys(previous.visibility || {})])) {
+    if (visible[date] === previous.visibility?.[date]) continue;
+    requireThat(
+      typeof visible[date] === 'boolean' && next.published[date] && canPublish(user, previous, date),
+      'Visibility requires the on duty SMC or an administrator.',
+    );
+  }
+  const folder = next.folderId;
+  requireThat(
+    previous.folderId === folder ||
+      (!previous.folderId && admin && /^[a-zA-Z0-9_-]{5,200}$/.test(folder || '')),
+    'School folder setup requires an administrator.',
+  );
+  const saved = previous.schoolDrive || {},
+    receipts = next.schoolDrive || {};
+  for (const [id, r] of Object.entries(saved))
+    requireThat(same(r, receipts[id]), 'School Drive receipts are permanent.');
+  for (const [id, r] of Object.entries(receipts)) {
+    if (Object.hasOwn(saved, id)) continue;
+    const record = previous.archive?.find((a) => a.id === id);
+    requireThat(
+      admin &&
+        previous.folderId &&
+        record &&
+        previous.visibility?.[record.date] === true &&
+        same(record.rows, previous.published?.[record.date]) &&
+        r.by === user.email &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(r.file) &&
+        new Date(r.at).toISOString() === r.at,
+      'Invalid school Drive receipt.',
+    );
+  }
+  const folderId = next.allocationFolderId;
+  requireThat(
+    previous.allocationFolderId === folderId ||
+      (admin && !previous.allocationFolderId && typeof folderId === 'string' &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(folderId)),
+    'Allocation folder setup requires an administrator.',
+  );
+  const priorLogs = previous.allocationDrive || {};
+  const logs = next.allocationDrive ?? {};
+  requireThat(typeof logs === 'object' && !Array.isArray(logs), 'Invalid allocation receipts.');
+  for (const [id, receipt] of Object.entries(priorLogs))
+    requireThat(same(logs[id], receipt), 'Allocation Drive receipts are permanent.');
+  for (const [id, receipt] of Object.entries(logs)) {
+    if (Object.hasOwn(priorLogs, id)) continue;
+    const record = previous.archive?.find((entry) => entry.id === id);
+    requireThat(
+      admin && previous.allocationFolderId && record && previous.visibility?.[record.date] === true &&
+        receipt?.by === user.email && typeof receipt.file === 'string' &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(receipt.file) &&
+        Number.isFinite(Date.parse(receipt.at)) && new Date(receipt.at).toISOString() === receipt.at,
+      'Invalid allocation Drive receipt.',
+    );
+  }
+}
+export function validate(next, previous = {}, user) {
+  requireThat(
+    user.role === 'admin' ||
+      user.role === 'power' ||
+      Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
+    'Only roster editors can save.',
+  );
+  requireThat(
+    user.role === 'admin' ||
+      (same(next.policy, previous.policy) && same(next.quotaSettings, previous.quotaSettings)),
+    'Only administrators can change business rules and R calculations.',
+  );
+  requestChanges(next, previous, user);
+  if (next.policy !== undefined) {
+    requireThat(next.policy?.schemaVersion === 1, 'Invalid policy.');
+    validatePolicy(next.policy);
+  }
+  visibility(next, previous, user);
+  const { days, runs, published } = next,
+    prior = previous.days || {},
+    history = previous.runs || [];
+  requireThat(
+    Array.isArray(runs) && days && published && !Array.isArray(days) && !Array.isArray(published),
+    'Invalid roster.',
+  );
+  requireThat(
+    Object.keys(prior).every((date) => Object.hasOwn(days, date)),
+    'Saved days cannot be removed.',
+  );
+  requireThat(
+    runs.length >= history.length &&
+      runs.length <= history.length + 1 &&
+      history.every((r, i) => same(r, runs[i])),
+    'Run records cannot be overwritten.',
+  );
+  const drive = next.drive || {},
+    saved = previous.drive || {};
+  requireThat(
+    !Array.isArray(drive) &&
+      typeof drive === 'object' &&
+      Object.entries(saved).every(([id, r]) => same(r, drive[id])),
+    'Drive receipts are permanent.',
+  );
+  for (const [id, r] of Object.entries(drive)) {
+    if (Object.hasOwn(saved, id)) continue;
+    requireThat(
+      user.role === 'admin' &&
+        history.some((run) => run.id === id) &&
+        r.by === user.email &&
+        /^[a-zA-Z0-9_-]{5,200}$/.test(r.file) &&
+        new Date(r.at).toISOString() === r.at,
+      'Invalid Drive receipt.',
+    );
+  }
+  const added = runs[history.length];
+  if (added) {
+    requireThat(
+      /^[a-f0-9-]{36}$/.test(added.id) &&
+        !history.some((r) => r.id === added.id) &&
+        ['auto', 'fill-only'].includes(added.mode) &&
+        new Date(added.at).toISOString() === added.at &&
+        canPublish(user, previous, added.date) &&
+        prior[added.date],
+      'Invalid new run.',
+    );
+    const result = run(prior[added.date], added.id, added.mode, added.at);
+    requireThat(
+      same(result.report, added) && same(result.day, days[added.date]),
+      'Run does not match these saved inputs.',
+    );
+  }
+  for (const [date, day] of Object.entries(days)) {
+    if (same(prior[date], day)) continue;
+    requireThat(
+      canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
+      'Editing this date requires the on duty SMC or an administrator.',
+    );
+    requireThat(
+      user.role === 'admin' ||
+        same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),
+      'Only administrators can edit business rules.',
+    );
+    if (added?.date !== date)
+      for (const a of day.assignments) {
+        requireThat(
+          a.overrideReason === undefined ||
+            (a.origin !== 'automatic' && validReason(a.overrideReason)),
+          'Use a short staff visible reason without emails, phone numbers or line breaks.',
+        );
+        if (a.origin === 'automatic') {
+          requireThat(
+            prior[date]?.assignments.some((prev) => same(prev, a)),
+            'Use Auto relief to generate assignments.',
+          );
+        }
+      }
+    schedule(day);
+  }
+  const archive = next.archive || [],
+    old = previous.archive || [];
+  requireThat(
+    Array.isArray(archive) &&
+      archive.length >= old.length &&
+      archive.length <= old.length + 1 &&
+      old.every((row, i) => same(row, archive[i])),
+    'Publication history cannot change.',
+  );
+  const latest = archive[old.length];
+  if (latest) {
+    requireThat(
+      /^[a-f0-9-]{36}$/.test(latest.id) &&
+        !old.some((v) => v.id === latest.id) &&
+        new Date(latest.at).toISOString() === latest.at &&
+        canPublish(user, previous, latest.date) &&
+        days[latest.date] &&
+        same(display(days[latest.date]), latest.rows) &&
+        same(latest.rows, published[latest.date]),
+      'Invalid archive snapshot.',
+    );
+  }
+  requireThat(
+    Object.keys(previous.published || {}).every((d) => Object.hasOwn(published, d)),
+    'Cannot delete published records.',
+  );
+  for (const [date, rows] of Object.entries(published)) {
+    if (same(previous.published?.[date], rows)) continue;
+    requireThat(
+      latest?.date === date && days[date] && same(display(days[date]), rows),
+      'Invalid publication.',
+    );
+  }
+}
+

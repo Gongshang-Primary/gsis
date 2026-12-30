@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GSiS Roster</title>
+    <link rel="icon" href="/v2/roster-logo.png" />
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./table.css" />
+    <link rel="stylesheet" href="./users.css" />
+    <link rel="stylesheet" href="./suite.css" />
+    <link rel="stylesheet" href="./roster-classic.css" />
+    <link rel="stylesheet" href="./roster-operations.css" />
+    <link rel="stylesheet" href="./suite-roster.css" data-roster />
+    <link rel="stylesheet" href="./roster-planner.css" />
+    <link rel="stylesheet" href="./roster-absence.css" />
+    <link rel="stylesheet" href="./roster-timetable.css" />
+    <script type="module" src="./suite.js"></script>
+  </head>
+  <body>
+    <header>
+      <img src="/v2/roster-logo.png" alt="Gongshang Primary School" />
+      <h1><button id="rosterHome" type="button" aria-label="GSiS Roster home">GSiS Roster</button></h1>
+      <span>V2</span><span id="account"></span>
+      <button id="users" hidden>Users</button>
+      <button id="refresh">Refresh</button>
+      <button id="logout">Sign out</button>
+    </header>
+    <div class="status-row">
+      <p id="status" role="status" aria-live="polite">Loading school sign in…</p>
+      <nav id="nav" aria-label="Breadcrumb"></nav>
+    </div>
+    <main id="content"></main>
+    <footer class="site-footer"><a href="/v2/">GSiS</a></footer>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GSiS V2</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./table.css" />
+    <link rel="stylesheet" href="./users.css" />
+    <link rel="stylesheet" href="./venues.css" />
+    <link rel="stylesheet" href="./suite.css" />
+    <script type="module" src="./suite.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="crumbs">
+        <a href="/v2/">GSiS</a><span id="path"></span><button id="account">Sign out</button>
+      </div>
+      <div class="bar">
+        <b id="brand">GSiS</b><small>V2</small><span id="connection" role="status">Loading…</span>
+      </div>
+    </header>
+    <main>
+      <div class="toolbar" id="suite-actions"></div>
+      <div id="content"></div>
+    </main>
+  </body>
+</html>

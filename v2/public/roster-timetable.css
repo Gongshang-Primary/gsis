@@ -1,0 +1,25 @@
+.roster-timetable {
+  min-width: 0;
+  max-width: 100%;
+}
+.roster-timetable .name-picker input {
+  width: 100%;
+  margin-top: 5px;
+}
+.roster-timetable .tools {
+  flex-wrap: wrap;
+}
+.roster-timetable .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.roster-timetable .week-sheet {
+  min-width: 0;
+}
+@media screen {
+  .roster-timetable .timetable-grid th:first-child {
+    position: sticky;
+    left: 0;
+    width: 106px;
+  }
+}

@@ -1,0 +1,127 @@
+.span-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(200px, 22vw, 310px);
+  gap: 16px;
+  align-items: start;
+}
+.span-board,
+.span-tree {
+  overflow-wrap: anywhere;
+}
+.span-board h2,
+.span-pool h2 {
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+.span-board section + section {
+  margin-top: 18px;
+}
+.span-cards {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+.span-card,
+.span-pool {
+  background: #f3f7fa;
+  border: 1px solid #c1d3df;
+  border-radius: 6px;
+  padding: 10px;
+  min-width: 0;
+}
+.span-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 16px;
+}
+.span-heading span,
+.span-node span {
+  background: #deebf2;
+  color: #18425d;
+  padding: 1px 7px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: bold;
+}
+.span-card small,
+.span-person small {
+  display: block;
+}
+.span-drop {
+  margin-top: 8px;
+  border: 1px dashed #a8c1d0;
+  border-radius: 4px;
+  padding: 5px 10px;
+  color: #516c7c;
+  font-size: 13px;
+}
+.span-pool {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 190px);
+  min-height: 175px;
+}
+.span-pool input {
+  border: 1px solid #b6cad6;
+  border-radius: 4px;
+  padding: 6px;
+  width: 100%;
+}
+.span-list {
+  overflow: auto;
+  padding: 2px;
+  margin: 2px -2px 0;
+}
+.span-person {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: grab;
+  font-weight: 500;
+}
+.span-over {
+  background: #dcf4ed;
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.span-tree details {
+  padding-left: 18px;
+  border-left: 1px solid #ccdae3;
+  margin-left: 8px;
+}
+.span-node {
+  padding: 5px 8px;
+  line-height: 22px;
+}
+.span-node > * {
+  margin-left: 10px;
+}
+.span-tree summary {
+  margin-left: -27px;
+  cursor: pointer;
+  font-weight: 600;
+  background: white;
+}
+.span-tree summary:hover {
+  background: #edf5fa;
+}
+@media (max-width: 660px) {
+  .span-panel {
+    grid-template-columns: 1fr;
+  }
+  .span-pool {
+    position: static;
+    grid-row: 1;
+    max-height: 35dvh;
+  }
+  .span-cards {
+    grid-template-columns: 1fr;
+  }
+}

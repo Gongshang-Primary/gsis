@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en-SG">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Relief teacher | LORD</title>
+  <link rel="stylesheet" href="/v2/lord/lord-adhoc.css">
+  <script type="module" src="/v2/lord/lord-adhoc.js"></script>
+</head>
+<body>
+  <header><strong>LORD</strong> Gongshang Primary School</header>
+  <main>
+    <h1>Ad hoc relief teacher</h1>
+    <form id="lookup" method="post" autocomplete="off">
+      <fieldset>
+        <p>Use your name and mobile number to collect or return devices. A staff member must book the devices first. Use the same number for collection and return.</p>
+        <label>Your name<input id="teacher" required maxlength="100"></label>
+        <label>Singapore mobile number<input id="mobile" required type="tel" maxlength="20" placeholder="8XXX XXXX"></label>
+        <details id="shortcut">
+          <summary>Use a private booking link or ID instead of the list</summary>
+          <label>Booking ID<input id="ref" maxlength="100" autocapitalize="off" spellcheck="false" aria-describedby="help"></label>
+          <small id="help">Paste the full booking ID from the receipt or open the private link. Leave this blank to see the list.</small>
+        </details>
+        <button class="primary" disabled>Continue</button>
+      </fieldset>
+    </form>
+    <section id="details" hidden></section>
+    <p id="message" role="alert" tabindex="-1"></p>
+    <noscript>Enable JavaScript to look up your booking.</noscript>
+    <a href="/v2/lord/">Back to LORD</a>
+  </main>
+</body>
+</html>
