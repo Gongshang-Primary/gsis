@@ -75,7 +75,7 @@ export function importFactors(matrix, rows, plan, other) {
 }
 
 // Each appointment or group can contribute at most once, even via several memberships.
-export function teacherOffload(plan, { appointments = [], acting = [], groups = [], custom = null }) {
+export function teacherOffload(plan, { appointments = [], acting = [], groups = [], custom = null }, breakdown) {
   if (custom !== null) return { ...custom, custom: true };
   const direct = new Set(groups);
   const actingGroups = new Set();
@@ -96,6 +96,11 @@ export function teacherOffload(plan, { appointments = [], acting = [], groups = 
       const fallback = /^HOD\b/.test(title) ? 20 : /^(SH|JNR KP)/.test(title) ? 0 : rule.rate;
       rate = rule.acting || fallback;
     }
+    if (breakdown) {
+      const item = (role ? plan.appointments : plan.groups)?.find((x) => x.id === id);
+      const label = (regular ? '' : 'Acting ') + (role ? 'appointment' : 'group');
+      breakdown.push({ label: label + ' · ' + (item ? shortName(item) : 'Unnamed'), rate: parseFloat(rate) || 0, cap: rule.cap });
+    }
     retained *= 1 - (parseFloat(rate) || 0) / 100;
     if (rule.cap != null && rule.cap !== '') cap = Math.min(cap ?? Infinity, Number(rule.cap));
   }
@@ -104,12 +109,17 @@ export function teacherOffload(plan, { appointments = [], acting = [], groups = 
 
 // Apply each eligible subject once. A manual percentage replaces the combined rate.
 // An explicitly cleared percentage stays blank until a role or employment edit.
-export function effectiveOffload(plan, teacher, periods = new Map()) {
-  const base = teacherOffload(plan, { ...rolesOf(teacher), groups: ids(teacher.employmentIds) });
+export function effectiveOffload(plan, teacher, periods = new Map(), breakdown) {
+  const base = teacherOffload(plan, { ...rolesOf(teacher), groups: ids(teacher.employmentIds) }, breakdown);
   let retained = 1 - base.percent / 100;
   for (const [id, count] of periods) {
     const rule = plan.specifics?.[id]?.offload;
     if (!rule || !(count > 0)) continue;
+    if (breakdown) {
+      const subject = plan.subjects.find((s) => s.id === id);
+      const label = 'Subject · ' + (subject ? shortName(subject) : 'Unnamed');
+      breakdown.push(rule.endsWith('%') ? { label, rate: parseFloat(rule) } : { label, cap: parseFloat(rule) });
+    }
     if (rule.endsWith('%')) retained *= 1 - parseFloat(rule) / 100;
     else base.cap = Math.min(base.cap ?? Infinity, parseFloat(rule));
   }

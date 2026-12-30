@@ -587,8 +587,8 @@ test('School Stats counts Form, shared TG and duties once, skips PD and requires
   expect(r.reports[1][2][0]).toEqual(['Art', 12, 3, 4, '']);
   expect(r.reports[2][2][0].slice(-2)).toEqual([3, 4]);
   expect(r.reports[3][2].map((row) => row[0])).toEqual(['a', 'c', 'd']);
-  expect(r.reports[4][2][0][3]).toBe('7.05 – 7.05');
-  expect(r.reports[4][2][0].at(-1)).toBe('7.05 – 7.50');
+  expect(r.reports[4][2][0][3]).toBe('5.25 – 5.25');
+  expect(r.reports[4][2][0].at(-1)).toBe('5.25 – 7.50');
 });
 
 test('Teacher Ttb Load uses the current plan, formula headers and read only cells', async ({ page }) => {
@@ -604,7 +604,7 @@ test('Teacher Ttb Load uses the current plan, formula headers and read only cell
   expect(
     await grid.locator('th').evaluateAll((h) => h.every((t) => t.querySelector('[aria-description]')?.title)),
   ).toBeTruthy();
-  await expect(grid.locator('td input, td button, td select, td [contenteditable]')).toHaveCount(0);
+  await expect(grid.locator('td input, td:not([data-field="status"]) button, td select, td [contenteditable]')).toHaveCount(0);
   await expect(grid.locator('th').filter({ hasText: /^(Delete|R)$/ })).toHaveCount(0);
   await expect(grid.locator('.load-low')).toHaveCount(3);
   await grid.getByRole('button', { name: 'Export Excel' }).click();
@@ -666,7 +666,7 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
     columns,
   } = teacherReport(plan);
   expect(columns.filter((c) => c.key.startsWith('subject-')).map((c) => c.value(r))).toEqual(['1Gc', '1Gc', 'X\nY', 'Shared']);
-  expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '12 – 15']);
+  expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '8 – 11']);
   expect([r.specialist, r.periods, r.average]).toEqual(['Art', '4', '4']);
   const { schoolReport } = await import('../public/school-stats.js');
   const baseline = schoolReport(plan);
@@ -679,7 +679,7 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
   plan.ip.assignments = plan.ip.assignments.filter((a) => a.subjectId !== 'EL');
   expect(schoolReport(plan).planned).toBe(devt.planned);
   expect(teacherReport(plan).rows[0].actual).toBe(14);
-  expect(loadBand(34, 28, 75).range).toBe('29 – 36');
+  expect(loadBand(34, 28, 75).range).toBe('22 – 29');
 });
 
 test('Teacher Ttb Load separates acting roles from employment and keeps missing demand blank', async () => {
@@ -703,7 +703,7 @@ test('Teacher Ttb Load separates acting roles from employment and keeps missing 
     classes: [],
     ip: { assignments: [] },
   };
-  expect(teacherReport(plan).rows.map((r) => r.range)).toEqual(['1 – 3']);
+  expect(teacherReport(plan).rows.map((r) => r.range)).toEqual(['0 – 0']);
   plan.groups[0].short = 'UT';
   expect(teacherReport(plan).rows[0]).toMatchObject({
     status: '',
@@ -739,6 +739,15 @@ test('Teacher Ttb Load sorts and filters status separately from names and export
   const grid = page.locator('.teacher-load');
   await expect(field(grid, 'name').locator('.load-pill')).toHaveCount(0);
   await expect(field(grid, 'status').locator('.load-pill')).toHaveCount(4);
+  await button(grid, 'Show calculation for Alex').click();
+  const details = page.getByRole('dialog', { name: 'Load calculation · Alex' });
+  const metric = (label) => details.getByText(label, { exact: true }).locator('xpath=following-sibling::dd[1]');
+  await expect(metric('Demand')).toHaveText('8 ÷ 4 eligible teachers = 2');
+  await expect(metric('Target')).toHaveText('2 × 100% = 2');
+  await expect(metric('Compared periods')).toHaveText('0 − 0 PD − 0 Staff Devt = 0');
+  await expect(metric('Offloaded Range')).toContainText('1 – 3 inclusive');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
   const filter = button(grid, 'Filter Load status');
   await filter.click();
   await button(page, 'Sort A to Z').click();

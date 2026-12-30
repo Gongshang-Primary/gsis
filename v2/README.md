@@ -4,7 +4,7 @@ Each plan owns its settings and assignments. Duplicating a plan copies the saved
 
 ## Plans and history
 
-Publish makes a saved revision available immediately to connected modules. Dates are informational. Unsaved edits remain in the editor. Info › Checks lists blockers and warnings for the selected saved plan. Select a page in that list to review the source. Overlapping safety duties block publication. Warnings allow publication.
+Publish makes a saved revision available immediately to connected modules. Dates are informational. Unsaved edits remain in the editor. Info › Checks lists blockers and warnings for the selected saved plan. Select a page in that list to review the source. Editors can use Publish on Checks or Plans. Both show the same confirmation before publishing the saved revision. Overlapping safety duties block publication. Warnings allow publication.
 
 Use Publications on Plans to republish a previous version without changing the saved draft. On Plans, Undo save and Redo save apply to the most recent eligible edit in the same open tab. Newer saves, locks and permission checks may prevent reversal. A reversal creates a history event. Review Audit › Plan history for the latest 50 events. Load older events as needed. Where available, select the change count to compare previous and current field values.
 
@@ -100,7 +100,7 @@ Schoolwide demand divides planned periods by eligible Deploy headcount. The 4/5 
 
 In Teacher Ttb Load, select Load status beside TTb Name to sort alphabetically or filter by status. Use TTb Occupancy for numeric sorting. The status column is also available in Excel.
 
-Teacher Ttb Load adds PD once per distinct PLT to actual occupancy. The default is two periods per PLT. The benchmark is actual occupancy plus the retained fraction times the difference between schoolwide demand and actual occupancy. Apply the lowest weekly cap, round the lower 90% limit down and the upper 110% limit up. Compare occupancy excluding PD against those limits. A breached cap takes priority. Full offload otherwise shows At load.
+Teacher Ttb Load adds PD once per distinct PLT to actual occupancy. The default is two periods per PLT. The fixed benchmark is schoolwide demand multiplied by the retained fraction. Changing a teacher’s assigned periods alone does not change the benchmark. Select a status for the calculation, including matched offloads and caps. At 2,976.5 planned periods and 81 eligible teachers, 30% offload yields a target of 25.72 and an inclusive range of 23 to 29. Apply the lowest weekly cap, round the lower 90% limit down and the upper 110% limit up. Compare occupancy excluding PD and Staff Devt against those limits. Form and safety duties count once. A breached cap takes priority. Full offload otherwise shows At load.
 
 Specialist figures require a manual subject selection in Teachers. A matching assignment alone cannot label a teacher. A specialist average divides the matching periods by the number of selected teachers with matching periods, including FAJT. Each teacher counts once per family. Offload does not reduce specialist averages. A family with planned periods and no assigned specialist shows a staffing gap. Hover over report headers for the calculation details.
 

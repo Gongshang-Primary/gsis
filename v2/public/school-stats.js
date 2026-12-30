@@ -63,14 +63,14 @@ function mode(values) {
     .sort((a, b) => a - b)
     .join(", ");
 }
-export function benchmark(demand, actual, retainedPercent, cap = Infinity) {
-  return Math.min(cap, actual + (retainedPercent * (demand - actual)) / 100);
+export function benchmark(demand, retainedPercent, cap = Infinity) {
+  return demand == null ? null : Math.min(cap, (retainedPercent * demand) / 100);
 }
 function occupancy(staff, demand) {
   const actual = staff.map((p) => p.occupancy);
   if (!staff.length) return ["", "", "", "", "", 0];
   const benchmarks = staff.map((p) =>
-    benchmark(demand, p.occupancy, p.retainedPercent, p.cap),
+    benchmark(demand, p.retainedPercent, p.cap),
   );
   return [
     demand == null
@@ -148,7 +148,9 @@ export function schoolReport(plan) {
     full = staff.filter((p) => p.full).length;
   const demand = full ? planned / full : null;
   for (const p of staff) {
-    const rule = effectiveOffload(plan, p.t, p.periods);
+    p.factors = [];
+    const rule = effectiveOffload(plan, p.t, p.periods, p.factors);
+    p.customOffload = rule.custom;
     p.retainedPercent = 100 - rule.percent;
     p.cap = rule.cap ?? Infinity;
     p.teams = (plan.plts || [])
@@ -359,7 +361,11 @@ export function schoolStats(root, ctx) {
       "Each eligible Deploy teacher including 4/5 counts once, even with no assignments. Excludes school leaders, SENOs, counsellors, UT, FAJT, CAJT and SRE.";
     summary.lastChild.title =
       planned + " planned periods ÷ " + full + " full-time teachers";
-    board.append(summary);
+    board.append(summary, el("p", demand == null
+      ? "Demand unavailable because there are no eligible teachers."
+      : "Demand = " + planned + " planned periods ÷ " + full + " eligible teachers = " + round(demand) +
+        ". Each target uses demand × retained percentage, limited by the weekly cap. Occupancy includes PD and Staff Devt."
+    ));
     for (const [name, headers, data] of reports) {
       const panel = el("section"),
         bar = el("div", null, "toolbar"),
