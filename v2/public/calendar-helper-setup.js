@@ -15,7 +15,7 @@ export async function helperSetup(root, ctx, api) {
     };
     try {
       google.accounts.oauth2.initCodeClient({
-        client_id:ctx.googleClientId,
+        client_id: ctx.helperClientId,
         scope:'openid email https://www.googleapis.com/auth/calendar.events',
         include_granted_scopes:false,
         login_hint:ctx.user.email,

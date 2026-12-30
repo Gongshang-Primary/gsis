@@ -4,11 +4,16 @@ Only the configured Helper account can connect Google. Staff use their own V2 se
 
 ## Deployment
 
-1. Enable the Calendar API for the Google web client that signs in to V2. Keep its existing authorised JavaScript origin.
-2. Set the Worker variable CALENDAR_HELPER_EMAIL to the dedicated school account and set CALENDAR_CLIENT_SECRET as a Worker secret for the existing GOOGLE_CLIENT_ID. Do not put a credential in source control, chat or an ordinary variable.
-3. Give the account event editing access to the school and parent destinations. The server checks both destinations against the existing shared calendar IDs. To change these, configure CALENDAR_SCHOOL_ID or CALENDAR_PARENT_ID in the Worker and reconcile any previous sync history before changing Calendar settings.
-4. Sign in to Calendar as Helper. Choose Helper setup, then Connect Helper. Grant Google event access using that same account. Google returns a one time code to the site. The Worker verifies the account and scope before saving the offline grant in private Durable Object storage outside the Calendar document. Reconnect after revocation or client rotation.
-5. Sign out of Helper. As a Calendar administrator, open Google calendars and review the selected published year. Check the destination and changes. Deletions are excluded unless explicitly included.
+1. Keep `GOOGLE_CLIENT_ID` unchanged. It controls school sign in. Helper uses this same client by default. To use a separate OAuth web application for Helper, set the Worker variable `CALENDAR_CLIENT_ID` to its client ID.
+2. Enable the Google Calendar API in the selected Helper client's project. Add the V2 site origin, `https://gsis.gsps.edu.sg`, to the web client's authorised JavaScript origins. The approval popup requests `openid`, `email` and `https://www.googleapis.com/auth/calendar.events`.
+3. Set `CALENDAR_HELPER_EMAIL` to the dedicated school account. Store the selected web client's matching secret as the Worker secret `CALENDAR_CLIENT_SECRET`. Keep the secret out of ordinary variables, source control and chat.
+4. Give the account event editing access to the school and parent destinations. The server checks both destinations against the existing shared calendar IDs. To change these, configure CALENDAR_SCHOOL_ID or CALENDAR_PARENT_ID in the Worker and reconcile any previous sync history before changing Calendar settings.
+5. Sign in to Calendar as Helper. Choose Helper setup, then Connect Helper. Grant Google event access using that same account. Google returns a one time code to the site. The Worker verifies the account and scope before saving the offline grant in private Durable Object storage outside the Calendar document. Reconnect after revocation or client rotation.
+6. Sign out of Helper. As a Calendar administrator, open Google calendars and review the selected published year. Check the destination and changes. Deletions are excluded unless explicitly included.
+
+## Changing clients
+
+Changing the effective Helper client ID invalidates its stored grant. Set the matching secret and reconnect as Helper before an administrator reviews any sync. To switch back to the school client, remove `CALENDAR_CLIENT_ID`, restore the matching secret and reconnect. Reconnecting sends no events. A separate Helper client does not change school sign in.
 
 ## Verification and recovery
 

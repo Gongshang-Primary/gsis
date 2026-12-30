@@ -25,7 +25,7 @@ function example(t) {
   const request = new Request(origin+'/calendar/api/helper',{headers:{Origin:origin,'X-Requested-With':'XMLHttpRequest'}});
   const call = body => calendarHelper(school,auth,request,{expectedActor:auth.user.email,year:'2025',target:'school',revision,operation:'preview',...body});
   const writes=[],items=[];
-  t.mock.method(globalThis,'fetch',async (url,options={})=>{
+  const transport = t.mock.method(globalThis,'fetch',async (url,options={})=>{
     url=String(url);
     if (url.includes('oauth2.googleapis.com/token')) return Response.json({
       access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,
@@ -50,7 +50,13 @@ function example(t) {
     assert.deepEqual(await call({operation:'connect',code:'demo'}),{connected:true});
     auth.user = {email:staff,role:'admin'};
   };
-  return {call,connect,writes,items,auth,publication,school,data:()=>data};
+  const grants = () => transport.mock.calls
+    .filter(({ arguments: [url] }) => String(url) === 'https://oauth2.googleapis.com/token')
+    .map(({ arguments: [, options] }) => {
+      const fields = new URLSearchParams(options.body);
+      return [fields.get('grant_type'), fields.get('client_id')];
+    });
+  return {call,connect,writes,items,auth,publication,school,grants,data:()=>data};
 }
 
 test('Only Helper may connect and only the signed in administrator may review',async t=>{
@@ -87,4 +93,27 @@ test('Review and send only published events, with explicit deletion and staff at
   items[0].etag='v1';
   assert.equal((await call({...apply,reviewId:(await call({})).reviewId,remove:true})).completed,1);
   assert.deepEqual(writes,['POST','DELETE']);
+});
+
+test('Helper uses the selected OAuth client for consent and refresh, and rejects a previous grant', async t => {
+  const { call, connect, school, grants, writes } = example(t);
+  await connect();
+  await call({});
+  assert.deepEqual(grants(), [['authorization_code', 'demo'], ['refresh_token', 'demo']]);
+
+  school.env.CALENDAR_CLIENT_ID = 'calendar-only';
+  await assert.rejects(call({}), /Connect the school Helper/);
+  assert.equal(grants().length, 2);
+  await connect();
+  await call({});
+  assert.deepEqual(grants().slice(2), [
+    ['authorization_code', 'calendar-only'],
+    ['refresh_token', 'calendar-only'],
+  ]);
+  assert.equal(school.env.GOOGLE_CLIENT_ID, 'demo');
+
+  delete school.env.CALENDAR_CLIENT_ID;
+  await assert.rejects(call({}), /Connect the school Helper/);
+  assert.equal(grants().length, 4);
+  assert.deepEqual(writes, []);
 });

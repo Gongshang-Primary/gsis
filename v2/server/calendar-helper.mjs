@@ -8,12 +8,15 @@ const changed = 'The reviewed calendar changed. Refresh and review again.';
 const assert = (ok, message, status = 400) => {
   if (!ok) throw new Problem(message, status);
 };
+export function helperClientId(env) {
+  return env.CALENDAR_CLIENT_ID?.trim() || env.GOOGLE_CLIENT_ID;
+}
 function config(school) {
-  const { GOOGLE_CLIENT_ID, CALENDAR_CLIENT_SECRET, CALENDAR_HELPER_EMAIL } = school.env;
-  return { CALENDAR_CLIENT_ID: GOOGLE_CLIENT_ID, CALENDAR_CLIENT_SECRET, CALENDAR_HELPER_EMAIL };
+  const { CALENDAR_CLIENT_SECRET, CALENDAR_HELPER_EMAIL } = school.env;
+  return { CALENDAR_CLIENT_ID: helperClientId(school.env), CALENDAR_CLIENT_SECRET, CALENDAR_HELPER_EMAIL };
 }
 export function setupAllowed(env, user) {
-  return !!env.CALENDAR_CLIENT_SECRET && /^[^@\s]+@gsps\.edu\.sg$/.test(env.CALENDAR_HELPER_EMAIL)
+  return !!helperClientId(env) && !!env.CALENDAR_CLIENT_SECRET && /^[^@\s]+@gsps\.edu\.sg$/.test(env.CALENDAR_HELPER_EMAIL)
     && user.email === env.CALENDAR_HELPER_EMAIL;
 }
 const safeRow = (item) => {

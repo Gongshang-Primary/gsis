@@ -18,6 +18,9 @@ const mf = new Miniflare(
     compatibilityDate: '2026-06-01',
     bindings: {
       GOOGLE_CLIENT_ID: 'local-test',
+      CALENDAR_CLIENT_ID: 'helper-only',
+      CALENDAR_CLIENT_SECRET: 'synthetic-helper-secret',
+      CALENDAR_HELPER_EMAIL: staff,
       ADMIN_EMAILS: admin + ',second@gsps.edu.sg',
       WHATSAPP_ACCESS_TOKEN: 'synthetic-token',
     },
@@ -238,6 +241,13 @@ try {
   assert.equal((await state(home, auth)).email, admin);
   await signIn('/v2/signin', 'other@example.org', '', 403);
   const ordinary = await signIn('/contacts/', staff);
+  const helperState = await state(route('calendar'), ordinary);
+  assert.equal(helperState.googleClientId, 'local-test');
+  assert.equal(helperState.helperSetup, true);
+  assert.equal(helperState.helperClientId, 'helper-only');
+  assert.doesNotMatch(JSON.stringify(helperState), /synthetic-helper-secret/);
+  assert.equal((await state(route('calendar'), auth)).helperClientId, undefined);
+  assert.equal((await state(route('roster'), ordinary)).helperClientId, undefined);
   assert.match(await (await get('/deploy/', ordinary)).text(), /does not have access/);
   for (const path of [contacts, ...['roster', 'calendar', 'venues', 'lord'].map(route)]) {
     const result = await state(path, ordinary);
