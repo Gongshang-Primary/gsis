@@ -19,7 +19,7 @@ async function openDirectory(page, prefix, width, multiple = false) {
   await page.evaluate(async (multiple) => {
     const { renderDirectory } = await import('./contacts-directory.js');
     const state = {
-      user: { email: 'reader@example.test' },
+      user: { email: 'reader@gsps.edu.sg', role: 'user' },
       deploymentPending: true,
       people: [
         {
@@ -39,8 +39,11 @@ async function openDirectory(page, prefix, width, multiple = false) {
           mobile: '88880002',
           statutoryName: 'Test Name',
         },
-        { id: 'secret3', name: 'Old contact', active: 'N' },
+        ...(location.pathname === '/temp/' ? [{ id: 'secret3', name: 'Old contact', active: 'N' }] : []),
       ],
+      ...(location.pathname === '/contacts/' ? {
+        inactivePeople: [{ id: 'secret3', name: 'Old contact', active: 'N', status: 'Inactive', role: 'HOD' }],
+      } : {}),
     };
     if (multiple) {
       const keys = ['dept', 'comm', 'cca', 'plt', 'events', 'duties'];
@@ -75,6 +78,25 @@ async function openDirectory(page, prefix, width, multiple = false) {
     };
   }, multiple);
 }
+test('ordinary Contacts users can opt in to find inactive staff without contact actions', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1200);
+  const toggle = page.getByLabel('Show inactive staff');
+  const row = page.getByRole('button', { name: /Old contact/ });
+  await expect(toggle).not.toBeChecked();
+  await page.getByRole('searchbox', { name: 'Search contacts' }).fill('Old cont');
+  await expect(row).toHaveCount(0);
+  await toggle.check();
+  await expect(row).toContainText('Inactive');
+  await row.click();
+  const dialog = page.getByRole('dialog', { name: 'Old contact' });
+  await expect(dialog).toContainText('HOD');
+  await expect(dialog.locator('a, input, textarea')).toHaveCount(0);
+  await expect(button(dialog, 'Add contact')).toHaveCount(0);
+  await button(dialog, 'Close').click();
+  await toggle.uncheck();
+  await expect(row).toHaveCount(0);
+});
+
 test('phone filters stay open during teaching refresh and match one assignment across fields', async ({
   page,
 }) => {
