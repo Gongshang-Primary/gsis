@@ -1,13 +1,6 @@
 import { button, el, modal } from './ui.js';
 import { actions } from './suite-calendar-ui.js';
-import {
-  connected,
-  connectCalendar,
-  disconnectCalendar,
-  prepareCalendar,
-  review,
-  sendChange,
-} from './suite-calendar-google.js';
+import { plannedChanges } from './suite-calendar-google.js';
 const labels = { school: 'School calendar', parent: 'Parent calendar' };
 const when = (time) =>
   time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
@@ -18,8 +11,7 @@ const details = (event, parent) =>
 
 export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   const { calendars, years, lastSync } = ctx.data;
-  const email = ctx.user.email,
-    admin = ctx.user.role === 'admin';
+  const admin = ctx.user.role === 'admin';
   const published = years?.[year]?.published;
   const data = Object.entries(labels).map(([id, label]) => ({
     key: id,
@@ -62,25 +54,10 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     });
     m.show();
   }
-  function connect(target) {
-    const m = modal('Connect Google Calendar');
-    m.add(
-      el(
-        'p',
-        'Use ' +
-          email +
-          ' to review the selected published year against Google Calendar. Changes need separate confirmation. Access lasts in this tab only.',
-      ),
-    );
-    m.submit('Connect', async () => {
-      await connectCalendar(ctx.googleClientId, email);
-      draw(false, target);
-    });
-    m.show();
-  }
   function preview(r) {
     const m = modal('Review ' + r.label.toLowerCase() + ' · ' + year, true);
-    const state = el('p', 'Reading Google Calendar. No changes sent.');
+    const destination = { target: r.key, year };
+    const state = el('p', 'Helper is reading Google Calendar. No changes sent.');
     const wrap = el('div', null, 'sheet-scroll');
     wrap.style.maxHeight = '43vh';
     const remove = el('input');
@@ -99,14 +76,18 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     m.add(confirm);
     let changes = [],
       planned = [],
-      inProgress = false,
+      reviewId,
       name = '';
     const submit = m.error.nextElementSibling;
+    const send = () => submit.lastElementChild;
+    check.onchange = () => {
+      send().disabled = !reviewId || !check.checked || !planned.length;
+    };
     function refresh() {
       const syncable = changes.filter(
         (c) => c.action === 'Update' || c.action === 'Create' || (remove.checked && c.action === 'Remove'),
       );
-      planned = syncable.slice(0, 50);
+      planned = plannedChanges(changes, remove.checked);
       state.textContent =
         r.label +
         ' · ' +
@@ -139,45 +120,42 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       wrap.replaceChildren(table);
       check.checked = false;
       confirm.hidden = !planned.length;
-      submit.lastElementChild.disabled = !planned.length;
+      check.onchange();
     }
     remove.onchange = refresh;
     m.submit('Sync selected changes', async () => {
-      if (!check.checked || !planned.length || inProgress)
+      if (!check.checked || !planned.length || !reviewId)
         throw Error('Review the changes and tick the confirmation box first.');
-      inProgress = true;
+      const request = { operation: 'apply', ...destination, reviewId, remove: remove.checked };
+      // Never retry a possibly applied batch without a fresh preview.
+      reviewId = null;
       check.disabled = remove.disabled = true;
-      let completed = 0,
-        lock;
+      send().hidden = true;
+      submit.firstElementChild.textContent = 'Close';
+      state.textContent = 'Helper is syncing ' + planned.length + ' changes to ' + r.label + '.';
+      let result;
       try {
-        await ctx.save({
-          calendarControl: { action: 'start', target: r.key, calendarId: r.id, year, count: planned.length },
-        });
-        lock = ctx.data.sync;
-        for (const item of planned) {
-          if (!lock || Date.now() + 22000 >= lock.expires)
-            throw Error('The review window elapsed. Preview again.');
-          state.textContent =
-            'Sending change ' + (completed + 1) + ' of ' + planned.length + ' to ' + r.label;
-          await sendChange(email, r.id, item);
-          completed++;
-          if (completed < planned.length) await new Promise((resolve) => setTimeout(resolve, 500));
-        }
+        result = await ctx.helperSync(request);
       } catch (error) {
-        state.textContent =
-          completed + ' changes confirmed. Refresh and review the calendar again. ' + error.message;
+        state.textContent = 'Sync outcome unconfirmed. Refresh and review again before retrying.';
         throw error;
-      } finally {
-        if (lock) await ctx.save({ calendarControl: { action: 'finish', completed, id: lock.id } });
-        draw();
-        ctx.status(completed + ' changes confirmed · ' + r.label + ' ' + year);
       }
+      draw();
+      const { completed, count, error } = result;
+      if (count !== planned.length || !Number.isInteger(completed) || completed < 0 || completed > count)
+        throw Error('Unexpected sync receipt. Refresh and review again.');
+      const receipt = completed + ' of ' + count + ' changes confirmed · ' + r.label + ' ' + year;
+      ctx.status(receipt);
+      state.textContent = receipt;
+      if (error || completed !== count) throw Error((error || 'Incomplete batch.') + ' Review again.');
     });
-    submit.lastElementChild.disabled = true;
+    send().disabled = true;
     m.show();
-    review(email, r.id, published, r.key, year)
+    ctx.helperSync({ operation: 'preview', ...destination })
       .then((result) => {
         if (!wrap.isConnected) return;
+        if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
+        reviewId = result.reviewId;
         name = result.name || r.id;
         changes = result.rows.sort(
           (a, b) => Number(a.action === 'Unchanged') - Number(b.action === 'Unchanged'),
@@ -205,16 +183,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     ['count', 'Published events · ' + year],
   ];
   if (admin) {
-    prepareCalendar().catch(() => {});
-    board.tools.append(
-      button('Calendar settings', settings),
-      connected(email)
-        ? button('Disconnect Calendar', () => {
-            disconnectCalendar();
-            draw();
-          })
-        : button('Connect Google Calendar', () => connect()),
-    );
+    board.tools.append(button('Calendar settings', settings));
     fields.push(
       ['last', 'Last sync batch'],
       [
@@ -222,12 +191,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
         'Review',
         (r) => {
           const b = button('Review ' + r.label.toLowerCase(), () => preview(r));
-          b.disabled = !published || !connected(email);
-          b.title = !published
-            ? 'Publish the selected year first.'
-            : !connected(email)
-              ? 'Connect your school account first.'
-              : 'Review changes without sending them.';
+          b.disabled = !published;
+          b.title = published ? 'Review changes without sending them.' : 'Publish the selected year first.';
           return actions(b);
         },
       ],
@@ -235,13 +200,10 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     ctx.status(
       !published
         ? 'Publish this year before syncing.'
-        : 'Review each destination separately. Only published events can sync.',
+        : 'Helper syncs published events only. Review each destination separately.',
     );
   }
   board.render('Google calendars', data, fields);
   const target = data.find((r) => r.key === reviewTarget);
-  if (admin && published && target) {
-    if (connected(email)) preview(target);
-    else connect(target.key);
-  }
+  if (admin && published && target) preview(target);
 }

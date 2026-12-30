@@ -143,27 +143,19 @@ test('Venues adds room and books, amends and cancels a weekly series', async (t)
   assert.equal(await page.getByText('Cancelled', { exact: true }).count(), 3);
   assert.deepEqual(errors, []);
 });
-test('Calendar admin reviews a parent sync against a simulated Google account before committing', async (t) => {
+test('Calendar reviews each Helper destination and only applies confirmed changes once', async (t) => {
   const { apply, view } = await import('../server/suite-calendar.mjs');
+  const { feed } = await import('../public/suite-calendar-google.js');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
-  const writes = [],
-    user = { role: 'admin', email: 'test@gsps.edu.sg' };
+  const calls = [], external = [];
+  const user = { role: 'admin', email: 'test@gsps.edu.sg' };
   const item = {
-    id: crypto.randomUUID(),
-    start: '2027-03-01',
-    end: '2027-03-01',
-    from: '',
-    to: '',
-    title: 'Private school memo',
-    parentText: 'Parent assembly',
-    parentDetails: 'Bring a water bottle.',
-    audience: 'Staff and parents',
-    venue: 'Hall',
-    notes: 'Never send',
-    lane: 'Day',
+    id: crypto.randomUUID(), start: '2027-03-01', end: '2027-03-01', from: '', to: '',
+    title: 'Private school memo', parentText: 'Parent assembly', parentDetails: 'Bring a water bottle.',
+    audience: 'Staff and parents', venue: 'Hall', notes: 'Never send', lane: 'Day',
   };
   const y = { terms: [], lanes: ['Day'], events: [item] };
   let doc = { years: { 2027: { ...y, published: y } } };
@@ -171,35 +163,31 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
     doc = apply(data, doc, user);
     return view(doc, user);
   });
+  await page.exposeFunction('helperSync', (body) => {
+    calls.push(body);
+    const { operation, target, year } = body;
+    const [event] = feed(y, target, year);
+    const before = { ...event, summary: 'Old title' };
+    if (operation === 'preview') return {
+      name: target, reviewId: 'review' + calls.length,
+      rows: [{ action: 'Create', event }, { action: 'Remove', before, event: before }],
+    };
+    if (target === 'school') throw Error('Review expired.');
+    return { count: 1, completed: 1 };
+  });
   await page.route('**/*', async (route) => {
-    const request = route.request(),
-      url = new URL(request.url()),
-      path = url.pathname;
-    if (url.host === 'www.googleapis.com') {
-      const headers = {
-        'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET,POST,OPTIONS',
-        'access-control-allow-headers': 'Authorization, Content-Type',
-      };
-      if (request.method() === 'OPTIONS') return route.fulfill({ headers, status: 204 });
-      if (path.endsWith('userinfo'))
-        return route.fulfill({ headers, json: { email: user.email, email_verified: true } });
-      if (request.method() === 'GET')
-        return route.fulfill({
-          headers,
-          json: { accessRole: 'owner', summary: 'Parent calendar', items: [] },
-        });
-      writes.push(request.postDataJSON());
-      return route.fulfill({ headers, json: request.postDataJSON() });
+    const { host, pathname: path } = new URL(route.request().url());
+    if (host !== 'modules.test') {
+      external.push(host);
+      return route.abort();
     }
-    if (url.host !== 'modules.test') return route.abort();
     if (path === '/')
       return route.fulfill({
         contentType: 'text/html',
-        body: `<link rel="stylesheet" href="/base.css"><main></main><script type="module">
+        body: `<link rel="stylesheet" href="/base.css"><main></main><span id="status"></span><script type="module">
      import {mount} from './suite-calendar.js';
-     window.google={accounts:{oauth2:{initTokenClient:o=>({requestAccessToken:()=>o.callback({scope:o.scope,access_token:'fake'})})}}};
-     const ctx={data:${JSON.stringify(view(doc, user))},user:${JSON.stringify(user)},googleClientId:'mock',save:async data=>ctx.data=await window.save(data),status:()=>{}};
+     const ctx={data:${JSON.stringify(view(doc, user))},user:${JSON.stringify(user)},save:async data=>ctx.data=await window.save(data),
+       helperSync:window.helperSync,status:text=>document.querySelector('#status').textContent=text};
      mount(document.querySelector('main'),ctx);
    </script>`,
       });
@@ -209,31 +197,44 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
     });
   });
   await page.goto('https://modules.test/');
-  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const click = (name) => button(name).click();
+  const confirmation = page.getByLabel('I verified the destination and the selected changes.');
+  const submit = button('Sync selected changes');
   await click('Google calendars');
   assert.equal(await page.getByRole('link').count(), 2);
+  assert.equal(await button('Connect Google Calendar').count(), 0);
   await click('Calendar settings');
   await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
   await click('Save settings');
   await click('Events');
   await click('Sync parent');
+  await confirmation.waitFor();
+  assert.deepEqual(calls, [{ operation: 'preview', target: 'parent', year: '2027' }]);
+  assert.equal(await submit.isDisabled(), true);
   await click('Cancel');
-  assert.equal(writes.length, 0);
-  await click('Connect Google Calendar');
-  await click('Connect');
   await click('Review parent calendar');
-  await page.getByText(/Parent assembly/).waitFor();
-  assert.equal(writes.length, 0);
+  await confirmation.waitFor();
+  assert.equal(calls.length, 2);
   assert.match(await page.locator('dialog').innerText(), /Bring a water bottle/);
   assert.doesNotMatch(await page.locator('dialog').innerText(), /Private school memo|Never send/);
-  await page.getByLabel('I verified the destination and the selected changes.').check();
-  await click('Sync selected changes');
+  await confirmation.check();
+  await submit.click();
   await page.locator('dialog').waitFor({ state: 'detached' });
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].description, 'Bring a water bottle.');
-  assert.doesNotMatch(JSON.stringify(writes), /Never send|Private school memo/);
-  assert.equal(doc.lastSync.parent.completed, 1);
-  assert.equal(doc.lastSync.school, undefined);
+  assert.deepEqual(calls[2], { operation: 'apply', target: 'parent', year: '2027', reviewId: 'review2', remove: false });
+  assert.match(await page.locator('#status').innerText(), /1 of 1/);
+  await click('Review school calendar');
+  await confirmation.check();
+  await page.getByLabel(/Include removal/).check();
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await confirmation.isChecked(), false);
+  await confirmation.check();
+  await submit.click();
+  await page.getByText(/Review expired/).waitFor();
+  assert.deepEqual(calls[4], { operation: 'apply', target: 'school', year: '2027', reviewId: 'review4', remove: true });
+  assert.equal(calls.length, 5);
+  assert.equal(await submit.isVisible(), false);
+  assert.deepEqual(external, []);
 });
 
 test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {

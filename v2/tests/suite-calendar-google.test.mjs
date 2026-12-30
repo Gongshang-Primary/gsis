@@ -2,14 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { apply, view } from '../server/suite-calendar.mjs';
-import {
-  connectCalendar,
-  disconnectCalendar,
-  feed,
-  reviewChanges,
-  review,
-  sendChange,
-} from '../public/suite-calendar-google.js';
+import { feed, reviewChanges, plannedChanges } from '../public/suite-calendar-google.js';
 
 const admin = { role: 'admin', email: 'calendar@gsps.edu.sg' };
 const user = { role: 'user', email: 'u@gsps.edu.sg' };
@@ -115,48 +108,15 @@ test('Preview respects ownership, attendees, legacy copies and manual events', (
     ['Remove'],
   );
 });
-test('Verified account, review only reads, writes require etag and suppress notifications', async (t) => {
-  const calls = [],
-    auth = globalThis.google;
-  t.after(() => {
-    globalThis.google = auth;
-    disconnectCalendar();
-  });
-  globalThis.google = {
-    accounts: {
-      oauth2: {
-        initTokenClient: (opt) => ({
-          requestAccessToken: () => opt.callback({ scope: opt.scope, access_token: 'mocked' }),
-        }),
-      },
-    },
-  };
-  const [a] = feed(publication, 'parent', '2027');
-  let email = 'other@gsps.edu.sg';
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.includes('userinfo')) return Response.json({ email, email_verified: true });
-    calls.push({ url, init });
-    if (!init.method)
-      return Response.json({
-        accessRole: 'writer',
-        items: [{ ...a, description: 'Old parent information', etag: '"e1"' }],
-      });
-    return Response.json(a);
-  });
-  await assert.rejects(connectCalendar('test', admin.email), /same verified/);
-  email = admin.email;
-  await connectCalendar('test', email);
-  const { rows } = await review(email, 'test@group.calendar.google.com', publication, 'parent', '2027');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].init.method, undefined);
-  assert.match(calls[0].url, /description/);
-  assert.equal(rows[0].action, 'Update');
-  await sendChange(email, 'test@group.calendar.google.com', rows[0]);
-  assert.equal(calls[1].init.method, 'PATCH');
-  assert.equal(JSON.parse(calls[1].init.body).description, '');
-  assert.equal(calls[1].init.headers['If-Match'], '"e1"');
-  assert.match(calls[1].url, /sendUpdates=none/);
-  assert.doesNotMatch(calls[1].init.body, /Internal|Staff|Never send/);
+test('Helper and preview select the same 50 eligible changes with explicit removal consent', () => {
+  const rows = ['Unchanged', 'Protected', 'Existing external event', 'Remove', 'Create', 'Update']
+    .map(action => ({ action }));
+  assert.deepEqual(plannedChanges(rows), rows.slice(4));
+  assert.deepEqual(plannedChanges(rows, 'true'), rows.slice(4));
+  assert.deepEqual(plannedChanges(rows, true), rows.slice(3));
+  const large = [...rows, ...Array.from({ length: 60 }, (_, id) => ({ action: 'Create', id }))];
+  assert.deepEqual(plannedChanges(large, true), large.slice(3, 53));
+  assert.deepEqual(plannedChanges(large), large.slice(4, 54));
 });
 
 test('Parent description changes update managed parent events only', () => {
