@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: 326437533c991ec2b204aead7cac064dc12f0abe
+          ref: 19089b105b5bbd2cad5445cee33d63fb369c3220
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -22,6 +22,10 @@ jobs:
           npm ci
           TZ=Asia/Singapore node --test tests/lord-*.test.mjs
           npm run build
+          TZ=Asia/Singapore node --test server/lord-*.test.mjs
+          npx playwright install chromium
+          export CHROMIUM=$(node -p "require('playwright').chromium.executablePath()")
+          TZ=Asia/Singapore npx playwright test tests/lord-parity.spec.js tests/suite-equipment.spec.js tests/lord-links.spec.js tests/lord-proof.spec.js tests/starlord.spec.js tests/suite.spec.js --reporter=list
           mkdir -p "$RUNNER_TEMP/package/worker"
           cp -R public "$RUNNER_TEMP/package/"
           find .wrangler/build -maxdepth 1 -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) -exec cp {} "$RUNNER_TEMP/package/worker/" \;
