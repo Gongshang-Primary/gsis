@@ -1,3 +1,4 @@
+import { publishedView } from './published-view.js';
 import { sessionChanged, watchSession } from './session-guard.js';
 import { teacherLoad } from './teacher-load.js';
 import { schoolStats } from './school-stats.js';
@@ -516,6 +517,7 @@ function online(value) {
   view?.update();
 }
 function connect() {
+  if (!state || ctx.user.role === 'user') return;
   let connected = false;
   clearTimeout(retry);
   const url = new URL('/deploy/api/live', location.href);
@@ -559,6 +561,7 @@ function connect() {
   };
 }
 window.addEventListener('offline', () => {
+  if (!state || ctx.user.role === 'user') return;
   ctx.locks = [];
   currentLock = null;
   online(false);
@@ -584,11 +587,19 @@ async function start() {
   try {
     state = await loadPlans();
     watchSession('deploy', ctx.user);
+    get('account').disabled = false;
+    get('account').textContent = alias(ctx.user.email) + ' ▾';
+    if (ctx.user.role === 'user') {
+      get('menu').hidden = true;
+      get('connection').textContent = 'Read only';
+      get('plan').textContent = state.published?.name || '';
+      document.querySelector('h1').textContent = 'Published plan · Read only';
+      document.title = 'Published plan · GSiS Deploy';
+      return publishedView(root, state.plans[0]);
+    }
     branches(menu.querySelector('nav'), tree);
     selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
     if (!ctx.plan) selected = null;
-    get('account').disabled = false;
-    get('account').textContent = alias(ctx.user.email) + ' ▾';
     ctx.status(ctx.plan ? 'Plan “' + ctx.plan.name + '” loaded' : 'Plans loaded');
     render();
     connect();
