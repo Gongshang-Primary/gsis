@@ -1,3 +1,4 @@
+import { groupImport } from './tg-import.js';
 import { groupDialog, tgSummary } from './tg.js';
 import { el, button, alias, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
@@ -102,8 +103,34 @@ export function ip(root, ctx) {
     render();
   });
   const addGroup = button('Add TG', () => details(null, true), 'primary');
+  const importTG = button('Import TGs', () => {
+    close();
+    const snapshot = plan;
+    const check = () => {
+      if (!toolbar.isConnected || ctx.user.role !== 'admin' || busy || !ctx.online ||
+          ctx.plan !== snapshot || !same(base, savedRows(ctx.plan)))
+        throw Error('Reload the latest Plan before importing.');
+      const groups = (list) => list.filter((r) => !r.classId);
+      if (!same(groups(base), groups(rows))) throw Error('Save or discard pending TG edits first.');
+      if (groups(rows).some((r) => ['name', 'venueId', ...plan.subjects.map((s) => s.id)].some((k) => peer(r, k))))
+        throw Error('Another editor is working on teaching groups. Try again later.');
+    };
+    try {
+      check();
+      dialog = groupImport(plan, rows, (next) => {
+        check();
+        rows = next;
+        split = true;
+        remember();
+        render();
+      });
+    } catch (error) {
+      ctx.alert(error.message);
+    }
+  });
   toolbar.append(
     addGroup,
+    ...(admin ? [importTG] : []),
     edit,
     button('Compact', () => table.compact()),
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
@@ -146,7 +173,7 @@ export function ip(root, ctx) {
     errors.row = [...invalid][0];
     errors.field = plan.subjects.find(ftSubject)?.id;
     edit.disabled = split || paused;
-    addGroup.disabled = paused;
+    addGroup.disabled = importTG.disabled = paused;
     for (const [row, tr] of records) {
       for (const s of plan.subjects.filter(ftSubject)) {
         const cell = tr.querySelector('[data-field="' + s.id + '"]');
