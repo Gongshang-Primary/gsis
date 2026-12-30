@@ -100,6 +100,8 @@ test('Daily notes save independently and split shifts preserve one event across 
   await click('Apply note');
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], undefined);
   await page.evaluate((data) => window.show('user', data), staff);
+  assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
+  await click('Events');
   await fill('Find date', '04/01');
   assert.match(await page.locator('tbody').innerText(), /School note/);
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Editor only/);
