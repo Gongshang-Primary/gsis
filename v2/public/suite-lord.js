@@ -1,6 +1,6 @@
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { alias, button, el, modal } from './ui.js';
-import { actions, pick } from './suite-calendar-ui.js';
+import { actions, pick, today } from './suite-calendar-ui.js';
 
 // The three actions and their labels follow the original LORD self-service menu.
 const groups = [
@@ -97,7 +97,32 @@ export function landing(area, ctx, go) {
     if (i) card.append(el('div', null, 'menu-divider'));
     card.append(group);
   });
+  const relief = el('a', 'Ad hoc relief teacher · Collect or return devices', 'text-button');
+  relief.href = '/v2/lord/adhoc';
+  card.append(el('div', null, 'menu-divider'), relief);
   area.append(card);
+}
+
+function reliefLink(booking, user) {
+  if ((booking.status === 'Collected' && booking.collectedBy !== 'Ad hoc') || !booking.owner || (booking.owner !== user.email && !['admin', 'power'].includes(user.role)) ||
+      !['Booked', 'Collected'].includes(booking.status) || booking.date !== today() ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(booking.id)) return null;
+  const link = new URL('/v2/lord/adhoc', location.origin);
+  link.hash = booking.id;
+  const copy = button('Copy ad hoc link', async () => {
+    try {
+      await navigator.clipboard.writeText(link.href);
+      copy.textContent = 'Link copied · Share only with the relief teacher';
+    } catch {
+      const dialog = modal('Private ad hoc link');
+      const input = dialog.field('Share only with the relief teacher', link.href);
+      input.readOnly = true;
+      dialog.submit('Done', () => {});
+      dialog.show();
+      input.select();
+    }
+  });
+  return copy;
 }
 
 export function loanList(area, ctx, { tab, controls, go }) {
@@ -188,6 +213,8 @@ export function loanList(area, ctx, { tab, controls, go }) {
         }));
       }
       row.append(controls(b));
+      const share = reliefLink(b, ctx.user);
+      if (share) row.append(share);
       list.append(row);
     }
     if (!list.childElementCount)
@@ -245,6 +272,31 @@ function input(form, label, type, value) {
   return field;
 }
 
+export function matchingGroups(choices, query) {
+  const normal = value => value.toLowerCase().replace(/\s+/g, '');
+  const term = normal(query);
+  return choices.filter(({ value, label }) =>
+    normal(value).includes(term) || normal(label).includes(term));
+}
+
+function suggestGroups(field, choices, form) {
+  field.placeholder = 'Search class or TG, or type your own';
+  field.autocomplete = 'off';
+  if (!choices?.length) return;
+  const list = el('datalist');
+  list.id = 'lord-published-groups';
+  form.append(list);
+  field.setAttribute('list', list.id);
+  const draw = () => list.replaceChildren(...matchingGroups(choices, field.value).map(({value, label}) => {
+    const option = el('option');
+    option.value = value;
+    option.label = label;
+    return option;
+  }));
+  field.addEventListener('input', draw);
+  draw();
+}
+
 export function bookingForm(area, ctx, { day, manager, go, save }) {
   const { items = [], bookings = [] } = ctx.data;
   const carts = availableCarts(items);
@@ -289,12 +341,13 @@ export function bookingForm(area, ctx, { day, manager, go, save }) {
   const from = input(details, 'Start', 'time', '08:00'),
     to = input(details, 'End', 'time', '09:00');
   const className = input(details, 'Class / TG or activity (public)', 'text', '');
+  suggestGroups(className, ctx.data.groupChoices, card);
   const subject = input(details, 'Subject (public)', 'text', '');
   className.required = subject.required = false;
   className.maxLength = subject.maxLength = 100;
   const publicInfo = el(
     'p',
-    'Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
+    'Choose a published Deploy class or TG, or type your own activity. Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
     'muted',
   );
   const notes = el('textarea'),

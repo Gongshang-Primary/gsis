@@ -77,7 +77,7 @@ export function apply(cmd, data, user, app) {
       );
     }
     const owner = manager && cmd.owner ? text(cmd.owner, 100).trim().toLowerCase() : user.email;
-    check(/^[a-z0-9_.-]+@gsps\.edu\.sg$/.test(owner), 'Use a school email.');
+    check(/^[a-z0-9_.+-]+@gsps\.edu\.sg$/.test(owner), 'Use a school email.');
     const b = {
       id: uid(),
       owner,

@@ -145,7 +145,9 @@ ${app==='roster'?`<link rel="stylesheet" href="/v2/roster-classic.css">
 <div id="signin"><div id="googleButton"></div><p id="error" role="alert"></p></div>
 <main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section><a href="/v2/">Staff workspace</a></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
 <body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1><p>${guidance}</p>
-<div id="googleButton"></div><p id="error" role="alert"></p><a href="/v2/">Staff workspace</a></main>
+<div id="googleButton"></div><p id="error" role="alert"></p>
+${app === 'lord' ? '<p><a href="/v2/lord/adhoc">Ad hoc relief teacher · Collect or return devices</a></p>' : ''}
+<a href="/v2/">Staff workspace</a></main>
 `}
 <script nonce="${nonce}">
 const error=document.getElementById('error');
