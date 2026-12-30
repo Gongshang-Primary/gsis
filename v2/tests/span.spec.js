@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
@@ -85,7 +86,7 @@ async function save(page, id, expected) {
   await expect(page.locator('#dirty')).toBeHidden();
   const state = await (await page.request.get('/deploy/api/state')).json();
   expect(state.plans.find((plan) => plan.id === id).span).toEqual(expected);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openSpan(page);
 }
 
@@ -152,7 +153,7 @@ test('Click assignment, draft restore, cycle protection and branch moves', async
   await expect(person(card(page, leader), supervisor)).toBeVisible();
   await person(card(page, leader), supervisor).dragTo(card(page, oso));
   await expect(person(card(page, supervisor), mk)).toBeVisible();
-  await page.reload();
+  await reloadWorkingPlan(page);
   page.once('dialog', (dialog) => dialog.accept());
   await openSpan(page);
   await expect(person(card(page, oso), supervisor)).toBeVisible();

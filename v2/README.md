@@ -4,6 +4,8 @@ Each plan owns its settings and assignments. Duplicating a plan copies the saved
 
 ## Plans and history
 
+Opening or reloading Deploy selects the plan currently in force. Its working copy can include newer edits. Check Status for the published revision. Use Load to choose another plan. Live updates keep that selection until reload. If the published plan is unavailable, Deploy restores the last plan you chose in this tab if it still exists.
+
 Publish makes a saved revision available immediately to connected modules. Dates are informational. Unsaved edits remain in the editor. Info › Checks lists blockers and warnings for the selected saved plan. Select a page in that list to review the source. Overlapping safety duties block publication. Warnings allow publication.
 
 Use Publications on Plans to republish a previous version without changing the saved draft. On Plans, Undo save and Redo save apply to the most recent eligible edit in the same open tab. Newer saves, locks and permission checks may prevent reversal. A reversal creates a history event. Review Audit › Plan history for the latest 50 events. Load older events as needed. Where available, select the change count to compare previous and current field values.

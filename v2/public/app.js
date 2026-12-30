@@ -585,7 +585,9 @@ async function start() {
     state = await loadPlans();
     watchSession('deploy', ctx.user);
     branches(menu.querySelector('nav'), tree);
-    selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
+    // Resolve once on entry. Live publication changes must not switch an open editor.
+    selected = state.published?.id;
+    if (!ctx.plan) selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
     if (!ctx.plan) selected = null;
     get('account').disabled = false;
     get('account').textContent = alias(ctx.user.email) + ' ▾';

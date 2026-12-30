@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
@@ -70,7 +71,7 @@ test('fixed Order, blank rows, private recovery and level totals across filters'
   await name(page, 1).fill('Aster');
   await button(page, 'Restore view').click();
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Aster');
   await expect(name(page, 2)).toBeVisible();
@@ -80,13 +81,13 @@ test('fixed Order, blank rows, private recovery and level totals across filters'
   await cell(page, 'Short name', 1).fill('K');
   await cell(page, 'Short name', 3).fill(' k ');
   await expect(button(page, 'Save changes')).toBeDisabled();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page, { recovery: true });
   await button(page, 'Restore').click();
   await expect(button(page, '2 errors')).toBeVisible();
   await cell(page, 'Short name', 3).fill('');
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(cell(page, 'Short name', 1)).toHaveValue('K');
   await expect(cell(page, 'P1 formed', 1)).not.toBeChecked();
@@ -193,7 +194,7 @@ test('Classes Excel respects personal views and validates before staging imports
   await expect(cell(page, 'P1 ability', 1)).toHaveValue('MA');
   await save(page);
   await expect(button(page, 'Undo')).toBeDisabled();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(cell(page, 'P1 ability', 1)).toHaveValue('MA');
 });
@@ -211,7 +212,7 @@ test('disconnect pauses editing without losing drafts and Discard restores the s
   await context.setOffline(false);
   await expect(name(page, 1)).toBeEnabled();
   await expect(name(page, 1)).toHaveValue('Private draft');
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page, { recovery: true });
   await button(page, 'Discard').click();
   await expect(name(page, 1)).toHaveValue('Zephyr');
@@ -239,7 +240,7 @@ test('empty Classes exports a header template and accepts an externally edited c
   await button(page, 'Apply to draft').click();
   await expect(name(page, 1)).toHaveValue('Rose');
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Rose');
 });
@@ -283,7 +284,7 @@ test('Classes Excel removes omitted rows only with explicit replacement and supp
   await expect(name(page, 2)).toHaveValue('Aster');
   await button(page, 'Redo').click();
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(page.locator('tbody td[data-field="order"]')).toHaveCount(1);
 });
@@ -306,7 +307,7 @@ test('a spreadsheet block cannot silently become a single class name', async ({ 
   await paste('Oak');
   await expect(name(page, 1)).toHaveValue('Oak');
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Oak');
 });

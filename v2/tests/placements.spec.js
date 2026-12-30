@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import ExcelJS from 'exceljs';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
@@ -58,7 +59,7 @@ async function fixture(page, kind, imp = false) {
 }
 
 async function reload(page, kind) {
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page, kind);
 }
 

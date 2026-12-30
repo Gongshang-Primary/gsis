@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
@@ -76,7 +77,7 @@ async function assign(page, target, teacher) {
 async function save(page) {
   await button(page, 'Save changes').click();
   await expect(page.locator('#dirty')).toBeHidden();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
 }
 
@@ -378,7 +379,7 @@ test('IP exclusions are advisory and remove only the chosen teacher', async ({ p
       },
     ],
   });
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
   const cell = field(first, ft);
   await assign(page, cell, 'Alex');
@@ -414,7 +415,7 @@ test('Safety Duties validates, saves and prints the weekly roster', async ({ pag
   await expect(first).toHaveAttribute('title', '2 duty periods per week');
   await button(page, 'Save changes').click();
   await expect(page.locator('#dirty')).toBeHidden();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await go();
   await expect(first.locator('option:checked')).toHaveText('Alex');
   await page.screenshot({ path: info.outputPath('safety.png') });
@@ -437,7 +438,7 @@ test('Safety Duties validates, saves and prints the weekly roster', async ({ pag
   await expect(slots).toHaveCount(67);
   await button(page, 'Save changes').click();
   await expect(page.locator('#dirty')).toBeHidden();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await go();
   await expect(page.getByLabel('Wed Car park 0700–0730')).toBeVisible();
 });
