@@ -17,7 +17,7 @@ const labels = {
   birthday: 'Birthday',
   groups: 'Groups',
   employment: 'Employment',
-  subject: 'Specialism',
+  subject: 'Specialist',
   mk: 'School',
   levels: 'Levels',
   subjects: 'Subjects',
@@ -444,6 +444,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     key,
     label: labels[key],
     value: (r) => r.fields[key],
+    filterValues: key === 'groups' ? (r) => r.values.groups : undefined,
     pin: key === 'name',
     render: (r) => cell(r, key),
   }));

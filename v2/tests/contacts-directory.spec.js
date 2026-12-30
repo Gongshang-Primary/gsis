@@ -253,3 +253,32 @@ test('clipboard buttons copy only shown values in displayed order', async ({ pag
   await name.click();
   expect(await page.evaluate(() => window.copies)).toEqual(['Beta\nAlpha', 'beta@example.test', '1A', 'Alpha']);
 });
+
+test('Groups filters by individual membership and exports complete memberships', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await button(page, 'Columns').click();
+  for (const name of ['Groups', 'Specialist']) await page.getByLabel(name, { exact: true }).check();
+  await button(page, 'Apply').click();
+  await button(page, 'Filter Groups').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.sheet-values label')).toHaveText(['SC', 'SL']);
+  await button(dialog, 'Clear').click();
+  await dialog.getByLabel('SL', { exact: true }).check();
+  await button(dialog, 'OK').click();
+  const rows = page.locator('tbody tr:visible');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Alpha');
+  await button(page, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export Visible').click();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await (await download).path());
+  const tab = workbook.worksheets[0];
+  expect(tab.rowCount).toBe(2);
+  expect(tab.getRow(1).values).toContain('Specialist');
+  expect(tab.getRow(2).values).toContain('SL, SC');
+  await button(page, 'Clear filters').click();
+  await expect(rows).toHaveCount(2);
+  await button(page, '+ Add filter').click();
+  await expect(button(dialog, 'Specialist')).toBeVisible();
+});
