@@ -46,11 +46,16 @@ function select(label, options, selected) {
 
 const value = (c, r) => String((c.value ? c.value(r) : r[c.key]) ?? '');
 const colour = (c, r) => (r.inactive ? 'Grey' : c.colour?.(r) || 'No colour');
+// Multi-valued columns keep their display text for sorting, conditions and export.
+function filterValues(c, r) {
+  const items = c.filterValues?.(r);
+  return items?.length ? items : [value(c, r)];
+}
 function matches(c, r, filter) {
   if (!filter) return true;
   const x = value(c, r);
   return (
-    (!filter.values || filter.values.includes(x)) &&
+    (!filter.values || filterValues(c, r).some((item) => filter.values.includes(item))) &&
     (!filter.colour || filter.colour === colour(c, r)) &&
     (!filter.condition || conditions[filter.condition](x.toLowerCase(), filter.query.toLowerCase()))
   );
@@ -325,7 +330,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       condition,
       query,
     );
-    const values = [...new Set(source.map((r) => value(c, r)))].sort(compare);
+    const values = [...new Set(source.flatMap((r) => filterValues(c, r)))].sort(compare);
     const chosen = new Set(filter.values || values);
     const list = element('div', null, 'sheet-values');
     const count = element('small');

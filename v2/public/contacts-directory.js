@@ -17,7 +17,7 @@ const labels = {
   birthday: 'Birthday',
   groups: 'Groups',
   employment: 'Employment',
-  subject: 'Specialism',
+  subject: 'Specialist',
   mk: 'School',
   levels: 'Levels',
   subjects: 'Subjects',
@@ -30,6 +30,7 @@ const labels = {
 };
 const organisationKeys = ['dept', 'comm', 'cca', 'plt', 'events', 'duties'];
 const fromPlan = new Set(['levels', 'subjects', 'formTeacher', ...organisationKeys]);
+const multiValueKeys = new Set([...fromPlan, 'groups', 'role', 'employment', 'subject']);
 const primaryLevels = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'];
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const compare = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
@@ -168,6 +169,8 @@ function directoryRow(p, state, keys) {
     level: asLevel(a.level),
     subject: asSubject(a.subject),
   }));
+  const levels = unique(teaching.map((a) => a.level));
+  const subjects = unique(teaching.map((a) => a.subject));
   const fields = {
     ...Object.fromEntries(keys.map((key) => [key, String(p[key] ?? '')])),
     ...Object.fromEntries(mailKeys.map((key) => [key, p.emails?.[key] || ''])),
@@ -177,11 +180,14 @@ function directoryRow(p, state, keys) {
     groups: (p.groups || []).join(', '),
     birthday: [p.dayOfBirth, months[Number(p.monthOfBirth) - 1]].filter(Boolean).join(' '),
     mk: p.mk || p.groups?.includes('MK') ? 'MK' : 'Primary',
-    levels: unique(teaching.map((a) => a.level)).join(', '),
-    subjects: unique(teaching.map((a) => a.subject)).join(', '),
+    levels: levels.join(', '),
+    subjects: subjects.join(', '),
   };
   const values = {
     groups: p.groups || [],
+    role: String(p.role || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean),
+    levels,
+    subjects,
     birthday: [months[Number(p.monthOfBirth) - 1]].filter(Boolean),
     formTeacher: formOptions(p),
   };
@@ -444,6 +450,13 @@ export function renderDirectory(root, state, { status, temp = false }) {
     key,
     label: labels[key],
     value: (r) => r.fields[key],
+    filterValues: multiValueKeys.has(key)
+      ? (r) => {
+          if (fromPlan.has(key) && !state.deploymentAvailable) return [];
+          // The advanced FT picker also has level shortcuts. Here list only classes.
+          return key === 'formTeacher' ? tokens(r.fields[key]) : r.values[key];
+        }
+      : undefined,
     pin: key === 'name',
     render: (r) => cell(r, key),
   }));
