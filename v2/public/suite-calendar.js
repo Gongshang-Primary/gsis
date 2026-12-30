@@ -463,6 +463,7 @@ export function mount(root, ctx) {
     const { terms, events, lanes } = current;
     const viewKey = [year, tab, list].join('/');
     const prev = root.querySelector('.sheet-scroll');
+    const initial = !lastView;
     const top = !jump && lastView === viewKey ? prev?.scrollTop : undefined;
     const left = prev?.scrollLeft ?? 0;
     lastView = viewKey;
@@ -665,7 +666,17 @@ export function mount(root, ctx) {
           ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
           : 0;
         scroller.scrollTop = top ?? Math.max(0, offset - 58);
-        if (top === undefined) scroller.scrollLeft = 0;
+        scroller.scrollLeft = top === undefined ? 0 : left;
+        // Centre once within the scrollable portion, leaving the date visible even in a tall week.
+        const cell = initial && weekly && scroller.querySelector('[aria-current="date"]')?.closest('td');
+        if (cell) {
+          const rect = cell.getBoundingClientRect();
+          const viewport = scroller.getBoundingClientRect();
+          const header = scroller.querySelector('thead').offsetHeight;
+          const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
+          scroller.scrollTop += rect.top - viewport.top - header - Math.max(0, (scroller.clientHeight - header - rect.height) / 2);
+          scroller.scrollLeft += rect.left - viewport.left - (scroller.clientWidth + pinned - rect.width) / 2;
+        }
       };
       if (weekly) {
         tools.append(

@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-const boot = async (app, t, initial = {}, role = 'admin') => {
+const boot = async (app, t, initial = {}, role = 'admin', now) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  if (now) {
+    await page.setViewportSize({ width: 600, height: 800 });
+    await page.clock.setFixedTime(new Date(now));
+  }
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -26,7 +30,7 @@ const boot = async (app, t, initial = {}, role = 'admin') => {
    const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:[],
      save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):data},
      status:text=>document.querySelector('#status').textContent=text};
-   mount(document.querySelector('main'),ctx);
+   window.calendar = mount(document.querySelector('main'),ctx);
    </script>`,
       });
     const body = await readFile(new URL('../public' + path, import.meta.url));
@@ -389,4 +393,42 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   assert.match(parent, /Bring a book/);
   assert.doesNotMatch(parent, /Reading week|microphones/);
   assert.deepEqual(errors, []);
+});
+
+test('Weekly centres Singapore today once and keeps manual scroll on refresh', async (t) => {
+  const year = { terms: [], lanes: ['Day'], events: [], formatting: [] };
+  const { page, errors } = await boot('calendar', t, { years: { 2027: year } }, 'teacher', '2027-06-15T16:30:00Z');
+  const marker = page.locator('.cal-cell[aria-current="date"]');
+  await marker.waitFor();
+  assert.equal(await marker.locator('strong').innerText(), '16/06');
+  const position = await marker.evaluate((node) => {
+    const cell = node.closest('td');
+    const box = cell.getBoundingClientRect();
+    const scroll = cell.closest('.sheet-scroll');
+    const viewport = scroll.getBoundingClientRect();
+    const header = scroll.querySelector('thead').offsetHeight;
+    const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
+    return {
+      orange: getComputedStyle(cell).outlineColor,
+      x: box.left + box.width / 2 - viewport.left - (scroll.clientWidth + pinned) / 2,
+      y: box.top + box.height / 2 - viewport.top - (scroll.clientHeight + header) / 2,
+    };
+  });
+  assert.equal(position.orange, 'rgb(242, 140, 40)');
+  assert.ok(Math.abs(position.x) < 3 && Math.abs(position.y) < 3, JSON.stringify(position));
+  const offsets = await page.evaluate(() => {
+    const sheet = () => document.querySelector('.sheet-scroll');
+    sheet().scrollTo(12, 120);
+    window.calendar.refresh();
+    return [sheet().scrollLeft, sheet().scrollTop];
+  });
+  assert.deepEqual(offsets, [12, 120]);
+  assert.deepEqual(errors, []);
+});
+
+test('Weekly leaves a future year selected without marking a false today', async (t) => {
+  const years = { 2027: { terms: [], lanes: ['Day'], events: [] } };
+  const { page, field } = await boot('calendar', t, { years }, 'admin', '2026-12-30T00:00:00Z');
+  assert.equal(await field('Week containing').inputValue(), '2027-01-01');
+  assert.equal(await page.locator('.cal-cell[aria-current="date"]').count(), 0);
 });
