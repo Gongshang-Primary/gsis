@@ -33,8 +33,16 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
       continue;
     }
     if (link === '/v2/layout/') {
-      // The default 3D viewer is an iframe. Its text belongs to the child document.
-      await expect(page.getByRole('button', {name:'3D',exact:true})).toHaveAttribute('aria-pressed','true');
+      // With a published plan the campus map opens first. A fresh school
+      // opens the 3D viewer directly, with text inside the child document.
+      const viewer = page.getByRole('button', {name:'3D',exact:true});
+      const map = page.getByRole('button', {name:'Campus map',exact:true});
+      await expect(viewer).toBeVisible();
+      if (await map.getAttribute('aria-pressed') === 'true') {
+        await expect(page.locator('#content .layout-viewport svg').first()).toBeVisible();
+        await viewer.click();
+      }
+      await expect(viewer).toHaveAttribute('aria-pressed','true');
       await expect(page.locator('#content iframe[title="School campus in 3D"]')).toBeVisible();
     } else await expect(page.locator('#content'), 'Loaded ' + link).not.toBeEmpty({ timeout: 3500 });
     await page.getByRole('button', { name: 'Users', exact: true }).click();
