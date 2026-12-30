@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
 
@@ -86,6 +87,7 @@ export function lessonCover({ ui, ctx, date, state, render }) {
     teacher.required = true;
     const label = el('label', 'Colleague');
     label.append(teacher);
+    enhanceStaffSelect(teacher);
     dialog.add(
       el('strong', block.label),
       label,

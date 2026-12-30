@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { rowName } from './ip-policy.js';
 import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
 import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
@@ -605,7 +606,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       select.setAttribute('aria-label', 'Teacher' + suffix);
       select.add(new Option(teachers.length ? 'Choose…' : 'No teachers yet', ''));
       for (const teacher of teachers) select.add(new Option(teacher.label, teacher.id));
-      box.append(select);
+      box.append(enhanceStaffSelect(select));
     } else if (cross(key)) {
       const input = document.createElement('input');
       input.type = 'checkbox';
@@ -699,6 +700,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   });
   grid.addEventListener('focusout', (event) => {
     const cell = event.target.closest('td[data-row]');
+    if (isExclusion && event.relatedTarget?.closest?.('[data-staff-search]')) return;
     if (cell && !cell.contains(event.relatedTarget)) unlock();
   });
   // Spreadsheet pastes must never turn an entire range into one name.

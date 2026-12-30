@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, pick } from './suite-calendar-ui.js';
 
@@ -78,6 +79,7 @@ export function myReleases(ctx, ui, render) {
         button('Shorten or cancel', () => choose(ctx, list[selector.selectedIndex], render)),
       ),
     );
+    if (!mine) enhanceStaffSelect(selector);
     section.append(wrapper);
   }
   add(

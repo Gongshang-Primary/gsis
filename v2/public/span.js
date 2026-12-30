@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { reportingExcel, reportingPicker } from './span-import.js';
 import { el, button, modal } from './ui.js';
 import { officers, hierarchy, spanError } from './span-policy.js';
@@ -192,7 +193,7 @@ export function span(root, ctx) {
         if (!blocked.has(o.id)) select.add(new Option(o.name, o.id));
       }
     select.value = links[person.id] || '';
-    label.append(select);
+    label.append(enhanceStaffSelect(select));
     m.add(label);
     m.submit('Apply', () => move(person.id, select.value));
     m.show();

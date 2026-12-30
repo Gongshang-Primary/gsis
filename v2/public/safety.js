@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal, alias } from './ui.js';
 import { excelButtons } from './excel.js';
 import { canDeploy, normal } from './teacher-policy.js';
@@ -205,10 +206,13 @@ export function safety(root, ctx) {
         }
         select.value = d.teachers[i] ?? '';
         const paper = el('span', names.get(select.value) ?? '', 'safety-print');
-        select.onfocus = () => {
+        select.onfocus = (event) => {
+          if (event.relatedTarget?.closest?.('[data-staff-search]')) return;
           if (!ctx.lock(d.id, field)) select.blur();
         };
-        select.onblur = () => ctx.unlock(d.id, field);
+        select.onblur = (event) => {
+          if (!event.relatedTarget?.closest?.('[data-staff-search]')) ctx.unlock(d.id, field);
+        };
         select.onchange = () => {
           if (peer(d, field) || busy || !ctx.online) {
             select.value = d.teachers[i] ?? '';
@@ -221,7 +225,7 @@ export function safety(root, ctx) {
           controls();
           select.blur();
         };
-        item.append(select, paper, el('small', '', 'safety-lock'));
+        item.append(enhanceStaffSelect(select), paper, el('small', '', 'safety-lock'));
       },
       hidden,
     );
