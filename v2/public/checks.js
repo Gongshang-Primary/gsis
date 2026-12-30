@@ -1,11 +1,11 @@
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import { sheet } from './table.js';
 import { excelExport } from './excel.js';
 import { classRows, rowName, tgLoad, allowed } from './ip-policy.js';
 import { exclusionStatus } from './exclusions.js';
 import { days, dutyConflicts, slotKey, timeRange } from './safety-policy.js';
 import { splitRows, mismatch } from './split-policy.js';
-import { pd, schoolReport } from './school-stats.js';
+import { pd, schoolReport, benchmark } from './school-stats.js';
 import { loadBand } from './teacher-load.js';
 
 // A staffed TG can overlap class provision. It does not fill the class cell.
@@ -156,10 +156,42 @@ export function issues(plan) {
     const comparison =
       status === 'Over cap'
         ? p.occupancy + ' periods, cap ' + p.cap
-        : p.occupancy - p.pd - p.staffDevt + ' excluding PD and Staff Devt, range ' + range;
+        : p.occupancy - (p.pd + p.staffDevt) + ' excluding PD and Staff Devt, range ' + range +
+          ' · Demand ' + +report.demand.toFixed(4) + ' × ' + +p.retainedPercent.toFixed(4) +
+          '% retained, target ' + benchmark(report.demand, p.retainedPercent, p.cap).toFixed(2) +
+          (Number.isFinite(p.cap) ? ' (cap ' + p.cap + ')' : '');
     add('Teacher Ttb Load', p.t.ttbName + ' · ' + status + ' · ' + comparison);
   }
   return result.sort((a, b) => Number(b.blocking) - Number(a.blocking));
+}
+
+export const isPublished = (plan, published) =>
+  plan.id === published?.id && plan.revision === published.revision;
+
+export function publishPlan(ctx, plan, reviewing = false) {
+  if (ctx.user.role === 'user') return;
+  const m = modal('Publish · ' + plan.name);
+  m.add(el('p', 'Publish this saved revision immediately to connected modules? Plan dates are informational. Unsaved edits are excluded.'));
+  const checks = issues(plan);
+  const blocked = checks.filter((r) => r.blocking).length;
+  m.add(el('strong', blocked + ' blockers · ' + (checks.length - blocked) + ' warnings'));
+  if (checks.length) {
+    m.add(el('p', blocked ? 'Resolve overlapping safety duties before publication.' : 'Warnings allow publication.'));
+    if (!reviewing) {
+      m.add(button('Review checks', () => {
+        m.close();
+        if (ctx.selected !== plan.id) ctx.load(plan.id);
+        ctx.go('Checks');
+      }));
+    }
+  }
+  if (!blocked) {
+    m.submit('Publish', async () => {
+      await ctx.mutate('publish', { id: plan.id, revision: plan.revision });
+      ctx.status('Snapshot published');
+    });
+  }
+  m.show();
 }
 
 export function checks(root, ctx) {
@@ -167,10 +199,12 @@ export function checks(root, ctx) {
   summary.setAttribute('role', 'status');
   const bar = el('div', null, 'toolbar'),
     grid = el('div');
+  const publish = button('Publish', () => publishPlan(ctx, ctx.plan, true), 'primary');
   root.append(summary, bar, grid);
   let key, table;
   function update() {
     const plan = ctx.plan;
+    publish.disabled = !ctx.online || isPublished(plan, ctx.state.published);
     const nextKey = plan.id + ':' + plan.revision;
     if (nextKey === key) return;
     key = nextKey;
@@ -197,6 +231,7 @@ export function checks(root, ctx) {
       ),
     );
     bar.replaceChildren();
+    if (ctx.user.role !== 'user') bar.append(publish);
     grid.replaceChildren();
     if (!rows.length) return;
     const columns = [

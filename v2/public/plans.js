@@ -1,7 +1,7 @@
 import { el, button, modal, alias } from './ui.js';
 import { excelButtons } from './excel.js';
 import { sheet } from './table.js';
-import { issues } from './checks.js';
+import { isPublished, publishPlan } from './checks.js';
 import { versions, details, driveBackup, reverse, timeSG } from './plan-history.js';
 
 const dates = (p) => [p.start, p.end].filter(Boolean).join(' to ');
@@ -63,46 +63,22 @@ function editPlan(ctx, action, plan, initialName = '') {
   m.show();
 }
 function confirmPlan(ctx, action, plan) {
-  const label = { publish: 'Publish', delete: 'Delete', refresh: 'Refresh venues' }[action];
+  const label = { delete: 'Delete', refresh: 'Refresh venues' }[action];
   const m = modal(label + ' · ' + plan.name);
   m.add(
     el(
       'p',
       {
-        publish:
-          'Publish this saved revision immediately to connected modules? Plan dates are informational. Unsaved edits are excluded.',
         delete:
           'Move this plan to Trash? Administrators can recover it as a separate draft. Independent copies remain unchanged.',
         refresh: 'Add missing default venues? Existing entries will be kept.',
       }[action],
     ),
   );
-  if (action === 'publish') {
-    const checks = issues(plan);
-    const blocked = checks.filter((r) => r.blocking).length;
-    m.add(el('strong', blocked + ' blockers · ' + (checks.length - blocked) + ' warnings'));
-    if (checks.length) {
-      m.add(
-        el(
-          'p',
-          blocked ? 'Resolve overlapping safety duties before publication.' : 'Warnings allow publication.',
-        ),
-        button('Review checks', () => {
-          m.close();
-          if (ctx.selected !== plan.id) ctx.load(plan.id);
-          ctx.go('Checks');
-        }),
-      );
-    }
-    if (blocked) {
-      m.show();
-      return;
-    }
-  }
   m.submit(label, async () => {
     await ctx.mutate(action, { id: plan.id, revision: plan.revision });
     ctx.status(
-      { publish: 'Snapshot published', delete: 'Moved to Trash', refresh: 'Venues refreshed' }[action],
+      { delete: 'Moved to Trash', refresh: 'Venues refreshed' }[action],
     );
   });
   m.show();
@@ -211,13 +187,7 @@ export function plans(root, ctx) {
     }
     add('Load', () => ctx.load(p.id), ctx.selected === p.id);
     add('Rename / dates', () => editPlan(ctx, 'rename', p));
-    {
-      add(
-        'Publish',
-        () => confirmPlan(ctx, 'publish', p),
-        p.id === published?.id && p.revision === published.revision,
-      );
-    }
+    add('Publish', () => publishPlan(ctx, p), isPublished(p, published));
     return box;
   }
   const columns = [

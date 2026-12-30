@@ -3,12 +3,12 @@ import { ftSubject, rowName, classRows } from './ip-policy.js';
 import { shortName, teacherOrder } from './teacher-policy.js';
 import { sheet } from './table.js';
 import { excelExport } from './excel.js';
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 
 export function loadBand(demand, actual, retainedPercent, extra = 0, cap = Infinity) {
   const overCap = actual > cap;
   if (demand == null) return { range: '', status: overCap ? 'Over cap' : '' };
-  const target = benchmark(demand, actual, retainedPercent, cap);
+  const target = benchmark(demand, retainedPercent, cap);
   const comparable = actual - extra;
   // Avoid expanding exact integer limits through floating point noise.
   const low = Math.floor((target * 9) / 10 + 1e-9);
@@ -30,6 +30,49 @@ export function loadBand(demand, actual, retainedPercent, extra = 0, cap = Infin
 const form = (s) => ftSubject(s) || shortName(s).toUpperCase() === 'FORM';
 const field = (key, label, tooltip) => ({ key, label, tooltip, value: (r) => r[key], excel: (r) => r[key] });
 const pills = { 'At load': 'normal', Overload: 'high', 'Over cap': 'high', Underload: 'low' };
+const format = (n) => String(+n.toFixed(4));
+
+function showCalculation(r) {
+  const { demand, planned, full, retained, cap, factors, custom, actual, pd, staffDevt } = r;
+  const m = modal('Load calculation · ' + r.name);
+  const steps = el('dl', null, 'load-steps');
+  const step = (label, value) => steps.append(el('dt', label), el('dd', value));
+  step('Demand', full ? planned + ' ÷ ' + full + ' eligible teachers = ' + format(demand) : 'No eligible teachers');
+  const rates = [];
+  for (const factor of factors) {
+    const parts = [];
+    if (!custom && factor.rate != null) {
+      rates.push(format(100 - factor.rate) + '%');
+      parts.push(factor.rate + '% offload');
+    }
+    if (factor.cap != null && factor.cap !== '') parts.push('cap ' + factor.cap);
+    if (parts.length) step(factor.label, parts.join(' · '));
+  }
+  step(custom ? 'Manual offload' : 'Effective offload', format(100 - retained) + '%');
+  step('Retained', (rates.length > 1 ? rates.join(' × ') + ' = ' : '') + format(retained) + '%');
+  if (Number.isFinite(cap)) step('Weekly cap', cap + ' periods including PD and Staff Devt');
+  if (demand != null) {
+    const raw = benchmark(demand, retained);
+    step('Target', format(demand) + ' × ' + format(retained) + '% = ' + format(raw) +
+      (raw > cap ? ' → capped at ' + cap : ''));
+    step('Offloaded Range', r.range + ' inclusive. Round 90% down and 110% up, subject to the cap.');
+  }
+  step('TTb Occupancy', format(r.form) + ' Form + ' + format(r.compared - r.form - r.duties) +
+    ' other IP + ' + format(r.duties) + ' safety duties + ' + format(pd) + ' PD + ' +
+    format(staffDevt) + ' Staff Devt = ' + format(actual));
+  step('Compared periods', format(actual) + ' − ' + format(pd) + ' PD − ' + format(staffDevt) +
+    ' Staff Devt = ' + format(r.compared));
+  const reason = {
+    'Over cap': 'Total occupancy exceeds the weekly cap.',
+    'At load': retained === 0 ? 'Full offload applies.' : 'Compared periods fall within the range.',
+    Underload: 'Compared periods fall below the range.',
+    Overload: 'Compared periods exceed the range.',
+  };
+  m.add(el('strong', r.status + ' · ' + reason[r.status]), steps,
+    el('small', 'Calculations use full precision before rounding the range.'));
+  m.show();
+}
+
 function columnsFor(subjects, showDevt) {
   return [
     { ...field('name', 'TTb Name', 'Teacher name used on the timetable.'), pin: true },
@@ -39,7 +82,14 @@ function columnsFor(subjects, showDevt) {
         'Load status',
         'Compare occupancy excluding PD and Staff Devt with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. At 100% offload show At load. A weekly cap on full occupancy takes priority.',
       ),
-      render: (r) => r.status ? el('span', r.status, 'load-pill load-' + pills[r.status]) : '',
+      render: (r) => {
+        if (!r.status) return '';
+        const pill = button(r.status, () => showCalculation(r), 'load-pill load-' + pills[r.status]);
+        pill.title = 'Show calculation for ' + r.name;
+        pill.setAttribute('aria-label', pill.title);
+        pill.setAttribute('aria-haspopup', 'dialog');
+        return pill;
+      },
     },
     field(
       'actual',
@@ -49,8 +99,11 @@ function columnsFor(subjects, showDevt) {
     field(
       'range',
       'Offloaded Range',
-      'Target = (1 − OF) × (D − A) + A. OF combines retained fractions from role, group, employment and subject rules, unless overridden. D is planned periods excluding PD and Staff Devt ÷ eligible Deploy headcount (4/5 counts once). A includes PD and Staff Devt. Apply the lowest weekly cap. Round 90% down and 110% up. Blank when demand is unavailable.',
+      'Target = schoolwide demand × retained percentage, limited by the weekly cap. Round 90% down and 110% up. Select the status to see the calculation.',
     ),
+    field('compared', 'Compared periods', 'TTb Occupancy less PD and Staff Devt. Includes Form and safety duties.'),
+    field('offload', 'Offload %', 'Effective offload after all matched rules or a manual override.'),
+    field('target', 'Target', 'Schoolwide demand × retained percentage, subject to the weekly cap.'),
     field('form', 'Form periods', 'Sum of weekly Form periods assigned to this teacher.'),
     field(
       'teaching',
@@ -86,7 +139,7 @@ function columnsFor(subjects, showDevt) {
 }
 
 export function teacherReport(plan) {
-  const { staff, demand } = schoolReport(plan);
+  const { staff, demand, planned, full } = schoolReport(plan);
   const subjects = [...plan.subjects].sort((a, b) => Number(form(b)) - Number(form(a)));
   const source = new Map([...classRows(plan), ...(plan.ip?.rows || [])].map((r) => [r.id, r]));
   const codes = new Map(staff.map((p) => [p.t.id, new Map()]));
@@ -103,6 +156,7 @@ export function teacherReport(plan) {
     .map((p) => {
       const { t } = p;
       const { teams, pd: extra, occupancy: actual } = p;
+      const target = benchmark(demand, p.retainedPercent, p.cap);
       const assignments = codes.get(t.id);
       let teaching = 0;
       for (const s of subjects) {
@@ -117,6 +171,11 @@ export function teacherReport(plan) {
         id: t.id,
         name: t.ttbName,
         actual,
+        compared: actual - (extra + p.staffDevt),
+        offload: +format(100 - p.retainedPercent),
+        retained: p.retainedPercent,
+        target: target == null ? '' : +target.toFixed(2),
+        demand, planned, full, cap: p.cap, factors: p.factors, custom: p.customOffload,
         ...loadBand(demand, actual, p.retainedPercent, extra + p.staffDevt, p.cap),
         form: p.form,
         teaching,
@@ -130,7 +189,7 @@ export function teacherReport(plan) {
       };
     });
   const showDevt = subjects.some((s) => !pd(s) && plan.specifics?.[s.id]?.staffDevt);
-  return { rows, columns: columnsFor(subjects, showDevt) };
+  return { rows, columns: columnsFor(subjects, showDevt), planned, full, demand };
 }
 
 export function teacherLoad(root, ctx) {
@@ -146,12 +205,14 @@ export function teacherLoad(root, ctx) {
     if (version === key) return;
     version = key;
     table?.destroy();
-    const { rows, columns } = teacherReport(plan);
+    const { rows, columns, planned, full, demand } = teacherReport(plan);
     table = sheet(grid, { key: ['teacherLoad', ctx.user.email, plan.id].join(':'), rows, columns });
     bar.replaceChildren(
       button('Compact', () => table.compact()),
       button('Columns', (e) => table.columnsMenu(e.currentTarget)),
       excelExport({ name: 'Teacher Ttb Load', rows, columns, sheet: table }),
+      el('span', demand == null ? 'No eligible teachers. Demand unavailable.' :
+        'Demand = ' + planned + ' ÷ ' + full + ' = ' + format(demand) + ' · Select a status to see the calculation.'),
     );
   }
   update();

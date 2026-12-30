@@ -441,7 +441,11 @@
   font-size: 12px;
   font-weight: 600;
 }
-.teacher-load td[data-field="status"] .load-pill { margin-left: 0; }
+.teacher-load td[data-field="status"] .load-pill { margin-left: 0; min-height: 26px; }
+.teacher-load button.load-pill:hover { text-decoration: underline; }
+.load-steps { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.load-steps dt { font-size: 13px; font-weight: 600; color: var(--accent); }
+.load-steps dd { margin: 0 0 8px; }
 .teacher-load .load-normal { background: #c8efd7; color: #104e33; }
 .teacher-load .load-high { background: #ffd1e0; color: #852143; }
 .teacher-load .load-low { background: #cde7ff; color: #124b78; }
