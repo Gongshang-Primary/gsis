@@ -5,7 +5,7 @@ import { excelButtons } from './excel.js';
 const standardRoles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const calendarRoles = { ...standardRoles, 'parent-cal': 'Parent Calendar' };
 const calendarAccess =
-  'Users can view published events and propose events. Parent Calendar editors can choose which events appear on the parent calendar and edit their parent titles and details. Power Users can also create, edit and delete events, publish changes and hide years. Admins manage settings, Google sync and access.';
+  'Users can view published events and propose events. Parent Calendar editors can choose which events appear on the parent calendar and edit their parent titles and details. Power Users can also create, edit and delete events, publish changes, hide years and sync published events to Google through Helper. Admins manage settings and access.';
 
 const deployAccess =
   'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. They cannot see drafts, staff profiles, workload reports or history. Power Users can edit and publish plans. Admins also manage access.';

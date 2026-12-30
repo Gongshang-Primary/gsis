@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calendarHelper } from '../server/calendar-helper.mjs';
 import { controls } from '../server/suite-calendar-targets.mjs';
+import { apply, view } from '../server/suite-calendar.mjs';
 
 function example(t) {
   let revision = 1;
@@ -18,7 +19,7 @@ function example(t) {
     suite:{role:()=>auth.user.role,run:(module,action,user,body)=>{
       assert.equal(user.email,staff);
       data = controls(body.data.calendarControl,data,user);
-      return {data,revision:++revision};
+      return {data:view(data,user),revision:++revision};
     }},
     calendarChanged:()=>{},
   };
@@ -59,15 +60,45 @@ function example(t) {
   return {call,connect,writes,items,auth,publication,school,grants,data:()=>data};
 }
 
-test('Only Helper may connect and only the signed in administrator may review',async t=>{
+test('Only Helper may connect and only signed in Calendar editors may review',async t=>{
   const {call,connect,writes,auth}=example(t);
   await assert.rejects(call({operation:'connect',code:'demo'}),/Only the configured/);
   await assert.rejects(call({}),/Connect the school Helper/);
   await connect();
   await assert.rejects(call({expectedActor:'someone'}),/Sign in/);
-  auth.user.role='power';
-  await assert.rejects(call({}),/Administrator/);
+  for (const role of ['user', 'parent-cal']) {
+    auth.user.role = role;
+    await assert.rejects(call({}), /Calendar editor/);
+    await assert.rejects(call({operation:'apply'}), /Calendar editor/);
+  }
   assert.deepEqual(writes,[]);
+});
+test('Power Users sync published events through Helper without access to settings or private controls', async t => {
+  const { call, connect, auth, school, data, writes, publication } = example(t);
+  await connect();
+  auth.user.role = 'power';
+  publication.events[0].audience = 'Staff and parents';
+  publication.events[0].parentText = 'Parent event';
+  await assert.rejects(call({ operation:'connect', code:'demo' }), /Only the configured/);
+  assert.throws(() => controls({ action:'settings' }, data(), auth.user), /administrators/);
+  const preview = await call({});
+  const send = { operation:'apply', reviewId:preview.reviewId, remove:false, only:0 };
+  school.suite.role = () => 'user';
+  await assert.rejects(call(send), /Calendar editor/);
+  assert.deepEqual(writes, []);
+  school.suite.role = () => 'power';
+  assert.equal((await call(send)).completed, 1);
+  assert.equal(data().lastSync.school.by, auth.user.email);
+  const visible = view(data(), auth.user);
+  assert.equal(visible.lastSync.school.completed, 1);
+  assert.equal(visible.lastSync.school.by, undefined);
+  assert.equal(visible.usedTargets, undefined);
+  assert.deepEqual(apply(visible, data(), auth.user).lastSync, data().lastSync);
+  visible.lastSync.school.completed = 0;
+  assert.throws(() => apply(visible, data(), auth.user), /Calendar settings/);
+  const parent = await call({ target:'parent' });
+  assert.equal((await call({ ...send, target:'parent', reviewId:parent.reviewId })).completed, 1);
+  assert.deepEqual(writes, ['POST','POST']);
 });
 test('Review and send only published events, with explicit deletion and staff attribution',async t=>{
   const {call,connect,writes,items,publication,data,auth}=example(t);
@@ -115,5 +146,47 @@ test('Helper uses the selected OAuth client for consent and refresh, and rejects
   delete school.env.CALENDAR_CLIENT_ID;
   await assert.rejects(call({}), /Connect the school Helper/);
   assert.equal(grants().length, 4);
+  assert.deepEqual(writes, []);
+});
+
+test('one reviewed event can be synced and removed without sending the surrounding batch', async t => {
+  const {call,connect,writes,items,publication,data} = example(t);
+  await connect();
+  const original = publication.events[0];
+  for (let i = 0; i < 51; i++)
+    publication.events.push({...original, id:crypto.randomUUID(), title:'Another ' + i});
+  const trial = {...original, id:crypto.randomUUID(), title:'Sync trial', start:'2025-12-31', end:'2025-12-31'};
+  publication.events.push(trial);
+  const apply = async (only, remove = false) => call({
+    operation:'apply', reviewId:(await call({})).reviewId, only, remove,
+  });
+  for (const invalid of [null, -1, 53, 0.1, '0']) await assert.rejects(apply(invalid), /review again/);
+  assert.deepEqual(writes, []);
+  assert.equal((await apply(52)).completed, 1);
+  assert.deepEqual(items.map(i => i.summary), ['Sync trial']);
+  data().years[2025].published.events.pop();
+  await assert.rejects(apply(52), /review again/);
+  const preview = await call({});
+  items[0].etag = 'changed';
+  await assert.rejects(call({operation:'apply',reviewId:preview.reviewId,only:52,remove:true}), /review again/);
+  items[0].etag = 'v1';
+  assert.equal((await apply(52, true)).completed, 1);
+  assert.deepEqual(writes, ['POST', 'DELETE']);
+  assert.equal(items.length, 0);
+});
+
+test('legacy school labels with matching dates are preserved without taking ownership', async t => {
+  const { call, connect, publication, items, writes } = example(t);
+  await connect();
+  for (const [title, tag, legacy] of [
+    ['T1W1', 'term', 'T1W1'],
+    ['Happy Bday Example (PE)', 'SWC', '[SWC] Happy Bday Example (Art)'],
+  ]) {
+    Object.assign(publication.events[0], {title, tag});
+    items[0] = {id:'external', etag:'old', summary:legacy, start:{date:'2025-01-01'}, end:{date:'2025-01-02'}};
+    assert.equal((await call({})).rows[0].action, 'Legacy title match');
+    items[0].end.date='2025-01-03';
+    assert.equal((await call({})).rows[0].action, 'Create');
+  }
   assert.deepEqual(writes, []);
 });

@@ -27,6 +27,12 @@ export function feed(publication, target, year) {
 const stamp = (t) => t?.date || Date.parse(t?.dateTime);
 const sameTime = (x, y) => stamp(x.start) === stamp(y.start) && stamp(x.end) === stamp(y.end);
 const norm = (s) => s?.trim().toLowerCase();
+// Legacy school calendars omitted category prefixes and older birthday
+// entries used different timetable qualifiers. Never claim those Google IDs.
+function legacyTitle(title) {
+  const plain = norm(title)?.replace(/^\[[^\]]+\]\s*/, '');
+  return plain?.startsWith('happy bday ') ? plain.replace(/(?:\s+\([^()]+\))+$/, '') : plain;
+}
 const managed = (item, source) => item.extendedProperties?.private?.gsisSource === source;
 const unsafe = (item) =>
   item.attendees?.length ||
@@ -62,7 +68,10 @@ export function reviewChanges(wanted, remote, target, year) {
       const existing = remote.find(
         (r) => norm(r.summary) === norm(desired.summary) && stamp(r.start) === stamp(desired.start),
       );
-      action = existing ? 'Existing external event' : 'Create';
+      const legacy = !existing && target === 'school' && remote.some((r) =>
+        !r.extendedProperties?.private?.gsisSource && sameTime(r, desired) &&
+        legacyTitle(r.summary) === legacyTitle(desired.summary));
+      action = existing ? 'Existing external event' : legacy ? 'Legacy title match' : 'Create';
     }
     output.push({ action, event: desired, before: current });
   }

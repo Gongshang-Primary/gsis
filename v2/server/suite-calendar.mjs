@@ -1,4 +1,4 @@
-import { targets, controls, checkProtected } from './suite-calendar-targets.mjs';
+import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
 import { snapshot, systemRules } from '../public/suite-calendar-policy.js';
 import { seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
@@ -288,7 +288,8 @@ export function view(data, user) {
     }));
     return { years, calendars };
   }
-  if (user.role === 'power') return { years: data.years || {}, requests: data.requests || [], calendars };
+  if (user.role === 'power')
+    return { years: data.years || {}, requests: data.requests || [], calendars, lastSync: syncSummary(data) };
   return {
     calendars,
     ...(data.requests ? { requests: data.requests.filter((r) => r.by === user.email) } : {}),
@@ -367,7 +368,7 @@ export function apply(next, previous = {}, user) {
       'Use the submissions queue to change a request.',
     );
     const result = { ...previous, years: next.years };
-    checkProtected(next, previous);
+    checkProtected(next, previous, user);
     return result;
   }
   const result = structuredClone(previous);

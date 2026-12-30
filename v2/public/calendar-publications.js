@@ -44,7 +44,7 @@ export function publicationActions(bar, ctx, year, draw, review) {
     action(visible ? 'Publish changes' : 'Publish', () => change(true), 'Show the saved year to teachers', blocked, 'primary');
   if (visible)
     action('Hide from teachers', () => change(false), 'Hide this year in GSiS only', blocked);
-  if (ctx.user.role !== 'admin' || !ctx.data.calendars) return;
+  if (!['admin', 'power'].includes(ctx.user.role) || !ctx.data.calendars) return;
   const reason = blocked || (!published && 'Publish this year before syncing.');
   for (const [label, target] of [['Sync staff', 'school'], ['Sync parent', 'parent']])
     action(label, () => review(target), 'Review the last publication before syncing to Google Calendar', reason);

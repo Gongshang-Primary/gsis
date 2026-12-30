@@ -12,6 +12,7 @@ const details = (event, parent) =>
 export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   const { calendars, years, lastSync } = ctx.data;
   const admin = ctx.user.role === 'admin';
+  const canSync = admin || ctx.user.role === 'power';
   const published = years?.[year]?.published;
   const data = Object.entries(labels).map(([id, label]) => ({
     key: id,
@@ -68,7 +69,12 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     label.hidden = true;
     if (years[year].visible === false)
       m.add(el('p', 'Hidden from teachers in GSiS. Google sync uses the last publication. Hiding a year does not remove Google events.'));
-    m.add(state, wrap, label);
+    const scope = el('select');
+    const selection = el('label', 'Sync selection ');
+    selection.append(scope);
+    selection.hidden = true;
+    scope.style.maxWidth = '100%';
+    m.add(state, label, selection, wrap);
     const check = el('input');
     check.type = 'checkbox';
     check.style.width = 'auto';
@@ -85,11 +91,27 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     check.onchange = () => {
       send().disabled = !reviewId || !check.checked || !planned.length;
     };
+    const selectionIndex = () => scope.value === '' ? undefined : Number(scope.value);
+    function options() {
+      const previous = scope.value;
+      scope.replaceChildren(new Option('Next batch (up to 50 changes)', ''));
+      changes.forEach((c, index) => {
+        if (plannedChanges([c], remove.checked).length) {
+          const item = c.event || c.before;
+          scope.add(new Option(c.action + ' · ' + when(item.start) + ' · ' + item.summary, String(index)));
+        }
+      });
+      if (previous && [...scope.options].some(o => o.value === previous)) scope.value = previous;
+      selection.hidden = scope.options.length < 2;
+      refresh();
+    }
     function refresh() {
       const syncable = changes.filter(
         (c) => c.action === 'Update' || c.action === 'Create' || (remove.checked && c.action === 'Remove'),
       );
-      planned = plannedChanges(changes, remove.checked);
+      const index = selectionIndex();
+      const shown = index === undefined ? changes : [changes[index]];
+      planned = plannedChanges(shown, remove.checked);
       state.textContent =
         r.label +
         ' · ' +
@@ -105,7 +127,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       const head = table.createTHead().insertRow();
       for (const title of ['Action', 'Google event now', 'Published event']) head.append(el('th', title));
       const body = table.createTBody();
-      for (const c of changes) {
+      for (const c of shown) {
         const tr = body.insertRow();
         const action = planned.includes(c)
           ? c.action
@@ -124,11 +146,14 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       confirm.hidden = !planned.length;
       check.onchange();
     }
-    remove.onchange = refresh;
+    remove.onchange = options;
+    scope.onchange = refresh;
     m.submit('Sync selected changes', async () => {
       if (!check.checked || !planned.length || !reviewId)
         throw Error('Review the changes and tick the confirmation box first.');
       const request = { operation: 'apply', ...destination, reviewId, remove: remove.checked };
+      if (selectionIndex() !== undefined) request.only = selectionIndex();
+      scope.disabled = true;
       // Never retry a possibly applied batch without a fresh preview.
       reviewId = null;
       check.disabled = remove.disabled = true;
@@ -163,7 +188,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
           (a, b) => Number(a.action === 'Unchanged') - Number(b.action === 'Unchanged'),
         );
         label.hidden = !changes.some((c) => c.action === 'Remove');
-        refresh();
+        options();
       })
       .catch((err) => {
         state.textContent = err.message + ' No changes sent.';
@@ -184,8 +209,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     ],
     ['count', 'Published events · ' + year],
   ];
-  if (admin) {
-    board.tools.append(button('Calendar settings', settings));
+  if (admin) board.tools.append(button('Calendar settings', settings));
+  if (canSync) {
     fields.push(
       ['last', 'Last sync batch'],
       [
@@ -207,5 +232,5 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   }
   board.render('Google calendars', data, fields);
   const target = data.find((r) => r.key === reviewTarget);
-  if (admin && published && target) preview(target);
+  if (canSync && published && target) preview(target);
 }

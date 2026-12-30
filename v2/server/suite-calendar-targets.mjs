@@ -43,10 +43,16 @@ export function targets(data) {
     parent: target(data.targets?.parent || original.parent),
   };
 }
-export function checkProtected(next, previous) {
+export function syncSummary(data) {
+  if (!data.lastSync) return undefined;
+  return Object.fromEntries(Object.entries(data.lastSync).map(([target, { year, at, count, completed }]) =>
+    [target, { year, at, count, completed }]));
+}
+export function checkProtected(next, previous, user) {
   for (const key of ['targets', 'sync', 'lastSync', 'usedTargets'])
     ensure(
-      !Object.hasOwn(next, key) || equal(next[key], previous[key]),
+      !Object.hasOwn(next, key) || equal(next[key],
+        key === 'lastSync' && user?.role === 'power' ? syncSummary(previous) : previous[key]),
       'Use Calendar settings to change Google Calendar controls.',
     );
   const lock = previous.sync;
@@ -57,7 +63,8 @@ export function checkProtected(next, previous) {
     );
 }
 export function controls(cmd, previous, user) {
-  ensure(user.role === 'admin', 'Only Calendar administrators can manage Google Calendar.');
+  ensure(user.role === 'admin' || (user.role === 'power' && ['start', 'finish'].includes(cmd.action)),
+    'Only Calendar administrators can manage Google Calendar settings.');
   const result = structuredClone(previous),
     lock = previous.sync;
   if (cmd.action === 'finish') {

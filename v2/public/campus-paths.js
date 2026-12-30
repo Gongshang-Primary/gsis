@@ -686,11 +686,39 @@
       };
       container.querySelector('.row').append(button);
     });
-    byId('walkGo').onclick = () => show(false);
+    const go = byId('walkGo');
+    go.onclick = () => show(false);
     byId('walkNetwork').onclick = () => show(true);
     reset.onclick = clear;
     for (const el of [from, to, avoid]) el.addEventListener('change', clear);
     document.getElementById('showcase').addEventListener('click', clear);
-    return { route, syncView, project, segments };
+
+    // Only embedded Layout calls this. Move the controls rather than copying
+    // options or synchronising state between the toolbar and the viewer.
+    function mountToolbar(routes, graphics) {
+      const title = document.createElement('strong');
+      title.textContent = 'Walking routes';
+      const field = (select, text) => {
+        const label = select.labels[0];
+        label.replaceChildren(text, select);
+        return label;
+      };
+      routes.replaceChildren(title, field(from, 'From:'), field(to, 'To:'), go);
+      panel.querySelector('summary').textContent = 'Route options and directions';
+      go.className = 'primary';
+      go.onclick = () => {
+        panel.open = true;
+        setControls(true);
+        panel.scrollIntoView({ block: 'nearest' });
+        show(false);
+      };
+      const quality = document.getElementById('visualQuality');
+      const section = quality.parentElement;
+      const label = quality.labels[0];
+      label.removeAttribute('class');
+      graphics.replaceChildren(label, quality);
+      section.remove();
+    }
+    return { route, syncView, project, segments, mountToolbar };
   };
 })();

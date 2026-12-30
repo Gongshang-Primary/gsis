@@ -92,7 +92,7 @@ test('Teacher visibility changes are independent of Google sync and preserve hid
   await click('Publish');
   await click('Show to teachers');
   await closed();
-  assert.equal(await page.getByRole('button', { name: 'Sync staff' }).count(), 0);
+  assert.equal(await page.locator('dialog').count(), 0);
   await click('Published');
   assert.match(await page.locator('tbody').innerText(), /Meeting/);
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Under review/);
@@ -203,7 +203,10 @@ test('Venues adds room and books, amends and cancels a weekly series', async (t)
   assert.equal(await page.getByText('Cancelled', { exact: true }).count(), 3);
   assert.deepEqual(errors, []);
 });
-test('Calendar reviews each Helper destination and only applies confirmed changes once', async (t) => {
+for (const role of ['admin', 'power'])
+  test(`Calendar ${role} reviews each Helper destination and only applies confirmed changes once`, (t) => checkHelper(t, role));
+
+async function checkHelper(t, role) {
   const { apply, view } = await import('../server/suite-calendar.mjs');
   const { feed } = await import('../public/suite-calendar-google.js');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
@@ -211,7 +214,7 @@ test('Calendar reviews each Helper destination and only applies confirmed change
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const calls = [], external = [];
-  const user = { role: 'admin', email: 'test@gsps.edu.sg' };
+  const user = { role, email: 'test@gsps.edu.sg' };
   const item = {
     id: crypto.randomUUID(), start: '2027-03-01', end: '2027-03-01', from: '', to: '',
     title: 'Private school memo', parentText: 'Parent assembly', parentDetails: 'Bring a water bottle.',
@@ -271,9 +274,14 @@ test('Calendar reviews each Helper destination and only applies confirmed change
   await page.locator('dialog').waitFor({ state: 'detached' });
   assert.equal(calls.length, 0);
   assert.equal(await button('Sync staff').isEnabled(), true);
-  await click('Calendar settings');
-  await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
-  await click('Save settings');
+  if (role === 'admin') {
+    await click('Calendar settings');
+    await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
+    await click('Save settings');
+  } else {
+    assert.equal(await button('Calendar settings').count(), 0);
+    assert.equal(await button('Connect Helper').count(), 0);
+  }
   await click('Events');
   await click('Sync parent');
   await confirmation.waitFor();
@@ -294,16 +302,32 @@ test('Calendar reviews each Helper destination and only applies confirmed change
   await click('Review school calendar');
   await confirmation.check();
   await page.getByLabel(/Include removal/).check();
+  await confirmation.check();
+  await page.getByRole('combobox', { name: /^Sync selection/ }).selectOption('1');
+  assert.equal(await page.locator('dialog tbody tr').count(), 1);
   assert.equal(await submit.isDisabled(), true);
   assert.equal(await confirmation.isChecked(), false);
   await confirmation.check();
   await submit.click();
   await page.getByText(/Review expired/).waitFor();
-  assert.deepEqual(calls[4], { operation: 'apply', target: 'school', year: '2027', reviewId: 'review4', remove: true });
+  assert.deepEqual(calls[4], { operation: 'apply', target: 'school', year: '2027', reviewId: 'review4', remove: true, only: 1 });
   assert.equal(calls.length, 5);
   assert.equal(await submit.isVisible(), false);
   assert.deepEqual(external, []);
-});
+}
+
+for (const role of ['user', 'parent-cal'])
+  test(`Calendar ${role} can view Google links but cannot review or sync`, async (t) => {
+    const { view } = await import('../server/suite-calendar.mjs');
+    const initial = roleCalendar();
+    initial.years[2027].published = structuredClone(initial.years[2027]);
+    const { page, click, errors } = await boot('calendar', t, view(initial, { role }), role);
+    await click('Google calendars');
+    assert.equal(await page.getByRole('link').count(), 2);
+    for (const name of ['Sync staff', 'Sync parent', 'Calendar settings', 'Review school calendar', 'Review parent calendar'])
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+    assert.deepEqual(errors, []);
+  });
 
 test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {
   const { page, click, fill, field, errors } = await boot('calendar', t);
@@ -506,7 +530,7 @@ test('Parent Calendar can include and remove a parent entry without changing the
   assert.deepEqual(errors, []);
 });
 
-test('Calendar Power User can manage school and parent entries and publish without sync access', async t => {
+test('Calendar Power User can manage school and parent entries and publish without changing settings', async t => {
   const { page, click, fill, saves, calls, errors } = await boot('calendar', t, roleCalendar(), 'power');
   await click('Events');
   await click('Add event');
@@ -531,7 +555,7 @@ test('Calendar Power User can manage school and parent entries and publish witho
   assert.equal(saves[0].years[2027].events[0].title, 'Revised meeting');
   assert.equal(saves[0].years[2027].events[0].parentText, 'Public title');
   assert.deepEqual(calls, [{ publishYear: '2027', visible: true }]);
-  for (const name of ['Sync staff', 'Sync parent', 'Year setup', 'New year'])
+  for (const name of ['Year setup', 'New year'])
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
   assert.deepEqual(errors, []);
 });
