@@ -101,7 +101,7 @@ export function archiveFiles({
   const rows = bookings.filter((b) => inRange(b.date));
   const kept = new Set(rows.map((b) => b.id));
   const byId = new Map(bookings.map((b) => [b.id, b]));
-  const eventBooking = (e) => e.detail.split(' · ').find((part) => byId.has(part));
+  const eventBooking = (e) => e.bookingIds?.find(id=>kept.has(id)) || e.detail.split(/ · |\n/).find(part=>byId.has(part));
   const log = events.filter((e) => {
     const ref = eventBooking(e);
     return ref ? kept.has(ref) && singaporeDay(e.at) <= end : inRange(singaporeDay(e.at));
@@ -132,6 +132,9 @@ export function archiveFiles({
         'Created At',
         'Cancelled At',
         'Items',
+        'Device type', 'Headphones', 'Styluses', 'Booked by', 'Edited at',
+        'Period start', 'Period end', 'Back timed', 'Buffer exception',
+        'Original reference', 'Declarations', 'Issue', 'Issue notes',
       ],
       rows: rows.map((b) => [
         b.id,
@@ -148,6 +151,9 @@ export function archiveFiles({
         b.createdAt || '',
         b.cancelledAt || '',
         b.items,
+        b.deviceType || '', !!b.headphones, !!b.styluses, b.createdBy || '', b.updatedAt || '',
+        b.startPeriod ?? '', b.endPeriod ?? '', !!b.backTimed, b.overrideReason || '',
+        b.sourceBookingId || '', b.declarations || [], !!b.issue, b.issueNotes || '',
       ]),
     },
     Sessions: {
@@ -159,17 +165,18 @@ export function archiveFiles({
         'Collector Email',
         'Loan Device Total',
         'Return Device Total',
-        'Status',
+        'Status', 'Accessories', 'Custody', 'Closure', 'Physical check outstanding', 'Verified at',
       ],
       rows: sessions.map((b) => [
         b.id,
         b.id,
         b.collectedAt || '',
         b.returnedAt || '',
-        collectors.get(b.id) || '',
+        b.collectedBy || collectors.get(b.id) || '',
         sum(b.items, 'out'),
         sum(b.items, 'returned'),
-        b.status,
+        b.status, b.accessories || {}, b.custody || [], b.closure || '',
+        !!(b.unverifiedClosure || b.unverifiedReturn), b.verifiedAt || '',
       ]),
     },
     'Session Trolleys': {
