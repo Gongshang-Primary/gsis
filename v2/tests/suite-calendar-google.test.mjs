@@ -26,7 +26,7 @@ const publication = {
     { ...item, id: crypto.randomUUID(), audience: 'Staff', from: '09:00', to: '10:00', title: 'Internal' },
   ],
 };
-const previous = { years: { 2027: { published: publication } } };
+const previous = { years: { 2027: { ...publication, published: publication } } };
 const command = (args, state = previous, actor = admin) => apply({ calendarControl: args }, state, actor);
 
 test('Both default subscriptions match v0.9 and only admins may configure shared calendars', async () => {
@@ -71,7 +71,11 @@ test('Independent Google feed targets, locked settings, publication guard and ba
   const end = command({ action: 'finish', id: state.sync.id, completed: 1 }, state);
   assert.equal(end.lastSync.school.completed, 1);
   assert.ok(!view(end, user).lastSync);
-  assert.ok(!view(end, power).lastSync);
+  assert.deepEqual(view(end, power).lastSync.school, {
+    year: '2027', at: end.lastSync.school.at, count: 8, completed: 1,
+  });
+  assert.ok(!view(end, power).sync);
+  assert.ok(!view(end, { ...user, role: 'parent-cal' }).lastSync);
   assert.throws(() =>
     command(
       { action: 'settings', school: 'other@group.calendar.google.com', parent: calendars.parent.id },
@@ -161,3 +165,4 @@ test('Only the school Google feed gets the glossary prefix. Neither feed gets da
   );
   assert.doesNotMatch(JSON.stringify(parents), /\[EL\]/);
 });
+
