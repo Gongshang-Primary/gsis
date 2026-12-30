@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { positions } from '../public/room-positions.js';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
@@ -37,7 +38,7 @@ test('venue grid validates duplicate units, restores drafts, and exports all 143
   await expect(button(page, 'Save changes')).toBeDisabled();
   await expect(page.locator('td[aria-invalid=true]')).toHaveCount(2);
   await expect(page.locator('#drafts')).toContainText('Venues');
-  await page.reload();
+  await reloadWorkingPlan(page);
   await visit(page, 'List');
   await button(page, 'Restore').click();
   await expect(unit).toHaveValue('a1-24a');
@@ -46,7 +47,7 @@ test('venue grid validates duplicate units, restores drafts, and exports all 143
   await name.fill('Campus office');
   await button(page, 'Save changes').click();
   await expect(page.locator('#dirty')).toBeHidden();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await visit(page, 'List');
   await expect(name).toHaveValue('Campus office');
   await button(page, 'Export Excel').click();
@@ -111,7 +112,7 @@ test('PAL persists for Administrators and is read only for Power users', async (
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await expect(page.locator('#history')).toContainText('PAL form teachers enabled');
-  await page.reload();
+  await reloadWorkingPlan(page);
   await visit(page, 'PAL');
   await expect(toggle).toBeChecked();
   await page.context().addCookies([{ name: 'gsis_local_role', value: 'kp', url: page.url() }]);
@@ -208,7 +209,7 @@ test('layout and workbook project IP from the loaded Plan only', async ({ page }
     plan.ip = { venues: { [room.id]: { form: '1K', groups: ['1ML3', '1ML3 CCE'], level: 1 } } };
     await route.fulfill({ response, json: data });
   });
-  await page.reload();
+  await reloadWorkingPlan(page);
   await visit(page, 'Layout');
   const room = page.locator('[data-unit="E4-12"]');
   await expect(room.locator('text')).toHaveText(['1K', '1ML3', '1ML3 CCE', 'E4-12']);

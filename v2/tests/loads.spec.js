@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
 const button = (p, name) => p.getByRole('button', { name, exact: true });
@@ -40,7 +41,7 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   await expect(cell(page, 'EL')).toHaveValue('2.25');
   await expect(button(page, 'Save changes')).toBeDisabled();
   await expect(page.locator('#drafts')).toContainText('Subject Load');
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
   await button(page, 'Restore').click();
   await cell(page, 'EL').fill('2.5');
@@ -53,7 +54,7 @@ test('all subject loads start blank, retain half periods and n/a, and survive su
   await button(page, 'Add row').click();
   await page.getByLabel('Short name for row 31', { exact: true }).fill('XYZ');
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
   await expect(page.locator('thead th')).toHaveCount(32);
   await expect(cell(page, 'English')).toHaveValue('2.5');
@@ -211,7 +212,7 @@ test('Fortnight Split retains both planning patterns and derives totals from the
   await toggle.uncheck();
   await expect(input('Fortnight Double')).toBeDisabled();
   await save(page);
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page, 'Fortnight Split');
   await expect(input('Comments / Remarks')).toHaveValue('LSP\n5 singles');
   await expect(input('Fortnight Double')).toHaveValue('4');

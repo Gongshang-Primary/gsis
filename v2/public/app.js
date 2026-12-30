@@ -598,7 +598,9 @@ async function start() {
       return publishedView(root, state.plans[0]);
     }
     branches(menu.querySelector('nav'), tree);
-    selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
+    // Resolve once on entry. Live publication changes must not switch an open editor.
+    selected = state.published?.id;
+    if (!ctx.plan) selected = sessionStorage.getItem('gsis.plan.' + ctx.user.email);
     if (!ctx.plan) selected = null;
     ctx.status(ctx.plan ? 'Plan “' + ctx.plan.name + '” loaded' : 'Plans loaded');
     render();

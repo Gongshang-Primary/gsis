@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -25,7 +26,7 @@ test('editable subject names, fixed order, drafts, filtering and Excel', async (
   await expect(button(page, 'Save changes')).toBeDisabled();
   await expect(page.locator('td[aria-invalid=true]')).toHaveCount(2);
   await expect(page.locator('#drafts')).toContainText('Subjects');
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
   await button(page, 'Restore').click();
   await expect(short).toHaveValue('el');
@@ -33,7 +34,7 @@ test('editable subject names, fixed order, drafts, filtering and Excel', async (
   await long.fill('Form Teacher Period');
   await button(page, 'Save changes').click();
   await expect(page.locator('#dirty')).toBeHidden();
-  await page.reload();
+  await reloadWorkingPlan(page);
   await open(page);
   await expect(long).toHaveValue('Form Teacher Period');
   await button(page, 'Filter Short name').click();

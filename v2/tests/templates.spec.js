@@ -1,3 +1,4 @@
+import { reloadWorkingPlan } from './reload-working-plan.js';
 import { test, expect } from '@playwright/test';
 import ExcelJS from 'exceljs';
 const button = (p, name) => p.getByRole('button', { name, exact: true });
@@ -61,7 +62,7 @@ test('blank template includes hidden columns and merges subjects by Order withou
   await button(p, 'Cancel').click();
   await expect(button(p, 'Save changes')).toBeDisabled();
   await apply(p, tab);
-  await p.reload();
+  await reloadWorkingPlan(p);
   await open(p, 'Subjects');
   await expect(p.locator('tbody tr')).toHaveCount(30);
   await expect(p.getByLabel('Long name for row 2', { exact: true })).toHaveValue('English test');
@@ -155,7 +156,7 @@ test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, pe
   await field('Offload value').fill('20');
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await open(p, 'Subject Specifics');
   await expect(field('Teaching Subj?')).not.toBeChecked();
   await expect(field('Staff Devt')).toBeChecked();
@@ -254,7 +255,7 @@ test('Program lists support template, fixed order, Cancel, Discard and saved del
     await expect(p.locator('#dirty')).toBeHidden();
     await expect(p.getByLabel('Name for row 1', { exact: true })).toHaveValue(title + ' Two');
   }
-  await p.reload();
+  await reloadWorkingPlan(p);
   for (const title of ['Departments', 'Events', 'Duties']) {
     await open(p, title);
     await expect(p.locator('tbody tr')).toHaveCount(1);
@@ -270,7 +271,7 @@ test('source deletion preserves other subjects and generated tables have no Dele
   await open(p, 'Subjects');
   p.once('dialog', (d) => d.accept());
   await button(p, 'Delete').first().click();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await open(p, 'Subjects');
   await button(p, 'Restore').click();
   await expect(p.locator('tbody tr')).toHaveCount(29);
@@ -302,7 +303,7 @@ test('Classes and Venues delete only the selected record after Save', async ({ p
     await button(p, 'Delete').first().click();
     await button(p, 'Save changes').click();
     await expect(p.locator('#dirty')).toBeHidden();
-    await p.reload();
+    await reloadWorkingPlan(p);
     await open(p, title);
     await expect(p.locator('tbody tr')).toHaveCount(count);
   }
@@ -329,7 +330,7 @@ test('HR Appointments uses the shared sheet and allows the same formal role with
   tab.addRow([1, 'School Counsellor', 'Counsellor']);
   tab.addRow([2, 'School Counsellor', 'SC']);
   await apply(p, tab);
-  await p.reload();
+  await reloadWorkingPlan(p);
   await openHR();
   const short = p.getByLabel('Short Name for row 2', { exact: true });
   await expect(short).toHaveValue('SC');
@@ -380,7 +381,7 @@ test('HR Groups keeps text short names, employment switches and free notes throu
   await p.getByLabel('Notes for row 2').fill('Free text');
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await open();
   await expect(toggle).toBeChecked();
   await expect(p.getByLabel('Short Name for row 1')).toHaveValue('4/5');
@@ -434,7 +435,7 @@ test('Group Membership uses both saved lists, supports Excel and has no Settings
   await cell(59, 22).check();
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await hr('Group Membership');
   await expect(cell(59, 22)).toBeChecked();
   await expect(cell(1, 1)).toBeChecked();
@@ -511,7 +512,7 @@ test('Offload Factors separates role, group and employment targets, supports per
   await p.getByLabel('Offload % for row 2', { exact: true }).fill('10');
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await hr('Offload Factors');
   await expect(target.locator('option:checked')).toHaveText('BT');
   await checkFit();
@@ -663,7 +664,7 @@ test('Teachers sheet previews names, marks duplicates, preserves Notes and restr
   await expect(p.locator('td[data-field=ttbName]').last()).toHaveText('Alex (BT) (4/5) (English) (Mentor)');
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await hr('Teachers');
   await expect(p.getByLabel('Notes for row 2')).toHaveValue('First\nSecond');
   await expect(p.getByLabel('Appointment for row 2')).toContainText('Ag. HOD');
@@ -742,7 +743,7 @@ test('first status choice on new rows survives focus changes, keyboard selection
   }
   await button(p, 'Save changes').click();
   await expect(p.locator('#dirty')).toBeHidden();
-  await p.reload();
+  await reloadWorkingPlan(p);
   await openTeachers();
   await expect(p.locator('tbody td[data-field=status] select option:checked').allTextContents()).resolves.toEqual(Array(4).fill('Inactive'));
 });
