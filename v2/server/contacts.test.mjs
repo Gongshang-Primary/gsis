@@ -66,6 +66,49 @@ test('all school accounts can read Contacts, but a profile edit requires a uniqu
   publish([{ ...rows[0], staffId: id() }]);
   assert.throws(() => request(reader, 'diy'), /link your school email/);
 });
+test('school users can find inactive staff without private fields or profile permissions', (t) => {
+  const { rows, publish, request, save, edit, routed } = fixture(t);
+  assert.deepEqual(request(reader, 'bootstrap').inactivePeople, []);
+  publish([{ ...rows[0], status: 'Inactive' }, rows[1]]);
+  request(admin, 'add-contact', {
+    requestId: id(), name: 'Three', status: 'Inactive', email: 'former@gsps.edu.sg',
+  });
+  const extra = request(admin, 'data').rows.find((r) => r.directoryOnly);
+  save([
+    edit('GSPS email', 'one@gsps.edu.sg'),
+    edit('GSPS email', 'two@gsps.edu.sg', 1),
+    edit('Statutory Name', 'Private name'),
+    edit('Mobile No', '81234567'),
+    edit('Day of Birth', '15'),
+    edit('Month of birth', '6'),
+    { id: extra.id, field: 'Role', expected: '', value: 'HOD' },
+  ]);
+  const full = request(admin, 'bootstrap');
+  assert.equal(full.inactivePeople.find((p) => p.id === rows[0].id).mobile, '81234567');
+  const power = { email: 'power@gsps.edu.sg', role: 'power' };
+  request(admin, 'users', {
+    revision: full.access.revision, operation: 'add', role: 'power', emails: power.email,
+  });
+  for (const user of [reader, power]) {
+    const state = request(user, 'bootstrap');
+    assert.deepEqual(state.people.map((p) => p.name), ['Two']);
+    assert.deepEqual(state.inactivePeople, [
+      { id: rows[0].id, name: 'One', role: '', active: 'N', status: 'Inactive' },
+      { id: extra.id, name: 'Three', role: 'HOD', active: 'N', status: 'Inactive' },
+    ]);
+    assert.equal(state.access, undefined);
+    assert.throws(() => request(user, 'save-data', {
+      requestId: id(), changes: [edit('Status', 'Active', 0, 'Inactive')],
+    }), /Administrator/);
+  }
+  const former = { email: 'former@gsps.edu.sg', role: 'user' };
+  assert.throws(() => request(former, 'diy'), /link your school email/);
+  assert.throws(() => save([{ id: extra.id, field: 'Mobile No', expected: '', value: '81234567' }], former),
+    /link your school email/);
+  assert.deepEqual(request(power, 'data').rows.map((p) => p.name), ['Two']);
+  assert.deepEqual(routed().map((p) => p.name), ['Two']);
+});
+
 test('Contacts roles, signature configuration and access are independent of Deploy', (t) => {
   const { contacts, request } = fixture(t);
   const revision = request(admin, 'bootstrap').access.revision;

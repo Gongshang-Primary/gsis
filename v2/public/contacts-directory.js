@@ -179,7 +179,7 @@ function directoryRow(p, state, keys) {
       .replace(/^(\d{4})(\d{4})$/, '$1 $2'),
     groups: (p.groups || []).join(', '),
     birthday: [p.dayOfBirth, months[Number(p.monthOfBirth) - 1]].filter(Boolean).join(' '),
-    mk: p.mk || p.groups?.includes('MK') ? 'MK' : 'Primary',
+    mk: p.status === 'Inactive' && p.mk == null ? '' : p.mk || p.groups?.includes('MK') ? 'MK' : 'Primary',
     levels: levels.join(', '),
     subjects: subjects.join(', '),
   };
@@ -412,6 +412,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     area.append(dialog);
     return { dialog, content, footer };
   }
+  const limited = (row) => !temp && row.inactive && state.user.role !== 'admin';
   function details(row) {
     const { dialog, content, footer } = panel(row.name);
     const list = el('dl');
@@ -422,6 +423,11 @@ export function renderDirectory(root, state, { status, temp = false }) {
       list.append(el('dt', labels[key]), dd);
     }
     content.append(list);
+    if (limited(row)) {
+      content.append(el('p', 'Only the name and role are available for inactive staff.', 'muted'));
+      dialog.showModal();
+      return;
+    }
     const tel = whatsapp(row.fields.mobile)?.split('/').pop();
     if (tel) footer.append(link('Call', 'tel:+' + tel));
     footer.append(
@@ -466,6 +472,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
       label: 'add',
       pin: true,
       render: (r) => {
+        if (limited(r)) return '';
         const b = button('+', () => download(r.person), 'directory-add');
         b.title = 'Add ' + r.name + ' to contacts';
         b.setAttribute('aria-label', b.title);

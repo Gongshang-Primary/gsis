@@ -209,13 +209,20 @@ export class Contacts {
         status: p.directoryStatus ?? 'Active',
         directoryOnly: true,
       }));
-    if (action === 'bootstrap')
+    if (action === 'bootstrap') {
+      const directory = projection(this.store, profiles, extra, { includeInactive: true });
+      // Keep inactive entries separate from active lookups and messaging recipients.
+      if (!admin)
+        directory.inactivePeople = directory.inactivePeople.map(({ id, name, role, status, active }) => ({
+          id, name, role, status, active,
+        }));
       return {
-        ...projection(this.store, profiles, extra, { includeInactive: admin }),
+        ...directory,
         user: { email, role },
         ...(admin ? { access: this.members.read() } : {}),
         signatureSettings: this.settings(),
       };
+    }
     if (!['add-contact', 'diy', 'save-diy', 'save-receipt', 'data', 'save-data'].includes(action))
       throw new Problem('Unknown operation.', 404);
     if (body) {
