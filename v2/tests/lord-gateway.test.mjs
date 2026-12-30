@@ -23,3 +23,9 @@ test('legacy passthrough, freeze, then clean redirect without exposing tokens',a
       assert.equal(await (await req('bridge','lord',other)).text(),'legacy');
   }
 });
+test('consented ad hoc reminder opens only the matching return form',async()=>{
+  const id=crypto.randomUUID();
+  const request=new Request('https://lord.gsps.edu.sg/?v2=1&bookingId='+id+'&flow=adhoc-return');
+  const reply=await worker.fetch(request,{MODE:'live'});
+  assert.equal(reply.headers.get('Location'),'https://gsis.gsps.edu.sg/v2/lord/adhoc#'+id);
+});
