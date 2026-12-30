@@ -129,6 +129,15 @@
 .calendar-app[data-view='weeks'] .cal-cell {
   min-height: 76px;
 }
+@media screen {
+  .calendar-app[data-view='weeks'] td:has(> .cal-cell[aria-current='date']) {
+    outline: 3px solid #f28c28;
+    outline-offset: -3px;
+  }
+  .calendar-app[data-view='weeks'] .cal-cell[aria-current='date'] {
+    outline: none;
+  }
+}
 .cal-add:hover:enabled {
   background: #d3f2ec;
 }

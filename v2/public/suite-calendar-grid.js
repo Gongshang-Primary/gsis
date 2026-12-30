@@ -1,7 +1,7 @@
 import { calendarFormatter } from './calendar-format.js';
 import { planningNote, shiftLabel } from './calendar-days.js';
 import { button, el } from './ui.js';
-import { daysBetween, plusDays } from './suite-calendar-ui.js';
+import { daysBetween, plusDays, today } from './suite-calendar-ui.js';
 import { dropLocation } from './calendar-move.js';
 import { eventNotes } from './calendar-import.js';
 
@@ -82,6 +82,7 @@ export function calendarGrid({
   save,
 }) {
   const days = calendarDays(year, current);
+  const now = today();
 
   const format = calendarFormatter(current);
   const summary = (event) => [time(event), format.label(event), event.venue].filter(Boolean).join(' · ');
@@ -179,6 +180,7 @@ export function calendarGrid({
     format.day(box, day.id, weekly ? day.events : undefined);
     if (empty) add.classList.add('cal-empty');
     if (weekly) {
+      if (day.id === now) box.setAttribute('aria-current', 'date');
       box.append(el('strong', displayDate(day.id)));
       box.append(note(day));
     }
