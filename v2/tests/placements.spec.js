@@ -146,7 +146,7 @@ for (const kind of ['committees', 'ccas', 'plts', 'events', 'duties']) {
   });
 }
 
-test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft', async ({ page }) => {
+test('Department Excel preserves HODs and deputies and cancelling a move leaves no draft', async ({ page }) => {
   const kind = 'departments';
   const { red, blue, ids, names } = await fixture(page, kind);
   const hod = cell(page, red, 'hod');
@@ -154,7 +154,9 @@ test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft
   await person(page, ids[1]).click();
   await hod.click();
   await expect(hod.locator('button')).toHaveCount(2);
+  await person(page, ids[2]).dragTo(cell(page, red, 'deputy'));
   await save(page, kind);
+  await expect(cell(page, red, 'deputy')).toContainText(names[2]);
   await button(page, 'Export Excel').click();
   const event = page.waitForEvent('download');
   await button(page, 'Export All').click();
@@ -162,6 +164,10 @@ test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft
   await book.xlsx.readFile(await (await event).path());
   const tab = book.worksheets[0];
   expect(tab.getCell('B2').value).toBe(names.slice(0, 2).join('\n'));
+  const deputy = tab.getColumn(1).values.indexOf('Deputy');
+  expect(deputy).toBeGreaterThan(1);
+  expect(tab.getCell(deputy, 2).value).toBe(names[2]);
+  tab.getCell(deputy, 2).value = names.slice(2, 4).join('\n');
   tab.getCell('B2').value = names[0];
   tab.getCell('C2').value = names[1];
   for (const accept of [false, true]) {
@@ -181,6 +187,8 @@ test('Multiple HODs survive Excel and cancelling a workbook move leaves no draft
   await save(page, kind);
   await expect(cell(page, blue, 'hod')).toContainText(names[1]);
   await expect(hod.locator('button')).toHaveCount(1);
+  await expect(cell(page, red, 'deputy').locator('button')).toHaveCount(2);
+  await expect(cell(page, red, 'deputy')).toContainText(names[3]);
 });
 
 test('PD counts distinct PLTs and follows the saved Plan rate', async ({ page }) => {
