@@ -98,6 +98,8 @@ School Stats counts the weekly load of each offered class and TG, including Form
 
 Schoolwide demand divides planned periods by eligible Deploy headcount. The 4/5 group counts once. School leaders, SENOs, counsellors, UT, FAJT, CAJT and SRE are excluded from this denominator. A zero denominator leaves the demand unavailable.
 
+In Teacher Ttb Load, select Load status beside TTb Name to sort alphabetically or filter by status. Use TTb Occupancy for numeric sorting. The status column is also available in Excel.
+
 Teacher Ttb Load adds PD once per distinct PLT to actual occupancy. The default is two periods per PLT. The benchmark is actual occupancy plus the retained fraction times the difference between schoolwide demand and actual occupancy. Apply the lowest weekly cap, round the lower 90% limit down and the upper 110% limit up. Compare occupancy excluding PD against those limits. A breached cap takes priority. Full offload otherwise shows At load.
 
 Specialist figures require a manual subject selection in Teachers. A matching assignment alone cannot label a teacher. A specialist average divides the matching periods by the number of selected teachers with matching periods, including FAJT. Each teacher counts once per family. Offload does not reduce specialist averages. A family with planned periods and no assigned specialist shows a staffing gap. Hover over report headers for the calculation details.

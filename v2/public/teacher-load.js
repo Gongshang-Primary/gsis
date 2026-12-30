@@ -32,18 +32,14 @@ const field = (key, label, tooltip) => ({ key, label, tooltip, value: (r) => r[k
 const pills = { 'At load': 'normal', Overload: 'high', 'Over cap': 'high', Underload: 'low' };
 function columnsFor(subjects, showDevt) {
   return [
+    { ...field('name', 'TTb Name', 'Teacher name used on the timetable.'), pin: true },
     {
       ...field(
-        'name',
-        'TTb Name',
+        'status',
+        'Load status',
         'Compare occupancy excluding PD and Staff Devt with the inclusive Offloaded Range. Below is underload, within is at load and above is overload. At 100% offload show At load. A weekly cap on full occupancy takes priority.',
       ),
-      pin: true,
-      render: (r) => {
-        const name = el('span', r.name);
-        if (r.status) name.append(el('span', r.status, 'load-pill load-' + pills[r.status]));
-        return name;
-      },
+      render: (r) => r.status ? el('span', r.status, 'load-pill load-' + pills[r.status]) : '',
     },
     field(
       'actual',
