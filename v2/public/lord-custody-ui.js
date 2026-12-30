@@ -125,8 +125,9 @@ export async function custodyFields(host, booking, actor, proofEnabled) {
     return input;
   }
   const comments = field('Comments (optional)', 'comments');
-  const reminder = collect && Array.isArray(actor) && field(
-    'I agree to receive a WhatsApp return reminder at the mobile number I provided for this loan.', 'remindMe', true);
+  if (collect && Array.isArray(actor)) {
+    host.append(el('p', 'Your relief duty agreement covers WhatsApp reminders for today’s loans. Check that you entered your own mobile number.', 'muted'));
+  }
   const issue = field('Report an issue to ICT', 'issue', true);
   const reason = el('p');
   reason.setAttribute('role', 'status');
@@ -148,7 +149,7 @@ export async function custodyFields(host, booking, actor, proofEnabled) {
   const photos = proofEnabled ? custodyPhotos(slots, inputs, saved.photos, change) : null;
   const values = () => Object.fromEntries(slots.map(s => [s.id, inputs[s.id].value]));
   function persist() {
-    const record = { at: Date.now(), requestId, remindMe: !!reminder.checked, values: values(), issue: issue.checked, issueNotes: notes.value,
+    const record = { at: Date.now(), requestId, values: values(), issue: issue.checked, issueNotes: notes.value,
       comments: comments.value, placement: !!placement.checked, photos: photos?.snapshot() };
     draft.save(record).then(text => { if (active) info.textContent = text; });
   }
@@ -168,7 +169,6 @@ export async function custodyFields(host, booking, actor, proofEnabled) {
     }
     photos?.reset();
     issue.checked = false;
-    if (reminder) reminder.checked = false;
     if (placement) placement.checked = false;
     comments.value = notes.value = '';
     requestId = crypto.randomUUID();
@@ -192,7 +192,7 @@ export async function custodyFields(host, booking, actor, proofEnabled) {
       if (placement && !placement.checked) throw Error('Confirm the trolley and orientation.');
       const proofs = photos?.(values());
       persist();
-      return { requestId, quantities, accessories, proofs, ...(reminder.checked && { remindMe: true }), issue: report, issueNotes: report ? notes.value.trim() : '',
+      return { requestId, quantities, accessories, proofs, issue: report, issueNotes: report ? notes.value.trim() : '',
         comments: comments.value.trim(), correctTrolleyDeclaration: !!placement.checked, sameOrientationDeclaration: !!placement.checked };
     },
   };

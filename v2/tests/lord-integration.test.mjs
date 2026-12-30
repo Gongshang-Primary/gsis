@@ -120,13 +120,16 @@ test('declarations check role, timing, quantities, confirmation and preserve mis
   assert.equal(b.unverifiedClosure,true);
   assert.equal(b.items[0].returned,0);
 });
-test('ad hoc reminders use a separate consent receipt and omit the mobile from the action link',async t=>{
-  const {call,count}=await setup(t);
-  await call({...collect,remindMe:true,requestId:crypto.randomUUID()});
-  assert.equal(count('lord_reminder_consent'),1);
+test('daily relief duty covers the collection without a checkbox or a booking receipt',async t=>{
+  const {call,school,db}=await setup(t);
+  Object.assign(school.env,{LORD_WHATSAPP_ENABLED:'true',LORD_SCHOOL_AGREEMENT:'true',
+    LORD_ADHOC_LINKS_READY:'true',LORD_V2_LINKS_READY:'true'});
+  await call({...collect,requestId:crypto.randomUUID()});
+  const saved = JSON.parse(db.prepare('SELECT record FROM equipment_bookings WHERE id=?').get(ref).record);
+  assert.deepEqual(saved.notifyV2,{reliefDay:today});
   const now=Date.parse(today+'T10:28:00+08:00');
   const options={now,schoolAgreement:true,teacherEnabled:true,booking:{...booking,status:'Collected',collectedBy:'Ad hoc',
-    items:[{out:1,returned:0}],createdAt:new Date(now-1e6).toISOString(),collectedAt:new Date(now-1000).toISOString(),notifyV2:{whatsapp:true}}};
+    items:[{out:1,returned:0}],createdAt:new Date(now-1e6).toISOString(),collectedAt:new Date(now-1000).toISOString(),notifyV2:saved.notifyV2}};
   assert.equal(lordMessages(options).length,0);
   const [job]=lordMessages({...options,relief:{mobile:'81234567',name:'Relief'}});
   assert.equal(job.to,'6581234567');

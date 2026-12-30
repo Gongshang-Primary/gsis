@@ -128,7 +128,7 @@ export function lordReadiness(school, summary) {
       ] : []),
     ] : []),
     ['Missing photo followups', followups(env) ? templateStatus('collectionFollowup')+' / '+templateStatus('returnFollowup') : 'Disabled pending approval'],
-    ['Ad hoc return reminders', enabled(env.LORD_ADHOC_LINKS_READY) && links && channels.whatsapp ? 'With collector agreement' : 'Disabled'],
+    ['Ad hoc return reminders', enabled(env.LORD_ADHOC_LINKS_READY) && links && channels.whatsapp ? 'Covered by daily relief duty agreement' : 'Disabled'],
     ['Evening closure', enabled(env.LORD_EVENING_CLOSE) && !test ? '18:00 Singapore time' : 'Disabled'],
     ['Telegram', test ? 'Disabled during receipt test' : channels.telegram ? 'Configured' : enabled(env.LORD_TELEGRAM_ENABLED) ? 'Check bot and chat settings' : 'Disabled'],
     ['Email and photo relay', relay],
@@ -175,6 +175,7 @@ function targets(settings, booking, now) {
   if (!permitted(settings.test, booking)) return [];
   return lordMessages({
     ...settings, now, booking: { ...booking, notifyV2: {
+      reliefDay: booking.notifyV2?.reliefDay,
       whatsapp: settings.channels.whatsapp && booking.notifyV2?.whatsapp === true,
       telegram: settings.channels.telegram && booking.notifyV2?.telegram === true,
     } },
@@ -210,9 +211,9 @@ function compiled(templates, job) {
 const key = (booking, job) => (job.kind === 'bookingSuccess' ? receiptKey(booking.id) : job.key)+edition(booking);
 async function reminderContext(school,settings,b) {
   if (settings.test || !settings.channels.whatsapp || !enabled(school.env.LORD_ADHOC_LINKS_READY)
-      || b.collectedBy!=='Ad hoc' || b.status!=='Collected') return settings;
+      || b.notifyV2?.reliefDay !== b.date || b.collectedBy!=='Ad hoc' || b.status!=='Collected') return settings;
   const relief=await school.env.EQUIPMENT.prepare(
-    "SELECT a.name,a.mobile FROM lord_adhoc a JOIN lord_reminder_consent c ON c.event=a.event AND c.booking=a.booking WHERE a.booking=? AND a.action='collect'"
+    "SELECT name,mobile FROM lord_adhoc WHERE booking=? AND action='collect'"
   ).bind(b.id).first();
   return {...settings,relief};
 }
@@ -275,7 +276,7 @@ export async function dispatchLord(school, send = fetch, now = Date.now()) {
       if (first(sql, 'SELECT id FROM lord_sends WHERE id=?', id)) continue;
       if (job.channel === 'whatsapp' && !compiled(settings.templates, job)) continue;
       if (attempts >= limit || Date.now() - started > 20000) { pending = true; break; }
-      // Contact, consent, custody and booking state can change between sends.
+      // Contact, duty eligibility, custody and booking state can change between sends.
       attempts++;
       const live = await db.prepare("SELECT record FROM equipment_bookings WHERE id=? AND status IN ('Booked','Collected')")
         .bind(row.id).first();

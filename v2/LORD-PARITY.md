@@ -25,7 +25,7 @@ All optional switches default off. Keep credentials in the existing Worker secre
 
 * Email and proof use LORD_SCRIPT_AUDIENCE and LORD_SCRIPT_EMAIL. Admins can inspect stored proof through Drive with their existing permissions.
 * WhatsApp needs the school sender, current approved catalogue, LORD_SCHOOL_AGREEMENT, LORD_WHATSAPP_ENABLED and verified LORD_V2_LINKS_READY routes. A receipt goes to the borrower. The return reminder goes to the collector. Missing photo declarations go to the borrower.
-* LORD_ADHOC_LINKS_READY requires the ad hoc return gateway and an explicit opt in per loan. No mobile appears in the link or public view.
+* LORD_ADHOC_LINKS_READY requires a verified ad hoc return gateway. Acceptance of the day’s relief duties covers a WhatsApp reminder for that day’s outstanding loan. A new ad hoc collection on an imported booking qualifies without replaying the receipt. LORD relies on the school’s duty agreement and the collector’s declared number. It does not independently check the relief roster. No mobile appears in the link or public view.
 * LORD_FOLLOWUPS_APPROVED and LORD_DECLARATIONS_READY must both be enabled for exception prompts.
 * Telegram needs LORD_TELEGRAM_BOT_TOKEN and LORD_TELEGRAM_CHAT_ID secrets and LORD_TELEGRAM_ENABLED. Verify the intended chat before activation.
 * LORD_EVENING_CLOSE enables the Singapore evening check from 18:00. It excludes later reservations and isolated test records. It sends a summary only over enabled channels. A forced close does not assert physical receipt.

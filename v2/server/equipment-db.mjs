@@ -16,7 +16,6 @@ import { apply, view } from './suite-equipment.mjs';
 const schema = [
   ...periodSchema,
   receiptSchema,
-  'CREATE TABLE IF NOT EXISTS lord_reminder_consent(booking TEXT PRIMARY KEY,event TEXT NOT NULL)',
   ...outboxSchema,
   ...custodySchema,
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
@@ -131,9 +130,6 @@ export async function commit(db, app, revision, command, data, jobs = [], contac
         )
         .bind(command.id, operation),
     );
-  }
-  if (contact?.remindMe===true && command.action==='collect') {
-    statements.push(db.prepare('INSERT INTO lord_reminder_consent SELECT ?,?'+guard).bind(command.id,event.id,operation));
   }
   statements.push(...outboxWrites(db,jobs,operation));
   const resultSet = await db.batch([...statements, summaries(db)]);
@@ -375,7 +371,11 @@ export async function adhocRequest(school, body) {
     throw new Problem('Photo evidence is unavailable. Contact the equipment administrator.', 503);
   const contact = handoffInput(body);
   await ensureReady(school);
-  try { return await handoff(school.env.EQUIPMENT, body, contact, commit); }
+  const { env } = school;
+  const dutyReminders = [env.LORD_WHATSAPP_ENABLED, env.LORD_SCHOOL_AGREEMENT,
+    env.LORD_ADHOC_LINKS_READY, env.LORD_V2_LINKS_READY].every(flag => String(flag) === 'true') &&
+    env.LORD_UAT_ONLY == null;
+  try { return await handoff(env.EQUIPMENT, body, contact, commit, dutyReminders); }
   catch (error) {
     if (error instanceof Problem) throw error;
     throw new Problem('Unable to confirm this handoff. Check its status before retrying.', 503);

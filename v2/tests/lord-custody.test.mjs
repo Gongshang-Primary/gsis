@@ -63,9 +63,9 @@ test('accessory proof slots are mandatory and no image bytes are written to book
   assert.ok(!JSON.stringify(b).includes(jpeg));
 });
 
-test('only explicit collection consent enables an ad hoc reminder', () => {
+test('collector input cannot override the school duty agreement', () => {
   const input = { name:'Relief',mobile:'65123456',ref:crypto.randomUUID(),action:'collect' };
   for (const remindMe of [undefined, false, 'true', 1]) assert.ok(!handoffInput({ ...input, remindMe }).remindMe);
-  assert.equal(handoffInput({ ...input,remindMe:true }).remindMe,true);
+  assert.deepEqual(handoffInput({ ...input,remindMe:true }), handoffInput(input));
   assert.ok(!handoffInput({ ...input,remindMe:true, action:'return' }).remindMe);
 });

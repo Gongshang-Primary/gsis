@@ -26,7 +26,7 @@ export function handoffInput(body) {
   const mobile = typeof body.mobile === 'string' ? body.mobile.replace(/[ ()-]/g, '').replace(/^\+?65(?=\d{8}$)/, '') : '';
   if (!/\p{L}/u.test(name) || name.length > 100 || /[\x00-\x1f@]/.test(name) || !/^[689]\d{7}$/.test(mobile))
     throw new Problem('Enter your name and Singapore mobile number.');
-  return { name, mobile, ...(body.action === 'collect' && body.remindMe === true && { remindMe: true }) };
+  return { name, mobile };
 }
 
 // Short identifiers on signage are display only. A selection is an opaque
@@ -53,7 +53,7 @@ function label(value) {
   return typeof value === 'string' && !/@|(?:\d[ ()-]*){8}/.test(value) ? value : '';
 }
 
-export async function handoff(db, body, contact, commit) {
+export async function handoff(db, body, contact, commit, dutyReminders = false) {
   const receipt = ['collect', 'return'].includes(body.action)
     ? await requestReceipt(db, body, 'adhoc:' + contact.mobile) : null;
   if (receipt?.replay) return receipt.response;
@@ -113,6 +113,10 @@ export async function handoff(db, body, contact, commit) {
   // event to the borrower or use an unverified name as a staff identity.
   try { apply(command, data, { role: 'handoff', email: 'Ad hoc' }, 'lord'); }
   catch (error) { throw new Problem(error.message); }
+  // Anchor the duty to this successful collection, even on an imported reservation.
+  // Do not turn on receipts or any other historic booking messages.
+  if (command.action === 'collect' && dutyReminders && !b.notifyV2?.uat)
+    b.notifyV2 = { ...b.notifyV2, reliefDay: day };
   const jobs = await photoJobs(command, b, data.events[0]);
   if (today() !== day) throw unavailable();
   const response = present(b, revision + 1, body.ref);

@@ -53,7 +53,13 @@ export function lordMessages({
   const whatsapp = b.notifyV2.whatsapp === true && schoolAgreement === true;
   const overdue = collected && now > end + 30 * minute;
   const telegram = overdue && b.notifyV2.telegram === true;
-  if (!whatsapp && !telegram) return [];
+  const duty = collected && collectorDay() && schoolAgreement === true && teacherEnabled === true &&
+    email(b.collectedBy) === 'ad hoc' && /^[89]\d{7}$/.test(relief?.mobile);
+  function collectorDay() {
+    return b.notifyV2.reliefDay === b.date && local(collectedAt).slice(0, 10) === b.date &&
+      local(now).slice(0, 10) === b.date;
+  }
+  if (!whatsapp && !telegram && !duty) return [];
   const owner = email(b.owner);
   const collector = email(b.collectedBy);
   const resolve = noticeDirectory(contacts);
@@ -71,9 +77,10 @@ export function lordMessages({
 
   // Teacher buttons require a verified V2 redirect. Followups also require
   // approved wording and a working response flow.
-  if (whatsapp && teacherEnabled === true) {
+  if ((whatsapp || duty) && teacherEnabled === true) {
     function teacher(kind, address, expiresAt) {
-      const adhoc = kind==='returnReminder' && address==='ad hoc' && relief && /^[89]\d{7}$/.test(relief.mobile);
+      const adhoc = kind === 'returnReminder' && duty;
+      if (!adhoc && !whatsapp) return;
       const person = adhoc ? {id:'adhoc',email:'ad hoc',name:label(relief.name),mobile:'65'+relief.mobile} : mobile(address);
       if (!person || now >= expiresAt) return;
       const common = { cart, devices_count: b.requested, class_group };

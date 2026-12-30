@@ -122,6 +122,8 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
     await expect(card).toContainText('Mathematics');
     await click('Select booking', card);
     const form = page.locator('#details form');
+    await expect(form).toContainText('Your relief duty agreement');
+    await expect(form.getByRole('checkbox', { name: /WhatsApp/ })).toHaveCount(0);
     await photo(form);
     await click('Confirm collection', form);
     await expect(page.getByRole('heading', { name: 'Collection recorded' })).toBeVisible();
