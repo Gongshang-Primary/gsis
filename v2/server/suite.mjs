@@ -1,4 +1,4 @@
-import { calendarHelper, setupAllowed } from './calendar-helper.mjs';
+import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
@@ -405,8 +405,10 @@ export async function suiteRequest(school, request, identity, app, action) {
     const result = school.ctx.storage.transactionSync(() =>
       school.suite.run(app, action, user, body),
     );
-    if (app === 'calendar' && action === 'state' && setupAllowed(school.env,user))
+    if (app === 'calendar' && action === 'state' && setupAllowed(school.env, user)) {
       result.helperSetup = true;
+      result.helperClientId = helperClientId(school.env);
+    }
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
     return json(result);
