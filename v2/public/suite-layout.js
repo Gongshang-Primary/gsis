@@ -13,6 +13,7 @@ export function mount(root, ctx) {
     );
     current = (mode === 'Campus map' ? layout : viewer)(content, {
       ...ctx,
+      go: () => show('Campus map'),
       plan: ctx.plan || { name: 'Campus', revision: 1, venues: [] },
     });
   }
