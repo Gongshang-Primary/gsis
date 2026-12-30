@@ -70,7 +70,7 @@ export async function handoff(db, body, contact, commit) {
       .bind(day, day, contact.mobile, direct ? body.ref : null, direct ? body.ref : null),
   ];
   if (body.action === 'collect')
-    selects.push(db.prepare("SELECT record FROM equipment_bookings WHERE status='Collected'"));
+    selects.push(db.prepare("SELECT record FROM equipment_bookings WHERE status='Collected' OR json_extract(record,'$.unverifiedClosure')=1 OR json_extract(record,'$.unverifiedReturn')=1"));
   const [version, matches, outstanding] = await db.batch(selects);
   const { revision } = version.results[0];
   const options = await Promise.all(matches.results.map(async row => {

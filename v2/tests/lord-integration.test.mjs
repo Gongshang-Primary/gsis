@@ -157,3 +157,19 @@ test('REIGN closes once after six, preserving prior records and blocking unresol
   assert.equal(count('equipment_bookings'),1);
   assert.throws(()=>run());
 });
+
+test('a cart awaiting physical verification cannot be collected by the next relief teacher',async t=>{
+  const {call,put,count}=await setup(t);
+  put({...booking,id:crypto.randomUUID(),status:'Returned',unverifiedClosure:true,items:[{...booking.items[0],out:2}]});
+  await assert.rejects(call(collect),/Outstanding/);
+  assert.equal(count('lord_outbox'),0);
+  assert.equal(count('lord_adhoc'),0);
+});
+test('missing production relay cannot silently waive staff evidence',async t=>{
+  const {school,count}=await setup(t);
+  school.env.GOOGLE_CLIENT_ID='test';
+  delete school.env.LORD_SCRIPT_EMAIL;
+  await assert.rejects(equipmentRequest(school,'lord','save',{email:booking.owner,role:'user'},
+    {expectedActor:booking.owner,revision:0,data:{action:'collect',id:ref,[slot]:2}}),{status:503});
+  assert.equal(count('equipment_events'),0);
+});

@@ -27,7 +27,7 @@ export function lordButtonSuffix(id, kind) {
 // The snapshot is a schema reference only. It cannot authorise a provider send.
 export function lordTemplateReady(template, kind) {
   if (!template || template.status !== 'APPROVED' || template.unsupported ||
-      (!flow.has(kind) && kind !== 'overdue')) return false;
+      (!flow.has(kind) && !['overdue','forceClose'].includes(kind))) return false;
   const expected = snapshotTemplates.find((t) => t.key === 'lord_' + kind);
   return !!expected && template.key === expected.key && template.name === expected.name &&
     template.language === expected.language && template.category === expected.category &&
@@ -47,7 +47,8 @@ export function lordMessages({
   const collected = b.status === 'Collected';
   const collectedAt = Date.parse(b.collectedAt);
   const out = (b.items || []).reduce((sum, item) => sum + item.out - item.returned, 0);
-  if (collected && !(now >= collectedAt && out > 0)) return [];
+  const extras=Object.values(b.accessories || {}).reduce((sum,item)=>sum+item.out-item.returned,0);
+  if (collected && !(now >= collectedAt && (out > 0 || extras > 0))) return [];
 
   const whatsapp = b.notifyV2.whatsapp === true && schoolAgreement === true;
   const overdue = collected && now > end + 30 * minute;
@@ -130,7 +131,7 @@ export function lordMessages({
       'Cart: ' + cart, 'Booked by: ' + booked_by, 'Collected by: ' + collected_by,
       'Class or student group: ' + class_group, 'Subject: ' + subject,
       'Booking: ' + b.date + ' ' + booking_time, 'Actual collection: ' + collected_at,
-      'Devices out: ' + out, 'Overdue: ' + Math.floor((now - end) / minute) + ' minutes',
+      'Devices out: ' + out, 'Accessories out: '+extras, 'Overdue: ' + Math.floor((now - end) / minute) + ' minutes',
       'Booking ID: ' + b.id,
       contact ? 'Contact collector: https://wa.me/' + contact.mobile : 'Collector WhatsApp contact not found.',
     ].join('\n');

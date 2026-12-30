@@ -230,6 +230,16 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
         b.id = b.id.slice(0, 8);
     }
     if (school.v2Workspace && app === 'lord' && school.sql?.exec) result.groupChoices = publishedGroups(school.sql);
+    if (school.v2Workspace && ['lord','overlord'].includes(app) && ['admin','power'].includes(role)) {
+      const directory = contacts(school.sql);
+      const available = new Map();
+      for (const person of directory) {
+        const key = person.email?.trim().toLowerCase();
+        if (/^[^@\s]+@gsps\.edu\.sg$/.test(key))
+          available.set(key, available.has(key) ? null : {value:key,label:person.name});
+      }
+      result.borrowerChoices = [...available.values()].filter(Boolean);
+    }
     return result;
   }
   const proofEnabled =
@@ -260,6 +270,8 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     }
     const jobs = [];
     const custody = ['collect', 'return'].includes(body.data.action);
+    if (custody && school.v2Workspace && school.env.GOOGLE_CLIENT_ID && !proofEnabled)
+      throw new Problem('Photo service unavailable. Contact the equipment administrator.',503);
     if (custody && proofEnabled) {
       const booking = data.bookings.find((b) => b.id === body.data.id);
       jobs.push(...(await photoJobs(body.data, booking, data.events.at(-1))));
@@ -300,7 +312,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
         if (proofEnabled) {
           for (const { channel, skipped, to, subject, text } of notices) {
             if (channel === 'email' && !skipped)
-              jobs.push({ type: 'mail', booking: booking.id, payload: { to, subject, text } });
+              jobs.push({ type: 'mail', booking: booking.id, payload: { to, subject, text, noticeRevision: booking.notificationRevision || 0 } });
           }
         }
         booking.notice = {

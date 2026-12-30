@@ -347,12 +347,12 @@ export function matchingGroups(choices, query) {
     normal(value).includes(term) || normal(label).includes(term));
 }
 
-function suggestGroups(field, choices, form) {
-  field.placeholder = 'Search class or TG, or type your own';
+function suggestGroups(field, choices, form, staff=false) {
+  field.placeholder = staff ? 'Search staff name or email' : 'Search class or TG, or type your own';
   field.autocomplete = 'off';
   if (!choices?.length) return;
   const list = el('datalist');
-  list.id = 'lord-published-groups';
+  list.id = staff ? 'lord-borrowers' : 'lord-published-groups';
   form.append(list);
   field.setAttribute('list', list.id);
   const draw = () => list.replaceChildren(...matchingGroups(choices, field.value).map(({value, label}) => {
@@ -384,6 +384,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   const date = input(group, 'Date', 'date', edit?.date || day);
   const borrower = manager ? input(group, 'Borrower', 'email', edit?.owner || ctx.user.email) : null;
   if (!borrower) group.append(el('strong', ctx.user.email));
+  else suggestGroups(borrower,ctx.data.borrowerChoices,card,true);
   const viewport = el('div', null, 'resource-timetable-wrap');
   const schedule = el('div', null, 'resource-timetable');
   viewport.append(schedule);

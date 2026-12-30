@@ -22,8 +22,8 @@ export function applyCustody(cmd, b, bookings, user) {
   let total = 0;
   const quantities = Object.create(null), accessories = {}, balance = {}, mismatches = [];
   for (const item of b.items) {
-    if (collect) requireValue(!bookings.some(r => r.status === 'Collected' &&
-      r.items.some(i => i.id === item.id && i.returned < i.out)), 'Outstanding return for ' + item.name);
+    if (collect) requireValue(!bookings.some(r => (r.status === 'Collected' || r.unverifiedClosure || r.unverifiedReturn) &&
+      r.items.some(i => i.id === item.id)), 'Outstanding return for ' + item.name);
     const max = collect ? item.capacity : item.out - item.returned;
     const n = count(cmd[item.id] ?? 0, max, item.name);
     if (!collect && n !== max) mismatches.push(item.name + ': ' + n + ' of ' + max);

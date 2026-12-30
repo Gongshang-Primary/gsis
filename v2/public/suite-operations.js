@@ -71,7 +71,7 @@ export function inspection(ctx,b,redraw,stamp) {
   const history = el('details');
   history.append(el('summary','Custody and issue history'));
   for (const event of (ctx.data.events || []).slice().reverse()) {
-    if (!event.detail?.split(' · ').includes(b.id)) continue;
+    if (!event.bookingIds?.includes(b.id) && !event.detail?.split(' · ').includes(b.id)) continue;
     history.append(el('p',[stamp(event.at),event.action,event.actor,event.detail.split(' · ')
       .filter(part => part !== b.id && part !== b.name).join(' · ')].join(' · ')));
   }

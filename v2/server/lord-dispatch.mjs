@@ -306,11 +306,30 @@ export function lordHistory({ sql }) {
 }
 
 export async function notifyEvening(school,closed,send=fetch,now=Date.now()) {
-  if (!closed || trial(school.env) || !lordChannels(school).telegram) return;
+  if (!closed || trial(school.env) || !enabled(school.env.LORD_EVENING_CLOSE)) return;
+  const channels=lordChannels(school);
+  if(!channels.telegram && !channels.whatsapp) return;
   setup(school.sql);
   const date=new Date(now+28800000).toISOString().slice(0,10);
   const booking={id:date};
-  const job={channel:'telegram',kind:'evening',key:'lord:'+date+':telegram:evening',
-    text:'OVERLORD · '+date+'\n'+closed+' open loans closed at the evening check. Physical return is unverified. Check each issue in OVERLORD.'};
-  return sendOnce(school,booking,job,[],send,now);
+  if(channels.telegram) {
+    const job={channel:'telegram',kind:'evening',key:'lord:'+date+':telegram:evening',
+      text:'OVERLORD · '+date+'\n'+closed+' open loans closed at the evening check. Physical return is unverified. Check each issue in OVERLORD.'};
+    await sendOnce(school,booking,job,[],send,now);
+  }
+  if(!channels.whatsapp) return;
+  const {results}=await school.env.EQUIPMENT.prepare(
+    "SELECT json_extract(record,'$.name') AS cart FROM equipment_bookings WHERE json_extract(record,'$.sweepDay')=? ORDER BY id"
+  ).bind(date).all();
+  const summary=results.map(r=>r.cart).join(', ').replace(/[\s\x00-\x1f]+/g,' ').slice(0,350);
+  for(const address of context(school).admins) {
+    const fresh=context(school);
+    if(!fresh.channels.whatsapp || !fresh.admins.includes(address)) continue;
+    const person=noticeDirectory(fresh.contacts)(address,true);
+    if(!person) continue;
+    const job={channel:'whatsapp',kind:'forceClose',key:'lord:'+date+':whatsapp:forceClose:'+person.id,
+      to:person.mobile,fields:{sessions_count:closed,closed_at:new Date(now+28800000).toISOString().slice(0,16).replace('T',' '),
+        cart_collector_summary:(summary || 'See OVERLORD')+' · Check collectors in OVERLORD'}};
+    await sendOnce(school,booking,job,fresh.templates,send,now);
+  }
 }

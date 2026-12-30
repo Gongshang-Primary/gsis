@@ -21,7 +21,7 @@ export function declaration(cmd,data,user,app,now=Date.now()) {
     if (now>=end) fail('This reservation has ended.');
   } else {
     if (outcome==='collectedNoPhoto') {
-      if (data.bookings.some(r=>r.status==='Collected'&&r.items.some(i=>b.items.some(j=>j.id===i.id))))
+      if (data.bookings.some(r=>(r.status==='Collected'||r.unverifiedClosure||r.unverifiedReturn)&&r.items.some(i=>b.items.some(j=>j.id===i.id))))
         fail('A loan is still open on this cart.');
       const qty=cmd.quantities;
       if (!qty||typeof qty!=='object'||Array.isArray(qty)||Object.keys(qty).some(id=>!b.items.some(i=>i.id===id)))

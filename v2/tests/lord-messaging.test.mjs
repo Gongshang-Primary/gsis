@@ -117,3 +117,9 @@ test('all eligible WhatsApp jobs render only exact approved contracts with corre
   assert.equal(lordButtonSuffix('a&b', 'bookingSuccess'), '?v2=1&bookingId=a%26b&flow=view');
   assert.equal(lordTemplateReady(null, 'bookingSuccess'), false);
 });
+
+test('an accessory balance still triggers overdue escalation',()=>{
+  const jobs=plan({...collected,items:[{out:1,returned:1}],accessories:{headphones:{out:3,returned:1}}},end+31*minute);
+  assert.match(jobs.find(j=>j.channel==='telegram').text,/Accessories out: 2/);
+  assert.ok(jobs.some(j=>j.kind==='overdue' && j.channel==='whatsapp'));
+});

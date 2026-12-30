@@ -121,3 +121,16 @@ test('public display suppresses email and mobile shaped labels',()=>{
   assert.equal(publicLabel('test@example.test'),'');
   assert.equal(publicLabel('call 8123 4567'),'');
 });
+
+test('an ambiguous mail from a prior borrower cannot be replayed after an edit',async t=>{
+  const {db,sql,body}=await setup(t), d=fixture();
+  Object.assign(d.bookings[0],{status:'Booked',notificationRevision:2});
+  sql.prepare("UPDATE lord_outbox SET type='mail',payload=?").run(JSON.stringify({noticeRevision:1}));
+  const action={...body,type:'mail'};
+  operations(action,d,user,'overlord');
+  await assert.rejects(commit(db,'overlord',0,action,d),{status:409});
+  assert.equal(sql.prepare('SELECT status FROM lord_outbox').get().status,'review');
+  sql.prepare('UPDATE lord_outbox SET payload=?').run(JSON.stringify({noticeRevision:2}));
+  await commit(db,'overlord',0,action,d);
+  assert.equal(sql.prepare('SELECT status FROM lord_outbox').get().status,'queued');
+});
