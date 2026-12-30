@@ -248,8 +248,17 @@ try {
   for (const path of [deploy, route('overlord'), route('starlord')]) await state(path, ordinary, 401);
   await signIn('/deploy/', staff, '', 403);
   await change(auth, 'deploy', 'add', 'user');
-  await signIn('/deploy/', staff, '', 403);
+  const reader = await signIn('/deploy/', staff);
+  const assigned = await state(deploy, reader);
+  assert.equal(assigned.user.role, 'user');
+  assert.equal(assigned.access, undefined);
+  assert.equal((await post('/deploy/api/create', reader, { expectedActor: staff, name: 'Blocked' })).status, 403);
+  const denied = await mf.dispatchFetch(origin + '/deploy/api/live?clientId=' + crypto.randomUUID(), {
+    headers: { cookie: reader, origin, Upgrade: 'websocket' },
+  });
+  assert.equal(denied.status, 403);
   await change(auth, 'deploy', 'change', 'power');
+  await state(deploy, reader, 401);
   await state(deploy, ordinary, 401);
   assert.match(await (await get('/deploy/', ordinary)).text(), /access changed/);
   const power = await signIn('/v2/roster/', staff, ordinary);
@@ -270,8 +279,10 @@ try {
   await change(auth, 'roster', 'remove', 'admin');
   await state(route('roster'), power, 401);
   const powerSocket = await deploySocket(power);
-  await change(auth, 'deploy', 'remove', 'power');
+  await change(auth, 'deploy', 'change', 'user');
   await powerSocket();
+  assert.equal((await post('/deploy/api/create', power, { expectedActor: staff, name: 'Stale' })).status, 401);
+  await change(auth, 'deploy', 'remove', 'user');
   await state(deploy, power, 401);
   await signIn('/deploy/', staff, '', 403);
   assert.equal((await state(contacts, power)).user.role, 'user');

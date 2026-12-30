@@ -1,3 +1,4 @@
+import { readerState } from './deploy-reader.mjs';
 import { linkTeacher } from './teacher-link.mjs';
 import { setup, history, snapshot, changes as recordChanges } from './recovery.mjs';
 import { dutyConflicts } from '../public/safety-policy.js';
@@ -157,6 +158,9 @@ export class Store {
   }
 
   read(user, internal = false) {
+    const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+    const published = snapshot ? JSON.parse(snapshot.data) : null;
+    if (user.role === 'user') return readerState(user, published);
     const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
     for (const plan of plans) {
       initialise(plan);
@@ -177,8 +181,6 @@ export class Store {
       plan.loads = loadRows(plan.subjects, plan.loads);
     }
     if (!internal) for (const p of plans) p.audit = history(this.sql, user, p.id);
-    const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
-    const published = snapshot ? JSON.parse(snapshot.data) : null;
     if (!internal) for (const plan of [...plans, published])
       for (const officer of plan?.spanContacts ?? []) delete officer.staffId;
     if (!internal && user.role !== 'admin') {
@@ -197,6 +199,7 @@ export class Store {
   }
 
   apply(user, action, body, locks = []) {
+    if (user.role !== 'admin' && user.role !== 'power') throw new Problem('Deploy is read only.', 403);
     if (!operations.includes(action)) throw new Problem('Unknown operation.', 404);
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new Problem('Expected a JSON object.');

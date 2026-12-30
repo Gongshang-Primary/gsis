@@ -308,6 +308,8 @@ export class School extends DurableObject {
       (sessionId && this.lookupSession(sessionId)?.email !== user.email)
     )
       return fail('Session expired.', 401);
+    if (user.role === 'user' && !(action === 'state' && request.method === 'GET'))
+      return fail('Deploy is read only for Users.', 403);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');
       if (!uuid(clientId) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {

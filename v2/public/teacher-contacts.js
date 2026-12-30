@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { statuses, teacherFields } from './teacher-policy.js';
 
@@ -70,7 +71,7 @@ export function chooseContact(contacts, save) {
     list.add(new Option(contact.name + ' · ' + contact.status, contact.id));
     choices.set(contact.id, contact);
   }
-  label.append(list);
+  label.append(enhanceStaffSelect(list));
   dialog.add(label);
   const name = dialog.field('Basic Name');
   name.required = true;

@@ -33,7 +33,9 @@ test('Ad hoc selection retains the Contacts identifier and only appears for a du
 
   await page.goto('https://roster.test/?date=2027-01-04#Manage%20ad%20hoc%20relief');
   await page.getByRole('button', { name: 'Add from Contacts' }).click();
-  await page.locator('dialog select').selectOption('test-person');
+  await page.locator('dialog select').click();
+  await page.getByRole('combobox', { name: 'Search staff' }).fill('mo pe');
+  await page.locator('[data-staff-search]').getByRole('option', { name: 'Demo Person' }).click();
   await page.getByRole('button', { name: 'Add to this date' }).click();
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
   await page.getByRole('cell', { name: 'Demo Person', exact: true }).waitFor();

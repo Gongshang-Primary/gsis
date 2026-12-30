@@ -1,3 +1,5 @@
+import { enhanceStaffSelect } from './staff-picker.js';
+import { pick } from './suite-calendar-ui.js';
 import { button, el, modal } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 import { inspectCapacity, resolveLayer } from './suite-roster-engine.js';
@@ -269,6 +271,17 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
         ' unfilled',
     ),
   );
+  const jump = pick(
+    'Find absent teacher',
+    [['', 'All teachers'], ...Array.from(teachers, ([id, person]) => [id, person.name])],
+    state.id ?? '',
+    (id) => select(id || null),
+  );
+  if (teachers.size > 1) {
+    jump.style.maxWidth = '100%';
+    heading.append(jump);
+    enhanceStaffSelect(jump);
+  }
   if (teachers.size) heading.append(all);
   const cards = el('div', null, 'ops-absence-cards');
   bank.append(heading, cards);
@@ -303,6 +316,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
   }
   function select(id) {
     state.id = id;
+    jump.value = id ?? '';
     state.period = null;
     show();
   }

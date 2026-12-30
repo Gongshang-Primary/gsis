@@ -42,6 +42,11 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   const dialog = page.locator('dialog[open]');
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
   const field = (name) => dialog.getByLabel(name, { exact: true });
+  const chooseTeacher = async (label, query, name) => {
+    await field(label).click();
+    await page.getByRole('combobox', { name: 'Search staff' }).fill(query);
+    await page.locator('[data-staff-search]').getByRole('option', { name }).click();
+  };
   const confirm = async (name = 'Save changes') => {
     await dialog.getByRole('button', { name, exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
@@ -59,11 +64,12 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   await field('Periods').fill('2-3');
   await field('Class / TG').fill('4P');
   await field('Subject').fill('PAL');
-  await field('Add teacher').selectOption({ label: 'Sample Alpha' });
+  await chooseTeacher('Add teacher', 'lph', 'Sample Alpha');
+  assert.equal(await field('Add teacher').inputValue(), '');
   await confirm();
   await click('Relief periods');
   await click('Add row');
-  await field('Teacher').selectOption({ label: 'Sample Alpha' });
+  await chooseTeacher('Teacher', 'LPH', 'Sample Alpha');
   await field('Operational note').fill('Private reason');
   await confirm();
   await click('Home');
@@ -81,7 +87,7 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   assert.equal((await page.locator('tbody').innerText()).match(/automatic/g).length, 2);
   await page.getByRole('button', { name: /P3.*PAL/ }).click();
   await click('Assign');
-  await field('Cover').selectOption({ label: 'Sample Gamma' });
+  await chooseTeacher('Cover', 'amm', 'Sample Gamma');
   await field('Reason visible to staff (optional)').fill('Class continuity');
   await confirm();
   assert.equal(await page.locator('tbody tr').count(), 1);

@@ -3,7 +3,7 @@ import { Problem } from './classes.mjs';
 const roles = new Set(['admin', 'power', 'user']);
 const schoolEmail = /^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?@gsps\.edu\.sg$/;
 const validEmail = (email) => email.length <= 76 && !email.includes('..') && schoolEmail.test(email);
-export const mayEnter = (role) => role === 'admin' || role === 'power';
+export const mayEnter = (role) => roles.has(role);
 
 // One directory per module. Plans, Contacts and group memberships have no authority here.
 export class Members {

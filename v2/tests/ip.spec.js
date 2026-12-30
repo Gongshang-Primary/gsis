@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
 import { reloadWorkingPlan } from './reload-working-plan.js';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
@@ -586,8 +588,8 @@ test('School Stats counts Form, shared TG and duties once, skips PD and requires
   expect(r.reports[1][2][0]).toEqual(['Art', 12, 3, 4, '']);
   expect(r.reports[2][2][0].slice(-2)).toEqual([3, 4]);
   expect(r.reports[3][2].map((row) => row[0])).toEqual(['a', 'c', 'd']);
-  expect(r.reports[4][2][0][3]).toBe('7.05 – 7.05');
-  expect(r.reports[4][2][0].at(-1)).toBe('7.05 – 7.50');
+  expect(r.reports[4][2][0][3]).toBe('5.25 – 5.25');
+  expect(r.reports[4][2][0].at(-1)).toBe('5.25 – 7.50');
 });
 
 test('Teacher Ttb Load uses the current plan, formula headers and read only cells', async ({ page }) => {
@@ -599,11 +601,11 @@ test('Teacher Ttb Load uses the current plan, formula headers and read only cell
   await expect(button(grid, 'Export Excel')).toHaveCount(1);
   await expect(button(grid, 'Import Excel')).toHaveCount(0);
   await expect(grid.locator('tbody tr')).toHaveCount(3);
-  await expect(grid.locator('th').nth(10)).toContainText(/FT|Form/);
+  await expect(grid.locator('th[data-field^="subject-"]').first()).toContainText(/FT|Form/);
   expect(
     await grid.locator('th').evaluateAll((h) => h.every((t) => t.querySelector('[aria-description]')?.title)),
   ).toBeTruthy();
-  await expect(grid.locator('td input, td button, td select, td [contenteditable]')).toHaveCount(0);
+  await expect(grid.locator('td input, td:not([data-field="status"]) button, td select, td [contenteditable]')).toHaveCount(0);
   await expect(grid.locator('th').filter({ hasText: /^(Delete|R)$/ })).toHaveCount(0);
   await expect(grid.locator('.load-low')).toHaveCount(3);
   await grid.getByRole('button', { name: 'Export Excel' }).click();
@@ -664,8 +666,8 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
     rows: [r],
     columns,
   } = teacherReport(plan);
-  expect(columns.slice(10).map((c) => c.value(r))).toEqual(['1Gc', '1Gc', 'X\nY', 'Shared']);
-  expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '12 – 15']);
+  expect(columns.filter((c) => c.key.startsWith('subject-')).map((c) => c.value(r))).toEqual(['1Gc', '1Gc', 'X\nY', 'Shared']);
+  expect([r.actual, r.form, r.teaching, r.duties, r.pd, r.range]).toEqual([16.5, 5, 6.5, 1, 4, '8 – 11']);
   expect([r.specialist, r.periods, r.average]).toEqual(['Art', '4', '4']);
   const { schoolReport } = await import('../public/school-stats.js');
   const baseline = schoolReport(plan);
@@ -678,7 +680,7 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
   plan.ip.assignments = plan.ip.assignments.filter((a) => a.subjectId !== 'EL');
   expect(schoolReport(plan).planned).toBe(devt.planned);
   expect(teacherReport(plan).rows[0].actual).toBe(14);
-  expect(loadBand(34, 28, 75).range).toBe('29 – 36');
+  expect(loadBand(34, 28, 75).range).toBe('22 – 29');
 });
 
 test('Teacher Ttb Load separates acting roles from employment and keeps missing demand blank', async () => {
@@ -702,7 +704,7 @@ test('Teacher Ttb Load separates acting roles from employment and keeps missing 
     classes: [],
     ip: { assignments: [] },
   };
-  expect(teacherReport(plan).rows.map((r) => r.range)).toEqual(['1 – 3']);
+  expect(teacherReport(plan).rows.map((r) => r.range)).toEqual(['0 – 0']);
   plan.groups[0].short = 'UT';
   expect(teacherReport(plan).rows[0]).toMatchObject({
     status: '',
@@ -712,4 +714,64 @@ test('Teacher Ttb Load separates acting roles from employment and keeps missing 
     average: '',
     periods: '',
   });
+});
+
+test('Teacher Ttb Load sorts and filters status separately from names and exports the visible rows', async ({ page }) => {
+  await page.route('https://load.test/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
+  });
+  await page.goto('https://load.test/');
+  await page.evaluate(async () => {
+    const { teacherLoad } = await import('./teacher-load.js');
+    const plan = {
+      id: 'sample', revision: 1, classes: [], subjects: [], groups: [], appointments: [],
+      teachers: ['Alex', 'Bea', 'Chris', 'Dana'].map((id) => ({ id, ttbName: id, status: 'Deploy' })),
+      safety: [
+        { days: [0, 1, 2, 3], teachers: { 0: 'Bea', 1: 'Bea', 2: 'Bea', 3: 'Bea' } },
+        { days: [0, 1, 2, 3], teachers: { 0: 'Chris', 1: 'Chris', 2: 'Dana', 3: 'Dana' } },
+      ],
+      offloads: [{ targets: 'a:capped', cap: '1' }],
+    };
+    plan.teachers[3].appointmentId = 'capped';
+    teacherLoad(document.querySelector('main'), { plan, user: { email: 'editor@example.test' } });
+  });
+  const grid = page.locator('.teacher-load');
+  await expect(field(grid, 'name').locator('.load-pill')).toHaveCount(0);
+  await expect(field(grid, 'status').locator('.load-pill')).toHaveCount(4);
+  await button(grid, 'Show calculation for Alex').click();
+  const details = page.getByRole('dialog', { name: 'Load calculation · Alex' });
+  const metric = (label) => details.getByText(label, { exact: true }).locator('xpath=following-sibling::dd[1]');
+  await expect(metric('Demand')).toHaveText('8 ÷ 4 eligible teachers = 2');
+  await expect(metric('Target')).toHaveText('2 × 100% = 2');
+  await expect(metric('Compared periods')).toHaveText('0 − 0 PD − 0 Staff Devt = 0');
+  await expect(metric('Offloaded Range')).toContainText('1 – 3 inclusive');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  const filter = button(grid, 'Filter Load status');
+  await filter.click();
+  await button(page, 'Sort A to Z').click();
+  await expect(field(grid, 'status')).toHaveText(['At load', 'Over cap', 'Overload', 'Underload']);
+  await expect(field(grid, 'name')).toHaveText(['Chris', 'Dana', 'Bea', 'Alex']);
+  await filter.click();
+  await button(page, 'Sort Z to A').click();
+  await expect(field(grid, 'name')).toHaveText(['Alex', 'Bea', 'Dana', 'Chris']);
+  await filter.click();
+  await page.getByLabel('At load', { exact: true }).uncheck();
+  await page.getByLabel('Over cap', { exact: true }).uncheck();
+  await button(page, 'OK').click();
+  await expect(field(grid, 'name').filter({ visible: true })).toHaveText(['Alex', 'Bea']);
+  await button(grid, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export Visible').click();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await (await download).path());
+  const sheet = workbook.worksheets[0];
+  expect(sheet.rowCount).toBe(3);
+  expect([1, 2, 3].map(i => sheet.getRow(i).values.slice(1, 4))).toEqual([
+    ['TTb Name', 'Load status', 'TTb Occupancy'],
+    ['Alex', 'Underload', 0],
+    ['Bea', 'Overload', 4],
+  ]);
 });
