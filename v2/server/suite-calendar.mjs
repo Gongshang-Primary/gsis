@@ -285,7 +285,7 @@ export function view(data, user) {
     ...(data.requests ? { requests: data.requests.filter((r) => r.by === user.email) } : {}),
     years: Object.fromEntries(
       Object.entries(data?.years || {})
-        .filter(([, y]) => y.published)
+        .filter(([, y]) => y.published && y.visible !== false)
         .map(([k, y]) => [k, snapshot(y.published)]),
     ),
   };
@@ -293,10 +293,34 @@ export function view(data, user) {
 
 // Requests change one server-owned record. Never accept a user's published view as a draft.
 export function apply(next, previous = {}, user) {
+  if (Object.hasOwn(next, 'publishYear')) {
+    keysOnly(next, ['publishYear', 'visible'], 'publication request');
+    const { publishYear: year, visible } = next;
+    check(['admin', 'power'].includes(user.role), 'Calendar editor access required.');
+    check(typeof year === 'string' && /^20\d\d$/.test(year) && previous.years?.[year], 'Select a saved year.');
+    check(typeof visible === 'boolean', 'Choose whether staff can view the year.');
+    const result = structuredClone(previous);
+    const entry = result.years[year];
+    // Hide only the staff view. The last snapshot remains available for separate Google sync.
+    if (visible) {
+      validateYear(year, entry, previous.years[year]);
+      entry.published = snapshot(entry);
+    } else check(entry.published, 'The year is not published.');
+    entry.visible = visible;
+    checkProtected(result, previous);
+    return result;
+  }
   if (next.calendarControl) return controls(next.calendarControl, previous, user);
   const cmd = next.eventRequest;
   if (!cmd) {
     validate(next, previous, user);
+    for (const [year, entry] of Object.entries(next.years)) {
+      const prior = previous.years?.[year];
+      check(
+        same(entry.published, prior?.published) && entry.visible === prior?.visible,
+        'Use Publish year to change staff visibility.',
+      );
+    }
     check(
       JSON.stringify(previous.requests || []) === JSON.stringify(next.requests || []),
       'Use the submissions queue to change a request.',

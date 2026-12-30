@@ -8,10 +8,19 @@ Choose Daily, Weekly or Custom weekdays in the event editor. Use a positive inte
 
 Apply changes updates the local draft. Save commits all changed years together. Discard reloads the shared version. Unsaved changes are isolated by account and tab and normally survive refresh within that tab. Save before closing the tab. Storage limits can prevent recovery. A conflicting save keeps the local draft for review. Copy any changes you need before discarding.
 
-Save does not publish. Publish year still needs separate confirmation. Google sync, submission decisions and account management remain separate actions. Changes to a draft cannot be published or synced until saved. Published data contains expanded occurrences without private series fields.
+## Teacher visibility and Google Calendar
+
+Use the controls at the top right for the selected year.
+
+1. Save shares work with editors. Teachers continue to see the last version published to them.
+2. Publish shows teachers the saved version. Publish changes replaces it after review. Hidden events, private event notes and series settings stay out of the teacher version.
+3. Hide from teachers removes the year from the teacher view. Editors keep the draft and last published version. No Google event changes.
+4. Sync staff and Sync parent open separate Helper reviews for administrators. Both use the last published version, even when hidden from teachers. The parent review includes only events marked for parents. Review the destination and changes before confirming. Removing a Google event requires a separate removal selection.
+
+Publishing or hiding does not recall information already viewed or copied. Existing Google events stay visible until changed in Google.
 
 ## Verification and rollback
 
 Check a move and a copy in both grids. Confirm the second session sees no edit until Save. Exercise a conflicting Save and a separate field edit. Test a changed occurrence, deleted occurrence, updated series and a repeat crossing December. Inspect the parent view for staff notes. Measure interaction latency in Chromium with a full school calendar before making a speed claim.
 
-No storage migration. Before rollback save or discard open drafts. Keep a backup of years containing recurrence metadata. Older editors may break series links by rewriting individual rows. Disable editing during rollback and verify published dates independently.
+Existing published years remain visible unless explicitly hidden. Before rollback check for hidden years. An older release may show a hidden version to teachers because it ignores the visibility field. Keep teacher access closed until the visibility checks are restored. Before rollback save or discard open drafts. Keep a backup of years containing recurrence metadata. Older editors may break series links by rewriting individual rows. Disable editing during rollback and verify published dates independently.

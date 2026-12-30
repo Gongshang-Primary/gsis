@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importDraft, eventNotes, editedNotes } from '../public/calendar-import.js';
 import { calendarDays } from '../public/suite-calendar-grid.js';
-import { snapshot } from '../public/suite-calendar-policy.js';
 import { feed } from '../public/suite-calendar-google.js';
 import { apply, view } from '../server/suite-calendar.mjs';
 
@@ -50,8 +49,8 @@ test('only opted in parent fields reach the published snapshot and hidden events
   assert.equal(entry.events[2].hidden, true);
   assert.equal(entry.events[2].audience, 'Staff');
   assert.doesNotMatch(JSON.stringify(entry), /private@example|Do not show/);
-  entry.published = snapshot(entry);
-  const seen = view(apply({ years: { 2027: entry } }, {}, admin), reader);
+  const draft = apply({ years: { 2027: entry } }, {}, admin);
+  const seen = view(apply({ publishYear: '2027', visible: true }, draft, admin), reader);
   assert.equal(seen.years[2027].events.length, 2);
   assert.equal(seen.years[2027].events[1].parentDetails, 'Bring a bag');
   const parent = feed(seen.years[2027], 'parent', '2027');

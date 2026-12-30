@@ -11,7 +11,7 @@ const selectedYear = (page) => page.getByLabel('Calendar year', { exact: true })
 async function save(page, name = 'Apply changes', commit = true) {
   await button(dialog(page), name).click();
   await expect(dialog(page)).toHaveCount(0);
-  if (commit && name !== 'Publish') {
+  if (commit && name !== 'Show to teachers') {
     await button(page, 'Save').click();
     await expect(button(page, 'Save')).toBeDisabled();
     await expect(page.locator('.cal-local')).toContainText('No unsaved edits');
@@ -126,8 +126,8 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await field(page, 'Audience').selectOption('Staff and parents');
   await field(page, 'Parent title').fill('Team practice');
   await save(page);
-  await click('Publish year');
-  await save(page, 'Publish');
+  await click('Publish');
+  await save(page, 'Show to teachers', false);
   await page.reload();
   await click('Events');
   await selectedYear(page).selectOption(year);

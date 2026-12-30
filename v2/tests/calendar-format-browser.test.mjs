@@ -4,7 +4,7 @@ import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { calendarFormatter, tagOptions } from '../public/calendar-format.js';
 import { systemRules } from '../public/suite-calendar-policy.js';
-import { validate, view } from '../server/suite-calendar.mjs';
+import { apply, view } from '../server/suite-calendar.mjs';
 
 test('Formatting honours priority by colour, date boundaries and inactive tags', () => {
   const fmt = calendarFormatter({
@@ -49,8 +49,8 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   let doc = { years: { 2027: { terms: [], lanes: ['Assembly'], events: [] } } };
   await page.exposeFunction('initial', (role) => view(doc, { role }));
   await page.exposeFunction('commit', (next) => {
-    validate(next, doc, { role: 'admin' });
-    doc = next;
+    doc = apply(next, doc, { role: 'admin' });
+    return view(doc, { role: 'admin' });
   });
   await page.route('https://format.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -65,7 +65,7 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
         const role=location.search.slice(1)||'admin';
         const ctx={data:await window.initial(role),user:{role,email:'test@gsps.edu.sg'},
           status:msg=>document.querySelector('output').textContent=msg,
-          save:async next=>{await window.commit(next);ctx.data=next}};
+          save:async next=>{ctx.data=await window.commit(next)}};
         mount(document.querySelector('main'),ctx);
       </script>`,
       });
@@ -163,8 +163,8 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
     await card.evaluate((node) => getComputedStyle(node).backgroundColor),
     'rgb(51, 136, 171)',
   );
-  await click('Publish year');
-  await submit('Publish');
+  await click('Publish');
+  await submit('Show to teachers');
   await page.goto('https://format.test/?user');
   await click('Weekly view');
   assert.equal(

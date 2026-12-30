@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { shiftLabel, shiftTimes } from '../public/calendar-days.js';
-import { validate, view } from '../server/suite-calendar.mjs';
+import { apply, validate, view } from '../server/suite-calendar.mjs';
 
 test('Shift defaults span the selected weekday only and leave legacy events in shift A', () => {
   const year = {
@@ -27,6 +27,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   t.after(() => browser.close());
   const page = await browser.newPage();
   const errors = [];
+  await page.exposeFunction('publish', (next, saved) => apply(next, saved, { role: 'admin' }));
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(12000);
   await page.route('https://modules.test/**', async (route) => {
@@ -40,7 +41,7 @@ test('Daily notes save independently and split shifts preserve one event across 
       <script type="module">
         import {mount} from './suite-calendar.js';
         window.show=(role,data)=>{
-          const ctx=window.ctx={user:{email:'editor@gsps.edu.sg',role},data,save:async next=>{ctx.data=next;},status:()=>{}};
+          const ctx=window.ctx={user:{email:'editor@gsps.edu.sg',role},data,save:async next=>{ctx.data=next.publishYear ? await window.publish(next,ctx.data) : next;},status:()=>{}};
           mount(document.querySelector('main'),ctx);
         };
         show('admin',{years:{2027:{events:[],terms:[],lanes:['Day','After School']}}});
@@ -90,8 +91,9 @@ test('Daily notes save independently and split shifts preserve one event across 
   await click('Weekly view');
   assert.equal(await page.getByText('CCA trial', { exact: true }).count(), 1);
   await click('Save');
-  await click('Publish year');
   await click('Publish');
+  await click('Show to teachers');
+  await page.locator('dialog').waitFor({ state: 'detached' });
   const saved = await state();
   validate(saved, initial, { role: 'admin' });
   const staff = view(saved, { role: 'user', email: 'staff@gsps.edu.sg' });
@@ -100,6 +102,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   await click('Apply note');
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], undefined);
   await page.evaluate((data) => window.show('user', data), staff);
+  assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).count(), 0);
   assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
   await click('Events');
   await fill('Find date', '04/01');

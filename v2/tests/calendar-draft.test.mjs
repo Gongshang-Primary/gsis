@@ -89,3 +89,28 @@ test('no write until Save, live refresh cannot overwrite a draft, errors preserv
   assert.equal(ctx.data.years[2027].events[0].title, 'Initial');
   assert.equal(ctx.revision, 4);
 });
+
+test('Teacher visibility requires the exact saved revision and cannot overwrite local changes', async () => {
+  const ctx = make(), calls = [];
+  const listener = { addEventListener() {}, querySelector: () => null };
+  Object.assign(globalThis, {
+    WebSocket: class {}, window: listener, document: listener, sessionStorage: memory(),
+    location: { href: 'https://example.test/v2/calendar/', protocol: 'https:' },
+  });
+  const publish = { publishYear: '2027', visible: true };
+  const commit = liveCalendar(ctx, async (action, body) => {
+    calls.push(action);
+    if (action === 'state') return { user: ctx.user, revision: 2, data: make().data };
+    assert.deepEqual(body, { revision: 1, expectedActor: ctx.user.email, data: publish });
+    throw Object.assign(Error('Stale review'), { status: 409 });
+  }, () => {});
+  await assert.rejects(commit(publish), /Stale review/);
+  assert.equal(calls.filter(x => x === 'save').length, 1);
+  ctx.calendarDraft.stage('2027', year('Local'));
+  await assert.rejects(commit(publish), /Save or discard/);
+  await assert.rejects(commit({ ...publish, visible: false }), /Save or discard/);
+  assert.equal(ctx.data.years[2027].events[0].title, 'Local');
+  assert.equal(ctx.calendarDraft.dirty, true);
+  assert.equal(calls.includes('helper'), false);
+  ctx.calendarDraft.clear();
+});
