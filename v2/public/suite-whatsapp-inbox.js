@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, pick } from './suite-calendar-ui.js';
 
@@ -307,12 +308,12 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     if (through) {
       const who = el('label', 'Assigned to');
       who.append(
-        pick(
+        enhanceStaffSelect(pick(
           'Assigned to',
           [['', 'Unassigned'], ...new Set([...people, thread.assignedTo].filter(Boolean))],
           thread.assignedTo || '',
           (assignedTo) => change('inboxAssign', { through, assignedTo }),
-        ),
+        )),
       );
       routing.append(who);
       if (thread.unread) routing.append(button('Mark read', () => change('inboxRead', { through })));

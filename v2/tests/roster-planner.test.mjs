@@ -85,6 +85,13 @@ test('Assign Relief groups staff, filters periods and counts shared cover once',
   assert.equal(await assign.count(), 2);
   assert.equal((await body.innerText()).includes('private'), false);
   assert.match(await page.locator('.ops-absence-bank h3').innerText(), /3 unfilled/);
+  const jump = page.getByLabel('Find absent teacher');
+  await jump.click();
+  await page.getByRole('combobox', { name: 'Search staff' }).fill('et');
+  await page.locator('[data-staff-search]').getByRole('option', { name: 'Beta' }).click();
+  assert.equal(await page.locator('[data-select-absence=Beta]').getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-select-absence=Alpha]').click();
+  assert.equal(await jump.inputValue(), 'Alpha');
   await page.locator('[data-select-absence=Beta]').click();
   assert.match(await page.locator('tbody').innerText(), /Music/);
   assert.match(await page.locator('.ops-full-day-scroll').innerText(), /No cover needed/);
@@ -119,6 +126,7 @@ test('Assign Relief groups staff, filters periods and counts shared cover once',
   assert.equal(await assign.count(), 3);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   await click('All teachers');
+  assert.equal(await jump.inputValue(), '');
   assert.equal(await assign.count(), 4);
   assert.equal((await page.locator('tbody').innerText()).match(/manual/g).length, 1);
   assert.deepEqual(errors, []);

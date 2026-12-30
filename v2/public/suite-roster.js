@@ -1,3 +1,4 @@
+import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
 import { lessonCover, instructionNote } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
@@ -403,6 +404,7 @@ export function mount(root, ctx) {
           el('small', 'Add periods here. Use Shorten or cancel to remove periods.'),
         );
       }
+      if (inputs.staff && !inputs.staff.disabled) enhanceStaffSelect(inputs.staff);
       if (inputs.group) {
         inputs.group.onchange = () => {
           const hide = inputs.group.value === 'Daily ad hoc';
@@ -422,6 +424,7 @@ export function mount(root, ctx) {
           list.value = '';
         });
         inputs.teachers.after(list);
+        enhanceStaffSelect(list);
       }
     }
     const cols = selected.map(([k, label]) => [k, label]);
@@ -498,7 +501,7 @@ export function mount(root, ctx) {
           );
           if (!available.length)
             return ctx.status('No more Contacts with a unique mobile are available.');
-          form(
+          const inputs = form(
             'Engage ad hoc relief · ' + date,
             [
               ['contact', 'Contact', [['', 'Choose a contact…'], ...names(available)]],
@@ -515,6 +518,7 @@ export function mount(root, ctx) {
             },
             'Add to this date',
           );
+          enhanceStaffSelect(inputs.contact);
         }),
       );
     if (!offline && kind === 'staff' && !adhoc)
@@ -1181,7 +1185,7 @@ export function mount(root, ctx) {
               day.policy,
               [r.period],
             ).periods[0].green;
-            form(
+            const inputs = form(
               r.className + ' · ' + r.subject + ' · Period ' + r.period,
               [
                 [
@@ -1212,6 +1216,7 @@ export function mount(root, ctx) {
                   ? { date, demandId: r.id, reason: value.overrideReason } : null);
               },
             );
+            enhanceStaffSelect(inputs.staffId);
           }),
       ],
     );

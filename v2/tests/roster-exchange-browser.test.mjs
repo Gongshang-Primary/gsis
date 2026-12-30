@@ -68,7 +68,9 @@ test('Peer requests open from the message link and require confirmation before c
   assert.equal(await page.getByRole('button', { name: 'Decline' }).count(), 0);
   await click('My lessons · 1');
   await click('Ask a colleague');
-  await dialog.getByLabel('Colleague', { exact: true }).selectOption('teacher');
+  await dialog.getByLabel('Colleague', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Search staff' }).fill('ACH');
+  await page.locator('[data-staff-search]').getByRole('option', { name: 'Teacher' }).click();
   await click('Send request', dialog);
   await click('Withdraw');
   await click('Withdraw', dialog);
