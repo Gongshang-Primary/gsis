@@ -58,7 +58,8 @@ async function setup(t) {
 import { eveningAlarm,eveningSweep } from '../server/lord-evening.mjs';
 import { declaration } from '../server/lord-declaration.mjs';
 import { lordMessages } from '../server/lord-messaging.mjs';
-import { dispatchLord } from '../server/lord-dispatch.mjs';
+import { closePeriod } from '../server/lord-period.mjs';
+import { commit } from '../server/equipment-db.mjs';
 
 test('atomic two cart write, retry, changed retry and edit with superseded queued receipt', async t=>{
   const {school,db,count}=await setup(t);
@@ -131,4 +132,28 @@ test('ad hoc reminders use a separate consent receipt and omit the mobile from t
   assert.equal(job.to,'6581234567');
   assert.equal(job.fields.booking_suffix,'?v2=1&bookingId='+ref+'&flow=adhoc-return');
   assert.doesNotMatch(job.key,/81234567/);
+});
+
+test('REIGN closes once after six, preserving prior records and blocking unresolved custody and delivery',async t=>{
+  const {school,put,count,db}=await setup(t);
+  const user={email:'keeper@gsps.edu.sg',role:'admin'};
+  const cmd={action:'closePeriod',requestId:crypto.randomUUID(),end:today,confirmation:'CLOSE '+today,
+    folder:'school-folder',files:['verified-1','verified-2','verified-3'],count:1};
+  const now=Date.parse(today+'T18:00:00+08:00');
+  const data={events:[],bookings:[structuredClone(booking)]};
+  const run=(at=now,actor=user)=>closePeriod(cmd,data,actor,'overlord',cmd.folder,at);
+  assert.throws(()=>run(now,{...user,role:'power'}));
+  assert.throws(()=>run(now-1));
+  assert.throws(()=>run());
+  data.bookings[0].status='Cancelled';
+  put(data.bookings[0]);
+  assert.equal(run(),true);
+  db.prepare("INSERT INTO lord_outbox(id,booking,type,status) VALUES('one',?,'mail','review')").run(ref);
+  await assert.rejects(commit(school.env.EQUIPMENT,'overlord',0,cmd,data),{status:409});
+  assert.equal(count('lord_period_records'),0);
+  db.exec("UPDATE lord_outbox SET status='done'");
+  await commit(school.env.EQUIPMENT,'overlord',0,cmd,data);
+  assert.equal(count('lord_period_records'),1);
+  assert.equal(count('equipment_bookings'),1);
+  assert.throws(()=>run());
 });

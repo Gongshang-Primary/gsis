@@ -32,10 +32,11 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
       await expect(page.locator('header')).toBeVisible();
       continue;
     }
-    await expect(page.locator('#content'), 'Loaded ' + link).not.toBeEmpty({ timeout: 3500 }).catch(async err=>{
-      console.log('Landing failure',link,errors,await page.locator('#content').evaluate(el=>[el.children.length,el.innerText.slice(0,90),el.firstElementChild?.tagName]));
-      throw err;
-    });
+    if (link === '/v2/layout/') {
+      // The default 3D viewer is an iframe. Its text belongs to the child document.
+      await expect(page.getByRole('button', {name:'3D',exact:true})).toHaveAttribute('aria-pressed','true');
+      await expect(page.locator('#content iframe[title="School campus in 3D"]')).toBeVisible();
+    } else await expect(page.locator('#content'), 'Loaded ' + link).not.toBeEmpty({ timeout: 3500 });
     await page.getByRole('button', { name: 'Users', exact: true }).click();
     await expect(page.getByText('admin@gsps.edu.sg', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('second@gsps.edu.sg', { exact: true }).first()).toBeVisible();

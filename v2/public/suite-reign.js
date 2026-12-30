@@ -40,6 +40,9 @@ export function reign(area, ctx, bookings) {
   const tools = el('div', null, 'toolbar'),
     dates = el('div', null, 'toolbar');
   const start = dateControl('From', '', reset);
+  const prior = (ctx.data.events || []).filter(e=>e.action==='closePeriod').at(-1);
+  const periodStart = prior ? new Date(Date.parse(prior.end)+86400000).toISOString().slice(0,10) : '';
+  start.value = periodStart;
   const end = dateControl('Through', today(), reset);
   end.max = start.max = today();
   start.onchange = end.onchange = reset;
@@ -114,6 +117,26 @@ export function reign(area, ctx, bookings) {
     },
     'primary',
   );
+  const close = button('Close verified period', () => {
+    if (!visible() || !batch || !drive) return;
+    const preview = batch, day = today();
+    const m=modal('Close REIGN through '+day+'?');
+    m.add(el('p',summary.textContent),el('p','Confirm the three exported files. This closes the logging period and locks past booking dates. Existing history is retained.'));
+    const input=m.field('Type CLOSE '+day,'');
+    const requestId=crypto.randomUUID();
+    m.submit('Close period',async()=>{
+      if (!visible() || preview!==batch || input.value!=='CLOSE '+day || start.value!==periodStart || end.value!==day)
+        throw Error('Check the confirmation and current period.');
+      await drive.checkFolder();
+      for (const file of preview.files) {
+        if (!file.driveId || !file.url || await drive.write(file)!==file.url) throw Error('Archive verification failed.');
+      }
+      await ctx.save({action:'closePeriod',requestId,confirmation:input.value,end:day,folder:id,
+        count:preview.provenance.statistics.bookings,files:preview.files.map(f=>f.driveId)});
+      location.reload();
+    });
+    m.show();
+  });
   const configured = /^[\w-]{5,200}$/.test(id || '');
   function draw() {
     const done = batch?.files.filter((f) => f.url).length || 0;
@@ -128,6 +151,7 @@ export function reign(area, ctx, bookings) {
     connect.disabled = !configured || !googleClientId;
     connect.textContent = drive ? 'Disconnect Drive' : 'Connect Google Drive';
     upload.disabled = !drive || !batch || done === 3;
+    close.disabled = !drive || done!==3 || start.value!==periodStart || end.value!==today() || !batch?.provenance.statistics.bookings;
     rows.replaceChildren();
     for (const file of batch?.files || []) {
       const row = el('div');
@@ -169,7 +193,8 @@ export function reign(area, ctx, bookings) {
     }
     draw();
   }
-  tools.append(connect, upload);
+  tools.append(connect, upload, close);
+  body.append(el('p',(prior?'Closed through '+prior.end+'. ':'')+'Close after 18:00 Singapore time once all loans, issues and delivery jobs are settled. Verify the three Drive files first.','muted'));
   body.append(
     el(
       'p',

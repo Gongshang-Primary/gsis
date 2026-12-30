@@ -1,3 +1,4 @@
+import { periodSchema, closePeriod, periodWrites } from './lord-period.mjs';
 import { requestReceipt, receiptSchema, receiptWrites } from './lord-request.mjs';
 import { declaration } from './lord-declaration.mjs';
 import { operations, operationViews, publicLabel, queueWrites, operationVersion } from './lord-operations.mjs';
@@ -13,6 +14,7 @@ import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lo
 import { apply, view } from './suite-equipment.mjs';
 
 const schema = [
+  ...periodSchema,
   receiptSchema,
   'CREATE TABLE IF NOT EXISTS lord_reminder_consent(booking TEXT PRIMARY KEY,event TEXT NOT NULL)',
   ...outboxSchema,
@@ -71,7 +73,7 @@ async function read(db, app, user) {
     db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
     db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
     db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid'),
-    db.prepare('SELECT record FROM equipment_events WHERE ?=1 ORDER BY rowid').bind(Number(manager)),
+    db.prepare("SELECT record FROM equipment_events WHERE ?=1 OR json_extract(record,'$.action')='closePeriod' ORDER BY rowid").bind(Number(manager)),
     summaries(db),
   ]);
   return {
@@ -90,10 +92,14 @@ async function read(db, app, user) {
 export async function commit(db, app, revision, command, data, jobs = [], contact) {
   const event = data.events.at(-1);
   const operation = crypto.randomUUID();
-  const version = operationVersion(db,revision,command,operation);
+  const version = command.action==='closePeriod' ? db.prepare(
+    "UPDATE equipment_version SET revision=revision+1,operation=? WHERE id=1 AND revision=? AND NOT EXISTS (SELECT 1 FROM lord_outbox WHERE status NOT IN ('done','cancelled'))"
+  ).bind(operation,revision) : operationVersion(db,revision,command,operation);
   const guard = ' WHERE (SELECT operation FROM equipment_version WHERE id=1)=?';
   const writes = [];
-  if (command.action === 'item') {
+  if (command.action === 'closePeriod') {
+    writes.push(...periodWrites(db,event,operation));
+  } else if (command.action === 'item') {
     const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
     writes.push(db
       .prepare(
@@ -240,8 +246,14 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))
       throw new Problem('Invalid equipment action.');
     try {
-      if (!operations(body.data,data,user,app) && !declaration(body.data,data,user,app))
+      if (!closePeriod(body.data,data,user,app,school.env.REIGN_FOLDER_ID) &&
+          !operations(body.data,data,user,app) && !declaration(body.data,data,user,app))
         apply(body.data, data, user, app);
+      if (['book','editBooking'].includes(body.data.action)) {
+        const end = data.events.filter(e=>e.action==='closePeriod').at(-1)?.end;
+        if (end && data.bookings.some(b=>data.events.at(-1).bookingIds.includes(b.id)&&b.date<=end))
+          throw new Problem('This logging period has closed.');
+      }
       receipt?.attach(body.data);
     } catch (err) {
       throw new Problem(err.message);
