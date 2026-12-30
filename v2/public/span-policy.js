@@ -15,6 +15,7 @@ export function officers(plan) {
           leader: !!sl && groupIds(t, plan).has(sl.id),
         },
       ])
+      .concat((plan.spanContacts ?? []).map((r) => [r.id, r]))
       .sort((a, b) => a[1].name.localeCompare(b[1].name, 'en', { numeric: true })),
   );
 }

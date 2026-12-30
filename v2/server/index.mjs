@@ -19,6 +19,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn, schoolStore, moduleName } from './auth.mjs';
 import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
+import { reportingChoices } from './span-contacts.mjs';
 import { Store, operations } from './store.mjs';
 
 const json = (body, status = 200) =>
@@ -341,7 +342,7 @@ export class School extends DurableObject {
         response.headers.set('X-Session-Seconds', String(exp - Math.floor(Date.now() / 1000)));
       return response;
     }
-    const lookup = ['older', 'details', 'points', 'backup', 'editions', 'refresh-contacts'].includes(action);
+    const lookup = ['older', 'details', 'points', 'backup', 'editions', 'refresh-contacts', 'span-contacts'].includes(action);
     if (!lookup && action !== 'users' && !operations.includes(action))
       return fail('Not found.', 404);
     if (request.method !== 'POST') return fail('Use POST.', 405);
@@ -375,6 +376,8 @@ export class School extends DurableObject {
         if (changed.includes(user.email)) return json({ signedOut: true });
         return json(this.state(user));
       }
+      if (action === 'span-contacts')
+        return json(this.ctx.storage.transactionSync(() => reportingChoices(this.store, user, body)));
       if (action === 'refresh-contacts')
         return json(this.ctx.storage.transactionSync(() => this.contacts.refreshTeachers(user, body)));
       if (lookup)

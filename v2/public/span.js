@@ -1,5 +1,9 @@
+import { reportingExcel, reportingPicker } from './span-import.js';
 import { el, button, modal } from './ui.js';
 import { officers, hierarchy, spanError } from './span-policy.js';
+
+const sameContacts = (a, b) => a.length === b.length && a.every((r) =>
+  b.some((o) => r.id === o.id && r.name === o.name && r.role === o.role && r.leader === o.leader));
 
 const same = (a, b) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((id) => a[id] === b[id]);
@@ -7,6 +11,8 @@ export function span(root, ctx) {
   const { id } = ctx.plan,
     key = 'gsis:span:' + ctx.user.email + ':' + id;
   let plan = ctx.plan,
+    original = plan.spanContacts ?? [],
+    contacts = original,
     staff = officers(plan),
     base = plan.span,
     links = { ...base };
@@ -15,8 +21,11 @@ export function span(root, ctx) {
     dragging = null,
     dialog = null;
   const expanded = new Set();
-  const dirty = () => !same(base, links);
-  const stale = () => !same(base, plan.span) || !!spanError(staff, links);
+  const admin = ctx.user.role === 'admin';
+  const changed = () => !sameContacts(original, contacts);
+  const dirty = () => !same(base, links) || changed();
+  const draft = () => JSON.stringify({ base, links, original, contacts });
+  const stale = () => (changed() && !admin) || !sameContacts(original, plan.spanContacts ?? []) || !same(base, plan.span) || !!spanError(staff, links);
   const toolbar = el('div', null, 'toolbar');
   const assignment = button('Assignment View', () => switchView(false));
   const explorer = button('Tree View', () => switchView(true));
@@ -35,7 +44,36 @@ export function span(root, ctx) {
   search.oninput = filter;
   pool.append(count, search, list);
   panel.append(board, pool);
-  toolbar.append(assignment, explorer, discard, save);
+  const excel = el('div', null, 'buttons');
+  function requireAdmin(snapshot) {
+    if (!toolbar.isConnected || ctx.user.role !== 'admin' || !ctx.online || busy || stale() ||
+        ctx.plan.id !== snapshot.id || ctx.plan.revision !== snapshot.revision)
+      throw Error('Plan or access changed. Reload before editing Span.');
+  }
+  const select = button('Reporting contacts', async () => {
+    const snapshot = plan;
+    select.disabled = true;
+    try {
+      requireAdmin(snapshot);
+      const { rows } = await ctx.request('span-contacts', { id, revision: snapshot.revision });
+      requireAdmin(snapshot);
+      dialog = reportingPicker(rows, contacts, links, (chosen) => {
+        requireAdmin(snapshot);
+        const next = officers({ ...plan, spanContacts: chosen });
+        const error = spanError(next, links);
+        if (error) throw Error(error);
+        contacts = chosen;
+        staff = next;
+        remember();
+        render();
+      });
+    } catch (error) {
+      ctx.alert(error.message);
+    } finally {
+      controls();
+    }
+  });
+  toolbar.append(assignment, explorer, ...(admin ? [select, excel] : []), discard, save);
   root.append(toolbar, panel, outline);
   dropTarget(pool, null);
 
@@ -55,13 +93,15 @@ export function span(root, ctx) {
   }
   function controls() {
     const locked = busy || !ctx.online || stale();
+    select.disabled = locked;
+    excel.inert = locked;
     save.disabled = locked || !dirty();
     discard.disabled = busy || !dirty();
     for (const b of panel.querySelectorAll('.span-person')) b.disabled = locked;
   }
   function remember() {
     try {
-      if (dirty()) sessionStorage.setItem(key, JSON.stringify({ base, links }));
+      if (dirty()) sessionStorage.setItem(key, draft());
       else sessionStorage.removeItem(key);
     } catch {
       ctx.status('Draft available only on this page');
@@ -70,6 +110,7 @@ export function span(root, ctx) {
   }
   function reset() {
     plan = ctx.plan;
+    contacts = original = plan.spanContacts ?? [];
     staff = officers(plan);
     base = plan.span;
     links = { ...base };
@@ -80,9 +121,10 @@ export function span(root, ctx) {
   async function persist() {
     busy = true;
     controls();
-    const submitted = JSON.stringify({ base, links });
+    const submitted = draft();
     try {
-      await ctx.mutate('span', { id, revision: plan.revision, span: links });
+      await ctx.mutate('span', { id, revision: plan.revision, span: links,
+        ...(changed() ? { spanContacts: contacts } : {}) });
       if (root.contains(toolbar)) {
         reset();
         ctx.status('Span of Control saved');
@@ -176,6 +218,15 @@ export function span(root, ctx) {
     return b;
   }
   function render() {
+    if (admin) {
+      const snapshot = plan;
+      excel.replaceChildren(reportingExcel(staff, links, (next) => {
+        requireAdmin(snapshot);
+        links = next;
+        remember();
+        render();
+      }));
+    }
     const { children, layers, pool: free } = hierarchy(staff, stale() ? plan.span : links);
     const attached = new Set(layers.flat().map((o) => o.id));
     const detached = [...staff.values()].filter((o) => !attached.has(o.id) && children.get(o.id).length);
@@ -216,7 +267,7 @@ export function span(root, ctx) {
     const empty = () =>
       el(
         'p',
-        staff.size
+        admin ? 'Choose Reporting contacts or assign a School Leader in HR to start Layer 1.' : staff.size
           ? 'Assign a current officer to the SL group in HR to start Layer 1.'
           : 'Add Deploy or Active staff in Teachers to start.',
         'muted',
@@ -250,6 +301,13 @@ export function span(root, ctx) {
 
   // Apply only this planner's edits on top of the most recent saved lines.
   function reconcile() {
+    if (!changed()) contacts = original = plan.spanContacts ?? [];
+    if (!sameContacts(original, plan.spanContacts ?? []) || (changed() && !admin)) {
+      staff = officers(plan);
+      ctx.alert('Reporting contacts changed. Your draft is retained. Discard to load the saved list.');
+      return;
+    }
+    staff = officers({ ...plan, spanContacts: contacts });
     const merged = { ...plan.span },
       conflicts = [];
     for (const person of new Set([...Object.keys(base), ...Object.keys(links)])) {
@@ -289,9 +347,11 @@ export function span(root, ctx) {
     const saved = JSON.parse(sessionStorage.getItem(key));
     if (
       saved &&
-      !same(saved.links, plan.span) &&
+      (!same(saved.links, plan.span) || !sameContacts(saved.contacts ?? [], plan.spanContacts ?? [])) &&
       confirm('Restore unsaved Span of Control changes? Choose Cancel to discard.')
     ) {
+      original = saved.original ?? original;
+      contacts = saved.contacts ?? original;
       base = saved.base;
       links = saved.links;
       reconcile();
