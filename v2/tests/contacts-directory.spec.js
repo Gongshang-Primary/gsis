@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
 // Exercise both asset paths without resolving a school domain or loading staff data.
-async function openDirectory(page, prefix, width) {
+async function openDirectory(page, prefix, width, multiple = false) {
   const publicFile = (name) => fileURLToPath(new URL('../public/' + name, import.meta.url));
   await page.setViewportSize({ width, height: 760 });
   await page.route('https://directory.test/**', (route) => {
@@ -16,7 +16,7 @@ async function openDirectory(page, prefix, width) {
     return route.fulfill({ path: publicFile(name) });
   });
   await page.goto('https://directory.test' + prefix);
-  await page.evaluate(async () => {
+  await page.evaluate(async (multiple) => {
     const { renderDirectory } = await import('./contacts-directory.js');
     const state = {
       user: { email: 'reader@example.test' },
@@ -42,6 +42,17 @@ async function openDirectory(page, prefix, width) {
         { id: 'secret3', name: 'Old contact', active: 'N' },
       ],
     };
+    if (multiple) {
+      const keys = ['dept', 'comm', 'cca', 'plt', 'events', 'duties'];
+      const groups = [{ id: 'a', name: 'Arts, Culture' }, { id: 'b', name: 'Music' }];
+      state.organisations = Object.fromEntries(keys.map((k) => [k, groups]));
+      Object.assign(state.people[0], {
+        role: 'SH; TL',
+        employment: 'EO, FT',
+        subject: 'PE, MTL',
+        memberships: Object.fromEntries(keys.map((k) => [k, ['a', 'b']])),
+      });
+    }
     const show = () => renderDirectory(document.querySelector('#page'), state, { status: () => {} });
     window.dispose = show();
     window.deploymentReady = () => {
@@ -52,7 +63,7 @@ async function openDirectory(page, prefix, width) {
         { subject: 'FT', level: 1, groupName: '1B' },
         { subject: 'Sci', level: 2 },
       ];
-      state.people[0].formTeacher = '1B';
+      state.people[0].formTeacher = multiple ? '1B, 1C' : '1B';
       state.people[0].ftLevels = ['P1'];
       state.people[1].teachingAssignments = [
         { subject: 'Sci', level: 1 },
@@ -62,7 +73,7 @@ async function openDirectory(page, prefix, width) {
       state.people[1].ftLevels = ['P1'];
       window.dispose = show();
     };
-  });
+  }, multiple);
 }
 test('phone filters stay open during teaching refresh and match one assignment across fields', async ({
   page,
@@ -281,4 +292,30 @@ test('Groups filters by individual membership and exports complete memberships',
   await expect(rows).toHaveCount(2);
   await button(page, '+ Add filter').click();
   await expect(button(dialog, 'Specialist')).toBeVisible();
+});
+
+test('all multi-value sheet columns offer distinct choices, preserving punctuation', async ({ page }) => {
+  test.setTimeout(60000);
+  await openDirectory(page, '/contacts/', 1220, true);
+  await page.evaluate(() => window.deploymentReady());
+  const dialog = page.getByRole('dialog');
+  await button(page, 'Columns').click();
+  await button(dialog, 'All').click();
+  await button(dialog, 'Apply').click();
+  const choices = {
+    Levels: 'P2', Subjects: 'EL', FT: '1C', Roles: 'TL', Employment: 'EO', Specialist: 'MTL',
+    ...Object.fromEntries(
+      ['Dept', 'Committees', 'CCAs', 'PLT', 'Events', 'Duties'].map((key) => [key, 'Arts, Culture']),
+    ),
+  };
+  for (const [column, name] of Object.entries(choices)) {
+    await button(page, 'Filter ' + column).click();
+    await button(dialog, 'Clear').click();
+    await dialog.getByLabel(name, { exact: true }).check();
+    await button(dialog, 'OK').click();
+    const rows = page.locator('tbody tr:visible');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Alpha');
+    await button(page, 'Clear filters').click();
+  }
 });
