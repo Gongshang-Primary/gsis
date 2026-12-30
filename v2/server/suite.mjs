@@ -283,6 +283,8 @@ export class Suite {
         app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
+          : app === 'calendar' && body.data.publishYear
+            ? (body.data.visible ? 'Published ' : 'Hid from staff ') + body.data.publishYear
           : app === 'calendar' && ['start','finish'].includes(body.data.calendarControl?.action)
             ? 'Helper sync ' + body.data.calendarControl.action + ' ' +
               (previous.sync?.target || data.sync?.target) + ' ' + (previous.sync?.year || data.sync?.year) +

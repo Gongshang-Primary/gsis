@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-const boot = async (app, t) => {
+const boot = async (app, t, initial = {}, role = 'admin') => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const calls = [];
+  await page.exposeFunction('publish', async (next, saved) => {
+    calls.push(next);
+    const { apply } = await import('../server/suite-calendar.mjs');
+    return apply(next, saved, { role });
+  });
   await page.route('https://modules.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/')
@@ -17,7 +23,9 @@ const boot = async (app, t) => {
         contentType: 'text/html',
         body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-${app}.js';
-   const ctx={data:{},user:{email:'test@gsps.edu.sg',role:'admin'},venues:[],save:async data=>{ctx.data=data},status:text=>document.querySelector('#status').textContent=text};
+   const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:[],
+     save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):data},
+     status:text=>document.querySelector('#status').textContent=text};
    mount(document.querySelector('main'),ctx);
    </script>`,
       });
@@ -28,7 +36,7 @@ const boot = async (app, t) => {
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
   const field = (label) => page.getByLabel(label, { exact: true });
   const fill = (label, value) => field(label).fill(value);
-  return { page, click, field, fill, errors };
+  return { page, click, field, fill, errors, calls };
 };
 test('Calendar can create, save, publish and switch views', async (t) => {
   const { page, click, fill, errors } = await boot('calendar', t);
@@ -39,17 +47,63 @@ test('Calendar can create, save, publish and switch views', async (t) => {
   await fill('Event', 'Staff meeting');
   await click('Apply changes');
   await click('Save');
-  await click('Publish year');
   await click('Publish');
+  await click('Show to teachers');
   await click('Published');
   assert.match(await page.locator('tbody').innerText(), /Staff meeting/);
-  await click('Weekly view');
+  await click('Events');
+  await click('Edit');
+  await fill('Event', 'Revised meeting');
+  await click('Apply changes');
+  await click('Save');
+  await click('Published');
   assert.match(await page.locator('tbody').innerText(), /Staff meeting/);
+  await click('Publish changes');
+  await click('Show to teachers');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.match(await page.locator('tbody').innerText(), /Revised meeting/);
+  await click('Weekly view');
+  assert.match(await page.locator('tbody').innerText(), /Revised meeting/);
   await click('Stats');
   await click('Parent view');
-  assert.doesNotMatch(await page.locator('tbody').innerText(), /Staff meeting/);
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Revised meeting/);
   assert.deepEqual(errors, []);
 });
+test('Teacher visibility changes are independent of Google sync and preserve hidden drafts', async (t) => {
+  const event = {
+    id: crypto.randomUUID(), start: '2027-01-04', end: '2027-01-04', title: 'Meeting',
+    lane: 'Day', venue: '', audience: 'Staff', parentText: '', notes: '', from: '', to: '',
+  };
+  const hidden = { ...event, hidden: true, title: 'Under review', id: crypto.randomUUID() };
+  const data = { years: { 2027: { terms: [], lanes: ['Day'], events: [event, hidden] } } };
+  const { page, click, calls, errors } = await boot('calendar', t, data, 'power');
+  const dialog = page.getByRole('dialog');
+  const closed = () => dialog.waitFor({ state: 'detached' });
+  await click('Publish');
+  assert.match(await dialog.innerText(), /1 event.*1 hidden/);
+  await click('Cancel');
+  assert.equal(calls.length, 0);
+  await click('Publish');
+  await click('Show to teachers');
+  await closed();
+  assert.equal(await page.getByRole('button', { name: 'Sync staff' }).count(), 0);
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Meeting/);
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Under review/);
+  await click('Hide from teachers');
+  await click('Hide calendar');
+  await closed();
+  await page.getByText('Hidden from teachers', { exact: true }).waitFor();
+  assert.match(await page.locator('tbody').innerText(), /Meeting/);
+  await click('Events');
+  assert.match(await page.locator('tbody').textContent(), /Under review/);
+  assert.deepEqual(calls, [
+    { publishYear: '2027', visible: true },
+    { publishYear: '2027', visible: false },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
 test('Calendar hides legacy generator notes in the grid, list and editor', async (t) => {
   const { page, click, field, fill, errors } = await boot('calendar', t);
   await click('Events');
@@ -94,7 +148,7 @@ test('Calendar repeats on selected days and edits one occurrence or the whole se
   await fill('End date', date(9));
   await click('Apply changes');
   assert.equal(await page.locator('.cal-event').count(), 4);
-  assert.equal(await page.getByRole('button', { name: 'Publish year' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).isDisabled(), true);
   await card(2).click();
   assert.equal(await dialog.getByLabel('Edit', { exact: true }).inputValue(), 'one');
   await fill('Date', date(3));
@@ -204,12 +258,20 @@ test('Calendar reviews each Helper destination and only applies confirmed change
   await click('Google calendars');
   assert.equal(await page.getByRole('link').count(), 2);
   assert.equal(await button('Connect Google Calendar').count(), 0);
+  assert.equal(await button('Sync staff').isEnabled(), true);
+  assert.equal(await button('Sync parent').isEnabled(), true);
+  await click('Hide from teachers');
+  await click('Hide calendar');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(calls.length, 0);
+  assert.equal(await button('Sync staff').isEnabled(), true);
   await click('Calendar settings');
   await page.getByLabel('Parent calendar', { exact: true }).fill('test@group.calendar.google.com');
   await click('Save settings');
   await click('Events');
   await click('Sync parent');
   await confirmation.waitFor();
+  assert.match(await page.locator('dialog').innerText(), /last publication/);
   assert.deepEqual(calls, [{ operation: 'preview', target: 'parent', year: '2027' }]);
   assert.equal(await submit.isDisabled(), true);
   await click('Cancel');
@@ -249,8 +311,8 @@ test('Calendar toggles parent fields and exports parent details without editor n
   await fill('Planning notes', 'Confidential arrangements');
   await click('Apply changes');
   await click('Save');
-  await click('Publish year');
   await click('Publish');
+  await click('Show to teachers');
   await click('Parent view');
   const parent = await page.locator('tbody').innerText();
   assert.match(parent, /Use Gate 3/);

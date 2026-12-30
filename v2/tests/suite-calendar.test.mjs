@@ -293,3 +293,62 @@ test('Only an accepting editor assigns a shift and tag to a proposed event', () 
   assert.equal(result.years[2027].events.at(-1).shift, 'PM_I');
   assert.equal(result.years[2027].events.length, 2);
 });
+
+test('Publish controls teacher visibility separately from drafts and Google sync', async () => {
+  const { feed } = await import('../public/suite-calendar-google.js');
+  const draft = create();
+  const year = draft.years[2027];
+  const item = year.events[0];
+  year.events.push(
+    { ...item, id: crypto.randomUUID(), hidden: true, title: 'Hidden' },
+    { ...item, id: crypto.randomUUID(), audience: 'Staff and parents', parentText: 'Parent event' },
+  );
+  draft.years[2028] = { terms: [], lanes: ['Day'], events: [] };
+  draft.lastSync = { school: { year: '2027', completed: 1 } };
+  const show = { publishYear: '2027', visible: true };
+  const hide = { ...show, visible: false };
+  const published = apply(show, draft, power);
+  assert.equal(draft.years[2027].published, undefined);
+  assert.deepEqual(published.years[2028], draft.years[2028]);
+  assert.equal(view(published, user).years[2027].events.length, 2);
+  assert.doesNotMatch(JSON.stringify(view(published, user).years), /Hidden|Restricted/);
+  const edited = structuredClone(published);
+  edited.years[2027].events[0].title = 'Further draft changes';
+  const saved = apply(edited, published, power);
+  assert.equal(view(saved, user).years[2027].events[0].title, 'School assembly');
+  const hidden = apply(hide, saved, admin);
+  assert.deepEqual(view(hidden, user).years, {});
+  assert.equal(view(hidden, power).years[2027].events[0].title, 'Further draft changes');
+  assert.deepEqual(hidden.years[2027].published, published.years[2027].published);
+  for (const target of ['parent', 'school'])
+    assert.deepEqual(feed(hidden.years[2027].published, target, '2027'), feed(published.years[2027].published, target, '2027'));
+  const legacy = structuredClone(published);
+  delete legacy.years[2027].visible;
+  assert.deepEqual(view(legacy, user), view(published, user));
+  const republished = apply(show, hidden, admin);
+  assert.equal(view(republished, user).years[2027].events[0].title, 'Further draft changes');
+  assert.deepEqual(republished.lastSync, draft.lastSync);
+  assert.equal(republished.sync, undefined);
+});
+
+test('Staff visibility cannot be forged through ordinary saves or bypass an active sync lock', () => {
+  const draft = create();
+  const show = { publishYear: '2027', visible: true };
+  const hide = { ...show, visible: false };
+  const published = apply(show, draft, power);
+  for (const cmd of [show, hide]) assert.throws(() => apply(cmd, published, user), /editor/);
+  assert.throws(() => apply({ ...show, visible: 'false' }, draft, admin), /staff/);
+  assert.throws(() => apply({ ...show, years: {} }, draft, admin), /publication/);
+  assert.throws(() => apply({ ...show, publishYear: '2026' }, draft, admin), /saved year/);
+  assert.throws(() => apply(hide, draft, admin), /not published/);
+  const forged = structuredClone(draft);
+  forged.years[2027].published = snapshot(forged.years[2027]);
+  assert.throws(() => apply(forged, draft, admin), /Publish year/);
+  const hidden = apply(hide, published, admin);
+  const unhide = structuredClone(hidden);
+  delete unhide.years[2027].visible;
+  assert.throws(() => apply(unhide, hidden, power), /Publish year/);
+  hidden.sync = { year: '2027', expires: Date.now() + 60000 };
+  hidden.years[2027].events[0].title = 'New draft';
+  assert.throws(() => apply(show, hidden, admin), /sync in progress/);
+});

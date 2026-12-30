@@ -16,7 +16,7 @@ import {
   confirmAction,
   panel,
 } from './suite-calendar-ui.js';
-import { snapshot } from './suite-calendar-policy.js';
+import { publicationActions } from './calendar-publications.js';
 import { editOccurrences } from './calendar-series.js';
 import { repeatEditor, scopes } from './calendar-series-ui.js';
 
@@ -57,9 +57,14 @@ export function mount(root, ctx) {
   }
   root.classList.add('calendar-app');
   const yearBar = el('div', null, 'cal-year');
+  const publicationBar = el('div', null, 'cal-publications');
   const heading = document.querySelector('#suite-actions h1');
   if (heading) heading.after(yearBar);
   else root.prepend(yearBar);
+  if (editor) {
+    if (heading) heading.parentElement.append(publicationBar);
+    else yearBar.after(publicationBar);
+  }
   board.tabs.classList.add('cal-tabs');
   board.tools.classList.add('cal-tools');
   board.tools.nextElementSibling.classList.add('cal-sheet-tools');
@@ -93,7 +98,7 @@ export function mount(root, ctx) {
   async function commit() {
     if (!draft.dirty || committing) return;
     committing = true;
-    root.inert = yearBar.inert = true;
+    root.inert = yearBar.inert = publicationBar.inert = true;
     ctx.status('Saving calendar…');
     try {
       await ctx.save(ctx.data);
@@ -105,7 +110,7 @@ export function mount(root, ctx) {
       if (alert) alert.textContent = e.message;
     } finally {
       committing = false;
-      root.inert = yearBar.inert = false;
+      root.inert = yearBar.inert = publicationBar.inert = false;
     }
   }
   function renderDraftActions() {
@@ -146,14 +151,6 @@ export function mount(root, ctx) {
     if (updated) renderYearBar();
     else draw();
     ctx.status((patch && notice ? notice + ' ' : '') + 'Local changes only. Select Save to share the draft.');
-  }
-  async function publish() {
-    if (draft.dirty) throw Error('Save or discard local changes before publishing.');
-    const next = structuredClone(ctx.data);
-    next.years[year].published = snapshot(next.years[year]);
-    await ctx.save(next);
-    draw();
-    ctx.status('Published in GSiS.');
   }
   async function submitRequest(eventRequest) {
     await ctx.save({ eventRequest });
@@ -450,31 +447,15 @@ export function mount(root, ctx) {
   }
   function renderYearBar() {
     const years = ctx.data.years || {};
-    const current = years[year] || empty();
-    const events = current.events;
     yearBar.replaceChildren(
       pick('Calendar year', [...new Set([...Object.keys(years), year])].sort().reverse(), year, changeYear),
     );
     if (admin) yearBar.append(button('New year', yearSetup));
-    if (editor && years[year]) {
-      const published = current.published;
-      const changed = draft.changedYears.includes(year) || !published ||
-        JSON.stringify(snapshot(current)) !== JSON.stringify(published);
-      yearBar.append(el('small', changed ? 'Draft' : 'Published', changed ? 'cal-draft' : 'selected'));
-    }
     renderDraftActions();
-    if (editor && !draft.dirty && years[year] && tab !== 'Published')
-      yearBar.append(
-        button('Publish year', () =>
-          confirmAction(
-            'Publish ' + year + '?',
-            events.filter(e => !e.hidden).length + ' events will replace the published GSiS calendar for this year.' +
-              (events.some(e => e.hidden) ? ' Hidden events will stay in the draft.' : ''),
-            'Publish',
-            publish,
-          ),
-        ),
-      );
+    if (editor) publicationActions(publicationBar, ctx, year, draw, (target) => {
+      tab = 'Google calendars';
+      draw(false, target);
+    });
   }
   function draw(jump = false, reviewTarget) {
     const years = ctx.data.years || {};
@@ -528,19 +509,6 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'Google calendars') return calendarControls({ board, ctx, year, draw, reviewTarget });
-    if (admin && !draft.dirty && ctx.data.calendars && current.published) {
-      for (const [label, target] of [
-        ['Sync staff', 'school'],
-        ['Sync parent', 'parent'],
-      ]) {
-        const sync = button(label, () => {
-          tab = 'Google calendars';
-          draw(false, target);
-        });
-        sync.title = 'Review published events before syncing';
-        yearBar.append(sync);
-      }
-    }
     if (tab === 'Submissions' || tab === 'My submissions') {
       tools.append(button('Propose event', () => propose()));
       return submissions();
@@ -817,6 +785,7 @@ export function mount(root, ctx) {
       root.classList.remove('calendar-app');
       delete root.dataset.view;
       yearBar.remove();
+      publicationBar.remove();
       board.destroy();
     },
   };

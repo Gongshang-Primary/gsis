@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import { seriesDates, editOccurrences } from '../public/calendar-series.js';
-import { snapshot } from '../public/suite-calendar-policy.js';
 import { apply, view } from '../server/suite-calendar.mjs';
 
 const draft = {
@@ -68,8 +67,8 @@ test('server checks series metadata and published events contain no draft recurr
     Object.assign(bad.years[2027].events[1], change);
     expect(() => apply(bad, {}, admin)).toThrow();
   }
-  data.years[2027].published = snapshot(data.years[2027]);
-  const staff = view(apply(data, {}, admin), { role: 'user' });
+  const published = apply({ publishYear: '2027', visible: true }, data, admin);
+  const staff = view(published, { role: 'user' });
   expect(staff.years[2027].events).toHaveLength(4);
   for (const e of staff.years[2027].events)
     for (const key of ['seriesId', 'recurrence', 'occurrenceDate', 'notes']) expect(e).not.toHaveProperty(key);

@@ -1,9 +1,18 @@
 @import './calendar-format.css';
+.cal-publications,
 .cal-year {
   display: flex;
   gap: 6px;
   align-items: center;
   flex-wrap: wrap;
+}
+.cal-publications {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.cal-publications small {
+  font-weight: 600;
+  white-space: nowrap;
 }
 .cal-year select {
   padding: 5px 8px;
@@ -219,11 +228,15 @@ td.cal-target::after {
     display: none;
   }
   #suite-actions:has(.cal-year) {
-    flex-wrap: nowrap;
-    overflow: auto;
+    flex-wrap: wrap;
   }
   #suite-actions .cal-year {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .cal-publications {
+    width: 100%;
+    gap: 4px;
   }
   .cal-tools button,
   .cal-tabs button {
@@ -443,7 +456,7 @@ dialog:has(.cal-shift-config) form {
 .cal-local .cal-save-error { color: #9a2918; max-width: 38ch; }
 .cal-save-error:empty, .cal-recurrence-days[hidden] { display: none; }
 .cal-editor .cal-recurrence { grid-column: 1 / -1; }
-@media print { .cal-local { display: none; } }
+@media print { .cal-local, .cal-publications { display: none; } }
 .calendar-app .cal-parent-toggle {
   display: inline-flex;
   align-items: center;

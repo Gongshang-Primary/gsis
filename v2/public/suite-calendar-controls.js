@@ -66,6 +66,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     const label = el('label');
     label.append(remove, 'Include removal of V2 events missing from this publication');
     label.hidden = true;
+    if (years[year].visible === false)
+      m.add(el('p', 'Hidden from teachers in GSiS. Google sync uses the last publication. Hiding a year does not remove Google events.'));
     m.add(state, wrap, label);
     const check = el('input');
     check.type = 'checkbox';
