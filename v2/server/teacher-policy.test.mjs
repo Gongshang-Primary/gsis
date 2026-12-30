@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { effectiveOffload } from '../public/offloads.js';
 import { emptyTeacher, roleLabel, groupIds } from '../public/teacher-policy.js';
+import { benchmark } from '../public/school-stats.js';
 import { loadBand } from '../public/teacher-load.js';
 import { mergeTeachers } from './teachers.mjs';
 
@@ -70,10 +71,24 @@ test('teacher status cleanup checks the reviewed revision and removes only affec
   assert.deepEqual(plan.safety[0].teachers, { 1: 'other' });
   assert.deepEqual(plan.placements.departments.dep.members, ['other']);
 });
+test('An offloaded teacher keeps the same target when assigned more or fewer periods', () => {
+  assert.equal(benchmark(30, 50), 15);
+  assert.equal(benchmark(30, 50, 12), 12);
+  const cases = [[12, 'Underload'], [13, 'At load'], [17, 'At load'], [18, 'Overload']];
+  for (const [actual, status] of cases) {
+    const band = loadBand(30, actual, 50);
+    assert.equal(band.range, '13 – 17');
+    assert.equal(band.status, status);
+    assert.equal(loadBand(30, actual + 5, 50, 5).status, status);
+  }
+  assert.equal(loadBand(30, 17, 50, 5, 12).status, 'Over cap');
+  assert.equal(loadBand(30, 8, 0, 0, 7).status, 'Over cap');
+});
+
 test('PD is excluded from load comparison and a cap takes priority', () => {
   assert.equal(loadBand(35, 40, 100, 4).status, 'At load');
   assert.equal(loadBand(35, 40, 100, 4, 39).status, 'Over cap');
-  assert.equal(loadBand(35, 25, 70).range, '28 – 36');
+  assert.equal(loadBand(35, 25, 70).range, '22 – 27');
   assert.equal(loadBand(35, 2, 0).status, 'At load');
 });
 
@@ -138,4 +153,16 @@ test('history pages and field details hide new staff IDs and restrict recovery p
   assert.equal(older.length, 3);
   assert.equal(older.at(-1).action, 'create');
   assert.ok(!JSON.stringify(older).includes(id));
+});
+
+test('HOD fixed benchmark counts Form once, excludes PD and keeps combined relief multiplicative', () => {
+  const demand = 2976.5 / 81;
+  for (const teaching of [20, 21]) {
+    assert.deepEqual(loadBand(demand, teaching + 5 + 2, 70, 2), { status: 'At load', range: '23 – 29' });
+  }
+  const plan = fixture();
+  const factors = [];
+  const { percent } = effectiveOffload(plan, plan.teachers[0], new Map(), factors);
+  assert.deepEqual(factors.map((x) => x.rate), [30, 30]);
+  assert.deepEqual(loadBand(demand, 19, 100 - percent, 2), { status: 'At load', range: '16 – 20' });
 });
