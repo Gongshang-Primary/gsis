@@ -224,3 +224,32 @@ for (const [prefix, width] of [
     await expect(rows).toHaveCount(2);
   });
 }
+
+test('clipboard buttons copy only shown values in displayed order', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await page.evaluate(() => {
+    window.copies = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text) => window.copies.push(text) },
+    });
+  });
+  const name = button(page, 'Copy shown TTb Name');
+  await expect(page.locator('th[data-field="add"] .column-copy, th.sheet-folded .column-copy')).toHaveCount(0);
+  await expect(button(page, 'Copy shown FT')).toBeDisabled();
+  await page.evaluate(() => window.deploymentReady());
+  await button(page, 'Filter TTb Name').click();
+  await button(page, 'Sort Z to A').click();
+  await name.press('Enter');
+  await button(page, 'Filter Mobile').click();
+  await page.getByLabel('8888 0001', { exact: true }).uncheck();
+  await button(page, 'OK').click();
+  await button(page, 'Copy shown GSPS Email').click();
+  await button(page, 'Copy shown FT').click();
+  const search = page.getByRole('searchbox', { name: 'Search contacts' });
+  await search.fill('Alpha');
+  await expect(name).toBeDisabled();
+  await button(page, 'Clear filters').click();
+  await search.fill('Alpha');
+  await name.click();
+  expect(await page.evaluate(() => window.copies)).toEqual(['Beta\nAlpha', 'beta@example.test', '1A', 'Alpha']);
+});
