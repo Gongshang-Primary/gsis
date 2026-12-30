@@ -1,5 +1,6 @@
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
+import { custodySchema, custodyWrite, handoffInput, handoff } from './lord-adhoc.mjs';
 import { contacts } from './wa.mjs';
 import { bookingChannels, lordStatus, lordHistory, lordReadiness, receiptCheck } from './lord-dispatch.mjs';
 import { lordNotices } from './lord-notices.mjs';
@@ -9,6 +10,7 @@ import { apply, view } from './suite-equipment.mjs';
 
 const schema = [
   ...outboxSchema,
+  ...custodySchema,
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
@@ -79,7 +81,7 @@ async function read(db, app, user) {
 
 // D1 batch is atomic. All row changes depend on winning the same compare and
 // swap, including the append-only audit event. A concurrent writer gets 409.
-export async function commit(db, app, revision, command, data, jobs = []) {
+export async function commit(db, app, revision, command, data, jobs = [], contact) {
   const event = data.events.at(-1);
   const operation = crypto.randomUUID();
   const version = db
@@ -111,6 +113,7 @@ export async function commit(db, app, revision, command, data, jobs = []) {
     .prepare('INSERT INTO equipment_events(id,module,revision,record) SELECT ?,?,?,?' + guard)
     .bind(event.id, app, revision + 1, JSON.stringify(event), operation);
   const statements = [version, write, audit, ...outboxWrites(db, jobs, operation)];
+  if (contact) statements.push(custodyWrite(db, event, command, contact, operation));
   if (command.action === 'cancel') {
     statements.push(
       db
@@ -208,6 +211,9 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
       if (b.notifyV2?.whatsapp && b.notice && school.v2Workspace)
         b.notice.whatsapp = lordStatus(school, b, now, check) || b.notice.whatsapp;
       delete b.notifyV2;
+      // Unrelated viewers only need the public loan reference.
+      if (school.v2Workspace && (app === 'starlord' || (role === 'user' && b.owner !== email)))
+        b.id = b.id.slice(0, 8);
     }
     return result;
   }
@@ -310,4 +316,16 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
   }
   checkAccess();
   return result;
+}
+
+export async function adhocRequest(school, body) {
+  if (!school.v2Workspace || !school.env.LORD_SCRIPT_AUDIENCE || !school.env.LORD_SCRIPT_EMAIL)
+    throw new Problem('Photo evidence is unavailable. Contact the equipment administrator.', 503);
+  const contact = handoffInput(body);
+  await ensureReady(school);
+  try { return await handoff(school.env.EQUIPMENT, body, contact, commit); }
+  catch (error) {
+    if (error instanceof Problem) throw error;
+    throw new Problem('Unable to confirm this handoff. Check its status before retrying.', 503);
+  }
 }

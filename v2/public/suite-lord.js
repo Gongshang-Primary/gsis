@@ -1,6 +1,6 @@
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { alias, button, el, modal } from './ui.js';
-import { actions, pick } from './suite-calendar-ui.js';
+import { actions, pick, today } from './suite-calendar-ui.js';
 
 // The three actions and their labels follow the original LORD self-service menu.
 const groups = [
@@ -97,7 +97,32 @@ export function landing(area, ctx, go) {
     if (i) card.append(el('div', null, 'menu-divider'));
     card.append(group);
   });
+  const relief = el('a', 'Ad hoc relief teacher · Collect or return devices', 'text-button');
+  relief.href = '/v2/lord/adhoc';
+  card.append(el('div', null, 'menu-divider'), relief);
   area.append(card);
+}
+
+function reliefLink(booking, user) {
+  if ((booking.status === 'Collected' && booking.collectedBy !== 'Ad hoc') || !booking.owner || (booking.owner !== user.email && !['admin', 'power'].includes(user.role)) ||
+      !['Booked', 'Collected'].includes(booking.status) || booking.date !== today() ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(booking.id)) return null;
+  const link = new URL('/v2/lord/adhoc', location.origin);
+  link.hash = booking.id;
+  const copy = button('Copy ad hoc link', async () => {
+    try {
+      await navigator.clipboard.writeText(link.href);
+      copy.textContent = 'Link copied · Share only with the relief teacher';
+    } catch {
+      const dialog = modal('Private ad hoc link');
+      const input = dialog.field('Share only with the relief teacher', link.href);
+      input.readOnly = true;
+      dialog.submit('Done', () => {});
+      dialog.show();
+      input.select();
+    }
+  });
+  return copy;
 }
 
 export function loanList(area, ctx, { tab, controls, go }) {
@@ -188,6 +213,8 @@ export function loanList(area, ctx, { tab, controls, go }) {
         }));
       }
       row.append(controls(b));
+      const share = reliefLink(b, ctx.user);
+      if (share) row.append(share);
       list.append(row);
     }
     if (!list.childElementCount)
