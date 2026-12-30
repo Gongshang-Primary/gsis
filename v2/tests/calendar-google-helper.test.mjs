@@ -84,13 +84,24 @@ test('preview paginates in Singapore time and sends only reviewed changes withou
   assert.deepEqual(calls.slice(4).map(c => c.method), ['POST', 'PATCH', 'DELETE']);
   assert.ok(calls.slice(4).every(c => c.url.endsWith('?sendUpdates=none')));
   assert.ok(calls.slice(5).every(c => c.headers['If-Match'] === before.etag));
-  assert.ok(calls.every(c => c.redirect === 'error' && c.credentials === 'omit'));
+  assert.ok(calls.every(c => c.redirect === 'manual' && c.credentials === 'omit'));
   assert.equal(JSON.parse(calls[4].body).id, eventId);
   assert.equal(JSON.parse(calls[5].body).extendedProperties, undefined);
   for (const extra of [{ locked: true }, { attendees: [{}] }, { etag: '' }, { extendedProperties: {} }]) {
     await assert.rejects(helperSend(config, id, { action: 'Remove', before: { ...before, ...extra }, event }), /protected/);
   }
   assert.equal(calls.length, 7);
+});
+
+test('Helper rejects redirects before processing OAuth or Calendar response bodies', async t => {
+  const redirect = () => Response.redirect('https://private.invalid/endpoint', 307);
+  const calls = mock(t, [redirect(), token, redirect(), token, user, redirect()]);
+  const denied = e => e instanceof Problem && e.status === 502 && !e.message.includes('private');
+  await assert.rejects(exchangeHelper(env(), 'code', origin), denied);
+  await assert.rejects(exchangeHelper(env(), 'code', origin), denied);
+  await assert.rejects(preview(env()), denied);
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(c => c.redirect === 'manual' && c.credentials === 'omit'));
 });
 
 test('invalid previews and provider failures stop safely without exposing response data', async t => {
