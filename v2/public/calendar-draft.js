@@ -2,7 +2,7 @@
 // are cached. The original revision is retained even across a page refresh.
 export function calendarDraft(ctx, storage, notify = () => {}) {
   const key = 'gsis.calendar.draft.1:' + ctx.user.email;
-  const writable = ['admin', 'power'].includes(ctx.user.role);
+  const writable = ['admin', 'power', 'parent-cal'].includes(ctx.user.role);
   let baseline, revision, timer, warning = '', restoredYear;
   const years = new Set();
   function clear() {

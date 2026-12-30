@@ -61,6 +61,19 @@ Each module seeds ADMIN_EMAILS once with at least two distinct school accounts. 
 
 After npm run build, run node tests/google-session.mjs to check the bundled Worker with synthetic Google identity keys and local D1. Run node --test tests/school-signin-browser.test.mjs to check the mobile workspace and deep links. For production verification, open one authorised module, switch to a second module without signing in again, and check that signing out ends both sessions on that browser.
 
+### Calendar roles
+
+Calendar permissions apply only to Calendar. Sign in again after a role change.
+
+* **User** can read the calendar published to teachers and propose events for review.
+* **Parent Calendar** (`parent-cal`) can choose which eligible events appear in the parent calendar and edit their parent titles and details. This role cannot change the school event, propose events, publish a year or sync Google calendars.
+* **Power User** can create, edit and delete school events in an existing year, manage parent entries and publish or hide a year for teachers.
+* **Administrator** also manages years, access, calendar settings and Google sync.
+
+In **Parent publishing**, choose **No** under **Clone to parent** to include an event. Enter the parent title and any details, choose **Apply changes**, then **Save**. To remove an entry from the parent calendar, open **Yes** and set **Audience** to **Staff**. The school event stays in place. Hidden events stay out of publication.
+
+Saving updates the shared draft. A Power User or Administrator must publish the changes before an Administrator can review and sync them to Google. See [Calendar editing](CALENDAR-EDITING.md) for the full workflow.
+
 ### Fortnight Split
 
 Each Plan lists every subject in saved order for P1 through P6. Weekly targets come from Subject Load. The fortnight target is twice the weekly load. Enter blank or 0 to 200 whole lesson blocks for Triple, Double and Single. An amber warning compares the weighted sum to the target. The two patterns are alternatives. Switching off preserves the independent fortnight pattern. Remarks allow 4000 characters. Excel identifies a row by Level / Subject, for example P1 EL. Use On or Off in Fortnight and leave the calculated totals blank when filling an empty template.

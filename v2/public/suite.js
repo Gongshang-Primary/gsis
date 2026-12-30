@@ -160,7 +160,7 @@ async function start() {
   status(
     !user.email
       ? 'Public view'
-      : { admin: 'Administrator', power: 'Power User', user: 'User' }[user.role],
+      : { admin: 'Administrator', power: 'Power User', 'parent-cal': 'Parent Calendar', user: 'User' }[user.role],
   );
   draw();
 }

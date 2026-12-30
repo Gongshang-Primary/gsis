@@ -47,7 +47,9 @@ function tagFields(current, row) {
 export function mount(root, ctx) {
   const board = panel(root, ctx.user.email),
     admin = ctx.user.role === 'admin',
-    editor = admin || ctx.user.role === 'power';
+    editor = admin || ctx.user.role === 'power',
+    parentEditor = editor || ctx.user.role === 'parent-cal',
+    canPropose = ctx.user.role === 'user';
   if (!document.querySelector('#calendar-styles')) {
     const link = el('link');
     link.rel = 'stylesheet';
@@ -114,7 +116,7 @@ export function mount(root, ctx) {
     }
   }
   function renderDraftActions() {
-    if (!editor) return;
+    if (!parentEditor) return;
     const controls = el('div', null, 'cal-local');
     const label = el('small', draft.dirty
       ? 'Unsaved · ' + draft.changedYears.join(', ')
@@ -476,10 +478,10 @@ export function mount(root, ctx) {
       'Weekly view',
       'Stats',
       'Glossary',
-      ...(editor ? ['Parent publishing'] : []),
+      ...(parentEditor ? ['Parent publishing'] : []),
       'Parent view',
       ...(ctx.data.calendars ? ['Google calendars'] : []),
-      editor ? 'Submissions' : 'My submissions',
+      ...(editor ? ['Submissions'] : canPropose ? ['My submissions'] : []),
       ...(editor ? ['Published'] : []),
       ...(admin ? ['Year setup', 'Conditional Formatting'] : []),
     ];
@@ -622,7 +624,7 @@ export function mount(root, ctx) {
     const canEdit = editor && (admin || !!years[year]);
     let filteredDate;
     if (tab === 'Events') {
-      if (!editor) tools.append(button('Propose event', () => propose(filteredDate), 'primary'));
+      if (canPropose) tools.append(button('Propose event', () => propose(filteredDate), 'primary'));
       if (canEdit)
         tools.append(button('Add event', () => editEvent(ctx.data.years?.[year] || current, null, filteredDate), 'primary'));
       tools.append(
@@ -654,7 +656,7 @@ export function mount(root, ctx) {
           save,
           onAdd: canEdit
             ? (date, lane, shift) => editEvent(ctx.data.years?.[year] || current, null, date, lane, shift)
-            : !editor
+            : canPropose
               ? propose
               : null,
           onEdit: (row) => editEvent(ctx.data.years?.[year] || current, row),
