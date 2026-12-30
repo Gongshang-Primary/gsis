@@ -275,10 +275,12 @@ export function mount(root, ctx) {
       lane,
       audience: 'Staff',
     };
-    if (row?.hidden) fields.push(['hidden', 'Keep hidden from publication', 'checkbox']);
+    fields.push(['hidden', 'Keep hidden from publication', 'checkbox']);
     const inputs = form(
       row ? 'Edit event' : 'Add event', fields, initial,
       (v) => save((y) => {
+        // Do not unhide other occurrences when editing a visible series member.
+        if (!v.hidden && !row?.hidden) delete v.hidden;
         v.notes = editedNotes(row, v.notes);
         y.events = editOccurrences(y.events, year, row, v, repeat.read());
       }),
@@ -415,7 +417,7 @@ export function mount(root, ctx) {
                 'Parent event',
                 [
                   ['audience', 'Audience', ['Staff', 'Staff and parents']],
-                  ['parentText', 'Parent title'],
+                  ['parentText', 'Parent title', 'text', { maxLength: 500 }],
                   ['parentDetails', 'Parent details', 'area', { maxLength: 2000, rows: 4 }],
                 ],
                 {
@@ -427,6 +429,7 @@ export function mount(root, ctx) {
                   save((y) => {
                     const entry = y.events.find((item) => item.id === e.id);
                     if (v.audience === 'Staff') v.parentText = v.parentDetails = '';
+                    else if (!v.parentText) throw Error('Enter the parent event title.');
                     Object.assign(entry, v);
                   }),
                 'Apply changes',

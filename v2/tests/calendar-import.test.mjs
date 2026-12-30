@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { editOccurrences } from '../public/calendar-series.js';
 import { importDraft, eventNotes, editedNotes } from '../public/calendar-import.js';
 import { calendarDays } from '../public/suite-calendar-grid.js';
 import { feed } from '../public/suite-calendar-google.js';
@@ -98,4 +99,21 @@ test('Calendar keeps legacy year markers private and preserves editor text and m
     assert.equal(eventNotes({ notes: text }), text);
   }
   assert.equal(editedNotes(undefined, 'New note'), 'New note');
+});
+
+test('converting and extending imported events keeps venues private across publication', () => {
+  const entry = prepare(source, true);
+  const row = entry.events[1];
+  const { id, staffVenueOnly, ...fields } = row;
+  const rule = { start: row.start, frequency: 'weekly', interval: 1, count: 2 };
+  let events = editOccurrences([row], '2027', row, fields, rule);
+  for (const count of [2, 3]) {
+    if (count === 3) events = editOccurrences(events, '2027', events[0], fields, { ...rule, count });
+    assert.equal(events.length, count);
+    assert.equal(events[0].id, id);
+    const draft = apply({ years: { 2027: { ...entry, events } } }, {}, admin);
+    const year = view(apply({ publishYear: '2027', visible: true }, draft, admin), reader).years[2027];
+    assert.deepEqual(feed(year, 'school', '2027').map(e => e.location), Array(count).fill('Staff room'));
+    assert.deepEqual(feed(year, 'parent', '2027').map(e => e.location), Array(count).fill(''));
+  }
 });
