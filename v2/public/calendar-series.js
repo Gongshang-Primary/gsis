@@ -106,6 +106,8 @@ export function editOccurrences(events, year, row, values, rule = null) {
     const end = start + (!existing || resize ? span : duration(existing, year));
     const event = {
       ...(existing ? { ...existing, ...changes } : values),
+      // New slots inherit the import restriction even though the editor omits it.
+      ...(!existing && row?.staffVenueOnly && { staffVenueOnly: true }),
       id: prior?.id || crypto.randomUUID(),
       start: iso(start), end: iso(end),
       seriesId, recurrence: rule, occurrenceDate: date,

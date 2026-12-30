@@ -385,6 +385,9 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
   await click('Parent publishing');
   await click('No');
+  await fill('Parent title', '   ');
+  await click('Apply changes');
+  await page.getByText('Enter the parent event title.', { exact: true }).waitFor();
   await fill('Parent title', 'Reading days');
   await fill('Parent details', 'Bring a book');
   await click('Apply changes');
@@ -431,4 +434,28 @@ test('Weekly leaves a future year selected without marking a false today', async
   const { page, field } = await boot('calendar', t, { years }, 'admin', '2026-12-30T00:00:00Z');
   assert.equal(await field('Week containing').inputValue(), '2027-01-01');
   assert.equal(await page.locator('.cal-cell[aria-current="date"]').count(), 0);
+});
+
+test('an editor can hide and restore an event without deleting it', async (t) => {
+  const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'Tentative assembly');
+  await field('Keep hidden from publication').check();
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish');
+  await click('Show to teachers');
+  await click('Published');
+  assert.doesNotMatch(await page.locator('tbody').innerText(), /Tentative assembly/);
+  await click('Events');
+  await click('Edit');
+  await field('Keep hidden from publication').uncheck();
+  await click('Apply changes');
+  await click('Save');
+  await click('Publish changes');
+  await click('Show to teachers');
+  await click('Published');
+  assert.match(await page.locator('tbody').innerText(), /Tentative assembly/);
+  assert.deepEqual(errors, []);
 });
