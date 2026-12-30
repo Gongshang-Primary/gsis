@@ -116,6 +116,8 @@ test('Events and Weekly stage drops without a network save, including the keyboa
     window.calendar = ctx;
     mount(document.querySelector('main'), ctx);
   }, current);
+  await expect(page.locator('main')).toHaveAttribute('data-view', 'weeks');
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
   const events = () => page.evaluate(() => window.calendar.data.years[2027].events);
   const cell = (day, lane = '') =>
     '.cal-cell[data-date="2027-01-' + day + '"]' + (lane ? '[data-lane="' + lane + '"]' : '');

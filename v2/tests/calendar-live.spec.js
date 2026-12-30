@@ -38,6 +38,7 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
   await button(first, 'Events').click();
 
   await second.goto(path);
+  await button(second, 'Events').click();
   await selectedYear(second).selectOption(year);
   for (const page of [first, second]) await expect(selectedYear(page)).toHaveValue(year);
 
@@ -78,6 +79,7 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
 
     // Check persistence independently while the second user's unsaved draft is still open.
     await first.reload();
+    await button(first, 'Events').click();
     await selectedYear(first).selectOption(year);
     await expect(row(first, title)).toContainText('Hall');
     await expect(row(first, title)).toContainText('Bring worksheets');
@@ -127,6 +129,7 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Publish year');
   await save(page, 'Publish');
   await page.reload();
+  await click('Events');
   await selectedYear(page).selectOption(year);
   await expect(button(page, note)).toHaveText('Staff reminder');
   const cards = page.locator('.cal-event').filter({ hasText: '[CCA] Football' });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importDraft } from '../public/calendar-import.js';
+import { importDraft, eventNotes, editedNotes } from '../public/calendar-import.js';
 import { calendarDays } from '../public/suite-calendar-grid.js';
 import { snapshot } from '../public/suite-calendar-policy.js';
 import { feed } from '../public/suite-calendar-google.js';
@@ -78,4 +78,25 @@ test('rejects repeat imports, overlapping terms, wrong years and invalid rows be
     assert.throws(() => prepare(next, true), /Event 2/);
   }
   assert.equal(blank.events.length, 0);
+});
+
+test('Calendar keeps legacy year markers private and preserves editor text and metadata', () => {
+  const marker = '[[GSPS_YEAR_STRUCTURE:TERM_WEEK:T1W1]]';
+  const instruction = 'Generated automatically from Year Setup. Rerun the term/vacation generator to update this event.';
+  const header = marker + '\r\n' + instruction;
+  const notes = header + '\r\nBring folders\nMeet at reception';
+  const entry = prepare({ ...source, events: [{ ...source.events[0], notes }] });
+  const [event] = entry.events;
+  assert.equal(event.notes, notes);
+  assert.equal(eventNotes(event), 'Bring folders\nMeet at reception');
+  assert.equal(editedNotes(event, eventNotes(event)), notes);
+  assert.equal(editedNotes(event, 'Updated'), header + '\nUpdated');
+  assert.equal(editedNotes(event, ''), header);
+  assert.equal(eventNotes({ notes: header }), '');
+  assert.equal(eventNotes({ notes: '[[GSPS_YEAR_STRUCTURE:VACATION:V1]]' }), '');
+  assert.equal(eventNotes({ notes: marker + '\nKeep this message' }), 'Keep this message');
+  for (const text of [instruction, 'Read ' + marker, '[[OTHER:term]]', 'Generated automatically from Year Setup.']) {
+    assert.equal(eventNotes({ notes: text }), text);
+  }
+  assert.equal(editedNotes(undefined, 'New note'), 'New note');
 });

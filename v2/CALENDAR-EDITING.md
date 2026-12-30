@@ -1,5 +1,7 @@
 # Editing the V2 calendar
 
+Calendar opens in Weekly view. Select Events for the daily grid or list. Event notes show editor text only. V2 keeps imported week and vacation markers in the draft and hides the generator instructions in the editor, grid, list and Excel export. Daily planning notes are unchanged.
+
 Drag a card to move it in Events or Weekly view. Hold Ctrl or Option to copy. The arrow beside a card opens Move or copy for keyboard, touch and longer moves. A copy is an independent event. Moving a single occurrence preserves its link to the series.
 
 Choose Daily, Weekly or Custom weekdays in the event editor. Use a positive interval and either a count or an inclusive end date. A series stays within one calendar year. Edits default to one occurrence. Choose Entire series to edit all remaining occurrences. Check the preview for any removed dates. Deleting one leaves the other dates intact.

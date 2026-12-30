@@ -1,5 +1,20 @@
 import { button, el, modal } from './ui.js';
 
+// v0.9 prepended this private block to generated week and vacation events.
+// Keep it in the stored note, including for years imported before this change.
+const structureHeader = /^\[\[GSPS_YEAR_STRUCTURE:(?:TERM_WEEK|VACATION):[^\]\r\n]+\]\](?:\r?\nGenerated automatically from Year Setup\. Rerun the term\/vacation generator to update this event\.)?(?=\r?\n|$)/;
+export function eventNotes({ notes = '' }) {
+  return notes.startsWith('[[GSPS_YEAR_STRUCTURE:') ? notes.replace(structureHeader, '').trim() : notes;
+}
+export function editedNotes(row, text) {
+  const header = row?.notes?.match(structureHeader)?.[0];
+  if (!header) return text;
+  if (text === eventNotes(row)) return row.notes;
+  const result = text ? header + '\n' + text : header;
+  if (result.length > 2000) throw Error('Shorten the event notes to fit the imported event.');
+  return result;
+}
+
 // Accept only the fields of a planning year. Never import a publication,
 // Google IDs, staff identities, access settings or synchronisation state.
 export function importDraft(year, current, json, parents = false) {
