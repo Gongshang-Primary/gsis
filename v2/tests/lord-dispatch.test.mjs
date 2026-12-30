@@ -135,6 +135,7 @@ test('legacy equipment saves with no messaging settings keep the same email queu
   const run = (query, values = []) => ({
     bind: (...args) => run(query, args),
     first: async () => db.prepare(query).get(...values),
+    all: async () => ({results:db.prepare(query).all(...values)}),
     execute: () => {
       const statement = db.prepare(query);
       if (statement.columns().length) return { results: statement.all(...values) };
@@ -258,4 +259,39 @@ test('an unverified catalogue, shared phone or unapproved missing-photo workflow
   put({ ...booked, date: '2027-01-04', from: '09:00', to: '11:00', notice: { whatsapp: 'Skipped' } });
   await dispatchLord(school, send, now + 120000);
   assert.equal(calls.length, 0);
+});
+
+test('closing summary goes once to enabled Telegram and verified OVERLORD admins, never during UAT',async t=>{
+  const {notifyEvening}=await import('../server/lord-dispatch.mjs');
+  const {school,calls,send,put}=setup(t);
+  put({...overdue,sweepDay:'2027-01-04',status:'Returned'});
+  await notifyEvening(school,1,send,now);
+  assert.equal(calls.length,0);
+  school.env.LORD_EVENING_CLOSE='true';
+  await notifyEvening(school,1,send,now);
+  await notifyEvening(school,1,send,now);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].payload.template.name,'lord_force_close_v18');
+  assert.equal(calls[1].payload.to,'6580000001');
+  school.env.LORD_UAT_ONLY='true';
+  await notifyEvening(school,1,send,now+86400000);
+  assert.equal(calls.length,2);
+});
+
+test('daily duty reminder reaches only the same day ad hoc collector once on an imported loan', async t => {
+  const {school, sql, put, calls, send} = setup(t);
+  school.env.LORD_ADHOC_LINKS_READY = 'true';
+  sql.exec('CREATE TABLE lord_adhoc(booking TEXT,action TEXT,name TEXT,mobile TEXT)');
+  const loan = {...overdue, collectedBy:'Ad hoc', to:'10:05', notifyV2:{reliefDay:'2027-01-04'}};
+  for (const b of [loan, {...loan,id:'old',notifyV2:{reliefDay:'2027-01-03'}},
+    {...loan,id:'landline',mobile:'61234567'}, {...loan,id:'wrongday',collectedAt:new Date(now-86400000).toISOString()},
+    {...loan,id:'closed',status:'Returned'}, {...loan,id:'legacy',notifyV2:undefined}]) {
+    put(b);
+    sql.exec('INSERT INTO lord_adhoc VALUES(?,?,?,?)',b.id,'collect','Relief',b.mobile||'81234567');
+  }
+  await dispatchLord(school,send,now);
+  await dispatchLord(school,send,now+60000);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].payload.to,'6581234567');
+  assert.match(JSON.stringify(calls[0].payload),/bookingId=late&flow=adhoc-return/);
 });

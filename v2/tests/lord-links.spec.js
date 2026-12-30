@@ -38,7 +38,7 @@ test('marked links select one owned booking, with no automatic declaration or ca
     if (own) {
       await expect(list).toContainText('Cart one');
       await expect(list).toContainText('WhatsApp · Accepted');
-      await expect(list.getByRole('button', { name: status === 'Booked' ? 'Collect' : 'Return' })).toBeVisible();
+      await expect(list.getByRole('button', { name: status === 'Booked' ? 'Collect' : 'Return', exact: true })).toBeVisible();
       if (flow === 'return' && status === 'Booked') await expect(list).toContainText('Return is unavailable');
     } else await expect(list).toHaveText('No matching records.');
     await expect(page.getByRole('dialog')).toHaveCount(0);

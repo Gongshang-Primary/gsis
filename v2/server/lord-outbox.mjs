@@ -37,7 +37,7 @@ export function summaries(db) {
       `SELECT booking,type,MAX(CASE
     WHEN status='review' OR (status='claimed' AND claimed<=?) THEN 3 WHEN status='cancelled' THEN 2
     WHEN status='done' THEN 0 ELSE 1 END) AS pending
-    FROM lord_outbox GROUP BY booking,type`,
+    FROM lord_outbox o WHERE status!='cancelled' OR NOT EXISTS (SELECT 1 FROM lord_outbox newer WHERE newer.booking=o.booking AND newer.type=o.type AND newer.rowid>o.rowid) GROUP BY booking,type`,
     )
     .bind(Date.now() - lease);
 }
@@ -94,10 +94,15 @@ async function digest(jpeg) {
 }
 
 export async function photoJobs(command, booking, event) {
-  const required = booking.items.filter((item) => Number(command[item.id]) > 0);
+  const returning = command.action==='return';
+  const required = booking.items.filter(item => Number(command[item.id]) > 0 ||
+    (returning && item.out > item.returned));
+  for (const key of ['styluses','headphones']) {
+    if (command.accessories?.[key]>0) required.push({id:key,name:key});
+  }
   const proofs = command.proofs;
-  const problem = () => new Problem('Attach one photo per device group with a positive quantity, up to 12.');
-  if (!Array.isArray(proofs) || !required.length || required.length > 12 || proofs.length !== required.length)
+  const problem = () => new Problem('Attach one photo per device group with a positive quantity, up to 22.');
+  if (!Array.isArray(proofs) || !required.length || required.length > 22 || proofs.length !== required.length)
     throw problem();
   const session = 'LORD-' + booking.id.replaceAll('-', '').slice(0, 12).toUpperCase();
   const phase = command.action === 'collect' ? 'loan' : 'return';
@@ -114,7 +119,7 @@ export async function photoJobs(command, booking, event) {
       sha256 = await digest(jpeg);
     const name = item.name.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60);
     const filename =
-      [session, phase, booking.items.indexOf(item) + 1, name, stamp, event.id.slice(0, 8).toUpperCase()].join(
+      [session, phase, booking.items.includes(item) ? booking.items.indexOf(item)+1 : item.id, name, stamp, event.id.slice(0, 8).toUpperCase()].join(
         '_',
       ) + '.jpg';
     jobs.push({ booking: booking.id, type: 'photo', payload: { session, filename, jpeg, sha256 } });

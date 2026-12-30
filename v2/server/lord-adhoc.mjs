@@ -1,3 +1,4 @@
+import { requestReceipt } from './lord-request.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { apply } from './suite-equipment.mjs';
 import { photoJobs } from './lord-outbox.mjs';
@@ -43,7 +44,7 @@ function summary(b, ref) {
 
 function present(b, revision, ref) {
   const items = b.items.map(({ id, name, capacity, out, returned }) => ({ id, name, capacity, out, returned }));
-  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items } };
+  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items, styluses: !!b.styluses, headphones: !!b.headphones, accessories: b.accessories } };
 }
 
 // As on the public board, class and subject help identify a booking. Do not
@@ -52,7 +53,10 @@ function label(value) {
   return typeof value === 'string' && !/@|(?:\d[ ()-]*){8}/.test(value) ? value : '';
 }
 
-export async function handoff(db, body, contact, commit) {
+export async function handoff(db, body, contact, commit, dutyReminders = false) {
+  const receipt = ['collect', 'return'].includes(body.action)
+    ? await requestReceipt(db, body, 'adhoc:' + contact.mobile) : null;
+  if (receipt?.replay) return receipt.response;
   const day = today();
   const direct = body.action !== 'list' && uuid(body.ref);
   const selects = [
@@ -66,7 +70,7 @@ export async function handoff(db, body, contact, commit) {
       .bind(day, day, contact.mobile, direct ? body.ref : null, direct ? body.ref : null),
   ];
   if (body.action === 'collect')
-    selects.push(db.prepare("SELECT record FROM equipment_bookings WHERE status='Collected'"));
+    selects.push(db.prepare("SELECT record FROM equipment_bookings WHERE status='Collected' OR json_extract(record,'$.unverifiedClosure')=1 OR json_extract(record,'$.unverifiedReturn')=1"));
   const [version, matches, outstanding] = await db.batch(selects);
   const { revision } = version.results[0];
   const options = await Promise.all(matches.results.map(async row => {
@@ -91,7 +95,11 @@ export async function handoff(db, body, contact, commit) {
   if (!qty || typeof qty !== 'object' || Array.isArray(qty) ||
       Object.keys(qty).some(key => !b.items.some(i => i.id === key)))
     throw new Problem('Check the device quantities.');
-  const command = { id: b.id, action: body.action, proofs: body.proofs };
+  const command = {
+    id: b.id, action: body.action, proofs: body.proofs, requestId: body.requestId,
+    accessories: body.accessories, issue: body.issue, issueNotes: body.issueNotes, comments: body.comments,
+    correctTrolleyDeclaration: body.correctTrolleyDeclaration, sameOrientationDeclaration: body.sameOrientationDeclaration,
+  };
   for (const item of b.items) {
     const n = Object.hasOwn(qty, item.id) ? qty[item.id] : 0;
     if (!Number.isInteger(n) || n < 0 || Object.hasOwn(command, item.id))
@@ -105,8 +113,14 @@ export async function handoff(db, body, contact, commit) {
   // event to the borrower or use an unverified name as a staff identity.
   try { apply(command, data, { role: 'handoff', email: 'Ad hoc' }, 'lord'); }
   catch (error) { throw new Problem(error.message); }
+  // Anchor the duty to this successful collection, even on an imported reservation.
+  // Do not turn on receipts or any other historic booking messages.
+  if (command.action === 'collect' && dutyReminders && !b.notifyV2?.uat)
+    b.notifyV2 = { ...b.notifyV2, reliefDay: day };
   const jobs = await photoJobs(command, b, data.events[0]);
   if (today() !== day) throw unavailable();
+  const response = present(b, revision + 1, body.ref);
+  receipt?.attach(command, response);
   await commit(db, 'lord', revision, command, data, jobs, contact);
-  return present(b, revision + 1, body.ref);
+  return response;
 }

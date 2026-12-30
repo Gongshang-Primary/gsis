@@ -31,7 +31,7 @@ function receipt(b, borrower, creator) {
   const ref = 'Loan ' + b.id.slice(0, 8).toUpperCase();
   const cart = line(b.name);
   const day = line(b.date);
-  const backTimed = Date.parse(b.createdAt) > Date.parse(day + 'T' + b.from + ':00+08:00');
+  const backTimed = Date.parse(b.updatedAt || b.createdAt) > Date.parse(day + 'T' + b.from + ':00+08:00');
   const types = [...new Set((b.items ?? []).map((item) => line(item.name)).filter(Boolean))];
   return {
     subject: 'LORD booking confirmed: ' + cart + ' on ' + day,
@@ -48,6 +48,7 @@ function receipt(b, borrower, creator) {
       'Resource: ' + cart,
       'Device type: ' + (types.join(', ') || 'Not recorded'),
       'Requested quantity: ' + b.requested,
+      ...(b.headphones || b.styluses ? ['Accessories: ' + [b.headphones && 'Headphones', b.styluses && 'Styluses'].filter(Boolean).join(', ')] : []),
       'Date: ' + day,
       'Time: ' + b.from + ' to ' + b.to + ' (Singapore)',
       'Class or activity: ' + (line(b.className) || 'Not recorded'),
@@ -109,7 +110,7 @@ export function lordNotices({
   const person = borrower.person;
   const mobile = noticeDirectory(active)(owner, true);
   const expiresAt = Math.min(
-    Date.parse(b.createdAt) + 86400000,
+    Date.parse(b.updatedAt || b.createdAt) + 86400000,
     Date.parse(b.date + 'T' + b.to + ':00+08:00'),
   );
   let skipped;

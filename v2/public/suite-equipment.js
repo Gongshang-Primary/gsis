@@ -1,5 +1,6 @@
-import { bookingEmail, custodyPhotos, proofLabel } from './suite-lord-proof.js';
-import { button, el } from './ui.js';
+import { custodyFields } from './lord-custody-ui.js';
+import { bookingEmail, proofLabel } from './suite-lord-proof.js';
+import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
 import { loanReference, landing, loanList, bookingForm, bookingWhatsApp } from './suite-lord.js';
 import { dashboard, records } from './suite-overlord.js';
@@ -146,8 +147,10 @@ export function mount(root, ctx) {
     all = !lord,
     current,
     closed = false;
-  function go(next) {
-    tab = next;
+  let editing;
+  function go(next, booking) {
+    editing = booking;
+    tab = next === 'Home' ? first : next;
     status.textContent = '';
     draw();
     window.scrollTo(0, 0);
@@ -155,6 +158,11 @@ export function mount(root, ctx) {
   async function save(action, values) {
     await ctx.save({ ...values, action });
     if (closed) return;
+    if (action === 'editBooking') {
+      editing = undefined;
+      tab = 'Bookings';
+      all = true;
+    }
     if (action === 'book') {
       day = values.date;
       tab = values.owner === ctx.user.email ? 'Manage Bookings' : 'Bookings';
@@ -164,6 +172,8 @@ export function mount(root, ctx) {
     if (action === 'book') window.scrollTo(0, 0);
     status.textContent = {
       book: 'Booking confirmed.',
+      editBooking: 'Booking updated.',
+      declare: 'Declaration recorded.',
       collect: 'Collection recorded.',
       return: 'Return recorded.',
       cancel: 'Booking cancelled.',
@@ -171,6 +181,8 @@ export function mount(root, ctx) {
     }[action];
     if (action === 'collect' || action === 'return') {
       const receipt = ctx.data.bookings.find((b) => b.id === values.id);
+      if (action === 'return' && receipt?.status === 'Collected') status.textContent = 'Partial return recorded. Items remain outstanding.';
+      if (values.issue) status.textContent += ' Issue recorded.';
       const state = proofLabel(receipt?.proofStatus);
       if (state) status.textContent += ' Photos · ' + state;
     }
@@ -190,33 +202,31 @@ export function mount(root, ctx) {
       (v) => save('item', { ...v, id: row.id }),
     );
   }
-  function custody(b) {
-    const collect = b.status === 'Booked',
-      label = collect ? 'Collect' : 'Return';
-    let remaining = b.requested;
-    const defaults = {},
-      fields = b.items.map((i) => {
-        const max = collect ? i.capacity : i.out - i.returned;
-        defaults[i.id] = collect ? Math.min(max, remaining) : max;
-        remaining -= defaults[i.id];
-        return [i.id, i.name + ' · up to ' + max, 'number', { min: 0, max, required: true }];
+  async function custody(b) {
+    const collect = b.status === 'Booked';
+    const label = collect ? 'Collect' : 'Return';
+    const dialog = modal(label + ' · ' + b.name + ' · ' + loanReference(b));
+    const fields = el('fieldset');
+    dialog.add(el('p', b.date + ' · ' + b.from + ' to ' + b.to + ' · Requested ' + b.requested), fields);
+    try {
+      const form = await custodyFields(fields, b, ctx.user.email, ctx.proofEnabled === true);
+      if (closed) return;
+      dialog.submit(label, async () => {
+        const { quantities, ...declaration } = form.read();
+        fields.disabled = true;
+        try {
+          await save(collect ? 'collect' : 'return', { ...quantities, ...declaration, id: b.id });
+          await form.clear();
+        } finally { fields.disabled = false; }
       });
-    let photos;
-    const inputs = form(
-      label + ' · ' + b.name + ' · ' + loanReference(b),
-      fields,
-      defaults,
-      (v) => save(collect ? 'collect' : 'return', {
-        ...v, id: b.id, ...(photos ? { proofs: photos(v) } : {}),
-      }),
-      label,
-    );
-    if (ctx.proofEnabled === true && fields.length) photos = custodyPhotos(b.items, inputs);
+      dialog.show();
+    } catch (error) { status.textContent = error.message; }
   }
   function controls(b) {
     if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
     return actions(
       button(b.status === 'Booked' ? 'Collect' : 'Return', () => custody(b)),
+      ctx.user.role === 'admin' && b.status === 'Booked' && button('Edit booking', () => go('Book Devices', b)),
       b.status === 'Booked' &&
         button(
           'Cancel',
@@ -259,8 +269,8 @@ export function mount(root, ctx) {
     );
     const { items = [], events = [] } = ctx.data;
     if (home) return landing(area, ctx, go);
-    if (lord && tab === 'Book Devices') return bookingForm(area, ctx, { day, manager, save, go });
-    if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go });
+    if (tab === 'Book Devices' && (lord || editing)) return bookingForm(area, ctx, { day, manager, save, go, edit: editing });
+    if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go, save });
     if (!lord && tab === 'Dashboard') {
       current = dashboard(area, ctx, {
         day,
@@ -340,7 +350,11 @@ export function mount(root, ctx) {
         'balance',
         'Outstanding',
         null,
-        (b) => b.items?.map((i) => i.name + ' × ' + (i.out - i.returned)).join('\n') || '',
+        (b) => [
+          ...(b.items || []).map(i => i.name + ' × ' + (i.out - i.returned)),
+          ...Object.entries(b.accessories || {}).filter(([,v]) => v.out > v.returned)
+            .map(([name,v]) => name + ' × ' + (v.out - v.returned)),
+        ].join('\n'),
       ],
       ['notes', 'Notes'],
       ...(ctx.proofEnabled || ctx.data.bookings.some((b) => b.proofStatus)

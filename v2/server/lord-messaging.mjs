@@ -27,7 +27,7 @@ export function lordButtonSuffix(id, kind) {
 // The snapshot is a schema reference only. It cannot authorise a provider send.
 export function lordTemplateReady(template, kind) {
   if (!template || template.status !== 'APPROVED' || template.unsupported ||
-      (!flow.has(kind) && kind !== 'overdue')) return false;
+      (!flow.has(kind) && !['overdue','forceClose'].includes(kind))) return false;
   const expected = snapshotTemplates.find((t) => t.key === 'lord_' + kind);
   return !!expected && template.key === expected.key && template.name === expected.name &&
     template.language === expected.language && template.category === expected.category &&
@@ -37,22 +37,29 @@ export function lordTemplateReady(template, kind) {
 
 export function lordMessages({
   booking: b, contacts = [], admins = [], now = Date.now(),
-  schoolAgreement = false, teacherEnabled = false, followupsApproved = false,
+  relief, schoolAgreement = false, teacherEnabled = false, followupsApproved = false,
 }) {
   if (!b?.id || !b.notifyV2 || !['Booked', 'Collected'].includes(b.status)) return [];
-  const created = Date.parse(b.createdAt);
+  const created = Date.parse(b.updatedAt || b.createdAt);
   const start = Date.parse(b.date + 'T' + b.from + ':00+08:00');
   const end = Date.parse(b.date + 'T' + b.to + ':00+08:00');
   if (!(Number.isFinite(now) && now >= created && start < end)) return [];
   const collected = b.status === 'Collected';
   const collectedAt = Date.parse(b.collectedAt);
   const out = (b.items || []).reduce((sum, item) => sum + item.out - item.returned, 0);
-  if (collected && !(now >= collectedAt && out > 0)) return [];
+  const extras=Object.values(b.accessories || {}).reduce((sum,item)=>sum+item.out-item.returned,0);
+  if (collected && !(now >= collectedAt && (out > 0 || extras > 0))) return [];
 
   const whatsapp = b.notifyV2.whatsapp === true && schoolAgreement === true;
   const overdue = collected && now > end + 30 * minute;
   const telegram = overdue && b.notifyV2.telegram === true;
-  if (!whatsapp && !telegram) return [];
+  const duty = collected && collectorDay() && schoolAgreement === true && teacherEnabled === true &&
+    email(b.collectedBy) === 'ad hoc' && /^[89]\d{7}$/.test(relief?.mobile);
+  function collectorDay() {
+    return b.notifyV2.reliefDay === b.date && local(collectedAt).slice(0, 10) === b.date &&
+      local(now).slice(0, 10) === b.date;
+  }
+  if (!whatsapp && !telegram && !duty) return [];
   const owner = email(b.owner);
   const collector = email(b.collectedBy);
   const resolve = noticeDirectory(contacts);
@@ -70,16 +77,18 @@ export function lordMessages({
 
   // Teacher buttons require a verified V2 redirect. Followups also require
   // approved wording and a working response flow.
-  if (whatsapp && teacherEnabled === true) {
+  if ((whatsapp || duty) && teacherEnabled === true) {
     function teacher(kind, address, expiresAt) {
-      const person = mobile(address);
+      const adhoc = kind === 'returnReminder' && duty;
+      if (!adhoc && !whatsapp) return;
+      const person = adhoc ? {id:'adhoc',email:'ad hoc',name:label(relief.name),mobile:'65'+relief.mobile} : mobile(address);
       if (!person || now >= expiresAt) return;
       const common = { cart, devices_count: b.requested, class_group };
       const fields = kind === 'bookingSuccess'
         ? { booked_by: person.name, ...common, date: b.date, start_time: b.from, end_time: b.to }
         : { recipient_name: person.name, ...common, subject,
             ...(kind === 'collectReminder' && { start_time: b.from }) };
-      fields.booking_suffix = lordButtonSuffix(b.id, kind);
+      fields.booking_suffix = adhoc ? '?v2=1&bookingId='+encodeURIComponent(b.id)+'&flow=adhoc-return' : lordButtonSuffix(b.id, kind);
       add(kind, person, fields, expiresAt);
     }
     teacher('bookingSuccess', owner, Math.min(created + day, end));
@@ -90,7 +99,7 @@ export function lordMessages({
     } else {
       if (now >= end - 5 * minute) teacher('returnReminder', collector, end);
       if (followupsApproved === true && now >= end + 30 * minute)
-        teacher('returnFollowup', collector, end + day);
+        teacher('returnFollowup', owner, end + day);
     }
   }
   if (!overdue) return jobs;
@@ -129,7 +138,7 @@ export function lordMessages({
       'Cart: ' + cart, 'Booked by: ' + booked_by, 'Collected by: ' + collected_by,
       'Class or student group: ' + class_group, 'Subject: ' + subject,
       'Booking: ' + b.date + ' ' + booking_time, 'Actual collection: ' + collected_at,
-      'Devices out: ' + out, 'Overdue: ' + Math.floor((now - end) / minute) + ' minutes',
+      'Devices out: ' + out, 'Accessories out: '+extras, 'Overdue: ' + Math.floor((now - end) / minute) + ' minutes',
       'Booking ID: ' + b.id,
       contact ? 'Contact collector: https://wa.me/' + contact.mobile : 'Collector WhatsApp contact not found.',
     ].join('\n');

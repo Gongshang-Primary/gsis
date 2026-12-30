@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { apply } from '../server/suite-equipment.mjs';
+import { responseKind } from '../public/suite-lord.js';
+const teacher = { email: 'teacher@gsps.edu.sg', role: 'user' };
+const admin = { email: 'admin@gsps.edu.sg', role: 'admin' };
+const item = (id, cart) => ({ id, name: 'Tray ' + id, capacity: 14, cart, enabled: true, buffer: 30 });
+const data = () => ({ items: [item('A', 'Cart A'), item('B', 'Cart A'), item('C', 'Cart B')], bookings: [], events: [] });
+const row = {
+  item: 'A', owner: teacher.email, requested: 14, className: 'Test group', subject: 'Science',
+  date: '2025-01-15', from: '07:30', to: '08:30', startPeriod: 1, endPeriod: 2,
+  styluses: true, headphones: false, notes: 'Test',
+};
+const command = (props = {}) => ({ action: 'book', requestId: crypto.randomUUID(), ...row, ...props });
+const next = { ...row, from: '08:30', to: '09:00', startPeriod: 3, endPeriod: 3 };
+test('batch shares one audit and reserves every trolley in each cart', () => {
+  const d = data(), cmd = command({ bookings: [row, { ...row, item: 'C', owner: admin.email }] });
+  apply(cmd, d, teacher, 'lord');
+  assert.deepEqual(d.bookings.map(b => b.items.length), [2, 1]);
+  assert.equal(d.events.length, 1);
+  assert.equal(d.events[0].requestId, cmd.requestId);
+  assert.deepEqual(d.events[0].bookingIds, d.bookings.map(b => b.id));
+  for (const b of d.bookings) {
+    assert.equal(b.owner, teacher.email);
+    assert.equal(b.backTimed, true);
+    assert.equal(b.styluses, true);
+    assert.equal(b.headphones, false);
+    assert.equal(b.endPeriod, 2);
+  }
+});
+test('invalid or conflicting batches do not partially mutate state', () => {
+  const d = data();
+  for (const bookings of [[], Array(13).fill(row), [row, { ...row, item: 'B' }], [row, next],
+    [row, { ...row, item: 'C', requested: 15 }], [row, null]]) {
+    assert.throws(() => apply(command({ bookings }), d, teacher, 'lord'));
+    assert.deepEqual(d, data());
+  }
+  for (const bad of [{ startPeriod: 0 }, { endPeriod: 4 }, { subject: ' ' }, { className: '' },
+    { headphones: 'false' }, { requested: false }, { requestId: 'bad' }, { date: '2025-02-29' }]) {
+    assert.throws(() => apply(command(bad), d, teacher, 'lord'));
+    assert.deepEqual(d, data());
+  }
+});
+test('only an administrator with a reason can shorten a buffer, never override an overlap', () => {
+  const d = apply(command(), data(), teacher, 'lord');
+  const overrideReason = 'Handed over directly';
+  assert.throws(() => apply(command({ ...next, overrideReason }), d, teacher, 'lord'), /buffer/);
+  assert.throws(() => apply(command({ ...next, overrideReason }), d, { ...admin, role: 'power' }, 'lord'), /buffer/);
+  assert.throws(() => apply(command(next), d, admin, 'lord'), /reason/);
+  assert.throws(() => apply(command({ overrideReason }), d, admin, 'lord'), /overlap/i);
+  apply(command({ ...next, overrideReason }), d, admin, 'lord');
+  assert.equal(d.bookings[1].bufferOverrideUsed, true);
+  assert.equal(d.bookings[1].overrideReason, overrideReason);
+  assert.match(d.events[1].detail, /directly/);
+});
+test('admin edit preserves the booking identity and provenance, ignores self and checks other reservations', () => {
+  const d = apply(command(), data(), teacher, 'lord');
+  apply(command({ item: 'C' }), d, teacher, 'lord');
+  const b = d.bookings[0];
+  b.sourceBookingId = 'legacy';
+  b.notice = { email: 'Sent', preview: 'Private message' };
+  const edit = command({ action: 'editBooking', id: b.id, subject: 'Math' });
+  assert.throws(() => apply(edit, d, teacher, 'lord'), /administrators/);
+  assert.throws(() => apply({ ...edit, item: 'C' }, d, admin, 'lord'), /overlap/i);
+  apply(edit, d, admin, 'lord');
+  const result = d.bookings[0];
+  assert.equal(result.id, b.id);
+  assert.equal(result.sourceBookingId, 'legacy');
+  assert.equal(result.createdAt, b.createdAt);
+  assert.equal(result.createdBy, teacher.email);
+  assert.equal(result.editedAt, d.events.at(-1).at);
+  assert.equal(result.subject, 'Math');
+  assert.equal(d.events.at(-1).before.receipt.email, 'Sent');
+  assert.doesNotMatch(JSON.stringify(d.events), /Private message/);
+  result.status = 'Collected';
+  assert.throws(() => apply(edit, d, admin, 'lord'), /uncollected/);
+});
+test('only the borrower sees the missing photo response after thirty Singapore minutes', () => {
+  const b = { ...row, status: 'Booked', collectedBy: admin.email };
+  const at = time => Date.parse(row.date + 'T' + time + ':00+08:00');
+  assert.equal(responseKind(b, teacher, at('07:59')), '');
+  assert.equal(responseKind(b, teacher, at('08:00')), 'collection');
+  assert.equal(responseKind(b, admin, at('08:00')), '');
+  b.status = 'Collected';
+  assert.equal(responseKind(b, admin, at('09:00')), '');
+  assert.equal(responseKind(b, teacher, at('08:59')), '');
+  assert.equal(responseKind(b, teacher, at('09:00')), 'return');
+  b.status = 'Returned';
+  assert.equal(responseKind(b, teacher, at('09:01')), '');
+});

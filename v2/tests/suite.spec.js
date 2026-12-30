@@ -32,7 +32,19 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
       await expect(page.locator('header')).toBeVisible();
       continue;
     }
-    await expect(page.locator('#content')).not.toBeEmpty({ timeout: 3500 });
+    if (link === '/v2/layout/') {
+      // With a published plan the campus map opens first. A fresh school
+      // opens the 3D viewer directly, with text inside the child document.
+      const viewer = page.getByRole('button', {name:'3D',exact:true});
+      const map = page.getByRole('button', {name:'Campus map',exact:true});
+      await expect(viewer).toBeVisible();
+      if (await map.getAttribute('aria-pressed') === 'true') {
+        await expect(page.locator('#content .layout-viewport svg').first()).toBeVisible();
+        await viewer.click();
+      }
+      await expect(viewer).toHaveAttribute('aria-pressed','true');
+      await expect(page.locator('#content iframe[title="School campus in 3D"]')).toBeVisible();
+    } else await expect(page.locator('#content'), 'Loaded ' + link).not.toBeEmpty({ timeout: 3500 });
     await page.getByRole('button', { name: 'Users', exact: true }).click();
     await expect(page.getByText('admin@gsps.edu.sg', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('second@gsps.edu.sg', { exact: true }).first()).toBeVisible();
@@ -82,13 +94,17 @@ test('equipment inventory, request, collection and return with restricted signag
   await post('lord', { ...b, from: '10:05', to: '11:00' }, r.revision, 400);
   const [a, c] = r.data.items.filter((i) => i.cart === 'Lab').map((i) => i.id),
     id = r.data.bookings.find((b) => b.name === 'Lab').id;
-  r = await post('lord', { action: 'collect', id, [a]: 11, [c]: 2 }, r.revision);
-  r = await post('lord', { action: 'return', id, [a]: 11, [c]: 1 }, r.revision);
+  await post('lord', { action: 'collect', id, [a]: 11, [c]: 2 }, r.revision, 400);
+  r = await post('lord', { action: 'collect', id, [a]: 10, [c]: 2 }, r.revision);
+  const placement = { correctTrolleyDeclaration: true, sameOrientationDeclaration: true };
+  await post('lord', { action: 'return', id, [a]: 10, [c]: 2 }, r.revision, 400);
+  await post('lord', { action: 'return', id, [a]: 10, [c]: 1, ...placement }, r.revision, 400);
+  r = await post('lord', { action: 'return', id, [a]: 10, [c]: 1, ...placement, issue: true, issueNotes: 'One tablet pending' }, r.revision);
   expect(r.data.bookings.find((b) => b.name === 'Lab').status).toBe('Collected');
   const display = await get('starlord');
   expect(display.data.bookings.find((b) => b.resource === 'Lab').resource).toBe('Lab');
   expect(display.data.bookings.find((b) => b.resource === 'Lab').owner).toBeUndefined();
   expect(JSON.stringify(display.data)).not.toContain('Private');
-  r = await post('overlord', { action: 'return', id, [a]: 0, [c]: 1 }, r.revision);
+  r = await post('overlord', { action: 'return', id, [a]: 0, [c]: 1, ...placement }, r.revision);
   expect(r.data.bookings.find((b) => b.name === 'Lab').status).toBe('Returned');
 });

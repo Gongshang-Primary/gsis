@@ -51,8 +51,11 @@ test('teacher windows use Singapore time, approved followups and current custody
   assert.deepEqual(kinds(collected, end), []);
   const [follow] = plan(collected, end + 30 * minute);
   assert.equal(follow.kind, 'returnFollowup');
-  assert.equal(follow.to, '65' + collector.mobile);
-  assert.equal(follow.fields.recipient_name, collector.name);
+  // Only the owner can make a missing-photo declaration. Return reminders
+  // remain addressed to the collector, including for delegated custody.
+  assert.equal(follow.to, '65' + owner.mobile);
+  assert.equal(follow.fields.recipient_name, owner.name);
+  assert.equal(plan(collected,end-minute).find(j=>j.kind==='returnReminder').to,'65'+collector.mobile);
   assert.equal(follow.expiresAt, end + 86400000);
   assert.deepEqual(kinds(collected, end + 30 * minute, { followupsApproved: false }), []);
   const older = { ...booked, createdAt: new Date(start - 86400000).toISOString() };
@@ -113,4 +116,10 @@ test('all eligible WhatsApp jobs render only exact approved contracts with corre
   }
   assert.equal(lordButtonSuffix('a&b', 'bookingSuccess'), '?v2=1&bookingId=a%26b&flow=view');
   assert.equal(lordTemplateReady(null, 'bookingSuccess'), false);
+});
+
+test('an accessory balance still triggers overdue escalation',()=>{
+  const jobs=plan({...collected,items:[{out:1,returned:1}],accessories:{headphones:{out:3,returned:1}}},end+31*minute);
+  assert.match(jobs.find(j=>j.channel==='telegram').text,/Accessories out: 2/);
+  assert.ok(jobs.some(j=>j.kind==='overdue' && j.channel==='whatsapp'));
 });

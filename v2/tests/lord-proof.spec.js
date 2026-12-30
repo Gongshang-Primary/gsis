@@ -121,13 +121,21 @@ test('LORD requires compressed proof per positive quantity and shows separate mo
   await record.getByRole('button', { name: 'Return', exact: true }).click();
   await modal.getByRole('spinbutton').last().fill('0');
   await expect(modal.getByText('Take photo')).toHaveCount(2);
-  await expect(modal.getByRole('button', { name: 'Take photo' })).toHaveCount(1);
+  await expect(modal.getByRole('button', { name: 'Take photo' })).toHaveCount(2);
+  await modal.getByLabel(/correct trolley in the same orientation/).check();
+  await modal.getByLabel('Describe the issue or missing items').fill('Trolley 1 is still in class.');
   await file(0).setInputFiles(small);
   await expect(preview(0)).toBeVisible();
   await submit('Return');
+  await expect(modal.getByRole('alert')).toContainText('Trolley 1');
+  expect(saves).toHaveLength(1);
+  await file(1).setInputFiles(small);
+  await expect(preview(1)).toBeVisible();
+  await submit('Return');
   await expect(record).toContainText('Photos · Stored');
   await expect(record).toContainText('Trolley 1 × 1');
-  expect(saves[1].proofs.map((p) => p.slot)).toEqual(['slot0']);
+  expect(saves[1].proofs.map((p) => p.slot)).toEqual(['slot0', 'slot1']);
+  expect(saves[1]).toMatchObject({ correctTrolleyDeclaration: true, sameOrientationDeclaration: true, issue: true });
   booking.proofStatus = 'Review';
   booking.notice.email = 'Review';
   await page.goto('/v2/lord/?bookingId=' + id + '&flow=view');
@@ -148,10 +156,10 @@ test('disabled proof keeps the existing custody command', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: 'Take photo' })).toHaveCount(2);
 });
 
-test('proof limit stops a thirteenth positive slot before save', async ({ page }) => {
-  const { saves } = await setup(page, true, 13);
+test('proof limit stops a twenty third positive slot before save', async ({ page }) => {
+  const { saves } = await setup(page, true, 23);
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Collect', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Maximum 12 photos');
+  await expect(dialog.getByRole('alert')).toContainText('Maximum 22 photos');
   expect(saves).toHaveLength(0);
 });
