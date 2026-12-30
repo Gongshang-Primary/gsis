@@ -5,7 +5,6 @@ import { calendarSettings, tagOptions, calendarFormatter } from './calendar-form
 import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
 import { relocatedEvent } from './calendar-move.js';
 import { calendarControls } from './suite-calendar-controls.js';
-import { disconnectCalendar } from './suite-calendar-google.js';
 import { button, el } from './ui.js';
 import {
   today,
@@ -818,7 +817,6 @@ export function mount(root, ctx) {
       root.classList.remove('calendar-app');
       delete root.dataset.view;
       yearBar.remove();
-      disconnectCalendar();
       board.destroy();
     },
   };

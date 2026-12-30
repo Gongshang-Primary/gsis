@@ -1,3 +1,4 @@
+import { calendarHelper, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
@@ -282,7 +283,11 @@ export class Suite {
         app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
-          : 'save',
+          : app === 'calendar' && ['start','finish'].includes(body.data.calendarControl?.action)
+            ? 'Helper sync ' + body.data.calendarControl.action + ' ' +
+              (previous.sync?.target || data.sync?.target) + ' ' + (previous.sync?.year || data.sync?.year) +
+              (body.data.calendarControl.action === 'finish' ? ' ' + body.data.calendarControl.completed + '/' + previous.sync.count : '')
+            : 'save',
       );
       return {
         revision: revision + 1,
@@ -384,6 +389,11 @@ export async function suiteRequest(school, request, identity, app, action) {
       (sessionId && school.lookupSession(sessionId, app)?.email !== user.email)
     )
       return fail('Session expired.', 401);
+    if (app === 'calendar' && action === 'helper' && body)
+      return json(await calendarHelper(school, identity, request, body));
+    if (app === 'calendar' && action === 'save' && body?.data?.calendarControl &&
+        body.data.calendarControl.action !== 'settings')
+      return fail('Reload Calendar to use Helper sync.', 409);
     if (apps[app] === equipment && action !== 'members')
       return json(await equipmentRequest(school, app, action, user, body, sessionId));
     if (app === 'roster' && action === 'whatsapp' && body) {
@@ -393,6 +403,8 @@ export async function suiteRequest(school, request, identity, app, action) {
     const result = school.ctx.storage.transactionSync(() =>
       school.suite.run(app, action, user, body),
     );
+    if (app === 'calendar' && action === 'state' && setupAllowed(school.env,user))
+      result.helperSetup = true;
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
     return json(result);

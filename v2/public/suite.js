@@ -31,7 +31,7 @@ async function api(action, body) {
     body
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(action === 'helper' ? { 'X-Requested-With': 'XMLHttpRequest' } : {}) },
           body: JSON.stringify(body),
         }
       : {},
@@ -115,6 +115,10 @@ async function start() {
   );
   let page;
   if (app === 'calendar') {
+    if (state.helperSetup && location.hash === '#helper') {
+      const { helperSetup } = await import('./calendar-helper-setup.js');
+      return helperSetup(root, ctx, api);
+    }
     const { liveCalendar } = await import('./calendar-live.js');
     ctx.save = liveCalendar(ctx, api, () => page?.refresh?.());
     const signOut = logout.onclick;
@@ -142,6 +146,12 @@ async function start() {
         el('h1', access ? 'Users' : label),
         button('Refresh', () => location.reload()),
       );
+      if (app === 'calendar' && state.helperSetup)
+        bar.append(button('Helper setup', () => {
+          if (ctx.calendarDraft.dirty) return status('Save or discard changes first.');
+          location.hash = 'helper';
+          location.reload();
+        }));
       if (user.role === 'admin')
         bar.append(button(access ? 'Back to ' + label : 'Users', () => draw(!access)));
     }

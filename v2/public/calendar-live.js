@@ -158,6 +158,24 @@ export function liveCalendar(ctx, api, redraw) {
     }
   });
   connect();
+  ctx.helperSync = async (body) => {
+    if (draft.dirty || saving) throw Error('Finish saving local changes first.');
+    saving = true;
+    try {
+      const result = await api('helper', { ...body, expectedActor: ctx.user.email, revision: ctx.revision });
+      if (body.operation === 'apply') {
+        const state = verify(await api('state'));
+        if (!draft.dirty && state.revision >= ctx.revision) {
+          ctx.data = state.data;
+          ctx.revision = state.revision;
+        }
+      }
+      return result;
+    } finally {
+      saving = false;
+      refresh();
+    }
+  };
   ctx.discardCalendar = async () => {
     if (saving) throw Error('Wait for the current save to finish.');
     saving = true;
