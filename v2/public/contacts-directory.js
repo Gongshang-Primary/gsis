@@ -461,20 +461,27 @@ export function renderDirectory(root, state, { status, temp = false }) {
     },
     ...dataColumns,
   ];
+  function available(c) {
+    return state.deploymentAvailable || !fromPlan.has(c.key);
+  }
+  async function copyColumn(c) {
+    if (!available(c) || !table.visibleColumns().includes(c)) return;
+    const values = table.visibleRows().map(c.value).filter(Boolean);
+    const lines = mailKeys.includes(c.key) ? [...new Set(values.filter(validEmail))] : values;
+    try {
+      if (lines.length) await navigator.clipboard.writeText(lines.join('\n'));
+      status(lines.length ? 'Copied ' + lines.length + ' values.' : 'No values to copy.');
+    } catch {
+      status('Clipboard access blocked. Allow access and try again.');
+    }
+  }
   const copyButton = button('Copy column', () => {
     const { dialog, content } = panel('Copy column');
-    for (const c of table.visibleColumns().filter((c) => c.value))
+    for (const c of table.visibleColumns().filter((c) => c.value && available(c)))
       content.append(
-        button(c.label, async () => {
-          const values = table.visibleRows().map(c.value).filter(Boolean);
-          const lines = mailKeys.includes(c.key) ? [...new Set(values.filter(validEmail))] : values;
-          try {
-            if (lines.length) await navigator.clipboard.writeText(lines.join('\n'));
-            status(lines.length ? 'Copied ' + lines.length + ' values.' : 'No values to copy.');
-          } catch {
-            status('Clipboard access blocked. Allow access and try again.');
-          }
+        button(c.label, () => {
           dialog.close();
+          return copyColumn(c);
         }),
       );
     dialog.showModal();
@@ -482,12 +489,22 @@ export function renderDirectory(root, state, { status, temp = false }) {
   let records;
   function afterLayout(displayed, byRow) {
     records = byRow;
-    if (!state.deploymentAvailable)
-      for (const th of grid.querySelectorAll('th')) {
-        if (fromPlan.has(th.dataset.field)) th.firstChild.disabled = true;
+    for (const th of grid.querySelectorAll('th')) {
+      const key = th.dataset.field;
+      if (key === 'add') {
+        th.textContent = 'add';
+        continue;
       }
-    const add = grid.querySelector('th[data-field="add"]');
-    add.textContent = 'add';
+      if (view.hidden.includes(key)) continue;
+      const c = dataColumns.find((column) => column.key === key);
+      if (!available(c)) th.firstChild.disabled = true;
+      const copy = button('📋', () => copyColumn(c), 'column-copy');
+      copy.dataset.copy = key;
+      copy.title = 'Copy shown ' + c.label;
+      copy.setAttribute('aria-label', copy.title);
+      copy.disabled = !displayed.length || !available(c);
+      th.append(copy);
+    }
     const total = rows.filter((r) => settings.inactive || !r.inactive).length;
     count.textContent = displayed.length + ' of ' + total;
     empty.hidden = displayed.length > 0;
