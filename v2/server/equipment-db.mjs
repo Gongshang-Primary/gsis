@@ -1,6 +1,7 @@
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
 import { custodySchema, custodyWrite, handoffInput, handoff } from './lord-adhoc.mjs';
+import { publishedGroups } from './lord-groups.mjs';
 import { contacts } from './wa.mjs';
 import { bookingChannels, lordStatus, lordHistory, lordReadiness, receiptCheck } from './lord-dispatch.mjs';
 import { lordNotices } from './lord-notices.mjs';
@@ -215,6 +216,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
       if (school.v2Workspace && (app === 'starlord' || (role === 'user' && b.owner !== email)))
         b.id = b.id.slice(0, 8);
     }
+    if (school.v2Workspace && app === 'lord' && school.sql?.exec) result.groupChoices = publishedGroups(school.sql);
     return result;
   }
   const proofEnabled =

@@ -272,6 +272,31 @@ function input(form, label, type, value) {
   return field;
 }
 
+export function matchingGroups(choices, query) {
+  const normal = value => value.toLowerCase().replace(/\s+/g, '');
+  const term = normal(query);
+  return choices.filter(({ value, label }) =>
+    normal(value).includes(term) || normal(label).includes(term));
+}
+
+function suggestGroups(field, choices, form) {
+  field.placeholder = 'Search class or TG, or type your own';
+  field.autocomplete = 'off';
+  if (!choices?.length) return;
+  const list = el('datalist');
+  list.id = 'lord-published-groups';
+  form.append(list);
+  field.setAttribute('list', list.id);
+  const draw = () => list.replaceChildren(...matchingGroups(choices, field.value).map(({value, label}) => {
+    const option = el('option');
+    option.value = value;
+    option.label = label;
+    return option;
+  }));
+  field.addEventListener('input', draw);
+  draw();
+}
+
 export function bookingForm(area, ctx, { day, manager, go, save }) {
   const { items = [], bookings = [] } = ctx.data;
   const carts = availableCarts(items);
@@ -316,12 +341,13 @@ export function bookingForm(area, ctx, { day, manager, go, save }) {
   const from = input(details, 'Start', 'time', '08:00'),
     to = input(details, 'End', 'time', '09:00');
   const className = input(details, 'Class / TG or activity (public)', 'text', '');
+  suggestGroups(className, ctx.data.groupChoices, card);
   const subject = input(details, 'Subject (public)', 'text', '');
   className.required = subject.required = false;
   className.maxLength = subject.maxLength = 100;
   const publicInfo = el(
     'p',
-    'Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
+    'Choose a published Deploy class or TG, or type your own activity. Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
     'muted',
   );
   const notes = el('textarea'),

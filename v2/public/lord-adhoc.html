@@ -12,16 +12,17 @@
   <header><strong>LORD</strong> Gongshang Primary School</header>
   <main>
     <h1>Ad hoc relief teacher</h1>
-    <p>Collect or return devices for today’s booking. Use the same mobile number when you return them.</p>
     <form id="lookup" method="post" autocomplete="off">
       <fieldset>
-        <label>Booking ID
-          <input id="ref" required maxlength="100" autocapitalize="off" spellcheck="false" aria-describedby="help">
-        </label>
-        <small id="help">Open your private link or paste the full booking ID from the receipt. The short loan number won’t work.</small>
+        <p>Use your name and mobile number to collect or return devices. A staff member must book the devices first. Use the same number for collection and return.</p>
         <label>Your name<input id="teacher" required maxlength="100"></label>
         <label>Singapore mobile number<input id="mobile" required type="tel" maxlength="20" placeholder="8XXX XXXX"></label>
-        <button class="primary" disabled>Find booking</button>
+        <details id="shortcut">
+          <summary>Use a private booking link or ID instead of the list</summary>
+          <label>Booking ID<input id="ref" maxlength="100" autocapitalize="off" spellcheck="false" aria-describedby="help"></label>
+          <small id="help">Paste the full booking ID from the receipt or open the private link. Leave this blank to see the list.</small>
+        </details>
+        <button class="primary" disabled>Continue</button>
       </fieldset>
     </form>
     <section id="details" hidden></section>

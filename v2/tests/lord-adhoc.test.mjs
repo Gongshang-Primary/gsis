@@ -142,3 +142,61 @@ test('school user books for self without an admin role, ad hoc can never book', 
   school.reliefWindow.attempts.set('ref:'+ref,18);
   assert.equal((await reliefApi(school,req('https://school.test'))).status,429);
 });
+
+test('list includes all uncollected bookings today and no other dates or closed records', async t => {
+  const { call, put } = await setup(t);
+  const add = changes => put({ ...booking, id: crypto.randomUUID(), ...changes });
+  add({ name: 'Cart A', className: 'staff@example.com', subject: 'Mobile 8123 4567' });
+  add({ name: 'Cart Z', from: '07:00' });
+  add({ status: 'Cancelled' });
+  add({ status: 'Returned' });
+  add({ status: 'Collected' });
+  add({ date: '2001-01-01' });
+  add({ date: '2099-12-31' });
+  const list = { action: 'list', name: lookup.name, mobile: '65123456' };
+  const { bookings } = await call(list);
+  assert.deepEqual(bookings.map(b => b.name), ['Cart Z', 'Cart A', 'Cart X']);
+  assert.equal(bookings[2].reference, 'Loan ABCDABCD');
+  assert.equal(bookings[2].className, booking.className);
+  assert.equal(bookings[1].className, '');
+  assert.equal(bookings[1].subject, '');
+  assert.doesNotMatch(JSON.stringify(bookings), /@|8123 4567|Private notes|Test Collector|abcdabcd-|items|mobile|owner/i);
+  await assert.rejects(call({ ...list, mobile: '' }));
+  await assert.rejects(call({ ...list, name: '' }));
+});
+
+test('list selection preserves opaque reference and rechecks phase, contact and availability', async t => {
+  const { call } = await setup(t);
+  const list = { name: lookup.name, mobile: lookup.mobile, action: 'list' };
+  const selected = (await call(list)).bookings[0].ref;
+  assert.match(selected, /^sel:[a-f0-9]{32}$/);
+  const details = await call({ ...lookup, ref: selected });
+  assert.equal(details.booking.ref, selected);
+  assert.doesNotMatch(JSON.stringify(details), new RegExp(ref));
+  const result = await call({ ...collect, ref: selected });
+  assert.equal(result.booking.ref, selected);
+  await assert.rejects(call({ ...lookup, ref: selected }), { status: 403 });
+  assert.deepEqual((await call({ ...list, mobile: '91234567' })).bookings, []);
+  const pending = (await call(list)).bookings[0];
+  assert.equal(pending.status, 'Collected');
+  assert.notEqual(pending.ref, selected);
+  await assert.rejects(call({ ...back, ref: pending.ref, mobile: '91234567' }), { status: 403 });
+  await call({ ...back, ref: pending.ref });
+  const returned = await call({ ...back, revision: 2, ref: pending.ref });
+  assert.equal(returned.booking.status, 'Returned');
+  assert.deepEqual((await call(list)).bookings, []);
+});
+
+test('after midnight only the original relief mobile can find and return an outstanding loan', async t => {
+  const { call, db } = await setup(t);
+  await call(collect);
+  db.exec("UPDATE equipment_bookings SET day='2026-01-01', record=json_set(record,'$.date','2026-01-01')");
+  const list = { action: 'list', name: lookup.name, mobile: lookup.mobile };
+  const [pending] = (await call(list)).bookings;
+  assert.equal(pending.date, '2026-01-01');
+  assert.deepEqual((await call({ ...list, mobile: '91234567' })).bookings, []);
+  assert.equal((await call(lookup)).booking.status, 'Collected');
+  await assert.rejects(call({ ...back, mobile: '91234567' }), { status: 403 });
+  const result = await call({ ...back, ref: pending.ref, quantities: { [slot]: 2 } });
+  assert.equal(result.booking.status, 'Returned');
+});
