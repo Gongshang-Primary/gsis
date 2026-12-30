@@ -94,7 +94,9 @@ export function layout(root, ctx) {
       viewport.scrollLeft = 0;
     }),
   );
-  root.append(toolbar, viewport);
+  if (ctx.mapTools) ctx.mapTools.append(...toolbar.children);
+  else root.append(toolbar);
+  root.append(viewport);
   async function update() {
     const plan = ctx.plan;
     if (version === plan.revision) return;
@@ -148,6 +150,7 @@ export function viewer(root, ctx) {
     const doc = frame.contentDocument;
     const unavailable = doc?.querySelector('#error:not([hidden])');
     if (!unavailable && frame.contentWindow?.GSIS?.renderer) {
+      ctx.mountViewerTools?.(frame.contentWindow.GSIS.paths);
       ctx.status('3D campus loaded');
       return;
     }

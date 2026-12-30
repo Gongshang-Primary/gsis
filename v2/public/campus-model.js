@@ -1477,6 +1477,9 @@ const tour = {
   stalledFrames: 0,
   sampleFrames: 0,
 };
+// Layout moves this same select into the outer toolbar. Keep its live reference
+// so automatic quality changes (including Showcase) update the visible control.
+const qualitySelect = $('visualQuality');
 let visualQuality = 'cinematic',
   shadowDirty = true;
 const showcaseStops = [
@@ -1674,10 +1677,10 @@ function setupVisuals() {
 function setVisualQuality(value, persist = true) {
   visualQuality = ['cinematic', 'lite'].includes(value) ? value : 'balanced';
   if (!window.GSIS.effects) {
-    $('visualQuality').querySelector('option[value="cinematic"]').disabled = true;
+    qualitySelect.querySelector('option[value="cinematic"]').disabled = true;
     if (visualQuality === 'cinematic') visualQuality = 'balanced';
   }
-  $('visualQuality').value = visualQuality;
+  qualitySelect.value = visualQuality;
   renderer.shadowMap.enabled = false;
   skyLight.intensity = 1.9;
   sun.intensity = 1.65;
@@ -1846,7 +1849,7 @@ function bind() {
   };
 
   $('showcase').onclick = startShowcase;
-  $('visualQuality').onchange = (e) => setVisualQuality(e.target.value);
+  qualitySelect.onchange = (e) => setVisualQuality(e.target.value);
   document.addEventListener('pointermove', watchTourMouse);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pauseShowcase('Paused while this tab is inactive');

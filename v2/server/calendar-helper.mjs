@@ -45,7 +45,8 @@ function record(school, user, command) {
     });
   });
   school.calendarChanged(saved.revision);
-  return saved.data.sync;
+  // The Power User response intentionally omits the private lock.
+  if (command.action === 'start') return read(school).data.sync;
 }
 
 export async function calendarHelper(school, identity, request, body) {
@@ -55,8 +56,8 @@ export async function calendarHelper(school, identity, request, body) {
     assert(user.email && user.email === body.expectedActor &&
       sessionId && school.lookupSession(sessionId,'calendar')?.email === user.email,
       'Sign in to Calendar again.', 401);
-    if (body.operation !== 'connect') assert(user.role === 'admin' &&
-      school.suite.role('calendar',user.email) === 'admin', 'Administrator access required.', 403);
+    if (body.operation !== 'connect') assert(['admin', 'power'].includes(user.role) &&
+      school.suite.role('calendar',user.email) === user.role, 'Calendar editor access required.', 403);
   };
   verify();
   if (body.operation === 'connect') {
@@ -103,12 +104,18 @@ export async function calendarHelper(school, identity, request, body) {
     const id = crypto.randomUUID();
     for (const [k,r] of reviews) if (r.expires <= Date.now()) reviews.delete(k);
     reviews.set(sessionId,{id,year,target,revision,expires:Date.now()+300000,
-      normal:proof(selected(rows,false)),withRemoval:proof(selected(rows,true))});
+      normal:proof(selected(rows,false)),withRemoval:proof(selected(rows,true)),
+      individual:rows.map(row => proof([row]))});
     return {name,reviewId:id,rows:rows.map(r=>visible(r,target))};
   }
-  const items = selected(rows,remove);
-  assert(items.length && saved.expires > Date.now() &&
-    proof(items) === (remove ? saved.withRemoval : saved.normal),changed,409);
+  // Recheck the one reviewed event, including its original ETag. Never fall back
+  // to a full batch when the selection is invalid or the review has changed.
+  const single = Object.hasOwn(body, 'only');
+  const index = body.only;
+  if (single) assert(Number.isInteger(index) && index >= 0 && index < rows.length, changed, 409);
+  const items = selected(single ? [rows[index]] : rows, remove);
+  const expected = single ? saved.individual?.[index] : remove ? saved.withRemoval : saved.normal;
+  assert(items.length && saved.expires > Date.now() && proof(items) === expected, changed, 409);
   const count = items.length;
   const lock = record(school,user,{action:'start',calendarId,year,target,count});
   let completed = 0, error;
