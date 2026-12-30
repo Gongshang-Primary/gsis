@@ -5,6 +5,9 @@ import { excelButtons } from './excel.js';
 const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const roleName = (role) => roles[role] || 'No access';
 
+const deployAccess =
+  'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. They cannot see drafts, staff profiles, workload reports or history. Power Users can edit and publish plans. Admins also manage access.';
+
 function rolePicker(dialog, current, contacts, suite) {
   const label = el('label', current ? 'New role' : 'Role');
   const select = el('select');
@@ -21,7 +24,7 @@ function rolePicker(dialog, current, contacts, suite) {
         ? 'All school accounts can use Contacts. Power Users can view staff details.'
         : suite
           ? 'Access applies only to this module.'
-          : 'Only Admins and Power Users can open Deploy. The User role does not grant entry.',
+          : deployAccess,
       'muted',
     ),
   );
@@ -47,6 +50,7 @@ export function users(root, ctx) {
   }
   const suite = ctx.module && !['contacts', 'deploy'].includes(ctx.module);
   const contacts = ctx.module === 'contacts';
+  if (!contacts && !suite) root.append(el('p', deployAccess, 'muted'));
   const { members, history, revision } = ctx.state.access;
   const admins = members.filter((m) => m.role === 'admin').length;
   const controls = [];
