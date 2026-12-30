@@ -32,6 +32,9 @@ const boot = async (app, t) => {
 };
 test('Calendar can create, save, publish and switch views', async (t) => {
   const { page, click, fill, errors } = await boot('calendar', t);
+  await page.getByLabel('Week containing', { exact: true }).waitFor();
+  assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
+  await click('Events');
   await click('Add event');
   await fill('Event', 'Staff meeting');
   await click('Apply changes');
@@ -47,8 +50,36 @@ test('Calendar can create, save, publish and switch views', async (t) => {
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Staff meeting/);
   assert.deepEqual(errors, []);
 });
+test('Calendar hides legacy generator notes in the grid, list and editor', async (t) => {
+  const { page, click, field, fill, errors } = await boot('calendar', t);
+  await click('Events');
+  await click('Add event');
+  await fill('Event', 'T1W1');
+  const header = '[[GSPS_YEAR_STRUCTURE:TERM_WEEK:T1W1]]\n' +
+    'Generated automatically from Year Setup. Rerun the term/vacation generator to update this event.';
+  await fill('Planning notes', header);
+  await click('Apply changes');
+  await page.locator('.cal-event').waitFor();
+  assert.doesNotMatch(await page.locator('table').textContent(), /Event notes|GSPS_YEAR_STRUCTURE|Rerun/);
+  await click('Edit');
+  assert.equal(await field('Planning notes').inputValue(), '');
+  await fill('Planning notes', 'Bring folders');
+  await click('Apply changes');
+  await click('Save');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  for (const view of ['Grid', 'List']) {
+    if (view === 'List') await click('List');
+    const text = await page.locator('table').textContent();
+    assert.match(text, /Bring folders/);
+    assert.doesNotMatch(text, /GSPS_YEAR_STRUCTURE|Rerun/);
+  }
+  await click('Edit');
+  assert.equal(await field('Planning notes').inputValue(), 'Bring folders');
+  assert.deepEqual(errors, []);
+});
 test('Calendar repeats on selected days and edits one occurrence or the whole series', async (t) => {
   const { page, click, field, fill, errors } = await boot('calendar', t);
+  await click('Events');
   const year = await field('Calendar year').inputValue();
   const firstMonday = 1 + ((8 - new Date(year + '-01-01').getUTCDay()) % 7);
   const date = (offset) => year + '-01-' + String(firstMonday + offset).padStart(2, '0');
@@ -207,6 +238,7 @@ test('Calendar admin reviews a parent sync against a simulated Google account be
 
 test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {
   const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
   await click('Add event');
   assert.equal(await field('Parent details').isVisible(), false);
   await field('Audience').selectOption('Staff and parents');
@@ -246,6 +278,7 @@ test('Calendar toggles parent fields and exports parent details without editor n
 
 test('Calendar day cells, weekly rows, date search and parent publishing retain the same event', async (t) => {
   const { page, click, fill, field, errors } = await boot('calendar', t);
+  await click('Events');
   const year = await field('Calendar year').inputValue();
   const rows = page.locator('tbody tr');
   assert.equal(await rows.count(), new Date(Date.UTC(+year, 1, 29)).getUTCMonth() === 1 ? 366 : 365);

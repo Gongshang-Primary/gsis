@@ -3,6 +3,7 @@ import { planningNote, shiftLabel } from './calendar-days.js';
 import { button, el } from './ui.js';
 import { daysBetween, plusDays } from './suite-calendar-ui.js';
 import { dropLocation } from './calendar-move.js';
+import { eventNotes } from './calendar-import.js';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
@@ -208,7 +209,8 @@ export function calendarGrid({
           : 1 + daysBetween(event.start, day.id) + '/' + (1 + daysBetween(event.start, event.end));
       const details = [time(event), event.venue, progress].filter(Boolean);
       if (details.length) card.append(el('small', details.join(' · ')));
-      if (editor && event.notes && !weekly) card.append(el('small', event.notes, 'cal-mobile'));
+      const notes = editor && !weekly && eventNotes(event);
+      if (notes) card.append(el('small', notes, 'cal-mobile'));
       if (editor) {
         const wrap = el('div', null, 'cal-card');
         const move = button('↔', () => onDrop(event, null, patch), 'cal-move');
@@ -282,7 +284,7 @@ export function calendarGrid({
       },
       (d) => current.dayNotes?.[d.id] || '',
     ],
-    ...(editor && current.events.some((e) => e.notes)
+    ...(editor && current.events.some(eventNotes)
       ? [
           [
             'editorNotes',
@@ -290,7 +292,7 @@ export function calendarGrid({
             undefined,
             (d) =>
               d.events
-                .map((e) => e.notes)
+                .map(eventNotes)
                 .filter(Boolean)
                 .join('\n'),
           ],

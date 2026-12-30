@@ -1,5 +1,5 @@
 import { calendarDraft } from './calendar-draft.js';
-import { importYear } from './calendar-import.js';
+import { importYear, eventNotes, editedNotes } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
 import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
@@ -68,7 +68,7 @@ export function mount(root, ctx) {
     list = false,
     totals = false,
     lastView = '';
-  let tab = 'Events',
+  let tab = 'Weekly view',
     day = today();
   let year =
     Object.keys(ctx.data.years || {})
@@ -272,7 +272,7 @@ export function mount(root, ctx) {
       ...shiftFields(current),
       ...tagFields(current, row),
     );
-    const initial = row || {
+    const initial = row ? { ...row, notes: eventNotes(row) } : {
       shift,
       start: date,
       end: date,
@@ -283,6 +283,7 @@ export function mount(root, ctx) {
     const inputs = form(
       row ? 'Edit event' : 'Add event', fields, initial,
       (v) => save((y) => {
+        v.notes = editedNotes(row, v.notes);
         y.events = editOccurrences(y.events, year, row, v, repeat.read());
       }),
       'Apply changes',
@@ -760,6 +761,8 @@ export function mount(root, ctx) {
     }
     const options = {};
     if (editor && !parents && !published && (admin || years[year])) {
+      const notesIndex = fields.findIndex(([key]) => key === 'notes');
+      fields[notesIndex] = ['notes', labels.notes, undefined, eventNotes];
       fields.push([
         'actions',
         'Actions',
@@ -791,7 +794,7 @@ export function mount(root, ctx) {
               (e) => e.start === data.start && e.from === data.from && e.title === data.title,
             );
             if (matches.length > 1) throw Error('Ambiguous event ' + data.title);
-            if (matches.length) Object.assign(matches[0], data);
+            if (matches.length) Object.assign(matches[0], data, { notes: editedNotes(matches[0], data.notes) });
             else y.events.push({ id: crypto.randomUUID(), ...data });
           }
         });

@@ -56,6 +56,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   const field = (name) => page.getByLabel(name, { exact: true });
   const fill = (name, text) => field(name).fill(text);
   const state = () => page.evaluate(() => window.ctx.data);
+  await click('Events');
   const initial = await state();
   await fill('Find date', '04/01');
   await click('Planning note 2027-01-04');
