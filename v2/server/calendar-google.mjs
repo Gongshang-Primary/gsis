@@ -12,9 +12,10 @@ async function request(url, options, authorising = false) {
     const response = await fetch(url, {
       ...options,
       signal: AbortSignal.timeout(20000),
-      redirect: 'error',
+      redirect: 'manual',
       credentials: 'omit',
     });
+    if (response.status >= 300 && response.status < 400) throw new Problem(unconfirmed, 502);
     if (response.status === 429) throw new Problem('Google is busy. Wait and review again.', 429);
     if (!response.ok) {
       if (authorising || response.status === 401) throw new Problem(reconnect, 403);

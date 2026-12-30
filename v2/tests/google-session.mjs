@@ -10,6 +10,7 @@ const origin = 'https://gsis.example.invalid',
   staff = 'sample.person@gsps.edu.sg';
 // Use workerd's real fetch with a local transport. Node mocks alone cannot validate Worker options.
 const graphRequests = [];
+let helperExchanges = 0;
 const templates = JSON.parse(readFileSync(new URL('../server/wa-templates.json', import.meta.url)));
 const mf = new Miniflare(
   convertV4MiniflareOptions({
@@ -28,6 +29,16 @@ const mf = new Miniflare(
     d1Databases: ['EQUIPMENT'],
     serviceBindings: { ASSETS: (request) => new Response(new URL(request.url).pathname) },
     outboundService: (request) => {
+      if (request.url === 'https://oauth2.googleapis.com/token') {
+        helperExchanges++;
+        if (helperExchanges === 1) return Response.redirect('https://unexpected.invalid/', 307);
+        return Response.json({
+          access_token: 'synthetic-access', refresh_token: 'synthetic-refresh',
+          scope: 'openid email https://www.googleapis.com/auth/calendar.events',
+        });
+      }
+      if (request.url === 'https://www.googleapis.com/oauth2/v3/userinfo')
+        return Response.json({ email: staff, email_verified: true });
       if (request.url !== 'https://www.googleapis.com/oauth2/v3/certs') {
         const url = new URL(request.url);
         graphRequests.push([request.method, url.origin, url.pathname.split('/').pop()]);
@@ -245,6 +256,17 @@ try {
   assert.equal(helperState.googleClientId, 'local-test');
   assert.equal(helperState.helperSetup, true);
   assert.equal(helperState.helperClientId, 'helper-only');
+  const connectHelper = () => mf.dispatchFetch(origin + '/v2/calendar/api/helper', {
+    method: 'POST',
+    headers: { cookie: ordinary, origin, 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ expectedActor: staff, operation: 'connect', code: 'synthetic' }),
+  });
+  const redirected = await connectHelper();
+  assert.equal(redirected.status, 502);
+  assert.equal(helperExchanges, 1);
+  assert.doesNotMatch(await redirected.text(), /unexpected|synthetic/);
+  assert.deepEqual(await (await connectHelper()).json(), { connected: true });
+  assert.equal(helperExchanges, 2);
   assert.doesNotMatch(JSON.stringify(helperState), /synthetic-helper-secret/);
   assert.equal((await state(route('calendar'), auth)).helperClientId, undefined);
   assert.equal((await state(route('roster'), ordinary)).helperClientId, undefined);
