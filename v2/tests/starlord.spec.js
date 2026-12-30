@@ -74,6 +74,6 @@ test('School equipment is displayed on collection, late and return, without borr
   await expect(page.locator('.tile-media img').first()).toHaveAttribute('src', 'device-ipad.webp');
   await show('09:31', '.tile.late');
   await page.screenshot({ path: info.outputPath('active.png') });
-  await update('lord', { action: 'return', id, [item]: 7 });
+  await update('lord', { action: 'return', id, [item]: 7, correctTrolleyDeclaration: true, sameOrientationDeclaration: true });
   await show('09:35', '.past-card');
 });

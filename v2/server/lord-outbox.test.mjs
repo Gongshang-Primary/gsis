@@ -111,7 +111,10 @@ test('LORD queues one copy per address, suppresses duplicate saves and drops com
     (await db.prepare('SELECT count(*) n FROM lord_outbox WHERE payload IS NOT NULL').first()).n,
     0,
   );
-  await save(3, { action: 'return', id, [item]: 1, proofs: [proof] });
+  const partial = { action: 'return', id, [item]: 1, proofs: [proof],
+    correctTrolleyDeclaration: true, sameOrientationDeclaration: true };
+  await assert.rejects(save(3, partial), /issue|mismatch/);
+  await save(3, { ...partial, issue: true, issueNotes: 'One device pending.' });
   const returned = await claim();
   assert.equal(returned.session, photo.session);
   assert.match(returned.filename, /_return_1_/);
@@ -163,7 +166,7 @@ test('LORD verifies individual JPEG slots, payload size and group count', async 
   await assert.rejects(validate([first, first]), /group/);
   for (const invalid of ['YWJj', '/9j//9k=', jpeg + ' ', 'A'.repeat(409604)])
     await assert.rejects(validate([first, { slot: 'b', jpeg: invalid }]), /JPEG/);
-  const items = Array.from({ length: 13 }, (_, i) => ({ id: 'i' + i, name: 'Number ' + i }));
+  const items = Array.from({ length: 23 }, (_, i) => ({ id: 'i' + i, name: 'Number ' + i }));
   await assert.rejects(
     photoJobs(
       {
@@ -173,6 +176,6 @@ test('LORD verifies individual JPEG slots, payload size and group count', async 
       { ...b, items },
       event,
     ),
-    /up to 12/,
+    /up to 22/,
   );
 });

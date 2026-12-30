@@ -135,6 +135,7 @@ test('legacy equipment saves with no messaging settings keep the same email queu
   const run = (query, values = []) => ({
     bind: (...args) => run(query, args),
     first: async () => db.prepare(query).get(...values),
+    all: async () => ({results:db.prepare(query).all(...values)}),
     execute: () => {
       const statement = db.prepare(query);
       if (statement.columns().length) return { results: statement.all(...values) };

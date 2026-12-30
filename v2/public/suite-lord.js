@@ -125,7 +125,65 @@ function reliefLink(booking, user) {
   return copy;
 }
 
-export function loanList(area, ctx, { tab, controls, go }) {
+export function responseKind(b, user, now = Date.now()) {
+  const at = clock => Date.parse(b.date + 'T' + clock + ':00+08:00');
+  const delay = 30 * 60000;
+  if (b.status === 'Booked' && b.owner === user.email && now >= at(b.from) + delay)
+    return 'collection';
+  if (b.status === 'Collected' && b.owner === user.email && now >= at(b.to) + delay)
+    return 'return';
+  return '';
+}
+
+function declaration(b, kind, save) {
+  const collect = kind === 'collection';
+  const dialog = modal('Report ' + kind + ' · ' + b.name);
+  dialog.add(el('p', 'Use the normal photo form when possible. An administrator must review this report. It does not verify a physical return.'));
+  const choices = collect
+    ? [['notCollected', 'I did not collect the devices. Cancel the booking.'],
+       ...(Date.now() < Date.parse(b.date + 'T' + b.to + ':00+08:00') ? [['later', 'I will collect the devices later.']] : []),
+       ['collectedNoPhoto', 'I collected the devices without a photo.']]
+    : [['returnedNoPhoto', 'I returned all devices without a photo. Close as unverified.'],
+       ['stillUsing', 'I am still using the devices. Keep this loan open.']];
+  const available = choices.filter(([key]) => !b.declarations?.some(d => d.outcome === key));
+  const label = el('label', 'What happened?');
+  const outcome = pick('What happened?', [['', 'Choose an outcome'], ...available], '');
+  outcome.required = true;
+  label.append(outcome);
+  dialog.add(label);
+  const quantities = new Map(), accessories = new Map();
+  if (collect) {
+    const fields = el('fieldset');
+    fields.append(el('legend', 'Quantities collected'));
+    const add = (map, id, title, max) => {
+      const field = input(fields, title, 'number', '');
+      field.min = 0;
+      field.max = max;
+      map.set(id, field);
+    };
+    for (const item of b.items) add(quantities, item.id, item.name, item.capacity);
+    for (const key of ['styluses', 'headphones']) if (b[key]) add(accessories, key, key, b.requested);
+    outcome.onchange = () => { fields.hidden = fields.disabled = outcome.value !== 'collectedNoPhoto'; };
+    outcome.onchange();
+    dialog.add(fields);
+  }
+  const reason = dialog.field('Reason (10 to 500 characters)', '');
+  Object.assign(reason, { required: true, minLength: 10, maxLength: 500 });
+  const confirm = dialog.field('I confirm that these details are accurate.', '', 'checkbox');
+  confirm.required = true;
+  const values = map => Object.fromEntries([...map].map(([key, field]) => [key, field.valueAsNumber]));
+  const requestId = crypto.randomUUID();
+  dialog.submit('Submit report', () => {
+    if (reason.value.trim().length < 10) throw Error('Explain what happened in at least 10 characters.');
+    return save('declare', {
+      requestId, id: b.id, outcome: outcome.value, reason: reason.value.trim(), confirmed: confirm.checked,
+      ...(outcome.value === 'collectedNoPhoto' && { quantities: values(quantities), accessories: values(accessories) }),
+    });
+  });
+  dialog.show();
+}
+
+export function loanList(area, ctx, { tab, controls, go, save }) {
   const manage = tab === 'Manage Bookings',
     collect = tab === 'Collect Devices';
   let target = manage && linkedBooking();
@@ -175,7 +233,9 @@ export function loanList(area, ctx, { tab, controls, go }) {
         const action = collect ? 'Collect' : 'Return';
         const current = b.status === (collect ? 'Booked' : 'Collected');
         row.append(el('p', current
-          ? 'Check the booking, then choose ' + action + ' to complete your declaration.'
+          ? target.flow.endsWith('-response')
+            ? responseKind(b, ctx.user) ? 'Review this booking and report its status below.' : 'Only the borrower can report this status after the reminder window opens.'
+            : 'Check the booking, then choose ' + action + ' to complete your declaration.'
           : action + ' is unavailable for the current booking status.', 'muted'));
       }
       row.append(
@@ -212,7 +272,15 @@ export function loanList(area, ctx, { tab, controls, go }) {
           dialog.show();
         }));
       }
+      if (b.backTimed) row.append(el('span', 'Back timed'));
+      if (b.bufferOverrideUsed) row.append(el('span', 'Turnaround buffer overridden'));
       row.append(controls(b));
+      const kind = responseKind(b, ctx.user);
+      for (const d of b.declarations || [])
+        row.append(el('span', 'Report submitted · ' + ({ notCollected:'Not collected', later:'Collecting later',
+          collectedNoPhoto:'Collected without photo', returnedNoPhoto:'Return unverified', stillUsing:'Still in use' })[d.outcome]));
+      if (kind && save && (!target || !target.flow.endsWith('-response') || target.flow === kind + '-response'))
+        row.append(button('Report ' + kind + ' status', () => declaration(b, kind, save)));
       const share = reliefLink(b, ctx.user);
       if (share) row.append(share);
       list.append(row);
@@ -297,167 +365,175 @@ function suggestGroups(field, choices, form) {
   draw();
 }
 
-export function bookingForm(area, ctx, { day, manager, go, save }) {
+export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   const { items = [], bookings = [] } = ctx.data;
   const carts = availableCarts(items);
   const card = el('form', null, 'card booking-card');
   area.append(card);
   const heading = el('div', null, 'loan-heading');
-  heading.append(
-    el('h2', 'Book Devices'),
-    button('Back', () => go('Home')),
-  );
+  heading.append(el('h2', edit ? 'Edit booking · ' + loanReference(edit) : 'Book Devices'),
+    button('Back', () => go('Home')));
   card.append(heading);
-  if (!carts.length) {
-    card.append(el('p', 'No equipment is available. Add inventory in OVERLORD.'));
+  const initial = edit ? carts.find(c => edit.items.some(i => c.ids.has(i.id))) : carts[0];
+  if (!initial) {
+    card.append(el('p', 'No matching equipment is available. Check inventory in OVERLORD.'));
     return;
   }
   const group = el('div', null, 'booking-context-grid');
   card.append(group);
-  const date = input(group, 'Date', 'date', day);
-  const borrower = manager ? input(group, 'Borrower', 'email', ctx.user.email) : null;
+  const date = input(group, 'Date', 'date', edit?.date || day);
+  const borrower = manager ? input(group, 'Borrower', 'email', edit?.owner || ctx.user.email) : null;
   if (!borrower) group.append(el('strong', ctx.user.email));
   const viewport = el('div', null, 'resource-timetable-wrap');
   const schedule = el('div', null, 'resource-timetable');
   viewport.append(schedule);
-  const hints = el(
-    'p',
-    'Select the first and last half hour on one row, or enter exact times below. Grey cells include the turnaround buffer.',
-    'muted',
-  );
-  card.append(hints, viewport);
+  card.append(el('p', 'Select the first and last period on one row, or enter exact times. Grey cells are unavailable.', 'muted'), viewport);
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
-  const choice = pick(
-    'Equipment',
-    carts.map((c) => [c.id, c.name + ' · ' + c.capacity]),
-    carts[0].id,
-  );
+  const choice = pick('Equipment', carts.map(c => [c.id, c.name + ' · ' + c.capacity]), initial.id);
   const label = el('label', 'Equipment');
   label.append(choice);
   details.append(label);
-  const requested = input(details, 'Quantity requested', 'number', '1');
+  const requested = input(details, 'Quantity requested', 'number', edit?.requested || '1');
   requested.min = 1;
-  const from = input(details, 'Start', 'time', '08:00'),
-    to = input(details, 'End', 'time', '09:00');
-  const className = input(details, 'Class / TG or activity (public)', 'text', '');
+  const from = input(details, 'Start', 'time', edit?.from || '08:00');
+  const to = input(details, 'End', 'time', edit?.to || '09:00');
+  const className = input(details, 'Class / TG or activity (public)', 'text', edit?.className || '');
   suggestGroups(className, ctx.data.groupChoices, card);
-  const subject = input(details, 'Subject (public)', 'text', '');
-  className.required = subject.required = false;
+  const subject = input(details, 'Subject (public)', 'text', edit?.subject || '');
   className.maxLength = subject.maxLength = 100;
-  const publicInfo = el(
-    'p',
-    'Choose a published Deploy class or TG, or type your own activity. Class and subject are optional. Both appear on the public STARLORD display. Leave out names and private details.',
-    'muted',
-  );
-  const notes = el('textarea'),
-    wrapper = el('label', 'Notes');
-  notes.rows = 2;
-  notes.maxLength = 300;
+  const accessory = (key, title) => {
+    const box = input(details, title, 'checkbox', 'yes');
+    box.required = false;
+    box.checked = !!edit?.[key];
+    return box;
+  };
+  const headphones = accessory('headphones', 'Headphones');
+  const styluses = accessory('styluses', 'Styluses');
+  card.append(el('p', 'Class and subject appear on STARLORD. Choose a published class or TG, or type an activity. Leave out personal details.', 'muted'));
+  const notes = el('textarea'), wrapper = el('label', 'Notes');
+  Object.assign(notes, { rows: 2, maxLength: 300, value: edit?.notes || '' });
   wrapper.append(notes);
-  const info = el('p'),
-    error = el('p', null, 'error');
+  card.append(wrapper);
+  const override = input(card, 'Administrator reason for shortening the turnaround buffer', 'text', '');
+  override.maxLength = 300;
+  const info = el('p'), error = el('p', null, 'error'), staged = el('section', null, 'loan-list');
   error.setAttribute('role', 'alert');
-  const submit = el('button', 'Confirm booking', 'primary');
-  const toolbar = actions(
-    button('Cancel', () => go('Home')),
-    submit,
-  );
-  card.append(publicInfo, wrapper, info, error, toolbar);
-  let start = null;
+  const submit = el('button', edit ? 'Save booking changes' : 'Confirm booking', 'primary');
+  const queue = [];
+  let start = null, requestId = crypto.randomUUID();
+  const queueButton = button('Add to batch', () => {
+    draw();
+    if (queueButton.disabled || !card.reportValidity()) return;
+    queue.push(values());
+    start = null;
+    requestId = crypto.randomUUID();
+    draw();
+  });
+  const toolbar = actions(button('Cancel', () => go('Home')), ...(!edit ? [queueButton] : []), submit);
+  card.append(info, error, toolbar, staged);
+  const cart = () => carts.find(c => c.id === choice.value);
+  function values() {
+    const first = (minute(from.value) - 420) / 30, last = (minute(to.value) - 450) / 30;
+    const item = items.find(i => i.id === choice.value);
+    return {
+      item: choice.value, requested: requested.valueAsNumber, date: date.value, from: from.value, to: to.value,
+      ...(Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last <= 16
+        && { startPeriod: first, endPeriod: last }),
+      owner: borrower?.value.trim().toLowerCase() || ctx.user.email,
+      className: className.value.trim(), subject: subject.value.trim(), notes: notes.value.trim(),
+      deviceType: item.deviceType || item.name, headphones: headphones.checked, styluses: styluses.checked,
+      overrideReason: override.disabled ? '' : override.value.trim(),
+    };
+  }
+  async function send(payload) {
+    card.inert = true;
+    try { await save(edit ? 'editBooking' : 'book', { ...payload, requestId }); }
+    catch (e) { error.textContent = e.message; }
+    finally { card.inert = false; }
+  }
+  function renderQueue() {
+    staged.replaceChildren();
+    if (!queue.length) return;
+    staged.append(el('h3', 'Pending bookings · ' + queue.length + ' of 12'),
+      el('p', 'Only the bookings listed below will be saved together.'));
+    queue.forEach((entry, i) => {
+      const row = el('article', null, 'loan-record');
+      const name = carts.find(c => c.id === entry.item).name;
+      row.append(el('strong', name + ' · ' + entry.date + ' · ' + entry.from + ' to ' + entry.to),
+        el('span', [entry.owner, entry.className, entry.subject, entry.requested + ' devices',
+          entry.headphones && 'Headphones', entry.styluses && 'Styluses', entry.overrideReason].filter(Boolean).join(' · ')),
+        button('Remove', () => { queue.splice(i, 1); requestId = crypto.randomUUID(); draw(); }));
+      staged.append(row);
+    });
+    staged.append(button('Confirm batch (' + queue.length + ')', () =>
+      send({ date: queue[0].date, owner: queue[0].owner, bookings: queue.slice() }), 'primary'));
+  }
   function draw() {
-    const current = carts.find((c) => c.id === choice.value);
-    const x = minute(from.value),
-      y = minute(to.value);
+    const current = cart(), x = minute(from.value), y = minute(to.value);
     requested.max = Math.min(200, current.capacity);
-    const today = bookings.filter((b) => b.date === date.value && ['Booked', 'Collected'].includes(b.status));
-    const clashes = (cart, a, z) =>
-      today.some(
-        (b) =>
-          (b.items ? b.items.some((item) => cart.ids.has(item.id)) : cart.name === b.name) &&
-          a < minute(b.to) + cart.buffer &&
-          z + cart.buffer > minute(b.from),
-      );
-    info.textContent = [
-      current.location,
-      current.capacity + ' devices',
-      current.buffer + ' min buffer',
-      'The whole cart is reserved.',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const active = bookings.filter(b => b.id !== edit?.id && b.date === date.value && ['Booked','Collected'].includes(b.status));
+    for (const row of queue) if (row.date === date.value)
+      active.push({ ...row, name: carts.find(c => c.id === row.item).name });
+    const clashes = (c, a, z, buffer = 0) => active.some(b =>
+      (b.items ? b.items.some(i => c.ids.has(i.id)) : c.name === b.name) &&
+        a < minute(b.to) + buffer && z + buffer > minute(b.from));
     const invalid = !date.value || !from.value || !to.value || x >= y;
-    const busy = !invalid && clashes(current, x, y);
-    error.textContent = invalid
-      ? 'Choose a date and a valid time range.'
-      : busy
-        ? 'This time overlaps a reservation or turnaround buffer.'
-        : '';
-    submit.disabled = invalid || busy;
+    const overlap = !invalid && clashes(current, x, y);
+    const buffered = !invalid && !overlap && clashes(current, x, y, current.buffer);
+    const admin = ctx.user.role === 'admin';
+    override.closest('label').hidden = override.disabled = !(buffered && admin);
+    override.required = !override.disabled;
+    const late = Date.parse(date.value + 'T' + from.value + ':00+08:00') < Date.now();
+    info.textContent = [current.location, current.capacity + ' devices', current.buffer + ' min buffer',
+      'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
+    error.textContent = invalid ? 'Choose a date and a valid time range.'
+      : overlap ? 'This cart is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
+    submit.hidden = !!queue.length;
+    submit.disabled = invalid || overlap || (buffered && !admin);
+    queueButton.disabled = submit.disabled || queue.length >= 12;
     const old = viewport.scrollLeft;
     schedule.replaceChildren(el('strong', 'Cart', 'resource-name'));
-    for (let t = 420; t < 1080; t += 30) schedule.append(el('span', time(t), 'slot-time'));
-    for (const cart of carts) {
-      schedule.append(el('strong', cart.name, 'resource-name'));
+    for (let t = 420; t < 1080; t += 30) {
+      const period = (t - 420) / 30;
+      const stamp = el('span', (period <= 16 ? 'P' + period + '\n' : '') + time(t), 'slot-time');
+      stamp.style.whiteSpace = 'pre-line';
+      schedule.append(stamp);
+    }
+    for (const c of carts) {
+      schedule.append(el('strong', c.name, 'resource-name'));
       for (let t = 420; t < 1080; t += 30) {
-        const occupied = clashes(cart, t, t + 30),
-          selected = cart === current && t < y && t + 30 > x;
-        const cell = button(
-          '',
-          () => {
-            if (start !== null && cart === current) {
-              from.value = time(Math.min(t, start));
-              to.value = time(Math.max(t, start) + 30);
-              start = null;
-            } else {
-              choice.value = cart.id;
-              from.value = time(t);
-              to.value = time(t + 30);
-              start = t;
-            }
-            draw();
-            schedule.querySelector('[data-slot="' + cart.id + ':' + t + '"]')?.focus({ preventScroll: true });
-          },
-          'timetable-cell' +
-            (selected ? ' selected' : '') +
-            (selected && start === t ? ' start-selected' : ''),
-        );
-        cell.dataset.slot = cart.id + ':' + t;
-        cell.setAttribute('aria-label', cart.name + ' · ' + time(t));
+        const selected = c === current && t < y && t + 30 > x;
+        const cell = button('', () => {
+          if (start !== null && c === current) {
+            from.value = time(Math.min(t, start));
+            to.value = time(Math.max(t, start) + 30);
+            start = null;
+          } else {
+            choice.value = c.id;
+            from.value = time(t);
+            to.value = time(t + 30);
+            start = t;
+          }
+          draw();
+          schedule.querySelector('[data-slot="' + c.id + ':' + t + '"]')?.focus({ preventScroll: true });
+        }, 'timetable-cell' + (selected ? ' selected' : '') + (selected && start === t ? ' start-selected' : ''));
+        cell.dataset.slot = c.id + ':' + t;
+        cell.setAttribute('aria-label', c.name + ' · ' + time(t));
         cell.setAttribute('aria-pressed', String(selected));
-        cell.disabled = occupied;
+        cell.disabled = clashes(c, t, t + 30, admin ? 0 : c.buffer);
         schedule.append(cell);
       }
     }
     viewport.scrollLeft = old;
+    renderQueue();
   }
-  for (const field of [date, choice, from, to])
-    field.onchange = () => {
-      start = null;
-      draw();
-    };
-  card.onsubmit = async (event) => {
+  for (const field of [date, choice, from, to]) field.onchange = () => { start = null; draw(); };
+  card.onsubmit = async event => {
     event.preventDefault();
     draw();
-    if (submit.disabled) return;
-    card.inert = true;
-    try {
-      await save('book', {
-        item: choice.value,
-        requested: requested.value,
-        date: date.value,
-        from: from.value,
-        to: to.value,
-        owner: borrower?.value.trim().toLowerCase() || ctx.user.email,
-        className: className.value.trim(),
-        subject: subject.value.trim(),
-        notes: notes.value.trim(),
-      });
-    } catch (e) {
-      error.textContent = e.message;
-    } finally {
-      card.inert = false;
-    }
+    if (submit.disabled || queue.length || !card.reportValidity()) return;
+    await send({ ...values(), ...(edit && { id: edit.id }) });
   };
   draw();
 }

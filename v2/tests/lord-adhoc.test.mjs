@@ -8,7 +8,8 @@ const ref = 'abcdabcd-1234-4567-89ab-123456789abc', slot = crypto.randomUUID();
 const jpeg = Buffer.from([255,216,255,192,0,11,8,0,1,0,1,1,1,17,0,255,218,0,8,1,1,0,0,63,0,0,255,217]).toString('base64');
 const lookup = { action: 'lookup', ref, name: 'Test Collector', mobile: '+65 8123 4567' };
 const collect = { ...lookup, action: 'collect', revision: 0, quantities: { [slot]: 2 }, proofs: [{ slot, jpeg }] };
-const back = { ...collect, action: 'return', revision: 1, quantities: { [slot]: 1 }, mobile: '81234567' };
+const back = { ...collect, action: 'return', correctTrolleyDeclaration: true,
+  sameOrientationDeclaration: true, issue: true, issueNotes: 'Partial return', revision: 1, quantities: { [slot]: 1 }, mobile: '81234567' };
 const booking = {
   id: ref, name: 'Cart X', date: today, from: '07:30', to: '10:30', requested: 2, status: 'Booked',
   owner: 'private@gsps.edu.sg', className: 'Private class', subject: 'Private subject', notes: 'Private notes',
@@ -199,4 +200,14 @@ test('after midnight only the original relief mobile can find and return an outs
   await assert.rejects(call({ ...back, mobile: '91234567' }), { status: 403 });
   const result = await call({ ...back, ref: pending.ref, quantities: { [slot]: 2 } });
   assert.equal(result.booking.status, 'Returned');
+});
+
+test('identical ad hoc retries recover the receipt without a duplicate declaration or photo', async t => {
+  const { call, count } = await setup(t);
+  const request = { ...collect, requestId: crypto.randomUUID() };
+  const original = await call(request);
+  assert.deepEqual(JSON.parse(JSON.stringify(await call(request))), JSON.parse(JSON.stringify(original)));
+  await assert.rejects(call({ ...request, mobile: '91234567' }), { status: 409 });
+  await assert.rejects(call({ ...request, quantities: { [slot]: 1 } }), { status: 409 });
+  for (const table of ['lord_adhoc', 'equipment_events', 'lord_outbox']) assert.equal(count(table),1);
 });

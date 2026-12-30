@@ -1,3 +1,6 @@
+import { requestReceipt, receiptSchema, receiptWrites } from './lord-request.mjs';
+import { declaration } from './lord-declaration.mjs';
+import { operations, operationViews, publicLabel, queueWrites, operationVersion } from './lord-operations.mjs';
 // The three V2 surfaces share one revision. Never mirror updates into the old
 // suite document. It is a read-only migration source and recovery point.
 import { custodySchema, custodyWrite, handoffInput, handoff } from './lord-adhoc.mjs';
@@ -10,6 +13,8 @@ import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lo
 import { apply, view } from './suite-equipment.mjs';
 
 const schema = [
+  receiptSchema,
+  'CREATE TABLE IF NOT EXISTS lord_reminder_consent(booking TEXT PRIMARY KEY,event TEXT NOT NULL)',
   ...outboxSchema,
   ...custodySchema,
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
@@ -85,37 +90,34 @@ async function read(db, app, user) {
 export async function commit(db, app, revision, command, data, jobs = [], contact) {
   const event = data.events.at(-1);
   const operation = crypto.randomUUID();
-  const version = db
-    .prepare('UPDATE equipment_version SET revision=revision+1, operation=? WHERE id=1 AND revision=?')
-    .bind(operation, revision);
+  const version = operationVersion(db,revision,command,operation);
   const guard = ' WHERE (SELECT operation FROM equipment_version WHERE id=1)=?';
-  let write;
+  const writes = [];
   if (command.action === 'item') {
     const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
-    write = db
+    writes.push(db
       .prepare(
         'INSERT INTO equipment_inventory(id,record) SELECT ?,?' +
           guard +
           ' ON CONFLICT(id) DO UPDATE SET record=excluded.record',
       )
-      .bind(item.id, JSON.stringify(item), operation);
+      .bind(item.id, JSON.stringify(item), operation));
   } else {
-    const b =
-      command.action === 'book' ? data.bookings.at(-1) : data.bookings.find((row) => row.id === command.id);
-    write = db
-      .prepare(
-        'INSERT INTO equipment_bookings(id,day,status,record) SELECT ?,?,?,?' +
-          guard +
-          ' ON CONFLICT(id) DO UPDATE SET day=excluded.day,status=excluded.status,record=excluded.record',
-      )
-      .bind(b.id, b.date, b.status, JSON.stringify(b), operation);
+    const changed = command.action === 'book'
+      ? data.bookings.slice(-(event.bookingIds?.length || 1))
+      : [data.bookings.find(row => row.id === command.id)];
+    for (const b of changed) {
+      writes.push(db.prepare('INSERT INTO equipment_bookings(id,day,status,record) SELECT ?,?,?,?' +
+        guard + ' ON CONFLICT(id) DO UPDATE SET day=excluded.day,status=excluded.status,record=excluded.record')
+        .bind(b.id,b.date,b.status,JSON.stringify(b),operation));
+    }
   }
   const audit = db
     .prepare('INSERT INTO equipment_events(id,module,revision,record) SELECT ?,?,?,?' + guard)
     .bind(event.id, app, revision + 1, JSON.stringify(event), operation);
-  const statements = [version, write, audit, ...outboxWrites(db, jobs, operation)];
+  const statements = [version, ...writes, audit, ...receiptWrites(db,command,operation), ...queueWrites(db,command,operation)];
   if (contact) statements.push(custodyWrite(db, event, command, contact, operation));
-  if (command.action === 'cancel') {
+  if (['cancel','editBooking'].includes(command.action) || (command.action === 'declare' && command.outcome === 'notCollected')) {
     statements.push(
       db
         .prepare(
@@ -124,6 +126,10 @@ export async function commit(db, app, revision, command, data, jobs = [], contac
         .bind(command.id, operation),
     );
   }
+  if (contact?.remindMe===true && command.action==='collect') {
+    statements.push(db.prepare('INSERT INTO lord_reminder_consent SELECT ?,?'+guard).bind(command.id,event.id,operation));
+  }
+  statements.push(...outboxWrites(db,jobs,operation));
   const resultSet = await db.batch([...statements, summaries(db)]);
   const result = resultSet[0];
   if (result.meta.changes !== 1)
@@ -165,8 +171,8 @@ export async function board(db, now = Date.now()) {
         requestedQuantity,
       }) => ({
         reference,
-        classOrActivity,
-        subject,
+        classOrActivity: publicLabel(classOrActivity),
+        subject: publicLabel(subject),
         resource,
         requestedQuantity,
         movementState: status,
@@ -204,6 +210,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     const { bookings } = await board(db);
     return { user, data: { items: [], bookings, events: [] } };
   }
+  const receipt = body ? await requestReceipt(db,body.data,app+':'+email) : null;
   const { revision, data, summary } = await read(db, app, user);
   function present(rows) {
     const result = view(decorate(data, rows), user, app);
@@ -222,13 +229,20 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
   const proofEnabled =
     !!(school.env.LORD_SCRIPT_AUDIENCE && school.env.LORD_SCRIPT_EMAIL) && app !== 'starlord';
   checkAccess();
+  if (receipt?.replay) {
+    const visible = await operationViews(db,present(summary),user,app);
+    checkAccess();
+    return {revision,proofEnabled,data:visible,replayed:true};
+  }
   if (body) {
     if (body.revision !== revision)
       throw new Problem('Another user saved changes. Refresh before retrying.', 409);
     if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))
       throw new Problem('Invalid equipment action.');
     try {
-      apply(body.data, data, user, app);
+      if (!operations(body.data,data,user,app) && !declaration(body.data,data,user,app))
+        apply(body.data, data, user, app);
+      receipt?.attach(body.data);
     } catch (err) {
       throw new Problem(err.message);
     }
@@ -240,8 +254,18 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     } else if (body.data.proofs != null) {
       throw new Problem('Photo requirements changed. Reload before continuing.', 409);
     }
-    if (body.data.action === 'book') {
-      const booking = data.bookings.at(-1);
+    if (['book','editBooking'].includes(body.data.action)) {
+      const ids = new Set(data.events.at(-1).bookingIds);
+      const changed = data.bookings.filter(row=>ids.has(row.id));
+      if (!changed.length) throw new Problem('No booking changes found.');
+      const staff = contacts(school.sql,{includeCes:true});
+      for (const booking of changed) {
+      if (booking.owner !== email && staff.filter(s=>s.email?.trim().toLowerCase()===booking.owner).length!==1)
+        throw new Problem('Choose an active borrower with a unique school account.');
+      if (body.data.action==='editBooking') {
+        booking.notificationRevision = revision+1;
+        delete booking.notifyV2;
+      }
       const channels = school.v2Workspace ? bookingChannels(school, booking, email) : {};
       if (school.v2Workspace && /^LORD-UAT-/i.test(booking.notes)) {
         if (!channels.uat) throw new Problem('Test booking is not authorised.', 403);
@@ -257,7 +281,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
           actor: email,
           whatsappEnabled: channels.whatsapp && String(school.env.LORD_V2_LINKS_READY) === 'true',
           schoolAgreement: channels.whatsapp,
-          contacts: contacts(school.sql, { includeCes: !channels.uat }),
+          contacts: channels.uat ? staff.map(({ces,...rest})=>rest) : staff,
         });
         const borrower = notices.find((n) => n.key.includes(':borrower:email'));
         const whatsapp = notices.find((n) => n.channel === 'whatsapp');
@@ -276,17 +300,19 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
         booking.notice = { email: 'Receipt unavailable', whatsapp: 'Contact lookup unavailable' };
       }
     }
+    }
     checkAccess();
     const updated = await commit(db, app, revision, body.data, data, jobs);
+    const visible = await operationViews(db,present(updated),user,app);
     checkAccess();
-    return { revision: revision + 1, proofEnabled, data: present(updated) };
+    return { revision: revision + 1, proofEnabled, data: visible };
   }
   const result = {
     user,
     revision,
     googleClientId: school.suite.client,
     proofEnabled,
-    data: present(summary),
+    data: await operationViews(db,present(summary),user,app),
   };
   if (role === 'admin') {
     if (app === 'overlord') {

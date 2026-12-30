@@ -3,7 +3,7 @@ import { adhocRequest } from './equipment-db.mjs';
 
 export const assetPaths = new Map([
   ['/v2/lord/adhoc','/lord-adhoc'],
-  ...['lord-adhoc.js','lord-adhoc.css','suite-lord-proof.js','ui.js'].map(file=>['/v2/lord/'+file,'/'+file]),
+  ...['lord-adhoc.js','lord-custody-ui.js','lord-adhoc.css','suite-lord-proof.js','ui.js'].map(file=>['/v2/lord/'+file,'/'+file]),
 ]);
 
 export async function reliefAsset(env,request,path) {
@@ -17,7 +17,7 @@ export async function reliefAsset(env,request,path) {
 }
 
 const reply = (status,error) => Response.json({error},{status,headers:{'Cache-Control':'no-store'}});
-const limit = 5100000;
+const limit = 9200000;
 export function rejectInvalid(request) {
   if(request.method!=='POST')return reply(405,'Use the collection form.');
   if(request.headers.get('Origin')!==new URL(request.url).origin ||

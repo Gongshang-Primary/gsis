@@ -33,3 +33,5 @@ article { display: grid; gap: .35rem; padding: 1rem; border-radius: .8rem; borde
 article span { font-size: .95rem; color: #475c74 }
 article .primary { margin: .4rem 0 0 }
 fieldset > button + button { margin: .25rem .5rem .25rem 0 }
+input[type=checkbox] { display: inline-block; vertical-align: middle; width: 1.4rem; height: 1.4rem; min-height: 0; margin-inline: .5rem }
+textarea { box-sizing: border-box; width: 100%; display: block; padding: .65rem; border-radius: .5rem; color: inherit; font: 1rem system-ui }

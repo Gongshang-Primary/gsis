@@ -1,4 +1,4 @@
-import { custodyPhotos } from './suite-lord-proof.js';
+import { custodyFields } from './lord-custody-ui.js';
 import { button, el } from './ui.js';
 
 const lookup = document.getElementById('lookup');
@@ -95,7 +95,7 @@ function showList(bookings, contact) {
   draw();
 }
 
-async function submit(form, payload) {
+async function submit(form, payload, draft) {
   const fields = form.querySelector('fieldset');
   if (fields.disabled) return;
   fields.disabled = true;
@@ -116,12 +116,15 @@ async function submit(form, payload) {
     if (payload.action === 'list') return showList(data.bookings, payload);
     if (!data.booking || (data.booking.ref !== payload.ref &&
         !(uuid.test(payload.ref) && data.booking.ref.toLowerCase() === payload.ref.toLowerCase()))) throw Error();
-    if (payload.action === 'lookup') showBooking(data, payload);
-    else done(data.booking, payload);
+    if (payload.action === 'lookup') await showBooking(data, payload);
+    else {
+      await draft.clear();
+      done(data.booking, payload);
+    }
   } catch {
-    reset();
+    if (read) reset();
     warn(read ? 'Could not load the booking. Try again.'
-      : 'Save status unknown. Check the booking with the device manager before trying again.');
+      : 'Save status unknown. Retry without changing this form or check the booking with the device manager.');
   } finally {
     fields.disabled = false;
   }
@@ -136,12 +139,13 @@ function heading(text) {
   title.focus();
 }
 
-function done(booking, { action, name, mobile }) {
+function done(booking, { action, name, mobile, issue }) {
   ref.value = '';
   document.getElementById('shortcut').open = false;
-  const left = booking.items.reduce((total, item) => total + item.out - item.returned, 0);
+  const left = [...booking.items, ...Object.values(booking.accessories || {})].reduce((total, item) => total + item.out - item.returned, 0);
   heading(action === 'collect' ? 'Collection recorded' : left ? 'Partial return recorded' : 'Return recorded');
   details.append(el('p', [booking.name, booking.reference].filter(Boolean).join(' · ')));
+  if (issue) details.append(el('p', 'Issue recorded for ICT review.'));
   if (left) details.append(el('p', left + ' still out. Select Pending Return when you bring them back.'));
   const fields = el('fieldset');
   fields.append(button('Sign out', signOut), button(left ? 'Pending Return' : 'Find another booking', () => {
@@ -152,35 +156,18 @@ function done(booking, { action, name, mobile }) {
   details.append(fields);
 }
 
-function showBooking({ booking, revision, proofEnabled }, contact) {
+async function showBooking({ booking, revision, proofEnabled }, contact) {
   const collect = booking.status === 'Booked';
   if ((!collect && booking.status !== 'Collected') || !booking.items.length || !Number.isInteger(revision))
     throw Error();
   const action = collect ? 'collect' : 'return';
   const form = el('form'), fields = el('fieldset');
-  const inputs = Object.create(null);
   heading((collect ? 'Collect' : 'Return') + ' · ' + booking.name);
   details.append(el('strong', [booking.className, booking.subject, booking.reference].filter(Boolean).join(' · ')),
     el('p', booking.date + ' · ' + booking.from + ' to ' + booking.to + ' · Singapore time'),
     el('p', (collect ? 'Requested quantity: ' + booking.requested + '. ' : '') + 'Enter the number of devices you are ' + (collect ? 'collecting' : 'returning') + ' now.'), form);
   form.append(fields);
-  let remaining = booking.requested;
-  for (const item of booking.items) {
-    const max = collect ? item.capacity : item.out - item.returned;
-    const input = el('input');
-    input.type = 'number';
-    input.inputMode = 'numeric';
-    input.min = '0';
-    input.max = String(max);
-    input.required = true;
-    input.value = String(collect ? Math.min(max, remaining) : max);
-    remaining -= input.valueAsNumber;
-    inputs[item.id] = input;
-    const label = el('label', item.name + ' · up to ' + max);
-    label.append(input);
-    fields.append(label);
-  }
-  const photos = proofEnabled ? custodyPhotos(booking.items, inputs) : null;
+  const draft = await custodyFields(fields, booking, [contact.name, contact.mobile], proofEnabled);
   fields.append(el('button', collect ? 'Confirm collection' : 'Confirm return', 'primary ' + action),
     button('Back to bookings', () => {
       filter = booking.status;
@@ -188,12 +175,8 @@ function showBooking({ booking, revision, proofEnabled }, contact) {
     }), button('Sign out', signOut));
   form.onsubmit = (event) => {
     event.preventDefault();
-    const quantities = Object.fromEntries(Object.entries(inputs).map(([id, input]) => [id, input.valueAsNumber]));
-    const total = Object.values(quantities).reduce((sum, n) => sum + n, 0);
-    if (collect && total > booking.requested) return warn('This booking is for up to ' + booking.requested + ' devices.');
-    if (!total) return warn('Enter at least one device.');
     try {
-      submit(form, { ...contact, action, revision, quantities, proofs: photos?.(quantities) });
+      submit(form, { ...contact, action, revision, ...draft.read() }, draft);
     } catch (error) {
       warn(error.message);
     }
@@ -203,7 +186,7 @@ function showBooking({ booking, revision, proofEnabled }, contact) {
 lookup.onsubmit = (event) => {
   event.preventDefault();
   const name = document.getElementById('teacher').value.trim();
-  const mobile = document.getElementById('mobile').value.replace(/[ ()-]/g, '').replace(/^\+?65/, '');
+  const mobile = document.getElementById('mobile').value.replace(/[ ()-]/g, '').replace(/^\+?65(?=\d{8}$)/, '');
   const id = document.getElementById('shortcut').open ? ref.value.trim() : '';
   if (id && !uuid.test(id)) return warn('Paste the full booking ID from your receipt or reopen the private link.');
   if (!/\p{L}/u.test(name) || name.includes('@')) return warn('Enter your name.');

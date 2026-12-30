@@ -1,7 +1,7 @@
 import { button, el } from './ui.js';
 
 const maxBytes = 300 * 1024;
-const limit = 12;
+const limit = 22;
 
 export function bookingEmail(notice) {
   const value = notice?.email;
@@ -17,7 +17,7 @@ export function proofLabel(status) {
 }
 
 // Keep only pixels from the image. GPS, camera metadata and the original file
-// name are never included in the command or written to browser storage.
+// name are never included in the command in a draft. Only the compressed JPEG can be recovered.
 async function compress(file) {
   if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) || file.size > 24 * 1024 * 1024)
     throw Error('Choose a photo up to 24 MB.');
@@ -51,11 +51,11 @@ async function compress(file) {
   }
 }
 
-export function custodyPhotos(items, inputs) {
+export function custodyPhotos(items, inputs, restored = {}, changed = () => {}) {
   const blocks = [];
   const guidance = el('p', null, 'proof-help');
   inputs[items[0].id].closest('label').before(guidance);
-  for (const { id: slot, name } of items) {
+  for (const { id: slot, name, requiredPhoto } of items) {
     const quantity = inputs[slot];
     const block = el('div', null, 'custody-photo');
     const preview = el('img');
@@ -78,9 +78,10 @@ export function custodyPhotos(items, inputs) {
     });
     block.append(preview, take, choose, picker, message);
     quantity.closest('label').after(block);
-    const state = { slot, name, quantity, jpeg: '', pending: false };
+    const state = { slot, name, quantity, requiredPhoto, jpeg: '', pending: false };
     blocks.push(state);
     let version = 0;
+    state.reset = reset;
     function reset() {
       ++version;
       state.jpeg = '';
@@ -91,16 +92,24 @@ export function custodyPhotos(items, inputs) {
       message.textContent = 'Photo required';
     }
     function update() {
-      block.hidden = !(quantity.valueAsNumber > 0);
+      block.hidden = !requiredPhoto && !(quantity.valueAsNumber > 0);
       if (block.hidden) reset();
-      const count = blocks.filter((b) => b.quantity.valueAsNumber > 0).length;
+      const count = blocks.filter((b) => b.requiredPhoto || b.quantity.valueAsNumber > 0).length;
       guidance.textContent =
         count > limit
-          ? 'Maximum 12 photos. Reduce the number of items before saving.'
-          : 'Add one photo for each item with a quantity above zero. Keep people and names out of view.';
+          ? 'Maximum 22 photos. Reduce the number of items before saving.'
+          : 'Add one photo for each visible photo prompt, including empty return trolleys. Keep people and names out of view.';
     }
     quantity.addEventListener('input', update);
     update();
+    function ready(jpeg) {
+      state.jpeg = jpeg;
+      preview.src = 'data:image/jpeg;base64,' + jpeg;
+      preview.hidden = false;
+      take.textContent = 'Retake';
+      message.textContent = 'Ready to submit';
+    }
+    if (!block.hidden && typeof restored[slot] === 'string') ready(restored[slot]);
     picker.onchange = async () => {
       const file = picker.files[0];
       picker.value = '';
@@ -117,26 +126,28 @@ export function custodyPhotos(items, inputs) {
       try {
         const jpeg = await compress(file);
         if (version !== attempt || !block.isConnected) return;
-        state.jpeg = jpeg;
-        preview.src = 'data:image/jpeg;base64,' + jpeg;
-        preview.hidden = false;
-        take.textContent = 'Retake';
-        message.textContent = 'Ready to submit';
+        ready(jpeg);
       } catch {
         if (version === attempt)
           message.textContent = 'Cannot read this photo. Choose a JPEG or PNG up to 24 MB.';
       } finally {
-        if (version === attempt) state.pending = take.disabled = choose.disabled = false;
+        if (version === attempt) {
+          state.pending = take.disabled = choose.disabled = false;
+          changed();
+        }
       }
     };
   }
-  return (values) => {
-    const required = blocks.filter(({ slot }) => Number(values[slot]) > 0);
-    if (required.length > limit) throw Error('Maximum 12 photos per submission.');
+  const read = (values) => {
+    const required = blocks.filter(({ slot, requiredPhoto }) => requiredPhoto || Number(values[slot]) > 0);
+    if (required.length > limit) throw Error('Maximum 22 photos per submission.');
     return required.map(({ slot, jpeg, name, pending }) => {
       if (pending) throw Error('Wait for the photo of ' + name + ' to finish.');
       if (!jpeg) throw Error('Add a photo of ' + name + '.');
       return { slot, jpeg };
     });
   };
+  read.reset = () => blocks.forEach(b => b.reset());
+  read.snapshot = () => Object.fromEntries(blocks.filter(b => b.jpeg).map(b => [b.slot, b.jpeg]));
+  return read;
 }

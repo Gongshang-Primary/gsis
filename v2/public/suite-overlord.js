@@ -1,3 +1,4 @@
+import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
@@ -14,7 +15,7 @@ const stamp = (at) =>
   });
 const due = (b) => utc(b.date, b.to);
 const overdue = (b, now) => b.status === 'Collected' && now > due(b) + 1800000;
-const balance = (b) => b.items.reduce((n, item) => n + item.out - item.returned, 0);
+const balance = (b) => (b.items || []).reduce((n, item) => n + item.out - item.returned, 0);
 
 // Older bookings only have timestamps in the transaction log.
 function withTimes({ bookings = [], events = [] }) {
@@ -52,7 +53,7 @@ function metrics(rows, now) {
     ['Overdue >30 mins', out.filter((b) => overdue(b, now)).length],
     [
       'Trolleys out',
-      new Set(out.flatMap((b) => b.items.filter((i) => i.out > i.returned).map((i) => i.id))).size,
+      new Set(out.flatMap((b) => (b.items || []).filter((i) => i.out > i.returned).map((i) => i.id))).size,
     ],
     ['Devices out', out.reduce((n, b) => n + balance(b), 0)],
     ['Returned today', rows.filter((b) => dayOf(b.returnedAt) === current).length],
@@ -76,6 +77,10 @@ function selected(body, b, controls) {
     ['Subject', b.subject],
     ['Borrower', b.owner],
     ['Booking', b.date + ' · ' + b.from + ' to ' + b.to],
+    ['Late entry', b.backTimed && 'Yes'],
+    ['Buffer override', b.overrideReason],
+    ['Closure', b.unverifiedClosure || b.unverifiedReturn ? 'Awaiting physical check' :
+      b.verifiedAt && 'Verified ' + stamp(b.verifiedAt)],
     ['Status', b.status],
     ['Photos', proofLabel(b.proofStatus)],
     ['Booking email', b.notice && bookingEmail(b.notice)],
@@ -150,7 +155,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
       const lane = el('div', null, 'op-lane');
       lane.style.gridColumn = '3 / -1';
       for (const { b, a, z, color } of entries) {
-        const bar = button(b.owner, () => select(b), 'movement ' + color);
+        const bar = button(b.owner || loanReference(b), () => select(b), 'movement ' + color);
         bar.style.left = ((a - left) * 100) / n + '%';
         bar.style.width = ((z - a) * 100) / n + '%';
         const desc =
@@ -169,8 +174,11 @@ function timeline(view, day, items, rows, now, select, inventory) {
 }
 
 export function dashboard(area, ctx, { day, controls, change, inventory }) {
-  const rows = withTimes(ctx.data);
-  function draw() {
+  const admin = ctx.module === 'overlord' && ctx.user.role === 'admin';
+  let filter = '', zoom = 62;
+  function draw(selectedId) {
+    const rows = withTimes(ctx.data);
+    const reviews = new Set((ctx.data.jobs || []).filter(j => j.status === 'review').map(j => j.booking));
     const now = Date.now();
     const workspace = el('section', null, 'workspace-grid');
     const schedule = panel(
@@ -180,35 +188,93 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
     );
     const field = el('label', 'Date ');
     field.append(dateControl('Date', day, change));
-    schedule.head.append(field);
+    const advance = n => change(new Date(Date.parse(day) + n * 86400000).toISOString().slice(0,10));
+    const tools = el('div',null,'toolbar');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = 'Cart, borrower or loan';
+    search.setAttribute('aria-label','Filter timeline');
+    search.value = filter;
+    const zoomButton = button(zoom === 62 ? 'Expand' : 'Compact', () => {
+      zoom = zoom === 62 ? 108 : 62;
+      zoomButton.textContent = zoom === 62 ? 'Expand' : 'Compact';
+      schedule.body.style.setProperty('--period',zoom + 'px');
+    });
+    tools.append(button('Previous day',()=>advance(-1)),field,button('Next day',()=>advance(1)),
+      button('Today',()=>change(today())),search,zoomButton);
+    if (admin) {
+      const book = el('a','Book in LORD');
+      book.href = '/v2/lord/';
+      tools.append(book);
+    }
+    schedule.head.style.flexWrap = 'wrap';
+    tools.style.flexWrap = 'wrap';
+    schedule.head.append(tools);
     const side = el('aside', null, 'side-column');
     const details = panel('Selected', 'Click a booking or movement bar.', 'detail-panel');
     details.body.append(el('p', 'Nothing selected.', 'empty-state'));
-    const alerts = panel('Action required', 'Outstanding returns and overdue movements.', 'alert-panel');
+    const alerts = panel('Action required', 'Open loans, unresolved issues and jobs under review.', 'alert-panel');
+    let selectBooking;
     const select = (b) => {
+      if (selectBooking) selectBooking.value = b.id;
       selected(details.body, b, controls);
+      if (admin) details.body.append(inspection(ctx,b,draw,stamp));
+      details.body.scrollTop = 0;
       if (matchMedia('(max-width: 850px)').matches) details.node.scrollIntoView({ block: 'nearest' });
     };
-    timeline(schedule.body, day, ctx.data.items || [], rows, now, select, inventory);
-    const out = rows.filter((b) => b.status === 'Collected').sort((a, b) => due(a) - due(b));
-    if (!out.length) alerts.body.append(el('p', 'No outstanding returns.', 'empty-state'));
+    function refreshTimeline() {
+      filter = search.value;
+      const q = filter.trim().toLowerCase();
+      const matches = rows.filter(b => [b.name,b.owner,loanReference(b),b.className]
+        .some(v => v?.toLowerCase().includes(q)));
+      const assets = (ctx.data.items || []).filter(i => (i.cart || i.name).toLowerCase().includes(q));
+      schedule.body.replaceChildren();
+      schedule.body.style.setProperty('--period',zoom + 'px');
+      timeline(schedule.body,day,assets,matches,now,select,inventory);
+    }
+    search.oninput = refreshTimeline;
+    refreshTimeline();
+    const out = rows.filter(b => b.status === 'Collected' || b.issue || reviews.has(b.id))
+      .sort((a,b)=>due(a)-due(b));
+    if (!out.length) alerts.body.append(el('p', 'No outstanding actions.', 'empty-state'));
     for (const b of out) {
       const late = overdue(b, now);
       const alert = button('', () => select(b), 'exception' + (late ? ' late' : ''));
       alert.append(
-        el('strong', b.name + ' · ' + balance(b) + ' out'),
-        el('span', b.owner),
-        el('span', (late ? 'Overdue' : 'Due') + ' · ' + b.date + ' ' + b.to),
+        el('strong', [b.name,b.status === 'Collected' && balance(b) + ' out',
+          b.issue && 'Open issue', reviews.has(b.id) && 'Job review'].filter(Boolean).join(' · ')),
+        el('span', b.owner || loanReference(b)),
+        el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : b.status) + ' · ' + b.date + ' ' + b.to),
       );
       alerts.body.append(alert);
+    }
+    if (admin) {
+      selectBooking = el('select');
+      selectBooking.setAttribute('aria-label','Inspect any booking');
+      selectBooking.style.maxWidth = '100%';
+      selectBooking.append(new Option('Inspect any booking…',''));
+      for (const row of rows.slice().reverse()) selectBooking.append(
+        new Option([row.date,row.from,row.name,row.status,loanReference(row)].join(' · '),row.id));
+      selectBooking.onchange = () => {
+        const row = rows.find(b => b.id === selectBooking.value);
+        if (row) select(row);
+      };
+      details.head.style.flexWrap = 'wrap';
+      details.head.append(selectBooking);
     }
     side.append(details.node, alerts.node);
     workspace.append(schedule.node, side);
     area.replaceChildren(metrics(rows, now), workspace);
+    const focus = rows.find(b=>b.id === selectedId);
+    if (focus) select(focus);
   }
   draw();
 }
 
 export function records(area, ctx) {
-  if (ctx.module === 'overlord' && ctx.user.role === 'admin') return reign(area, ctx, withTimes(ctx.data));
+  if (ctx.module !== 'overlord' || ctx.user.role !== 'admin') return;
+  const rows = withTimes(ctx.data);
+  const page = reign(area, ctx, rows);
+  archiveCheck(area,ctx,rows);
+  return page;
 }

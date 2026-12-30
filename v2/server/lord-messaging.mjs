@@ -37,10 +37,10 @@ export function lordTemplateReady(template, kind) {
 
 export function lordMessages({
   booking: b, contacts = [], admins = [], now = Date.now(),
-  schoolAgreement = false, teacherEnabled = false, followupsApproved = false,
+  relief, schoolAgreement = false, teacherEnabled = false, followupsApproved = false,
 }) {
   if (!b?.id || !b.notifyV2 || !['Booked', 'Collected'].includes(b.status)) return [];
-  const created = Date.parse(b.createdAt);
+  const created = Date.parse(b.updatedAt || b.createdAt);
   const start = Date.parse(b.date + 'T' + b.from + ':00+08:00');
   const end = Date.parse(b.date + 'T' + b.to + ':00+08:00');
   if (!(Number.isFinite(now) && now >= created && start < end)) return [];
@@ -72,14 +72,15 @@ export function lordMessages({
   // approved wording and a working response flow.
   if (whatsapp && teacherEnabled === true) {
     function teacher(kind, address, expiresAt) {
-      const person = mobile(address);
+      const adhoc = kind==='returnReminder' && address==='ad hoc' && relief && /^[89]\d{7}$/.test(relief.mobile);
+      const person = adhoc ? {id:'adhoc',email:'ad hoc',name:label(relief.name),mobile:'65'+relief.mobile} : mobile(address);
       if (!person || now >= expiresAt) return;
       const common = { cart, devices_count: b.requested, class_group };
       const fields = kind === 'bookingSuccess'
         ? { booked_by: person.name, ...common, date: b.date, start_time: b.from, end_time: b.to }
         : { recipient_name: person.name, ...common, subject,
             ...(kind === 'collectReminder' && { start_time: b.from }) };
-      fields.booking_suffix = lordButtonSuffix(b.id, kind);
+      fields.booking_suffix = adhoc ? '?v2=1&bookingId='+encodeURIComponent(b.id)+'&flow=adhoc-return' : lordButtonSuffix(b.id, kind);
       add(kind, person, fields, expiresAt);
     }
     teacher('bookingSuccess', owner, Math.min(created + day, end));
@@ -90,7 +91,7 @@ export function lordMessages({
     } else {
       if (now >= end - 5 * minute) teacher('returnReminder', collector, end);
       if (followupsApproved === true && now >= end + 30 * minute)
-        teacher('returnFollowup', collector, end + day);
+        teacher('returnFollowup', owner, end + day);
     }
   }
   if (!overdue) return jobs;

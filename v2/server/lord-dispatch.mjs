@@ -57,6 +57,8 @@ function setup(sql) {
 }
 
 const receiptKey = (id) => 'lord:' + id + ':whatsapp:bookingSuccess';
+const edition = b => b.notificationRevision ? ':edit:'+b.notificationRevision : '';
+const followups = env => enabled(env.LORD_FOLLOWUPS_APPROVED) && enabled(env.LORD_DECLARATIONS_READY) && !trial(env);
 
 // Load the potentially large contact list and catalogue at most once per view.
 // Never infer provider acceptance from environment flags or catalogue presence.
@@ -76,7 +78,7 @@ export function lordStatus(school, b, now = Date.now(), check = receiptCheck(sch
   if (b.notifyV2?.whatsapp !== true) return initial || 'Skipped';
   const { sql, env } = school;
   setup(sql);
-  const result = first(sql, 'SELECT status FROM lord_sends WHERE id=?', receiptKey(b.id));
+  const result = first(sql, 'SELECT status FROM lord_sends WHERE id=?', receiptKey(b.id)+edition(b));
   if (result) return result.status;
   if (initial && initial !== 'Queued') return initial;
   if (!['Booked', 'Collected'].includes(b.status)) return 'Skipped';
@@ -86,7 +88,7 @@ export function lordStatus(school, b, now = Date.now(), check = receiptCheck(sch
     return 'Blocked · Test already claimed';
   if (!lordChannels(school).whatsapp) return 'WhatsApp disabled';
   if (!enabled(env.LORD_V2_LINKS_READY)) return 'V2 booking links unavailable';
-  const expiry = Math.min(Date.parse(b.createdAt) + day, Date.parse(b.date + 'T' + b.to + ':00+08:00'));
+  const expiry = Math.min(Date.parse(b.updatedAt || b.createdAt) + day, Date.parse(b.date + 'T' + b.to + ':00+08:00'));
   return now < expiry ? check(b.owner) : 'Booking confirmation expired';
 }
 
@@ -125,7 +127,9 @@ export function lordReadiness(school, summary) {
         ['Overdue alert', templateStatus('overdue')],
       ] : []),
     ] : []),
-    ['Missing photo followups', 'Disabled pending exception workflow approval'],
+    ['Missing photo followups', followups(env) ? templateStatus('collectionFollowup')+' / '+templateStatus('returnFollowup') : 'Disabled pending approval'],
+    ['Ad hoc return reminders', enabled(env.LORD_ADHOC_LINKS_READY) && links && channels.whatsapp ? 'With collector agreement' : 'Disabled'],
+    ['Evening closure', enabled(env.LORD_EVENING_CLOSE) && !test ? '18:00 Singapore time' : 'Disabled'],
     ['Telegram', test ? 'Disabled during receipt test' : channels.telegram ? 'Configured' : enabled(env.LORD_TELEGRAM_ENABLED) ? 'Check bot and chat settings' : 'Disabled'],
     ['Email and photo relay', relay],
     ['Email by booking', counts('mail')],
@@ -157,9 +161,7 @@ function context(school) {
     test: trial(env),
     channels, templates: channels.whatsapp ? catalogue(sql) : [], contacts: contacts(sql), admins: admins.map((a) => a.email),
     schoolAgreement: channels.whatsapp, teacherEnabled: enabled(env.LORD_V2_LINKS_READY),
-    // The two followup templates promise missing-photo declarations. The
-    // current custody form requires evidence, so a flag alone cannot enable them.
-    followupsApproved: false,
+    followupsApproved: followups(env),
   };
 }
 
@@ -205,7 +207,15 @@ function compiled(templates, job) {
   }
 }
 
-const key = (booking, job) => job.kind === 'bookingSuccess' ? receiptKey(booking.id) : job.key;
+const key = (booking, job) => (job.kind === 'bookingSuccess' ? receiptKey(booking.id) : job.key)+edition(booking);
+async function reminderContext(school,settings,b) {
+  if (settings.test || !settings.channels.whatsapp || !enabled(school.env.LORD_ADHOC_LINKS_READY)
+      || b.collectedBy!=='Ad hoc' || b.status!=='Collected') return settings;
+  const relief=await school.env.EQUIPMENT.prepare(
+    "SELECT a.name,a.mobile FROM lord_adhoc a JOIN lord_reminder_consent c ON c.event=a.event AND c.booking=a.booking WHERE a.booking=? AND a.action='collect'"
+  ).bind(b.id).first();
+  return {...settings,relief};
+}
 async function sendOnce(school, booking, job, templates, send, now) {
   const { env, sql } = school;
   const template = job.channel === 'whatsapp' ? compiled(templates, job) : null;
@@ -249,7 +259,7 @@ export async function dispatchLord(school, send = fetch, now = Date.now()) {
     SELECT id FROM equipment_bookings WHERE day BETWEEN ? AND ? AND status IN ('Booked','Collected')
       AND json_extract(record,'$.notifyV2') IS NOT NULL AND id>?
     UNION
-    SELECT id FROM equipment_bookings WHERE json_extract(record,'$.createdAt')>?
+    SELECT id FROM equipment_bookings WHERE COALESCE(json_extract(record,'$.updatedAt'),json_extract(record,'$.createdAt'))>?
       AND status IN ('Booked','Collected') AND json_extract(record,'$.notifyV2') IS NOT NULL AND id>?
     ORDER BY id LIMIT ?
   ) SELECT e.id,e.record FROM due JOIN equipment_bookings e ON e.id=due.id ORDER BY e.id`)
@@ -260,7 +270,7 @@ export async function dispatchLord(school, send = fetch, now = Date.now()) {
   const started = Date.now();
   for (const row of results.slice(0, pageSize)) {
     const booking = JSON.parse(row.record);
-    for (const job of targets(settings, booking, now)) {
+    for (const job of targets(await reminderContext(school,settings,booking), booking, now)) {
       const id = key(booking, job);
       if (first(sql, 'SELECT id FROM lord_sends WHERE id=?', id)) continue;
       if (job.channel === 'whatsapp' && !compiled(settings.templates, job)) continue;
@@ -272,7 +282,7 @@ export async function dispatchLord(school, send = fetch, now = Date.now()) {
       if (!live) break;
       const current = JSON.parse(live.record);
       const at = now + (Date.now() - started);
-      const latest = context(school);
+      const latest = await reminderContext(school,context(school),current);
       const fresh = targets(latest, current, at).find((j) => key(current, j) === id);
       if (fresh) await sendOnce(school, current, fresh, latest.templates, send, at);
     }
@@ -293,4 +303,14 @@ export function lordHistory({ sql }) {
       kind, status: row.status, at: row.at,
     };
   });
+}
+
+export async function notifyEvening(school,closed,send=fetch,now=Date.now()) {
+  if (!closed || trial(school.env) || !lordChannels(school).telegram) return;
+  setup(school.sql);
+  const date=new Date(now+28800000).toISOString().slice(0,10);
+  const booking={id:date};
+  const job={channel:'telegram',kind:'evening',key:'lord:'+date+':telegram:evening',
+    text:'OVERLORD · '+date+'\n'+closed+' open loans closed at the evening check. Physical return is unverified. Check each issue in OVERLORD.'};
+  return sendOnce(school,booking,job,[],send,now);
 }

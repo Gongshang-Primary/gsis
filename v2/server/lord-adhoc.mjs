@@ -1,3 +1,4 @@
+import { requestReceipt } from './lord-request.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { apply } from './suite-equipment.mjs';
 import { photoJobs } from './lord-outbox.mjs';
@@ -25,7 +26,7 @@ export function handoffInput(body) {
   const mobile = typeof body.mobile === 'string' ? body.mobile.replace(/[ ()-]/g, '').replace(/^\+?65(?=\d{8}$)/, '') : '';
   if (!/\p{L}/u.test(name) || name.length > 100 || /[\x00-\x1f@]/.test(name) || !/^[689]\d{7}$/.test(mobile))
     throw new Problem('Enter your name and Singapore mobile number.');
-  return { name, mobile };
+  return { name, mobile, ...(body.action === 'collect' && body.remindMe === true && { remindMe: true }) };
 }
 
 // Short identifiers on signage are display only. A selection is an opaque
@@ -43,7 +44,7 @@ function summary(b, ref) {
 
 function present(b, revision, ref) {
   const items = b.items.map(({ id, name, capacity, out, returned }) => ({ id, name, capacity, out, returned }));
-  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items } };
+  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items, styluses: !!b.styluses, headphones: !!b.headphones, accessories: b.accessories } };
 }
 
 // As on the public board, class and subject help identify a booking. Do not
@@ -53,6 +54,9 @@ function label(value) {
 }
 
 export async function handoff(db, body, contact, commit) {
+  const receipt = ['collect', 'return'].includes(body.action)
+    ? await requestReceipt(db, body, 'adhoc:' + contact.mobile) : null;
+  if (receipt?.replay) return receipt.response;
   const day = today();
   const direct = body.action !== 'list' && uuid(body.ref);
   const selects = [
@@ -91,7 +95,11 @@ export async function handoff(db, body, contact, commit) {
   if (!qty || typeof qty !== 'object' || Array.isArray(qty) ||
       Object.keys(qty).some(key => !b.items.some(i => i.id === key)))
     throw new Problem('Check the device quantities.');
-  const command = { id: b.id, action: body.action, proofs: body.proofs };
+  const command = {
+    id: b.id, action: body.action, proofs: body.proofs, requestId: body.requestId,
+    accessories: body.accessories, issue: body.issue, issueNotes: body.issueNotes, comments: body.comments,
+    correctTrolleyDeclaration: body.correctTrolleyDeclaration, sameOrientationDeclaration: body.sameOrientationDeclaration,
+  };
   for (const item of b.items) {
     const n = Object.hasOwn(qty, item.id) ? qty[item.id] : 0;
     if (!Number.isInteger(n) || n < 0 || Object.hasOwn(command, item.id))
@@ -107,6 +115,8 @@ export async function handoff(db, body, contact, commit) {
   catch (error) { throw new Problem(error.message); }
   const jobs = await photoJobs(command, b, data.events[0]);
   if (today() !== day) throw unavailable();
+  const response = present(b, revision + 1, body.ref);
+  receipt?.attach(command, response);
   await commit(db, 'lord', revision, command, data, jobs, contact);
-  return present(b, revision + 1, body.ref);
+  return response;
 }

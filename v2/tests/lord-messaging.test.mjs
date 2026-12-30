@@ -51,8 +51,11 @@ test('teacher windows use Singapore time, approved followups and current custody
   assert.deepEqual(kinds(collected, end), []);
   const [follow] = plan(collected, end + 30 * minute);
   assert.equal(follow.kind, 'returnFollowup');
-  assert.equal(follow.to, '65' + collector.mobile);
-  assert.equal(follow.fields.recipient_name, collector.name);
+  // Only the owner can make a missing-photo declaration. Return reminders
+  // remain addressed to the collector, including for delegated custody.
+  assert.equal(follow.to, '65' + owner.mobile);
+  assert.equal(follow.fields.recipient_name, owner.name);
+  assert.equal(plan(collected,end-minute).find(j=>j.kind==='returnReminder').to,'65'+collector.mobile);
   assert.equal(follow.expiresAt, end + 86400000);
   assert.deepEqual(kinds(collected, end + 30 * minute, { followupsApproved: false }), []);
   const older = { ...booked, createdAt: new Date(start - 86400000).toISOString() };
