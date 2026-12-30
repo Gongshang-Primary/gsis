@@ -279,6 +279,15 @@ export function validate(next, previous, user) {
 export function view(data, user) {
   const calendars = targets(data);
   if (user.role === 'admin') return { ...data, calendars };
+  if (user.role === 'parent-cal') {
+    // Include unpublished drafts but keep internal notes, hidden events and requests private.
+    const years = Object.fromEntries(Object.entries(data.years || {}).map(([y, entry]) => {
+      const draft = snapshot(entry);
+      delete draft.dayNotes;
+      return [y, draft];
+    }));
+    return { years, calendars };
+  }
   if (user.role === 'power') return { years: data.years || {}, requests: data.requests || [], calendars };
   return {
     calendars,
@@ -291,8 +300,40 @@ export function view(data, user) {
   };
 }
 
+// Compare against the same limited view the editor received. Apply only parent
+// fields to server-owned events, preserving all draft and publication metadata.
+function parentDraft(next, previous, user) {
+  const denied = 'Only parent visibility, title and details can be edited.';
+  keysOnly(next, ['years', 'calendars'], 'parent calendar draft');
+  const expected = view(previous, user);
+  check(!Object.hasOwn(next, 'calendars') || same(next.calendars, expected.calendars), denied);
+  check(record(next.years) && same(Object.keys(next.years), Object.keys(expected.years)), denied);
+  const result = structuredClone(previous);
+  for (const [year, visible] of Object.entries(expected.years)) {
+    const entry = next.years[year];
+    if (same(entry, visible)) continue;
+    const { events, ...settings } = entry;
+    const { events: original, ...savedSettings } = visible;
+    check(same(settings, savedSettings) && Array.isArray(events) && events.length === original.length, denied);
+    const draft = result.years[year];
+    const byId = new Map(draft.events.filter((event) => !event.hidden).map((event) => [event.id, event]));
+    for (const [i, event] of events.entries()) {
+      if (same(event, original[i])) continue;
+      const { audience, parentText, parentDetails = '', ...main } = event;
+      const { audience: oldAudience, parentText: oldTitle, parentDetails: oldDetails, ...saved } = original[i];
+      check(same(main, saved), denied);
+      check(audience !== 'Staff' || (!parentText && !parentDetails), 'Clear parent text for staff only events.');
+      Object.assign(byId.get(main.id), { audience, parentText, parentDetails });
+    }
+    validateYear(year, draft, previous.years[year]);
+  }
+  checkProtected(result, previous);
+  return result;
+}
+
 // Requests change one server-owned record. Never accept a user's published view as a draft.
 export function apply(next, previous = {}, user) {
+  if (user.role === 'parent-cal') return parentDraft(next, previous, user);
   if (Object.hasOwn(next, 'publishYear')) {
     keysOnly(next, ['publishYear', 'visible'], 'publication request');
     const { publishYear: year, visible } = next;

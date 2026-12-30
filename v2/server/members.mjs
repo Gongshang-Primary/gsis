@@ -16,6 +16,10 @@ export class Members {
     sql.exec(
       'CREATE TABLE IF NOT EXISTS membership_history(module TEXT,at INTEGER,actor TEXT,email TEXT,prior TEXT,role TEXT)',
     );
+    // Existing installations constrain module_members to the three shared roles.
+    // Store a Calendar extension over User so older Workers grant no editor rights.
+    if (module === 'calendar')
+      sql.exec('CREATE TABLE IF NOT EXISTS calendar_parent_editors(email TEXT PRIMARY KEY)');
     if (this.all().length) return;
     const admins = new Set(
       (env.ADMIN_EMAILS || '')
@@ -29,17 +33,21 @@ export class Members {
     if (!env.GOOGLE_CLIENT_ID && env.LOCAL_EMAIL && env.KP_EMAILS)
       this.write('System', env.KP_EMAILS, null, 'power');
   }
+  entries(email) {
+    const role = this.module === 'calendar'
+      ? "CASE WHEN role='user' AND email IN (SELECT email FROM calendar_parent_editors) THEN 'parent-cal' ELSE role END"
+      : 'role';
+    return this.sql.exec(
+      'SELECT email,' + role + ' AS role FROM module_members WHERE module=?' +
+        (email === undefined ? ' ORDER BY rowid' : ' AND email=?'),
+      this.module, ...(email === undefined ? [] : [email]),
+    ).toArray();
+  }
   all() {
-    return this.sql
-      .exec('SELECT email,role FROM module_members WHERE module=? ORDER BY rowid', this.module)
-      .toArray();
+    return this.entries();
   }
   role(email) {
-    return (
-      this.sql
-        .exec('SELECT role FROM module_members WHERE module=? AND email=?', this.module, email)
-        .toArray()[0]?.role ?? null
-    );
+    return email ? this.entries(email)[0]?.role ?? null : null;
   }
   read() {
     const history = this.sql
@@ -51,8 +59,13 @@ export class Members {
     return { revision: history[0]?.revision || 0, members: this.all(), history };
   }
   write(actor, email, before, after) {
+    const parent = this.module === 'calendar' && after === 'parent-cal';
+    if (this.module === 'calendar') {
+      if (parent) this.sql.exec('INSERT OR REPLACE INTO calendar_parent_editors VALUES (?)', email);
+      else this.sql.exec('DELETE FROM calendar_parent_editors WHERE email=?', email);
+    }
     if (after)
-      this.sql.exec('INSERT OR REPLACE INTO module_members VALUES (?,?,?)', this.module, email, after);
+      this.sql.exec('INSERT OR REPLACE INTO module_members VALUES (?,?,?)', this.module, email, parent ? 'user' : after);
     else this.sql.exec('DELETE FROM module_members WHERE module=? AND email=?', this.module, email);
     this.sql.exec(
       'INSERT INTO membership_history VALUES (?,?,?,?,?,?)',
@@ -75,7 +88,7 @@ export class Members {
     if (
       !['add', 'remove', 'change'].includes(operation) ||
       typeof emails !== 'string' ||
-      (operation !== 'remove' && !roles.has(role))
+      (operation !== 'remove' && !roles.has(role) && !(this.module === 'calendar' && role === 'parent-cal'))
     )
       throw new Problem('Check the action and role.');
     const batch = [

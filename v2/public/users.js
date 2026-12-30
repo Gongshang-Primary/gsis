@@ -2,13 +2,15 @@ import { alias, button, el, modal } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 
-const roles = { user: 'User', power: 'Power User', admin: 'Admin' };
-const roleName = (role) => roles[role] || 'No access';
+const standardRoles = { user: 'User', power: 'Power User', admin: 'Admin' };
+const calendarRoles = { ...standardRoles, 'parent-cal': 'Parent Calendar' };
+const calendarAccess =
+  'Users can view published events and propose events. Parent Calendar editors can choose which events appear on the parent calendar and edit their parent titles and details. Power Users can also create, edit and delete events, publish changes and hide years. Admins manage settings, Google sync and access.';
 
 const deployAccess =
   'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. They cannot see drafts, staff profiles, workload reports or history. Power Users can edit and publish plans. Admins also manage access.';
 
-function rolePicker(dialog, current, contacts, suite) {
+function rolePicker(dialog, current, roles, description) {
   const label = el('label', current ? 'New role' : 'Role');
   const select = el('select');
   for (const [role, name] of Object.entries(roles)) {
@@ -16,18 +18,7 @@ function rolePicker(dialog, current, contacts, suite) {
   }
   select.value = current || 'user';
   label.append(select);
-  dialog.add(
-    label,
-    el(
-      'p',
-      contacts
-        ? 'All school accounts can use Contacts. Power Users can view staff details.'
-        : suite
-          ? 'Access applies only to this module.'
-          : deployAccess,
-      'muted',
-    ),
-  );
+  dialog.add(label, el('p', description, 'muted'));
   return select;
 }
 
@@ -50,7 +41,17 @@ export function users(root, ctx) {
   }
   const suite = ctx.module && !['contacts', 'deploy'].includes(ctx.module);
   const contacts = ctx.module === 'contacts';
-  if (!contacts && !suite) root.append(el('p', deployAccess, 'muted'));
+  const calendar = ctx.module === 'calendar';
+  const roles = calendar ? calendarRoles : standardRoles;
+  const roleName = (role) => roles[role] || 'No access';
+  const description = calendar
+    ? calendarAccess
+    : contacts
+      ? 'All school accounts can use Contacts. Power Users can view staff details.'
+      : suite
+        ? 'Access applies only to this module.'
+        : deployAccess;
+  if (calendar || (!contacts && !suite)) root.append(el('p', description, 'muted'));
   const { members, history, revision } = ctx.state.access;
   const admins = members.filter((m) => m.role === 'admin').length;
   const controls = [];
@@ -87,7 +88,7 @@ export function users(root, ctx) {
         m.add(
           el(
             'p',
-            contacts
+            contacts || calendar
               ? 'This account will keep standard school access.'
               : suite
                 ? 'This user will lose access to this module.'
@@ -95,7 +96,7 @@ export function users(root, ctx) {
           ),
         );
     }
-    const picker = remove ? null : rolePicker(m, member?.role, contacts, suite);
+    const picker = remove ? null : rolePicker(m, member?.role, roles, description);
     if (imported) {
       emails.value = imported.emails.join('; ');
       picker.value = imported.role;
@@ -149,7 +150,7 @@ export function users(root, ctx) {
       seen.add(email);
       if (name && name !== alias(email)) throw Error('Leave User blank or match the email alias.');
       const selected = Object.keys(roles).find((key) => roles[key].toLowerCase() === label.toLowerCase());
-      if (!selected) throw Error('Use User, Power User or Admin.');
+      if (!selected) throw Error(calendar ? 'Use User, Parent Calendar, Power User or Admin.' : 'Use User, Power User or Admin.');
       const existing = members.find((m) => m.email === email);
       if (existing) {
         if (existing.role !== selected) throw Error('Use Change role to update an existing user.');

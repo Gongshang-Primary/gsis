@@ -307,3 +307,97 @@ test('absence search returns only active names and linked addresses for absence 
   duty(1,{});
   assert.equal(state(user).absenceContacts,undefined);
 });
+
+test('Calendar roles separate main events, parent drafts, staff publication and administration', (t) => {
+  const s = fixture(t);
+  const parent = { email: 'parent@gsps.edu.sg', role: 'parent-cal' };
+  const power = { email: 'power@gsps.edu.sg', role: 'power' };
+  const state = (actor) => s.run('calendar', 'state', actor);
+  const assign = (actor, operation = 'add', app = 'calendar') => s.run(app, 'members', admin, {
+    expectedActor: admin.email, operation, emails: actor.email, role: actor.role,
+    revision: s.run(app, 'state', admin).access.revision,
+  });
+  const save = (actor, data, revision = state(actor).revision) =>
+    s.run('calendar', 'save', actor, { expectedActor: actor.email, revision, data });
+  assert.throws(() => assign(parent, 'add', 'roster'), /role/);
+  assign(parent);
+  assign(power);
+  assert.equal(s.role('calendar', parent.email), 'parent-cal');
+  assert.equal(s.role('roster', parent.email), 'user');
+  assert.equal(state(admin).access.members.find((m) => m.email === parent.email).role, 'parent-cal');
+  assert.throws(() => s.run('calendar', 'members', parent, { expectedActor: parent.email }), /Administrator/);
+  const event = {
+    id: crypto.randomUUID(), start: '2027-03-01', end: '2027-03-01', title: 'Assembly',
+    from: '', to: '', lane: 'Day', audience: 'Staff', parentText: '', venue: 'Hall', notes: 'Private',
+  };
+  const hidden = { ...event, id: crypto.randomUUID(), title: 'Hidden', hidden: true };
+  save(admin, { years: { 2027: {
+    terms: [], lanes: ['Day'], dayNotes: { '2027-03-01': 'Internal' }, events: [hidden],
+  } } });
+  const main = state(power).data;
+  main.years[2027].events.push(event);
+  save(power, main);
+  main.years[2027].events[1].title = 'Revised';
+  save(power, main);
+  const publish = { publishYear: '2027', visible: true };
+  save(power, publish);
+  save(user, { eventRequest: {
+    action: 'submit', title: 'Request', start: event.start, end: event.end, from: '', to: '', venue: '', notes: '',
+  } });
+  const draft = state(parent);
+  assert.equal(draft.access, undefined);
+  assert.equal(draft.data.requests, undefined);
+  const entry = draft.data.years[2027];
+  assert.equal(entry.events.length, 1);
+  assert.equal(entry.events[0].title, 'Revised');
+  assert.equal(entry.events[0].notes, undefined);
+  assert.equal(entry.dayNotes, undefined);
+  assert.equal(entry.published, undefined);
+  for (const actor of [power, parent]) {
+    const data = state(actor).data;
+    data.years[2027].lanes.push('Forbidden');
+    assert.throws(() => save(actor, data));
+    for (const action of ['settings', 'start', 'finish'])
+      assert.throws(() => save(actor, { calendarControl: { action } }));
+  }
+  for (const cmd of [publish, { ...publish, visible: false }, { eventRequest: { action: 'submit' } }])
+    assert.throws(() => save(parent, cmd), /parent calendar/);
+  for (const change of [
+    (y) => { y.events[0].title = 'Main change'; },
+    (y) => { y.events[0].staffVenueOnly = true; },
+    (y) => { y.events[0].id = hidden.id; },
+    (y) => { y.events[0].hidden = true; },
+    (y) => { y.events[0].audience = 'Staff and parents'; },
+    (y) => { y.events[0].parentDetails = 'Not cloned'; },
+    (y) => y.events.pop(),
+    (y) => y.events.push(hidden),
+    (y) => { y.visible = false; },
+  ]) {
+    const altered = structuredClone(draft.data);
+    change(altered.years[2027]);
+    assert.throws(() => save(parent, altered));
+  }
+  Object.assign(entry.events[0], { audience: 'Staff and parents', parentText: 'Family', parentDetails: 'Details' });
+  save(parent, draft.data, draft.revision);
+  assert.throws(() => save(parent, draft.data, draft.revision), /Another user/);
+  assert.equal(state(user).data.years[2027].events[0].audience, 'Staff');
+  const saved = state(admin).data;
+  assert.equal(saved.requests.length, 1);
+  assert.deepEqual(saved.years[2027].events[0], hidden);
+  assert.equal(saved.years[2027].events[1].notes, 'Private');
+  assert.equal(saved.years[2027].events[1].parentDetails, 'Details');
+  save(power, publish);
+  assert.equal(state(user).data.years[2027].events[0].parentText, 'Family');
+  Object.assign(entry.events[0], { audience: 'Staff', parentText: '', parentDetails: '' });
+  save(parent, draft.data);
+  const edited = state(power).data;
+  edited.years[2027].events.pop();
+  save(power, edited);
+  assert.deepEqual(state(admin).data.years[2027].events, [hidden]);
+  assign({ ...parent, role: 'user' }, 'change');
+  assert.throws(() => state(parent), /Access changed/);
+  assign(parent, 'change');
+  assign(parent, 'remove');
+  assert.equal(s.role('calendar', parent.email), 'user');
+  assert.equal(state(admin).access.history[0].before, 'parent-cal');
+});
