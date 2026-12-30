@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: 1caa4045d779ff392f8625a537ae21148c6a40aa
+          ref: 936ea923e53561a2eb23c636ba3ea2e41a386f6e
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
