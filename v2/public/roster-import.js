@@ -1,5 +1,5 @@
 import { ascGuide } from './roster-asc-guide.js';
-import { openingCap } from './roster-quota.js';
+import { openingCap, rosterGroup } from './roster-quota.js';
 import { emptyDay, groups, requireThat, schedule } from './suite-roster-policy.js';
 import { button, el, modal } from './ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
@@ -35,7 +35,7 @@ export function buildBaseline(input, deployStaff, policy, recess) {
     const row = published.get(id);
     requireThat(row && typeof row.name === 'string' && row.name.trim(),
       'Each teacher needs a unique ID in the published Deploy plan.');
-    const group = row.employment === 'Full time' ? 'EO' : row.employment;
+    const group = rosterGroup(row);
     requireThat(groups.includes(group) && group !== 'Daily ad hoc', 'Check employment in Deploy for ' + row.name + '.');
     return { id, name:row.name.trim(), group, ...openingCap(row), baseline:true, available:'', quota:'' };
   });

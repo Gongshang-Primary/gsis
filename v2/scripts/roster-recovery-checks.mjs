@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as same } from 'node:util';
 import { view } from '../server/suite-roster.mjs';
+import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
 
@@ -145,6 +146,71 @@ function plans(table,data) {
   return {baselines:saved.length,versions:versions.length,appliedDays:active.size};
 }
 
+const uuid = value => typeof value==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
+const school = value => typeof value==='string' && /^[a-z0-9][a-z0-9._-]{0,63}@gsps\.edu\.sg$/.test(value) &&
+  !value.includes('..') && !value.includes('.@');
+
+// A saved duty period owns its selected dates only. Standalone dates and
+// older schedules need no matching period, but linked dates must agree.
+function dutyPeriods(data) {
+  if (!Object.hasOwn(data,'dutyPeriods')) return;
+  const rows=data.dutyPeriods;
+  check(Array.isArray(rows) && unique(rows.map(row=>row.id)));
+  const owners=new Set();
+  for (const row of rows) {
+    const {id,from,to,emails,weekdays,exclude}=row;
+    check(uuid(id) && date(from) && date(to) && typeof weekdays==='boolean' &&
+      typeof exclude==='string' && exclude.length<=6000 && /^[0-9,\s-]*$/.test(exclude));
+    check(Array.isArray(emails) && emails.length>=1 && emails.length<=200 &&
+      unique(emails) && emails.every(school));
+    for (const day of periodDates(row)) {
+      check(!owners.has(day));
+      owners.add(day);
+    }
+  }
+  guardDutyPeriods({onDuty:data.onDuty},data);
+}
+
+// These are single-use receipts, never executable mail jobs. Keep the
+// original day and claim together even if a later publication is hidden.
+function dailyMail(table) {
+  for (const row of table('roster_daily_settings')) {
+    const settings = JSON.parse(row.content);
+    check(settings && (row.scope==='school' || date(row.scope)));
+    if (settings.automatic === undefined || settings.automatic === false) continue;
+    const {recipients,time,subject} = settings;
+    check(settings.automatic===true && school(settings.authorisedBy) && uuid(settings.version));
+    check(typeof time==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) &&
+      text(subject) && subject.trim() && subject.length<=180 &&
+      !/[\x00-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(subject));
+    check(Array.isArray(recipients) && recipients.length>=1 && recipients.length<=49 &&
+      unique(recipients.map(r=>r.id)) && unique(recipients.map(r=>r.email)) &&
+      recipients.every(r=>school(r.email)));
+  }
+  const originals = new Map(table('roster_daily_originals').filter(r=>r.visible===1).map(r=>[r.day,r.publication]));
+  const receipts = new Map(table('roster_daily_mail').map(r=>[r.day,r]));
+  const claims = new Set(), outcomes = new Set();
+  for (const event of table('roster_daily_activity')) {
+    if (!event.action?.startsWith('Mail ')) continue;
+    const row = receipts.get(event.day);
+    check(row && row.publication===event.publication && event.version===row.version && event.people===row.people);
+    check(Number.isSafeInteger(event.at) && event.at>0 && event.at<=row.at);
+    if (event.action==='Mail claimed') {
+      check(!claims.has(row.day) && new Date(event.at+28800000).toISOString().slice(0,10)===row.day);
+      claims.add(row.day);
+    } else {
+      check(!outcomes.has(row.day) && event.action==='Mail '+row.status && event.at===row.at);
+      outcomes.add(row.day);
+    }
+  }
+  for (const row of receipts.values()) {
+    check(uuid(row.id) && uuid(row.version) && originals.get(row.day)===row.publication &&
+      Number.isSafeInteger(row.people) && row.people>=1 && row.people<=49 &&
+      Number.isSafeInteger(row.at) && ['claimed','accepted','blocked','uncertain'].includes(row.status));
+    check(claims.has(row.day) && outcomes.has(row.day)===(row.status!=='claimed'));
+  }
+}
+
 function publications(table,data) {
   const history = data.archive || [];
   const saved = new Map(history.map((r,i)=>[r.id,{...r,i}]));
@@ -168,7 +234,7 @@ function publications(table,data) {
   for (const row of table('wa_ack')) check(saved.has(row.publication) && text(row.staff));
   for (const row of table('roster_logs')) check(saved.has(row.id) && JSON.parse(row.detail));
   for (const row of table('roster_edits')) check(date(row.date) && JSON.parse(row.detail));
-  for (const row of table('roster_daily_settings')) check(JSON.parse(row.content));
+  dailyMail(table);
   for (const row of table('roster_daily_activity'))
     check(date(row.day) && (!row.publication || saved.get(row.publication).date===row.day));
   for (const row of table('roster_daily_originals')) {
@@ -221,6 +287,8 @@ export function verifyRestore(db,progress) {
   progress('stored records and manifest');
   const data = readRoster(sql);
   const index = checkIndex(table('suite_roster_data','part,seq'),data);
+  progress('duty periods');
+  dutyPeriods(data);
   progress('day assignments');
   const days = Object.values(data.days);
   const assignments = days.reduce((n,day)=>n+schedule(day).assignments.length,0);

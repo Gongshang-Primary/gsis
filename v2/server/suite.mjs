@@ -1,3 +1,4 @@
+import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
 import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
 import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
@@ -12,7 +13,7 @@ import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
-import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
+import { quotaInputs, validateQuotaSettings, openingCap, rosterGroup } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
@@ -153,7 +154,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
       revision: plan?.revision,
     },
     staff: inputs.staff.map(row => ({
-      id:row.id, ttbName:row.name, group:row.employment === 'Full time' ? 'EO' : row.employment,
+      id:row.id, ttbName:row.name, group:rosterGroup(row),
       ...openingCap(row),
     })),
     adHocContacts: profiles
@@ -234,6 +235,7 @@ export class Suite {
     setupDispatch(sql);
     setupAllocationLogs(sql);
     this.client = env.GOOGLE_CLIENT_ID;
+    this.dailyMail = rosterMailConnected(env);
     this.googlePickerApiKey = env.GOOGLE_PICKER_API_KEY || '';
     this.rosterStaffGroup = env.ROSTER_STAFF_GROUP || '';
     this.rosterManagerGroup = env.ROSTER_MANAGER_GROUP || '';
@@ -269,7 +271,7 @@ export class Suite {
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)
-      return dailyReport(this.sql,user,body,revision);
+      return dailyReport(this.sql,user,body,revision,Date.now(),this.dailyMail);
     if (app === 'roster' && action === 'saved-baselines' && body)
       return listBaselines(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
@@ -406,7 +408,11 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'roster' && body.data.applyStapler
+        app === 'roster' && body.data.dutyPeriod
+          ? (body.data.dutyPeriod.after ? body.data.dutyPeriod.before ? 'Edited' : 'Added' : 'Removed') +
+            ' SMC duty period ' + (body.data.dutyPeriod.after || body.data.dutyPeriod.before).from + ' to ' +
+            (body.data.dutyPeriod.after || body.data.dutyPeriod.before).to
+        : app === 'roster' && body.data.applyStapler
           ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
         : app === 'roster' && body.data.reuseBaseline
           ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ')

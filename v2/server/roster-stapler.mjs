@@ -5,7 +5,7 @@ import { Problem, uuid } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 import { emptyDay, freezeStarted, schedule } from '../public/suite-roster-policy.js';
 import { preferences } from './wa-settings.mjs';
-import { openingCap, quotaInputs } from '../public/roster-quota.js';
+import { openingCap, quotaInputs, rosterGroup } from '../public/roster-quota.js';
 
 const lease = 120000;
 const first = (sql,q,...args) => [...sql.exec(q,...args)][0];
@@ -63,7 +63,7 @@ function publishedStaff(sql) {
   const record=first(sql,'SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   if (!record) return null;
   return quotaInputs(JSON.parse(record.data)).staff.map(r=>({
-    id:r.id, name:r.name?.trim(), group:r.employment==='Full time' ? 'EO' : r.employment,
+    id:r.id, name:r.name?.trim(), group:rosterGroup(r),
     ...openingCap(r),
   }));
 }

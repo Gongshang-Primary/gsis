@@ -202,3 +202,68 @@ for (const [name,query,step] of [
   await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),new RegExp('Roster recovery stopped at '+step));
   assert.deepEqual(readFileSync(f.copy),before);
 });
+
+function dailyReceipt(sql,status='claimed') {
+  const at=Date.parse(date+'T08:00:00+08:00');
+  const [original]=sql.exec('SELECT publication FROM roster_daily_originals WHERE day=?',date);
+  const version=crypto.randomUUID(), people=1;
+  const plan={version,authorisedBy:admin.email,automatic:true,time:'08:00',subject:'Daily Updates',
+    recipients:[{id:'recipient',email:'recipient@gsps.edu.sg'}]};
+  sql.exec('INSERT INTO roster_daily_settings VALUES(?,?)',date,JSON.stringify(plan));
+  sql.exec('INSERT INTO roster_daily_mail VALUES(?,?,?,?,?,?,?)',date,crypto.randomUUID(),original.publication,version,people,status,at);
+  sql.exec('INSERT INTO roster_daily_activity VALUES(?,?,?,?,?,?,?)',date,at,admin.email,'Mail claimed',original.publication,version,people);
+  if (status!=='claimed') sql.exec('INSERT INTO roster_daily_activity VALUES(?,?,?,?,?,?,?)',
+    date,at,'relay@gsps.edu.sg','Mail '+status,original.publication,version,people);
+}
+
+test('Recovery preserves daily mail receipts in every state without activating the relay, including older backups',async t=>{
+  for (const status of ['claimed','blocked','uncertain','accepted','legacy']) {
+    const f=fixture(t,2,(db,sql)=>status==='legacy'?db.exec('DROP TABLE roster_daily_mail'):dailyReceipt(sql,status));
+    const manifest=await runRecovery(['inspect',f.original]);
+    assert.equal(manifest.tables.roster_daily_mail?.count,status==='legacy'?undefined:1);
+    writeFileSync(f.witness,JSON.stringify(manifest));
+    const result=await runRecovery(['rehearse',f.copy,f.witness]);
+    assert.equal(result.rehearsalDispatchEnabled,false);
+    assert.doesNotMatch(JSON.stringify(result),/@gsps|recipient@|2099-/);
+  }
+});
+
+for (const [name,query] of [
+  ['unknown status',"UPDATE roster_daily_mail SET status='delivered'"],
+  ['wrong original',"UPDATE roster_daily_mail SET publication='unrelated'"],
+  ['invalid count',"UPDATE roster_daily_mail SET people=50"],
+  ['missing receipt',"DELETE FROM roster_daily_mail"],
+  ['missing audit',"DELETE FROM roster_daily_activity WHERE action='Mail claimed'"],
+  ['unsafe automatic recipient',"UPDATE roster_daily_settings SET content=json_set(content,'$.recipients[0].email','outside@example.test')"],
+]) test('Recovery stops on daily mail '+name,async t=>{
+  const f=fixture(t,2,(db,sql)=>{dailyReceipt(sql,'uncertain');db.exec(query);});
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/stopped at publications/);
+});
+
+const period=()=>({id:crypto.randomUUID(),from:date,to:other,emails:[admin.email],weekdays:false,exclude:other});
+for (const [name,periods,valid] of [
+  ['linked dates and exclusions',()=>[period()],true],
+  ['different teams on excluded dates',()=>[period(),{...period(),from:other,exclude:'',emails:['other@gsps.edu.sg']}],true],
+  ['missing linked date',()=>[{...period(),exclude:''}],false],
+  ['mismatched team',()=>[{...period(),emails:['other@gsps.edu.sg']}],false],
+  ['two owners of the same date',()=>[period(),period()],false],
+  ['repeated team member',()=>[{...period(),emails:[admin.email,admin.email]}],false],
+  ['duplicate period ID',()=>{const row=period();return [row,{...row,from:other,exclude:''}];},false],
+  ['invalid duty range',()=>[{...period(),to:'2099-04-31'}],false],
+]) test('Duty period recovery checks '+name,async t=>{
+  const f=fixture(t,2,(_,sql)=>{
+    const [record]=sql.exec("SELECT content FROM suite_roster_data WHERE part='index'");
+    const index=JSON.parse(record.content);
+    index.other.dutyPeriods=periods();
+    if (index.other.dutyPeriods.some(row=>row.from===other))
+      index.other.onDuty[other]=index.other.dutyPeriods.at(-1).emails;
+    sql.exec("UPDATE suite_roster_data SET content=? WHERE part='index'",JSON.stringify(index));
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const restore=runRecovery(['rehearse',f.copy,f.witness]);
+  if (valid) assert.equal((await restore).restore.currentRoundTrip,true);
+  else await assert.rejects(restore,/stopped at duty periods/);
+});

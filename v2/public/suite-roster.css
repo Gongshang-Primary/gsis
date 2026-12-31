@@ -466,3 +466,60 @@ body:has(#rosterHome) button.primary:hover:enabled {
 .roster-online .roster-guide { max-width: 760px; }
 .roster-online .roster-guide h3 { margin-bottom: 6px; }
 .roster-online .roster-guide p { margin: 0 0 16px; }
+
+/* The handover review is a read only view of one filtered date range. */
+dialog:has(.duty-coverage-list) form {
+  grid-template-columns: minmax(0,1fr);
+}
+dialog:has(.duty-coverage-list) :is(h2, p) { margin: 0; }
+.duty-coverage-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+.duty-coverage-filters label { min-width: 0; }
+.duty-coverage-filters label:last-child {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: start;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+dialog .duty-coverage-filters input[type=checkbox] { width: 18px; height: 18px; }
+.duty-coverage-filters + label textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+  resize: vertical;
+}
+.duty-coverage-list {
+  overflow: auto;
+  max-height: 40dvh;
+  border: 1px solid #cddce7;
+  border-radius: 6px;
+}
+.duty-coverage-list table { border-spacing: 0; width: 100%; text-align: left; }
+.duty-coverage-list :is(th, td) { padding: 8px 10px; }
+.duty-coverage-list th { position: sticky; top: 0; color: white; background: #255f8c; }
+.duty-coverage-list td { border-top: 1px solid #e1ebf2; }
+.duty-coverage-list :is(td, th):not(:last-child) { white-space: nowrap; width: 1%; }
+.duty-coverage-list td:last-child { overflow-wrap: anywhere; }
+.duty-coverage-list .uncovered { color: #8b2e20; background: #fff1ed; }
+@media (max-width: 540px) {
+  dialog:has(.duty-coverage-list) { padding: 12px; }
+  dialog:has(.duty-coverage-list) form { gap: 10px; }
+  dialog:has(.duty-coverage-list) h2 { font-size: 20px; }
+  .duty-coverage-filters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  .duty-coverage-filters label:last-child { grid-column: 1 / -1; }
+  .duty-coverage-list :is(th, td) { padding: 7px 4px; font-size: 13px; }
+}
+
+@media (max-width: 380px) {
+  dialog:has(.duty-coverage-list) [role=status] { font-size: 14px; }
+  .duty-coverage-list :is(th, td) { font-size: 12px; }
+  .duty-coverage-filters { grid-template-columns: 1fr; }
+  .duty-coverage-filters label:not(:last-child) { grid-template-columns: 1fr 162px; align-items: center; }
+}
