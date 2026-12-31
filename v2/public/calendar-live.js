@@ -105,6 +105,11 @@ export function liveCalendar(ctx, api, redraw) {
       throw Error('Your Calendar access changed. Reload before editing.');
     return state;
   }
+  function installState(state) {
+    ctx.data = state.data;
+    ctx.revision = state.revision;
+    ctx.venues = state.venues || [];
+  }
   async function refresh() {
     if (pending <= ctx.revision || reading || busy()) return;
     const requested = pending;
@@ -112,8 +117,7 @@ export function liveCalendar(ctx, api, redraw) {
     try {
       const latest = verify(await api('state'));
       if (latest.revision > ctx.revision && !busy()) {
-        ctx.data = latest.data;
-        ctx.revision = latest.revision;
+        installState(latest);
         redraw();
         ctx.status('Calendar updated');
       }
@@ -169,8 +173,7 @@ export function liveCalendar(ctx, api, redraw) {
       if (body.operation === 'apply') {
         const state = verify(await api('state'));
         if (!draft.dirty && state.revision >= ctx.revision) {
-          ctx.data = state.data;
-          ctx.revision = state.revision;
+          installState(state);
         }
       }
       return result;
@@ -184,8 +187,7 @@ export function liveCalendar(ctx, api, redraw) {
     saving = true;
     try {
       const latest = verify(await api('state'));
-      ctx.data = latest.data;
-      ctx.revision = latest.revision;
+      installState(latest);
       draft.clear();
       redraw();
       ctx.status('Local changes discarded.');

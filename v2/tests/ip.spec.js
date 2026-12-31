@@ -1,3 +1,4 @@
+import { checkEquationLayout } from './equation-layout.mjs';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import { reloadWorkingPlan } from './reload-working-plan.js';
@@ -719,7 +720,10 @@ test('Teacher Ttb Load separates acting roles from employment and keeps missing 
 test('Teacher Ttb Load sorts and filters status separately from names and exports the visible rows', async ({ page }) => {
   await page.route('https://load.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body:
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+      '<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css">' +
+      '<link rel="stylesheet" href="/classes.css"><main></main>' });
     return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
   });
   await page.goto('https://load.test/');
@@ -747,6 +751,11 @@ test('Teacher Ttb Load sorts and filters status separately from names and export
   await expect(metric('Target').locator('math')).toHaveAttribute('aria-label','2 × 100% = 2');
   await expect(metric('Compared periods').locator('math')).toHaveAttribute('aria-label','0 − 0 = 0');
   await expect(metric('Offloaded Range')).toContainText('1 – 3 inclusive');
+  for (const width of [320,360,1280]) {
+    await page.setViewportSize({width,height:800});
+    await checkEquationLayout(details.locator('math'));
+    expect(await details.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
+  }
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   const filter = button(grid, 'Filter Load status');

@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
 const hiddenLabel = 'Keep hidden from general staff? Usually used for tentative planning.';
-const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false) => {
+const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false, venues = []) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage({ hasTouch });
@@ -31,7 +31,7 @@ const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false)
         contentType: 'text/html',
         body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-${app}.js';
-   const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:[],
+   const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:${JSON.stringify(venues)},
      save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):await window.saveDraft(data)},
      status:text=>document.querySelector('#status').textContent=text};
    window.calendar = mount(document.querySelector('main'),ctx);
@@ -1026,6 +1026,64 @@ test('Event form shows a single tag prefix, saves free text venues and defaults 
   await page.getByRole('dialog').waitFor({state:'hidden'});
   await click('Add event');
   assert.equal(await field(hiddenLabel).isChecked(), false);
+  assert.deepEqual(errors, []);
+});
+
+test('Venue picker filters room codes and names and preserves custom locations across edits', async t => {
+  const data = roleCalendar();
+  data.years[2027].events[0].venue = 'Annex, ground floor';
+  const rooms = [{unit:'B1-03', name:'Music Room'}, {unit:'D3-08', name:'Science Lab'}];
+  const {page, click, fill, field, errors, saves} = await boot('calendar', t, data, 'admin', undefined, true, rooms);
+  await page.setViewportSize({width:320,height:680});
+  await calendarView(page, 'Events');
+  await click('List');
+  await click('Edit');
+  await click('Choose venues');
+  const box = text => page.getByRole('checkbox', { name: text });
+  await fill('Search venues', 'uSi');
+  await box(/Music Room/).check();
+  assert.equal(await box(/Science Lab/).count(), 0);
+  await fill('Search venues', 'd3-0');
+  await box(/Science Lab/).check();
+  assert.equal(await field('Venue').inputValue(), 'Annex, ground floor; B1-03; D3-08');
+  assert.equal(await page.locator('dialog[open]').evaluate(d => d.scrollWidth - d.clientWidth), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await field('Search venues').isVisible(), false);
+  await click('Apply changes');
+  await click('Save');
+  await page.getByText('No unsaved edits',{exact:true}).waitFor();
+  assert.equal(saves[0].years[2027].events[0].venue, 'Annex, ground floor; B1-03; D3-08');
+  await click('Edit');
+  await click('Choose venues');
+  assert.ok(await box(/Music Room/).isChecked());
+  await box(/Music Room/).uncheck();
+  assert.equal(await field('Venue').inputValue(), 'Annex, ground floor; D3-08');
+  await fill('Venue', 'A'.repeat(160));
+  assert.equal(await box(/Science Lab/).isChecked(), false);
+  await box(/Science Lab/).click();
+  assert.equal(await field('Venue').inputValue(), 'A'.repeat(160));
+  assert.equal(await box(/Science Lab/).isChecked(), false);
+  assert.deepEqual(errors, []);
+});
+
+test('Staff can propose a venue from a partial search together with a custom location', async t => {
+  const rooms = [{unit:'D3-08', name:'Science Lab', short:'Lab A'}];
+  const {page, click, fill, field, errors, saves} = await boot('calendar', t, roleCalendar(), 'user', undefined, false, rooms);
+  await calendarView(page, 'My submissions');
+  await click('Propose event');
+  await fill('Event name', 'Rehearsal');
+  await click('Choose venues');
+  await fill('Search venues', 'lab a');
+  await page.getByRole('checkbox', {name:/Science Lab/}).check();
+  await fill('Search venues', 'Courtyard, level 2');
+  await click('Add custom');
+  assert.equal(await field('Venue').inputValue(), 'D3-08; Courtyard, level 2');
+  await fill('Search venues', 'courtyard, Level 2');
+  assert.equal(await page.getByRole('button', {name:'Add custom'}).isDisabled(), true);
+  await click('Done');
+  await click('Submit');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  assert.equal(saves[0].eventRequest.venue, 'D3-08; Courtyard, level 2');
   assert.deepEqual(errors, []);
 });
 

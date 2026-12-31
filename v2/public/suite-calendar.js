@@ -1,3 +1,4 @@
+import { venuePicker } from './calendar-venues.js';
 import { slotFor } from './calendar-schedule.js';
 import { editSchedule } from './calendar-schedule-ui.js';
 import { calendarDraft } from './calendar-draft.js';
@@ -486,13 +487,7 @@ export function mount(root, ctx) {
     }
     inputs.audience.onchange = audienceChanged;
     audienceChanged();
-    if (ctx.venues?.length) {
-      const list = el('datalist');
-      list.id = 'event-venues';
-      for (const room of ctx.venues) list.append(new Option(room.name, room.unit));
-      inputs.venue.after(list);
-      inputs.venue.setAttribute('list', list.id);
-    }
+    venuePicker(inputs.venue, ctx.venues);
   }
   function term(row) {
     form(

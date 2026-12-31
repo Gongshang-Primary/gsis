@@ -282,3 +282,27 @@ All ten Helper tests and two role browser checks passed. They covered Admin and 
 2. Open a legacy event without history and verify Not recorded. Check that an unrelated save does not misattribute it. Confirm the creator and editor stay out of Google descriptions and parent content.
 
 The previous PR 353 build passed 817 local checks. Live menu, proposal, diagnostics and Edit event screenshots await authorised school access.
+
+The local server run for proposals and event attribution passed 53 tests across SRC 236 and 238.
+
+## Calendar venue selection
+
+1. SRC 239. In Add event, select Choose venues and search by part of a room name. Tick a result. Search again by part of a unit number. Tick a second room and add a custom location.
+2. Save and reopen the test draft. Confirm all three locations remain. Clear one room and check that the other two locations remain after saving.
+3. Repeat with a proposal. Verify selecting rooms creates no booking.
+
+Nine service tests for published rooms passed. At 320 pixels, Chromium passed partial name and unit search, multiple selections, retention of custom text on save and reopen, Escape, width and the 160 character limit. Add custom also passed in the suggestion form. Live checks remain pending.
+
+PR 354 is superseded by the SRC 239 build. An older suite assertion about attribution in a hidden draft failed in PR 354. The focused test results above do not establish a full suite pass.
+
+## Equation spacing
+
+1. SRC 240. In Deploy, check School Stats and a load calculation in Teacher Ttb Load. In Roster, check Calculation formulas and a worked example in Relief calculations.
+2. Check subscripts and brackets at normal and enlarged text sizes. Allowance and Workload must show the full height of each expression without a vertical scrollbar.
+3. Narrow the table or use a phone. Scroll across any long equation. Confirm the final value is readable and matches the original result.
+
+Local Chromium checks passed at 320, 360 and 1280 pixels. Deploy previously had 4 to 5 extra pixels of vertical scroll height. The shared .school-math container adds vertical padding. Both modules now show zero extra vertical scroll height in these checks. Both manual chapters passed at 320 and 1366 pixels.
+
+## LORD header resizing
+
+Four equipment tests and eight repeats passed locally. Enlarge the header and the grid text, then immediately navigate up the booking grid with the arrow keys. Confirm the focused cell stays visible below the header. At a reduced phone height, verify the focused Subject field stays visible.

@@ -383,7 +383,10 @@ test('Calendar roles separate main events, parent drafts, staff publication and 
   assert.equal(state(user).data.years[2027].events[0].audience, 'Staff');
   const saved = state(admin).data;
   assert.equal(saved.requests.length, 1);
-  assert.deepEqual(saved.years[2027].events[0], hidden);
+  const attributedHidden = { ...hidden, createdBy: admin.email, lastEditedBy: admin.email };
+  assert.deepEqual(saved.years[2027].events[0], attributedHidden);
+  assert.equal(saved.years[2027].events[1].createdBy, power.email);
+  assert.equal(saved.years[2027].events[1].lastEditedBy, parent.email);
   assert.equal(saved.years[2027].events[1].notes, 'Private');
   assert.equal(saved.years[2027].events[1].parentDetails, 'Details');
   save(power, publish);
@@ -393,7 +396,7 @@ test('Calendar roles separate main events, parent drafts, staff publication and 
   const edited = state(power).data;
   edited.years[2027].events.pop();
   save(power, edited);
-  assert.deepEqual(state(admin).data.years[2027].events, [hidden]);
+  assert.deepEqual(state(admin).data.years[2027].events, [attributedHidden]);
   assign({ ...parent, role: 'user' }, 'change');
   assert.throws(() => state(parent), /Access changed/);
   assign(parent, 'change');
