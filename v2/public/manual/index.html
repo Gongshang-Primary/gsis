@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en-SG">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow, noarchive, noimageindex">
+    <meta name="referrer" content="no-referrer">
+    <title>GSiS V2 · User manual</title>
+    <link rel="stylesheet" href="./guide.css">
+    <script type="module" src="./guide.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#article">Skip to content</a>
+    <header class="mast">
+      <div class="banner">
+        <a class="brand" href="#" aria-label="GSiS V2 user manual">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6c-2-2-6-3-10-2v15c4-1 8 0 10 2 2-2 6-3 10-2V4c-4-1-8 0-10 2v15"/></svg>
+          <b>GSiS</b><small>V2</small><span>Manual</span>
+        </a>
+        <search>
+          <form id="lookup" autocomplete="off">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+            <input id="query" aria-label="Search the manual" type="search" placeholder="Search the manual" maxlength="120" aria-keyshortcuts="/" enterkeyhint="search">
+            <kbd aria-hidden="true">/</kbd>
+            <button type="button" id="clear" aria-label="Clear search" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+            </button>
+          </form>
+        </search>
+        <a class="workspace" href="/v2/">GSiS home
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </a>
+        <button id="menu" type="button" aria-haspopup="dialog" aria-controls="drawer">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          Contents
+        </button>
+      </div>
+    </header>
+    <div class="layout">
+      <aside id="sidebar">
+        <nav aria-label="Contents" id="contents"></nav>
+      </aside>
+      <main id="article" tabindex="-1">
+        <p>Loading the manual…</p>
+        <noscript>Turn on JavaScript to search and read the manual.</noscript>
+      </main>
+    </div>
+    <div class="announcer" role="status" id="announce"></div>
+    <dialog id="drawer" aria-label="Manual contents">
+      <div class="dialog-bar"><strong>Contents</strong><button type="button" autofocus>Close</button></div>
+    </dialog>
+    <dialog id="viewer" aria-label="Screenshot">
+      <div class="dialog-bar">
+        <button id="zoom" type="button">Actual size</button>
+        <button id="labels" type="button">Hide annotations</button>
+        <button id="close" type="button" autofocus>Close</button>
+      </div>
+      <div id="pan" tabindex="0" role="region" aria-label="Screenshot detail"></div>
+      <div id="description"></div>
+    </dialog>
+  </body>
+</html>

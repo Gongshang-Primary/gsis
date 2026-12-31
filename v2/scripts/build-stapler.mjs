@@ -166,7 +166,8 @@ export async function stapler43() {
     'dayFormat:1,teachers:state.teachers,periodsPerDay:state.periodsPerDay,');
   replaceBlock("const p=JSON.parse(await file.text());if(!['Staple','Stapler'].includes(p.app)",
     'const eventName=Object.prototype.hasOwnProperty.call(p,', 
-    'if(!file)return false; const {p,meta}=await window.classicDay.readState(file);validateAndIngest(meta);');
+    'return await window.classicDay.restore(file,(p,meta)=>{validateAndIngest(meta);');
+  replaceOnce("}catch(e){alert('Could not load state:", "});}catch(e){alert('Could not load state:");
   replaceOnce('migrateLegacyLateNoRelief(p);ensureReliefSettings();',
     'window.classicDay.detach(true);migrateLegacyLateNoRelief(p);ensureReliefSettings();');
   replaceBlock('if(state.selectedSheet===sheet&&state.selectedDay===day&&state.selectedDate===date)',

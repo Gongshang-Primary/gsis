@@ -33,6 +33,19 @@ const groups = [
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 
+// A return stays open when only accessories are missing. Use the same
+// breakdown in the borrower list, the bookings sheet and the desk view.
+export function outstandingItems(booking) {
+  const result = [];
+  function include(name, item) {
+    if (item && item.out > item.returned) result.push(name + ' × ' + (item.out - item.returned));
+  }
+  for (const item of booking.items || []) include(item.name, item);
+  include('Styluses', booking.accessories?.styluses);
+  include('Headphones', booking.accessories?.headphones);
+  return result;
+}
+
 export function bookingWhatsApp(notice) {
   const value = notice?.whatsapp;
   if (!value) return 'No record';
@@ -244,16 +257,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
       );
       if (b.owner !== ctx.user.email) row.append(el('span', b.owner));
       if (b.status === 'Collected')
-        row.append(
-          el(
-            'span',
-            'Outstanding · ' +
-              b.items
-                .filter((i) => i.out > i.returned)
-                .map((i) => i.name + ' × ' + (i.out - i.returned))
-                .join(', '),
-          ),
-        );
+        row.append(el('span', 'Outstanding · ' + outstandingItems(b).join(', ')));
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
       if (proofLabel(b.proofStatus)) row.append(el('span', 'Photos · ' + proofLabel(b.proofStatus)));

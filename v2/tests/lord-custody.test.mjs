@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyCustody } from '../server/lord-custody.mjs';
 import { handoffInput } from '../server/lord-adhoc.mjs';
+import { outstandingItems } from '../public/suite-lord.js';
 import { photoJobs } from '../server/lord-outbox.mjs';
 
 const operator = { email: 'teacher@example.test' };
@@ -47,6 +48,18 @@ test('both orientation checks and notes for partial or damaged returns are manda
   assert.equal(b.status,'Returned');
   assert.equal(b.accessories.styluses.returned,3);
   assert.equal(b.issueNotes,'Missing stylus');
+});
+
+test('loan views retain the accessory balance after all devices have been returned', () => {
+  const b = booking();
+  record(b, collect);
+  assert.deepEqual(outstandingItems(b), ['One × 4', 'Styluses × 3', 'Headphones × 1']);
+  record(b, { ...back, accessories: { styluses: 2, headphones: 1 }, issueNotes: 'One stylus pending' });
+  assert.equal(b.status, 'Collected');
+  assert.deepEqual(outstandingItems(b), ['Styluses × 1']);
+  record(b, { ...back, one: 0, accessories: { styluses: 1 } });
+  assert.deepEqual(outstandingItems(b), []);
+  assert.deepEqual(outstandingItems({status: 'Collected'}), []);
 });
 
 test('accessory proof slots are mandatory and no image bytes are written to booking state', async () => {

@@ -2,7 +2,7 @@ import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
-import { loanReference } from './suite-lord.js';
+import { loanReference, outstandingItems } from './suite-lord.js';
 import { reign } from './suite-reign.js';
 
 const utc = (day, time = '00:00') => Date.parse(day + 'T' + time + ':00+08:00');
@@ -87,7 +87,7 @@ function selected(body, b, controls) {
     ['Requested', b.requested],
     ['Collected', b.collectedAt && stamp(b.collectedAt)],
     ['Returned', b.returnedAt && stamp(b.returnedAt)],
-    ['Outstanding', b.status === 'Collected' && balance(b)],
+    ['Outstanding', b.status === 'Collected' && outstandingItems(b).join(', ')],
     ['Notes', b.notes],
   ];
   for (const [label, v] of values) if (v) list.append(el('dt', label), el('dd', v));
@@ -241,7 +241,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
       const late = overdue(b, now);
       const alert = button('', () => select(b), 'exception' + (late ? ' late' : ''));
       alert.append(
-        el('strong', [b.name,b.status === 'Collected' && balance(b) + ' out',
+        el('strong', [b.name,b.status === 'Collected' && outstandingItems(b).join(', '),
           b.issue && 'Open issue', reviews.has(b.id) && 'Job review'].filter(Boolean).join(' · ')),
         el('span', b.owner || loanReference(b)),
         el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : b.status) + ' · ' + b.date + ' ' + b.to),

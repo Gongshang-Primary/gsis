@@ -21,9 +21,11 @@ import { Members, mayEnter } from './members.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { authenticate, loginAction, signIn, schoolStore, moduleName } from './auth.mjs';
 import { Problem, fields, groupFields, uuid } from './classes.mjs';
+import { manualFetch } from './manual.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { reportingChoices } from './span-contacts.mjs';
 import { Store, operations } from './store.mjs';
+import { seedPal } from './pal.mjs';
 
 const json = (body, status = 200) =>
   Response.json(body, {
@@ -57,6 +59,13 @@ export default {
     if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
     if (url.pathname === '/v2/api/login' || url.pathname === '/v2/api/logout')
       return loginAction(request, env, url.pathname.split('/').at(-1), 'home');
+    if (url.pathname === '/v2/manual' || url.pathname.startsWith('/v2/manual/'))
+      return manualFetch(request, env);
+    // Deploy uses top-level files only. Never forward a folder, an encoded
+    // alias or the manual's own directory to the Deploy asset binding.
+    if (url.pathname.startsWith('/deploy/') && !url.pathname.startsWith(prefix) &&
+        !/^\/deploy\/(?!manual$)[\w.-]*$/i.test(url.pathname))
+      return fail('Not found.', 404);
     const workspaceAsset = workspaceAssets.get(url.pathname);
     if (workspaceAsset || url.pathname === '/v2/signin' || url.pathname === '/v2/api/session') {
       if (!['GET', 'HEAD'].includes(request.method)) return fail('Method not allowed.', 405);
@@ -168,6 +177,8 @@ export class School extends DurableObject {
     this.v2Workspace = ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
     this.uat = !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') && this.v2Workspace;
     if (this.uat) ctx.storage.transactionSync(() => prepareWorkspace(this.store));
+    if (this.v2Workspace && env.GOOGLE_CLIENT_ID)
+      ctx.storage.transactionSync(() => seedPal(this.sql));
     // Existing V2 workspaces also need a first wake after the upgrade. Preserve
     // an earlier alarm for editing locks or the dispatch queue.
     if (this.v2Workspace)
@@ -321,7 +332,8 @@ export class School extends DurableObject {
       (sessionId && this.lookupSession(sessionId)?.email !== user.email)
     )
       return fail('Session expired.', 401);
-    if (user.role === 'user' && !(action === 'state' && request.method === 'GET'))
+    if (user.role === 'user' && !(action === 'state' && request.method === 'GET') &&
+        !(request.method==='POST' && ['pal','pal-cells'].includes(action)))
       return fail('Deploy is read only for Users.', 403);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');

@@ -95,3 +95,27 @@ test('Venues protects room setup, timetable blocks and history', () => {
   attempt.bookings.push({ ...block.bookings[0], id: id(), date: '2027-04-10' });
   assert.throws(() => validate(attempt, block, admin), /unavailable/);
 });
+
+test('Staff see timetable and closure labels without private booking data', () => {
+  for (const kind of ['Closure', 'Timetable']) {
+    const stored = create();
+    Object.assign(stored.bookings[0], {kind, owner:admin.email});
+    validate(stored, {}, admin);
+    const visible = view(stored, user);
+    const [row] = visible.bookings;
+    assert.equal(row.kind, kind);
+    assert.deepEqual(Object.keys(row).sort(), ['date','from','id','kind','room','status','to']);
+    assert.doesNotMatch(JSON.stringify(row), /Staff only|@gsps/);
+    const changed = structuredClone(visible);
+    changed.bookings[0].kind = 'Booking';
+    assert.throws(() => validate(changed, stored, user), /cannot be modified/);
+    const current = structuredClone(visible);
+    validate(current, stored, user);
+    assert.deepEqual(current, stored);
+    // An open tab from the previous release still posts occupancy without a type.
+    delete row.kind;
+    validate(visible, stored, user);
+    assert.deepEqual(visible, stored);
+  }
+  assert.equal(Object.hasOwn(view(create(), user).bookings[0], 'kind'), false);
+});

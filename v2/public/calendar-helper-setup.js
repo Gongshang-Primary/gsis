@@ -33,7 +33,7 @@ export async function helperSetup(root, ctx, api) {
   },'primary');
   connect.disabled = true;
   root.replaceChildren(el('h2','Calendar sync setup'),el('p','Use ' + ctx.user.email +
-    ' to allow ongoing Google Calendar event access. Calendar administrators will review and confirm changes before Helper sends them to the school or parent calendar.'),
+    ' to allow ongoing Google Calendar event access. Calendar Admins or Power Users will review and confirm changes before Helper sends them to the school or parent calendar.'),
     connect,status,back);
   try {
     await prepareDrive();

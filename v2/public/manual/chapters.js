@@ -1,0 +1,19 @@
+import { school } from './school.js';
+import { operations } from './operations.js';
+import { pictures } from './pictures.js';
+
+const order = ['home','contacts','deploy','roster','calendar','venues','layout','lord','overlord','starlord'];
+const byId = new Map([...school,...operations].map(item => [item.id,item]));
+const terms = {
+  'deploy/live-edit': ['concurrent editing', 'live update', 'live editing', 'collaboration', 'orange cell'],
+  'deploy/pal': ['FT', 'form teacher', 'Year Head', 'YH', 'PAL editor'],
+  'lord/adhoc': ['adhoc', 'ad hoc', 'relief teacher', 'mobile number'],
+  'contacts/filters': ['specialist', 'specialism', 'individual group', 'committees', 'CCAs', 'PLTs']
+};
+export const modules = order.map(id => {
+  const group = byId.get(id);
+  return {...group, chapters:group.chapters.map(page => {
+    const key = id + '/' + page.id;
+    return {...page, images:pictures[key] || [], keywords:[...(page.keywords || []), ...(terms[key] || [])]};
+  })};
+});

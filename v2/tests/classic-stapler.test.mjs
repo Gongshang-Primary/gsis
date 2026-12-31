@@ -50,6 +50,29 @@ test('Classic STAPLER creates a standalone plan and discards comparisons before 
   const original = await snapshot();
   assert.equal(original.selectedDay, 'Monday');
   assert.equal(original.tiles[0].subject, 'Math');
+  // Exercise the generated loader itself, including a failure after ingestion.
+  const failed = await page.evaluate(async plan => {
+    const messages = [];
+    const old = {alert:window.alert,confirm:window.confirm};
+    const load = patch => loadState(new File([JSON.stringify({...plan,...patch})], 'backup.json'));
+    try {
+      window.alert = message => messages.push(message);
+      window.confirm = () => true;
+      const malformed = await load({reliefAbsences:[{id:'away',periods:'2'}]});
+      const late = await load({teachers:['Replacement'],tiles:[],teacherSuspensions:[null]});
+      window.confirm = () => false;
+      const cancelled = await load({eventName:'Cancelled replacement'});
+      return {malformed,late,cancelled,messages};
+    } finally { Object.assign(window,old); }
+  }, original);
+  assert.equal(failed.malformed,false);
+  assert.equal(failed.late,false);
+  assert.equal(failed.cancelled,false);
+  assert.equal(failed.messages.length,2);
+  assert.match(failed.messages[0], /saved absence periods/);
+  assert.match(failed.messages[1], /Could not load state/);
+  await page.locator('#teacherGrid').getByText('Math', {exact:true}).waitFor();
+  assert.deepEqual(await snapshot(), original);
   const wb = new ExcelJS.Workbook();
   for (const name of ['Odd Week', 'Even Week']) {
     const sheet = wb.addWorksheet(name);

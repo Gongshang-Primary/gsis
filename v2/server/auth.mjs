@@ -114,9 +114,10 @@ export async function signIn(env, scope = false, request) {
   const challenge = challengeName(scope);
   const app = moduleName(scope);
   const home = app === 'home';
+  const manual = home && request && new URL(request.url).pathname === '/v2/manual/';
   const title =
     {
-      home: 'Staff workspace',
+      home: manual ? 'User manual' : 'Staff workspace',
       deploy: 'Deploy',
       contacts: 'Contacts',
       calendar: 'Calendar',
@@ -125,7 +126,7 @@ export async function signIn(env, scope = false, request) {
       layout: 'Layout',
     }[app] || app.toUpperCase();
   const path = home ? '/v2/' : ['contacts', 'deploy'].includes(app) ? '/' + app + '/' : '/v2/' + app + '/';
-  const destination = app === 'starlord' ? path + '?manage=1' : path;
+  const destination = manual ? '/v2/manual/' : app === 'starlord' ? path + '?manage=1' : path;
   let guidance = 'Use your @gsps.edu.sg Google account. One sign in covers all V2 modules you can access.';
   if (!home && request) {
     const current = await authenticate(request, env, 'home');
@@ -158,7 +159,7 @@ async function finish({credential}){
     const result=await response.json();
     if(response.ok&&result.ok){
       try { localStorage.setItem('gsis-school-v2-session','changed:'+crypto.randomUUID()); } catch {}
-      location.replace('${destination}'${scope === 'starlord' || home ? '' : '+location.search+location.hash'});
+      location.replace('${destination}'${manual ? '+location.hash' : scope === 'starlord' || home ? '' : '+location.search+location.hash'});
     } else error.textContent=result.error;
   }catch{error.textContent='Connection lost. Reload to try again.'}
 }

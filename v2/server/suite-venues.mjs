@@ -3,7 +3,11 @@ import { uuid } from './classes.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const active = (b) => b.status === 'Pending' || b.status === 'Confirmed';
-const occupancy = (b) => ({ id: b.id, room: b.room, date: b.date, from: b.from, to: b.to, status: b.status });
+// The booking grid distinguishes a closed room and a timetable block from an ordinary booking.
+const occupancy = (b, includeBlock = true) => ({
+  id: b.id, room: b.room, date: b.date, from: b.from, to: b.to, status: b.status,
+  ...(includeBlock && ['Closure', 'Timetable'].includes(b.kind) ? { kind: b.kind } : {}),
+});
 const keys = (entry, allowed) =>
   check(
     Object.keys(entry).every((k) => allowed.includes(k)),
@@ -57,8 +61,10 @@ export function validate(next, previous, user) {
     for (const b of before) {
       if (b.owner === user.email) continue;
       const index = next.bookings.findIndex((x) => x.id === b.id);
+      // Tabs opened before block labels were added submit the older projection.
+      const row = next.bookings[index];
       check(
-        active(b) ? index >= 0 && same(next.bookings[index], occupancy(b)) : index < 0,
+        active(b) ? row && same(row, occupancy(b, Object.hasOwn(row, 'kind'))) : index < 0,
         'Another staff booking cannot be modified.',
       );
       if (index >= 0) next.bookings[index] = b;

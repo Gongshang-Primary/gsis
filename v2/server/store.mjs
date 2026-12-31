@@ -17,7 +17,8 @@ import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
 import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
-import { requirePalAdmin } from './pal.mjs';
+import { ambiguousPal, setupPal, yearHeads, palAccess, changePalAccess, canEditPal, requirePalAdmin, permittedPlans, palPlan, palRows } from './pal.mjs';
+import { manualPal, canOverridePal, overridesPal } from '../public/ip-policy.js';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
 const adminOnly = new Set(['link-teacher', 'delete', 'refresh', 'recover']);
@@ -54,6 +55,8 @@ export const operations = [
   'safety',
   'pdperiods',
   'pal',
+  'pal-access',
+  'pal-cells',
 ];
 
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -151,6 +154,7 @@ export class Store {
   constructor(sql) {
     this.sql = sql;
     setup(sql);
+    setupPal(sql);
     sql.exec('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
@@ -160,8 +164,11 @@ export class Store {
   read(user, internal = false) {
     const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
     const published = snapshot ? JSON.parse(snapshot.data) : null;
-    if (user.role === 'user') return readerState(user, published);
-    const plans = [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
+    const restricted = user.role === 'user' ? permittedPlans(this.sql,user) : null;
+    if (restricted && !restricted.size) return readerState(user,published);
+    const plans = restricted
+      ? [...restricted].flatMap(id=>[...this.sql.exec('SELECT data FROM plans WHERE id=?',id)].map(r=>JSON.parse(r.data)))
+      : [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
     for (const plan of plans) {
       initialise(plan);
       for (const key of listKeys) plan[key] ??= [];
@@ -180,6 +187,7 @@ export class Store {
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
     }
+    if (restricted && !internal) return {...readerState(user,published),palPlans:plans.map(palPlan)};
     if (!internal) for (const p of plans) p.audit = history(this.sql, user, p.id);
     if (!internal) for (const plan of [...plans, published])
       for (const officer of plan?.spanContacts ?? []) delete officer.staffId;
@@ -191,22 +199,32 @@ export class Store {
             e.detail = e.detail.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, '[record]');
       }
     }
+    const heads = !internal && user.role === 'admin' && published ? yearHeads(this.sql) : undefined;
     return {
       user,
       plans,
       published,
+      ...(heads && {palYearHeads:heads}),
+      ...(!internal && {palAccess:palAccess(this.sql,user,plans,heads || [])}),
     };
   }
 
   apply(user, action, body, locks = []) {
-    if (user.role !== 'admin' && user.role !== 'power') throw new Problem('Deploy is read only.', 403);
+    if (user.role !== 'admin' && user.role !== 'power' &&
+        !(user.role==='user' && ['pal','pal-cells'].includes(action)))
+      throw new Problem('Deploy is read only.',403);
     if (!operations.includes(action)) throw new Problem('Unknown operation.', 404);
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new Problem('Expected a JSON object.');
-    if (action === 'pal') requirePalAdmin(user);
     if (adminOnly.has(action) && user.role !== 'admin')
       throw new Problem('Administrator access required.', 403);
     if (body.expectedActor !== user.email) throw new Problem('Account changed. Reload before saving.', 403);
+    const palEditor = canEditPal(this.sql,user,body.id);
+    if (action === 'pal' || action === 'pal-cells') {
+      requirePalAdmin(user,palEditor);
+      const permitted = ['expectedActor','id','revision','clientId',action==='pal'?'enabled':'changes'];
+      if (Object.keys(body).some(key=>!permitted.includes(key))) throw new Problem('Save PAL changes separately.');
+    }
     const { plans, published } = this.read(user, true);
     if (action === 'recover') {
       const [entry] = this.sql.exec('SELECT data FROM recovery WHERE id=?', body.point);
@@ -278,6 +296,10 @@ export class Store {
       body.revision !== source.revision
     ) {
       throw new Problem('This plan has changed. Review the latest version and try again.', 409);
+    }
+    if (action === 'pal-access') {
+      changePalAccess(this.sql,user,body);
+      return this.read(user);
     }
     const checkLock = (rowId, field) => {
       if (
@@ -455,9 +477,11 @@ export class Store {
         plan.span = body.span;
         break;
       }
+      case 'pal-cells':
       case 'ip': {
         const initial = !plan.ip?.rows;
-        const changes = saveIP(plan, body.rows, user, checkLock);
+        const rows = action === 'pal-cells' ? palRows(plan,body.changes) : body.rows;
+        const changes = saveIP(plan, rows, user, checkLock, plan, palEditor);
         if (!changes.length && !initial) return this.read(user);
         detail = changes.join('\n') || 'Initialised IP assignments';
         break;
@@ -513,6 +537,7 @@ export class Store {
           throw new Problem('Remove IC assignments before changing a PLT to IMP.', 409);
         plan[action] = rows;
         if (action === 'subjects') {
+          if (ambiguousPal(rows)) throw new Problem('Keep PAL and FT codes distinct and use only one PAL subject.');
           plan.loads = loadRows(rows, plan.loads);
           plan.types = typeRows(rows, plan.types);
         }
@@ -557,6 +582,10 @@ export class Store {
       case 'pal': {
         if (typeof body.enabled !== 'boolean') throw new Problem('Choose on or off.');
         if (plan.palFormTeachers === body.enabled) return this.read(user);
+        if (ambiguousPal(plan.subjects)) throw new Problem('Check the PAL and FT subject codes first.',409);
+        for (const row of plan.ip?.rows ?? [])
+          for (const subject of plan.subjects)
+            if (canOverridePal(row,subject) && !overridesPal(row,subject.id)) checkLock(row.id,subject.id);
         plan.palFormTeachers = body.enabled;
         detail = 'Include P1 and P2 form teachers in PAL · ' + (body.enabled ? 'On' : 'Off');
         break;
@@ -580,12 +609,10 @@ export class Store {
         if (!saved || !body.clientId || locks.some((l) => l.planId === source.id))
           throw new Problem('No matching session change or plan is being edited.', 409);
         const previous = JSON.parse(saved.data);
-        if (
-          user.role !== 'admin' &&
-          (previous.palFormTeachers !== plan.palFormTeachers ||
-            previous.teachers.length !== plan.teachers.length)
-        )
+        if (user.role !== 'admin' && previous.teachers.length !== plan.teachers.length)
           throw new Problem('Administrator required.', 403);
+        if (previous.palFormTeachers !== plan.palFormTeachers || manualPal(previous) !== manualPal(plan))
+          requirePalAdmin(user,palEditor);
         plan = { ...previous, revision: source.revision };
         detail = action === 'undoSave' ? 'Reverted last session save' : 'Reapplied last session save';
         break;
@@ -624,6 +651,7 @@ export class Store {
         checkLock,
         prior,
         action === 'loads' && body.clearUnavailable === true,
+        palEditor,
       );
       if (changes.length) detail += '\nIP · ' + changes.join('\nIP · ');
     }

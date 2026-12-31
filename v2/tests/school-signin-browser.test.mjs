@@ -48,6 +48,10 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
       email = p.endsWith('/logout') ? '' : 'firstname.secondname.lastname@gsps.edu.sg';
       return route.fulfill({ json: { ok: true } });
     }
+    if (p === '/v2/manual/' && !email) {
+      const screen = await signIn(env, 'home', new Request(url));
+      return route.fulfill({ headers: Object.fromEntries(screen.headers), body: await screen.text() });
+    }
     if ((p === '/v2/signin' || p === '/v2/starlord/signin' || p === '/v2/roster/') && !email) {
       const screen = await signIn(env, p === '/v2/signin' ? 'home' : p.split('/')[2]);
       return route.fulfill({ headers: Object.fromEntries(screen.headers), body: await screen.text() });
@@ -60,9 +64,17 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
   await page.waitForURL(origin + '/v2/');
   await page.getByText('firstname.secondname.lastname@gsps.edu.sg').waitFor();
   assert.equal(await page.locator('main a').count(), 9);
+  const guideLink = page.getByRole('link', { name: 'User manual' });
+  assert.equal(await guideLink.getAttribute('href'), '/v2/manual/');
+  assert.equal(await guideLink.getAttribute('target'), '_blank');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByRole('button', { name: 'Sign out of V2' }).click();
   await page.getByRole('link', { name: 'School sign in' }).waitFor();
+  await page.goto(origin + '/v2/manual/#deploy/ip');
+  await page.getByRole('button', { name: 'Choose test account' }).click();
+  await page.getByText('Module').waitFor();
+  assert.equal(page.url(), origin + '/v2/manual/#deploy/ip');
+  email = '';
   await page.goto(origin + '/v2/roster/?date=2030-05-01&publication=watch#today');
   await page.getByRole('button', { name: 'Choose test account' }).click();
   await page.getByText('Module').waitFor();
@@ -74,6 +86,7 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
   assert.deepEqual(calls, [
     ['/v2/api/login', 'POST', { credential: 'test' }],
     ['/v2/api/logout', 'POST', {}],
+    ['/v2/api/login', 'POST', { credential: 'test' }],
     ['/v2/roster/api/login', 'POST', { credential: 'test' }],
     ['/v2/starlord/api/login', 'POST', { credential: 'test' }],
   ]);

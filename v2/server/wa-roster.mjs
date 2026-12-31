@@ -523,7 +523,10 @@ function scheduled(c, o) {
         );
     }
   }
-  if (configuredSchoolDay(day) && date === today && clock === 390) {
+  // Published duties above still require acknowledgement if the working
+  // timetable changes. Routine summaries require a current teaching day.
+  if (!configuredSchoolDay(day)) return;
+  if (date === today && clock === 390) {
     const final = (data.runs || []).some(
       (r) =>
         r.date === date &&

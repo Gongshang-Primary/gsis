@@ -10,3 +10,7 @@ public/roster-asc-*.js
 public/stapler-offline.json
 public/stapler-4.3.json
 public/deploy-build.json
+
+# Private school screenshots and the generated asset catalogue
+public/manual/images/
+public/manual/image-set.js

@@ -1,3 +1,4 @@
+import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent } from './roster-exchange.mjs';
 import {
@@ -444,7 +445,9 @@ function valid(sql, job, now) {
         (b.status === 'Pending' && managers(sql).includes(current.email)))
     );
   }
-  const data = noticeRoster(sql, date, date, true);
+  const summary = ['relief_morning', 'relief_evening'].includes(job.templateKey);
+  const data = noticeRoster(sql, date, date, !summary);
+  if (summary && !configuredSchoolDay(data.days?.[date])) return false;
   if (job.templateKey === 'lse_notice') {
     if (!data.onDuty?.[date]?.includes(current.email) || !job.lse?.staffId) return false;
     const { reportId, absenceId, staffId } = job.lse;
