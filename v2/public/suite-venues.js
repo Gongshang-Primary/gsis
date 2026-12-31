@@ -762,7 +762,24 @@ export function mount(root, ctx) {
   let dashboardSearch = '',
     through = '',
     history = false;
-  function agenda(visible, dates) {
+  // A timetable can change after confirmation. Report clashes on the loaded
+  // snapshot without mutating the booking or annotating anonymous occupancy.
+  const clashLabel = 'Timetable conflict';
+  const clashBadge = () => el('span',clashLabel,'badge timetable-conflict');
+  function conflictCheck() {
+    let cachedDate, slots;
+    return b => {
+      if (b.kind !== 'Booking' || b.status !== 'Confirmed') return false;
+      const r = room(b.room);
+      if (!r || !(b.owner === ctx.user.email || canApprove(r))) return false;
+      if (cachedDate !== b.date) {
+        cachedDate = b.date;
+        slots = timetable(b.date);
+      }
+      return slots.some(slot => overlaps(r,slot,b.from,b.to,b.date));
+    };
+  }
+  function agenda(visible, dates, conflict) {
     for (const id of selectedRooms) if (!room(id)) selectedRooms.delete(id);
     const wrap = el('div');
     const search = el('input');
@@ -813,6 +830,7 @@ export function mount(root, ctx) {
           else if (admin || b.owner === ctx.user.email)
             detail.append(el('strong', b.purpose), el('div', b.owner, 'row-meta'));
           else detail.textContent = 'Occupied';
+          if (conflict(b)) detail.append(clashBadge());
           entry.append(venue, timing, detail, el('span', b.status, 'badge ' + b.status.toLowerCase()));
           list.append(entry);
         }
@@ -951,6 +969,7 @@ export function mount(root, ctx) {
     const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
     register = new Map(allRooms.map((r) => [r.id, r]));
     const schedule = dates.filter((b) => room(b.room));
+    const conflict = conflictCheck();
     const linkedView = reviewing ? review(dates) : null;
     const tabs = [
       'Book a venue',
@@ -1106,7 +1125,7 @@ export function mount(root, ctx) {
           button('Block timetable', () => editBooking(null, null, 'Timetable')),
         );
       if (visible.length) {
-        const section = agenda(visible, schedule);
+        const section = agenda(visible, schedule, conflict);
         section.dataset.agenda = '';
         tools.after(section);
       }
@@ -1129,7 +1148,7 @@ export function mount(root, ctx) {
             .map(
               (b) =>
                 (b.date === date ? '' : b.date + ' · ') +
-                (b.kind === 'Timetable' ? 'Timetable · ' : '') +
+                (b.kind === 'Timetable' ? 'Timetable · ' : conflict(b) ? clashLabel + ' · ' : '') +
                 periodRange(b) +
                 (b.room !== r.id ? ' · ' + room(b.room).unit : ''),
             )
@@ -1229,7 +1248,12 @@ export function mount(root, ctx) {
         : 'You have no bookings.';
     }
     board.render(tab, entries, [
-      ['date', 'Date'],
+      ['date', 'Date', b => {
+        if (!conflict(b)) return b.date;
+        const cell = el('div',b.date);
+        cell.append(clashBadge());
+        return cell;
+      }],
       [
         'room',
         'Venue',

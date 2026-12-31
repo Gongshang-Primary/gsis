@@ -498,6 +498,14 @@ main:has(> .venue-board) #suite-actions button {
   background: #edf1f6;
   color: #43546b;
 }
+.venue-board .badge.timetable-conflict {
+  display: block;
+  width: fit-content;
+  white-space: normal;
+  margin-top: 3px;
+  background: #fff0de;
+  color: #813700;
+}
 .venue-board .badge.confirmed {
   background: #e9f5ee;
   color: #165936;

@@ -862,3 +862,52 @@ test('Venues keeps approvals recoverable when column filters hide all pending re
   await expect(notice).toBeHidden();
   await expect(button(page, 'Approve')).toBeVisible();
 });
+
+test('A confirmed booking shows a later Roster clash only to its holder, room owner and Admin',async ({page})=>{
+  await page.setViewportSize({width:360,height:760});
+  const {studio,read,other,as}=await fixture(page,'user',[],{roster:true});
+  const target={...other,id:randomUUID(),room:studio.id,owner:person('user').email,purpose:'Private event'};
+  read().bookings.push(target);
+  const writes=[];
+  page.on('request',req=>{if(req.url().endsWith('/api/save')) writes.push(req);});
+  await as('user');
+  await button(page,'My bookings').click();
+  const warning=page.getByText('Timetable conflict',{exact:true});
+  await expect(warning).toBeInViewport();
+  await expect(page.getByRole('row').filter({hasText:'Private event'})).toContainText('Confirmed');
+  await as('admin');
+  await button(page,'All bookings').click();
+  await expect(warning).toHaveCount(1);
+  await expect(page.getByRole('row').filter({hasText:'Private meeting'})).not.toContainText('Timetable conflict');
+  for (const assigned of [true,false]) {
+    if (!assigned) studio.owners=[];
+    await as('power');
+    await button(page,'Room dashboard').click();
+    await expect(page.getByRole('row').filter({hasText:'Studio'})).toContainText(assigned?'Timetable conflict':'Timetable');
+    await page.getByLabel('Find rooms').fill('Studio');
+    await button(page,'Select filtered').click();
+    await expect(page.locator('.booking-row').filter({hasText:'Timetable conflict'})).toHaveCount(assigned?1:0);
+    await expect(page.locator('body')).not.toContainText('Private event');
+    if (!assigned) await expect(page.locator('body')).not.toContainText('Timetable conflict');
+  }
+  expect(target.status).toBe('Confirmed');
+  expect(writes).toEqual([]);
+});
+
+test('Confirmed room warnings include linked space turnaround and disappear at the exact boundary',async ({page})=>{
+  const {studio,linked,read,other,as}=await fixture(page,'admin',[],{roster:true});
+  linked.link=studio.id;
+  other.room=linked.id;
+  other.from='09:30';
+  other.to='10:00';
+  const warning=page.getByText('Timetable conflict',{exact:true});
+  for (const [buffer,status,expected] of [[10,'Confirmed',1],[0,'Confirmed',0],[10,'Cancelled',0],[10,'Pending',0]]) {
+    linked.buffer=buffer;
+    other.status=status;
+    await as('admin');
+    await button(page,'All bookings').click();
+    await expect(page.getByRole('row').filter({hasText:'Private meeting'})).toContainText(status);
+    await expect(warning).toHaveCount(expected);
+    expect(read().bookings[0].status).toBe(status);
+  }
+});
