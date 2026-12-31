@@ -348,3 +348,16 @@ Verify that the warning about a past start time updates as the clock advances wi
 SRC 216. In test data, confirm a booking in one room and schedule a Roster lesson in another. Try linking the rooms from each side. Separately, increase a linked room’s buffer until the booking conflicts with a lesson. Each change must fail and leave the booking confirmed.
 
 Add a later timetable conflict to an existing link. Check that shortening the buffer and removing the link still work. All 11 local venue source tests passed after the fix. The three new conflict tests failed before it.
+
+## Staff development cross check on PR 356
+
+SRC 195. Four synthetic teachers had one PD group, two PD groups, one PD plus IMP, and no groups respectively. The first and third included duplicate assignments. Both export modes were reopened for every toggle combination. All eight workbooks agreed with Deploy and Roster. The duplicate assignments did not add periods.
+
+| Staff Devt toggles enabled | One PD | Two PD | PD and IMP | Neither group |
+| --- | ---: | ---: | ---: | ---: |
+| PD and IMP | 2 | 4 | 4 | 0 |
+| IMP | 0 | 0 | 2 | 0 |
+| PD | 2 | 4 | 2 | 0 |
+| Neither | 0 | 0 | 0 | 0 |
+
+Disabled groups moved to other workload. The total periods stayed the same. A matching PD lesson in a simulated Roster import counted once. All 26 focused checks passed. No school records were exported.

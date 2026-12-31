@@ -276,11 +276,15 @@ function diagnostics(ctx, year, published) {
     const lines = Object.entries(result.counts).map(([name, count]) => name + ' · ' + count);
     return lines.length ? [...lines, 'Use Review to inspect differences before syncing.'] : ['No published or managed events to compare.'];
   }
-  async function run(operation, title) {
+  async function run(operation, title, trigger) {
+    if (target.disabled) return;
     const destination = target.value;
     const buttons = controls.querySelectorAll('button:not(:disabled)');
     target.disabled = true;
-    for (const b of buttons) b.disabled = true;
+    // Keep the trigger in the tab order. Restoring focus after a slow
+    // response could interrupt someone who has moved to another control.
+    trigger.setAttribute('aria-disabled', 'true');
+    for (const b of buttons) if (b !== trigger) b.disabled = true;
     results.replaceChildren(el('p', 'Checking ' + labels[destination] + '…'));
     try {
       const result = await ctx.helperSync({ operation, target: destination, year: String(year) });
@@ -291,12 +295,13 @@ function diagnostics(ctx, year, published) {
       results.replaceChildren(el('p', error.message, 'error'));
     } finally {
       target.disabled = false;
+      trigger.removeAttribute('aria-disabled');
       for (const b of buttons) b.disabled = false;
     }
   }
   controls.append(target);
   for (const [operation, title] of tests) {
-    const b = button(title, () => run(operation, title));
+    const b = button(title, () => run(operation, title, b));
     b.disabled = operation === 'reconcile' && !published;
     controls.append(b);
   }

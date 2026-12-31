@@ -2,6 +2,20 @@
 
 31 December 2026, Singapore. SRC 193 records the recovery and SRC 194 to 203 cover Tasks 01 to 10 in order. Use the [task register](TASKS.md) to check ownership and the [acceptance log](RECOVERY-UAT.md) for completed checks. [PR 341](https://github.com/Gongshang-Primary/gsis/pull/341) builds on [PR 340](https://github.com/Gongshang-Primary/gsis/pull/340).
 
+## Production and acceptance
+
+[PR 356](https://github.com/Gongshang-Primary/gsis/pull/356) received 100% of production traffic at 03:07:09 SGT on 1 January 2027. [Seven checks passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53020279628). The [release record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.c2n4f1sja4k0) records the build and rollback. [Dot 356A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.qzsbgn8hepzx) was requested for this version.
+
+[Dot 355A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.r0v5odf284cw) checked the previous production build `0e67b85c66` at 02:48 to 02:52 SGT. The Administrator session made no changes. Deploy and Roster equations fitted. Calendar accepted two rooms and custom text before cancellation. The proposal form opened. Historical attribution showed Not recorded. Google reported owner access. Dry runs found 445 unchanged school entries and 57 unchanged parent entries.
+
+Contacts search, Venues availability and the Layout 2D fallback worked. LORD showed 42 devices by default. OVERLORD displayed the HP Acad Laptop image. STARLORD had no active bookings. Manual search for “Deploy reader” returned the correct chapter. Standard staff menus, saved attribution, 3D routes, phone booking interactions, active STARLORD images, uploads and actual notice delivery still needed live checks.
+
+## Checks after PR 356
+
+1. SRC 219. At 03:09 SGT on 1 January, Meta still showed Pending review for the venue approval template. No separate booking holder template was visible. No outbound test was run. Verify template approval, email relay setup and delivery separately.
+2. Roster. Two local Chromium checks and 38 service tests confirmed that imports require Admin access and users must choose between duplicate names. Live role checks remain open.
+3. SRC 237. Both local Calendar diagnostics role tests passed. Keyboard focus stayed on the control during use. Repeated activation did not start a second check, and completing a check after navigation did not move focus back. At 200% text size the panel fitted at 320, 390 and 1280 pixels. This evidence covers the local correction only.
+
 ## School documents
 
 These links open the new sections of the existing records listed in [PR 295](https://github.com/Gongshang-Primary/gsis/pull/295). All eight sections were read back after saving. The original records and access permissions are unchanged outside these additions.
@@ -38,7 +52,7 @@ Record local tests, hosted checks, deployment and live evidence separately. A sy
 
 [341A results](https://docs.google.com/document/d/1-vMmPAqdcwmeysV1H__smol_Ls0vHcDWXdn2i0uQGl8/edit#heading=h.5zjb63hu8aco). Dot used authenticated Chrome on PR 340 at 21:38 to 21:39 Singapore time. All nine modules and ten manual sections opened. Manual search returned Deploy. The published plan showed no pending edits. No draft revision was visible. The offline STAPLER tile came first, formulas appeared before definitions and ten cart labels lacked device types. Recheck these three findings on the replacement build. No writes occurred.
 
-Request 341C covers Calendar year and audience, Venues grid date, Layout map and route controls, and Contacts directory search. Results are pending.
+Dot 341C ran on 31 December from 21:51 to 21:53 SGT. Calendar year, audience and week navigation passed. The Venues grid and Contacts search passed. Layout opened in 2D with working zoom and Fit. Cloud graphics prevented the 3D route check.
 
 Record the revision seen on each page. Check the nine modules, staff guide, selected Deploy plan and pending edits, Roster tile order and symbol definitions, and LORD cart labels. Keep this check read only. Do not publish, change access, send messages or retain personal data. A check on an earlier version cannot establish acceptance for a new release.
 

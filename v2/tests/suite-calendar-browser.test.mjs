@@ -246,11 +246,12 @@ async function checkHelper(t, role) {
     doc = apply(data, doc, user);
     return view(doc, user);
   });
+  const access = Promise.withResolvers();
   await page.exposeFunction('helperSync', (body) => {
     calls.push(body);
     const { operation, target, year } = body;
     if (operation === 'configuration') return { connected:true, configured:true, integrity:'1 distinct published event', sync:'No active sync' };
-    if (operation === 'access') return { role:'reader' };
+    if (operation === 'access') return access.promise;
     if (operation === 'reconcile') return { counts:{Create:2,Protected:1} };
     const [event] = feed(y, target, year);
     const before = { ...event, summary: 'Old title' };
@@ -291,13 +292,29 @@ async function checkHelper(t, role) {
   await calendarView(page, 'Google calendars');
   assert.equal(await page.getByRole('link').count(), 2);
   assert.equal(await button('Connect Google Calendar').count(), 0);
-  await page.getByText('Diagnostics · 2027').click();
-  await click('Check configuration');
+  const summary = page.getByText('Diagnostics · 2027');
+  await summary.press('Enter');
+  const configuration = button('Check configuration');
+  await configuration.press('Enter');
   await page.getByText('No active sync').waitFor();
+  assert.ok(await configuration.evaluate(node => node === document.activeElement));
   await page.getByLabel('Calendar to test').selectOption('parent');
   assert.equal(await page.getByText('No active sync').count(), 0);
-  await click('Test Google access');
+  await button('Test Google access').press('Enter');
+  await page.getByText('Checking Parent calendar…').waitFor();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.ok(await button('Test Google access').evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await summary.evaluate(node => node === document.activeElement));
+  access.resolve({role:'reader'});
   await page.getByText(/Sync requires writer/).waitFor();
+  assert.ok(await summary.evaluate(node => node === document.activeElement));
+  await page.setViewportSize({width:320, height:680});
+  const large = await page.addStyleTag({content:'.cal-diagnostics button { font-size: 26px !important; }'});
+  assert.ok(await page.locator('.cal-diagnostics .toolbar').evaluate(node => node.scrollWidth <= node.clientWidth));
+  await large.evaluate(node => node.remove());
+  await page.setViewportSize({width:1280, height:720});
   await click('Reconciliation dry run');
   await page.getByText('Protected · 1').waitFor();
   assert.deepEqual(calls.splice(0), [
