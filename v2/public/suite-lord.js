@@ -403,7 +403,7 @@ function suggestGroups(field, choices, form, staff=false) {
   draw();
 }
 
-export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
+export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHeader }) {
   const { items = [], bookings = [] } = ctx.data;
   const carts = availableCarts(items);
   const card = el('form', null, 'card booking-card');
@@ -697,6 +697,11 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
           if (tabStop) tabStop.tabIndex = -1;
           tabStop = cell;
           cell.tabIndex = 0;
+          // Focus can precede ResizeObserver after zoom or text resizing.
+          // Measure both pinned rows before the browser reads scroll-margin.
+          measureHeader?.();
+          if (viewport.style.getPropertyValue('--sheet-header-height') !== header.offsetHeight + 'px')
+            scrolling.refresh();
           cell.scrollIntoView({block:'nearest', inline:'nearest'});
           scrolling.refresh();
         };

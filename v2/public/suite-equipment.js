@@ -145,9 +145,10 @@ export function mount(root, ctx) {
   }
   const header = brand(ctx);
   shell.append(header, status, main);
-  const headerSize = lord && new ResizeObserver(() => {
+  function measureHeader() {
     shell.style.setProperty('--sheet-top', header.offsetHeight + 'px');
-  });
+  }
+  const headerSize = lord && new ResizeObserver(measureHeader);
   if (headerSize) headerSize.observe(header);
   root.replaceChildren(shell);
   const first = lord ? 'Home' : 'Dashboard';
@@ -378,7 +379,7 @@ export function mount(root, ctx) {
     const { items = [], events = [] } = ctx.data;
     if (home) return landing(area, ctx, go);
     if (tab === 'Book Devices' && lord) {
-      current = bookingForm(area, ctx, { day, manager, save, go, edit: editing });
+      current = bookingForm(area, ctx, { day, manager, save, go, edit: editing, measureHeader });
       return;
     }
     if (lord && !options.includes(tab)) {

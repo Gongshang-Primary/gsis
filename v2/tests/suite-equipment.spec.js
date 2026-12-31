@@ -249,17 +249,28 @@ test('Phone users can cross a booking grid with one Tab and skip unavailable slo
   await expect(focused).toHaveAttribute('aria-pressed','true');
   await page.keyboard.press('Tab');
   await expect(page.getByLabel('Equipment',{exact:true})).toBeFocused();
-  await page.addStyleTag({content:`
+  const largeText = `
     body.lord, body.lord input { font-size:32px !important }
     body.lord .product-lockup h1 { font-size:46px !important }
     body.lord .subtitle { font-size:22px !important }
     body.lord .resource-name, body.lord .slot-time { font-size:26px !important }
     body.lord .resource-name small { font-size:24px !important }
-  `});
+  `;
   const exposed = node=>{
     const box=node.getBoundingClientRect();
     return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
   };
+  // A font change and keyboard navigation can precede the next ResizeObserver delivery.
+  await slots.last().evaluate((node,css)=>{
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.append(style);
+    node.focus();
+    for (let n=0;n<6;n++)
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
+  },largeText);
+  await expect(focused).toHaveAccessibleName('Cart 3 · 17:30');
+  await expect.poll(()=>focused.evaluate(exposed)).toBe(true);
   await slots.last().focus();
   for (let i=8;i>=0;i--) {
     await move('ArrowUp','Cart '+i+' · 17:30');
