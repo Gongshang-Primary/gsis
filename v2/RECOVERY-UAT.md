@@ -179,3 +179,36 @@ Local checks passed all 64 tests across baseline storage, timetable import, holi
 4. Compare the draft and published staff views. Changing presentation alone must leave audience, Roster holiday detection and approval state intact.
 
 All 16 Calendar service checks passed locally. The Roster and Calendar guide chapters passed at 320 and 1366 pixels.
+
+On 7fe34f7d, the focused local run passed 105 Node checks, 22 Roster import browser checks and five Calendar formatting and Weekly view checks. The Calendar browser checks included removal and reload at widths from 320 to 1920 pixels. Earlier test counts overlap this run.
+
+## Calendar menu and notes
+
+1. SRC 223. Use the menu on a phone and desktop. Verify Events, Weekly view and every destination allowed for each role. Check that the current year and unsaved edits remain available. Try Close menu, Escape and clicking outside the menu.
+2. SRC 224. Check that Day notes shows “For info. Not synchronised to Google Calendar”. Confirm that the Event notes column is absent. Open an existing test event and check that the private note remains intact after an unrelated edit and reload.
+3. In a disposable year, verify staff can see a published day note and cannot see a private event note. Check Parent view and both Google previews without sending anything.
+
+## Weekend fill and inline Day notes
+
+1. SRC 225. Inspect Saturday and Sunday at a corner and beside the text. Verify full grey fill in populated and empty weekend cells. Change the Weekend rule in a disposable year and check the whole cell follows its fill. Check ordinary weekdays.
+2. SRC 226. Select a Day notes cell as an Admin. Confirm no dialog appears. Type two lines with Shift+Enter, press Enter and compare the local draft with a second session before saving. Press Escape during a new edit and check that the previous text remains. Edit again and move focus away to stage it.
+3. Save, reload and check the line breaks. Test an empty note, a concurrent change and a reader without edit access. Keep private event notes and the editor workbook field intact.
+
+Six local browser tests passed across the Calendar menu and weekend fill at 320 and 1920 pixels. The checks covered touch selection, Escape, keyboard focus, pinned date cells, tall rows, a changed fill and disabling or deleting the Weekend rule. Eight separate application checks with synthetic roles passed.
+
+On retest, SRC 226 passed 33 Node checks and three local Worker cases. No school record was changed.
+
+## Events grid
+
+1. SRC 227. Compare cloned and staff only events. Only the cloned card shows PG. No move arrow should remain. A click opens the editor without moving the event.
+2. Drag a disposable event, check the destination and cancel. Repeat and apply. Use Ctrl or Option while dragging to copy. Confirm the original remains, and check the audience and publication state.
+
+The local run for SRC 224 passed 30 tests. SRC 227 passed eight movement checks plus the PG, click and drag regressions. These results are separate from the earlier 799 local tests on the staged PR 348 candidate.
+
+## Event Notes
+
+1. SRC 228. As an authorised event creator and editor, check Notes and its hint “Text here will be sync to Google Calendar's event description”. A reader must have no editing permission.
+2. In an isolated calendar, mark an event for staff and parents. Give its Notes, Parent details, Day notes and legacy private text four distinct test values. Confirm Private notes from earlier versions appears only when older text exists. Edit that text separately and verify it never prefills Notes. Check a save and reload.
+3. Compare a simulated staff sync and parent sync with the last publication. The staff description uses Notes and the parent description uses Parent details. Both must exclude the private value and Day notes. Check the effect of clearing Notes. Do not write to Google Calendar.
+
+SRC 228 passed 36 server and Helper checks and five browser checks. The new description is for the staff destination only. Existing Excel files keep the same layout. The new Notes field is excluded from Excel import and export. No Google Calendar was changed.

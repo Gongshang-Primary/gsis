@@ -1,8 +1,16 @@
 # Editing the V2 calendar
 
-Calendar opens in Weekly view. Select Events for the daily grid or list. Event notes show editor text only. V2 keeps imported week and vacation markers in the draft and hides the generator instructions in the editor, grid, list and Excel export. Daily planning notes are unchanged.
+Calendar opens in Weekly view. Select **Open Calendar menu** at the top left for Events, Weekly view and the other views available to your role. Select Events for the date grid or list. Close the menu with Escape or Close menu.
 
-Drag a card to move it in Events or Weekly view. Hold Ctrl or Option to copy. The arrow beside a card opens Move or copy for keyboard, touch and longer moves. A copy is an independent event. Moving a single occurrence preserves its link to the series.
+An Admin can type directly into a **Day notes** cell. Press Shift+Enter for a new line. Enter or leaving the cell keeps the change in the local draft. Escape cancels the current edit. Choose Save and publish for staff to see the note. Its tooltip reads “For info. Not synchronised to Google Calendar”. Parent view also excludes day notes.
+
+Anyone who can add or edit an event can enter **Notes**. Treat this text as staff information. After publishing, review the staff sync. The published Notes supply the event description on the staff Google Calendar. Parent sync uses **Parent details**. The existing Excel layout does not import or export Notes. Enter this field in the event editor.
+
+The editor shows **Private notes from earlier versions** only when an event already has older private text. You can edit it separately. Removing the Event notes column leaves the saved text intact. Never copy private notes to the new field automatically. V2 keeps imported week and vacation markers in the draft and hides the generator instructions in the editor, grid, list and Excel export.
+
+By default, the Weekend rule fills the whole Saturday and Sunday cell in grey, including empty space. An Admin can edit the fill and priority in Menu › Conditional Formatting.
+
+In Events and Weekly view, orange PG means the event is cloned to Parent Calendar. The marker is a label. In Events, click a card to edit it. Drag a card with a mouse to move it in Events or Weekly view. Hold Ctrl or Option to copy. In Weekly view, press Alt+M on a focused card or hold and drag on touch to open Move or Copy. A copy is an independent event. Moving a single occurrence preserves its link to the series.
 
 Choose Daily, Weekly or Custom weekdays in the event editor. Use a positive interval and either a count or an inclusive end date. A series stays within one calendar year. Edits default to one occurrence. Choose Entire series to edit all remaining occurrences. Check the preview for any removed dates. Deleting one leaves the other dates intact.
 

@@ -185,42 +185,65 @@ export function editShifts(year, save) {
   dialog.show();
 }
 
-export function planningNote(year, date, save) {
-  const text = year.dayNotes?.[date] || '';
-  if (!save) return text ? el('div', text, 'cal-note') : '';
-  const open = () => {
-    const dialog = modal('Planning note · ' + date);
-    const label = el('label', 'Planning note'),
-      input = el('textarea');
+export const dayNoteHint = 'For info. Not synchronised to Google Calendar';
+export function planningNote(text, date, editor) {
+  if (!editor) {
+    if (!text) return '';
+    const note = el('div', text, 'cal-note');
+    note.title = dayNoteHint;
+    return note;
+  }
+  const control = button('', open, 'cal-note');
+  control.title = dayNoteHint;
+  control.setAttribute('aria-description', dayNoteHint);
+  function update() {
+    control.textContent = text || 'Add note';
+    control.setAttribute('aria-label', control.textContent + ' · Day note ' + date);
+    control.classList.toggle('cal-note-empty', !text);
+  }
+  function open() {
+    const input = el('textarea', null, 'cal-note');
+    input.title = dayNoteHint;
+    input.setAttribute('aria-label', 'Day note');
+    input.setAttribute('aria-description', date + '. Enter to apply, Shift+Enter for a new line, Escape to cancel.');
     input.value = text;
     input.maxLength = 2000;
-    input.rows = 6;
-    input.autofocus = true;
-    label.append(input);
-    dialog.add(
-      label,
-      el(
-        'small',
-        'Staff see this note after publication. It stays out of the parent view and both Google calendars. Clear the text and apply to remove it. Select Save to commit.',
-      ),
-    );
-    dialog.submit('Apply note', async () => {
+    input.rows = 3;
+    input.oninput = () => editor.pending(input.value.trim() !== text);
+    function finish(cancel, focus) {
       const next = input.value.trim();
-      if (next === text) return;
-      await save(
-        (y) => {
-          if ((y.dayNotes?.[date] || '') !== text)
-            throw Error('This note changed. Close and reopen it before editing.');
-          if (next) (y.dayNotes ??= {})[date] = next;
-          else delete y.dayNotes[date];
-        },
-        next ? 'Planning note saved.' : 'Planning note removed.',
-      );
-    });
-    dialog.show();
-  };
-  const control = button(text || 'Add note', open, 'cal-note');
-  control.setAttribute('aria-label', (text || 'Add note') + ' · Planning note ' + date);
-  control.classList.toggle('cal-note-empty', !text);
+      if (!cancel && next !== text) {
+        try {
+          editor.stage(date, text, next);
+          text = next;
+          update();
+        } catch (error) {
+          input.setAttribute('aria-invalid', 'true');
+          input.setCustomValidity(error.message);
+          input.reportValidity();
+          return;
+        }
+      }
+      if (cancel) {
+        text = editor.get(date);
+        update();
+      }
+      input.onblur = null;
+      editor.pending(false);
+      input.replaceWith(control);
+      if (focus) control.focus({ preventScroll: true });
+    }
+    input.onblur = () => finish(false, false);
+    input.onkeydown = (event) => {
+      if (event.isComposing || (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(event.key === 'Escape', true);
+    };
+    control.replaceWith(input);
+    input.focus();
+    input.select();
+  }
+  update();
   return control;
 }

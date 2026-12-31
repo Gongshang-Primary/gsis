@@ -134,4 +134,15 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 222 | Calendar | Admins can edit all eight starter rules, change colours and priority, disable rules or delete them. Preserve saved choices. | 16 Calendar service checks passed. [Browser checks](RECOVERY-UAT.md#calendar-formatting) pending. |
+| 222 | Calendar | Admins can edit all eight starter rules, change colours and priority, disable rules or delete them. Preserve saved choices. | 16 Calendar service checks passed. Five [formatting and Weekly view checks](RECOVERY-UAT.md#calendar-formatting) passed on 7fe34f7d. |
+
+## Calendar menu and notes · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 223 | Calendar | Open all permitted views through the V2 menu, including Events and Weekly view. | [Menu checks](RECOVERY-UAT.md#calendar-menu-and-notes) passed at 320 and 1920 pixels. |
+| 224 | Calendar | Show Day notes with the Google Calendar tooltip. Remove the Event notes grid column and retain private event text. | 30 local [note checks](RECOVERY-UAT.md#calendar-menu-and-notes) passed. |
+| 225 | Calendar | Fill the entire weekend cell in grey by default, including blank areas. Keep the Weekend rule editable. | [Weekend checks](RECOVERY-UAT.md#weekend-fill-and-inline-day-notes) passed in the local browser. |
+| 226 | Calendar | Edit Day notes directly in the grid. Keep draft changes on Enter or focus loss. Support Shift+Enter and Escape. | 33 local Node and three Worker [inline editing checks](RECOVERY-UAT.md#weekend-fill-and-inline-day-notes) passed on retest. |
+| 227 | Calendar | Show PG for parent clones in Events. Click to edit. Move or copy by dragging without an arrow control. | Eight [movement checks](RECOVERY-UAT.md#events-grid) and the PG, click and drag regressions passed. |
+| 228 | Calendar | Event creators and editors can enter Notes for the staff Google Calendar description. Keep Parent details, Day notes and legacy private text separate. | 36 server and Helper checks and five browser [audience checks](RECOVERY-UAT.md#event-notes) passed. |

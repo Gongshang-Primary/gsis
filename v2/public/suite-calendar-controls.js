@@ -5,8 +5,9 @@ import { plannedChanges } from './suite-calendar-google.js';
 const labels = { school: 'School calendar', parent: 'Parent calendar' };
 const when = (time) =>
   time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
-const details = (event, parent) =>
-  [event.summary, when(event.start), when(event.end), event.location, parent && event.description]
+const details = (event, previous) =>
+  [event.summary, when(event.start), when(event.end), event.location,
+    event.description === '' && previous?.description ? 'Description will be cleared' : event.description]
     .filter(Boolean)
     .join(' · ');
 
@@ -137,8 +138,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
             : c.action;
         for (const text of [
           action,
-          c.before ? details(c.before, r.key === 'parent') : '',
-          c.action !== 'Remove' ? details(c.event, r.key === 'parent') : '',
+          c.before ? details(c.before) : '',
+          c.action !== 'Remove' ? details(c.event, c.before) : '',
         ])
           tr.append(el('td', text));
       }

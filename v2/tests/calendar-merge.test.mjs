@@ -71,8 +71,8 @@ test('Conflicting daily notes, tags and shifts stay open for review, including s
     latest = copy();
   mine.years[2026].dayNotes = { '2026-03-04': 'A' };
   latest.years[2026].dayNotes = { '2026-03-04': 'B' };
-  assert.throws(() => mergeEvents(base, mine, latest), /Planning note.*2026-03-04/);
-  assert.throws(() => mergeEvents(mine, base, latest), /Planning note.*2026-03-04/);
+  assert.throws(() => mergeEvents(base, mine, latest), /Day note.*2026-03-04/);
+  assert.throws(() => mergeEvents(mine, base, latest), /Day note.*2026-03-04/);
   for (const key of ['tag', 'shift']) {
     const mine = copy(),
       latest = copy();

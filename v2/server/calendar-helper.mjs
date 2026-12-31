@@ -26,8 +26,12 @@ const safeRow = (item) => {
 };
 function visible({ action, before, event }, target) {
   const row = { action, before: safeRow(before), event: safeRow(event) };
-  if (target === 'parent' && row.event && action !== 'Remove') row.event.description = event.description;
-  if (target === 'parent' && row.before && ['Update','Unchanged','Remove'].includes(action))
+  // Only reveal current school descriptions for managed entries where
+  // the publication explicitly controls the text. Legacy Google text stays private.
+  const includeDescription = action !== 'Protected' &&
+    (target === 'parent' || (action !== 'Remove' && event?.description !== undefined));
+  if (includeDescription && row.event && action !== 'Remove') row.event.description = event.description;
+  if (includeDescription && row.before && ['Update','Unchanged','Remove'].includes(action))
     row.before.description = before.description;
   return row;
 }

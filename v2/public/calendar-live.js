@@ -34,7 +34,7 @@ export function mergeEvents(base, edited, fresh) {
     if (!same(old.dayNotes, entry.dayNotes)) {
       changed = true;
       const notes = target.dayNotes ?? {};
-      mergeFields(old.dayNotes ?? {}, entry.dayNotes ?? {}, notes, 'Planning note');
+      mergeFields(old.dayNotes ?? {}, entry.dayNotes ?? {}, notes, 'Day note');
       if (Object.keys(notes).length) target.dayNotes = notes;
       else delete target.dayNotes;
     }

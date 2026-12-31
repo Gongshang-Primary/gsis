@@ -223,6 +223,7 @@ function validateYear(year, entry, prior) {
     }
     text(e.venue, 160, true);
     text(e.notes, 2000, true);
+    if (e.description !== undefined) text(e.description, 2000, true);
     text(e.parentText, 500, true);
     if (e.parentDetails !== undefined) {
       text(e.parentDetails, 2000, true);
@@ -279,6 +280,7 @@ export function view(data, user) {
     const years = Object.fromEntries(Object.entries(data.years || {}).map(([y, entry]) => {
       const draft = snapshot(entry);
       delete draft.dayNotes;
+      for (const event of draft.events) delete event.description;
       return [y, draft];
     }));
     return { years, calendars };

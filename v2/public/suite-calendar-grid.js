@@ -1,9 +1,8 @@
 import { calendarFormatter } from './calendar-format.js';
-import { planningNote, shiftLabel } from './calendar-days.js';
+import { dayNoteHint, planningNote, shiftLabel } from './calendar-days.js';
 import { button, el } from './ui.js';
 import { daysBetween, plusDays, today } from './suite-calendar-ui.js';
 import { dropLocation } from './calendar-move.js';
-import { eventNotes } from './calendar-import.js';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
@@ -151,18 +150,18 @@ export function calendarGrid({
   onAdd,
   onEdit,
   onDrop,
-  save,
+  noteEditor,
 }) {
   const days = calendarDays(year, current);
   const now = today();
 
   const format = calendarFormatter(current);
   const summary = (event) => [time(event), format.label(event), event.venue].filter(Boolean).join(' · ');
-  const note = (d) => planningNote(current, d.id, admin ? save : null);
-  const meta = (d, node) => {
+  const noteText = (date) => admin ? noteEditor.get(date) : current.dayNotes?.[date] || '';
+  const note = (d) => planningNote(noteText(d.id), d.id, admin ? noteEditor : null);
+  const meta = (node) => {
     const box = el('div', null, 'cal-meta');
     box.append(node);
-    format.day(box, d.id);
     return box;
   };
 
@@ -181,8 +180,19 @@ export function calendarGrid({
 
   function render(name, rows, fields) {
     const surface = board.render(name, rows, fields);
-    if (!editor) return;
     const { node, records, refresh } = surface;
+    // Events has a row per date. Apply its style to the actual cells so it
+    // spans padding, sticky columns and the full height of the tallest lane.
+    if (!weekly) {
+      for (const [day, tr] of records) {
+        for (const td of tr.cells) {
+          format.day(td, day.id);
+          if (td.style.backgroundColor || td.classList.contains('calendar-screen-today-fill'))
+            td.classList.add('cal-filled');
+        }
+      }
+    }
+    if (!editor) return;
     const byDate = new Map(rows.map((row) => [row.id, row]));
     patch = (source, target) => {
       if (!node.isConnected) return false;
@@ -195,7 +205,7 @@ export function calendarGrid({
           const td = tr.cells[i];
           if (weekly) {
             if (key !== weekdays[dayIndex(date)]) return;
-          } else if (key !== 'editorNotes') {
+          } else {
             const lane = td.firstElementChild?.dataset.lane;
             if (lane !== source.lane && lane !== target.lane) return;
           }
@@ -255,7 +265,7 @@ export function calendarGrid({
       if (lane) box.dataset.lane = lane;
       box.dataset.shift = shift;
     }
-    format.day(box, day.id, weekly ? day.events : undefined);
+    if (weekly) format.day(box, day.id, day.events);
     if (empty) add.classList.add('cal-empty');
     if (weekly) {
       if (day.id === now) box.setAttribute('aria-current', 'date');
@@ -294,31 +304,22 @@ export function calendarGrid({
           ? ''
           : 1 + daysBetween(event.start, day.id) + '/' + (1 + daysBetween(event.start, event.end));
       const details = [time(event), event.venue, progress].filter(Boolean);
-      if (weekly) {
-        const heading = el('small', [event.lane, shiftLabel(current, event), ...details].filter(Boolean).join(' · '));
-        if (!event.hidden && event.audience === 'Staff and parents') {
-          const pg = el('span', 'PG', 'cal-pg');
-          pg.title = 'Included in Parent view';
-          pg.setAttribute('aria-label', pg.title);
-          heading.prepend(pg);
-          if (editor) card.setAttribute('aria-description', card.title + ' · ' + pg.title);
-        }
-        card.append(heading);
+      const heading = weekly
+        ? el('small', [event.lane, shiftLabel(current, event), ...details].filter(Boolean).join(' · '))
+        : card;
+      if (!event.hidden && event.audience === 'Staff and parents') {
+        const pg = el('span', 'PG', 'cal-pg');
+        pg.title = 'Included in Parent view';
+        pg.setAttribute('aria-label', pg.title);
+        heading.prepend(pg);
+        if (editor) card.setAttribute('aria-description', card.title + ' · ' + pg.title);
       }
+      if (weekly) card.append(heading);
       if (editor && event.hidden) card.append(el('small', 'Hidden from publication'));
       card.append(el(weekly ? 'span' : 'b', format.label(event)));
       format.event(card, event);
       if (!weekly && details.length) card.append(el('small', details.join(' · ')));
-      const notes = editor && !weekly && eventNotes(event);
-      if (notes) card.append(el('small', notes, 'cal-mobile'));
-      if (editor && !weekly) {
-        const wrap = el('div', null, 'cal-card');
-        const move = button('↔', () => onDrop(event, null, patch), 'cal-move');
-        move.title = 'Move or copy ' + event.title;
-        move.setAttribute('aria-label', move.title);
-        wrap.append(card, move);
-        box.append(wrap);
-      } else box.append(card);
+      box.append(card);
     }
     if (add) box.append(add);
     return box;
@@ -348,7 +349,7 @@ export function calendarGrid({
           return day
             ? [
                 day.id,
-                current.dayNotes?.[day.id],
+                noteText(day.id),
                 ...day.events.map((e) => [shiftLabel(current, e), summary(e)].filter(Boolean).join(' · ')),
               ]
                 .filter(Boolean)
@@ -367,37 +368,24 @@ export function calendarGrid({
       (d) => {
         const date = el('strong', displayDate(d.id));
         date.append(el('small', [d.day, d.term, d.week].filter(Boolean).join(' · '), 'cal-mobile'));
-        return meta(d, date);
+        return meta(date);
       },
       (d) => d.id,
     ],
-    ['term', 'Term', (d) => meta(d, d.term)],
-    ['week', 'Week', (d) => meta(d, d.week)],
-    ['day', 'Weekday', (d) => meta(d, d.day)],
+    ['term', 'Term', (d) => meta(d.term)],
+    ['week', 'Week', (d) => meta(d.week)],
+    ['day', 'Weekday', (d) => meta(d.day)],
     [
       'notes',
-      'Planning notes',
+      'Day notes',
       (d) => {
         const box = el('div', null, 'cal-notes');
         box.append(note(d));
-        return meta(d, box);
+        return meta(box);
       },
-      (d) => current.dayNotes?.[d.id] || '',
+      (d) => noteText(d.id),
+      dayNoteHint,
     ],
-    ...(editor && current.events.some(eventNotes)
-      ? [
-          [
-            'editorNotes',
-            'Event notes',
-            undefined,
-            (d) =>
-              d.events
-                .map(eventNotes)
-                .filter(Boolean)
-                .join('\n'),
-          ],
-        ]
-      : []),
     ...current.lanes.flatMap((lane, i) => {
       const config = current.shifts?.find((s) => s.lane === lane);
       const columns = config

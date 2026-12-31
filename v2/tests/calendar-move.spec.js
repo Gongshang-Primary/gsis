@@ -1,3 +1,4 @@
+import { calendarView } from './calendar-navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dropLocation, relocatedEvent } from '../public/calendar-move.js';
@@ -163,7 +164,7 @@ test('Calendar keeps local edits when visiting both sides of a split week at Sin
 
 test('Events and Weekly stage drops without a network save, including the keyboard alternative', async ({ page }) => {
   await openCalendar(page);
-  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await calendarView(page, 'Events');
   const events = () => page.evaluate(() => window.calendar.data.years[2027].events);
   const cell = (day, lane = '') =>
     '.cal-cell[data-date="2027-01-' + day + '"]' + (lane ? '[data-lane="' + lane + '"]' : '');
@@ -186,8 +187,9 @@ test('Events and Weekly stage drops without a network save, including the keyboa
   expect(await page.evaluate(() => window.originalTable.isConnected)).toBe(true);
   await expect(page.locator(cell('04', 'Activities') + ' .cal-event')).toHaveCount(0);
   await expect(page.locator(cell('07', 'Day') + ' .cal-event')).toHaveCount(1);
-  await expect(page.locator('tr:has(' + cell('06', 'Day') + ') td[data-field="editorNotes"]')).toHaveText(source.notes);
-  await page.getByRole('button', { name: 'Weekly view' }).click();
+  await expect(page.locator('[data-field="editorNotes"]')).toHaveCount(0);
+  await expect(page.locator('table')).not.toContainText(source.notes);
+  await calendarView(page, 'Weekly view');
   await drop(cell('06'), cell('11'), true);
   expect(await events()).toHaveLength(2);
   await expect(page.locator(cell('06') + ' .cal-event')).toHaveCount(1);
@@ -200,5 +202,28 @@ test('Events and Weekly stage drops without a network save, including the keyboa
   await dialog.getByRole('button', { name: 'Apply' }).click();
   await expect(page.locator(cell('20') + ' .cal-event')).toHaveCount(1);
   expect(await events()).toHaveLength(3);
+  expect(await page.evaluate(() => window.calendar.saves)).toBe(0);
+});
+
+test('Mouse drag moves and Ctrl drag copies directly from the Events card', async ({page}) => {
+  await page.setViewportSize({width: 1920, height: 1080});
+  await openCalendar(page);
+  await calendarView(page, 'Events');
+  const cell = (day, lane) => page.locator('.cal-cell[data-date="2027-01-' + day + '"][data-lane="' + lane + '"]');
+  const card = cell('04', 'Activities').locator('.cal-event');
+  await expect(page.locator('.cal-move')).toHaveCount(0);
+  await card.dragTo(cell('06', 'Day'));
+  await expect(card).toHaveCount(0);
+  const moved = cell('06', 'Day').locator('.cal-event');
+  await expect(moved).toHaveCount(1);
+  await page.keyboard.down('Control');
+  try {
+    await moved.dragTo(cell('08', 'Day'));
+  } finally {
+    await page.keyboard.up('Control');
+  }
+  await expect(moved).toHaveCount(1);
+  await expect(cell('08', 'Day').locator('.cal-event')).toHaveCount(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => window.calendar.saves)).toBe(0);
 });

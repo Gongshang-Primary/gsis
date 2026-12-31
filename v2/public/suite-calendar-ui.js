@@ -92,7 +92,8 @@ export function panel(root, email) {
   let table;
   function render(name, rows, fields, options = {}) {
     table?.destroy();
-    const columns = fields.map(([key, label, render, value], index) => ({
+    const columns = fields.map(([key, label, render, value, tooltip], index) => ({
+      tooltip,
       key,
       label,
       pin: index === 0,

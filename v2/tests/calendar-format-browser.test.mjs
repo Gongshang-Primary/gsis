@@ -1,3 +1,4 @@
+import { calendarView, openCalendarMenu } from './calendar-navigation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
@@ -100,7 +101,7 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
     await dialog.getByRole('button', { name, exact: true }).click();
     await page.locator('dialog[open]').waitFor({ state: 'detached' });
   }
-  await click('Glossary');
+  await calendarView(page, 'Glossary');
   await click('Add Tag');
   await field('Tag').fill('[ICT]');
   await field('Meaning').fill('Technology');
@@ -113,7 +114,7 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await field('Meaning').fill('Technology planning');
   await submit('Apply Tag');
   await page.setViewportSize({ width: 360, height: 760 });
-  await click('Conditional Formatting');
+  await calendarView(page, 'Conditional Formatting');
   const rules = page.locator('.cf-rule');
   const expected = [
     'Today',
@@ -165,7 +166,7 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await submit('Delete');
   await commit();
   await page.reload();
-  await click('Conditional Formatting');
+  await calendarView(page, 'Conditional Formatting');
   assert.equal(await rules.count(), 7);
   assert.equal(await rules.getByText('Current day').count(), 0);
   await page.setViewportSize({ width: 360, height: 760 });
@@ -201,12 +202,12 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await commit();
   assert.equal(doc.years[2027].formatting[0].type, 'tag');
   assert.equal(doc.years[2027].ramadan.end, '2027-03-09');
-  await click('Glossary');
+  await calendarView(page, 'Glossary');
   await click('Delete');
   await dialog.getByRole('button', { name: 'Delete' }).click();
   await dialog.getByText(/tag is in use/).waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await click('Events');
+  await calendarView(page, 'Events');
   await click('Add event');
   await field('Event').fill('Staff workshop');
   await field('Tag').selectOption('ICT');
@@ -219,11 +220,12 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await click('Publish');
   await submit('Show to teachers');
   await page.goto('https://format.test/?user');
-  await click('Weekly view');
+  await calendarView(page, 'Weekly view');
   assert.equal(await card.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(51, 136, 171)');
-  await click('Glossary');
+  await calendarView(page, 'Glossary');
   assert.match(await page.locator('tbody').innerText(), /Technology/);
   assert.equal(await btn('Add Tag').count(), 0);
+  await openCalendarMenu(page);
   assert.equal(await btn('Conditional Formatting').count(), 0);
   assert.deepEqual(errors, []);
 });

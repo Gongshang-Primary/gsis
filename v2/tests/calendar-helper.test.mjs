@@ -43,6 +43,11 @@ function example(t) {
       return Response.json(event);
     }
     assert.equal(new Headers(options.headers).get('if-match'),'v1');
+    if (options.method === 'PATCH') {
+      const change = JSON.parse(options.body);
+      Object.assign(items[0],change);
+      return Response.json(items[0]);
+    }
     items.pop();
     return new Response(null,{status:204});
   });
@@ -190,3 +195,64 @@ test('legacy school labels with matching dates are preserved without taking owne
   }
   assert.deepEqual(writes, []);
 });
+
+test('Staff description sync uses explicit published text and supports updates and removal', async t => {
+  const { call, connect, writes, items, publication, data } = example(t);
+  await connect();
+  Object.assign(publication.events[0], {
+    description:'Staff only room details', notes:'Private legacy note',
+    audience:'Staff and parents', parentText:'Concert', parentDetails:'For families',
+  });
+  publication.dayNotes = { '2025-01-01':'Private day note' };
+  const send = async preview => call({ operation:'apply', reviewId:preview.reviewId, remove:false });
+  const parent = await call({ target:'parent' });
+  assert.equal(parent.rows[0].event.description,'For families');
+  assert.doesNotMatch(JSON.stringify(parent), /Staff only|Private/);
+  const create = await call({});
+  assert.equal(create.rows[0].event.description,'Staff only room details');
+  assert.doesNotMatch(JSON.stringify(create),/For families|Private/);
+  await send(create);
+  assert.equal(items[0].description,'Staff only room details');
+  assert.doesNotMatch(JSON.stringify(items), /For families|Private/);
+  const published = data().years[2025].published.events[0];
+  assert.equal((await call({})).rows[0].action,'Unchanged');
+  published.description = 'Bring materials';
+  const update = await call({});
+  assert.equal(update.rows[0].action,'Update');
+  assert.equal(update.rows[0].before.description,'Staff only room details');
+  await send(update);
+  assert.equal(items[0].description,'Bring materials');
+  data().years[2025].published.events[0].description = '';
+  const clear = await call({});
+  assert.equal(clear.rows[0].event.description,'');
+  await send(clear);
+  assert.equal(items[0].description,'');
+  assert.deepEqual(writes,['POST','PATCH','PATCH']);
+  delete items[0].description;
+  assert.equal((await call({})).rows[0].action,'Unchanged');
+  delete data().years[2025].published.events[0].description;
+  items[0].description = 'Existing manual information';
+  const legacy = await call({});
+  assert.equal(legacy.rows[0].action,'Unchanged');
+  assert.doesNotMatch(JSON.stringify(legacy), /Existing manual information/);
+  data().years[2025].published.events[0].title = 'Renamed';
+  await send(await call({}));
+  assert.equal(items[0].description,'Existing manual information');
+});
+
+for (const target of ['school','parent']) {
+  test('Protected remote-only ' + target + ' descriptions stay out of review', async t => {
+    const { call, connect, items } = example(t);
+    await connect();
+    const id = crypto.randomUUID();
+    items.push({
+      id:'gsis2' + target[0] + '2025' + id.replaceAll('-',''),
+      etag:'v1', locked:true, summary:'Protected entry', description:'Sensitive external text',
+      start:{ date:'2025-01-02' }, end:{ date:'2025-01-03' },
+      extendedProperties:{ private:{ gsisKey:id, gsisSource:'gsis-v2-' + target + '-2025' } },
+    });
+    const result = await call({target});
+    assert.ok(result.rows.some(row => row.action === 'Protected'));
+    assert.doesNotMatch(JSON.stringify(result), /Sensitive external text/);
+  });
+}
