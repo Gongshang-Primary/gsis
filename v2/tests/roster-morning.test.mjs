@@ -153,7 +153,7 @@ test('aSc import is bound to an unused date and the reviewed Deploy plan. Wrong 
   const input={date:target,week:'even',staffIds:['staffA'],lessons:[
     {id:'asc_0_1',className:'1A',subject:'Math',periods:'1-2',teachers:['staffA']},
   ]};
-  const data={importBaseline:input,deployRevision:7};
+  const data={importBaseline:input,deployRevision:command(admin,'state').quotaInputs.revision};
   assert.throws(()=>save(duty,data),{status:403});
   assert.throws(()=>save(admin,{...data,deployRevision:6}),{status:409});
   assert.throws(()=>save(admin,{...data,importBaseline:{...input,staffIds:['forged']}}),/published Deploy/);

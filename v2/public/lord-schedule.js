@@ -13,6 +13,16 @@ export function periodRange({from, to}) {
   return 'P' + a + (b > a ? ' to P' + b : '') + ' (' + from + ' to ' + to + ')';
 }
 
+// Browsers throttle timers in hidden tabs. Recheck as soon as the tab returns.
+export function watchClock(tick) {
+  const timer = setInterval(tick, 15000);
+  document.addEventListener('visibilitychange', tick);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', tick);
+  };
+}
+
 export function updateNowLine(table, day, start, finish) {
   let line = table.querySelector('.equipment-now');
   if (!line) {

@@ -5,6 +5,7 @@ import { pictures } from './pictures.js';
 const order = ['home','contacts','deploy','roster','calendar','venues','layout','lord','overlord','starlord'];
 const byId = new Map([...school,...operations].map(item => [item.id,item]));
 const terms = {
+  'deploy/deploy-access': ['A Deploy reader can view all pages. The User role alone cannot change plans or access.'],
   'deploy/live-edit': ['concurrent editing', 'live update', 'live editing', 'collaboration', 'orange cell'],
   'deploy/pal': ['FT', 'form teacher', 'Year Head', 'YH', 'PAL editor'],
   'roster/relief-budget': [

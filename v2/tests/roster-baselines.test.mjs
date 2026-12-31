@@ -36,14 +36,15 @@ function fixture(t) {
   const days=[date,through].map((date,i)=>({date,week:i?'even':'odd',lessons:[
     {id:'asc_0_1',subject:i?'EL':'Math',periods:'1',className:'1A',teachers:['teacher']},
   ]}));
-  const original={deployRevision:3,importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
-  const reuse=id=>({deployRevision:3,reuseBaseline:{id,date:'2027-01-22',through:'2027-01-25',week:'odd',
+  const revision=()=>suite.run('roster','state',admin).quotaInputs.revision;
+  const original={deployRevision:revision(),importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
+  const reuse=id=>({deployRevision:revision(),reuseBaseline:{id,date:'2027-01-22',through:'2027-01-25',week:'odd',
     links:[{date:'2027-01-22',source:date},{date:'2027-01-25',source:through}]}});
-  return {staff,list,save,sql,publish,original,reuse,db};
+  return {staff,list,save,sql,publish,original,reuse,db,revision};
 }
 
 test('An administrator reuses the original timetable with current Deploy names and no operational edits',t=>{
-  const {staff,list,save,sql,publish,original,reuse}=fixture(t);
+  const {staff,list,save,sql,publish,original,reuse,revision}=fixture(t);
   assert.deepEqual(list(),[]);
   save(original,0);
   const [pattern]=list();
@@ -58,7 +59,7 @@ test('An administrator reuses the original timetable with current Deploy names a
   assert.throws(()=>save(command,0),{status:409});
   publish(4,'Updated name');
   assert.throws(()=>save(command),/Deploy changed/);
-  command.deployRevision=4;
+  command.deployRevision=revision();
   const before=readRoster(sql);
   assert.equal(save(command).revision,2);
   const after=readRoster(sql);
@@ -73,7 +74,7 @@ test('An administrator reuses the original timetable with current Deploy names a
 });
 
 test('Reuse rejects unmatched weekdays, wrong weeks, extra operations, a removed teacher and duplicate dates',t=>{
-  const {list,save,sql,publish,original,reuse}=fixture(t);
+  const {list,save,sql,publish,original,reuse,revision}=fixture(t);
   save(original,0);
   const [pattern]=list();
   const command=reuse(pattern.id);
@@ -89,7 +90,7 @@ test('Reuse rejects unmatched weekdays, wrong weeks, extra operations, a removed
   assert.throws(()=>submit({through:'2027-02-01'}),/through 2027-01-29/);
   assert.throws(()=>save({...command,days:{}}),/Review/);
   publish(4,'Replacement','new-teacher');
-  assert.throws(()=>save({...command,deployRevision:4}),/published Deploy/);
+  assert.throws(()=>save({...command,deployRevision:revision()}),/published Deploy/);
   assert.equal(Object.keys(readRoster(sql).days).length,2);
 });
 
@@ -111,4 +112,24 @@ test('Failed imports leave no template. An omitted first week still alternates f
   next.reuseBaseline.through=next.reuseBaseline.date;
   next.reuseBaseline.links.pop();
   assert.equal(save(next,2).revision,3);
+});
+
+test('Import and reuse require the exact publication reviewed when two plans share a revision',t=>{
+  const {original,revision,publish,save,sql,list,reuse}=fixture(t);
+  const initial=revision();
+  publish(3,'Revised name');
+  assert.throws(()=>save(original,0),{status:409});
+  assert.deepEqual(readRoster(sql),{});
+  assert.deepEqual(list(),[]);
+  assert.notEqual(initial,revision());
+  save({...original,deployRevision:revision()},0);
+  const command=reuse(list()[0].id);
+  const before=readRoster(sql);
+  publish(3,'Another name');
+  assert.throws(()=>save(command),{status:409});
+  assert.deepEqual(readRoster(sql),before);
+  save({...command,deployRevision:revision()});
+  const after=readRoster(sql);
+  assert.equal(after.days['2027-01-08'].staff[0].name,'Revised name');
+  assert.equal(after.days['2027-01-22'].staff[0].name,'Another name');
 });

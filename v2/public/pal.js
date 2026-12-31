@@ -122,6 +122,9 @@ export function palReader(root, ctx, planId) {
       try {
         const next = await ctx.request(op || 'state', data);
         if (next.user.email !== ctx.user.email || next.user.role !== 'user') return location.reload();
+        // Readers have no live connection. Refresh the page behind the dialog
+        // from the same response so closing it cannot restore an old draft.
+        ctx.acceptReader?.(next);
         plans = permitted(next);
         status.textContent = op ? 'Saved to the draft.' : '';
         draw();

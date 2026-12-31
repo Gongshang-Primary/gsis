@@ -15,6 +15,10 @@ export async function reuseDialog(ctx,date,render,trigger) {
   const {items}=await ctx.savedBaselines();
   if (!trigger.isConnected) return;
   const dialog=modal('Reuse saved timetable',true);
+  if (deployRevision == null || !ctx.quotaInputs?.staff?.length) {
+    dialog.error.textContent = 'Publish a Deploy plan with staff before reusing a timetable.';
+    return dialog.show();
+  }
   if (!items.length) {
     dialog.add(el('p','Import an aSc timetable first. Earlier edited days stay in Baseline Timetable.'));
     return dialog.show();

@@ -141,3 +141,43 @@ test('A failed PAL save or refresh clears the old draft until a successful fresh
   await expect(dialog.locator('select')).toHaveCount(0);
   expect(await page.evaluate(() => window.changes)).toBe(1);
 });
+
+test('IP readers see effective PAL teachers, exclusions and teaching group details without edit controls', async ({page}) => {
+  await page.evaluate(async () => {
+    const {readerPages} = await import('./deploy-reader.js');
+    const root = document.querySelector('main');
+    const plan = {
+      id:'draft', palFormTeachers:true, venues:[],
+      teachers:[{id:'first',ttbName:'First'},{id:'second',ttbName:'Second'}],
+      subjects:[{id:'ft',short:'FT'},{id:'pal',short:'PAL'},{id:'art',short:'Art'}],
+      types:[{id:'ft',mode:'class'},{id:'pal',mode:'class'},{id:'art',mode:'both'}],
+      exclusions:[{teacherId:'first',P1:true}],
+      classes:[{id:'a',short:'A',levels:['','',null,null,null,null]}],
+      loads:[{level:'P1',art:'3'},{level:'P2'}],
+      ip:{rows:[
+        {id:'P1:a',level:'P1',classId:'a',teachers:{ft:['first','second'],pal:['second']}},
+        {id:'P2:a',level:'P2',classId:'a',teachers:{ft:['first']},palOverrides:['pal']},
+        {id:'tg',name:'Workshop',subjectId:'art',classKeys:['P1:a'],levels:['P1'],teachers:{art:['first']}},
+      ]},
+    };
+    let view;
+    window.showPlan = enabled => {
+      view?.destroy();
+      root.replaceChildren();
+      plan.palFormTeachers = enabled;
+      view = readerPages.IP(root, {plan,state:{}});
+    };
+    window.showPlan(true);
+  });
+  const pal = page.locator('td[data-row="P1:a"][data-field="pal"]');
+  await expect(pal).toContainText('First (FT)');
+  await expect(pal).toContainText('P1');
+  await expect(pal).toContainText('Second');
+  expect((await pal.textContent()).match(/Second/g)).toHaveLength(1);
+  await expect(page.locator('td[data-row="P2:a"][data-field="pal"]')).toHaveText('[Manual only]');
+  await expect(page.locator('td[data-row="tg"][data-field="name"]')).toContainText('1A · Art · 3 / week');
+  await expect(page.locator('td[data-row="tg"][data-field="art"]')).toContainText('P1');
+  await page.evaluate(() => window.showPlan(false));
+  await expect(pal).toHaveText('Second');
+  await expect(page.locator('td button, td input')).toHaveCount(0);
+});

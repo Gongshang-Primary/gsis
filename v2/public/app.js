@@ -153,6 +153,11 @@ const ctx = {
   mutate,
   go: navigate,
   request,
+  acceptReader(next) {
+    const previous = page;
+    accept(next);
+    if (page === previous) render();
+  },
   reversal(plan) {
     const previous = reversals.get(plan.id);
     return previous?.revision === plan.revision ? previous.action : null;
@@ -429,7 +434,7 @@ function accept(next) {
     return;
   }
   state = next;
-  refreshPending();
+  if (state.user.role !== 'user') refreshPending();
   if (selected && !ctx.plan) {
     if (page === 'Users') {
       selected = null;

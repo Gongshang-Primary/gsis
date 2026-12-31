@@ -22,7 +22,7 @@ function fixture(t) {
   const days=[date,through].map((date,i)=>({date,week:i?'even':'odd',lessons:[
     {id:'asc_0_1',subject:i?'EL':'Math',periods:'1',className:'1A',teachers:['teacher']},
   ]}));
-  const data={deployRevision:3,importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
+  const data={deployRevision:suite.run('roster','state',admin).quotaInputs.revision,importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
   const save=(user=admin,revision=0)=>{
     db.exec('BEGIN');
     try {
@@ -37,9 +37,10 @@ function fixture(t) {
 test('First and second week import uses one authorised revision and keeps existing dates intact',t=>{
   const {admin,db,sql,save,data,days,date,through}=fixture(t);
   assert.throws(()=>save({role:'user',email:'user@gsps.edu.sg'}),{status:403});
-  data.deployRevision=2;
-  assert.throws(()=>save(),/Deploy changed/);
+  const reviewed=data.deployRevision;
   data.deployRevision=3;
+  assert.throws(()=>save(),/Deploy changed/);
+  data.deployRevision=reviewed;
   days[1].lessons[0].teachers=['missing'];
   assert.throws(()=>save(),/2027-01-11/);
   days[1].lessons[0].teachers=['teacher'];

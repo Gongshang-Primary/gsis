@@ -247,6 +247,8 @@ test('Local Worker serves the workspace and online guide including the installed
     await expect(page.locator('main .directory a').first()).toHaveAttribute('href','#roster/relief-budget');
     await expect(page.locator('main mark').first()).toBeVisible();
   }
+  await page.getByRole('searchbox').fill('Deploy reader');
+  await expect(page.locator('main .directory a').first()).toHaveAttribute('href','#deploy/deploy-access');
   await page.getByRole('searchbox').fill('SMC on duty');
   const duty = page.locator('main .directory a[href="#roster/duty-roster"]');
   await expect(duty).toBeVisible();

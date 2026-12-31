@@ -3,7 +3,7 @@ import { groupDialog, tgSummary } from './tg.js';
 import { el, button, alias, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
-import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject, manualPal, canOverridePal, overridesPal, setPalOverride } from './ip-policy.js';
+import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject, manualPal, canOverridePal, inheritedPalTeachers, overridesPal, setPalOverride } from './ip-policy.js';
 import { canDeploy, normal } from './teacher-policy.js';
 import { colors } from './layout.js';
 
@@ -485,14 +485,10 @@ export function ip(root, ctx) {
       box.append(line);
     }
     const override = overridesPal(r, s.id);
-    if (canOverridePal(r, s) && plan.palFormTeachers && !override) {
-      for (const ft of plan.subjects.filter(ftSubject))
-        for (const id of r.teachers[ft.id] ?? [])
-          if (!ids.includes(id)) {
-            const derived = el('small', teacher(id) + ' (FT)');
-            showExclusion(derived, r, id);
-            box.append(derived);
-          }
+    for (const id of inheritedPalTeachers(plan, r, s)) {
+      const derived = el('small', teacher(id) + ' (FT)');
+      showExclusion(derived, r, id);
+      box.append(derived);
     }
     if (override) box.append(el('small', 'Manual only'));
     if (!readonly && allowed(plan, r, s)) {

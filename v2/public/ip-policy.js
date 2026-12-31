@@ -68,6 +68,14 @@ export function canOverridePal(row, subject) {
 export function overridesPal(row, key) {
   return row?.palOverrides?.includes(key) === true;
 }
+// Only list inherited teachers that the cell does not already assign manually.
+export function inheritedPalTeachers(plan, row, subject) {
+  if (!plan.palFormTeachers || !canOverridePal(row, subject) ||
+      overridesPal(row, subject.id) || !allowed(plan, row, subject)) return [];
+  const manual = row.teachers[subject.id] ?? [];
+  const form = plan.subjects.filter(ftSubject).flatMap(ft => row.teachers[ft.id] ?? []);
+  return [...new Set(form)].filter(id => !manual.includes(id));
+}
 export function setPalOverride(row, key, enabled) {
   const keys = new Set(row.palOverrides);
   if (enabled) keys.add(key);

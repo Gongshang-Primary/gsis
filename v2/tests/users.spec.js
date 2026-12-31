@@ -122,3 +122,39 @@ test('Power Users can inspect access history without membership actions', async 
   await expect(page.locator('#page table').last()).toContainText(user.email);
   await expect(page.locator('#page').getByRole('button',{name:/Add users|Change role|Delete|Import Excel/})).toHaveCount(0);
 });
+
+test('After a delegated PAL save the reader sees the current switch and plan revision without a reload', async ({page}) => {
+  const user = {email:'reader@gsps.edu.sg',role:'user'};
+  const draft = {id:'draft',name:'Working draft',revision:1,palFormTeachers:true};
+  const state = {user,plans:[draft],palPlans:[{...draft,cells:[],staff:[]}],
+    palAccess:{draft:{editors:[user.email],canEdit:true}},published:null,publishedReports:[]};
+  const writes=[];
+  await page.route('**/deploy/api/**',route=>{
+    const request=route.request();
+    if (request.method()==='POST') {
+      writes.push(new URL(request.url()).pathname);
+      for (const p of [draft,state.palPlans[0]]) {
+        p.palFormTeachers=request.postDataJSON().enabled;
+        p.revision++;
+      }
+    }
+    return route.fulfill({json:state});
+  });
+  await page.route('**/v2/api/session*',r=>r.fulfill({json:{enabled:true,...user}}));
+  await page.goto('/deploy/');
+  const open = async key => {
+    await page.locator('#menu').click();
+    await page.locator('#drawer nav button[data-page="'+key+'"]').evaluate(b=>b.click());
+  };
+  await open('PAL');
+  await expect(page.locator('#page')).toContainText('PAL · Yes');
+  await page.getByRole('button',{name:'Edit PAL'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('switch').uncheck();
+  await expect(dialog).toContainText('Saved to the draft.');
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await expect(page.locator('#page')).toContainText('PAL · No');
+  await open('Plans');
+  await expect(page.locator('td[data-field="revision"]')).toHaveText('2');
+  expect(writes).toEqual(['/deploy/api/pal']);
+});
