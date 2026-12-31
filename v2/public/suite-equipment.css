@@ -1030,6 +1030,17 @@ body.overlord {
   box-shadow: inset 0 0 0 3px #b98700;
 }
 .lord .booking-card .timetable-cell.selected:focus-visible { outline-color: #73ceff; }
+/* Keep the same cell under the finger between Start and End. */
+.lord .booking-progress-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: max(46px, 2lh);
+}
+@media (max-width: 480px) {
+  .lord .booking-progress-row { min-height: max(46px, 3lh); }
+}
 .lord .booking-card .range-clear {
   position: absolute;
   z-index: 9;

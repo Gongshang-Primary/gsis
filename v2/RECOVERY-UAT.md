@@ -376,3 +376,52 @@ Local evidence only. Dot 357A checked the preceding release.
 2. Roster and STAPLER. All 34 Node and 23 browser checks passed. Changing Valid from kept manual odd and even choices with their original Mondays, including when the first row changed. Invalid JSON backups left the open plan intact.
 3. Layout. Eleven local browser checks passed, including disabled WebGL at 320 and 1280 pixels. Walking routes and Avoid stairs remained available on the 3D failure screen and after switching to 2D. Focus returned to Campus map.
 4. In Roster V2 offline, edit a plan and request Export JSON or Save HTML copy. Verify that requesting a download alone leaves the unsaved changes warning active, including when downloads are blocked. Check the saved file before selecting I verified my saved copy. Edit again and confirm the warning returns. A later edit must invalidate any earlier confirmation button. Classic 4.3 is unchanged.
+
+## Calendar venue keyboard selection
+
+SRC 239. Use synthetic records for both Edit event as Admin and Propose event as an ordinary user. Dot 357B checked partial search on the preceding release only.
+
+1. At 320 pixels, search using a straight apostrophe for a room whose name contains a curved apostrophe. Reverse the test. Press Enter in search and verify the event form stays open.
+2. Tab to a room. Tick it with Enter and untick it with Space. Check the original venue text, including punctuation. Neither action should submit the event.
+3. Try an existing location and multiple locations separated by a semicolon. Check the guidance. Add one custom name containing punctuation. Escape should return focus to Choose venues. Check the saved draft or submitted test proposal preserves the original and custom locations exactly.
+
+All 38 Calendar checks passed across two local runs. Two export tests were repeated with the generated ExcelJS bundle included.
+
+## Venue buffers beyond the booking window
+
+SRC 216. Use synthetic bookings. Check both the baseline timetable and an applied STAPLER day.
+
+1. Add a lesson at 18:00 in a room with a 30 minute buffer. Reject a 17:30 to 18:00 booking. Do not expose teacher or subject details in occupancy. The 18:00 lesson must not extend the bookable day.
+2. Suspend the 18:00 lesson and leave one at 18:30. Allow a booking ending at 18:00 because the buffer ends exactly as the next lesson starts.
+3. Link two rooms. Put a 20:30 lesson in one and a booking ending at 18:00 in the other. Try raising the buffer on either side. Reject an overlap, including a 151 minute buffer. Allow exactly 150 minutes. Check the 180 minute limit against a lesson starting at 21:00.
+
+Local results include 46 passing service tests, 252 passing boundary cases and four passing browser tests. No live booking changed.
+
+## Two PD groups plus IMP
+
+SRC 195. This second local run used two PD groups plus IMP for the third teacher. The [earlier run](#staff-development-cross-check-on-pr-356) used one PD group plus IMP. The results below agree across Deploy, Roster and eight synthetic Excel exports. Duplicate roles within one group counted once.
+
+| Staff Devt toggles enabled | One PD | Two PD groups | Two PD groups plus IMP |
+| --- | ---: | ---: | ---: |
+| PD and IMP | 2 | 4 | 6 |
+| PD only | 2 | 4 | 4 |
+| IMP only | 0 | 0 | 2 |
+| Neither | 0 | 0 | 0 |
+
+## Clearing an unfinished Start
+
+SRC 210. Complete one cart range, then start a second. Choose Clear start or press Escape. At “Clear this start?” check that Keep preserves the highlighted Start and Clear start removes only that Start. Select a period twice to verify a single period booking. Changing date still clears a pending Start without asking. Completed ranges and their details stay intact.
+
+All 38 local equipment browser checks and nine booking service tests passed. Keep and Escape within the dialog preserved Start and restored focus. Clear start moved focus to the original cell and restored the last completed range on the same date or the booking being edited. The 360 pixel phone test showed no grid jump.
+
+### Changing date or equipment during an edit
+
+A synthetic edit with only Start selected could save the wrong periods after a change of date or equipment. The original fault reproduced at 320, 390 and 1280 pixels.
+
+1. Edit a booking and choose a different Start without an End. Change the date. Check that only the unfinished Start disappears. Save the last complete range on the new date and reopen the same booking.
+2. Start another edit. Choose a new Start and change Equipment to an available cart. Check that Start stays selected and Save remains disabled until End is chosen. Reopen and verify the saved cart, both periods and booking reference.
+3. Try switching to equipment where the pending period is unavailable. Check that the switch is rejected and no change is saved.
+
+After the edit fixes all 12 LORD selection tests passed, including two new cases. The two rounds covered 40 distinct browser cases.
+
+An independent synthetic browser retest passed by touch and keyboard at 320, 390 and 1280 pixels. Changing the date discarded the unfinished P7 and saved 08:00 to 09:00 on the new date. Changing to available equipment required End before saving. A busy cart was rejected. The amended booking held the completed 10:30 to 11:30 range. A two day batch retained its dates, quantities and periods. Selecting Start did not move the grid.

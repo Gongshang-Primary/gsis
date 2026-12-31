@@ -4,7 +4,11 @@
 
 ## Production and acceptance
 
-[PR 357](https://github.com/Gongshang-Primary/gsis/pull/357) received 100% of production traffic at 03:29:15 SGT on 1 January 2027. [Seven checks passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53023285844). See the [release and rollback record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.beds1lnf6658). [Dot 357A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.h6u31hbe3mfn) ran on desktop from 03:32 to 03:35 SGT. The Administrator pressed Enter on the GSiS links in Deploy and Calendar and reached Home. Check configuration kept keyboard focus. Tab moved to Test Google access. The approved destination matched and no sync was active. Review was cancelled. No writes, messages or phone checks occurred.
+[PR 358](https://github.com/Gongshang-Primary/gsis/pull/358) received 100% of traffic at 03:53:32 SGT on 1 January 2027. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53026524771). The public pages checked returned HTTP 200. An unauthenticated request for private Deploy state returned HTTP 401. See the [release and rollback record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.4rpkzvusunsw). [Dot 358A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.a8q8bzbapswz) was requested separately.
+
+[PR 357](https://github.com/Gongshang-Primary/gsis/pull/357) received 100% of production traffic at 03:29:15 SGT on 1 January 2027. [Seven checks passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53023285844). See the [release and rollback record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.beds1lnf6658). [Dot 357A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.kiq29dthn461) ran on desktop from 03:32 to 03:35 SGT. The Administrator pressed Enter on the GSiS links in Deploy and Calendar and reached Home. Check configuration kept keyboard focus. Tab moved to Test Google access. The approved destination matched and no sync was active. Review was cancelled. No writes, messages or phone checks occurred.
+
+[Dot 357B](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.p48oyxygdalp) ran as Administrator from 03:37 to 03:38 SGT. One existing event showed Created by as Not recorded and displayed a value for Last edited by. Searching for “Meet” returned two room checkboxes. Cancel left Save disabled. This confirms display only. No new attribution was saved or checked.
 
 [PR 356](https://github.com/Gongshang-Primary/gsis/pull/356) received 100% of production traffic at 03:07:09 SGT on 1 January 2027. [Seven checks passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53020279628). The [release record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.c2n4f1sja4k0) records the build and rollback. [Dot 356A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.dog3k21lqamw) ran on desktop from 03:12 to 03:14 SGT. Calendar Events and Weekly view each returned five matching events. Clear worked in both views. The venue picker opened without horizontal overflow. The test browser could not check phone widths.
 
@@ -14,11 +18,16 @@ In LORD, changing the date cleared an unfinished Start and preserved both comple
 
 Contacts search, Venues availability and the Layout 2D fallback worked. LORD showed 42 devices by default. OVERLORD displayed the HP Acad Laptop image. STARLORD had no active bookings. Manual search for “Deploy reader” returned the correct chapter. Standard staff menus, saved attribution, 3D routes, phone booking interactions, active STARLORD images, uploads and actual notice delivery still needed live checks.
 
+## Room and notice followup
+
+The [last verified UAT18 state](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.47hwbxfzg9wd) is disabled with one cancelled booking. Permanent deletion remains open. Verify the exact room and preserve the cancelled booking history. Confirm current room owners separately. No owner change or delivery test was part of the desktop acceptance runs.
+
 ## Checks after PR 356
 
 1. SRC 219. At 03:09 SGT on 1 January, Meta still showed Pending review for the venue approval template. No separate booking holder template was visible. No outbound test was run. Verify template approval, email relay setup and delivery separately.
 2. Roster. Two local Chromium checks and 38 service tests confirmed that imports require Admin access and users must choose between duplicate names. Live role checks remain open.
-3. SRC 237. Both local Calendar diagnostics role tests passed. Keyboard focus stayed on the control during use. Repeated activation did not start a second check, and completing a check after navigation did not move focus back. At 200% text size the panel fitted at 320, 390 and 1280 pixels. This evidence covers the local correction only.
+3. SRC 237. Both local Calendar diagnostics role tests passed. Keyboard focus stayed on the control during use. Repeated activation did not start a second check, and completing a check after navigation did not move focus back. At 200% text size the panel fitted at 320, 390 and 1280 pixels. Dot 357A later confirmed focus retention on desktop. The enlarged text checks were local.
+4. [Local access checks](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.o1ayqorwjt5i) included seven browser checks and 17 Node checks. Ordinary staff could not use Calendar Helper. Deploy denied unassigned school accounts and allowed assigned readers to inspect pages without writing. The desktop sessions for Dot 355A through 357A used Administrator access. They cannot establish these restrictions for other roles.
 
 ## School documents
 

@@ -145,6 +145,53 @@ test('LORD hover and keyboard clear only the intended range', async ({page}) => 
 
 test.describe('LORD on a phone', () => {
   test.use({ hasTouch:true, viewport:{width:360,height:760} });
+  test('Clear start asks before dropping a pending cell and preserves both completed carts', async ({page}) => {
+    const data = await open(page);
+    await details(page);
+    const clear = button(page,'Clear start');
+    const dialog = page.getByRole('dialog',{name:'Clear this start?'});
+    const first = slot(page,'a',0);
+    await first.evaluate(cell => cell.scrollIntoView({block:'center'}));
+    const box = await first.boundingBox();
+    await first.tap();
+    expect(Math.abs((await first.boundingBox()).y - box.y)).toBeLessThan(2);
+    await clear.tap();
+    await button(dialog,'Keep').tap();
+    await expect(clear).toBeFocused();
+    await expect(first).toHaveText('Start');
+    await clear.tap();
+    await button(dialog,'Clear start').tap();
+    await expect(first).toBeFocused();
+    await expect(first).toHaveAttribute('aria-pressed','false');
+    await expect(button(page,'Confirm booking')).toBeDisabled();
+    await expect(field(page,'Notes')).toHaveValue('Collect from the desk');
+    await first.tap();
+    await first.tap();
+    await slot(page,'b',2).tap();
+    await slot(page,'b',3).tap();
+    await field(page,'Notes').fill('Birch only');
+    const last = slot(page,'c',4);
+    await last.tap();
+    await expect(button(page,'Confirm batch (2)')).toBeDisabled();
+    await last.press('Escape');
+    await expect(button(dialog,'Keep')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(last).toBeFocused();
+    await expect(last).toHaveText('Start');
+    await last.press('Escape');
+    await button(dialog,'Clear start').press('Enter');
+    await expect(last).toBeFocused();
+    await expect(clear).toBeHidden();
+    await expect(field(page,'Notes')).toHaveValue('Birch only');
+    expect(data.bookings).toHaveLength(0);
+    await button(page,'Confirm batch (2)').tap();
+    await expect(page.locator('.loan-record')).toHaveCount(2);
+    expect(data.bookings).toMatchObject([
+      {name:'Atlas', startPeriod:0, endPeriod:0, notes:'Collect from the desk'},
+      {name:'Birch', startPeriod:2, endPeriod:3, notes:'Birch only'},
+    ]);
+  });
+
   test('Changing date after midnight requires a new range or returning to a staged selection', async ({page}) => {
     const data = await open(page, 'user', '23:59:30');
     await details(page);
@@ -250,6 +297,12 @@ test('LORD can submit defaults and edit the existing booking without creating a 
   await expect(field(page,'Notes')).toHaveValue('Collect from the desk');
   await slot(page,'a',7).click();
   await expect(button(page,'Save booking changes')).toBeDisabled();
+  await slot(page,'a',7).press('Escape');
+  await button(page.getByRole('dialog'),'Clear start').click();
+  await expect(field(page,'Start')).toHaveValue('08:00');
+  await expect(field(page,'End')).toHaveValue('09:00');
+  await expect(button(page,'Save booking changes')).toBeEnabled();
+  await slot(page,'a',7).click();
   await slot(page,'a',6).click();
   await expect(page.getByRole('button',{name:/Confirm batch/})).toHaveCount(0);
   await expect(field(page,'Start')).toHaveValue('10:00');
@@ -280,4 +333,48 @@ test('A new day starts with fresh notes and quantity while the first selection s
   await expect(page.locator('.loan-record')).toHaveCount(2);
   expect(data.bookings[0]).toMatchObject({date:day, notes:'Collect from the desk', requested:12});
   expect(data.bookings[1]).toMatchObject({date:'2027-01-09', notes:'Second day', requested:42});
+});
+
+test('Changing an edit date drops an unfinished Start and saves the completed range', async ({page}) => {
+  const data = await open(page, 'admin');
+  await details(page);
+  await button(page,'Confirm booking').click();
+  await expect(page.locator('.loan-record')).toHaveCount(1);
+  const id = data.bookings[0].id;
+  await button(page,'Edit booking').click();
+  await slot(page,'a',7).click();
+  await expect(button(page,'Save booking changes')).toBeDisabled();
+  await field(page,'Date').fill('2027-01-09');
+  await expect(button(page,'Clear start')).toBeHidden();
+  await expect(field(page,'Start')).toHaveValue('08:00');
+  await expect(field(page,'End')).toHaveValue('09:00');
+  await button(page,'Save booking changes').click();
+  await expect(page.locator('.sheet-grid')).toContainText('P2 to P3 (08:00 to 09:00)');
+  expect(data.bookings).toHaveLength(1);
+  expect(data.bookings[0]).toMatchObject({
+    id, date:'2027-01-09', startPeriod:2, endPeriod:3, requested:42, notes:'Collect from the desk',
+  });
+});
+
+test('Switching equipment keeps a pending Start until End and rejects a busy start', async ({page}) => {
+  const data = await open(page);
+  await details(page);
+  const equipment = field(page,'Equipment');
+  await slot(page,'a',7).click();
+  await equipment.selectOption('b');
+  await expect(button(page,'Confirm booking')).toBeDisabled();
+  await expect(slot(page,'b',7)).toHaveText('Start');
+  await slot(page,'b',8).click();
+  await slot(page,'a',7).click();
+  await equipment.selectOption('b');
+  await expect(equipment).toHaveValue('a');
+  await expect(slot(page,'a',7)).toHaveText('Start');
+  await expect(button(page,'Confirm booking')).toBeDisabled();
+  await slot(page,'a',9).click();
+  await button(page,'Confirm batch (2)').click();
+  await expect(page.locator('.loan-record')).toHaveCount(2);
+  expect(data.bookings).toMatchObject([
+    {name:'Birch', startPeriod:7, endPeriod:8},
+    {name:'Atlas', startPeriod:7, endPeriod:9},
+  ]);
 });

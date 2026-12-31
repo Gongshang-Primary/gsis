@@ -195,6 +195,7 @@ const lord = {
         'Check Number of devices. It starts at 42 or the cart capacity if lower. Adjust it as needed. The booking reserves the whole cart. Select Headphones or Styluses if needed. Notes are optional.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'For another cart, select its first and last periods in the grid. Your earlier selection stays in the booking. You can select up to 12 bookings.',
+        'To clear a yellow Start, choose Clear start or press Escape. At “Clear this start?” choose Keep to continue or Clear start to remove only that Start.',
         'Changing the date clears a yellow Start without asking. Completed blue ranges stay in the list with their device counts and Notes. Select Start and End on the new date or choose an earlier range from the list before confirming.',
         'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range. Clearing the last range resets Number of devices and clears Notes.',
         'Review each cart, date, device count and period range. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
@@ -207,7 +208,9 @@ const lord = {
       'Use the current booking status to decide what you can change.', [
         'Find the loan reference and check the date, equipment and borrower. Confirm the status is Booked.',
         'To cancel your reservation, choose Cancel and review the confirmation before continuing.',
-        'For a correction before collection, an Admin can find the reference under Bookings and choose Edit booking. Check availability and choose Save booking changes.',
+        'For a correction before collection, an Admin can find the reference under Bookings and choose Edit booking.',
+        'If you change the date after choosing only Start, the last complete range moves to the new date. Check both periods before saving.',
+        'Changing Equipment keeps a pending Start if the new cart is available. Select End to finish. Check availability and choose Save booking changes.',
         'Reopen Manage Bookings and verify the new details or cancellation.'
       ], ['A receipt can show the original details. Check the current record before handing over equipment. After collection, use the return process.']),
     chapter('collect', 'Record a collection with photos', 'Borrower or authorised collector', 'LORD › Home › Collect Devices',

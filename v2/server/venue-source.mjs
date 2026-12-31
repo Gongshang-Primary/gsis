@@ -1,7 +1,7 @@
 import { Problem } from './classes.mjs';
 import { unitKey } from '../public/venue-fields.js';
 import { periods } from '../public/suite-roster-policy.js';
-import { clock, minute, periodCount, time } from '../public/lord-schedule.js';
+import { bufferPeriods, clock, minute, periodCount, periodMinutes, time } from '../public/lord-schedule.js';
 import { interval, venueConflict, timetableRows } from '../public/venue-time.js';
 
 // Deploy owns identity. Venues owns operating rules. Never copy a draft or
@@ -70,9 +70,19 @@ export function occupancy(sql, rooms, source, starts) {
   const resolve = aliases(source || rooms,source);
   const ids = (source || rooms).map(r=>r.id);
   const positions = new Map(ids.map((id,i)=>[id,i]));
-  const times = Array.from({length:periodCount},(_,p)=>{
+  // P21 is the last booking slot. A room or a directly linked space may
+  // need up to six more periods of anonymous occupancy for turnaround.
+  const limits = new Map(rooms.map(r => [r.id, periodCount + bufferPeriods(r)]));
+  const byId = new Map(rooms.map(r => [r.id,r]));
+  for (const room of rooms) {
+    const other = byId.get(room.link);
+    if (!other) continue;
+    limits.set(room.id, Math.max(limits.get(room.id), periodCount + bufferPeriods(other)));
+    limits.set(other.id, Math.max(limits.get(other.id), periodCount + bufferPeriods(room)));
+  }
+  const times = Array.from({length:Math.max(...limits.values())},(_,p)=>{
     const from = starts[p] || clock(p);
-    return [from,time(minute(from)+30)];
+    return [from,time(minute(from)+periodMinutes)];
   });
   const days = {};
   function dayRows(day) {
@@ -82,7 +92,7 @@ export function occupancy(sql, rooms, source, starts) {
       if (lesson.suspended || !lesson.venue) continue;
       for (const room of resolve(lesson.venue)) {
         const key = positions.get(room);
-        for (const p of periods(lesson.periods)) if (p < periodCount) busy[key] |= 1 << p;
+        for (const p of periods(lesson.periods)) if (p < limits.get(room)) busy[key] |= 1 << p;
       }
     }
     if (Object.keys(busy).length) days[day.date] = busy;

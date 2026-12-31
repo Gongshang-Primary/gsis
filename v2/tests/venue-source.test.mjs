@@ -220,3 +220,52 @@ test('A later timetable clash does not prevent reducing a room buffer or unlinki
   save(admin,unlinked);
   assert.equal(state().data.bookings[0].status,'Confirmed');
 });
+
+for (const applied of [false, true]) {
+  test((applied ? 'Applied STAPLER' : 'Baseline') + ' protects turnaround after the last bookable period', t => {
+    const {state,save,roster} = fixture(t);
+    const settings = state();
+    Object.assign(settings.data.rooms[0],{enabled:true,buffer:30});
+    save(admin,settings);
+    const draft = state(staff);
+    const booking = {...request(lab.id),from:'17:30',to:'18:00'};
+    draft.data.bookings.push(booking);
+    roster([{venue:'Lab',periods:'22-23',teachers:['Private teacher'],subject:'Private subject'},
+      {venue:'Indoor Hall',periods:'22'}],applied);
+    assert.throws(()=>save(staff,draft), /Roster timetable/);
+    const current = state(staff);
+    assert.deepEqual(timetableRows(current.occupancy,date).map(r=>[r.room,r.from,r.to]),
+      [[lab.id,'18:00','18:30']]);
+    assert.doesNotMatch(JSON.stringify(current),/Private teacher|Private subject/);
+    roster([{venue:'Lab',periods:'22',suspended:true},{venue:'Lab',periods:'23'}],applied);
+    Object.assign(booking,{from:'18:00',to:'18:30'});
+    assert.throws(()=>save(staff,draft), /whole periods/);
+    Object.assign(booking,{from:'17:30',to:'18:00'});
+    assert.equal(save(staff,draft).data.bookings[0].status,'Confirmed');
+  });
+}
+
+test('Changing a shared room buffer checks the new cutoff against late lessons on either side', t => {
+  const {state,save,roster} = fixture(t);
+  const settings = state();
+  settings.data.rooms[0].enabled = true;
+  settings.data.rooms[1].link = lab.id;
+  save(admin,settings);
+  const draft = state(staff);
+  draft.data.bookings.push({...request(lab.id),from:'17:30',to:'18:00'});
+  save(staff,draft);
+  roster([{venue:'Indoor Hall',periods:'27-28'}],true);
+  const update = state();
+  assert.deepEqual(timetableRows(update.occupancy,date),[]);
+  update.data.rooms[0].buffer = 151;
+  assert.throws(()=>save(admin,update), /Roster timetable/);
+  update.data.rooms[0].buffer = 0;
+  update.data.rooms[1].buffer = 180;
+  assert.throws(()=>save(admin,update), /Roster timetable/);
+  update.data.rooms[1].buffer = 150;
+  assert.deepEqual(timetableRows(save(admin,update).occupancy,date),[]);
+  roster([{venue:'Indoor Hall',periods:'28'}],true);
+  const boundary = state();
+  boundary.data.rooms[1].buffer = 180;
+  assert.deepEqual(timetableRows(save(admin,boundary).occupancy,date),[]);
+});
