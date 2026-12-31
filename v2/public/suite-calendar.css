@@ -126,17 +126,12 @@
   width: 100%;
   padding-right: 10px;
 }
-.calendar-app[data-view='weeks'] .cal-cell {
-  min-height: 76px;
+.calendar-app[data-view='weeks'] td:has(> .cal-cell) {
+  height: 1px;
 }
-@media screen {
-  .calendar-app[data-view='weeks'] td:has(> .cal-cell[aria-current='date']) {
-    outline: 3px solid #f28c28;
-    outline-offset: -3px;
-  }
-  .calendar-app[data-view='weeks'] .cal-cell[aria-current='date'] {
-    outline: none;
-  }
+.calendar-app[data-view='weeks'] .cal-cell {
+  height: 100%;
+  min-height: 76px;
 }
 .cal-add:hover:enabled {
   background: #d3f2ec;

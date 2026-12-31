@@ -525,7 +525,7 @@ export function mount(root, ctx) {
       return submissions();
     }
     if (tab === 'Glossary' || tab === 'Conditional Formatting')
-      return calendarSettings({ board, year, current, admin, save, tab, ctx });
+      return calendarSettings({ board, year, current, admin, save, commit, draft, tab, ctx });
     if (tab === 'Parent publishing') return parentPublishing(events);
     if (tab === 'Year setup') {
       tools.append(

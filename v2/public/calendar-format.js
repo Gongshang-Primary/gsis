@@ -1,18 +1,11 @@
+import { excelExport } from './excel.js';
 import { el, button, modal } from './ui.js';
 import { actions, confirmAction, form, pick, today } from './suite-calendar-ui.js';
-import { systemRules } from './suite-calendar-policy.js';
+import { defaultTags, ruleName, rulesFor } from './suite-calendar-policy.js';
 
 const lower = (s) => (s || '').toLowerCase();
 const validColour = (s) => /^#[\da-f]{6}$/i.test(s);
 const colours = ['fill', 'text', 'border'];
-const rulesFor = (year) => year.formatting ?? systemRules();
-const locked = (rule) => rule.id.startsWith('SYS_');
-const systemNames = {
-  SYS_TODAY: 'Today',
-  SYS_WEEKEND: 'Weekend',
-  SYS_RAMADAN: 'Ramadan',
-  SYS_PSLE: 'PSLE',
-};
 const drafts = new WeakMap();
 
 export function tagOptions(current, existing = '') {
@@ -54,7 +47,6 @@ function eventMatch(rule, event) {
 export function calendarFormatter(current) {
   const rules = rulesFor(current).filter((rule) => rule.active);
   const now = today();
-  const todayBorder = rules.find((r) => r.type === 'today')?.border;
   // A year can have fifty lanes. Resolve a day once per draw, not once per cell.
   const dateStyles = new Map();
   const ranges = new Map();
@@ -64,16 +56,25 @@ export function calendarFormatter(current) {
       ranges.set(rule, [current.ramadan.start, current.ramadan.end]);
   }
   function apply(node, date, events) {
-    if (date === now && validColour(todayBorder)) {
-      node.classList.add('calendar-screen-today');
-      node.style.setProperty('--calendar-today', todayBorder);
-    }
-    const plainDay = date && !events.length;
+    const plainDay = date && date !== now && !events.length;
     if (plainDay && dateStyles.has(date)) return paint(node, dateStyles.get(date));
+    const screen = {};
     const style = {};
     const weekend = date && [0, 6].includes(new Date(date).getUTCDay());
     for (const rule of rules) {
-      if (rule.type === 'today') continue;
+      if (rule.type === 'today') {
+        // Screen colours compete in priority order, but never hide the
+        // ordinary colours underneath when the calendar is printed.
+        if (date === now)
+          for (const key of colours) {
+            if (style[key] || screen[key] || !validColour(rule[key])) continue;
+            const suffix = key === 'border' ? '' : '-' + key;
+            node.classList.add('calendar-screen-today' + suffix);
+            node.style.setProperty('--calendar-today' + suffix, rule[key]);
+            screen[key] = true;
+          }
+        continue;
+      }
       const range = ranges.get(rule);
       const dayMatch =
         date && (range ? date >= range[0] && date <= range[1] : rule.type === 'weekend' && weekend);
@@ -109,8 +110,7 @@ function glossary({ board, current, admin, save }) {
       row || { active: true },
       ({ tag, meaning, active }) => {
         tag = tag.replace(/^\[(.*)\]$/, '$1').trim();
-        if (!tag || tag.length > 20 || /[\[\]]/.test(tag))
-          throw Error('Enter a tag of 1 to 20 characters.');
+        if (!tag || tag.length > 20 || /[\[\]]/.test(tag)) throw Error('Enter a tag of 1 to 20 characters.');
         if (!meaning) throw Error('Enter the meaning.');
         return save((y) => {
           const list = (y.glossary ??= []);
@@ -135,7 +135,7 @@ function glossary({ board, current, admin, save }) {
         const matches = (value) => lower(value) === lower(row.tag);
         if (
           y.events.some((e) => matches(e.tag)) ||
-          rulesFor(y).some((r) => !locked(r) && r.type === 'tag' && matches(r.value))
+          (!defaultTags.some(matches) && rulesFor(y).some((r) => r.type === 'tag' && matches(r.value)))
         )
           throw Error('This tag is in use. Mark it inactive to keep existing references.');
         y.glossary = y.glossary.filter((t) => t.id !== row.id);
@@ -206,9 +206,7 @@ function describe(rule, current) {
     case 'weekend':
       return 'Saturday or Sunday';
     case 'ramadan':
-      return current.ramadan
-        ? current.ramadan.start + ' to ' + current.ramadan.end
-        : 'Set Ramadan dates';
+      return current.ramadan ? current.ramadan.start + ' to ' + current.ramadan.end : 'Set Ramadan dates';
   }
 }
 
@@ -244,6 +242,15 @@ function editRule({ current, year, save }, rule) {
   const m = modal((rule ? 'Edit' : 'Add') + ' Conditional Formatting Rule');
   m.error.closest('dialog').classList.add('cf-dialog');
   const tags = tagOptions(current, rule?.type === 'tag' ? rule.value : '');
+  for (const tag of defaultTags) {
+    if (!tags.some(([value]) => lower(value) === lower(tag))) {
+      const value = rule?.type === 'tag' && lower(rule.value) === lower(tag) ? rule.value : tag;
+      tags.push([value, '[' + tag + ']']);
+    }
+  }
+  const name = m.field('Rule name', rule ? ruleName(rule).slice(0, 100) : '');
+  name.required = true;
+  name.maxLength = 100;
   const type = pick(
     'Match type',
     [
@@ -251,7 +258,9 @@ function editRule({ current, year, save }, rule) {
       ['lane', 'Display lane'],
       ['title', 'Title contains'],
       ['date', 'Date range'],
+      ['today', 'Today (screen only)'],
       ['weekend', 'Weekend'],
+      ['ramadan', 'Ramadan'],
     ],
     rule?.type || (tags.length > 1 ? 'tag' : 'lane'),
   );
@@ -280,8 +289,7 @@ function editRule({ current, year, save }, rule) {
   type.onchange = () => {
     for (const [key, container] of Object.entries(inputs)) {
       container.hidden = key !== type.value;
-      for (const control of container.querySelectorAll('input,select'))
-        control.disabled = container.hidden;
+      for (const control of container.querySelectorAll('input,select')) control.disabled = container.hidden;
     }
   };
   type.onchange();
@@ -297,7 +305,7 @@ function editRule({ current, year, save }, rule) {
   };
   coloursBlock.oninput();
   m.add(coloursBlock);
-  const notes = m.field('Rule name / note', rule?.notes || '');
+  const notes = m.field('Notes', rule?.notes || '');
   notes.maxLength = 500;
   const active = m.field('Active', '', 'checkbox');
   active.checked = rule?.active ?? true;
@@ -310,9 +318,12 @@ function editRule({ current, year, save }, rule) {
       lane: lane.value,
       title: title.value.trim(),
       date: from.value + '|' + until.value,
+      today: '',
       weekend: '',
+      ramadan: '',
     }[type.value];
-    if (!value && type.value !== 'weekend')
+    if (!name.value.trim()) throw Error('Enter a rule name.');
+    if (!value && !['weekend', 'today', 'ramadan'].includes(type.value))
       throw Error(
         type.value === 'tag' && tags.length === 1
           ? 'Add an active tag in Glossary first.'
@@ -323,9 +334,10 @@ function editRule({ current, year, save }, rule) {
     if (Object.values(style).some((c) => c && !validColour(c)))
       throw Error('Use six digit colours such as #FFF2CC.');
     return save((y) => {
-      const list = (y.formatting ??= systemRules());
+      const list = (y.formatting = rulesFor(y));
       const next = {
         id: rule?.id || crypto.randomUUID(),
+        name: name.value.trim(),
         type: type.value,
         value,
         notes: notes.value.trim(),
@@ -335,8 +347,7 @@ function editRule({ current, year, save }, rule) {
       if (!rule) list.unshift(next);
       else {
         const index = list.findIndex((r) => r.id === rule.id);
-        if (index === -1)
-          throw Error('This rule has been removed. Refresh to review the current rules.');
+        if (index === -1) throw Error('This rule has been removed. Refresh to review the current rules.');
         list[index] = next;
       }
     }, 'Rule saved.');
@@ -345,7 +356,7 @@ function editRule({ current, year, save }, rule) {
 }
 
 function formatting(options) {
-  const { board, current, ctx, year, save } = options;
+  const { board, current, ctx, year, save, draft, commit } = options;
   const original = rulesFor(current);
   const savedIds = original.map((r) => r.id);
   const pending = drafts.get(board);
@@ -367,29 +378,52 @@ function formatting(options) {
     render();
   });
   let saving = false;
-  const apply = button(
-    'Apply Priority Order',
-    async () => {
-      saving = true;
-      reset.disabled = apply.disabled = true;
-      try {
-        const reordered = order.map((id) => lookup.get(id));
+  async function saveOrder() {
+    if (saving) return;
+    saving = true;
+    reset.disabled = apply.disabled = true;
+    try {
+      await save((y) => {
+        const latest = rulesFor(y);
+        if (JSON.stringify(latest.map((r) => r.id)) !== JSON.stringify(savedIds))
+          throw Error('Rule order changed. Review it before saving.');
+        const byId = new Map(latest.map((r) => [r.id, r]));
+        y.formatting = order.map((id) => byId.get(id));
         drafts.delete(board);
-        await save((y) => {
-          y.formatting = reordered;
-        }, 'Priority saved.');
-      } catch (error) {
-        drafts.set(board, { year, savedIds, order });
-        saving = false;
-        reset.disabled = apply.disabled = false;
-        ctx.status(error.message);
-      }
+      });
+      await commit();
+    } catch (error) {
+      saving = false;
+      reset.disabled = apply.disabled = false;
+      ctx.status(error.message);
+    }
+  }
+  const apply = button(
+    'Save Priority Order',
+    () => {
+      if (!draft.dirty) return saveOrder();
+      confirmAction(
+        'Save all calendar edits?',
+        'Saving priority also saves your other calendar changes for ' + draft.changedYears.join(', ') + '.',
+        'Save all changes',
+        saveOrder,
+      );
     },
     'primary',
   );
   const notice = el('span', null, 'cf-notice');
   notice.setAttribute('role', 'status');
-  board.tools.append(add, dates, apply, reset, notice);
+  const panel = el('section', null, 'cf-panel');
+  panel.append(
+    el('h2', 'Conditional Formatting'),
+    el('p', 'Drag rules vertically to set priority. The first matching rule wins each colour.'),
+  );
+  const toolbar = el('div', null, 'toolbar');
+  const list = el('div', null, 'cf-rules');
+  list.setAttribute('role', 'list');
+  list.setAttribute('aria-label', 'Formatting priority');
+  panel.append(toolbar, list);
+  board.showContent(panel);
   function move(id, index) {
     const old = order.indexOf(id);
     if (saving || old < 0 || index === old || index < 0 || index >= order.length) return;
@@ -397,7 +431,7 @@ function formatting(options) {
     render();
   }
   function remove(rule) {
-    confirmAction('Delete rule?', describe(rule, current), 'Delete', () =>
+    confirmAction('Delete rule?', ruleName(rule) + ' · ' + describe(rule, current), 'Delete', () =>
       save((y) => {
         y.formatting = rulesFor(y).filter((r) => r.id !== rule.id);
       }, 'Rule deleted.'),
@@ -409,22 +443,19 @@ function formatting(options) {
     else drafts.delete(board);
     apply.disabled = reset.disabled = !dirty;
     add.disabled = dates.disabled = dirty;
-    notice.textContent = dirty
-      ? 'Unsaved priority changes'
-      : 'Top rule wins each colour. Drag or use the arrows.';
+    notice.textContent = dirty ? 'Unsaved priority changes' : '';
     const rows = order.map((id, i) => {
       const rule = lookup.get(id);
       return {
         ...rule,
         priority: i + 1,
-        name: systemNames[id] || rule.notes || 'Custom rule',
+        name: ruleName(rule),
         condition: describe(rule, current),
-        inactive: !rule.active,
       };
     });
     let dragging = null;
     function priority(rule) {
-      const handle = el('strong', '☰ ' + rule.priority, 'cf-handle');
+      const handle = el('span', '☰', 'cf-handle');
       handle.title = 'Drag to change priority';
       handle.draggable = true;
       handle.ondragstart = (e) => {
@@ -434,10 +465,16 @@ function formatting(options) {
       };
       handle.ondragend = () => {
         dragging = null;
+        list.querySelectorAll('.cf-drop-target').forEach((row) => row.classList.remove('cf-drop-target'));
       };
       const arrow = (direction, text, name) => {
         const index = rule.priority - 1 + direction;
-        const b = button(text, () => move(rule.id, index));
+        const b = button(text, () => {
+          move(rule.id, index);
+          const buttons = list.children[index]?.querySelectorAll('.cf-priority button');
+          const same = buttons?.[direction === -1 ? 0 : 1];
+          (same?.disabled ? buttons[direction === -1 ? 1 : 0] : same)?.focus();
+        });
         b.disabled = index < 0 || index >= rows.length;
         b.setAttribute('aria-label', 'Move ' + rule.name + ' ' + name);
         return b;
@@ -446,46 +483,86 @@ function formatting(options) {
       group.classList.add('cf-priority');
       return group;
     }
-    function sample(rule) {
-      const preview = paint(el('span', 'Sample event', 'cf-sample'), rule);
-      preview.title = colours
-        .filter((key) => rule[key])
-        .map((key) => key + ' ' + rule[key])
-        .join(' · ');
-      return preview;
+    function colour(rule, key) {
+      const box = el('div', null, 'cf-value');
+      box.append(el('small', key[0].toUpperCase() + key.slice(1)));
+      if (!validColour(rule[key])) box.append('—');
+      else {
+        const swatch = el('span', null, 'cf-swatch');
+        swatch.style.backgroundColor = rule[key];
+        box.append(swatch, rule[key].toUpperCase());
+      }
+      return box;
     }
-    function tools(rule) {
-      if (locked(rule)) return el('small', 'System');
+    const columns = ['priority', 'name', 'condition', ...colours, 'active'].map((key) => ({
+      key,
+      label: key[0].toUpperCase() + key.slice(1),
+      value: (row) => row[key],
+    }));
+    toolbar.replaceChildren(
+      add,
+      apply,
+      reset,
+      dates,
+      excelExport({
+        name: 'Conditional Formatting',
+        rows,
+        columns,
+        sheet: { visibleRows: () => rows, visibleColumns: () => columns },
+      }),
+      notice,
+    );
+    list.replaceChildren();
+    if (!rows.length) {
+      list.append(el('p', 'No rules. Choose Add Rule to format the calendar.'));
+      return;
+    }
+    for (const rule of rows) {
+      const row = el('div', null, 'cf-rule');
+      row.setAttribute('role', 'listitem');
+      const summary = el('div', null, 'cf-rule-name');
+      summary.append(el('strong', rule.name), el('small', rule.condition));
+      const active = el('label', null, 'cf-active');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = rule.active;
+      check.disabled = dirty;
+      check.setAttribute('aria-label', 'Active ' + rule.name);
+      check.onchange = async () => {
+        try {
+          await save((y) => {
+            const rules = (y.formatting = rulesFor(y));
+            const item = rules.find((r) => r.id === rule.id);
+            if (!item) throw Error('This rule has been removed. Refresh to review the current rules.');
+            item.active = check.checked;
+          });
+        } catch (error) {
+          check.checked = rule.active;
+          ctx.status(error.message);
+        }
+      };
+      active.append(check, 'Active');
       const edit = button('Edit', () => editRule(options, rule));
       const del = button('Delete', () => remove(rule), 'danger');
       edit.disabled = del.disabled = dirty;
-      return actions(edit, del);
-    }
-    const oldGrid = board.tools.parentElement.querySelector('.sheet-scroll');
-    const scroll = oldGrid?.scrollTop || 0;
-    board.render('Conditional Formatting', rows, [
-      ['priority', 'Priority', priority],
-      ['name', 'Rule'],
-      ['condition', 'Match'],
-      ['sample', 'Preview', sample, (r) => colours.map((key) => r[key]).join(' / ')],
-      ['active', 'Status', null, (r) => (r.active ? 'Active' : 'Inactive')],
-      ['actions', 'Actions', tools],
-    ]);
-    const grid = board.tools.parentElement.querySelector('.sheet-scroll');
-    grid.scrollTop = scroll;
-    for (const tr of grid.querySelectorAll('tbody tr')) {
-      tr.ondragover = (e) => {
-        if (dragging) {
+      const tools = actions(active, edit, del);
+      tools.classList.add('cf-actions');
+      row.append(priority(rule), summary, ...colours.map((key) => colour(rule, key)), tools);
+      list.append(row);
+      row.ondragover = (e) => {
+        if (dragging && dragging !== rule.id) {
           e.preventDefault();
-          tr.classList.add('cf-drop-target');
+          row.classList.add('cf-drop-target');
         }
       };
-      tr.ondragleave = () => tr.classList.remove('cf-drop-target');
-      tr.ondrop = (e) => {
+      row.ondragleave = (e) => {
+        if (!row.contains(e.relatedTarget)) row.classList.remove('cf-drop-target');
+      };
+      row.ondrop = (e) => {
         if (!dragging) return;
         e.preventDefault();
-        tr.classList.remove('cf-drop-target');
-        move(dragging, order.indexOf(tr.cells[0].dataset.row));
+        row.classList.remove('cf-drop-target');
+        move(dragging, order.indexOf(rule.id));
       };
     }
   }

@@ -133,3 +133,20 @@ test('Import and reuse require the exact publication reviewed when two plans sha
   assert.equal(after.days['2027-01-08'].staff[0].name,'Revised name');
   assert.equal(after.days['2027-01-22'].staff[0].name,'Another name');
 });
+
+test('Reuse validates a reviewed week independently when the first week is skipped',t=>{
+  const {save,sql,original,reuse,list}=fixture(t);
+  original.importBaseline.weekParity={'2027-01-11':'odd'};
+  original.importBaseline.days[1].week='odd';
+  save(original,0);
+  const [pattern]=list();
+  assert.deepEqual(pattern.sources.map(r=>r.week),['odd','odd']);
+  const command=reuse(pattern.id);
+  command.reuseBaseline.links.shift();
+  assert.throws(()=>save(command),/matching/);
+  command.reuseBaseline.weekParity={'2027-01-25':'odd'};
+  assert.equal(save(command).revision,2);
+  const saved=readRoster(sql).days;
+  assert.equal(saved['2027-01-22'],undefined);
+  assert.equal(saved['2027-01-25'].lessons[0].subject,'EL');
+});

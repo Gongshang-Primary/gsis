@@ -114,15 +114,70 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await submit('Apply Tag');
   await page.setViewportSize({ width: 360, height: 760 });
   await click('Conditional Formatting');
+  const rules = page.locator('.cf-rule');
+  const expected = [
+    'Today',
+    'PSLE',
+    'Holiday (both School and Public)',
+    'Celebrations',
+    'Home-Based Learning',
+    'Protect Time',
+    'Weekend',
+    'Ramadan',
+  ];
+  assert.deepEqual(await page.locator('.cf-rule-name strong').allTextContents(), expected);
+  assert.equal(await page.locator('.cf-swatch').count(), 10);
+  assert.equal(await rules.getByRole('button', { name: 'Edit', exact: true }).count(), expected.length);
+  assert.equal(await rules.getByRole('button', { name: 'Delete', exact: true }).count(), expected.length);
+  assert.match(await rules.nth(2).textContent(), /Tag \[hol\].*#FCCCFF/);
+  for (const width of [320, 360, 768, 1200, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.locator('.cf-panel').evaluate((node) => node.scrollWidth <= node.clientWidth));
+  }
+  await rules.first().getByRole('button', { name: 'Edit', exact: true }).click();
+  assert.equal(await field('Match type').inputValue(), 'today');
+  await field('Rule name').fill('Current day');
+  await field('Fill hex').fill('#d9ffff');
+  await field('Text hex').fill('#225588');
+  await field('Border hex').fill('#bb3300');
+  await submit('Apply Rule');
+  await page.getByRole('checkbox', { name: 'Active PSLE' }).uncheck();
+  await click('Move PSLE up');
+  await click('Save Priority Order');
+  await dialog.getByText(/other calendar changes for 2027/).waitFor();
+  await submit('Save all changes');
+  assert.equal(doc.years[2027].formatting[0].active, false);
+  const modified = doc.years[2027].formatting[1];
+  assert.equal(modified.name, 'Current day');
+  assert.equal(modified.border, '#BB3300');
+  const todayStyle = await page.evaluate(async (formatting) => {
+    const { calendarFormatter } = await import('./calendar-format.js');
+    const { today } = await import('./suite-calendar-ui.js');
+    const node = calendarFormatter({ formatting }).day(document.createElement('div'), today());
+    document.body.append(node);
+    const style = getComputedStyle(node);
+    const values = [style.backgroundColor, style.color, style.outlineColor];
+    node.remove();
+    return values;
+  }, doc.years[2027].formatting);
+  assert.deepEqual(todayStyle, ['rgb(217, 255, 255)', 'rgb(34, 85, 136)', 'rgb(187, 51, 0)']);
+  await rules.nth(1).getByRole('button', { name: 'Delete', exact: true }).click();
+  await submit('Delete');
+  await commit();
+  await page.reload();
+  await click('Conditional Formatting');
+  assert.equal(await rules.count(), 7);
+  assert.equal(await rules.getByText('Current day').count(), 0);
+  await page.setViewportSize({ width: 360, height: 760 });
   await click('Add Rule');
   assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
   await field('Fill hex').fill('#3388AB');
-  await field('Rule name / note').fill('Technology');
+  await field('Rule name').fill('Technology');
   await submit('Apply Rule');
   await click('Add Rule');
   await field('Match type').selectOption('lane');
   await field('Fill hex').fill('#AB3344');
-  await field('Rule name / note').fill('Lane colour');
+  await field('Rule name').fill('Lane colour');
   await submit('Apply Rule');
   await page.setViewportSize({ width: 1200, height: 900 });
   await click('Edit');
@@ -135,9 +190,10 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await click('Reset order');
   const handles = page.locator('.cf-handle');
   await handles.nth(1).dragTo(handles.nth(0));
-  await click('Apply Priority Order');
-  assert.equal(doc.years[2027].formatting[0].type, 'lane');
-  await page.locator('tbody tr').first().getByText('Technology', { exact: true }).waitFor();
+  await click('Save Priority Order');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  assert.equal(doc.years[2027].formatting[0].type, 'tag');
+  await page.locator('.cf-rule').first().getByText('Technology', { exact: true }).waitFor();
   await click('Ramadan dates');
   await field('Start date').fill('2027-02-08');
   await field('End date').fill('2027-03-09');
@@ -159,18 +215,12 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   assert.equal(doc.years[2027].events[0].tag, 'ICT');
   const card = page.locator('.cal-event').first();
   assert.match(await card.textContent(), /\[ICT\] Staff workshop/);
-  assert.equal(
-    await card.evaluate((node) => getComputedStyle(node).backgroundColor),
-    'rgb(51, 136, 171)',
-  );
+  assert.equal(await card.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(51, 136, 171)');
   await click('Publish');
   await submit('Show to teachers');
   await page.goto('https://format.test/?user');
   await click('Weekly view');
-  assert.equal(
-    await card.evaluate((node) => getComputedStyle(node).backgroundColor),
-    'rgb(51, 136, 171)',
-  );
+  assert.equal(await card.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(51, 136, 171)');
   await click('Glossary');
   assert.match(await page.locator('tbody').innerText(), /Technology/);
   assert.equal(await btn('Add Tag').count(), 0);

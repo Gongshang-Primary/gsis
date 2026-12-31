@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { calendarFormatter } from '../public/calendar-format.js';
+import { today } from '../public/suite-calendar-ui.js';
 import { apply, validate, view } from '../server/suite-calendar.mjs';
-import { snapshot, systemRules } from '../public/suite-calendar-policy.js';
+import { ruleName, rulesFor, snapshot, systemRules } from '../public/suite-calendar-policy.js';
 
 const admin = { role: 'admin' },
   power = { role: 'power' },
@@ -167,7 +169,7 @@ test('Published school calendar includes dates with no events, active tags, shif
   year.dayNotes['2027-03-02'] = 'Draft change';
   year.shifts[0].schedule[1].from = '12:00';
   year.glossary[0].meaning = 'Draft glossary';
-  year.formatting[4].fill = '#778899';
+  year.formatting[8].fill = '#778899';
   const visible = view(state, user).years[2027];
   assert.deepEqual(visible, year.published);
   assert.equal(visible.dayNotes['2027-03-02'], 'Hall unavailable');
@@ -175,8 +177,8 @@ test('Published school calendar includes dates with no events, active tags, shif
   assert.equal(visible.events[0].shift, 'BOTH');
   assert.equal(visible.events[0].tag, 'EL');
   assert.equal(visible.glossary.length, 1);
-  assert.equal(visible.formatting[4].fill, '#123ABC');
-  assert.equal(visible.formatting.length, 7);
+  assert.equal(visible.formatting[8].fill, '#123ABC');
+  assert.equal(visible.formatting.length, 11);
   assert.deepEqual(visible.ramadan, year.ramadan);
   assert.doesNotMatch(JSON.stringify(visible), /Draft|Private rule note|Retired|Restricted/);
   assert.equal(view(state, power).years[2027].dayNotes['2027-03-02'], 'Draft change');
@@ -250,25 +252,28 @@ test('Tags are unique and active when first assigned. Existing references surviv
     (y) => y.glossary.shift(),
     (y) => (y.events[0].tag = 'UNKNOWN'),
     (y) => (y.events[0].tag = 'OLD'),
-    (y) => (y.formatting[4].value = 'OLD'),
-    (y) => (y.formatting[4].value = 'UNKNOWN'),
+    (y) => (y.formatting[8].value = 'OLD'),
+    (y) => (y.formatting[8].value = 'UNKNOWN'),
   ]) {
     const edit = structuredClone(state);
     change(edit.years[2027]);
     assert.throws(() => validate(edit, state, admin), String(change));
   }
 });
-test('Formatting rules can be reordered but locked rules cannot be edited, deleted or duplicated', () => {
+test('Invalid rule names, duplicate identifiers, unsafe colours and invalid conditions are rejected', () => {
   const state = configured();
   for (const change of [
-    (y) => (y.formatting[0].border = '#000000'),
-    (y) => y.formatting.shift(),
+    (y) => (y.formatting[0].name = '  '),
+    (y) => (y.formatting[0].name = 'x'.repeat(101)),
+    (y) => (y.formatting[0].id = 'SYS_UNKNOWN'),
+    (y) => (y.formatting[0].value = 'invalid today'),
+    (y) => (y.formatting[0].active = 'false'),
     (y) => y.formatting.push({ ...y.formatting[0] }),
-    (y) => (y.formatting[4].fill = 'url(https://example.com)'),
-    (y) => (y.formatting[4].text = '#FFFF'),
-    (y) => (y.formatting[4].type = 'today'),
-    (y) => (y.formatting[6].value = 'Missing'),
-    (y) => (y.formatting[7].value = '2027-02-04|2027-02-01'),
+    (y) => (y.formatting[8].fill = 'url(https://example.com)'),
+    (y) => (y.formatting[8].text = '#FFFF'),
+    (y) => (y.formatting[8].type = 'today'),
+    (y) => (y.formatting[10].value = 'Missing'),
+    (y) => (y.formatting[11].value = '2027-02-04|2027-02-01'),
     (y) => (y.ramadan.end = '2028-02-01'),
     (y) => (y.ramadan.start = '2027-03-20'),
   ]) {
@@ -351,4 +356,76 @@ test('Staff visibility cannot be forged through ordinary saves or bypass an acti
   hidden.sync = { year: '2027', expires: Date.now() + 60000 };
   hidden.years[2027].events[0].title = 'New draft';
   assert.throws(() => apply(show, hidden, admin), /sync in progress/);
+});
+
+test('The editable calendar defaults match the requested order, conditions and colours',()=>{
+  const year=create().years[2027];
+  const rules=rulesFor(year);
+  assert.deepEqual(rules.map(r=>[r.name,r.type,r.value,r.fill,r.text,r.border]),[
+    ['Today','today','','','','#F28C28'],
+    ['PSLE','tag','PSLE','#D9EAD3','#245B35',''],
+    ['Holiday (both School and Public)','tag','hol','#FCCCFF','',''],
+    ['Celebrations','tag','celeb','#96EF4D','',''],
+    ['Home-Based Learning','tag','HBL','#CCE6FF','',''],
+    ['Protect Time','tag','pvt','#C5D2DD','',''],
+    ['Weekend','weekend','','#DEDEDE','',''],
+    ['Ramadan','ramadan','','#E9DDF5','#5B347D',''],
+  ]);
+  rules[0].active=false;
+  assert.equal(rulesFor(year)[0].active,true);
+});
+
+test('Admin can edit, disable and remove all defaults without exposing names or restoring removed rules',()=>{
+  const state=configured();
+  const changed=structuredClone(state);
+  const year=changed.years[2027];
+  for(const r of year.formatting){
+    r.name='Private description';
+    r.border='#AA1100';
+    r.notes='Internal note';
+  }
+  year.formatting[1].active=false;
+  year.formatting.reverse();
+  validate(changed,state,admin);
+  assert.throws(()=>validate(changed,state,power),/Administrator/);
+  const reloaded=JSON.parse(JSON.stringify(changed));
+  assert.deepEqual(rulesFor(reloaded.years[2027]),year.formatting);
+  assert.doesNotMatch(JSON.stringify(snapshot(year)),/Private description|Internal note/);
+  const empty=structuredClone(changed);
+  empty.years[2027].formatting=[];
+  validate(empty,changed,admin);
+  assert.deepEqual(rulesFor(snapshot(empty.years[2027])),[]);
+});
+
+test('Only the exact legacy draft quartet upgrades. Named or reordered saved rules stay intact',()=>{
+  const defaults=systemRules();
+  const quartet=[0,7,1,6].map(i=>defaults[i]);
+  const legacy=quartet.map(({name,...entry})=>entry);
+  const old=structuredClone(legacy);
+  assert.deepEqual(rulesFor({formatting:legacy}),defaults);
+  assert.deepEqual(legacy,old);
+  assert.equal(ruleName(legacy[1]),'Ramadan');
+  for(const rules of [quartet,legacy.slice(0,3),[...legacy].reverse(),
+    [...legacy,configured().years[2027].formatting.at(-1)],
+    [{...legacy[0],active:false},...legacy.slice(1)]])
+    assert.deepEqual(rulesFor({formatting:rules}).map(({name,...r})=>r),rules.map(({name,...r})=>r));
+  assert.equal(rulesFor(snapshot({...create().years[2027],formatting:quartet})).length,4);
+});
+
+test('Today honours colour priority on screen while retaining the ordinary style for print',()=>{
+  const [todayRule,psle]=systemRules();
+  const screen={...todayRule,fill:'#010203',text:'#040506'};
+  function colours(formatting) {
+    const variables={};
+    const style={setProperty(key,value){variables[key]=value;}};
+    calendarFormatter({formatting}).day({style,classList:{add(){}}},today(),[{tag:'psle'}]);
+    assert.equal(style.backgroundColor,psle.fill);
+    assert.equal(style.color,psle.text);
+    return variables;
+  }
+  assert.deepEqual(colours([screen,psle]),{
+    '--calendar-today':screen.border,'--calendar-today-fill':screen.fill,'--calendar-today-text':screen.text,
+  });
+  assert.deepEqual(colours([psle,screen]),{'--calendar-today':screen.border});
+  assert.deepEqual(colours([{...screen,active:false},psle]),{});
 });

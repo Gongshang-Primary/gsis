@@ -1,3 +1,4 @@
+import { rosterHolidays } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
 import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
@@ -146,6 +147,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   }
   return {
     absenceContacts,
+    rosterHolidays: rosterHolidays(sql),
     periodStarts,
     quotaInputs: {
       ...inputs,
@@ -228,6 +230,10 @@ function rosterProjection(sql, data, user) {
     rosterSummary: roster.dashboard(data,user),
   };
 }
+
+const parityAudit = command => command.weekParity && Object.keys(command.weekParity).length
+  ? ' · Week choices ' + Object.entries(command.weekParity).map(([date,parity]) => date + ' ' + parity).join(', ')
+  : '';
 
 const confirmationPrefix = date => 'Confirmed timetable absence ' + date + ' · ';
 
@@ -483,11 +489,11 @@ export class Suite {
         : app === 'roster' && body.data.applyStapler
           ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
         : app === 'roster' && body.data.reuseBaseline
-          ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ')
+          ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ') + parityAudit(body.data.reuseBaseline)
         : app === 'roster' && body.data.importBaseline
           ? 'Imported aSc timetable ' + body.data.importBaseline.date +
             (body.data.importBaseline.through ? ' to ' + body.data.importBaseline.through : '') +
-            ' · ' + body.data.importBaseline.week +
+            ' · ' + body.data.importBaseline.week + parityAudit(body.data.importBaseline) +
             (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
         : app === 'roster' && body.data.confirmRelief
           ? confirmationPrefix(body.data.confirmRelief.date) +

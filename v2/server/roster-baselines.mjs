@@ -23,7 +23,7 @@ export function rememberBaseline(sql,user,input,days) {
   const name = 'Timetable · ' + input.date;
   sql.exec('INSERT INTO roster_baselines VALUES(?,?,?,?,?,?,?,?)',id,name,input.date,
     input.through||input.date,input.week,JSON.stringify(index),user.email,Date.now());
-  const text = JSON.stringify({staffIds:input.staffIds,
+  const text = JSON.stringify({staffIds:input.staffIds,weekParity:input.weekParity,
     days:source.map(({date,week})=>({date,week,lessons:days[date].lessons}))});
   let seq=0;
   for (let from=0;from<text.length;) {
@@ -45,13 +45,14 @@ export function reuseBaseline(sql,previous,user,command) {
   authorise(sql,user);
   const input = command.reuseBaseline;
   check(Object.keys(command).length===2 && Object.hasOwn(command,'deployRevision') &&
-    uuid(input?.id) && Object.keys(input).every(k=>['id','date','through','week','links'].includes(k)) &&
+    uuid(input?.id) && Object.keys(input).every(k=>['id','date','through','week','links','weekParity'].includes(k)) &&
     Array.isArray(input.links) && input.links.length>0 && input.links.length<=10,
     'Review the timetable and its dates.');
   const parts = [...sql.exec('SELECT seq, content FROM roster_baseline_parts WHERE id=? ORDER BY seq',input.id)];
   check(parts.length && parts.every((p,i)=>p.seq===i),'Saved timetable is incomplete. Import again.',409);
   const {staffIds,days}=JSON.parse(parts.map(r=>r.content).join(''));
-  const expected = baselineDates(input.date,input.through,input.week,2);
+  const expected = baselineDates(input.date,input.through,input.week,2,input.weekParity);
+  check(expected[0].week===input.week,'Check the first timetable week.');
   const chosen=[], skipped=[];
   for (const {date,week} of expected) {
     const link=input.links[chosen.length];
@@ -64,6 +65,6 @@ export function reuseBaseline(sql,previous,user,command) {
   }
   check(chosen.length===input.links.length,'Check duplicate or out of range dates.');
   const importInput = expected.length===1 ? {...chosen[0],staffIds} :
-    {date:input.date,through:input.through,week:input.week,staffIds,days:chosen,skipped};
+    {date:input.date,through:input.through,week:input.week,weekParity:input.weekParity,staffIds,days:chosen,skipped};
   return importBaseline(sql,previous,user,{importBaseline:importInput,deployRevision:command.deployRevision});
 }

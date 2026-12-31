@@ -291,3 +291,16 @@ test('Saved templates support a single week, skipped opening week and full terms
   assert.equal(result.status,0,result.stderr);
   assert.deepEqual(readFileSync(f.copy),before);
 });
+
+test('Offline recovery checks the reviewed timetable parity after a skipped school week', t=>{
+  const f=fixture(t,2,(_db,sql)=>{
+    const target='2099-01-12';
+    rememberBaseline(sql,admin,{date,through:target,week:'odd',staffIds:['t0'],
+      weekParity:{[target]:'odd'},days:[{date:target,week:'odd'}]},
+      {[target]:{lessons:[{id:'sample',subject:'Art',className:'4A',periods:'1',teachers:['t0']}]}});
+  });
+  f.seal();
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).restore.baselines,2);
+});

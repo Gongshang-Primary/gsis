@@ -54,7 +54,7 @@ async function workbook(rows) {
   return zip.generateAsync({type:'nodebuffer'});
 }
 
-async function baseline(page, publication = 'edition:7') {
+async function baseline(page, publication = 'edition:7', holidays = {}) {
   const errors = [];
   const saves = [];
   const data = {days:{}};
@@ -77,7 +77,7 @@ async function baseline(page, publication = 'edition:7') {
       contentType:'text/html; charset=utf-8',
       body:'<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-classic.css"><link rel="stylesheet" href="/roster-operations.css"><link rel="stylesheet" href="/suite-roster.css"><main></main>' +
         '<script type="module">import {mount} from "./suite-roster.js";' +
-        'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:' + JSON.stringify(publication) + ',staff:' +
+        'const ctx={revision:1,rosterHolidays:' + JSON.stringify(holidays) + ',user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:' + JSON.stringify(publication) + ',staff:' +
         JSON.stringify(staff) + '},status:msg=>{document.title=msg},save:async command=>{' +
         'ctx.data=await window.store(command);ctx.revision++}};' +
         'ctx.savedBaselines=async()=>({items:[{id:"pattern",name:"January",start:"2098-12-22",finish:"2098-12-29",' +
@@ -486,4 +486,43 @@ test('A correction follows its original lesson when resolving another clash in t
   await expect(correction).toHaveValue('4A');
   expect(errors).toEqual([]);
   expect(saves).toEqual([]);
+});
+
+test('Monday to Sunday rows retain individual holiday opt ins and week overrides through save',async ({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page,'edition:7',{
+    '2027-01-01':'Public holiday','2027-01-05':'School holiday',
+  });
+  await dialog.getByLabel('Valid from').fill('2027-01-01');
+  await dialog.getByLabel('Valid till').fill('2027-01-12');
+  await file.setInputFiles(teachersSummary(5,true));
+  const table=dialog.getByRole('table',{name:'Timetable dates'});
+  await expect(table.getByRole('columnheader')).toHaveText(['Week',...days,'Saturday','Sunday']);
+  await dialog.getByLabel('Timetable week').selectOption('odd');
+  const friday=table.getByRole('checkbox',{name:/Friday 2027-01-01.*Public holiday.*Active/});
+  const tuesday=table.getByRole('checkbox',{name:/Tuesday 2027-01-05.*School holiday.*Active/});
+  await expect(friday).not.toBeChecked();
+  await expect(tuesday).not.toBeChecked();
+  await expect(table.getByRole('row').nth(1).locator('td').nth(4).getByRole('checkbox')).toHaveCount(1);
+  await expect(table.getByRole('checkbox')).toHaveCount(8);
+  await click('Select all');
+  await expect(friday).not.toBeChecked();
+  await friday.check();
+  await click('Preview lessons');
+  const confirmation=dialog.getByRole('checkbox',{name:/I checked/});
+  await confirmation.check();
+  const second=table.getByLabel('Week beginning 2027-01-04');
+  await expect(second).toHaveValue('even');
+  await second.selectOption('odd');
+  await expect(confirmation).toHaveCount(0);
+  await expect(friday).toBeChecked();
+  await expect(tuesday).not.toBeChecked();
+  await expect(table.getByLabel('Week beginning 2027-01-11')).toHaveValue('odd');
+  await click('Preview lessons');
+  await confirmation.check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves[0].importBaseline.weekParity).toEqual({'2027-01-04':'odd'});
+  expect(saves[0].importBaseline.skipped).toEqual(['2027-01-05']);
+  expect(saves[0].importBaseline.days.map(d=>d.week)).toEqual(Array(7).fill('odd'));
+  expect(errors).toEqual([]);
 });

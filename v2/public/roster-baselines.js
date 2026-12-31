@@ -35,7 +35,8 @@ export async function reuseDialog(ctx,date,render,trigger) {
   agree.type='checkbox';
   label.append(agree,'I checked the dates, holidays and timetable week.');
   dialog.add(week,el('p','Up to two weeks per save. Skip holidays. Existing dates stay unchanged.','hint'),grid,status,label);
-  let choices=[];
+  let choices=[], weekParity={};
+  const overrides=new Map();
   const reviewed = new Map();
   const selection=()=>choices.filter(x=>x.picker.value).map(x=>({date:x.date,source:x.picker.value}));
   function changed() {
@@ -52,12 +53,29 @@ export async function reuseDialog(ctx,date,render,trigger) {
     const record=items[source.selectedIndex];
     try {
       if (reset) {
+        overrides.clear();
         week.replaceChildren();
         for (const w of (record.week==='single'?['single']:['odd','even'])) week.add(new Option(w+' week',w));
         if (from.value) week.value=startWeek(record,from.value);
       }
-      for (const d of baselineDates(from.value,through.value,week.value,2)) {
-        const row=el('label',dayLabel(d.date)+' · '+d.week), picker=el('select');
+      weekParity=Object.fromEntries([...overrides].filter(([monday])=>monday<=through.value));
+      for (const d of baselineDates(from.value,through.value,week.value,2,weekParity)) {
+        if (d.date!==from.value && weekday(d.date)===1 && week.value!=='single') {
+          const heading=el('label','Week beginning '+d.date);
+          const choice=el('select');
+          for (const w of ['odd','even']) choice.add(new Option(w==='odd'?'Odd':'Even',w));
+          choice.value=d.week;
+          choice.onchange=()=>{
+            overrides.set(d.date,choice.value);
+            draw(false);
+            grid.querySelector('select[data-week]')?.focus();
+          };
+          choice.dataset.week=d.date;
+          heading.append(choice);
+          grid.append(heading);
+        }
+        const holiday=ctx.rosterHolidays?.[d.date];
+        const row=el('label',dayLabel(d.date)+' · '+d.week+(holiday?' · '+holiday:'')), picker=el('select');
         const used=ctx.data.days?.[d.date]||ctx.data.published?.[d.date]||
           ctx.data.archive?.some(r=>r.date===d.date)||ctx.data.runs?.some(r=>r.date===d.date);
         const matches=record.sources.filter(r=>r.week===d.week && weekday(r.date)===weekday(d.date));
@@ -68,7 +86,7 @@ export async function reuseDialog(ctx,date,render,trigger) {
           // A deliberate skip is a closure, even after extending the range.
           // Never replace an explicit source with a different day by default.
           const choice=reviewed.get(d.date);
-          picker.value=choice===undefined ? matches[0].date :
+          picker.value=choice===undefined ? (holiday ? '' : matches[0].date) :
             matches.some(r=>r.date===choice) ? choice : '';
         }
         picker.onchange=()=>{
@@ -82,7 +100,7 @@ export async function reuseDialog(ctx,date,render,trigger) {
       changed();
     } catch (e) { dialog.error.textContent=e.message; }
   }
-  source.onchange=()=>draw(true);
+  source.onchange=()=>{ reviewed.clear(); draw(true); };
   from.onchange=()=>{ if (through.value<from.value) through.value=from.value; draw(true); };
   through.onchange=week.onchange=()=>draw(false);
   draw(true);
@@ -91,7 +109,7 @@ export async function reuseDialog(ctx,date,render,trigger) {
     if (ctx.revision!==revision || (ctx.quotaInputs?.revision ?? null)!==deployRevision)
       throw Error('Roster or Deploy changed. Refresh and check the dates again.');
     await ctx.save({reuseBaseline:{id:source.value,date:from.value,through:through.value,week:week.value,
-      links:selection()},deployRevision});
+      ...(Object.keys(weekParity).length ? {weekParity} : {}),links:selection()},deployRevision});
     render();
     ctx.status('Timetable days saved. Set availability and weekly R before allocating relief.');
   });

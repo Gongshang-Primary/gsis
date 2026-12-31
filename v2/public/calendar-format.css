@@ -9,25 +9,140 @@
   color: var(--navy);
   overflow-wrap: anywhere;
 }
-.calendar-app .cf-priority {
+.cf-panel {
+  background: #f2f5f7;
+  padding: 16px;
+  border-radius: 10px;
+}
+.cf-panel h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.cf-panel p {
+  margin: 5px 0 14px;
+  color: #445e72;
+}
+.cf-panel .toolbar {
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.cf-rules {
+  display: grid;
+  gap: 8px;
+}
+.cf-rule {
+  display: grid;
+  grid-template-columns: 108px minmax(155px, 1fr) repeat(3, minmax(98px, 0.36fr)) auto;
+  align-items: center;
+  gap: 14px;
+  background: white;
+  border: 1px solid #cdd9e2;
+  border-radius: 9px;
+  padding: 10px 16px;
+}
+.cf-rule.cf-drop-target {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.cf-rule-name {
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+}
+.cf-rule small {
+  display: block;
+  color: #506578;
+  font-size: 0.8rem;
+  margin-bottom: 3px;
+}
+.cf-rule-name small {
+  margin: 3px 0 0;
+}
+.cf-value {
+  white-space: nowrap;
+  font: 0.86rem monospace;
+}
+.cf-value small {
+  font-family: system-ui, sans-serif;
+}
+.cf-swatch {
+  display: inline-block;
+  vertical-align: middle;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  margin-right: 6px;
+  border: 1px solid #0002;
+}
+.cf-active,
+.calendar-app .cf-priority,
+.calendar-app .cf-actions {
   display: flex;
-  gap: 4px;
-  justify-content: flex-start;
+  gap: 6px;
   flex-wrap: nowrap;
+  align-items: center;
+}
+.cf-active {
+  cursor: pointer;
+  margin-right: 8px;
+}
+.cf-active input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.calendar-app .cf-priority {
+  justify-content: flex-start;
+  gap: 2px;
 }
 .cf-priority button {
-  padding: 3px 9px;
+  padding: 3px 6px;
   font-size: 17px;
+  border-color: transparent;
 }
 .cf-handle {
   cursor: grab;
-  padding: 5px;
-  min-width: 3.5em;
-  white-space: nowrap;
-  color: #245775;
+  padding: 6px;
+  font-size: 18px;
+  color: #647988;
 }
 .cf-handle:active {
   cursor: grabbing;
+}
+@media (max-width: 1050px) {
+  .cf-rule {
+    grid-template-columns: 110px 1fr repeat(3, 100px);
+  }
+  .cf-rule .cf-actions {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 740px) {
+  .cf-panel {
+    padding: 8px;
+  }
+  .cf-rule {
+    padding: 10px;
+    gap: 10px 3px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cf-rule-name {
+    grid-column: span 2;
+  }
+  .cf-rule .cf-priority {
+    flex-wrap: wrap;
+  }
+  .cf-rule .cf-actions {
+    flex-wrap: wrap;
+  }
+  .cf-handle {
+    padding: 2px;
+  }
+  .cf-value {
+    font-size: 0.74rem;
+  }
+  .cf-swatch {
+    display: block;
+    margin: 3px 0;
+  }
 }
 .cf-notice {
   color: #4a6378;
@@ -89,6 +204,12 @@ dialog .cf-meaning {
   background: white;
 }
 @media screen {
+  .calendar-screen-today-fill {
+    background-color: var(--calendar-today-fill) !important;
+  }
+  .calendar-screen-today-text {
+    color: var(--calendar-today-text) !important;
+  }
   .calendar-screen-today {
     outline: 2px solid var(--calendar-today);
     outline-offset: -2px;
@@ -100,7 +221,4 @@ dialog .cf-meaning {
   .cf-sample {
     print-color-adjust: exact;
   }
-}
-.calendar-app .sheet-grid tr.cf-drop-target td {
-  border-bottom: 2px solid var(--accent);
 }
