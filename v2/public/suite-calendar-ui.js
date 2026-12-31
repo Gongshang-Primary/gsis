@@ -106,7 +106,10 @@ export function panel(root, email) {
       rows,
       columns,
       sessionView: { hidden: [], filters: {}, sort: null },
-      afterLayout: (_, byRow) => { records = byRow; },
+      afterLayout: (displayed, byRow) => {
+        records = byRow;
+        options.onVisibleCount?.(displayed.length);
+      },
     });
     const args = { name, rows, columns, sheet: table, ...options };
     controls.replaceChildren(

@@ -356,8 +356,9 @@ export class Suite {
     let context = app, venueOccupancy;
     const projection = {};
     if (app === 'venues') {
-      const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
-      const source = snapshot && JSON.parse(snapshot.data).venues;
+      const [snapshot] = this.sql.exec(`SELECT rowid AS edition, json_extract(data,'$.id') AS planId,
+        json_extract(data,'$.venues') AS venues FROM publications ORDER BY rowid DESC LIMIT 1`);
+      const source = snapshot?.venues && JSON.parse(snapshot.venues);
       previous = register(previous,source);
       if (source) {
         projection.deployedIds = source.map(r => r.id);
@@ -365,7 +366,7 @@ export class Suite {
       }
       context = { deployedIds:projection.deployedIds,
         powerUsers:directory.all().filter(m => m.role === 'power').map(m => m.email) };
-      venueOccupancy = rooms => occupancy(this.sql,rooms,source,preferences(this.sql).timing.periodStarts);
+      venueOccupancy = rooms => occupancy(this.sql,rooms,source,preferences(this.sql).timing.periodStarts,snapshot);
       if (action !== 'save' || !body) projection.occupancy = venueOccupancy(previous.rooms);
     }
     if (action === 'save' && body) {

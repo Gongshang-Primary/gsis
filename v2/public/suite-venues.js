@@ -1217,6 +1217,17 @@ export function mount(root, ctx) {
       .sort(order);
     if (visible.some((r) => r.enabled))
       tools.append(button('Book venue', () => editBooking(visible.find((r) => r.enabled)), 'primary'));
+    const notice = el('p');
+    notice.setAttribute('role', 'status');
+    board.tabs.append(notice);
+    function emptyMessage() {
+      if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
+      if (tab === 'Approvals') return 'No bookings await your approval.';
+      if (tab === 'All bookings') return 'There are no bookings.';
+      return dates.some((b) => b.owner === ctx.user.email)
+        ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
+        : 'You have no bookings.';
+    }
     board.render(tab, entries, [
       ['date', 'Date'],
       [
@@ -1248,7 +1259,12 @@ export function mount(root, ctx) {
           );
         },
       ],
-    ]);
+    ], {
+      onVisibleCount(count) {
+        notice.hidden = count > 0;
+        notice.textContent = count ? '' : emptyMessage();
+      },
+    });
   }
   draw();
   const dayTimer = setInterval(checkDay, 15000);

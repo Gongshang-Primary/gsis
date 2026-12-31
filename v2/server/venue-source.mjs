@@ -1,4 +1,4 @@
-import { Problem } from './classes.mjs';
+import { Problem, uuid } from './classes.mjs';
 import { unitKey } from '../public/venue-fields.js';
 import { periods } from '../public/suite-roster-policy.js';
 import { bufferPeriods, clock, minute, periodCount, periodMinutes, time } from '../public/lord-schedule.js';
@@ -60,14 +60,49 @@ function aliases(rooms, source) {
     }
   }
   for (const r of source || []) put(r.short,r.id);
-  return label => units.get(unitKey(label)) || labels.get(unitKey(label)) || [];
+  for (const [label,ids] of labels) if (!units.has(label)) units.set(label,[...ids]);
+  return label => units.get(unitKey(label)) || [];
+}
+
+// Roster stores room labels. Only consult earlier publications if today's
+// register has no match. A copied plan may reuse the same room IDs.
+function roomResolver(sql, rooms, source, snapshot) {
+  const current = aliases(source || rooms,source);
+  if (!source || !uuid(snapshot?.planId)) return current;
+  const ids = new Set(source.map(r=>r.id).filter(uuid));
+  let history;
+  return label => {
+    const matches = current(label);
+    if (matches.length) return matches;
+    if (!history) {
+      history = [];
+      // Bound the scan before filtering on plan ID, even across plan changes.
+      for (const row of sql.exec(`SELECT json_extract(data,'$.venues') AS venues FROM publications
+          WHERE rowid BETWEEN ? AND ? AND CASE WHEN json_valid(data) THEN
+            json_extract(data,'$.id')=? AND json_type(data,'$.venues')='array' END
+          ORDER BY rowid DESC`,
+        snapshot.edition-8, snapshot.edition-1, snapshot.planId)) {
+        const prior = row.venues && JSON.parse(row.venues);
+        if (!Array.isArray(prior)) continue;
+        // Older publications may predate the structured room register.
+        const valid = prior.filter(r => uuid(r?.id) && typeof r.unit === 'string' && r.unit.trim() &&
+          typeof r.name === 'string' && r.name.trim() && (r.short == null || typeof r.short === 'string'));
+        history.push(aliases(valid,valid));
+      }
+    }
+    for (const resolve of history) {
+      const earlier = resolve(label);
+      if (earlier.length) return earlier.filter(id=>ids.has(id));
+    }
+    return [];
+  };
 }
 
 // The day record already contains the applied STAPLER replacement. Saved
 // versions and relief drafts are not competing sources of room occupancy.
-export function occupancy(sql, rooms, source, starts) {
+export function occupancy(sql, rooms, source, starts, snapshot) {
   if (!rooms.length || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='suite_roster_data'")].length) return [];
-  const resolve = aliases(source || rooms,source);
+  const resolve = roomResolver(sql, rooms, source, snapshot);
   const ids = (source || rooms).map(r=>r.id);
   const positions = new Map(ids.map((id,i)=>[id,i]));
   // P21 is the last booking slot. A room or a directly linked space may
