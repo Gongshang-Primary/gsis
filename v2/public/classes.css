@@ -328,10 +328,13 @@
 }
 
 .level-sheets {
-  display: flex;
-  gap: 12px;
   overflow: auto;
   max-height: max(260px, calc(100dvh - 170px));
+  --level-top: calc(var(--sheet-scroll-height, 0px) + var(--sheet-scroll-shift, 0px));
+}
+.level-track {
+  display: flex;
+  gap: 12px;
   align-items: flex-start;
 }
 .level-sheets section {
@@ -343,7 +346,7 @@
   margin-bottom: 0;
   flex-wrap: nowrap;
   position: sticky;
-  top: 0;
+  top: var(--level-top);
   z-index: 6;
   background: #eaf3f9;
   padding: 5px;
@@ -366,7 +369,7 @@
 }
 .level-sheets .sheet-grid thead {
   position: sticky;
-  top: 42px;
+  top: calc(var(--level-top) + 42px);
   transform: none !important;
 }
 .level-sheets .sheet-grid :is(th,td) {

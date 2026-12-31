@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
@@ -174,6 +175,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
     table.append(block);
   }
   view.append(table);
+  installTableScroll(view, table, header);
 }
 
 export function dashboard(area, ctx, { day, controls, change, inventory }) {

@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { dutyCaption, dutyDates } from './roster-duty-periods.js';
 import { el, modal } from './ui.js';
 
@@ -62,6 +63,7 @@ export function reviewDutyCoverage(ctx, date) {
   }
   const body = table.createTBody();
   list.append(table);
+  installTableScroll(list, table);
   function update() {
     if (!allowed()) return dialog.close();
     caption.textContent = dutyCaption(start.value,end.value);

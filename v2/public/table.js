@@ -61,6 +61,143 @@ function matches(c, r, filter) {
   );
 }
 
+// Keep the native bottom scrollbar. The second scrollport has a permanent
+// thumb even when the platform hides native bars until the user scrolls.
+const tableScrolls = new WeakMap();
+let nextScrollId = 0;
+// Single-row strips can pass null to opt out of tracking vertical page scroll.
+export function installTableScroll(host, content = host.querySelector('table'), header = content?.tHead ?? undefined) {
+  if (!content) return;
+  const prior = tableScrolls.get(host);
+  if (prior?.content === content && prior?.header === header && prior?.bar.parentElement === host) {
+    prior.refresh();
+    return prior;
+  }
+  prior?.destroy();
+  const bar = element('div', null, 'sheet-scroll-top');
+  const track = element('div', null, 'sheet-scroll-track');
+  const thumb = element('div', null, 'sheet-scroll-thumb');
+  host.classList.add('sheet-scroll-host');
+  header?.classList.add('sheet-scroll-header');
+  content.id ||= 'sheet-content-' + ++nextScrollId;
+  bar.hidden = true;
+  bar.tabIndex = 0;
+  bar.setAttribute('role', 'scrollbar');
+  bar.setAttribute('aria-label', 'Scroll table horizontally');
+  bar.setAttribute('aria-orientation', 'horizontal');
+  bar.setAttribute('aria-controls', content.id);
+  bar.setAttribute('aria-valuemin', '0');
+  track.append(thumb);
+  bar.append(track);
+  host.prepend(bar);
+
+  let maximum = 0, travel = 0, drag, clip, height = 0, frame, observed = false;
+  function sync() {
+    const left = Math.max(0, Math.min(maximum, host.scrollLeft));
+    if (bar.scrollLeft !== left) bar.scrollLeft = left;
+    thumb.style.left = (maximum ? Math.round(left * travel / maximum) : 0) + 'px';
+    bar.setAttribute('aria-valuenow', String(Math.round(left)));
+  }
+  function move(left) {
+    host.scrollLeft = Math.max(0, Math.min(maximum, left));
+    sync();
+  }
+  host.addEventListener('scroll', sync, { passive: true });
+  bar.onscroll = () => {
+    if (bar.scrollLeft !== host.scrollLeft) move(bar.scrollLeft);
+  };
+  bar.onkeydown = (event) => {
+    const page = Math.round(host.clientWidth * 0.9);
+    const target = {
+      Home: 0, End: maximum, ArrowLeft: host.scrollLeft - 40, ArrowRight: host.scrollLeft + 40,
+      PageUp: host.scrollLeft - page, PageDown: host.scrollLeft + page,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    move(target);
+  };
+  bar.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0 || !travel) return;
+    bar.setPointerCapture(event.pointerId);
+    if (event.target !== thumb)
+      move((event.clientX - bar.getBoundingClientRect().left - thumb.offsetWidth / 2) * maximum / travel);
+    drag = { x: event.clientX, left: host.scrollLeft, id: event.pointerId };
+  };
+  bar.onpointermove = (event) => {
+    if (drag?.id === event.pointerId && travel)
+      move(drag.left + (event.clientX - drag.x) * maximum / travel);
+  };
+  bar.onlostpointercapture = () => { drag = null; };
+
+  // overflow-x captures sticky on both axes. Move its sticky inset only
+  // when an outer scroll moves this grid under the page or dialog edge.
+  function follow(event) {
+    if (event && event.target !== window && (event.target === host || !event.target.contains(host))) return;
+    const inset = parseFloat(getComputedStyle(host).getPropertyValue('--sheet-top')) || 0;
+    const edge = Math.max(0, clip ? clip.getBoundingClientRect().top + clip.clientTop : 0);
+    const shift = Math.max(0, Math.min(host.clientHeight - height,
+      edge + inset - host.getBoundingClientRect().top - host.clientTop));
+    host.style.setProperty('--sheet-scroll-shift', shift + 'px');
+  }
+  function refresh() {
+    if (bar.parentElement !== host || !host.contains(content)) return destroy();
+    const width = host.clientWidth;
+    if (!width) {
+      window.removeEventListener('scroll', follow, true);
+      return;
+    }
+    maximum = Math.max(0, host.scrollWidth - width);
+    bar.hidden = !maximum;
+    bar.setAttribute('aria-valuemax', String(maximum));
+    if (maximum) {
+      const size = bar.clientWidth;
+      const grip = Math.min(size, Math.max(30, Math.round(size * width / host.scrollWidth)));
+      track.style.width = size + maximum + 'px';
+      thumb.style.width = grip + 'px';
+      travel = size - grip;
+    }
+    const headerHeight = header?.offsetHeight || 0;
+    height = bar.offsetHeight + headerHeight;
+    host.style.setProperty('--sheet-scroll-height', bar.offsetHeight + 'px');
+    host.style.setProperty('--sheet-header-height', headerHeight + 'px');
+    if (header !== null && (header || maximum)) {
+      clip = host.parentElement;
+      while (clip && !/auto|scroll/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
+      if (observed) window.addEventListener('scroll', follow, { passive: true, capture: true });
+      follow();
+    } else window.removeEventListener('scroll', follow, true);
+    sync();
+  }
+  function destroy() {
+    if (tableScrolls.get(host)?.bar !== bar) return;
+    resize.disconnect();
+    cancelAnimationFrame(frame);
+    window.removeEventListener('scroll', follow, true);
+    host.removeEventListener('scroll', sync);
+    bar.remove();
+    host.classList.remove('sheet-scroll-host');
+    header?.classList.remove('sheet-scroll-header');
+    for (const key of ['--sheet-scroll-height', '--sheet-header-height', '--sheet-scroll-shift'])
+      host.style.removeProperty(key);
+    tableScrolls.delete(host);
+  }
+  const view = { refresh, destroy, bar, header, content };
+  tableScrolls.set(host, view);
+  // Showing or hiding the bar changes the host height. Make that change
+  // outside the resize delivery and release removed views even on hidden tabs.
+  const resize = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    if (bar.parentElement !== host || !host.contains(content)) return destroy();
+    observed = !!host.clientWidth;
+    if (!observed) window.removeEventListener('scroll', follow, true);
+    else frame = requestAnimationFrame(refresh);
+  });
+  for (const node of [content, host, header, bar]) if (node) resize.observe(node);
+  refresh();
+  return view;
+}
+
 // Views last for this page visit only, including redraws of an existing grid.
 const visits = new WeakMap();
 export function sheet(container, { key, columns, rows, defaultOrder, afterLayout, sessionView, includeRow }) {
@@ -222,15 +359,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     });
     // Keep keyboard focus and scrollIntoView targets clear of frozen columns.
     scroller.style.scrollPaddingInlineStart = offset + 'px';
-    followPage();
-  }
-
-  // An overflow-x container captures CSS sticky on both axes.
-  function followPage() {
-    const { top, height } = table.getBoundingClientRect();
-    const inset = parseFloat(getComputedStyle(scroller).getPropertyValue('--sheet-top')) || 0;
-    header.style.transform =
-      'translateY(' + Math.max(0, Math.min(inset - top, height - header.offsetHeight)) + 'px)';
+    if (force) scrolling?.refresh();
   }
 
   function collapse(c, fold) {
@@ -401,11 +530,12 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     td.querySelector('input,select,textarea,button')?.focus({ preventScroll: true });
   }
 
+  // Class info has one horizontal scrollport shared by all six levels.
+  const scrolling = scroller.closest('.level-sheets') ? null : installTableScroll(scroller, table);
   applyView();
   scroller.scrollLeft = previousLeft;
   const resize = new ResizeObserver(() => pin());
   resize.observe(scroller);
-  window.addEventListener('scroll', followPage, { passive: true });
   return {
     compact,
     refresh: applyView,
@@ -419,7 +549,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     destroy() {
       popup?.close();
       resize.disconnect();
-      window.removeEventListener('scroll', followPage);
+      scrolling?.destroy();
     },
   };
 }

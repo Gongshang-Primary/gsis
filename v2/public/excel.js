@@ -1,4 +1,17 @@
 import { button, modal, el } from './ui.js';
+import { installTableScroll } from './table.js';
+
+// Compare, preview and repair can all be wider and taller than their dialog.
+function previewScroll(box, table) {
+  const scroll = installTableScroll(box, table);
+  const dialog = box.closest('dialog');
+  function stop() {
+    dialog.removeEventListener('close', stop);
+    scroll.destroy();
+  }
+  dialog.addEventListener('close', stop);
+  return stop;
+}
 let loader;
 function excel() {
   if (!loader)
@@ -129,7 +142,8 @@ function compareRows(name, cols, rows, matrix) {
     table = el('table');
   const header = el('tr');
   header.append(el('th', 'Result'), ...cols.map((c) => el('th', c.label)));
-  table.append(header);
+  table.createTHead().append(header);
+  const body = table.createTBody();
   for (const cells of matrix) {
     const key = JSON.stringify(cells);
     const matches = counts.get(key) ?? 0;
@@ -139,7 +153,7 @@ function compareRows(name, cols, rows, matrix) {
     }
     const tr = el('tr');
     tr.append(el('td', matches ? 'Match' : 'Unmatched'), ...cells.map((v) => el('td', v)));
-    table.append(tr);
+    body.append(tr);
   }
   box.append(table);
   preview.add(
@@ -155,6 +169,7 @@ function compareRows(name, cols, rows, matrix) {
     box,
   );
   preview.show();
+  previewScroll(box, table);
 }
 
 export function excelExport({ name, rows, columns, sheet, rowIds = false, exportLabel = 'Export Excel' }) {
@@ -210,6 +225,7 @@ export function excelButtons({
       : null;
     const file = m.field('Workbook (.xlsx)', '', 'file');
     const repair = el('div', null, 'preview');
+    let stopRepair;
     m.add(repair);
     file.accept = '.xlsx';
     file.onchange = async () => {
@@ -217,6 +233,8 @@ export function excelButtons({
       try {
         const headers = cols.map((c) => c.label);
         const selected = file.files[0];
+        stopRepair?.();
+        stopRepair = null;
         repair.replaceChildren();
         m.error.textContent = '';
         const matrix = await read(
@@ -238,6 +256,7 @@ export function excelButtons({
           const preview = modal('Preview ' + name.toLowerCase(), true);
           const box = el('div', null, 'preview'),
             table = el('table');
+          const head = table.createTHead(), body = table.createTBody();
           for (const [i, row] of [headers, ...previewRows].entries()) {
             const tr = el('tr');
             // A keyed import can reorder rows or include only a subset.
@@ -248,7 +267,7 @@ export function excelButtons({
                 td.style.background = '#d4f5e9';
               tr.append(td);
             });
-            table.append(tr);
+            (i ? body : head).append(tr);
           }
           box.append(table);
           preview.add(
@@ -263,6 +282,7 @@ export function excelButtons({
           });
           m.close();
           preview.show();
+          previewScroll(box, table);
         }
         // Keep every submitted value editable locally if source sheet validation fails.
         function tryStage() {
@@ -275,7 +295,8 @@ export function excelButtons({
               const table = el('table');
               const titles = el('tr');
               titles.append(...headers.map((h) => el('th', h)));
-              table.append(titles);
+              table.createTHead().append(titles);
+              const body = table.createTBody();
               for (const [i, cells] of matrix.entries()) {
                 const tr = el('tr');
                 for (const [j, value] of cells.entries()) {
@@ -288,9 +309,13 @@ export function excelButtons({
                   td.append(input);
                   tr.append(td);
                 }
-                table.append(tr);
+                body.append(tr);
               }
-              repair.append(button('Check changes', tryStage), table);
+              const check = button('Check changes', tryStage);
+              repair.before(check);
+              repair.append(table);
+              const stop = previewScroll(repair, table);
+              stopRepair = () => { check.remove(); stop(); };
             }
             for (const row of repair.querySelectorAll('tr')) {
               const invalid = row.rowIndex > 0 && (!match || row.rowIndex === Number(match[1]));

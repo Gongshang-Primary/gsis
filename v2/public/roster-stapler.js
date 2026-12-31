@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
@@ -30,6 +31,7 @@ function table(host,headers,label) {
   const top = grid.createTHead().insertRow();
   for (const name of headers) top.append(el('th',name));
   box.append(grid);
+  installTableScroll(box, grid);
   host.append(box);
   return grid.createTBody();
 }

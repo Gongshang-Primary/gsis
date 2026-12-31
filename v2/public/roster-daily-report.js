@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
 
 const stamp = ms => new Date(ms).toLocaleString('en-SG',{
@@ -60,6 +61,7 @@ function table(host,headers,rows) {
   }
   grid.append(head,body);
   wrapper.append(grid);
+  installTableScroll(wrapper, grid);
   host.append(wrapper);
 }
 

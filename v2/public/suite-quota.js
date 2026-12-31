@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { button, el, modal } from './ui.js';
 import { plusDays } from './suite-calendar-ui.js';
 import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas, openingCap, rosterGroup } from './roster-quota.js';
@@ -152,6 +153,7 @@ function preview(rows, day, inputs, save) {
         tr.append(el('td', value));
     }
     grid.replaceChildren(sheet);
+    installTableScroll(grid, sheet);
   }
   draw();
   m.submit('Confirm apply R', async () => {

@@ -1,4 +1,5 @@
 import { enhanceStaffSelect } from './staff-picker.js';
+import { installTableScroll } from './table.js';
 import { button, el, modal, alias } from './ui.js';
 import { excelButtons } from './excel.js';
 import { canDeploy, normal } from './teacher-policy.js';
@@ -16,7 +17,7 @@ export function safety(root, ctx) {
     draft = structuredClone(base),
     busy = false,
     conflict = false,
-    editor;
+    editor, scroll;
   const dirty = () => !same(base, draft);
   const hidden = new Set(),
     page = el('div', null, 'safety'),
@@ -230,9 +231,12 @@ export function safety(root, ctx) {
       hidden,
     );
     columns = result.columns;
+    scroll?.destroy();
     viewport.replaceChildren(result.table);
+    scroll = installTableScroll(viewport, result.table);
     viewport.scrollLeft = scrollLeft;
     viewport.scrollTop = scrollTop;
+    scroll.refresh();
     notes.replaceChildren(dutyNotes(draft));
     excel.replaceChildren(workbook(names));
     controls();
@@ -346,6 +350,7 @@ export function safety(root, ctx) {
     update,
     dirty,
     destroy() {
+      scroll?.destroy();
       editor?.close();
       ctx.unlock();
       page.remove();

@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { pick } from './suite-calendar-ui.js';
 import { button, el, modal } from './ui.js';
@@ -162,6 +163,7 @@ function candidateCard(person, row, times, balance, tier, eligible, assign) {
     slots.append(slot);
   }
   card.append(head, slots);
+  installTableScroll(card, slots, null);
   return card;
 }
 
@@ -390,6 +392,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
     const strip = el('div', null, 'ops-full-day');
     strip.style.setProperty('--ops-periods', model.times.length);
     scroll.append(strip);
+    installTableScroll(scroll, strip, null);
     const detail = el('div');
     workspace.append(anchor, scroll, detail);
     const byPeriod = new Map(teacher.rows.map((r) => [r.period, r]));

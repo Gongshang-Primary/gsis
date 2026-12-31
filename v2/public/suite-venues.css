@@ -300,8 +300,7 @@ main:has(> .venue-board) #suite-actions button {
   isolation: isolate;
   overflow: auto;
   max-height: min(64dvh, 650px);
-  scrollbar-gutter: stable;
-  scroll-padding: 82px 4px 4px calc(var(--room-width) + 4px);
+  scroll-padding: calc(82px + var(--sheet-scroll-height, 0px)) 4px 4px calc(var(--room-width) + 4px);
   border: 1px solid var(--line);
   border-radius: 12px;
 }

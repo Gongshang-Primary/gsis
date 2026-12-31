@@ -220,3 +220,85 @@ dialog.sheet-menu {
   background: #14663f;
   color: white;
 }
+
+/* Sheet scroll bars */
+.sheet-scroll-host {
+  --sheet-scroll-height: 0px;
+  --sheet-scroll-shift: 0px;
+  scroll-padding-top: calc(var(--sheet-scroll-height) + var(--sheet-header-height, 0px));
+}
+/* The bar itself sits inside the padding reserved for body cells.
+   Moving focus to it must not centre the viewport on a different row. */
+.sheet-scroll-host:has(> .sheet-scroll-top:focus) {
+  scroll-padding: 0 !important;
+}
+.sheet-scroll-host > .sheet-scroll-top {
+  position: sticky;
+  left: 0;
+  top: var(--sheet-scroll-shift);
+  z-index: 10;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 18px;
+  flex: none;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  background: #e2ecf3;
+  cursor: pointer;
+}
+.sheet-scroll-host > .sheet-scroll-top[hidden],
+.sheet-scroll-top::-webkit-scrollbar {
+  display: none;
+}
+.sheet-scroll-top:focus-visible {
+  outline: 2px solid #0872c1;
+  outline-offset: -2px;
+}
+.sheet-scroll-track {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 3px 0;
+}
+.sheet-scroll-thumb {
+  position: sticky;
+  height: 100%;
+  border-radius: 1rem;
+  background: #527589;
+  cursor: grab;
+}
+.sheet-scroll-top:is(:hover, :focus-visible, :active) .sheet-scroll-thumb {
+  background: #154961;
+}
+.sheet-scroll-top:active .sheet-scroll-thumb {
+  cursor: grabbing;
+}
+@media (pointer: coarse) {
+  .sheet-scroll-host > .sheet-scroll-top {
+    height: 26px;
+  }
+  .sheet-scroll-track {
+    padding: 6px 0;
+  }
+}
+@media (forced-colors: active) {
+  .sheet-scroll-thumb {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+}
+@media screen {
+  .sheet-scroll-host .sheet-scroll-header {
+    position: sticky !important;
+    top: calc(var(--sheet-scroll-shift) + var(--sheet-scroll-height)) !important;
+    z-index: 5;
+  }
+}
+@media print {
+  .sheet-scroll-host > .sheet-scroll-top {
+    display: none !important;
+  }
+}

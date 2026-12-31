@@ -175,7 +175,21 @@ export async function stapler43() {
     "if(state.selectedDate)return; state.selectedSheet=sheet;state.selectedDay=day;state.selectedDate=date;window.classicDay.detach();renderAll();showStatus('Planning '+day+' · '+date,'ok');\n});");
   replaceOnce("$('#affectedDate').value=state.selectedDate||'';",
     "$('#affectedDate').value=state.selectedDate||'';for(const field of [week,day,$('#affectedDate'),$('#applyAffectedDay')])field.disabled=!!state.selectedDate;");
-  const extensions = await Promise.all(['offline/classic-day.js','offline/classic.js'].map(read));
+  // The source planner has its own whole-workspace bar. Bundle just the
+  // shared table controls for each independent pane in the offline download.
+  const marker = '/* Sheet scroll bars */';
+  const css = await read('public/table.css');
+  if (!css.includes(marker)) throw Error('Review shared table styles for STAPLER.');
+  replaceOnce('</style>', css.slice(css.indexOf(marker)) + await read('offline/classic-tables.css') + '</style>');
+  const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(file('.')),
+    entryPoints: ['offline/classic.js'],
+    write: false,
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+  });
+  const extensions = [await read('offline/classic-day.js'), outputFiles[0].text];
   replaceOnce('</body>', await readers(true) + script(await read('node_modules/exceljs/dist/exceljs.min.js')) +
     extensions.map(script).join('') + '</body>');
   return isolated(html);

@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { reliefEntry } from './lord-relief-entry.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { alias, button, el, modal } from './ui.js';
@@ -394,7 +395,10 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   else suggestGroups(borrower,ctx.data.borrowerChoices,card,true);
   const viewport = el('div', null, 'resource-timetable-wrap');
   const schedule = el('div', null, 'resource-timetable');
+  const header = el('div', null, 'resource-head');
+  schedule.append(header);
   viewport.append(schedule);
+  installTableScroll(viewport, schedule, header);
   card.append(el('p', 'Select the first and last period on one row, or enter exact times. Grey cells are unavailable.', 'muted'), viewport);
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
@@ -501,12 +505,13 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     submit.disabled = invalid || overlap || (buffered && !admin);
     queueButton.disabled = submit.disabled || queue.length >= 12;
     const old = viewport.scrollLeft;
-    schedule.replaceChildren(el('strong', 'Cart', 'resource-name'));
+    schedule.replaceChildren(header);
+    header.replaceChildren(el('strong', 'Cart', 'resource-name'));
     for (let t = 420; t < 1080; t += 30) {
       const period = (t - 420) / 30;
       const stamp = el('span', (period <= 16 ? 'P' + period + '\n' : '') + time(t), 'slot-time');
       stamp.style.whiteSpace = 'pre-line';
-      schedule.append(stamp);
+      header.append(stamp);
     }
     for (const c of carts) {
       schedule.append(el('strong', c.name, 'resource-name'));

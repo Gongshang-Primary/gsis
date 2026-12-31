@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { dutyCaption, dutyDates, dutyRange, lineUpDuty, periodDates } from './roster-duty-periods.js';
 export { dutyDates, dutyRange };
 import { el, button, modal } from './ui.js';
@@ -586,6 +587,7 @@ export function meetingAvailability(ui, day) {
     summary.textContent = common.length ? 'All selected free · ' + common.join(', ') : 'No shared free periods.';
     table.append(head,body);
     box.append(table);
+    installTableScroll(box, table);
   });
 }
 

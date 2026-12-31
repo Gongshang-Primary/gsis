@@ -670,14 +670,15 @@ export function mount(root, ctx) {
         const offset = target
           ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
           : 0;
-        scroller.scrollTop = top ?? Math.max(0, offset - 58);
+        const barHeight = scroller.querySelector('.sheet-scroll-top')?.offsetHeight || 0;
+        scroller.scrollTop = top ?? Math.max(0, offset - 58 - barHeight);
         scroller.scrollLeft = top === undefined ? 0 : left;
         // Centre once within the scrollable portion, leaving the date visible even in a tall week.
         const cell = initial && weekly && scroller.querySelector('[aria-current="date"]')?.closest('td');
         if (cell) {
           const rect = cell.getBoundingClientRect();
           const viewport = scroller.getBoundingClientRect();
-          const header = scroller.querySelector('thead').offsetHeight;
+          const header = scroller.querySelector('thead').offsetHeight + barHeight;
           const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
           scroller.scrollTop += rect.top - viewport.top - header - Math.max(0, (scroller.clientHeight - header - rect.height) / 2);
           scroller.scrollLeft += rect.left - viewport.left - (scroller.clientWidth + pinned - rect.width) / 2;
