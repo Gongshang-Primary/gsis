@@ -72,7 +72,7 @@ const deploy = {
   chapters: [
     chapter('plans', 'Choose the right plan and draft', manager, 'Deploy › Menu › Plans',
       'Deploy opens on the current publication when available. A plan can have a newer working draft while its previous revision is still in force.', [
-        'Check the plan name, year, term and revision before choosing Load. Users can inspect drafts. A draft may change before publication.',
+        'Check the plan name, year, term and revision. Users select a draft under View plan. Editors choose Load. A draft may change before publication.',
         'Choose New plan for a blank plan. To reuse an existing setup, select the source and choose Duplicate. Give the copy a distinct name.',
         'Check the plan dates and record the purpose of the new revision. Save the note separately.',
         'After editing each page, select Save changes. Return to Plans to check which revision is still in force.'

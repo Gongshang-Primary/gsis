@@ -49,7 +49,7 @@ export function readerSheet(root, key, rows, columns, defaultOrder) {
   toolbar.append(
     button('Compact', () => table.compact()),
     button('Columns', e => table.columnsMenu(e.currentTarget)),
-    el('span', rows.length + ' rows · Read only', 'muted'),
+    el('span', rows.length + (rows.length === 1 ? ' row' : ' rows') + ' · Read only', 'muted'),
   );
   return {update() {}, destroy: () => table.destroy()};
 }
