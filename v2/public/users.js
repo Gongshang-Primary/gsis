@@ -8,7 +8,7 @@ const calendarAccess =
   'Users can view published events and propose events. Parent Calendar editors can choose which events appear on the parent calendar and edit their parent titles and details. Power Users can also create, edit and delete events, publish changes, hide years and sync published events to Google through Helper. Admins manage settings and access.';
 
 const deployAccess =
-  'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. Power Users can edit and publish plans. Only Admins and the PAL editors they select in Settings › Program › PAL can change the FT switch and manually edit PAL teachers in Deploy › IP. Listed Users can edit just those PAL settings and cells for the selected plan. Staff profiles, workload reports and history remain hidden from Users. Admins manage access.';
+  'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. They cannot see drafts by default. Power Users can edit and publish plans. Only Admins and the PAL editors they select in Settings › Program › PAL can change the FT switch and manually edit PAL teachers in Deploy › IP. Listed Users can edit just those PAL settings and cells for the selected plan. Staff profiles, workload reports and history remain hidden from Users. Admins manage access.';
 
 function rolePicker(dialog, current, roles, description) {
   const label = el('label', current ? 'New role' : 'Role');
