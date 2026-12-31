@@ -60,7 +60,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   const state = () => page.evaluate(() => window.ctx.data);
   await calendarView(page, 'Events');
   const initial = await state();
-  await fill('Find date', '04/01');
+  await fill('Find date or event', '04/01');
   const hint = 'For info. Not synchronised to Google Calendar';
   const column = page.getByRole('button', { name: 'Filter Day notes', exact: true });
   assert.equal(await column.getAttribute('title'), hint);
@@ -84,7 +84,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], 'First\nSecond');
   await click('First Second · Day note 2027-01-04');
   await input.fill('School note');
-  await field('Find date').focus();
+  await field('Find date or event').focus();
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], 'School note');
   assert.equal(await writes(), 0);
   assert.deepEqual(await page.evaluate(() => window.ctx.calendarDraft.base), initial);
@@ -109,7 +109,8 @@ test('Daily notes save independently and split shifts preserve one event across 
   await field('Shift').selectOption('PM_I');
   await field('Shift').selectOption('BOTH');
   assert.equal(await field('To').inputValue(), '15:10');
-  await fill('Event', 'CCA trial');
+  await field('Keep hidden from general staff? Usually used for tentative planning.').uncheck();
+  await fill('Event name', 'CCA trial');
   await fill('Notes', 'Staff description');
   await click('Apply changes');
   assert.equal(await page.getByText('CCA trial', { exact: true }).count(), 2);
@@ -144,7 +145,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).count(), 0);
   assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
   await calendarView(page, 'Events');
-  await fill('Find date', '04/01');
+  await fill('Find date or event', '04/01');
   assert.match(await page.locator('tbody').innerText(), /School note/);
   assert.equal(await page.locator('.cal-note').first().getAttribute('title'), hint);
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Staff description/);

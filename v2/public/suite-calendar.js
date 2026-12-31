@@ -164,6 +164,7 @@ export function mount(root, ctx) {
   };
   const changeDate = (d) => {
     if (!/^20\d\d-/.test(d)) return ctx.status('Choose a date from 2000 to 2099.');
+    query = '';
     day = d;
     year = d.slice(0, 4);
     draw(true);
@@ -350,13 +351,11 @@ export function mount(root, ctx) {
   function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
     // Old editor notes were private. Only an explicit description goes to Google.
     const columns = eventColumns.filter(([key]) => key !== 'notes');
-    // Leave the second slot beside Date clear. Times come next, then Until and Repeat.
-    columns.splice(3, 0, ...columns.splice(1, 1));
     columns.push(['description', 'Notes']);
     if (row && eventNotes(row)) columns.push(['notes', 'Private notes from earlier versions']);
     const fields = columns.map(([k, l]) => [
       k,
-      l,
+      k === 'title' ? 'Event name' : l,
       {
         start: 'date',
         end: 'date',
@@ -373,21 +372,28 @@ export function mount(root, ctx) {
       fields.findIndex(([k]) => k === 'lane') + 1,
       0,
       ...shiftFields(current),
-      ...tagFields(current, row),
     );
+    const tags = tagOptions(current, row?.tag);
+    fields.splice(fields.findIndex(([key]) => key === 'title'), 0,
+      ['tag', 'Tag', tags, { required: tags.length > 1 && (!row || !!row.tag), disabled: tags.length === 1 }]);
     const initial = row ? { ...row, notes: eventNotes(row) } : {
       shift,
       start: date,
       end: date,
       lane,
       audience: 'Staff',
+      hidden: !current.published,
     };
-    fields.push(['hidden', 'Keep hidden from publication', 'checkbox']);
+    fields.push(['hidden', 'Keep hidden from general staff? Usually used for tentative planning.', 'checkbox']);
     const inputs = form(
       row ? 'Edit event' : 'Add event', fields, initial,
       (v) => save((y) => {
         // Do not unhide other occurrences when editing a visible series member.
         if (!v.hidden && !row?.hidden) delete v.hidden;
+        if (!v.tag && !row?.tag) delete v.tag;
+        // A pasted display label already includes the selected tag.
+        const prefix = v.tag && '[' + v.tag + ']';
+        if (prefix && v.title.startsWith(prefix)) v.title = v.title.slice(prefix.length).trimStart();
         if (inputs.notes) v.notes = editedNotes(row, v.notes);
         else v.notes = row?.notes ?? '';
         if (!v.description && row?.description === undefined) delete v.description;
@@ -405,7 +411,23 @@ export function mount(root, ctx) {
     );
     const repeat = repeatEditor(inputs, current.events, year, row);
     bindShift(inputs, current, initial.shift, !!row);
-    inputs.from.closest('label').style.gridColumnStart = '1';
+    inputs.hidden.closest('label').classList.add('cal-hide-event');
+    inputs.tag.closest('label').classList.add('cal-event-tag');
+    inputs.title.closest('label').classList.add('cal-event-title');
+    const titleField = el('div', null, 'cal-title-field');
+    const tagPrefix = el('span', null, 'cal-prefix');
+    tagPrefix.setAttribute('aria-hidden', 'true');
+    inputs.title.before(titleField);
+    titleField.append(tagPrefix, inputs.title);
+    inputs.title.setAttribute('aria-label', 'Event name');
+    function showPrefix() {
+      const tag = inputs.tag.value;
+      tagPrefix.hidden = !tag;
+      tagPrefix.textContent = tag ? '[' + tag + ']' : '';
+      inputs.title.setAttribute('aria-description', tag ? 'Tagged ' + tag : '');
+    }
+    inputs.tag.addEventListener('change', showPrefix);
+    showPrefix();
     let manualTime = !!row;
     for (const field of [inputs.from, inputs.to])
       field.addEventListener('input', () => { manualTime = true; });
@@ -757,9 +779,9 @@ export function mount(root, ctx) {
       const search = el('input'),
         count = el('small');
       search.type = 'search';
-      search.placeholder = 'Find date';
-      search.setAttribute('aria-label', 'Find date');
-      search.title = 'DD/MM, MM/YYYY or DD/MM/YYYY';
+      search.placeholder = 'Find date or event';
+      search.setAttribute('aria-label', 'Find date or event');
+      search.title = 'Event name, tag, DD/MM, MM/YYYY or DD/MM/YYYY';
       search.value = query;
       const render = (top) => {
         const latest = ctx.data.years?.[year] || current;
@@ -781,13 +803,15 @@ export function mount(root, ctx) {
           onDrop: relocate,
         });
         if (!weekly) filteredDate = query && rows.length ? rows[0].id : undefined;
-        if (!weekly) count.textContent = query ? rows.length + (rows.length === 1 ? ' day' : ' days') : '';
+        const unit = weekly ? 'week' : 'day';
+        count.textContent = query ? rows.length + ' ' + unit + (rows.length === 1 ? '' : 's') : '';
         const scroller = root.querySelector('.sheet-scroll');
         // The admin actions can wrap to several rows on a phone. Leave the
         // bottom of the last week in view without shortening a scrolled page.
         const sheetTop = Math.ceil(scroller.getBoundingClientRect().top + window.scrollY);
         scroller.style.setProperty('--calendar-top', sheetTop + 12 + 'px');
-        const key = weekly ? monday(selectedDate()) : selectedDate();
+        const focusDate = scroller.querySelector('.cal-found-day')?.dataset.date || selectedDate();
+        const key = weekly ? monday(focusDate) : focusDate;
         const target = scroller.querySelector('[data-row="' + key + '"]');
         const offset = target
           ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -796,7 +820,7 @@ export function mount(root, ctx) {
         scroller.scrollTop = top ?? Math.max(0, offset - 58 - barHeight);
         scroller.scrollLeft = top === undefined ? 0 : left;
         // Centre the selected date on navigation. Keep scroll position during edits.
-        const cell = weekly && top === undefined && scroller.querySelector('[data-date="' + selectedDate() + '"]')?.closest('td');
+        const cell = weekly && top === undefined && scroller.querySelector('[data-date="' + focusDate + '"]')?.closest('td');
         if (cell) {
           const rect = cell.getBoundingClientRect();
           const viewport = scroller.getBoundingClientRect();
@@ -813,21 +837,19 @@ export function mount(root, ctx) {
           button('Week ›', () => changeDate(adjacentWeek(selectedDate(), 1))),
           button('Print / Save PDF', () => window.print()),
         );
-      } else {
-        search.oninput = () => {
-          query = search.value;
-          render(query ? 0 : undefined);
-        };
-        tools.append(
-          search,
-          button('Clear', () => {
-            search.value = '';
-            search.oninput();
-            search.focus();
-          }),
-          count,
-        );
       }
+      const finder = el('span', null, 'cal-search');
+      count.setAttribute('role', 'status');
+      search.oninput = () => {
+        query = search.value.trim();
+        render();
+      };
+      finder.append(search, button('Clear', () => {
+        search.value = '';
+        search.oninput();
+        search.focus();
+      }), count);
+      tools.append(finder);
       tools.append(
         button('Today', () => {
           query = '';

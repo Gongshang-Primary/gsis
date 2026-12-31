@@ -68,7 +68,8 @@ const calendar = {
         'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore. On a phone, swipe across Weekly view to see other days beside the pinned column.',
         'In Events and Weekly view, an orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
-        'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
+        'In Events or Weekly view, use Find date or event. Enter a date such as 20/03, a month and year, or a full date. You can also enter part of an event name or a tag such as [HBL]. Upper and lower case both work.',
+        'Events shows matching dates. Weekly view shows the whole week for each match. Select Clear to see the other dates again.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
     chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Menu › Year setup',
@@ -84,11 +85,13 @@ const calendar = {
     chapter('events', 'Add, edit or hide an event', manager, 'Calendar › Menu › Events',
       'Use a hidden event for a date that is still tentative. Hidden events stay out of the next publication.', [
         'Select an available cell where the date and category meet. Striped cells are unavailable. You can also choose Add event and select the date and category yourself.',
-        'Check Date and the From and To times. A scheduled category fills in both times. For other timed events, enter both times. Use Until for the last date of an event that spans several days.',
-        'Enter the event title and optional venue.',
+        'Check Date and Until. Both show the selected date for a single day. For an event that spans several days, set Until to the last day. Check From and To below them. A scheduled category fills in both times.',
+        'Choose Tag if available. Event name shows your choice in brackets. Type the name without repeating the tag. Choose Repeat for a recurring event.',
+        'Check Category. For Venue, choose a suggestion or type your own location.',
         'Use Notes for the staff Google Calendar description. Anyone who can add or edit this event can enter the text. Keep private information out of Notes. Excel does not import or export this field.',
         'Select Staff or Staff and parents. If parents will see it, supply a Parent title and check the wording in Parent details.',
-        'Use Keep hidden from publication for a tentative event. Clear it once the event is ready for review.',
+        'Check “Keep hidden from general staff? Usually used for tentative planning.” For new events the box starts ticked until the first publication of that year. After that it starts clear. Editing an existing event keeps its saved choice.',
+        'Clear the box to include the event in the next publication. Tick it to keep the event with editors.',
         'Select Apply changes. Check the date in the grid, then select Save to share the draft with other editors.',
         'To amend or remove an event, open it or use Edit or Delete in List. Check whether the change applies to one occurrence or a series before saving.'
       ], ['Entering a venue here does not reserve it. Complete the booking in Venues.', 'Hiding a previously published event requires a new publication to change the staff view. Review any existing Google entry separately.']),

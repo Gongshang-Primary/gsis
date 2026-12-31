@@ -64,11 +64,17 @@ export function calendarDays(year, { terms, events }) {
   return days;
 }
 
+function eventMatches(event, text) {
+  const label = event.tag ? '[' + event.tag + '] ' + event.title : event.title;
+  return label.toLowerCase().includes(text);
+}
+
 export function matchingDays(days, query) {
-  const text = query.trim();
+  const text = query.trim().toLowerCase();
   const match = text.match(/^(?:(\d{1,2})\/)?(\d{1,2})(?:\/(\d{4}))?$/);
-  return [...days.values()].filter(({ id }) => {
+  return [...days.values()].filter(({ id, events }) => {
     if (!text) return true;
+    if (events.some(event => eventMatches(event, text))) return true;
     if (!match) return id === text;
     const [, day, month, year] = match;
     return (
@@ -155,6 +161,9 @@ export function calendarGrid({
 }) {
   const days = calendarDays(year, current);
   const now = today();
+  const needle = query.trim().toLowerCase();
+  const matching = matchingDays(days, needle);
+  const datesFound = needle && new Set(matching.map(day => day.id));
 
   const format = calendarFormatter(current);
   const summary = (event) => [time(event), format.label(event), event.venue].filter(Boolean).join(' · ');
@@ -201,7 +210,7 @@ export function calendarGrid({
     if (!editor) return;
     const byDate = new Map(rows.map((row) => [row.id, row]));
     patch = (source, target) => {
-      if (!node.isConnected) return false;
+      if (needle || !node.isConnected) return false;
       const changed = updateEventDays(days, source, target);
       for (const date of changed) {
         const row = byDate.get(weekly ? monday(date) : date);
@@ -272,6 +281,7 @@ export function calendarGrid({
       add.setAttribute('aria-label', add.title);
     }
     const box = el('div', null, 'cal-cell');
+    if (weekly && datesFound && datesFound.has(day.id)) box.classList.add('cal-found-day');
     if (editor || weekly) box.dataset.date = day.id;
     if (editor) {
       if (lane) box.dataset.lane = lane;
@@ -335,6 +345,7 @@ export function calendarGrid({
       if (editor && event.hidden) card.append(el('small', 'Hidden from publication'));
       card.append(el(weekly ? 'span' : 'b', format.label(event)));
       format.event(card, event);
+      if (needle && eventMatches(event, needle)) card.classList.add('cal-found-event');
       if (!weekly && details.length) card.append(el('small', details.join(' · ')));
       box.append(card);
     }
@@ -345,6 +356,7 @@ export function calendarGrid({
     const weeks = [];
     for (let start = monday(year + '-01-01'); start <= year + '-12-31'; start = plusDays(start, 7)) {
       const dates = weekdays.map((_, i) => plusDays(start, i));
+      if (datesFound && !dates.some(date => datesFound.has(date))) continue;
       const term = dates.map((date) => days.get(date)).find((d) => d?.term);
       weeks.push({
         id: start,
@@ -375,9 +387,9 @@ export function calendarGrid({
         },
       ]),
     ]);
-    return;
+    return weeks;
   }
-  const rows = matchingDays(days, query);
+  const rows = matching;
   render('Events calendar', rows, [
     [
       'date',

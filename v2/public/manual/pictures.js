@@ -76,9 +76,9 @@ export const pictures = {
       [1,55,21,23,'Move a week at a time or select an exact date.'])
   ],
   'calendar/events': [
-    pic('new-event','Event editor with audience, private notes and a hide option','Set the intended audience. Keep an unconfirmed event hidden.',
+    pic('new-event','Event editor with audience, notes and a hide option','Set the intended audience. Keep an unconfirmed event hidden.',
       [49,55,48,13,'Check who should see the event.'],
-      [2,83,43,8,'Tick Keep hidden from publication for a draft.'])
+      [2,83,43,8,'Tick this box to keep a tentative event hidden.'])
   ],
   'calendar/parent-calendar': [
     pic('parent','Parent publishing columns for cloning, title and details','Use Parent publishing to prepare the family version of a staff event.',
