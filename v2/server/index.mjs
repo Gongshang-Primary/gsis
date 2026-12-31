@@ -1,4 +1,3 @@
-import { seedPal } from './pal.mjs';
 import { eveningAlarm, eveningSweep } from './lord-evening.mjs';
 import { assetPaths, reliefAsset, rejectInvalid, reliefApi } from './lord-entry.mjs';
 import { nextLordAlarm, dispatchLord, notifyEvening } from './lord-dispatch.mjs';
@@ -24,6 +23,7 @@ import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { reportingChoices } from './span-contacts.mjs';
 import { Store, operations } from './store.mjs';
+import { seedPal } from './pal.mjs';
 
 const json = (body, status = 200) =>
   Response.json(body, {
