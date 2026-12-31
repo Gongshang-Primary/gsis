@@ -48,8 +48,9 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   return result;
 }
 
+const releaseIds = d => d.releaseStaffIds ?? d.absentStaffIds;
 const sharedLinks = (demands) =>
-  Object.fromEntries(demands.filter((d) => d.sharedKey).map((d) => [d.id, d.absentStaffIds]));
+  Object.fromEntries(demands.filter((d) => d.sharedKey).map((d) => [d.id, releaseIds(d)]));
 
 // A general save cannot bypass confirmation by removing an absence and
 // clearing draft assignments while leaving a visible publication unchanged.
@@ -119,7 +120,7 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   const prior = schedule(day);
   const affected = new Set(
     prior.demands
-      .filter((d) => remove.has(d.period) && d.absentStaffIds.includes(row.staff))
+      .filter((d) => remove.has(d.period) && releaseIds(d).includes(row.staff))
       .map((d) => d.id),
   );
   const revised = { ...day, absences, assignments: day.assignments.filter((a) => !affected.has(a.demandId)) };

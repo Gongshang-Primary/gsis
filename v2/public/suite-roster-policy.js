@@ -188,10 +188,18 @@ export function snapshot(day, runId = 'preview') {
   // Only teachers on this date's timetable can generate new cover. A shared
   // group still needs cover when everyone in the room is away.
   const eligible = new Set(staff.filter(p => timetableTeacher(day, p)).map(p => p.id));
-  const demands = deriveDemands(timetable, unavail, policy).filter(d => {
-    d.absentStaffIds = d.absentStaffIds.filter(id => eligible.has(id));
-    return d.absentStaffIds.length;
-  });
+  function matchTeachers(demand) {
+    const listed = demand.absentStaffIds.filter(id => eligible.has(id));
+    if (!listed.length) return false;
+    if (listed.length !== demand.absentStaffIds.length) {
+      // Anyone returning to a shared class cancels its need for cover,
+      // including a co-teacher without a baseline of their own.
+      demand.releaseStaffIds = demand.absentStaffIds;
+      demand.absentStaffIds = listed;
+    }
+    return true;
+  }
+  const demands = deriveDemands(timetable, unavail, policy).filter(matchTeachers);
   const manualNoCover = day.manualNoCover ?? [];
   requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
   const missing = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
@@ -205,9 +213,6 @@ export function snapshot(day, runId = 'preview') {
       });
       for (const d of original)
         if (missing.delete(d.id)) {
-          // Preserve older decisions until explicitly released, but don't
-          // turn a stale teacher link into a new assignment on the next run.
-          if (!d.absentStaffIds.some(id => eligible.has(id))) d.retainedOnly = true;
           const redundant = demands.findIndex(
             (x) =>
               x.lessonId === d.lessonId &&
@@ -226,6 +231,9 @@ export function snapshot(day, runId = 'preview') {
               )
                 demands.splice(k, 1);
             }
+          // Match the restored group too, after checking its original scope.
+          // Decisions with no eligible teacher remain fixed until released.
+          if (!matchTeachers(d)) d.retainedOnly = true;
           demands.push(d);
         }
     }

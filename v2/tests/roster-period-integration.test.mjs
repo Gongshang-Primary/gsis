@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster, noticeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
+import { protectAbsences, releaseAbsence } from '../server/roster-release.mjs';
 import { reports } from '../server/suite-roster.mjs';
 import { preferences } from '../server/wa-settings.mjs';
 import { emptyDay, display, publishedCounts, reconcileDuties, run, schedule } from '../public/suite-roster-policy.js';
@@ -280,6 +281,50 @@ test('A retained or nonbaseline teacher cannot create ordinary cover by manual s
   attempt.days[date].assignments.push({demandId:'math_2:A',staffId:'B',origin:'manual'});
   assert.throws(()=>command(duty,attempt),/No matching timetable/);
   assert.deepEqual(readRoster(sql).days[date],day);
+  writeRoster(sql,{...readRoster(sql),days:{[date]:existing}});
+  const replace = state(duty).data;
+  replace.days[date].assignments = [{demandId:'math_2:A',staffId:'B',origin:'manual'}];
+  assert.throws(()=>command(duty,replace),/No matching timetable/);
+  const skip = state(duty).data;
+  skip.days[date].assignments = [];
+  skip.days[date].manualNoCover = ['math_2:A'];
+  skip.days[date].noCoverReasons = {'math_2:A':'Unavailable'};
+  assert.throws(()=>command(duty,skip),/No matching timetable/);
+  assert.deepEqual(readRoster(sql).days[date],existing);
+});
+
+test('A returning co-teacher releases shared cover even when only the other teacher was listed', t => {
+  const { sql } = fixture(t, {});
+  const key = 'math_2:shared';
+  for (const mode of ['unfilled','assigned','skipped','prior rule']) {
+    const day = datedDay();
+    day.staff[0].baseline = false;
+    day.lessons[0].teachers.push('B');
+    day.lessons[0].venue = 'Hall';
+    day.absences.push({id:'second',staff:'B',periods:'2'});
+    day.policy.sharedCoverSubjects = mode==='prior rule' ? [] : ['Math'];
+    if (mode==='assigned' || mode==='prior rule')
+      day.assignments=[{demandId:key,staffId:'C',origin:'manual'}];
+    if (mode==='skipped') {
+      day.manualNoCover = [key];
+      day.noCoverReasons = {[key]:'Covered'};
+    }
+    const rows = display(day);
+    assert.deepEqual(rows.map(row=>row.absent),['Teacher B'],mode);
+    const data = {days:{[date]:day},onDuty:{[date]:[duty.email]},
+      archive:[{date,id:crypto.randomUUID(),rows}],published:{[date]:rows}};
+    protectAbsences({},data);
+    assert.deepEqual(data.archive[0].sharedAbsences,{[key]:['A','B']},mode);
+    const released = releaseAbsence(sql,{releaseAbsence:{
+      date,id:'existing',periods:[2],confirmed:true,
+    }},data,duty);
+    assert.deepEqual(released.published[date],[],mode);
+    assert.deepEqual(released.days[date].assignments,[],mode);
+    assert.deepEqual(released.days[date].manualNoCover || [],[],mode);
+    assert.deepEqual(released.days[date].absences,[day.absences[1]],mode);
+    assert.deepEqual(released.archive[0].rows,rows,mode);
+    assert.equal(released.archive.length,2,mode);
+  }
 });
 
 test('Only a confirmed, ID matched absence adds unstarted periods once and leaves published duties intact', (t) => {

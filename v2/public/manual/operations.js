@@ -288,6 +288,7 @@ const roster = {
         'Choose STAPLER v4.3 for a single day or Roster V2 offline for the V2 relief rules. Authorised officers can include a copy of the selected day in the V2 file. Select Download HTML and open it in a desktop browser.',
         'In Classic, choose Start blank plan or select a Teachers Summary, week, weekday and matching date. Choose Load day. Use Save Plan State or Save Relief State before switching dates.',
         'In V2 offline, choose an empty weekday and select Import aSc. Check the week and select Use this day. Review Staff, Timetable and Absences before running Auto relief.',
+        'If a saved decision no longer matches the timetable, open Relief and choose Release earlier decision. Select the period and confirm. The absence stays in Absences until you edit or delete it. Peer cover stays protected.',
         'Use Compare baseline for a temporary check. Close it to discard the comparison. In V2, choose Save HTML copy or Export JSON to keep local dates. Use Open JSON in the matching tool to resume.'
       ], ['Classic saves one selected date. A V2 offline backup can hold several local dates. Each Excel export covers just one day.', 'Anyone with a populated file can read its contents. Keep it in approved school storage.']),
     chapter('daily-excel', 'Export a complete day to Excel', duty, 'Roster › Assign Relief, Daily Notify or Shared STAPLER',

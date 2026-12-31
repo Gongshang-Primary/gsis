@@ -1299,9 +1299,31 @@ export function mount(root, ctx) {
     // unavailable for reassignment when the teacher no longer matches.
     const retained = new Set(s.demands.filter(d => d.retainedOnly).map(d => d.id));
     const assignable = retained.size ? rows.filter(row => !retained.has(row.id)) : rows;
-    if (retained.size && tab !== 'Notify')
-      ui.tools.append(el('p', 'Earlier decisions without a timetable match are still saved. Check ' +
-        (offline ? 'Absences.' : 'Relief periods to shorten or cancel them.'), 'hint'));
+    if (retained.size && tab !== 'Notify') {
+      ui.tools.append(el('p', 'Earlier decisions without a timetable match are still saved. ' +
+        (offline ? 'Release a decision before deleting its absence. Peer cover stays protected.' :
+          'Check Relief periods to shorten or cancel them.'), 'hint'));
+      if (offline) {
+        const choices = rows.filter(row => retained.has(row.id) && row.origin !== 'peer');
+        if (choices.length) ui.tools.append(button('Release earlier decision', () => {
+          const dialog = modal('Release earlier decision');
+          const options = choices.map(row => [row.id,
+            ['P' + row.period, row.className, row.subject, row.absent, row.cover || row.origin].filter(Boolean).join(' · ')]);
+          const decision = pick('Saved decision', [['', 'Choose a decision…'], ...options], '');
+          decision.required = true;
+          dialog.add(el('p', 'Remove only this decision for ' + date + '. The absence stays recorded.'), decision);
+          dialog.submit('Confirm release', async () => {
+            const next = dayAt();
+            requireThat(next.date === day.date && choices.some(row => row.id === decision.value) &&
+              schedule(next).demands.some(d => d.id === decision.value && d.retainedOnly),
+              'Choose an earlier decision that still has no timetable match.');
+            updateChoice(next, decision.value, null, '', 'release');
+            await save(next);
+          });
+          dialog.show();
+        }));
+      }
+    }
     if (tab === 'Class view') return classView(dayUi, assignable, row => {
       const demand = s.demands.find(d => d.id === row.id);
       Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });

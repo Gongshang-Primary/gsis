@@ -43,6 +43,19 @@ async function open(page, tab, { role = 'admin', applied = false } = {}) {
       // Old decisions remain available for release, never for fresh assignment.
       if (!applied && tab === 'assignRelief') day.manualNoCover = ['lspecial_3:special'];
       if (tab === 'Home') day.lessons = day.lessons.filter(lesson => !lesson.suspended);
+      if (tab === 'offline') {
+        ctx.offline = true;
+        ctx.offlineDate = date;
+        ctx.save = async data => { ctx.data = window.saved = data; };
+        day.lessons.find(l => l.id === 'lspecial').periods = '1,3';
+        day.absences = [{ id:'old', staff:'special', periods:'1,3' }, { id:'current', staff:'teacher', periods:'3' }];
+        day.assignments = [
+          { demandId:'lspecial_1:special', staffId:'free', origin:'manual' },
+          { demandId:'lteacher_3:teacher', staffId:'free', origin:'manual' },
+        ];
+        day.manualNoCover = ['lspecial_3:special'];
+        day.noCoverReasons = { 'lspecial_3:special':'Earlier decision' };
+      }
     }
     mount(document.querySelector('main'), ctx);
   }, { date, tab, role, applied });
@@ -66,6 +79,40 @@ test('Power Users can view reports but cannot confirm cover outside their duty d
   await open(page, 'absencesByDate', { role:'power' });
   await expect(page.locator('tbody tr')).toHaveCount(5);
   await expect(page.locator('tbody button').filter({ hasText:'Review timetable relief' })).toHaveCount(0);
+});
+
+test('offline release confirms each stale decision separately before deleting its absence', async ({ page }) => {
+  await open(page, 'offline');
+  const release = page.getByRole('button', { name:'Release earlier decision', exact:true });
+  const dialog = page.getByRole('dialog');
+  const click = (root, name) => root.getByRole('button', { name, exact:true }).click();
+  await expect(page.locator('tbody')).not.toContainText('Test special');
+  await release.click();
+  const decision = dialog.getByLabel('Saved decision');
+  await expect(decision.locator('option')).toHaveCount(3);
+  await expect(decision).not.toContainText('Test teacher');
+  await click(dialog, 'Cancel');
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  const current = { demandId:'lteacher_3:teacher', staffId:'free', origin:'manual' };
+  for (const id of ['lspecial_1:special', 'lspecial_3:special']) {
+    await release.click();
+    await decision.selectOption(id);
+    await click(dialog, 'Confirm release');
+    await expect(dialog).toHaveCount(0);
+    const day = await page.evaluate(date => window.saved.days[date], date);
+    expect(day.assignments).toEqual([current]);
+    expect(day.absences).toHaveLength(2);
+    expect(day.manualNoCover).toEqual(id.includes('_1:') ? ['lspecial_3:special'] : []);
+    expect(day.noCoverReasons).toEqual(id.includes('_1:') ? { 'lspecial_3:special':'Earlier decision' } : {});
+  }
+  await expect(release).toHaveCount(0);
+  await click(page, 'Absences');
+  await click(page.locator('tbody tr').filter({ hasText:'Test special' }), 'Delete');
+  await click(dialog, 'Delete');
+  await expect(dialog).toHaveCount(0);
+  const day = await page.evaluate(date => window.saved.days[date], date);
+  expect(day.absences.map(r => r.staff)).toEqual(['teacher']);
+  expect(day.assignments).toEqual([current]);
 });
 
 for (const applied of [false, true]) {
