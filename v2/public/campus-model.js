@@ -1084,6 +1084,13 @@ function campusPhotoRevision(){
 
 
 function finishBatches(){for(const b of batch.values()){const mesh=new THREE.InstancedMesh(unitBox,mat(b.color),b.items.length);b.items.forEach((it,i)=>{tempMatrix.compose(new THREE.Vector3(it.x,it.y,it.z),it.q||new THREE.Quaternion(),new THREE.Vector3(it.w,it.h,it.d));mesh.setMatrixAt(i,tempMatrix);});mesh.userData.role=b.role;b.parent.add(mesh);}batch.clear();}
+function buildGeometry() {
+  grounds();
+  buildCampus();
+  facadeAccents();
+  photoArchitecture();
+  campusPhotoRevision();
+}
 function init() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8ac9f0);
@@ -1103,11 +1110,7 @@ function init() {
   sun.position.set(-70, 140, 85);
   scene.add(sun);
   scene.add(sun.target);
-  grounds();
-  buildCampus();
-  facadeAccents();
-  photoArchitecture();
-  campusPhotoRevision();
+  buildGeometry();
   REVISION.glazing = finishGlazing();
   finishBatches();
   for (const v of rooms.filter((v) => v.open)) {
@@ -2075,4 +2078,14 @@ try {
   console.error(error);
   document.querySelector('.app').classList.add('unavailable');
   $('error').hidden = false;
+  // The embedded map still needs the model's doors and stair landings when
+  // the browser cannot create a WebGL renderer. No camera or GPU is needed.
+  if (!renderer && scene && window !== window.top && window.installCampusPaths?.data) {
+    try {
+      buildGeometry();
+      window.campusRouteData = window.installCampusPaths.data(scene, rooms);
+    } catch (routeError) {
+      console.warn('Walking routes unavailable', routeError);
+    }
+  }
 }

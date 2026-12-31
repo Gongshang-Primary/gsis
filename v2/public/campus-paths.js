@@ -334,7 +334,11 @@
       for (let i = 1; i < points.length; i++) join(points[i - 1], points[i], span.name);
     }
 
-    function route(from, to, avoidStairs = false) {
+    return { route: planner(stops, links), stops, segments, links };
+  }
+
+  function planner(stops, links) {
+    return function route(from, to, avoidStairs = false) {
       const start = stops.get(from)?.doors,
         end = stops.get(to)?.doors;
       if (!start || !end) return null;
@@ -366,8 +370,43 @@
         }
       }
       return null;
+    };
+  }
+
+  function explain(display, stops, from, to, status, steps, notice) {
+    const parts = [];
+    for (const e of display) {
+      if (e.kind === 'door') continue;
+      if (parts.at(-1)?.name === e.name) parts.at(-1).b = e.b;
+      else parts.push({ ...e });
     }
-    return { route, stops, segments };
+    const notes = [stops.get(from.value).note, stops.get(to.value).note].filter(Boolean);
+    const a = display[0].a,
+      b = display.at(-1).b;
+    if (display.some((edge) => edge.name === 'Garden threshold')) notes.push('Check the L3 garden threshold.');
+    status.textContent = ['Start on L' + a.level + ' → End on L' + b.level + '.', ...notes].join(' ');
+    if (notice) notice.textContent = notes.join(' ');
+    for (const { name, a, b } of parts) {
+      const li = document.createElement('li');
+      li.textContent = 'L' + a.level + ' · ' + name + (a.level !== b.level ? ' to L' + b.level : '');
+      steps.append(li);
+    }
+  }
+
+  function directions(route, stops, from, to, avoid, status, steps, notice) {
+    const result = route(from.value, to.value, avoid.checked);
+    if (!result) {
+      status.textContent = avoid.checked
+        ? 'No mapped route avoids stairs.'
+        : 'No mapped route between these locations.';
+      return;
+    }
+    if (!result.length) {
+      status.textContent = 'Both use the same stop. ' + (stops.get(to.value).note || 'Choose another location.');
+      return;
+    }
+    explain(result, stops, from, to, status, steps, notice);
+    return result;
   }
 
   window.installCampusPaths = function ({
@@ -608,25 +647,6 @@
       closeCompactControls?.();
       requestRender();
     }
-    function explain() {
-      const parts = [];
-      for (const e of display) {
-        if (e.kind === 'door') continue;
-        if (parts.at(-1)?.name === e.name) parts.at(-1).b = e.b;
-        else parts.push({ ...e });
-      }
-      const notes = [stops.get(from.value).note, stops.get(to.value).note].filter(Boolean);
-      const a = display[0].a,
-        b = display.at(-1).b;
-      if (display.some((edge) => edge.name === 'Garden threshold')) notes.push('Check the L3 garden threshold.');
-      status.textContent = ['Start on L' + a.level + ' → End on L' + b.level + '.', ...notes].join(' ');
-      notice.textContent = notes.join(' ');
-      for (const { name, a, b } of parts) {
-        const li = document.createElement('li');
-        li.textContent = 'L' + a.level + ' · ' + name + (a.level !== b.level ? ' to L' + b.level : '');
-        steps.append(li);
-      }
-    }
     function show(all) {
       clear();
       overview = all;
@@ -634,19 +654,8 @@
         display = avoid.checked ? segments.filter((e) => e.kind !== 'stair') : segments;
         status.textContent = 'Choose a level to inspect its paths.';
       } else {
-        const result = route(from.value, to.value, avoid.checked);
-        if (!result) {
-          status.textContent = avoid.checked
-            ? 'No mapped route avoids stairs.'
-            : 'No mapped route between these locations.';
-          return;
-        }
-        if (!result.length) {
-          status.textContent = 'Both use the same stop. ' + (stops.get(to.value).note || 'Choose another location.');
-          return;
-        }
-        display = result;
-        explain();
+        display = directions(route, stops, from, to, avoid, status, steps, notice) || [];
+        if (!display.length) return;
       }
       routeSummary = status.textContent;
       reset.hidden = false;
@@ -720,5 +729,18 @@
       section.remove();
     }
     return { route, syncView, project, segments, mountToolbar };
+  };
+  // Only transfer plain graph data. Keeping the iframe's route closure
+  // here would retain the entire detached 3D scene.
+  window.installCampusPaths.data = (scene, rooms) => {
+    const { stops, links } = network(scene, rooms);
+    return { stops, links };
+  };
+  window.installCampusPaths.text = ({ stops, links }, from, to, avoid, status, steps) => {
+    const route = planner(stops, links);
+    return () => {
+      steps.replaceChildren();
+      directions(route, stops, from, to, avoid, status, steps);
+    };
   };
 })();

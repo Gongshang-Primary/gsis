@@ -168,6 +168,8 @@ export function viewer(root, ctx) {
       return;
     }
     ctx.status('3D graphics unavailable');
+    const data = unavailable && frame.contentWindow?.campusRouteData;
+    if (data) ctx.onRouteData?.(structuredClone(data));
     removeViewer();
     root.replaceChildren(
       el('p', unavailable
