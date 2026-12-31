@@ -477,3 +477,10 @@ SRC 219. Rename the unit and room after assigning a new owner to a pending booki
 All four scenarios passed within a run of 52 local checks covering WhatsApp dispatch, Venues email and booking logic. Providers were simulated. No real notice was sent.
 
 The expanded run passed 53 checks. Four date reversals followed by a replay retained only the latest pending notice for each booking, recipient and notice type. The other booking and earlier accepted, uncertain and sending records stayed unchanged. Independent checks also passed when the owner and requester each changed from A to B and back to A. No provider traffic occurred.
+
+## Module home links and Calendar density
+
+1. SRC 211. Load Deploy, Calendar, Contacts, Roster, Venues, Layout, LORD, OVERLORD and the STARLORD management view at widths of 320, 360 and 1280 pixels. Use the management view because the public display has no navigation. Check each home link at all four corners. Confirm nearby controls stay clear, the header fits and a corner tap returns to GSiS. Both synthetic browser tests passed. Phone targets measured at least 44 × 44 pixels without an extra header row.
+2. SRC 217. Load Weekly view at 1920 × 1080 with 42 events. Check that event titles and times remain visible. Five local Calendar checks passed. The week row measured 435 pixels with no clipping.
+
+The expanded local run passed three navigation tests and ten sign in checks. At 320 and 360 pixels, Venues kept the full GSiS label separate from Sign out at 200% text. The standard and Roster sign in layouts offered a GSiS target of at least 44 × 44 pixels. These measurements used browser viewports. Physical devices still require separate checks.
