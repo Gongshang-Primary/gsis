@@ -505,3 +505,9 @@ Dot 361A found no status message in the empty Approvals table. Two local browser
 SRC 216. Confirm a test booking in a free room. Apply a STAPLER timetable that adds a lesson in the same room and period. The original local case showed that the reservation stayed confirmed. Verify that the overlap is visible to the appropriate people, the reservation stays intact and new conflicting reservations remain blocked. Move the lesson and check that the warning clears after refresh.
 
 Two new tests failed before the fix. All 29 local browser cases and 38 service cases passed afterwards. The booking stayed confirmed with no writes. Independent synthetic Chrome 161 checks passed at 320 and 1280 pixels. Verify the Timetable conflict badge beside the date in My bookings and All bookings, in the dashboard agenda and in Occupied times. The person who booked, the assigned Power User and an Admin can see it. Staff with no role in the booking and former room owners cannot. Use a former owner who is not the person who booked.
+
+## Morning manual checks
+
+The guide now explains the school logo link in LORD and OVERLORD, the public STARLORD display without navigation, weekly printing with an active search, and Events › List. The code review confirmed that the weekly grid omits unmatched weeks before printing. No school files were printed.
+
+The three revised instructions and eight related steps rendered at 320 and 1366 pixels without page overflow or script errors. All 22 local checks passed. Four manual access tests and six isolated browser tests also passed, including keyboard navigation, enlarged text, chapter links and offline preview. The isolated browser run excluded the separate Worker test.

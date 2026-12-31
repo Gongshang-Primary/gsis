@@ -1,8 +1,17 @@
 # GSiS V2 task register
 
+## School handover · 1 January 2027 at 07:00 SGT
+
+1. [Live checks](RECOVERY-DOCS.md#production-and-acceptance). Dot 361A confirmed that the holiday was inactive. No pending returns or approvals were available. After the session expired, Dot 362A checked five public or signed out home links only.
+2. [Isolated checks](RECOVERY-UAT.md#timetable-changes-after-booking). PR 364 passed 867 local service tests. After changing a timetable, refresh Venues and review confirmed bookings for conflicts. The warning does not cancel a booking.
+3. Keep the current Roster official. Confirm the approved timetable, SMC duty teams, migration counts, recovery and delivery receipts before transfer. Confirm room owners and preserve the cancelled booking when removing the disabled UAT18 room.
+4. Meta approval remained pending at 06:00 SGT. Email relay and live delivery remain unverified. Repeat role checks with authorised accounts and verify touch controls, active displays and time indicators on physical devices.
+
 ## Production checkpoint · 1 January 2027 SGT
 
-At 05:54:49 SGT Cloudflare routed 100% of traffic to [PR 363](https://github.com/Gongshang-Primary/gsis/pull/363), revision `94fd2f7f`, version `cb5b3408-1f62-4c0d-9348-f7e4c0c302b8`. Rollback is PR 362, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53042432922), including 867 service tests and 361 browser checks. Live authenticated checks remain open.
+At 06:12:49 SGT Cloudflare routed 100% of traffic to [PR 364](https://github.com/Gongshang-Primary/gsis/pull/364), revision `e7496886`, version `3a816113-1356-46c2-9389-8eba07551bb5`. Rollback is PR 363, version `cb5b3408-1f62-4c0d-9348-f7e4c0c302b8`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53044555743), including 867 service tests and 363 browser checks. The warning is deployed. Authenticated production acceptance remains open.
+
+At 05:54:49 SGT Cloudflare routed 100% of traffic to [PR 363](https://github.com/Gongshang-Primary/gsis/pull/363), revision `94fd2f7f`, version `cb5b3408-1f62-4c0d-9348-f7e4c0c302b8`. Its predecessor was PR 362, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53042432922), including 867 service tests and 361 browser checks. Live authenticated checks remain open.
 
 At 05:37:12 SGT Cloudflare routed 100% of traffic to [PR 362](https://github.com/Gongshang-Primary/gsis/pull/362), revision `e19f4c9e`, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. Its predecessor was PR 361, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53040212047), including 857 service tests and 359 browser checks. [Dot 362A](RECOVERY-DOCS.md#production-and-acceptance) checked five public or signed out home links. The school session had expired. The five signed in views were not tested.
 
@@ -224,7 +233,7 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. At 03:09 SGT Meta still showed Pending review for the approval template. No separate booking holder template was visible. Approval was still pending at 04:48 SGT. No test messages were sent. [Relay setup](venue-relay/README.md) and live delivery remain open. |
+| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. At 03:09 SGT Meta still showed Pending review for the approval template. No separate booking holder template was visible. Approval was still pending at 04:48 and 06:00 SGT. No test messages were sent. [Relay setup](venue-relay/README.md) and live delivery remain open. |
 | 220 | Roster | Show Valid from and Valid till when importing a timetable. Include both dates. | 17 local import tests and 21 browser tests passed. |
 
 ## Roster week selection · 1 January 2027 SGT

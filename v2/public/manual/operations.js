@@ -20,7 +20,7 @@ const home = {
       ], ['The school session lasts up to eight hours. If sign in has expired, sign in again and check whether your last change was saved.']),
     chapter('workspace', 'Choose the right module', staff, 'GSiS › Workspace',
       'Start with the task. A room, an event and the equipment for it can require separate actions.', [
-        'Select GSiS at the top of a page to return home. In this guide, select Manual to return to the list of modules.',
+        'To return home, select GSiS at the top of the page. In LORD and OVERLORD, select the school logo. The public STARLORD display has no home link. In this guide, select Manual to return to the list of modules.',
         'Open Contacts for a staff record. Use Deploy for form teachers, teaching assignments, duties and the published plan.',
         'Open Roster to report an absence, arrange relief or plan a suspended timetable. Check that you are in V2 before following the Roster chapters.',
         'Enter an event in Calendar. Reserve its room separately in Venues. Open Layout for a campus map or walking route.',
@@ -67,10 +67,10 @@ const calendar = {
         'Select Open Calendar menu at the top left. Choose a view such as Weekly view or Events. Your role determines which views appear. To leave the menu without switching views, choose Close menu or press Escape.',
         'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore. On a phone, swipe across Weekly view to see other days beside the pinned column.',
         'In Events and Weekly view, an orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
-        'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'In Events or Weekly view, use Find date or event. Enter a date such as 20/03, a month and year, or a full date. You can also enter part of an event name or a tag such as [HBL]. Upper and lower case both work.',
         'Events shows matching dates. Weekly view shows the whole week for each match. Both views bring the first matching event into view. Keep typing to narrow the results. Select Clear to see the other dates again.',
-        'Choose List for a table. A standard school account can suggest a missing event through My submissions. Stats, Parent publishing and Google calendars require additional permissions.'
+        'In Weekly view, keep your search to print only matching weeks. Select Clear to include the full year. Choose Print / Save PDF, check the dates in the preview and select the pages you need.',
+        'For a table, open Events and choose List. A standard school account can suggest a missing event through My submissions. Stats, Parent publishing and Google calendars require additional permissions.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
     chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Menu › Year setup',
       'Create a separate year before adding terms, categories or recurring events.', [
