@@ -21,3 +21,13 @@ The model connected all 160 stops to Arrival, 137 with stairs excluded. The brow
 The plan mapped 130 rooms in 2D. Fit, PDF generation, Excel labels and door openings passed. The walking model covers 131 of 143 rooms. See [Campus walking routes](CAMPUS_PATHS.md) for missing entrances and physical checks.
 
 The initial browser run passed 26 of 30 checks. Phone routing passed unchanged on rerun. The cinematic and embedded 3D tests passed in 53.9 s and 1.9 min with extended local timeouts. Chromium crashed in the toolbar test, once at first load and again returning from 2D to 3D. No repository timeouts changed.
+
+## Repeat visits to Layout
+
+The original toolbar case passed in two minutes on its own with a longer local timeout. We could reproduce two behaviours independently. Clicking the current view created another viewer. Leaving the viewer removed the frame without explicitly releasing the renderer. The cause of the original browser crashes is uncertain.
+
+The updated view keeps the current camera, walking route and zoom when the user clicks the selected mode. A failed 3D viewer can still restart. Switching views disposes the outgoing renderer and requests release of its graphics context before removing the frame. There is no change to the model or its routes.
+
+Two browser regression tests cover these paths. The real Chromium check loaded the 214,988 triangle model twice with software rendering. Startup took 20.31 and 20.43 seconds. Repeating the 3D selection five times in each cycle retained the original frame, camera and route. Switching to 2D took 911 and 1,712 ms. Both old graphics contexts reported that they had been released. Repeated map selection kept the zoom. Software rendering is still slow.
+
+Run `node_modules/.bin/playwright test tests/layout-lifecycle.spec.js` in the V2 checkout. Release verification and rollback use the Worker and its matching assets. No migration or access changes are required.
