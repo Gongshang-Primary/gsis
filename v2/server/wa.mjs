@@ -10,7 +10,8 @@ import {
   rosterWarnings,
 } from './suite-roster-ack.mjs';
 import { Problem, uuid } from './classes.mjs';
-import { linkedContacts } from './contacts-projection.mjs';
+import { contacts } from './wa-directory.mjs';
+export { contacts };
 import { readRoster, noticeRoster, visiblePredecessor, reportIndex } from './suite-roster-storage.mjs';
 import { mergeTemplates, snapshotTemplates, renderTemplate, templateFor } from './wa-catalog.mjs';
 import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } from './wa-provider.mjs';
@@ -21,7 +22,7 @@ import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, ls
   reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
-import { approvalOwners, venueMembers, venueNotices } from './wa-venues.mjs';
+import { approvalFields, approvalOwners, venueMembers, venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
   day = 1440 * minute;
@@ -51,20 +52,6 @@ export function setupDispatch(sql) {
   setupInbox(sql);
   setupOptions(sql);
   setupAcknowledgements(sql);
-}
-export function contacts(sql, { includeCes = false } = {}) {
-  const profiles = new Map([...sql.exec('SELECT staff,data FROM contact_profiles')]
-    .map(r => [r.staff, JSON.parse(r.data)]));
-  const linked = new Map(linkedContacts({ sql }, profiles).map(t => [t.staffId, t]));
-  const rows = [];
-  for (const [staff, profile] of profiles) {
-    const { directoryName, directoryStatus, email, mobile, ces } = profile;
-    const teacher = linked.get(staff);
-    if ((teacher?.status ?? directoryStatus) === 'Inactive') continue;
-    const name = teacher?.ttbName || directoryName;
-    if (name) rows.push({ id: staff, name, email, mobile, ...(includeCes ? { ces } : {}) });
-  }
-  return rows;
 }
 export function ownDuties(sql, data, email, directory) {
   const result = {};
@@ -464,7 +451,10 @@ function valid(sql, job, now) {
       room && b.kind === 'Booking' &&
       JSON.stringify(b) === JSON.stringify(job.booking) &&
       resolver(current.email, true)?.id === recipient.id &&
-      (b.owner === current.email || approvalOwners(b, room, venueMembers(sql)).includes(current.email))
+      (job.templateKey === 'venue_approval'
+        ? approvalOwners(b, room, venueMembers(sql)).includes(current.email) &&
+          JSON.stringify(job.fields) === JSON.stringify(approvalFields(b,room,lseTeacher(directory,b.owner)?.name))
+        : b.owner === current.email)
     );
   }
   const deadline = reportDeadline(job);

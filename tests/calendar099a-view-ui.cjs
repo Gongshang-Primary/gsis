@@ -20,10 +20,23 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const node=wrap.querySelector('[data-event-id="E1"]');node.remove();f.app.restoreEventViewPosition(current);assert.equal(wrap.scrollTop,45,'Delete falls back to its saved date offset');f.close();
  }
  // A blocked storage getter cannot break startup or repeat the one-time jump.
- for(const cancel of [false,true]){
-  const f=fixture('weekly',{storageBlocked:true,skipRender:true}),frames=[];f.w.requestAnimationFrame=fn=>{frames.push(fn);return frames.length;};f.app.renderAll();
+ // Weekly includes neighbouring dates. A January spillover in the 2026 grid
+ // must not trigger a jump after the Singapore year changes.
+ for(const {cancel,outside} of [{cancel:false},{cancel:true},{outside:true}]){
+  const f=fixture('weekly',{storageBlocked:true,skipRender:true}),frames=[];
+  const now=Date.parse(outside?'2027-01-01T00:01:00+08:00':'2026-12-31T23:59:00+08:00');
+  f.w.Date=class extends f.w.Date {
+   constructor(...args){super(...(args.length?args:[now]));}
+   static now(){return now;}
+  };
+  f.w.requestAnimationFrame=fn=>{frames.push(fn);return frames.length;};f.app.renderAll();
   const wrap=f.w.document.querySelector('.weekly-wrap'),target=f.w.document.querySelector('.week-day.today').closest('tr');
   Object.defineProperty(target,'offsetTop',{value:350});Object.defineProperty(wrap,'clientHeight',{value:500});
+  if(outside){
+   while(frames.length)frames.shift()();
+   assert.equal(wrap.scrollTop,0,'An adjacent year date must not jump the selected year');
+   f.close();continue;
+  }
   if(cancel)f.app.restoreEventViewPosition({...f.app.captureEventViewPosition(),wrapTop:123});
   while(frames.length)frames.shift()();assert.equal(wrap.scrollTop,cancel?123:290,cancel?'Restoring cancels a pending today jump':'First Weekly entry still lands on today');
   f.app.jumpViewToTodayOnce('weekly',f.node('weeklyHost'));assert.equal(frames.length,0,'In-memory once flag survives blocked storage');

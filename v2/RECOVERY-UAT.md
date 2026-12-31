@@ -152,3 +152,12 @@ A read only search for the exact venue template and the venue keyword in Gongsha
 2. Drag a synthetic event to another date. Repeat with Ctrl or Option to copy. On touch, hold for half a second and drag. Check the proposed date, choose Move or Copy, then Apply. Check cancellation, ordinary taps and scrolling separately.
 3. Focus an editable card and press Alt+M. Check keyboard operation and confirm a reader cannot move an event.
 4. SRC 218 supersedes the earlier audience interpretation. Only an event cloned to Parent Calendar should have an orange PG. Compare with Parent view and check that a hidden or staff only event has no marker.
+
+Local Calendar tests passed 79 service checks and seven move checks. At 1920 × 1080, a 237 pixel card fit inside a 241 pixel cell. Three events including one hidden event took 161 pixels. Holding and dragging opened confirmation for a copy. A quick swipe opened no dialog. The guide passed at 320 and 1366 pixels.
+
+## Venue notices and Roster dates
+
+1. SRC 219. In an isolated test, compare the approval email and WhatsApp preview for a special room. Check requester fallback, room, weekday and the first and last period times. The WhatsApp button and email link should open the same request and require school access. Check that the purpose stays private and the booking holder retains a separate status notice.
+2. SRC 220. In Roster, choose Import aSc and check Valid from and Valid till. Set a single weekday for both dates. Verify one selectable weekday. Extend the range and check both boundaries before cancelling.
+
+On 1 January 2027, Meta accepted gsis_venue_approval_v1 for review with the heading “Booking request”. Status was pending. All 12 local email checks passed with test doubles, including an ambiguous requester, a changed assignment, duplicate claims and an invalid link. No message was sent. Roster import passed 17 local tests and 21 browser tests.

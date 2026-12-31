@@ -27,6 +27,34 @@ contracts.set(identity(venueTemplate), {
   fields: venueFields,
 });
 
+export const venueApprovalTemplate = {
+  "name": "gsis_venue_approval_v1",
+  "language": "en_GB",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Booking request\n\n{{1}} wishes to book a venue requiring your approval:\nVenue: {{2}}\nDate (Day): {{3}}\nTime: From {{4}} to {{5}}\n\nSign into GSiS Venue to review this booking."
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "URL",
+          "text": "Review booking",
+          "url": "https://gsis.gsps.edu.sg/v2/venues/?booking={{1}}"
+        }
+      ]
+    }
+  ]
+};
+contracts.set(identity(venueApprovalTemplate), {
+  ...venueApprovalTemplate,
+  key: 'venue_approval',
+  preferred: true,
+  fields: ['requester','venue','day','start','end'],
+});
+
 // Only copy public schema. Meta's examples can contain real names, phone numbers and signed media URLs.
 function publicComponent(c) {
   const result = { type: upper(c.type) };
@@ -125,7 +153,7 @@ function compile(meta) {
             row.button ??= 'static';
             if (!b.url.includes('{{')) continue;
             if (!/^[^{}]*\{\{1\}\}$/.test(b.url)) throw Error('Unsupported URL button variables.');
-            const field = c?.key.startsWith('lord_') ? 'booking_suffix' : c ? 'linkToken' : 'button_' + index;
+            const field = (c?.key.startsWith('lord_') || c?.key === 'venue_approval') ? 'booking_suffix' : c ? 'linkToken' : 'button_' + index;
             row.button = 'token';
             row.bindings.push({ type: 'button', sub_type: 'url', index, fields: [{ field }] });
           } else if (b.type === 'COPY_CODE') {

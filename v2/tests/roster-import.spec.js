@@ -250,7 +250,7 @@ test('aSc range can skip a used start and a whole week. Changing a closure requi
   await expect(dialog).toHaveCount(0);
   await click('Import aSc');
   await load();
-  await dialog.getByLabel('Valid through').fill('2099-01-12');
+  await dialog.getByLabel('Valid till').fill('2099-01-12');
   const included = dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox');
   await expect(included).toHaveCount(6);
   for (const box of await included.all()) await expect(box).toBeChecked();
@@ -336,7 +336,7 @@ test('Roster navigation and date changes preserve an unsaved Daily Updates form 
 
 test('Editable validity includes holidays, skips weekends and checks exact names without a separate click',async ({page})=>{
   const {dialog,click,saves,errors,file}=await baseline(page);
-  const start=dialog.getByLabel('Valid from'), finish=dialog.getByLabel('Valid through');
+  const start=dialog.getByLabel('Valid from'), finish=dialog.getByLabel('Valid till');
   const week=dialog.getByLabel('Timetable week');
   const group=dialog.getByRole('group',{name:'Weekdays to import'});
   await start.fill('2026-12-31');
@@ -373,7 +373,7 @@ test('Editable validity includes holidays, skips weekends and checks exact names
 test('A full term fits a phone and saves all sixty selected weekdays',async ({page})=>{
   const {dialog,click,saves,errors,file}=await baseline(page);
   await dialog.getByLabel('Valid from').fill('2027-01-04');
-  await dialog.getByLabel('Valid through').fill('2027-03-26');
+  await dialog.getByLabel('Valid till').fill('2027-03-26');
   await file.setInputFiles(teachersSummary(5,true));
   await dialog.getByLabel('Timetable week').selectOption('odd');
   await expect(dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox')).toHaveCount(60);
@@ -437,7 +437,7 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   const tooLong='T'.repeat(130);
   source.buffer=Buffer.from(source.buffer.toString().replaceAll('4A',tooLong));
   const week=dialog.getByLabel('Timetable week');
-  const finish=dialog.getByLabel('Valid through');
+  const finish=dialog.getByLabel('Valid till');
   const correction=dialog.getByLabel('2099-01-05 One P0-1 className');
   const confirm=dialog.getByRole('checkbox',{name:/I checked/});
   await file.setInputFiles(source);

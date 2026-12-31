@@ -66,7 +66,9 @@ test('Booking and pending amendments go to the holder, assigned owner only once'
   ]);
   assert.equal(jobs[0].fields.venue, 'A2-01');
   assert.equal(jobs[0].fields.event, 'booked');
-  assert.equal(jobs[1].fields.event, 'submitted for your approval');
+  assert.equal(jobs[1].templateKey, 'venue_approval');
+  assert.deepEqual(jobs[1].fields, {requester:'User',venue:'A2-01 · Hall',day:'6 Jan 2027 (Wed)',
+    start:'P4 09:00',end:'P6 10:30',booking_suffix:'venue_1'});
   assert.equal(jobs[0].bookingId, booking.id);
   assert.doesNotMatch(JSON.stringify(jobs), /Sensitive/);
   const edits = venueNotices({
