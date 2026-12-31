@@ -2,6 +2,10 @@
 
 Calendar opens in Weekly view. Select **Open Calendar menu** at the top left for Events, Weekly view and the other views available to your role. Select Events for the date grid or list. Close the menu with Escape or Close menu.
 
+A standard account can suggest a missing event using the event form and track it in **My submissions**. The author can withdraw a pending request. An editor reviews it under **Submissions**. Adding it to the draft leaves publication to a separate decision. The standard menu excludes Stats, Parent publishing and Google calendars.
+
+In **Edit event**, check the creator and most recent editor. **Not recorded** means a historical identity is unavailable.
+
 An Admin can type directly into a **Day notes** cell. Press Shift+Enter for a new line. Enter or leaving the cell keeps the change in the local draft. Escape cancels the current edit. Choose Save and publish for staff to see the note. Its tooltip reads “For info. Not synchronised to Google Calendar”. Parent view also excludes day notes.
 
 Anyone who can add or edit an event can enter **Notes**. Treat this text as staff information. After publishing, review the staff sync. The published Notes supply the event description on the staff Google Calendar. Parent sync uses **Parent details**. The existing Excel layout does not import or export Notes. Enter this field in the event editor.
@@ -27,7 +31,8 @@ Use the controls at the top right for the selected year.
 1. Save shares work with editors. Teachers continue to see the last version published to them.
 2. Publish shows teachers the saved version. Publish changes replaces it after review. Hidden events, private event notes and series settings stay out of the teacher version.
 3. Hide from teachers removes the year from the teacher view. Editors keep the draft and last published version. No Google event changes.
-4. Sync staff and Sync parent open separate Helper reviews for administrators. Both use the last published version, even when hidden from teachers. The parent review includes only events marked for parents. Review the destination and changes before confirming. Removing a Google event requires a separate removal selection.
+4. Admins and Power Users can open Google calendars › Diagnostics. For each destination, choose Check configuration, then Test Google access. Reconciliation dry run compares the latest publication with Google without sending changes.
+5. Sync staff and Sync parent open separate Helper reviews for Admins and Power Users. Both use the last published version, even when hidden from teachers. The parent review includes only events marked for parents. Review the destination and changes before confirming. Removing a Google event requires a separate removal selection.
 
 Publishing or hiding does not recall information already viewed or copied. Existing Google events stay visible until changed in Google.
 

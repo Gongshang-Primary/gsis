@@ -262,3 +262,23 @@ The local search test matched nine dates across two full weeks. It covered mixed
 2. Verify the matching card comes into view without manual scrolling. Type another character without selecting the search field again. Repeat in Events and Weekly view.
 
 The test failed before the correction and passed in both views after it. The earlier PR 352 build passed all 816 local checks after correcting the malformed glossary fixture. Live phone verification remains pending.
+
+## Calendar access and submissions
+
+1. SRC 236. Sign in as a standard User in an isolated test. Confirm Stats, Parent publishing and Google calendars are absent. Check the appropriate permissions separately for Parent Calendar, Power User and Admin.
+2. Propose a missing event using a grid cell and the event form. Check the dates, times, tag, name, repeat options, category, venue, audience, Notes and visibility. Submit and verify the proposal is pending. Verify no draft event or publication was created.
+3. Check that only the author can withdraw a pending proposal. As an editor, test acceptance and decline on different proposals. Verify acceptance updates the draft and does not publish it.
+
+## Calendar diagnostics
+
+1. SRC 237. Use simulated Google destinations. Check a missing configuration, a disconnected Helper, denied read access and a working connection for each destination.
+2. Compare Staff and Parent independently with the last publication. Check a changed event, an unchanged event and a protected event. Verify the preview sends no changes and a successful read does not claim a successful write.
+
+All ten Helper tests and two role browser checks passed. They covered Admin and Power User access, restricted standard accounts, configuration, simulated Google permissions, dry run counts, stale revisions and a mismatched destination. No Google event changed. Ten local guide checks passed at 320 and 1366 pixels.
+
+## Event history
+
+1. SRC 238. Create and save an event as one editor. Change it as a second editor. Reload Edit event. Verify the creator stays the same and the last editor changes.
+2. Open a legacy event without history and verify Not recorded. Check that an unrelated save does not misattribute it. Confirm the creator and editor stay out of Google descriptions and parent content.
+
+The previous PR 353 build passed 817 local checks. Live menu, proposal, diagnostics and Edit event screenshots await authorised school access.

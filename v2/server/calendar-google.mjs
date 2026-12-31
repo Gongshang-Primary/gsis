@@ -155,3 +155,11 @@ export async function helperSend(env, calendarId, { action, event, before }) {
   const saved = await api(env, calendarId, { sendUpdates: 'none' }, options, path);
   if (action === 'Remove' ? saved !== null : saved?.id !== event.id) throw new Problem(unconfirmed, 502);
 }
+
+// Ask for the role alone. No event bodies or names are needed for this probe.
+export async function calendarAccess(env, id) {
+  const result = await api(env, id, { maxResults: '1', fields: 'accessRole' });
+  if (!['reader', 'writer', 'owner', 'freeBusyReader'].includes(result?.accessRole))
+    throw new Problem('Google did not confirm calendar access.', 502);
+  return result.accessRole;
+}

@@ -70,7 +70,7 @@ const calendar = {
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'In Events or Weekly view, use Find date or event. Enter a date such as 20/03, a month and year, or a full date. You can also enter part of an event name or a tag such as [HBL]. Upper and lower case both work.',
         'Events shows matching dates. Weekly view shows the whole week for each match. Both views bring the first matching event into view. Keep typing to narrow the results. Select Clear to see the other dates again.',
-        'Choose List for a table. Use Stats to switch between event frequency and category totals.'
+        'Choose List for a table. A standard school account can suggest a missing event through My submissions. Stats, Parent publishing and Google calendars require additional permissions.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
     chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Menu › Year setup',
       'Create a separate year before adding terms, categories or recurring events.', [
@@ -93,6 +93,7 @@ const calendar = {
         'Check “Keep hidden from general staff? Usually used for tentative planning.” For new events the box starts ticked until the first publication of that year. After that it starts clear. Editing an existing event keeps its saved choice.',
         'Clear the box to include the event in the next publication. Tick it to keep the event with editors.',
         'Select Apply changes. Check the date in the grid, then select Save to share the draft with other editors.',
+        'In Edit event, check Created by and Last edited by for the saved entry. Not recorded means the identity is missing from the saved history.',
         'To amend or remove an event, open it or use Edit or Delete in List. Check whether the change applies to one occurrence or a series before saving.'
       ], ['Entering a venue here does not reserve it. Complete the booking in Venues.', 'Hiding a previously published event requires a new publication to change the staff view. Review any existing Google entry separately.']),
     chapter('calendar-series', 'Repeat, move or copy an event', manager, 'Calendar › Menu › Events › Edit event',
@@ -112,7 +113,9 @@ const calendar = {
       ], ['Omitted events stay in place. Use Edit to move or rename an event if you want to keep its identity.']),
     chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › Menu › My submissions or Submissions',
       'A proposal lets a teacher suggest an event without editing the school calendar.', [
-        'As a User, open Events and choose Propose event. Complete the details and select Submit. Check My submissions for its status.',
+        'Open Events and select an available date and category cell, or choose Propose event. You can also start in My submissions.',
+        'Check Date, Until, From and To. Select a tag if available, enter the event name and choose Repeat if needed. Check the category, shift, venue and audience. Review any parent details and visibility choice.',
+        'Enter only information suitable for staff in Notes. Select Submit. Check My submissions for its status. The event still needs editor approval and publication.',
         'If the proposal is still pending, its author can choose Withdraw.',
         'As an Admin or Power User, save any local edits first. Open Submissions and review the details. Choose Add to draft, select the category and any shift or tag, then confirm. Choose Decline if it should not proceed.',
         'Check the accepted event in the relevant year. Publish the year when it is ready for teachers.'
@@ -158,6 +161,9 @@ const calendar = {
     chapter('calendar-sync', 'Sync one publication to Google', manager, 'Calendar › Menu › Google calendars',
       'The sync reads the last publication, even when a newer draft exists. Review staff and parent destinations separately.', [
         'Save any local edits or discard them if you no longer need them. A pending edit can block sync even when the year has a publication.',
+        'Open Diagnostics for the selected year. In Calendar to test, choose School calendar or Parent calendar. Choose Check configuration to inspect Helper setup, destination, publication, sync status and the latest receipt.',
+        'Select Test Google access to read the permission Google reports. Sync requires writer or owner access. This check sends no event changes.',
+        'Choose Reconciliation dry run to compare the last publication with Google. Check the counts, then use Review to inspect differences. If a receipt is incomplete, reconcile before retrying. Repeat for the other destination.',
         'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
         'For the staff destination, check the published Notes. For the parent destination, check Parent details. Day notes and older private planning notes stay out of both Google calendars.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',

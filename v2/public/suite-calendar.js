@@ -258,26 +258,8 @@ export function mount(root, ctx) {
     tab = editor ? 'Submissions' : 'My submissions';
     draw();
   }
-  function propose(date = selectedDate()) {
-    const fields = eventColumns
-      .filter(([key]) => !['lane', 'audience', 'parentText', 'parentDetails'].includes(key))
-      .map(([key, label]) => [
-        key,
-        key === 'notes' ? 'Message to calendar editors' : label,
-        { start: 'date', end: 'date', from: 'time', to: 'time', notes: 'area' }[key] || 'text',
-        key === 'notes' ? { maxLength: 500 } : {},
-      ]);
-    const input = form(
-      'Propose an event',
-      fields,
-      { start: date, end: date },
-      (v) => submitRequest({ action: 'submit', ...v }),
-      'Submit',
-    );
-    input.start.onchange = () => {
-      if (input.end.value < input.start.value || input.end.value === date)
-        input.end.value = input.start.value;
-    };
+  function propose(date, lane, shift) {
+    editEvent(ctx.data.years?.[year] || empty(), null, date, lane, shift, true);
   }
   function submissions() {
     const rows = (ctx.data.requests || []).filter((r) => editor || r.by === ctx.user.email).sort(eventOrder);
@@ -305,11 +287,16 @@ export function mount(root, ctx) {
             const inputs = form(
               'Add ' + r.title + ' to the ' + y + ' draft',
               [['lane', 'Category', categories], ...shiftFields(selected), ...tagFields(selected)],
-              { lane: categories[0] },
-              (values) => submitRequest({ action: 'accept', id: r.id, ...values }),
+              { lane: categories.includes(r.lane) ? r.lane : categories[0], tag: r.tag },
+              (values) => {
+                // The draft may no longer have a suggested tag or split shift.
+                if (r.tag && !inputs.tag) values.tag = '';
+                if (r.shift && !inputs.shift) values.shift = '';
+                return submitRequest({ action: 'accept', id: r.id, ...values });
+              },
               'Add to draft',
             );
-            bindShift(inputs, selected);
+            bindShift(inputs, selected, r.shift);
           }),
           button('Decline', () =>
             confirmAction('Decline submission', 'Decline ' + r.title + '?', 'Decline', () =>
@@ -329,6 +316,22 @@ export function mount(root, ctx) {
       ['to', 'To'],
       ['venue', 'Venue'],
       ['by', 'Submitted by'],
+      ['lane', 'Category'],
+      ['shift', 'Shift'],
+      ['tag', 'Tag'],
+      ['description', 'Notes'],
+      ['audience', 'Audience'],
+      ['parentText', 'Parent title'],
+      ['parentDetails', 'Parent details'],
+      ['hidden', 'Hidden', r => r.hidden ? 'Yes' : 'No'],
+      ['repeat', 'Repeat', r => {
+        const rule = r.recurrence;
+        if (!rule) return 'Does not repeat';
+        const days = rule.weekdays?.map(day => ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day - 1]).join(', ');
+        const unit = rule.frequency === 'daily' ? 'day' : 'week';
+        return 'Every ' + rule.interval + ' ' + unit + (rule.interval > 1 ? 's' : '') +
+          (days ? ' on ' + days : '') + (rule.until ? ' until ' + rule.until : ' · ' + rule.count + ' occurrences');
+      }],
       ['notes', 'Message to editors'],
       ['actions', 'Actions', controls],
     ]);
@@ -348,7 +351,7 @@ export function mount(root, ctx) {
       'Create year',
     );
   }
-  function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
+  function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift, suggestion = false) {
     // Old editor notes were private. Only an explicit description goes to Google.
     const columns = eventColumns.filter(([key]) => key !== 'notes');
     columns.push(['description', 'Notes']);
@@ -382,32 +385,39 @@ export function mount(root, ctx) {
       end: date,
       lane,
       audience: 'Staff',
-      hidden: !current.published,
+      hidden: !suggestion && !current.published,
     };
     fields.push(['hidden', 'Keep hidden from general staff? Usually used for tentative planning.', 'checkbox']);
     const inputs = form(
-      row ? 'Edit event' : 'Add event', fields, initial,
-      (v) => save((y) => {
-        // Do not unhide other occurrences when editing a visible series member.
-        if (!v.hidden && !row?.hidden) delete v.hidden;
-        if (!v.tag && !row?.tag) delete v.tag;
+      suggestion ? 'Propose an event' : row ? 'Edit event' : 'Add event', fields, initial,
+      (v) => {
         // A pasted display label already includes the selected tag.
         const prefix = v.tag && '[' + v.tag + ']';
         if (prefix && v.title.startsWith(prefix)) v.title = v.title.slice(prefix.length).trimStart();
-        if (inputs.notes) v.notes = editedNotes(row, v.notes);
-        else v.notes = row?.notes ?? '';
-        if (!v.description && row?.description === undefined) delete v.description;
-        const next = editOccurrences(y.events, year, row, v, repeat.read());
-        const originals = new Map(y.events.map(event => [event.id, event]));
-        for (const event of next) {
-          const original = originals.get(event.id);
-          if (original?.start === event.start && original.lane === event.lane) continue;
-          if (slotFor(y, event.lane, event.start) === false)
-            throw Error(event.lane + ' is unavailable on ' + event.start + '. Choose an allowed weekday or check Year setup.');
+        if (!v.tag && !row?.tag) delete v.tag;
+        if (suggestion) {
+          if (!v.shift) delete v.shift;
+          if (v.audience === 'Staff') v.parentText = v.parentDetails = '';
+          return submitRequest({ action: 'submit', ...v, recurrence: repeat.read() });
         }
-        y.events = next;
-      }),
-      'Apply changes',
+        return save((y) => {
+          // Do not unhide other occurrences when editing a visible series member.
+          if (!v.hidden && !row?.hidden) delete v.hidden;
+          if (inputs.notes) v.notes = editedNotes(row, v.notes);
+          else v.notes = row?.notes ?? '';
+          if (!v.description && row?.description === undefined) delete v.description;
+          const next = editOccurrences(y.events, year, row, v, repeat.read());
+          const originals = new Map(y.events.map(event => [event.id, event]));
+          for (const event of next) {
+            const original = originals.get(event.id);
+            if (original?.start === event.start && original.lane === event.lane) continue;
+            if (slotFor(y, event.lane, event.start) === false)
+              throw Error(event.lane + ' is unavailable on ' + event.start + '. Choose an allowed weekday or check Year setup.');
+          }
+          y.events = next;
+        });
+      },
+      suggestion ? 'Submit' : 'Apply changes',
     );
     const repeat = repeatEditor(inputs, current.events, year, row);
     bindShift(inputs, current, initial.shift, !!row);
@@ -450,6 +460,12 @@ export function mount(root, ctx) {
     inputs.description.placeholder = "Text here will be sync to Google Calendar's event description";
     if (inputs.notes) inputs.notes.maxLength = 2000;
     if (row) {
+      const audit = el('div', null, 'cal-attribution');
+      audit.append(
+        el('small', 'Created by ' + (row.createdBy || 'Not recorded')),
+        el('small', 'Last edited by ' + (row.lastEditedBy || 'Not recorded')),
+      );
+      inputs.title.closest('dialog').querySelector('h2').after(audit);
       const del = button(
         'Delete',
         () => {
@@ -634,11 +650,11 @@ export function mount(root, ctx) {
     const tabs = [
       'Events',
       'Weekly view',
-      'Stats',
+      ...(parentEditor ? ['Stats'] : []),
       'Glossary',
       ...(parentEditor ? ['Parent publishing'] : []),
       'Parent view',
-      ...(ctx.data.calendars ? ['Google calendars'] : []),
+      ...(parentEditor && ctx.data.calendars ? ['Google calendars'] : []),
       ...(editor ? ['Submissions'] : canPropose ? ['My submissions'] : []),
       ...(editor ? ['Published'] : []),
       ...(admin ? ['Year setup', 'Conditional Formatting'] : []),

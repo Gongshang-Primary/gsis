@@ -249,6 +249,9 @@ async function checkHelper(t, role) {
   await page.exposeFunction('helperSync', (body) => {
     calls.push(body);
     const { operation, target, year } = body;
+    if (operation === 'configuration') return { connected:true, configured:true, integrity:'1 distinct published event', sync:'No active sync' };
+    if (operation === 'access') return { role:'reader' };
+    if (operation === 'reconcile') return { counts:{Create:2,Protected:1} };
     const [event] = feed(y, target, year);
     const before = { ...event, summary: 'Old title' };
     if (operation === 'preview') return {
@@ -287,6 +290,21 @@ async function checkHelper(t, role) {
   await calendarView(page, 'Google calendars');
   assert.equal(await page.getByRole('link').count(), 2);
   assert.equal(await button('Connect Google Calendar').count(), 0);
+  await page.getByText('Diagnostics · 2027').click();
+  await click('Check configuration');
+  await page.getByText('No active sync').waitFor();
+  await page.getByLabel('Calendar to test').selectOption('parent');
+  assert.equal(await page.getByText('No active sync').count(), 0);
+  await click('Test Google access');
+  await page.getByText(/Sync requires writer/).waitFor();
+  await click('Reconciliation dry run');
+  await page.getByText('Protected · 1').waitFor();
+  assert.deepEqual(calls.splice(0), [
+    {operation:'configuration', target:'school', year:'2027'},
+    {operation:'access', target:'parent', year:'2027'},
+    {operation:'reconcile', target:'parent', year:'2027'},
+  ]);
+  assert.equal(await submit.count(), 0);
   assert.equal(await button('Sync staff').isEnabled(), true);
   assert.equal(await button('Sync parent').isEnabled(), true);
   await click('Hide from teachers');
@@ -336,18 +354,97 @@ async function checkHelper(t, role) {
   assert.deepEqual(external, []);
 }
 
-for (const role of ['user', 'parent-cal'])
-  test(`Calendar ${role} can view Google links but cannot review or sync`, async (t) => {
-    const { view } = await import('../server/suite-calendar.mjs');
-    const initial = roleCalendar();
-    initial.years[2027].published = structuredClone(initial.years[2027]);
-    const { page, click, errors } = await boot('calendar', t, view(initial, { role }), role);
-    await calendarView(page, 'Google calendars');
-    assert.equal(await page.getByRole('link').count(), 2);
-    for (const name of ['Sync staff', 'Sync parent', 'Calendar settings', 'Review school calendar', 'Review parent calendar'])
-      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
-    assert.deepEqual(errors, []);
-  });
+test('Calendar parent editor can view Google links but cannot review or sync', async (t) => {
+  const role = 'parent-cal';
+  const { view } = await import('../server/suite-calendar.mjs');
+  const initial = roleCalendar();
+  initial.years[2027].published = structuredClone(initial.years[2027]);
+  const { page, click, errors } = await boot('calendar', t, view(initial, { role }), role);
+  await calendarView(page, 'Google calendars');
+  assert.equal(await page.getByRole('link').count(), 2);
+  for (const name of ['Sync staff', 'Sync parent', 'Calendar settings', 'Review school calendar', 'Review parent calendar'])
+    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
+  assert.deepEqual(errors, []);
+});
+
+test('Edit event shows saved attribution as text and identifies missing history', async t => {
+  const initial = roleCalendar();
+  const events = initial.years[2027].events;
+  events.push({ ...events[0], id: crypto.randomUUID(), title: 'Second meeting',
+    createdBy: 'creator@gsps.edu.sg', lastEditedBy: 'editor@gsps.edu.sg' });
+  const { page, click, errors } = await boot('calendar', t, initial, 'power');
+  await calendarView(page, 'Events');
+  await click('List');
+  const audit = page.getByRole('dialog').locator('.cal-attribution');
+  for (const event of events) {
+    await page.locator('tbody tr').filter({ hasText: event.title }).getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.deepEqual(await audit.locator('small').allTextContents(), [
+      'Created by ' + (event.createdBy || 'Not recorded'), 'Last edited by ' + (event.lastEditedBy || 'Not recorded'),
+    ]);
+    await click('Cancel');
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar staff use the event editor to submit one suggestion without saving a draft', async t => {
+  const initial = roleCalendar();
+  initial.calendars = {};
+  initial.years[2027].lanes.push('Assembly');
+  initial.years[2027].glossary = [{ tag: 'ART', active: true, meaning: 'Art' }];
+  const { page, click, fill, field, saves, errors } = await boot('calendar', t, initial, 'user');
+  const menu = await openCalendarMenu(page);
+  for (const name of ['Stats', 'Parent publishing', 'Google calendars', 'Year setup', 'Submissions'])
+    assert.equal(await menu.getByRole('button', { name, exact: true }).count(), 0, name);
+  await menu.getByRole('button', { name: 'Events', exact: true }).click();
+  await fill('Find date or event', '04/01');
+  await click('Propose · 2027-01-04 · Assembly');
+  assert.equal(await field('Date').inputValue(), '2027-01-04');
+  assert.equal(await field('Category').inputValue(), 'Assembly');
+  assert.equal(await field('From').inputValue(), '07:30');
+  assert.equal(await field('To').inputValue(), '08:30');
+  await field('Tag').selectOption('ART');
+  await fill('Event name', '[ART] Exhibition');
+  await field('Repeat').selectOption('weekly');
+  await fill('Occurrences', '2');
+  await fill('Notes', 'Bring supplies');
+  await field('Audience').selectOption('Staff and parents');
+  await fill('Parent title', 'Exhibition for families');
+  await fill('Parent details', 'Enter via Gate 2');
+  assert.equal(await field(hiddenLabel).isChecked(), false);
+  await click('Submit');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  assert.deepEqual(saves, [{ eventRequest: {
+    action: 'submit', start: '2027-01-04', end: '2027-01-04', from: '07:30', to: '08:30',
+    title: 'Exhibition', tag: 'ART', lane: 'Assembly', description: 'Bring supplies', venue: '',
+    audience: 'Staff and parents', parentText: 'Exhibition for families', parentDetails: 'Enter via Gate 2',
+    hidden: false, recurrence: { start: '2027-01-04', frequency: 'weekly', interval: 1, count: 2 },
+  } }]);
+  assert.deepEqual(errors, []);
+});
+
+test('Calendar editors review the suggestion and retain proposed category and tag on approval', async t => {
+  const initial = roleCalendar();
+  initial.years[2027].lanes.push('Assembly');
+  initial.years[2027].glossary = [{ tag: 'ART', active: true, meaning: 'Art' }];
+  const id = crypto.randomUUID();
+  initial.requests = [{
+    id, by: 'author@gsps.edu.sg', status: 'Pending', title: 'Exhibition', tag: 'ART', lane: 'Assembly', shift: 'PM_I',
+    start: '2027-01-04', end: '2027-01-04', from: '07:30', to: '08:30', description: 'Bring supplies',
+    recurrence: { start: '2027-01-04', frequency: 'weekly', interval: 1, count: 2 },
+  }];
+  const { page, click, field, saves, errors } = await boot('calendar', t, initial, 'power');
+  await calendarView(page, 'Submissions');
+  const summary = await page.locator('tbody').innerText();
+  assert.match(summary, /Bring supplies/);
+  assert.match(summary, /Every 1 week · 2 occurrences/);
+  await click('Add to draft');
+  assert.equal(await field('Category').inputValue(), 'Assembly');
+  assert.equal(await field('Tag').inputValue(), 'ART');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add to draft' }).click();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  assert.deepEqual(saves, [{ eventRequest: { action: 'accept', id, lane: 'Assembly', tag: 'ART', shift: '' } }]);
+  assert.deepEqual(errors, []);
+});
 
 test('Calendar toggles parent fields and exports parent details without editor notes', async (t) => {
   const { page, click, fill, field, errors } = await boot('calendar', t);

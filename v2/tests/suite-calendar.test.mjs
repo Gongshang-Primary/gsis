@@ -429,3 +429,78 @@ test('Today honours colour priority on screen while retaining the ordinary style
   assert.deepEqual(colours([psle,screen]),{'--calendar-today':screen.border});
   assert.deepEqual(colours([{...screen,active:false},psle]),{});
 });
+
+test('Staff propose a complete recurring event with review before draft and publication', () => {
+  const staff = { role: 'user', email: 'staff@example.test' };
+  const reviewer = { role: 'power', email: 'reviewer@example.test' };
+  const state = configured();
+  const year = state.years[2027];
+  year.published = snapshot(year);
+  const event = {
+    action: 'submit', start: '2027-02-01', end: '2027-02-01', from: '07:30', to: '08:30',
+    title: 'Suggested assembly', venue: 'Hall', description: 'Bring a pen.', lane: 'Assembly',
+    audience: 'Staff and parents', parentText: 'Assembly', parentDetails: 'Gate 1',
+    tag: 'EL', shift: 'PM_I', recurrence: { start: '2027-02-01', frequency: 'weekly', interval: 1, count: 2 },
+    id: 'fake', status: 'Approved', createdBy: 'fake', by: 'fake', lastEditedBy: 'fake', hidden: false,
+  };
+  const submit = changes => apply({ eventRequest: { ...event, ...changes } }, state, staff);
+  for (const invalid of [{ lane: 'Other' }, { tag: 'OLD' }, { shift: 'X' }, { hidden: 'true' },
+    { description: 'x'.repeat(2001) }, { recurrence: false }, { recurrence: { ...event.recurrence, count: -1 } },
+    { recurrence: { ...event.recurrence, frequency: 'daily' } }, { parentText: '' }]) {
+    assert.throws(() => submit(invalid), JSON.stringify(invalid));
+  }
+  const pending = submit({});
+  const request = pending.requests[0];
+  assert.equal(request.status, 'Pending');
+  assert.notEqual(request.id, event.id);
+  assert.equal(request.by, staff.email);
+  assert.equal(request.createdBy, undefined);
+  assert.equal(request.lastEditedBy, undefined);
+  assert.deepEqual(pending.years, state.years);
+  assert.deepEqual(view(pending, user).requests, []);
+  assert.equal(view(pending, staff).calendars, undefined);
+  assert.ok(view(pending, { role: 'parent-cal' }).calendars);
+  const accept = { eventRequest: { action: 'accept', id: request.id } };
+  assert.throws(() => apply(accept, pending, staff), /editor/);
+  assert.throws(() => apply({ publishYear: '2027', visible: true }, pending, staff), /editor/);
+  const changed = structuredClone(pending);
+  changed.years[2027].laneSchedule = { Assembly: { 2: { from: '', to: '' } } };
+  assert.throws(() => apply(accept, changed, reviewer), /unavailable/);
+  const accepted = apply(accept, pending, reviewer);
+  const proposed = accepted.years[2027].events.slice(1);
+  assert.deepEqual(proposed.map(e => e.start), ['2027-02-01', '2027-02-08']);
+  for (const added of proposed) {
+    for (const key of ['title', 'venue', 'description', 'lane', 'tag', 'shift', 'audience', 'parentText',
+      'parentDetails', 'recurrence', 'from', 'to', 'hidden']) assert.deepEqual(added[key], event[key]);
+    assert.equal(added.createdBy, staff.email);
+    assert.equal(added.lastEditedBy, reviewer.email);
+  }
+  assert.deepEqual(accepted.years[2027].published, year.published);
+  assert.equal(view(accepted, staff).years[2027].events.length, 1);
+});
+
+test('Draft attribution is server owned, preserves legacy unknowns and stays private on publication', () => {
+  const creator = { role: 'admin', email: 'creator@example.test' };
+  const editor = { role: 'power', email: 'editor@example.test' };
+  const state = create();
+  const next = structuredClone(state);
+  next.years[2027].events.push({ ...next.years[2027].events[0], id: crypto.randomUUID(), createdBy: 'fake' });
+  const saved = apply(next, state, creator);
+  const first = saved.years[2027].events[1];
+  assert.equal(first.createdBy, creator.email);
+  assert.equal(first.lastEditedBy, creator.email);
+  const edit = structuredClone(saved);
+  for (const e of edit.years[2027].events) Object.assign(e, { createdBy: 'fake', lastEditedBy: 'fake' });
+  edit.years[2027].events[0].title = 'Old event changed';
+  const updated = apply(edit, saved, editor);
+  assert.equal(updated.years[2027].events[0].createdBy, undefined);
+  assert.equal(updated.years[2027].events[0].lastEditedBy, editor.email);
+  assert.deepEqual(updated.years[2027].events[1], first);
+  edit.years[2027].events[1].title = 'New event changed';
+  const revised = apply(edit, updated, editor);
+  assert.equal(revised.years[2027].events[1].createdBy, creator.email);
+  assert.equal(revised.years[2027].events[1].lastEditedBy, editor.email);
+  const published = apply({ publishYear: '2027', visible: true }, revised, editor);
+  for (const projection of [published.years[2027].published, view(published, user), view(published, { role: 'parent-cal' })])
+    assert.doesNotMatch(JSON.stringify(projection), /createdBy|lastEditedBy|example\.test/);
+});

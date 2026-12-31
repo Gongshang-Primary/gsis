@@ -31,7 +31,8 @@ const command = (args, state = previous, actor = admin) => apply({ calendarContr
 
 test('Both default subscriptions match v0.9 and only admins may configure shared calendars', async () => {
   const legacy = await readFile(new URL('../../calendar-backend/Code.gs', import.meta.url), 'utf8');
-  const { calendars } = view(previous, user);
+  assert.equal(view(previous, user).calendars, undefined);
+  const { calendars } = view(previous, power);
   for (const t of Object.values(calendars)) {
     assert.ok(legacy.includes(t.id));
     assert.ok(legacy.includes(t.url));
@@ -46,7 +47,7 @@ test('Both default subscriptions match v0.9 and only admins may configure shared
   assert.throws(() => command({ ...changes, parent: calendars.school.id }));
   assert.throws(() => command({ ...changes, school: calendars.parent.url }));
   const next = command(changes);
-  assert.equal(view(next, user).calendars.parent.id, changes.parent);
+  assert.equal(view(next, power).calendars.parent.id, changes.parent);
   assert.deepEqual(next.years, previous.years);
 });
 test('Independent Google feed targets, locked settings, publication guard and batch history', () => {

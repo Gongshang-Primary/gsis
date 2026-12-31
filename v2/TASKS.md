@@ -168,3 +168,11 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | 233 | Calendar | In Events, find a date, event name or bracketed tag without matching case. | Local [Events search checks](RECOVERY-UAT.md#calendar-search) passed. |
 | 234 | Calendar | Offer the same search in Weekly view and keep each matching week intact. | Local [Weekly search checks](RECOVERY-UAT.md#calendar-search) passed. |
 | 235 | Calendar | Bring the first matching event into view in both grids and keep the search field focused. | Local [phone retest](RECOVERY-UAT.md#search-on-a-busy-day) passed. |
+
+## Calendar roles and diagnostics · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 236 | Calendar | Keep Stats, Parent publishing and Google calendars out of the standard menu. Offer the event form for suggestions and retain editorial review. | [Role checks](RECOVERY-UAT.md#calendar-access-and-submissions) pending. |
+| 237 | Calendar | Check staff and parent Google Calendar readiness, read access and differences without applying changes. | Ten Helper and two browser [diagnostics checks](RECOVERY-UAT.md#calendar-diagnostics) passed locally. |
+| 238 | Calendar | Show creator and last editor in Edit event. Show Not recorded for missing history. | [History checks](RECOVERY-UAT.md#event-history) pending. |
