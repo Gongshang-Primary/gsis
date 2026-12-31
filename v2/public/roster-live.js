@@ -40,6 +40,29 @@ export function rebaseChoice(base, draft, fresh, {date,id}) {
   return next;
 }
 
+// Only an exact revision match lets us retain the rest of the open plan.
+// An expired reservation may disappear when the teacher is marked absent.
+export function applyConfirmation(ctx,saved,date) {
+  const prior = ctx.data.days?.[date];
+  if (!prior || saved.confirmedDate !== date || saved.revision !== ctx.revision + 1 ||
+      !Array.isArray(saved.absences) || !Array.isArray(saved.timetableAbsences))
+    throw Error('Refresh Roster to review this confirmation.');
+  const day = {...prior,absences:saved.absences};
+  if (saved.peerReservations) day.peerReservations = saved.peerReservations;
+  else delete day.peerReservations;
+  ctx.data = {...ctx.data,days:{...ctx.data.days,[date]:day}};
+  ctx.timetableAbsences = [
+    ...(ctx.timetableAbsences || []).filter(row => row.date !== date),
+    ...saved.timetableAbsences,
+  ];
+  ctx.exchange = {...ctx.exchange};
+  if (saved.exchange?.[date]) ctx.exchange[date] = saved.exchange[date];
+  else delete ctx.exchange[date];
+  ctx.periodStarts = saved.periodStarts ?? ctx.periodStarts;
+  ctx.rosterWarning = saved.warning || '';
+  ctx.revision = saved.revision;
+}
+
 export function liveRoster(ctx,api,current) {
   let socket, timer, retry, latest=ctx.revision, delay=1000, refreshing=false;
   const idle = () => current()?.canRefresh?.() && !ctx.rosterSaving && !document.hidden &&

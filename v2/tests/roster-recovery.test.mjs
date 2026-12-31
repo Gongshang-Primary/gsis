@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runRecovery } from '../scripts/roster-recovery.mjs';
+import { Suite } from '../server/suite.mjs';
+import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { carryAcknowledgements } from '../server/suite-roster-ack.mjs';
+import { stapler, applyStapler } from '../server/roster-stapler.mjs';
+import { saveTimetable } from '../server/roster-public-timetable.mjs';
+import { captureDailyReport } from '../server/roster-daily-report.mjs';
+import { rememberBaseline } from '../server/roster-baselines.mjs';
+import { recordAllocationLogs } from '../server/roster-allocation-log.mjs';
+
+const date='2099-01-05', other='2099-01-06', now=Date.parse('2099-01-03T09:00:00+08:00');
+const admin={role:'admin',email:'example.admin@gsps.edu.sg'};
+const tool=fileURLToPath(new URL('../scripts/roster-recovery.mjs',import.meta.url));
+const marker='NEVER_PRINT_THIS_RECORD';
+
+function fixture(t, count=2, modify=()=>{}) {
+  const dir=mkdtempSync(join(tmpdir(),'roster-recovery-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const original=join(dir,'source.sqlite'), copy=join(dir,'backup.sqlite'), witness=join(dir,'manifest.json');
+  const db=new DatabaseSync(original);
+  try {
+    const sql={exec(query,...args) {
+      const rows=db.prepare(query).all(...args);
+      rows.toArray=()=>rows.slice();
+      return rows;
+    }};
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    db.exec("CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT);"+
+      "INSERT INTO suite_documents VALUES ('roster',0,'{}'),('calendar',91,'{}')");
+    const day=emptyDay(date);
+    day.staff=['First','Second'].map((name,i)=>({id:'t'+i,name,group:'EO',quota:'5',available:'1-12'}));
+    day.lessons=[{id:'l1',className:'4A',subject:'Art',venue:'Hall',teachers:['t0'],periods:'1-2'}];
+    day.absences=[{id:'a1',staff:'t0',periods:'1',note:marker}];
+    const reports=Array.from({length:count},(_,i)=>({
+      id:crypto.randomUUID(),date,email:'teacher'+i+'@gsps.edu.sg',by:admin.email,periods:[1],start:'',end:'',
+    }));
+    let data={days:{[date]:day,[other]:emptyDay(other)},runs:[],published:{},archive:[],
+      visibility:{},absenceCalendar:reports,onDuty:{[date]:[admin.email]}};
+    rememberBaseline(sql,admin,{date,week:'A',staffIds:['t0','t1']},data.days);
+    writeRoster(sql,data);
+    const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
+    const opened=action('acquire',{version:0,copyLessons:true});
+    const {token}=opened;
+    action('save',{version:0,token,lessons:opened.lessons});
+    action('confirm',{version:1,token});
+    data=applyStapler(sql,data,admin,{date,version:2,revision:0,token},0,now);
+    const applied=data.days[date];
+    applied.assignments=[{demandId:schedule(applied).demands[0].id,staffId:'t1',origin:'manual'}];
+    data.runs.push({id:crypto.randomUUID(),date,at:new Date(now).toISOString(),selections:[]});
+    for (const day of [date,other]) {
+      const rows=display(data.days[day]),record={id:crypto.randomUUID(),date:day,at:new Date(now).toISOString(),rows};
+      const next={...data,archive:[...data.archive,record],published:{...data.published,[day]:rows},
+        visibility:{...data.visibility,[day]:day===date}};
+      saveTimetable(sql,data,next);
+      captureDailyReport(sql,data,next,admin,now);
+      carryAcknowledgements(sql,data,next);
+      recordAllocationLogs(sql,data,next,admin,1,{});
+      data=next;
+    }
+    writeRoster(sql,data);
+    const id=data.archive[0].id;
+    sql.exec('INSERT INTO wa_ack VALUES(?,?,?)',id,'t1',now);
+    suite.run('roster','report',admin,{requestId:crypto.randomUUID(),revision:0,expectedActor:admin.email,
+      absenceEntry:{alias:admin.email,date:other,periods:[2]}});
+    for (const status of ['queued','sending','uncertain','rejected','delivered'])
+      sql.exec('INSERT INTO wa_jobs(id,status,payload) VALUES(?,?,?)',crypto.randomUUID(),status,marker);
+    sql.exec('INSERT INTO wa_retry VALUES(?,?,?,?)','retry','job',now,marker);
+    sql.exec('INSERT INTO wa_receipts VALUES(?,?,?,?,?)','provider',1,'sent',marker,now);
+    sql.exec('INSERT INTO stapler_locks VALUES(?,?,?,?)',other,admin.email,marker,now);
+    sql.exec('CREATE TABLE roster_external_links(digest TEXT,binding TEXT)');
+    sql.exec('INSERT INTO roster_external_links VALUES(?,?)','digest',marker);
+    db.exec("CREATE TABLE roster_slots(slot INTEGER PRIMARY KEY, target TEXT, outcome TEXT);"+
+      "INSERT INTO roster_slots VALUES (100,'2099-01-05','saved')");
+    modify(db,sql);
+  } finally {
+    db.close();
+  }
+  copyFileSync(original,copy);
+  const call=(...args)=>{
+    const result=spawnSync(process.execPath,[tool,...args],{encoding:'utf8',env:{TZ:'Asia/Singapore'}});
+    assert.doesNotMatch(result.stdout+result.stderr,/NEVER_PRINT_THIS_RECORD|@gsps|2099-01-0|teacher\d|private\.sqlite/);
+    return result;
+  };
+  const inspect=()=>call('inspect',original);
+  const seal=()=>{
+    const scanned=inspect();
+    assert.equal(scanned.status,0,scanned.stderr);
+    writeFileSync(witness,scanned.stdout,{mode:0o600});
+    return JSON.parse(scanned.stdout);
+  };
+  return {dir,original,copy,witness,inspect,seal,run:()=>call('rehearse',copy,witness)};
+}
+
+function stopped(result) {
+  assert.equal(result.status,1);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/Roster recovery stopped/);
+}
+
+test('Offline rehearsal restores a complete dated Roster and holds all dispatch material',t=>{
+  const f=fixture(t,511);
+  const before=readFileSync(f.original);
+  const manifest=f.seal();
+  assert.equal(manifest.tables.suite_documents.count,1);
+  assert.equal(manifest.tables.roster_absence_rows.count,512);
+  assert.equal(manifest.tables.roster_slots.count,1);
+  assert.equal(manifest.tables.wa_ack.count,1);
+  for (const name of ['wa_jobs','wa_retry','wa_receipts','stapler_locks','roster_external_links']) {
+    assert.ok(manifest.isolated[name].count);
+    assert.equal(manifest.tables[name],undefined);
+  }
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.deepEqual(report.jobsHeld,{queued:1,sending:1,uncertain:1,rejected:1,other:1});
+  assert.equal(report.rehearsalDispatchEnabled,false);
+  assert.equal(report.productionApproved,false);
+  assert.deepEqual(report.restore,{revision:1,days:2,assignments:1,runs:1,reports:512,receipts:1,storage:'indexed',
+    publications:2,visibleDays:1,hiddenDays:1,archivedTimetables:2,publicationsWithoutTimetable:0,
+    baselines:1,versions:3,appliedDays:1,inlineRehearsal:512,currentRoundTrip:true});
+  assert.deepEqual(readFileSync(f.original),before);
+  assert.deepEqual(readFileSync(f.copy),before);
+  assert.deepEqual(readdirSync(f.dir).sort(),['backup.sqlite','manifest.json','source.sqlite']);
+});
+
+test('Inline reports, earlier receipts, legacy STAPLER aliases and old notice manifests remain readable',t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    db.exec("UPDATE roster_report_receipts SET payload=json_extract(payload,'$.payload');"+
+      "UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex') WHERE part='index';"+
+      "DELETE FROM stapler_versions WHERE version=0; DELETE FROM stapler_chunks WHERE version=0");
+    const plan=JSON.parse(sql.exec('SELECT content FROM stapler_chunks WHERE version=1')[0].content);
+    for (const member of plan.members) sql.exec('INSERT INTO stapler_aliases VALUES(?,?,?)',date,member.id,member.alias);
+    delete plan.members;
+    plan.baseline=plan.lessons;
+    sql.exec('UPDATE stapler_chunks SET content=?',JSON.stringify(plan));
+  });
+  f.seal();
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).restore.storage,'inline');
+});
+
+test('Changed job payload or independent inventory blocks rehearsal before any restore',t=>{
+  const f=fixture(t);
+  const manifest=f.seal();
+  manifest.tables.suite_history.count++;
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  stopped(f.run());
+  f.seal();
+  const db=new DatabaseSync(f.copy);
+  db.exec("UPDATE wa_jobs SET payload='changed' WHERE status='queued'");
+  db.close();
+  const before=readFileSync(f.copy);
+  stopped(f.run());
+  assert.deepEqual(readFileSync(f.copy),before);
+});
+
+test('Reject missing witness, open WAL, new Roster tables and unsupported formats',t=>{
+  const f=fixture(t);
+  stopped(f.run());
+  writeFileSync(f.original+'-wal','x');
+  stopped(f.inspect());
+  rmSync(f.original+'-wal');
+  const db=new DatabaseSync(f.original);
+  db.exec('CREATE TABLE roster_future_jobs(secret TEXT)');
+  db.close();
+  stopped(f.inspect());
+  writeFileSync(f.original,'BEGIN; SELECT '+marker);
+  stopped(f.inspect());
+});
+
+for (const [name,query,step] of [
+  ['missing part',"DELETE FROM suite_roster_data WHERE part LIKE 'run/%'",'stored records'],
+  ['orphan part',"INSERT INTO suite_roster_data VALUES ('day/orphan',0,'{}')",'stored records'],
+  ['damaged indexed report key',"UPDATE roster_absence_rows SET id='wrong' WHERE rowid=1",'report identities'],
+  ['invalid assignment',"UPDATE suite_roster_data SET content=json_set(content,'$.assignments[0].staffId','missing') WHERE part='day/2099-01-05'",'day assignments'],
+  ['missing receipt audit',"DELETE FROM suite_history WHERE module='roster'",'audit and role'],
+  ['lost receipt',"DELETE FROM roster_report_receipts",'report identities'],
+  ['corrupt receipt',"UPDATE roster_report_receipts SET payload='NEVER_PRINT_THIS_RECORD'",'report identities'],
+  ['hidden snapshot drift',"UPDATE suite_roster_data SET content='[{}]' WHERE part='publish/2099-01-06'",'publications'],
+  ['unknown predecessor',"UPDATE roster_visible_prior SET prior='other'",'publications'],
+  ['orphan timetable',"UPDATE roster_public_timetables SET date='2099-01-04'",'publications'],
+  ['missing acknowledgement target',"UPDATE wa_ack SET publication='missing'",'publications'],
+  ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
+  ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
+  ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
+  ['STAPLER drift',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].subject','Changed') WHERE version=2",'baseline and STAPLER'],
+]) test('A matching witness cannot hide '+name,async t=>{
+  const f=fixture(t,name==='damaged indexed report key'?511:2,db=>db.exec(query));
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const before=readFileSync(f.copy);
+  await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),new RegExp('Roster recovery stopped at '+step));
+  assert.deepEqual(readFileSync(f.copy),before);
+});

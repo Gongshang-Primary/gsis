@@ -85,3 +85,20 @@ export function reportAbsence(sql, user, body, revision) {
   }
   return { revision: revision+1, applied: revision+1, rows: visibleRows(data), [reportAudience]:audience };
 }
+
+// Only return evidence of the signed in actor's own writes. The report can
+// since have changed, and the actor may no longer have access to its contents.
+export function reportReceipts(sql, user, {pending}) {
+  if (pending != null && !uuid(pending)) throw new Problem('Invalid receipt reference.');
+  const [exists]=sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_report_receipts'");
+  if (!exists) return {recent:[],matched:null};
+  const [match]=pending
+    ? sql.exec('SELECT revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,pending)
+    : [];
+  const recent=Array.from(sql.exec(`SELECT h.revision,h.at,h.action
+    FROM roster_report_receipts r JOIN suite_history h
+      ON h.module='roster' AND h.revision=r.revision AND h.actor=r.actor
+    WHERE r.actor=? AND h.action IN ('Report absence','Edit report','Cancel report')
+    ORDER BY h.revision DESC LIMIT 20`,user.email));
+  return {recent,matched:match?.revision ?? null};
+}

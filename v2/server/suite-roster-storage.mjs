@@ -168,10 +168,14 @@ export function visiblePredecessor(sql,date,publication) {
   const [edge] = sql.exec('SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?', publication, date);
   if (!edge) return undefined;
   if (!edge.prior) return [];
-  const rows = new Map(), key = 'snapshot/' + edge.prior;
+  return publicationRows(sql,date,edge.prior);
+}
+
+export function publicationRows(sql,date,id) {
+  const rows = new Map(), key = 'snapshot/' + id;
   readChunks(sql, rows, [key]);
   const prior = JSON.parse(rows.get(key)?.join('') || 'null');
-  if (prior?.id !== edge.prior || prior.date !== date || !Array.isArray(prior.rows))
+  if (prior?.id !== id || prior.date !== date || !Array.isArray(prior.rows))
     throw Error('Check the previous visible publication before messaging.');
   return prior.rows;
 }
@@ -190,6 +194,7 @@ export function noticeRoster(sql, from, until, headersOnly = false) {
   const { latest, runs } = index.noticeIndex;
   const data = {
     visibility: index.other.visibility,
+    customInstructions: index.other.customInstructions,
     ...(index.other.exchange ? {exchange: index.other.exchange} : {}),
     onDuty: index.other.onDuty,
     archive: Object.values(latest),
@@ -253,6 +258,49 @@ function manifest(sql) {
     days: [], published: [], runs: [], noticeIndex: {latest:{},runs:[]}, other: {},
   };
   return {index,write:writer(sql,records)};
+}
+
+// Confirming a report only appends a timetable absence to the selected draft.
+// Keep the complete manifest private. In particular, never pass this partial
+// calendar to writeRoster, which would remove every other date.
+export function confirmationDay(sql,date) {
+  const {index,write} = manifest(sql);
+  const dates = index.noticeIndex?.absenceDates;
+  // Fall back to the full reader for older manifests without a date index.
+  if (!Array.isArray(dates) || !index.noticeIndex.latest || !index.days.includes(date)) return null;
+  const key = 'day/' + date, publication = 'publish/' + date;
+  const published = index.published.includes(date);
+  const records = new Map();
+  readChunks(sql,records,published ? [key,publication] : [key]);
+  const load = part => {
+    if (!records.has(part)) throw Error('Incomplete Roster storage.');
+    return JSON.parse(records.get(part).join(''));
+  };
+  const days = { [date]:load(key) };
+  if (days[date]?.date !== date) throw Error('Check the Roster date.');
+  appliedDates(sql,days);
+  const latest = index.noticeIndex.latest[date];
+  const absenceCalendar = indexedCalendar(sql,index,null,date) ??
+    (index.other.absenceCalendar || []).filter(row => row.date === date);
+  return {
+    date,
+    data: {
+      ...index.other,
+      absenceCalendar,
+      days,
+      published: published ? { [date]:load(publication) } : {},
+      // The notification link needs the current publication identity only.
+      archive: latest ? [latest] : [],
+    },
+    save(day) {
+      if (day?.date !== date || !day.absences?.length) throw Error('Invalid Roster confirmation.');
+      writer(sql,records)(key,day);
+      if (!dates.includes(date)) {
+        dates.push(date);
+        write('index',index);
+      }
+    },
+  };
 }
 
 // Candidate checks require every report on the selected date, even when

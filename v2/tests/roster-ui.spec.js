@@ -42,6 +42,13 @@ async function open(page, role, suffix) {
       const summary = 'Cancelled P2 Art 3A';
       const review = {staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary};
       ctx.whatsapp = async (op,body) => {
+        if (op === 'publicationPreview') {
+          window.preview = body;
+          return {
+            release:{id:'review-id',noticeMode:body.mode}, messages:[review],
+            skipped:[{name:'Example C',reason:'Earlier notice · uncertain'}],
+          };
+        }
         if (op === 'dailyNotices') return { enabled:true, publication:'release', knownRelease:true,
           messages:[{id:'b',name:review.name,recipient:review.recipient,summary,review,
             periods:[],canSend:true,status:'No send recorded'},
@@ -127,3 +134,37 @@ test('Daily Notify reviews only unsent changes, including the last cancelled dut
   }]);
   expect(errors).toEqual([]);
 });
+
+for (const mode of ['changed','all','quiet']) {
+  test('Publish relief reviews ' + mode + ' on a phone before making anything visible', async ({page}) => {
+    await page.setViewportSize({width:360,height:780});
+    const errors = await open(page,'admin','#dailyNotify');
+    await page.getByRole('button',{name:'Publish',exact:true}).click();
+    const choose=page.getByRole('dialog',{name:'Publish relief'});
+    const audience=choose.getByLabel('WhatsApp for this publication');
+    await expect(audience).toHaveValue('changed');
+    await audience.selectOption(mode);
+    await choose.getByRole('button',{name:'Review publication'}).click();
+    const review=page.getByRole('dialog',{name:'Review publication'});
+    await expect(review).toContainText(date);
+    await expect(review).toContainText('editor names');
+    expect(await page.evaluate(()=>window.writes)).toEqual([]);
+    if (mode === 'quiet') {
+      await expect(review).toContainText('No WhatsApp');
+      expect(await page.evaluate(()=>window.preview)).toBeUndefined();
+    } else {
+      await expect(review).toContainText('Example B · •••• 9999');
+      await expect(review).toContainText('Cancelled P2 Art 3A');
+      await expect(review).toContainText('Earlier notice · uncertain');
+      expect(await page.evaluate(()=>window.preview)).toEqual({date,mode});
+    }
+    expect(await review.evaluate(d=>d.scrollWidth <= d.clientWidth+1)).toBe(true);
+    await review.getByRole('button',{name:mode==='quiet'?'Publish quietly':'Publish and queue 1'}).click();
+    await expect(review).toHaveCount(0);
+    const [saved]=await page.evaluate(()=>window.writes);
+    expect(saved.archive).toHaveLength(1);
+    expect(saved.archive[0]).toMatchObject({noticeMode:mode,date,id:mode==='quiet'?expect.any(String):'review-id'});
+    expect(JSON.stringify(saved)).not.toContain('9999');
+    expect(errors).toEqual([]);
+  });
+}

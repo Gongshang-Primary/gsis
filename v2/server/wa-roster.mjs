@@ -267,7 +267,10 @@ function publication(c, o) {
     const after = sorted(rows.filter((r) => r.coverStaffId === id));
     const removed = before.filter((r) => !after.some((b) => rowKey(b) === rowKey(r)));
     const added = after.filter((r) => !before.some((b) => rowKey(b) === rowKey(r)));
-    if (!removed.length && !added.length) continue;
+    if (!removed.length && !added.length) {
+      if (!o.includeUnchanged?.has(id)) continue;
+      added.push(...after);
+    }
     const first = added
       .map((r) => startFor(r, date, starts))
       .filter((at) => at > now)
@@ -752,7 +755,7 @@ export function rosterNotices(options) {
   else if (['publish', 'published', 'resend'].includes(mode)) publication(c, options);
   else if (mode === 'diff') {
     if (
-      c.latest?.id &&
+      !options.skipPublication && c.latest?.id &&
       (!c.previous.visibility?.[c.date] || !c.previous.archive?.some((r) => r.id === c.latest.id))
     )
       publication(c, options);

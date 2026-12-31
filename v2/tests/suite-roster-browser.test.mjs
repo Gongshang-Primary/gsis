@@ -100,7 +100,10 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   await click('Daily Notify');
   assert.equal(await page.getByRole('button', { name: 'Assign', exact: true }).count(), 0);
   await click('Publish');
-  await confirm('Publish');
+  await field('WhatsApp for this publication').selectOption('quiet');
+  await click('Review publication');
+  await confirm('Publish quietly');
+  assert.equal(doc.archive.at(-1).noticeMode,'quiet');
   await click('Home');
   await click('Allocation log');
   assert.equal(await page.locator('tbody tr').count(), 2);

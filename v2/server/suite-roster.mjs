@@ -674,6 +674,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     requireThat(
       /^[a-f0-9-]{36}$/.test(latest.id) &&
         !old.some((v) => v.id === latest.id) &&
+        (latest.noticeMode === undefined || (['quiet','changed','all'].includes(latest.noticeMode) &&
+          next.visibility?.[latest.date] === true)) &&
         new Date(latest.at).toISOString() === latest.at &&
         canPublish(user, previous, latest.date) &&
         days[latest.date] &&

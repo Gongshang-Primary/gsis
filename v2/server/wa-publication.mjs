@@ -1,0 +1,137 @@
+// A release review is private to this Durable Object. The server chooses all
+// destinations and content. A restart, stale preview or intervening edit requires
+// a fresh review. Only the released snapshot and its mode enter Roster history.
+import { display } from '../public/suite-roster-policy.js';
+import { Problem } from './classes.mjs';
+import { duties, lastVisible, publishedRules } from './suite-roster-ack.mjs';
+import { templateFor } from './wa-catalog.mjs';
+import { directionNotices, rosterNotices } from './wa-roster.mjs';
+
+const reviews = new WeakMap();
+const stale = () => new Problem('The publication or WhatsApp review changed. Review the recipients again.',409);
+const automaticKey = (date,id,staff) =>
+  ['roster',date,'publication:' + id,staff].map(encodeURIComponent).join(':');
+
+export function dutyReceipt(sql,date,id,staff,publication=id) {
+  // An assignment and a separate instruction can both have receipts. An
+  // accepted message must never cover up a pending or uncertain submission.
+  const [row] = sql.exec(
+    `SELECT status,recipient FROM wa_jobs WHERE id IN (?,?,?,?)
+     ORDER BY status IN ('uncertain','sending','queued','rejected') DESC,at DESC,rowid DESC LIMIT 1`,
+    'manual:' + id + ':' + staff, automaticKey(date,id,staff),
+    ['roster',date,'directions:' + id,staff].map(encodeURIComponent).join(':'),
+    'manual:' + publication + ':' + staff,
+  );
+  return row;
+}
+
+export function noticeSummary(job) {
+  const fields = job?.fields;
+  return fields && (fields.change_details || fields.changed_or_cancelled_duties ||
+    fields.lessons_periods_venues || fields.lesson_period_start_venue);
+}
+
+function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
+  const {id,date,rows,noticeMode} = record;
+  const prior = lastVisible(sql,previous,date);
+  const rules = (previous.customInstructions || []).filter(r=>r.enabled);
+  const earlier = publishedRules(sql,prior.id);
+  const before = duties(prior.rows,earlier), after = duties(rows,rules);
+  // A changed instruction already has its own alert. Do not manufacture a
+  // second assignment notice when the teacher's cover itself is unchanged.
+  const includeUnchanged = new Set();
+  if (noticeMode === 'all') for (const [staff,signature] of after)
+    if (before.get(staff) === signature) includeUnchanged.add(staff);
+  const acknowledged = new Set(prior.id
+    ? [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?',prior.id)].map(r=>r.staff) : []);
+  const names = new Map([...prior.rows,...rows].map(r=>[r.coverStaffId,r.cover]));
+  const messages = [], skipped = [], jobs = [], templates = [];
+  const options = {
+    ...prefs.timing, now, date, contacts,
+    data:{published:{[date]:rows},archive:[record],visibility:{[date]:true}},
+    previous:{published:{[date]:prior.rows}},
+    onBlocked: ({id}) => skipped.push({name:names.get(id),reason:'Check contact or shared number'}),
+  };
+  const candidates = [
+    ...rosterNotices({...options,mode:'publish',includeUnchanged}),
+    ...directionNotices(options,rules,earlier),
+  ];
+  for (const job of candidates) {
+    const {recipient,fields,templateKey,ruleKey} = job;
+    const {name,id:staff} = recipient;
+    // A quiet publication can leave unchanged duties without any receipt.
+    // Give their first bulk notice the original duty key so another release
+    // cannot lose track of a pending or uncertain provider response.
+    let reason;
+    if (!prefs.enabled.includes(ruleKey || templateKey)) reason = 'Category off';
+    else if (includeUnchanged.has(staff)) {
+      const origin = prior.origins.get(staff)?.id || prior.id;
+      const priorJob = dutyReceipt(sql,date,origin,staff,prior.id);
+      if (acknowledged.has(staff)) reason = 'Acknowledged';
+      else if (priorJob) reason = 'Earlier notice · ' + priorJob.status;
+      else job.key = automaticKey(date,origin,staff);
+    }
+    if (!reason) {
+      try { templates.push(templateFor(templateKey,fields,catalog)); }
+      catch (error) { reason = error.message; }
+    }
+    if (reason) {
+      skipped.push({name,reason});
+      continue;
+    }
+    const summary = noticeSummary(job);
+    messages.push({name,recipient:masked(recipient.mobile),summary,template:ruleKey || templateKey});
+    jobs.push(job);
+  }
+  const [connection] = sql.exec('SELECT generation FROM wa_connection WHERE id=1');
+  const identity = JSON.stringify([
+    actor,date,noticeMode,connection?.generation,prior.id,previous.visibility?.[date],rows,rules,prefs.revision,templates,skipped,
+    jobs.map(job=>[job.key,job.recipient,job.templateKey,job.fields,job.ruleKey,job.expiresAt]),
+  ]);
+  return {jobs,identity,messages,skipped};
+}
+
+export function previewPublication(sql,previous,date,mode,actor,now,settings) {
+  if (!['all','changed'].includes(mode)) throw new Problem('Choose a publication audience.');
+  const day = previous.days?.[date];
+  if (!day) throw new Problem('Save this day before reviewing WhatsApp notices.',409);
+  const release = {id:crypto.randomUUID(),noticeMode:mode};
+  const record = {...release,date,rows:display(day)};
+  const {identity,messages,skipped} = plan(sql,previous,record,actor,now,settings);
+  let saved = reviews.get(sql);
+  if (!saved) reviews.set(sql,saved=new Map());
+  let size = identity.length;
+  for (const [key,entry] of saved) {
+    if (now >= entry.until) saved.delete(key);
+    else size += entry.identity.length;
+  }
+  while (saved.size && (size > 4000000 || saved.size >= 64)) {
+    const [key,entry] = saved.entries().next().value;
+    size -= entry.identity.length;
+    saved.delete(key);
+  }
+  saved.set(release.id,{identity,until:now+300000});
+  return {release,messages,skipped};
+}
+
+// Called synchronously inside the source save transaction, before advancing
+// acknowledgement origins. Never trust a submitted phone, job or recipient list.
+export function reviewedPublication(sql,previous,record,actor,now,settings) {
+  if (record.noticeMode === 'quiet') return [];
+  const review = reviews.get(sql)?.get(record.id);
+  if (!review || now >= review.until || !settings) throw stale();
+  const {identity,jobs} = plan(sql,previous,record,actor,now,settings);
+  if (identity !== review.identity) throw stale();
+  return jobs;
+}
+
+// Cancellation has to happen on hide. Dequeue validation alone misses a
+// hide followed by a quick reveal. Preserve in-flight and uncertain receipts.
+export function cancelHiddenNotices(sql,previous,data) {
+  for (const date of Object.keys(previous.visibility || {})) {
+    if (previous.visibility[date] !== true || data.visibility?.[date] === true) continue;
+    sql.exec("UPDATE wa_jobs SET status='cancelled', detail='Roster hidden.', payload=NULL " +
+      "WHERE status='queued' AND json_extract(payload,'$.date')=? AND json_extract(payload,'$.publication') IS NOT NULL",date);
+    sql.exec("DELETE FROM wa_retry WHERE json_extract(payload,'$.date')=? AND json_extract(payload,'$.publication') IS NOT NULL",date);
+  }
+}

@@ -291,3 +291,26 @@ test('An absence update does not resend 60 published days or two historical snap
     assert.ok(bytes(delta)<1000 && bytes(full)>100000);
   }
 });
+
+test('Only the submitting account can check receipt numbers after reconnecting. A receipt never reveals a report.',t=>{
+  const {command,db}=fixture(t);
+  const user=actor('reporter'), second=actor('observer'), requestId=crypto.randomUUID();
+  assert.deepEqual(command(user,'report-receipts',{}),{recent:[],matched:null});
+  assert.throws(()=>command(user,'report-receipts',{pending:'bad'}),/receipt/);
+  const absenceEntry={alias:'reporter',date,periods:[3]};
+  const original={requestId,revision:0,absenceEntry};
+  const result=command(user,'report',original);
+  command(user,'report',original);
+  const row=result.rows[0];
+  command(user,'report',{revision:1,requestId:crypto.randomUUID(),absenceEntry:{id:row.id,cancel:true},before:row});
+  const receipts=command(user,'report-receipts',{pending:requestId});
+  assert.equal(receipts.matched,1);
+  assert.deepEqual(receipts.recent.map(r=>[r.revision,r.action]),[[2,'Cancel report'],[1,'Report absence']]);
+  assert.ok(receipts.recent.every(r=>Number.isSafeInteger(r.at)));
+  assert.doesNotMatch(JSON.stringify(receipts),/Private|reporter|@|payload|period|request|alias/);
+  for (const other of [admin,second]) {
+    assert.deepEqual(command(other,'report-receipts',{pending:requestId}),{recent:[],matched:null});
+    assert.throws(()=>command(other,'report-receipts',{expectedActor:user.email}),{status:403});
+  }
+  assert.equal(db.prepare("SELECT revision FROM suite_documents WHERE module='roster'").get().revision,2);
+});

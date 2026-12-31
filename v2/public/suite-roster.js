@@ -339,7 +339,8 @@ export function mount(root, ctx) {
       next.published[day.date] = rows;
       (next.visibility ??= {})[day.date] = true;
       (next.archive ??= []).push({
-        id: id(),
+        id: publication.id,
+        noticeMode: publication.noticeMode,
         date: day.date,
         at: new Date().toISOString(),
         rows,
@@ -776,6 +777,71 @@ export function mount(root, ctx) {
       ),
     );
   }
+  function publishRelief(day) {
+    const target = day.date;
+    const check = () => requireThat(
+      !destroyed && date === target && canPublish(target) && JSON.stringify(day) === JSON.stringify(dayAt()),
+      'This day changed. Refresh and review relief again.',
+    );
+    const dialog = modal('Publish relief');
+    const choices = [
+      ['changed', 'Changed duties and cancellations'],
+      ['all', 'All eligible teachers'],
+      ['quiet', 'Quiet · no release notices'],
+    ];
+    const hint = el('p', '', 'hint');
+    const describe = mode => {
+      hint.textContent = {
+        changed:'Compare with the last roster staff could see. Include teachers who lost all cover.',
+        all:'Include unchanged duties with no notice recorded. Review resends individually in Daily Notify.',
+        quiet:'Staff can see the roster. Scheduled reminders and other alerts keep their settings.',
+      }[mode];
+    };
+    const label = el('label', 'WhatsApp for this publication');
+    const audience = pick(label.textContent, choices, target < today() ? 'quiet' : 'changed', describe);
+    describe(audience.value);
+    label.append(audience);
+    dialog.add(el('strong', target),label,hint);
+    dialog.submit('Review publication', async () => {
+      check();
+      const mode = audience.value;
+      const {release,messages,skipped} = mode === 'quiet'
+        ? {release:{id:id(),noticeMode:mode},messages:[],skipped:[]}
+        : await ctx.whatsapp('publicationPreview',{date:target,mode});
+      check();
+      requireThat(release?.noticeMode === mode && release.id && mode === audience.value,
+        'Your choice changed. Review the publication again.');
+      const review = modal('Review publication', true);
+      const count = messages.length;
+      review.add(
+        el('strong',target + ' · ' + audience.selectedOptions[0].text),
+        el('p','Staff will see the timetable, cover and allocation log, including editor names and reasons. Shared files remain accessible after hiding the roster.'),
+        el('strong', count ? count + (count === 1 ? ' WhatsApp message' : ' WhatsApp messages') : 'No WhatsApp notices for this release.'),
+      );
+      if (count || skipped.length) {
+        const list = el('div',null,'daily-messages');
+        for (const item of messages) {
+          const row = el('div');
+          row.append(el('strong',item.name + ' · ' + item.recipient),el('span',item.summary));
+          list.append(row);
+        }
+        if (skipped.length) list.append(el('h3','Excluded from this send'));
+        for (const item of skipped) {
+          const row = el('div');
+          row.append(el('strong',item.name),el('span',item.reason));
+          list.append(row);
+        }
+        review.add(list);
+      }
+      review.submit(count ? 'Publish and queue ' + count : 'Publish quietly', async () => {
+        check();
+        await save(day,null,release);
+        ctx.status('Published ' + target + (count ? ' · Queued ' + count + '. Check WhatsApp status for delivery.' : ' · No release notices.'));
+      });
+      review.show();
+    });
+    dialog.show();
+  }
   async function reviewMessages(targetDate) {
     try {
       const { messages, publication, enabled, knownRelease } = await ctx.whatsapp('dailyNotices', {
@@ -791,6 +857,10 @@ export function mount(root, ctx) {
             : 'Dispatch is off. Published duties only.',
         ),
       );
+      if (messages.some(item=>item.status === 'uncertain'))
+        dialog.add(el('p','Delivery is uncertain. Check with the provider before contacting that teacher again.', 'hint'));
+      if (messages.some(item=>item.status === 'cancelled'))
+        dialog.add(el('p','Cancelled notices stay off. Review the teacher and current duties before sending an individual message.', 'hint'));
       const reviews = messages.flatMap(item => item.review ? [item.review] : []);
       if (reviews.length) {
         dialog.add(button('Review unsent changes (' + reviews.length + ')', () => {
@@ -837,7 +907,7 @@ export function mount(root, ctx) {
                   'p',
                   'Previous status · ' +
                     item.status +
-                    '. This sends one WhatsApp message. Only one manual send per teacher per publication.',
+                    '. This sends one WhatsApp message. Only one manual send for these duties.',
                 ),
               );
               confirm.submit('Send WhatsApp', async () => {
@@ -1529,22 +1599,7 @@ export function mount(root, ctx) {
         button('Copy day', () => copyDialog(ctx.data, day, save, admin && !offline)),
       );
     }
-    ui.tools.append(
-      ...(!offline && canPublish()
-        ? [
-            button('Publish', () =>
-              confirmAction(
-                'Publish relief',
-                'Show the timetable and relief assignments for ' +
-                  date +
-                  ' and its allocation log, including editor names and reasons, to school staff? Enabled WhatsApp alerts may be queued. Shared files remain accessible after hiding the roster.',
-                'Publish',
-                () => save(day, null, true),
-              ),
-            ),
-          ]
-        : []),
-    );
+    if (!offline && canPublish()) ui.tools.append(button('Publish', () => publishRelief(day)));
     if (!offline && canPublish() && ctx.data.published?.[date]) {
       const label = visible() ? 'Hide roster' : 'Show roster';
       ui.tools.append(
@@ -1552,8 +1607,8 @@ export function mount(root, ctx) {
           confirmAction(
             label,
             visible()
-              ? 'Hide this published date from school users? Existing Drive exports remain accessible.'
-              : 'Show the last published version to the school? Unpublished edits remain private.',
+              ? 'Hide this roster and cancel queued notices? Messages already in progress may arrive. Shared files remain accessible.'
+              : 'Show the last publication? Draft edits stay private. Cancelled notices will not restart.',
             label,
             async () => {
               const next = data();

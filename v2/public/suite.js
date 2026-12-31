@@ -59,7 +59,7 @@ async function start() {
   const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
-  let report, rebaseChoice;
+  let report, rebaseChoice, applyConfirmation;
   const ctx = {
     ...state,
     state,
@@ -77,7 +77,10 @@ async function start() {
       try {
         if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
         if (ctx.brief) throw Error('Open the full timetable before saving changes.');
-        const send = (revision,data) => api('save',{expectedActor:user.email,revision,data});
+        const send = (revision,data) => api('save',{
+          expectedActor:user.email,revision,data,
+          ...(roster && data.confirmRelief ? {confirmationPatch:true,expectedRole:user.role} : {}),
+        });
         let saved;
         try { saved = await send(ctx.revision,data); }
         catch (error) {
@@ -87,6 +90,11 @@ async function start() {
           const merged = rebaseChoice(ctx.data,data,fresh.data,choice);
           if (!merged) throw Error('This duty or timetable changed. Refresh and compare before assigning.');
           saved = await send(fresh.revision,merged);
+        }
+        if (roster && saved.confirmedDate) {
+          applyConfirmation(ctx,saved,data.confirmRelief?.date);
+          status('Saved');
+          return;
         }
         ctx.data = saved.data;
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
@@ -176,8 +184,10 @@ async function start() {
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
+    ctx.reportReceipts = pending => api('report-receipts',{expectedActor:user.email,pending});
     const live = await import('./roster-live.js');
     rebaseChoice = live.rebaseChoice;
+    applyConfirmation = live.applyConfirmation;
     if ('WebSocket' in window) live.liveRoster(ctx, api, () => page);
   }
   if (app === 'calendar') {
