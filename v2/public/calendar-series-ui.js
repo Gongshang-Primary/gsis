@@ -12,7 +12,7 @@ export const scopes = [['one', 'This occurrence'], ['all', 'Entire series']];
 export function repeatEditor(inputs, events, year, row) {
   const { start, end } = inputs;
   const rule = row?.recurrence;
-  const anchor = inputs.title.closest('label');
+  const anchor = inputs.lane.closest('label');
   const field = (name, input) => {
     const label = el('label', name);
     label.append(input);
@@ -32,6 +32,7 @@ export function repeatEditor(inputs, events, year, row) {
   }
   const frequency = field('Repeat', pick('Repeat',
     rule ? patterns : [['none', 'Does not repeat'], ...patterns], rule?.frequency || 'none'));
+  frequency.closest('label').classList.add('cal-frequency');
   const interval = numeric('Every', rule?.interval ?? 1);
   interval.setAttribute('aria-label', 'Every');
   const days = el('div', null, 'cal-recurrence cal-recurrence-days');

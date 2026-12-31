@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+const hiddenLabel = 'Keep hidden from general staff? Usually used for tentative planning.';
 const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
@@ -46,12 +47,14 @@ const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false)
   return { page, click, field, fill, errors, calls, saves };
 };
 test('Calendar can create, save, publish and switch views', async (t) => {
-  const { page, click, fill, errors } = await boot('calendar', t);
+  const { page, click, field, fill, errors } = await boot('calendar', t);
   await page.getByLabel('Week containing', { exact: true }).waitFor();
   assert.equal(await page.locator('main').getAttribute('data-view'), 'weeks');
   await calendarView(page, 'Events');
   await click('Add event');
-  await fill('Event', 'Staff meeting');
+  assert.equal(await field(hiddenLabel).isChecked(), true);
+  await field(hiddenLabel).uncheck();
+  await fill('Event name', 'Staff meeting');
   await click('Apply changes');
   await click('Save');
   await click('Publish');
@@ -60,7 +63,8 @@ test('Calendar can create, save, publish and switch views', async (t) => {
   assert.match(await page.locator('tbody').innerText(), /Staff meeting/);
   await calendarView(page, 'Events');
   await click('Edit');
-  await fill('Event', 'Revised meeting');
+  assert.equal(await field(hiddenLabel).isChecked(), false);
+  await fill('Event name', 'Revised meeting');
   await fill('Notes', 'Meet in the hall.');
   await click('Apply changes');
   await click('Save');
@@ -161,13 +165,15 @@ test('Calendar repeats on selected days and edits one occurrence or the whole se
   const dialog = page.locator('dialog[open]');
   await click('Add event');
   await fill('Date', date(0));
-  await fill('Event', 'Training');
+  assert.equal(await field(hiddenLabel).isChecked(), true);
+  await fill('Event name', 'Training');
   await field('Repeat').selectOption('custom');
   await field('Wednesday').check();
   await field('Ends').selectOption('until');
   await fill('End date', date(9));
   await click('Apply changes');
   assert.equal(await page.locator('.cal-event').count(), 4);
+  assert.equal(await page.locator('.cal-event').filter({ hasText: 'Hidden from publication' }).count(), 4);
   assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).isDisabled(), true);
   await card(2).click();
   assert.equal(await dialog.getByLabel('Edit', { exact: true }).inputValue(), 'one');
@@ -178,7 +184,7 @@ test('Calendar repeats on selected days and edits one occurrence or the whole se
   await card(9).click();
   await dialog.getByLabel('Edit', { exact: true }).selectOption('all');
   assert.equal(await field('Series start').inputValue(), date(0));
-  await fill('Event', 'Workshop');
+  await fill('Event name', 'Workshop');
   await field('Ends').selectOption('count');
   await fill('Occurrences', '5');
   await click('Apply changes');
@@ -349,7 +355,8 @@ test('Calendar toggles parent fields and exports parent details without editor n
   await click('Add event');
   assert.equal(await field('Parent details').isVisible(), false);
   await field('Audience').selectOption('Staff and parents');
-  await fill('Event', 'Internal scheduling');
+  await field(hiddenLabel).uncheck();
+  await fill('Event name', 'Internal scheduling');
   await fill('Parent title', 'Parent assembly');
   await fill('Parent details', 'Arrive by 8 am.\nUse Gate 3.');
   assert.equal(await field('Notes').getAttribute('placeholder'), "Text here will be sync to Google Calendar's event description");
@@ -391,16 +398,17 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   const year = await field('Calendar year').inputValue();
   const rows = page.locator('tbody tr');
   assert.equal(await rows.count(), new Date(Date.UTC(+year, 1, 29)).getUTCMonth() === 1 ? 366 : 365);
-  await fill('Find date', '01/03');
+  await fill('Find date or event', '01/03');
   assert.equal(await rows.count(), 1);
   await click('Add · ' + year + '-03-01 · Assembly');
   assert.equal(await field('Date').inputValue(), year + '-03-01');
   assert.equal(await field('Category').inputValue(), 'Assembly');
   await fill('Until', year + '-03-02');
-  await fill('Event', 'Reading week');
+  await field(hiddenLabel).uncheck();
+  await fill('Event name', 'Reading week');
   await fill('Notes', 'Book microphones');
   await click('Apply changes');
-  await fill('Find date', '03/' + year);
+  await fill('Find date or event', '03/' + year);
   assert.equal(await rows.count(), 31);
   assert.equal(await page.getByText('Reading week', { exact: true }).count(), 2);
   await page
@@ -491,8 +499,8 @@ test('an editor can hide and restore an event without deleting it', async (t) =>
   const { page, click, fill, field, errors } = await boot('calendar', t);
   await calendarView(page, 'Events');
   await click('Add event');
-  await fill('Event', 'Tentative assembly');
-  await field('Keep hidden from publication').check();
+  await fill('Event name', 'Tentative assembly');
+  assert.equal(await field(hiddenLabel).isChecked(), true);
   await click('Apply changes');
   await click('Save');
   await click('Publish');
@@ -501,7 +509,8 @@ test('an editor can hide and restore an event without deleting it', async (t) =>
   assert.doesNotMatch(await page.locator('tbody').innerText(), /Tentative assembly/);
   await calendarView(page, 'Events');
   await click('Edit');
-  await field('Keep hidden from publication').uncheck();
+  assert.equal(await field(hiddenLabel).isChecked(), true);
+  await field(hiddenLabel).uncheck();
   await click('Apply changes');
   await click('Save');
   await click('Publish changes');
@@ -535,7 +544,7 @@ test('Parent Calendar can include and remove a parent entry without changing the
     'Publish', 'Publish changes', 'Hide from teachers', 'Sync staff', 'Sync parent', 'New year', 'Year setup']);
   await calendarView(page, 'Parent publishing');
   await click('No');
-  for (const label of ['Event', 'Planning notes', 'Date', 'Venue']) assert.equal(await field(label).count(), 0);
+  for (const label of ['Event', 'Event name', 'Notes', 'Planning notes', 'Date', 'Venue']) assert.equal(await field(label).count(), 0);
   await fill('Parent title', 'Family meeting');
   await fill('Parent details', 'Please arrive early');
   await click('Apply changes');
@@ -563,14 +572,14 @@ test('Calendar Power User can manage school and parent entries and publish witho
   const { page, click, fill, saves, calls, errors } = await boot('calendar', t, roleCalendar(), 'power');
   await calendarView(page, 'Events');
   await click('Add event');
-  await fill('Event', 'Temporary activity');
+  await fill('Event name', 'Temporary activity');
   await click('Apply changes');
   await click('List');
   const row = page.locator('tbody tr').filter({ hasText: 'Temporary activity' });
   await row.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await click('Edit');
-  await fill('Event', 'Revised meeting');
+  await fill('Event name', 'Revised meeting');
   await fill('Notes', 'Meet in the hall.');
   await click('Apply changes');
   await calendarView(page, 'Parent publishing');
@@ -723,6 +732,7 @@ test('Weekly touch lets swipes scroll and requires hold then drag and confirmati
   await dialog.getByRole('button', { name: 'Apply' }).click();
   await target.locator('.cal-event').waitFor();
   assert.equal(await page.locator('.cal-event').count(), 4);
+  assert.equal(await page.locator('.cal-event').filter({ hasText: 'Hidden from publication' }).count(), 1);
   assert.equal(await page.locator('.cal-held, .cal-target').count(), 0);
   assert.equal(saves.length, 0);
   assert.deepEqual(errors, []);
@@ -774,7 +784,7 @@ test('Events applies date fills to whole cells including the pinned date, blank 
   assert.deepEqual(await colours(saturday),Array(7).fill('rgb(188, 221, 238)'));
   assert.deepEqual(await colours(sunday),Array(7).fill('rgb(18, 52, 86)'));
   assert.ok(!(await colours('2027-01-04')).includes('rgb(188, 221, 238)'));
-  await fill('Find date','02/01/2027');
+  await fill('Find date or event','02/01/2027');
   assert.deepEqual(await colours(saturday),Array(7).fill('rgb(188, 221, 238)'));
   assert.deepEqual(errors,[]);
 });
@@ -807,7 +817,7 @@ test('Events marks only visible parent clones and a normal click edits the event
   assert.equal(await page.getByText('↔', { exact: true }).count(), 0);
   assert.equal(await shared.getAttribute('draggable'), 'true');
   await shared.click();
-  assert.equal(await page.getByRole('dialog').getByLabel('Event', { exact: true }).inputValue(), 'Concert');
+  assert.equal(await page.getByRole('dialog').getByLabel('Event name', { exact: true }).inputValue(), 'Concert');
   assert.deepEqual(saves, []);
   assert.deepEqual(errors, []);
 });
@@ -859,7 +869,7 @@ test('Calendar cells supply the date and periods, honour weekday edits and leave
     assert.equal(await field('From').inputValue(), '07:30');
     assert.equal(await field('To').inputValue(), to);
     const [date, from, end, until] = await Promise.all(['Date','From','To','Until'].map(name => field(name).boundingBox()));
-    assert.ok(date.y < from.y && from.y === end.y && until.y > from.y && date.x === from.x);
+    assert.ok(date.y === until.y && date.y < from.y && from.y === end.y && date.x === from.x && until.x === end.x);
     await click('Cancel');
   }
   await calendarView(page, 'Year setup');
@@ -880,5 +890,70 @@ test('Calendar cells supply the date and periods, honour weekday edits and leave
   await fill('From', '09:15');
   await fill('Date', '2027-03-09');
   assert.equal(await field('From').inputValue(), '09:15');
+  assert.deepEqual(errors, []);
+});
+
+test('Event form shows a single tag prefix, saves free text venues and defaults by first publication', async t => {
+  const data = roleCalendar();
+  const year = data.years[2027];
+  year.events = [];
+  year.glossary = ['ICT','CCA'].map(tag => ({id:crypto.randomUUID(), tag, meaning:tag, active:true}));
+  const {page, click, field, fill, errors, saves} = await boot('calendar', t, data, 'admin', '2027-01-04T01:00:00Z');
+  await page.setViewportSize({width:1366,height:900});
+  await calendarView(page, 'Events');
+  await click('Add event');
+  const layout = await Promise.all(['Date','Until','From','To','Tag','Event name','Repeat'].map(name =>
+    field(name).evaluate(node => node.closest('label').getBoundingClientRect().top)));
+  assert.equal(layout[0], layout[1]);
+  assert.equal(layout[2], layout[3]);
+  assert.equal(layout[4], layout[5]);
+  assert.ok(layout[0] < layout[2] && layout[2] < layout[4] && layout[4] < layout[6]);
+  assert.equal(await field(hiddenLabel).isChecked(), true);
+  await page.locator('.cal-hide-event').click({position:{x:10,y:12}});
+  assert.equal(await field(hiddenLabel).isChecked(), false);
+  await field('Tag').selectOption('ICT');
+  await fill('Event name', 'Student briefing');
+  await field('Tag').selectOption('CCA');
+  assert.equal(await page.locator('.cal-prefix').textContent(), '[CCA]');
+  assert.equal(await field('Event name').inputValue(), 'Student briefing');
+  await fill('Venue', 'Custom courtyard');
+  await click('Apply changes');
+  await click('Save');
+  await page.getByText('No unsaved edits',{exact:true}).waitFor();
+  const event = saves[0].years[2027].events[0];
+  assert.equal(event.title, 'Student briefing');
+  assert.equal(event.tag, 'CCA');
+  assert.equal(event.venue, 'Custom courtyard');
+  await click('Publish');
+  await click('Show to teachers');
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  await click('Add event');
+  assert.equal(await field(hiddenLabel).isChecked(), false);
+  assert.deepEqual(errors, []);
+});
+
+test('Find date or event matches tagged titles and spans while Weekly retains full weeks', async t => {
+  const data = weeklyFixture();
+  Object.assign(data.years[2027].events[0], {title:'Student briefing',tag:'CCA',end:'2027-01-12'});
+  const {page, click, fill, errors} = await boot('calendar',t,data,'admin','2027-01-04T01:00:00Z');
+  const rows = page.locator('tbody tr');
+  const search = text => fill('Find date or event', text);
+  await search('sTudEnt');
+  assert.equal(await rows.count(),2);
+  assert.equal(await page.locator('.cal-found-event').count(),9);
+  assert.equal(await page.locator('tbody .cal-cell').count(),14);
+  await search('Separate title');
+  assert.equal(await rows.count(),0);
+  await search('11/01/2027');
+  assert.equal(await rows.count(),1);
+  await calendarView(page,'Events');
+  await search('[cca]');
+  assert.equal(await rows.count(),9);
+  await search('student');
+  assert.equal(await rows.count(),9);
+  await search('01/2027');
+  assert.equal(await rows.count(),31);
+  await click('Clear');
+  assert.equal(await rows.count(),365);
   assert.deepEqual(errors, []);
 });

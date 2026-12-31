@@ -209,7 +209,8 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await calendarView(page, 'Events');
   await click('Add event');
-  await field('Event').fill('Staff workshop');
+  await field('Keep hidden from general staff? Usually used for tentative planning.').uncheck();
+  await field('Event name').fill('Staff workshop');
   await field('Tag').selectOption('ICT');
   await submit('Apply changes');
   await commit();

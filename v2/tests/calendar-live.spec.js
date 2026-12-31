@@ -47,7 +47,7 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
 
   await test.step('An idle tab sees the new event without a refresh', async () => {
     await button(first, 'Add event').click();
-    await field(first, 'Event').fill(title);
+    await field(first, 'Event name').fill(title);
     await field(first, 'Venue').fill('Library');
     await save(first, 'Apply changes', false);
     await expect(row(second, title)).toHaveCount(0);
@@ -135,7 +135,10 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await expect(field(page, 'Shift')).toHaveValue('PM_II');
   await field(page, 'Shift').selectOption('BOTH');
   await field(page, 'Tag').selectOption('CCA');
-  await field(page, 'Event').fill('Football');
+  const hidden = field(page, 'Keep hidden from general staff? Usually used for tentative planning.');
+  await expect(hidden).toBeChecked();
+  await hidden.uncheck();
+  await field(page, 'Event name').fill('Football');
   await field(page, 'Audience').selectOption('Staff and parents');
   await field(page, 'Parent title').fill('Team practice');
   await save(page);

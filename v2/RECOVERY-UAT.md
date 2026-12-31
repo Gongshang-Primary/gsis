@@ -230,7 +230,7 @@ All three local phone checks passed. The current day was fully visible at 320, 3
 
 ## Calendar category schedules
 
-1. SRC 231. In an isolated year, click an empty Monday Assembly cell. Check the selected date and category. Date sits alone on the first row. From and To show 07:30 and 08:30 in the second row. Check Until remains available for events that span dates.
+1. SRC 231. In an isolated year, click an empty Monday Assembly cell. Check the selected date and category. SRC 232 supersedes the empty space beside Date. Until now appears there. From and To show 07:30 and 08:30 in the second row. Check Until remains available for events that span dates.
 2. Check Wednesday FTT from 07:30 to 08:00 and Friday CCE / FTGP from 07:30 to 08:30. Check a striped cell on an unavailable day cannot add an event or accept a move or copy. Existing events must remain readable.
 3. As Admin, open Year setup and choose Category schedule. Set a different weekday and period range, apply and save. Reload and verify the allowed cells and default times. Confirm that another year is unchanged.
 4. Check a Power User can create a permitted event but cannot change the schedule. Check that a regular user cannot apply calendar settings. Test manual dates, repeat dates and an unscheduled category.
@@ -238,3 +238,20 @@ All three local phone checks passed. The current day was fully visible at 320, 3
 All 55 local Node checks and three targeted browser checks passed. Setup, blocked cells and both guide chapters passed at 320 and 1366 pixels. Live screenshots of Year setup and Add event are pending. Do not save or publish a school test event.
 
 The earlier PR 350 build passed 809 checks locally. The hosted PR 348 run failed on an outdated Add Rule test. The corrected flow passed locally in PR 349.
+
+## Event form and visibility
+
+1. SRC 232 replaces the blank space requested in SRC 231. In a test year, check Date and Until on the first row, From and To on the second, Tag and Event name on the third and Repeat below. Verify keyboard order and phone layout.
+2. Select a tag, change it and enter an event name. Verify a single bracketed prefix in the editor and event card. Check that the title remains editable and a year with no tags still accepts an event.
+3. Enter a custom Venue and verify it survives Save and reload. Check Category, Audience and parent fields still work.
+4. Before the first publication of that year, check the large visibility control starts ticked. Tap its label to clear it. In isolated data, publish and verify the next new event starts unticked. Edit an older event and check its own saved status. Repeat with another year to check independence.
+
+The first publication check timed out. The retest passed with tag changes, a custom venue and visibility defaults. Four focused checks and 15 Playwright checks passed. Publication used synthetic data. Live Add event screenshots remain pending.
+
+## Calendar search
+
+1. SRC 233. In Events, search for a day and month, a full date and a month and year. Search for student in an event named Student Leaders. Try a mixed case tag such as [hBl]. Confirm a date without a match is excluded.
+2. SRC 234. Repeat in Weekly view. Verify each matching week appears once and includes the surrounding days. Check a match on an event spanning several days. Verify Clear restores the full view.
+3. Try an unknown term and a hidden draft title as a regular staff user. Confirm neither reveals draft information. Check pending editor changes survive filtering.
+
+The local search test matched nine dates across two full weeks. It covered mixed case event text, a bracketed tag, full date, month and year, a missing term and Clear. Search screens passed at 320, 360, 390 and 1920 pixels. All six local manual checks passed at 320 and 1366 pixels. Live search screenshots remain pending.

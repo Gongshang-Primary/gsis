@@ -58,8 +58,18 @@
 .calendar-app .cal-tools:not(:empty) {
   margin-right: 8px;
 }
-.cal-tools input[type='search'] {
-  width: 168px;
+.cal-search {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
+}
+.cal-search input[type='search'] {
+  width: 210px;
+  min-height: 32px;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+  padding: 5px 8px;
 }
 .calendar-app .sheet-scroll {
   max-height: calc(100dvh - max(249px, var(--calendar-top, 0px)));
@@ -217,6 +227,65 @@ td.cal-target::after {
 .cal-editor .danger {
   margin-right: auto;
 }
+.cal-editor label {
+  min-width: 0;
+}
+.cal-editor .cal-event-tag,
+.cal-editor .cal-frequency {
+  grid-column-start: 1;
+}
+.cal-editor .cal-frequency:has(+ label[hidden]) {
+  grid-column: 1 / -1;
+}
+.cal-editor .cal-title-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background: white;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+}
+.cal-editor .cal-title-field:focus-within {
+  outline: 2px solid #0778c6;
+  outline-offset: 1px;
+}
+.cal-editor .cal-title-field input {
+  flex: 1;
+  border: none;
+  outline: none;
+}
+.cal-editor .cal-prefix:not(:empty) {
+  max-width: 45%;
+  padding-left: 8px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  user-select: none;
+}
+.cal-editor label.cal-hide-event {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px;
+  border: 1px solid #d4e1eb;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.cal-editor .cal-hide-event:has(:checked) {
+  background: #fff5cf;
+  border-color: #cc9d16;
+}
+.cal-editor .cal-hide-event input {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  cursor: pointer;
+}
+.cal-editor .buttons {
+  flex-wrap: wrap;
+}
 .cal-editor textarea {
   border: 1px solid #a8bfcd;
   border-radius: 4px;
@@ -247,11 +316,25 @@ td.cal-target::after {
   .cal-editor {
     padding: 15px;
   }
-  .cal-editor label {
-    min-width: 0;
+  .cal-editor :is(input:not([type='checkbox']), select, button) {
+    min-height: 44px;
   }
+}
+@media (max-width: 480px) {
   .cal-editor label:has(input[type='text'], select) {
     grid-column: 1/-1;
+  }
+  .cal-editor form {
+    gap: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .cal-editor {
+    padding: 12px;
+  }
+  .cal-editor :is(input[type='date'], input[type='time']) {
+    padding-inline: 3px;
+    font-size: 13px;
   }
 }
 @media print {
@@ -340,8 +423,25 @@ td.cal-target::after {
     overflow-x: auto;
     gap: 4px;
   }
-  .calendar-app .cal-tools input[type='search'] {
-    min-width: 100px;
+  .calendar-app .cal-tools:has(.cal-search) {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .cal-search {
+    flex: 1 0 100%;
+    order: 1;
+    gap: 4px;
+  }
+  .cal-search input[type='search'] {
+    width: 0;
+    min-width: 0;
+    flex: 1;
+    font-size: 14px;
+  }
+  .calendar-app .cal-search small {
+    max-width: 30%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .calendar-app .cal-tools input[type='date'] {
     min-width: 125px;
@@ -595,5 +695,23 @@ dialog:has(.cal-schedule) .buttons {
 @media (max-width: 450px) {
   .cal-schedule-row select:disabled {
     display: none;
+  }
+}
+
+@media screen {
+  .cal-found-day > strong {
+    text-decoration: underline 3px #1276be;
+    text-underline-offset: 2px;
+  }
+  .cal-event.cal-found-event {
+    position: relative;
+  }
+  .cal-event.cal-found-event::after {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    border: 2px solid #1276be;
+    border-radius: 3px;
+    pointer-events: none;
   }
 }
