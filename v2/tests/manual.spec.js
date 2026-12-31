@@ -114,6 +114,40 @@ test('Phone navigation, image details and annotations work without horizontal pa
   expect(errors).toEqual([]);
 });
 
+test('Manual numbers, navigation and paging fit a small phone at double text size', async ({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  const {modules:book}=await import('../public/manual/chapters.js');
+  await open(page,'',book);
+  const oneLine = nodes=>nodes.length>0 && nodes.every(n=>{
+    const range=document.createRange();
+    range.selectNodeContents(n);
+    return range.getClientRects().length===1;
+  });
+  const numbers=page.locator('.directory .number');
+  await expect(numbers.last()).toHaveText('10');
+  expect(await numbers.evaluateAll(oneLine)).toBe(true);
+  await page.evaluate(()=>{document.documentElement.style.fontSize='32px'});
+  expect(await numbers.evaluateAll(oneLine)).toBe(true);
+  const brand=await page.locator('.brand').boundingBox();
+  const menu=page.getByRole('button',{name:'Contents',exact:true});
+  const button=await menu.boundingBox();
+  expect(brand.x+brand.width<=button.x || brand.y+brand.height<=button.y).toBe(true);
+  await menu.click();
+  expect(await page.locator('#drawer .number').evaluateAll(oneLine)).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.goto('https://manual.test/v2/manual/#lord/book');
+  await expect(page.locator('main h1')).toHaveText('Reserve devices for a class');
+  const pager=page.getByRole('navigation',{name:'Chapter navigation'});
+  const previous=await pager.locator('.previous').boundingBox();
+  const next=pager.locator('.next');
+  expect((await next.boundingBox()).y).toBeGreaterThanOrEqual(previous.y+previous.height);
+  await next.click();
+  await expect(page).toHaveURL(/#lord\/amend$/);
+  await page.locator('.pager .previous').click();
+  await expect(page).toHaveURL(/#lord\/book$/);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
 test('Published contents have unique permalinks, valid annotations and readable chapters',async({page})=>{
   const {modules:book}=await import('../public/manual/chapters.js');
   const routes=new Set(), related=[];
@@ -208,6 +242,11 @@ test('Local Worker serves the workspace and online guide including the installed
   await expect(page.locator('main mark').first()).toBeVisible();
   await page.locator('main .directory a').first().click();
   await expect(page.locator('#contents [aria-current]')).toHaveCount(1);
+  for (const term of ['T_i', 'R_{i}', 'Wᵢ', 'SIUE']) {
+    await page.getByRole('searchbox').fill(term);
+    await expect(page.locator('main .directory a').first()).toHaveAttribute('href','#roster/relief-budget');
+    await expect(page.locator('main mark').first()).toBeVisible();
+  }
   await page.getByRole('searchbox').fill('SMC on duty');
   const duty = page.locator('main .directory a[href="#roster/duty-roster"]');
   await expect(duty).toBeVisible();

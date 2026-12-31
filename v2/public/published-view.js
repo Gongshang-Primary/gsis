@@ -34,4 +34,22 @@ export function publishedView(root, plan) {
   }
   select.onchange = display;
   display();
+  return {update() {}, destroy: () => table?.destroy()};
+}
+
+// Project saved values, never an editor, a local draft or its change handlers.
+export function readerSheet(root, key, rows, columns, defaultOrder) {
+  const toolbar = el('div', null, 'toolbar');
+  const grid = el('div');
+  root.append(toolbar, grid);
+  const table = sheet(grid, {
+    key: 'reader:' + key, rows, defaultOrder,
+    columns: columns.map(({ render, ...column }) => column),
+  });
+  toolbar.append(
+    button('Compact', () => table.compact()),
+    button('Columns', e => table.columnsMenu(e.currentTarget)),
+    el('span', rows.length + (rows.length === 1 ? ' row' : ' rows') + ' · Read only', 'muted'),
+  );
+  return {update() {}, destroy: () => table.destroy()};
 }

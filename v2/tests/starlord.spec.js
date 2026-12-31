@@ -17,6 +17,12 @@ test('Original public display, school time, no app chrome or staff details', asy
   await expect(page.locator('button,nav,#account')).toHaveCount(0);
   await expect(page.locator('.top-banner')).toHaveCSS('display', 'flex');
   await page.screenshot({ path: info.outputPath('empty.png') });
+  await page.setViewportSize({width:320,height:740});
+  await page.evaluate(()=>{document.documentElement.style.fontSize='32px'});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const brand=await page.locator('.brand-wrap').boundingBox();
+  const clock=await page.locator('.clock-wrap').boundingBox();
+  expect(brand.x+brand.width<=clock.x || brand.y+brand.height<=clock.y).toBe(true);
 });
 test('School equipment is displayed on collection, late and return, without borrower data', async ({
   page,

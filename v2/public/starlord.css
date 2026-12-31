@@ -346,3 +346,15 @@ img { display: block; max-width: 100%; }
 @media (max-width:1200px) { .clock-wrap { flex-wrap:wrap; justify-content:flex-end; gap:6px 10px; max-width:330px; } }
 /* v1.7 A only: compact feed status; the board layout remains as approved. */
 .feed-status{padding:3px 7px;min-height:0;line-height:1.3}
+
+@media (max-width: 700px) {
+  .top-banner { flex-wrap: wrap; gap: 6px 14px; }
+  .brand-wrap { flex-wrap: wrap; gap: 6px 10px; }
+  .clock-wrap { max-width: 100%; margin-left: auto; }
+  .past-strip-panel { flex-wrap: wrap; gap: 4px 10px; }
+  .past-strip { flex: 1 1 9rem; }
+  .tile-body { overflow-wrap: anywhere; }
+  .pair { flex-wrap: wrap; max-width: 100%; }
+  .cart-chip { white-space: normal; }
+  .feed-status { white-space: normal; overflow-wrap: anywhere; }
+}

@@ -196,15 +196,13 @@ export function home(ui, ctx, items, go, date, day, editor) {
   const periods = [...new Set((ctx.waDuties?.[date]?.periods || []).map((p) => p.period))].sort(
     (a, b) => a - b,
   );
-  const when = current ? 'today' : 'on this date';
+  const when = el('span', current ? 'today' : 'on this date', 'roster-duty-date');
   if (periods.length) {
-    const link = el(
-      'a',
-      'Your relief ' + when + ' · ' + periods.map((n) => 'P' + n).join(', ') + '.',
-    );
+    const link = el('a');
+    link.append('Your relief ', when, ' · ' + periods.map((n) => 'P' + n).join(', ') + '.');
     link.href = '#myReliefDuties';
     mine.append(link);
-  } else mine.textContent = 'No relief duties ' + when + '.';
+  } else mine.append('No relief duties ', when, '.');
   const duty = el('p', null, 'home-duty');
   const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
   duty.append('SMC on duty · ' + officers.join(', ') + ' · ');
@@ -227,14 +225,14 @@ export function home(ui, ctx, items, go, date, day, editor) {
       primary ? 'Primary Roster functions' : 'Other Roster functions',
     );
     for (const item of items.filter((i) => i.primary === primary && !['Lessons', 'Class view'].includes(i.key))) {
-      const tile = button(
-        '',
-        () => go(item.key),
+      const tile = el(
+        'div',
+        null,
         'function-tile roster-tile' + (item.key === 'Report' ? ' absence-entry' : ''),
       );
       tile.dataset.page = item.label;
       tile.dataset.task = item.key;
-      tile.setAttribute('aria-label', item.label);
+      const action = button(item.label, () => go(item.key), 'function-title');
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       const use = document.createElementNS(svg.namespaceURI, 'use');
       use.setAttribute('href', './roster-icons.svg#' + item.icon);
@@ -243,7 +241,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
       svg.append(use);
       tile.append(
         svg,
-        el('span', item.label, 'function-title'),
+        action,
         el('span', descriptions[item.key], 'function-description'),
       );
       if (item.access)
@@ -258,6 +256,9 @@ export function home(ui, ctx, items, go, date, day, editor) {
             'access-label',
           ),
         );
+      const details = [...tile.querySelectorAll('.function-description, .access-label')];
+      details.forEach((node, i) => { node.id = 'task-' + items.indexOf(item) + '-' + i; });
+      action.setAttribute('aria-describedby', details.map(node => node.id).join(' '));
       grid.append(tile);
     }
     if (grid.childElementCount) page.append(grid);
@@ -275,7 +276,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
         const task = (tile.dataset.task + ' ' + tile.dataset.page + ' ' + tile.textContent).toLowerCase();
         tile.hidden = !terms.every(term => task.includes(term));
       }
-      grid.hidden = !grid.querySelector('button:not([hidden])');
+      grid.hidden = !grid.querySelector('.function-tile:not([hidden])');
     }
     page.querySelector('hr').hidden = grids.length < 2 || grids.some(grid => grid.hidden);
     noMatches.hidden = grids.some(grid => !grid.hidden);
@@ -283,7 +284,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
   search.onkeydown = event => {
     if (event.key !== 'Enter' || event.isComposing) return;
     const matches = page.querySelectorAll('.function-tile:not([hidden])');
-    if (matches.length === 1) matches[0].click();
+    if (matches.length === 1) matches[0].querySelector('button').click();
   };
   ui.tools.replaceChildren();
   ui.tools.after(page);

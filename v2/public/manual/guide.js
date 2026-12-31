@@ -111,7 +111,9 @@ function listPages(items) {
   directory(items.map(page=>({page,summary:page.summary || page.intro || page.path})));
 }
 function search(value) {
-  const tokens=[...new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])];
+  // Accept both T_i and T_{i} without matching every chapter containing t and i.
+  const query=value.toLowerCase().replace(/\b(of|[taswdobfhr])_(?:i\b|\{i\})/g,'$1ᵢ');
+  const tokens=[...new Set(query.match(/[\p{L}\p{N}]+/gu) || [])];
   const hits=[];
   for (const page of pages.values()) {
     if (!tokens.length || !tokens.every(token=>page.search.includes(token))) continue;

@@ -42,3 +42,58 @@ The test cases above are acceptance criteria. Only completed checks with recorde
 Dot inspected the live release preceding PR 341 on 31 December 2026 at 21:38 to 21:39 Singapore time. Batch 341A confirmed nine modules and ten manual sections. Searching for concurrent edit opened the Deploy chapter. The selected 2027 T1 plan showed Published r112 and no pending edits. No separate draft revision was visible. Download STAPLER appeared first. Relief equations preceded definitions. All ten LORD booking rows lacked type subtitles. The operator made no changes. Repeat these checks after rollout before accepting the new interface.
 
 An isolated local browser run passed all 38 Calendar, Layout and Venues tests, including concurrent edits, linked room conflicts, private occupancy, stale saves, 3D recovery and the 2D fallback. These tests used fixtures. They do not establish live acceptance.
+
+## Planning and directory checks
+
+1. Local Chromium with synthetic data at 360, 390 and 1366 pixels. The Workspace, Deploy, Roster, Shared STAPLER, Contacts and Deploy workload guide had no page overflow. Empty plans, an empty directory and absent timetables displayed guidance. Enter opened both menus and Escape restored focus. A populated directory returned no matches for an unknown query. Escape cleared the search and closed the filter dialog with focus restored. Roster search opened Relief calculations on Enter. The next Tab reached How relief works. The formula disclosure opened and closed by keyboard.
+2. At 320, 360, 390 and 1366 pixels, the empty PAL panel and a long editor choice fitted within the page. The teacher calculation dialog displayed five MathML expressions. Escape returned focus to the selected load status.
+3. SRC 183. All six Shared STAPLER Chromium cases passed against an isolated database. Changes, Preview draft and the application dialog flag repeated class, teaching group or room labels in the same period. Check the actual lessons before proceeding. A single lesson with several teachers counts once. Blank rooms and suspended lessons are ignored. A deliberate overlap can still be saved, confirmed and applied. These checks only compare labels after normalising case and spaces. Different spellings and the membership of combined classes require human review. No live plan was edited.
+4. Calendar and Roster. Simulated 31 December at 23:59:59 and 1 January at 00:00:01 Singapore time with browsers in Singapore and Los Angeles. New sessions selected the correct Singapore date. Roster respected explicit date links. An idle tab kept the old date. Use Today in Calendar or reopen Roster after midnight and check the date before working.
+5. Calendar week navigation. Both directions now include the first and last partial weeks of each year. At 390 pixels, the January 1 cell appeared in view. The draft remained unsaved while navigating away and back. All seven Calendar movement cases passed, including Monday starts and the split week. An independent date loop checked both directions at 5,304 week or year boundaries across 2000 through 2099.
+6. The broader Calendar run passed all 13 browser cases in isolation, including concurrent drafts, saved day notes, formatting, split weeks and recurring events. A separate rerun of the seven movement cases verified the final phone viewport assertion.
+
+## Dot 341B after production release
+
+On 31 December at 21:43 to 21:44 Singapore time, fresh authenticated tabs showed Shared STAPLER first. All 15 definitions preceded the formulas. None of 96 worked examples overflowed at 1348 pixels. LORD showed one iPad, seven Samsung Tablet and two MacBook Neo labels. The grid and both selectors covered 22 periods. Inventory displayed the three types. The visible STARLORD iPad image matched. No other device thumbnail was available. The operator left a private booking closed and made no changes. An earlier instruction prevented further Deploy inspection. Do not infer live PAL or workload acceptance from the local tests.
+
+## Accessibility and equipment review for SRC 205
+
+LORD now takes one Tab stop across the timetable. Arrow keys move between available periods or carts. Home and End move to the first and last available periods in a row. Enter selects. Synthetic checks cover focus, the period description and skip behaviour. The equipment dashboard uses taller targets with higher contrast. The manual recognises SIUE and indexed variable searches.
+
+Local axe checks of Calendar, Roster and Layout at 360 and 1280 pixels found no remaining violations in the initial views under the tested WCAG A and AA rules. The initial scan caught low contrast and inconsistent control names. Roster now separates task titles from their accessible descriptions. Calendar note buttons include the visible text and date. Map controls use the displayed label with the longer description separately. These results cover the tested screens only.
+
+## Evening review
+
+Dot 341D passed all five checks at 21:48 to 21:49 SGT on 31 December. No match messaging, clearing search, keyboard navigation into Relief calculations and collapsing and reopening its equations all worked. Shared STAPLER showed a new plan prompt without acquiring a lock. The LORD and OVERLORD return chapters opened and returned to the manual index. No production data changed.
+
+The independent staff development review used 135 synthetic plans, 1,080 staff rows, 11 Excel downloads and eight save and reload checks. Teacher Ttb Load, School Stats, published Roster state and relief calculations agreed. With two separate groups at two periods each, both switches enabled gave four periods. Either switch alone gave two and neither gave zero. Occupancy remained four. Duplicate entries for the same group counted once. Roster reads the latest published plan. The review does not establish the live distribution.
+
+A local quiet hours case expected a routine instruction to send immediately after 21:30. The corrected tests use a fixed midday clock and a separate night case. The simulated provider received nothing at 21:30 or 05:44:59.999, one submission at 05:45 and no repeat. An ambiguous submission still blocks retries. No production provider setting changed.
+
+The first Roster tile revision allowed a different tile to intercept pointer input in the isolated styles. Scoping the hit area to each tile fixed the two affected browser journeys. The first offline workbook import also timed out. The rerun and all 745 local service tests passed on 4b2f9947. All 22 local entry screens across 360 and 1280 pixels passed the selected automated accessibility rules. Inspection at 320 pixels then caught wrapping in the manual and a Calendar row partly below the screen. The Calendar regression now checks the full selected day and table viewport.
+
+Dot 341C and 341E completed the nine module review. Calendar audience filters, Venues availability and approvals, Layout fit and zoom, and Contacts search reset passed. The 3D view used its fallback. Deploy showed an empty PAL list, both PD and IMP enabled, no extra Staff Devt column and five readable formulas. The live distribution was consistent with the enabled groups. Keep staff counts in the school records.
+
+SRC 206 and 207 use generated timetables. Two consecutive terms of 60 weekdays each saved and reloaded under local workerd with SQLite, including 100 staff and 36,000 lessons per term. A separate 81 staff rehearsal restored both terms. Production storage capacity with historical data remains unverified. No school timetable was imported.
+
+SRC 208 checks used synthetic accounts. All 47 targeted server checks and 11 browser checks passed. A listed User opened every Deploy menu page without sending a write request or opening a live editing connection. Power Users could inspect access history. Admin controls stayed restricted. PAL editing still requires a separate grant. Unlisted accounts failed entry and state checks. Role changes invalidated old sessions. No live role changed.
+
+One local offline STAPLER run observed the closed preview table before its close event removed it. The test now waits for the closed element to leave the document. Both offline checks passed three consecutive runs with the original content assertions.
+
+## Release of SRC 205 to 208
+
+At 22:36:43 SGT on 31 December 2026 Cloudflare confirmed deployment e7a6cbbb-43cf-4e72-b6ec-935527c187ba at 100% on version 58e48f1d-29e9-48ce-b716-b6cdd2aa4706. Rollback version ef3abbaa-713a-48ca-933a-ca6d001ee3c7. All 24 bindings and runtime settings matched. The release retained 34 private guide images and their index.
+
+Deploy build 90898d592e passed local account checks, including revoked administrator access and prior session invalidation. The manual and single row labels were corrected after the populated menu review. The first GitHub browser run passed 282 cases and failed the last December date check when only future years existed. The test now chooses Today on the fixed Singapore clock. All three Calendar cases passed together. [Final verification](https://github.com/Gongshang-Primary/gsis/actions/runs/52980560555) passed all seven jobs on dd538723.
+
+Public entry checks returned HTTP 200 for the workspace, Deploy, Roster, Calendar, LORD and manual. The anonymous Deploy state request returned 401. No live role change, production upload or booking was made.
+
+Dot 342A passed all five live checks from 22:43 to 22:45 SGT on 31 December 2026.
+
+1. Roster showed seven weekdays from 31 December through 8 January including 1 January. Clear all showed zero and Select all restored seven. Cancel closed the dialog without a file.
+2. An Administrator confirmed Deploy build 90898d592e and the access guidance under Audit › Users. Ordinary User permissions and unlisted accounts were tested with synthetic identities only.
+3. Calendar moved from 1 January to 28 December, then to 1 January and 4 January, and back to 1 January without unsaved edits.
+4. LORD had one Tab stop among 220 grid buttons. Arrow keys moved across periods and carts. Tab exited to Equipment without changing the selection.
+5. SIUE and T_i each returned the correct Roster chapter. Deploy access and read only found Choose a Deploy role. The optional search phrase “Deploy reader” returned no matches.
+
+No live uploads, edits, messages, bookings, access changes or publication occurred during these checks.

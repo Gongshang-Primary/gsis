@@ -1346,12 +1346,12 @@ function buildLabels() {
     const center = bounds.getCenter(new THREE.Vector3());
     const el = document.createElement('button');
     el.className = 'map-label block';
-    el.setAttribute('aria-label', 'Block ' + block + ' · ' + blockNames[block]);
+    el.setAttribute('aria-description', blockNames[block]);
     el.title = blockNames[block];
     el.innerHTML =
       '<span>Block </span>' +
       block +
-      '<small>' +
+      ' <small>' +
       {
         A: 'Hall / Canteen',
         B: 'Learning',

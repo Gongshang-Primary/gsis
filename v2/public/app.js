@@ -1,4 +1,4 @@
-import { publishedView } from './published-view.js';
+import { readerPages } from './deploy-reader.js';
 import { sessionChanged, watchSession } from './session-guard.js';
 import { teacherLoad } from './teacher-load.js';
 import { schoolStats } from './school-stats.js';
@@ -10,7 +10,7 @@ import { placements } from './placements.js';
 import { span } from './span.js';
 import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
-import { pal, palReader } from './pal.js';
+import { pal } from './pal.js';
 import { layout, viewer } from './layout.js';
 import {
   classes,
@@ -111,6 +111,7 @@ let state,
 const clientId = crypto.randomUUID();
 const reversals = new Map();
 const ctx = {
+  module: 'deploy',
   clientId,
   locks: [],
   online: false,
@@ -255,7 +256,7 @@ function navigate(next) {
     menu.close();
     return;
   }
-  if (!['Plans', 'Users'].includes(next) && !ctx.plan) {
+  if (!['Plans', 'Users', 'Published plan'].includes(next) && !ctx.plan) {
     notice('Load a plan first.');
     menu.close();
     return;
@@ -278,7 +279,7 @@ function branches(parent, items, path = []) {
       ? Object.fromEntries(items.map((t) => [t, t === 'Venues' ? ['List', 'Layout', '3D'] : null]))
       : items,
   )) {
-    if (title === 'Users' && ctx.user.role !== 'admin') continue;
+    if (title === 'Users' && !ctx.state.access) continue;
     const next = [...path, title];
     if (children) {
       const group = el('details');
@@ -291,7 +292,7 @@ function branches(parent, items, path = []) {
         path[0] === 'Deploy'
           ? (Object.keys(assignmentPages).find((k) => assignmentPages[k] === title) ?? title)
           : title;
-      b.disabled = !Object.hasOwn(pages, route);
+      b.disabled = !Object.hasOwn(pages, route) && !(ctx.user.role === 'user' && Object.hasOwn(readerPages, route));
       if (!b.disabled) {
         paths[route] = next;
         b.dataset.page = route;
@@ -380,13 +381,18 @@ function render() {
   view?.destroy();
   view = null;
   ctx.unlock();
-  refreshPending();
+  const reader = ctx.user.role === 'user';
+  if (!reader) refreshPending();
   root.replaceChildren();
   get('plan').textContent = ctx.plan?.name || '';
   get('path').textContent = ['GSiS', 'Deploy', ...paths[page]].join('  ›  ');
   document.querySelector('h1').textContent = assignmentPages[page] ?? page;
   document.title = (assignmentPages[page] ?? page) + ' · GSiS Deploy';
-  view = pages[page](root, ctx);
+  if (reader && page === 'Published plan') {
+    get('plan').textContent = state.published?.name || '';
+    document.querySelector('h1').textContent = 'Published plan · Read only';
+  }
+  view = (reader ? readerPages[page] || pages[page] : pages[page])(root, ctx);
 }
 let expireTimer;
 async function request(op, data, signal) {
@@ -449,6 +455,7 @@ async function sync() {
   view?.update();
 }
 async function mutate(op, data) {
+  if (ctx.user.role === 'user') throw Error('This view is read only.');
   if (!ctx.online || writing) throw Error('Wait for the current operation or reconnect.');
   writing = true;
   version++;
@@ -590,13 +597,12 @@ async function start() {
     get('account').disabled = false;
     get('account').textContent = alias(ctx.user.email) + ' ▾';
     if (ctx.user.role === 'user') {
-      get('menu').hidden = true;
       get('connection').textContent = 'Read only';
-      get('plan').textContent = state.published?.name || '';
-      document.querySelector('h1').textContent = 'Published plan · Read only';
-      document.title = 'Published plan · GSiS Deploy';
-      publishedView(root, state.plans[0]);
-      return palReader(root, ctx);
+      branches(menu.querySelector('nav'), {'Published plan':null, ...tree});
+      selected = state.plans.find(p => p.id === state.published?.id)?.id || state.plans[0]?.id;
+      page = 'Published plan';
+      ctx.status('Open Menu to view plans, settings and reports.');
+      return render();
     }
     branches(menu.querySelector('nav'), tree);
     // Resolve once on entry. Live publication changes must not switch an open editor.

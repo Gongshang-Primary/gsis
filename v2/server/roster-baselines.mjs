@@ -51,7 +51,7 @@ export function reuseBaseline(sql,previous,user,command) {
   const parts = [...sql.exec('SELECT seq, content FROM roster_baseline_parts WHERE id=? ORDER BY seq',input.id)];
   check(parts.length && parts.every((p,i)=>p.seq===i),'Saved timetable is incomplete. Import again.',409);
   const {staffIds,days}=JSON.parse(parts.map(r=>r.content).join(''));
-  const expected = baselineDates(input.date,input.through,input.week);
+  const expected = baselineDates(input.date,input.through,input.week,2);
   const chosen=[], skipped=[];
   for (const {date,week} of expected) {
     const link=input.links[chosen.length];

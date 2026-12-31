@@ -262,6 +262,7 @@ header:has(#rosterHome) button:hover:enabled {
   background: #f0f6fc;
 }
 .roster-online .home .function-tile {
+  position: relative;
   white-space: normal;
   color: #294b65;
   font-weight: 400;
@@ -417,7 +418,24 @@ body:has(#rosterHome) button.primary:hover:enabled {
 }
 .roster-online .function-title { font-size: 18px; line-height: 1.25; }
 .roster-online .function-description { font-size: 14px; }
-.roster-online .home .function-tile:focus-visible {
+.roster-online .home button.function-title,
+.roster-online .home button.function-title:hover:enabled {
+  position: static;
+  text-align: left;
+  white-space: normal;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+}
+.roster-online .home .function-title::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.roster-online .home .function-tile:has(:focus-visible) {
   outline: 3px solid #0873da;
   outline-offset: -2px;
 }
@@ -562,3 +580,36 @@ dialog:has(.duty-period-dates) .teacher-chip { white-space:normal; overflow-wrap
 @media (min-width: 900px) {
   .quota-guide dl { grid-template-columns: repeat(3, auto 1fr); }
 }
+
+/* aSc imports use a separate, explicit date range. */
+dialog .asc-validity {
+  margin: 1rem 0;
+  min-width: 0;
+  border: 1px solid #95acbf;
+  border-radius: 8px;
+  padding: 12px;
+}
+.asc-validity legend, .asc-span { font-weight: 650; color: #12324b; }
+.asc-range { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); }
+dialog .asc-range label { margin:0; min-width:0; font-weight:600; }
+dialog .asc-range label[hidden] { display:none; }
+dialog .asc-range :is(input,select) { width:100%; min-width:0; box-sizing:border-box; font:inherit; font-weight:400; }
+.asc-validity .toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0; }
+.asc-validity h3 { margin:0; font-size:1.05rem; }
+.asc-validity strong { margin-right:auto; }
+.asc-weekdays { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); gap:8px; }
+dialog .asc-weekdays label {
+  display:flex; flex-direction:row; margin:0; align-items:center; gap:10px;
+  padding:9px; border-radius:6px; border:1px solid #97aabe; cursor:pointer; color:#163850;
+}
+dialog .asc-weekdays label:has(:checked) { background:#e9f6f3; border-color:#08776b; }
+dialog .asc-weekdays label:focus-within { outline:3px solid #0869bd; outline-offset:1px; }
+dialog .asc-weekdays input[type=checkbox] { margin:0; width:20px; height:20px; min-height:20px; flex:none; accent-color:#00685e; }
+.asc-weekdays span { font-weight:600; }
+.asc-weekdays small { display:block; font-weight:400; font-size:.85rem; }
+.asc-recap { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:14px 0; color:#12324b; font-weight:600; }
+.asc-range [aria-invalid=true] { outline:2px solid #a21c32; }
+dialog:has(.asc-validity) form { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+dialog:has(.asc-validity) form > * { min-width:0; }
+dialog:has(.asc-validity) :is(input,select) { max-width:100%; box-sizing:border-box; }
+.asc-weekdays { max-height:min(40vh,420px); overflow:auto; padding:4px; }

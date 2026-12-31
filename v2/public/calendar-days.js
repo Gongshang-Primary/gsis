@@ -220,7 +220,7 @@ export function planningNote(year, date, save) {
     dialog.show();
   };
   const control = button(text || 'Add note', open, 'cal-note');
-  control.setAttribute('aria-label', 'Planning note ' + date);
+  control.setAttribute('aria-label', (text || 'Add note') + ' · Planning note ' + date);
   control.classList.toggle('cal-note-empty', !text);
   return control;
 }

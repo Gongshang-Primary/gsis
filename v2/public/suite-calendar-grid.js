@@ -8,6 +8,17 @@ import { eventNotes } from './calendar-import.js';
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
 export const monday = (date) => plusDays(date, -dayIndex(date));
+// The grid is scoped to one year. A week across New Year has a row in each grid.
+export function adjacentWeek(date, direction) {
+  const first = (day) => {
+    const start = monday(day);
+    return start.slice(0, 4) === day.slice(0, 4) ? start : day.slice(0, 4) + '-01-01';
+  };
+  if (direction < 0) return first(plusDays(first(date), -1));
+  const next = plusDays(monday(date), 7);
+  return next.slice(0, 4) === date.slice(0, 4) ? next : next.slice(0, 4) + '-01-01';
+}
+
 const displayDate = (date) => date.slice(8) + '/' + date.slice(5, 7);
 const time = (event) => (event.from ? event.from + '–' + event.to : '');
 export const eventOrder = (a, b) =>
@@ -172,8 +183,8 @@ export function calendarGrid({
       add.setAttribute('aria-label', add.title);
     }
     const box = el('div', null, 'cal-cell');
+    if (editor || weekly) box.dataset.date = day.id;
     if (editor) {
-      box.dataset.date = day.id;
       if (lane) box.dataset.lane = lane;
       box.dataset.shift = shift;
     }

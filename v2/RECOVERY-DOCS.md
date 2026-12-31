@@ -50,3 +50,9 @@ Record the revision seen on each page. Check the nine modules, staff guide, sele
 2. [Duty identity](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.cm6oasphc4yi). Confirm the unresolved school account before any new privileges are assigned. Never infer an address from a person's name.
 3. [Calendar reconciliation](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.w4tz865mdpg4). Review matching event pairs against source identity and prior backups. Do not remove or resynchronise them based on title and time alone.
 4. [Equipment history](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.44264amml9wx). Keep older unknown and expired jobs intact without replay. Check that a scheduled loan closure remains distinct from physical return.
+
+## Results after the first release
+
+[341B evidence](https://docs.google.com/document/d/1-vMmPAqdcwmeysV1H__smol_Ls0vHcDWXdn2i0uQGl8/edit#heading=h.l3h2sb6sjk6m) confirms the Roster tile order, symbol key, example layout, LORD period controls, all ten device labels, inventory types and one STARLORD image. Dot left a private booking closed. See [the acceptance log](RECOVERY-UAT.md) for the specific limits.
+
+[341D checks](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.6xvje6arqv0w) passed for Roster navigation and guide chapters. [SRC 204 revision 2](https://docs.google.com/document/d/1-vMmPAqdcwmeysV1H__smol_Ls0vHcDWXdn2i0uQGl8/edit#heading=h.3p0grxtadkqs) includes all nine modules in Dot's read only scope. The [independent workload review](https://docs.google.com/document/d/1-vMmPAqdcwmeysV1H__smol_Ls0vHcDWXdn2i0uQGl8/edit#heading=h.uphbewn2w1g) used synthetic plans.

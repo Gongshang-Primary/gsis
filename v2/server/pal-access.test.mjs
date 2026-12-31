@@ -51,7 +51,7 @@ function fixture(t) {
   return {access,save,plan,rows,pal,ft,a,b,member,store,members,sql};
 }
 
-test('Only administrators can list existing Deploy users for PAL. Access stays separate from plan data',t=>{
+test('Only administrators can manage PAL editors. Access stays separate from plan data',t=>{
   const {access,store,plan,members,save}=fixture(t);
   const original=plan();
   assert.throws(()=>access(planner),{status:403});
@@ -66,7 +66,7 @@ test('Only administrators can list existing Deploy users for PAL. Access stays s
   assert.equal(members.role(planner.email),'power');
   assert.equal(store.read(planner).palAccess[plan().id].canEdit,true);
   assert.equal(store.read(planner).palAccess[plan().id].history,undefined);
-  assert.equal(store.read(reader).palAccess,undefined);
+  assert.deepEqual(store.read(reader).palAccess[plan().id],{canEdit:false,editors:[planner.email],blocked:[]});
   assert.throws(()=>access(admin,true,peer.email,{accessRevision:0}),{status:409});
   assert.throws(()=>access(admin,true,peer.email,{membersRevision:0}),{status:409});
   const second=save(admin,'duplicate',{name:'Duplicate'}).plans[1];
@@ -75,7 +75,7 @@ test('Only administrators can list existing Deploy users for PAL. Access stays s
   assert.equal(store.read(admin).palAccess[second.id].editors.length,0);
   assert.equal(plan().palFormTeachers,false);
   assert.equal(save(planner,'publish').published.palAccess,undefined);
-  assert.doesNotMatch(JSON.stringify(store.read(reader)),/palAccess/);
+  assert.equal(store.read(reader).published.palAccess,undefined);
 });
 
 test('Delegation enables toggle and manual PAL IP cells only. Form teachers still follow the switch',t=>{
@@ -137,7 +137,7 @@ test('Removal and rejoining, or changing role, cannot silently restore a PAL gra
   }
 });
 
-test('A listed User sees only scoped PAL controls and can never replace other IP cells or publish',t=>{
+test('A listed User reads every draft with scoped PAL controls and can never replace other IP cells or publish',t=>{
   const {save,plan,access,rows,pal,ft,a,b,store}=fixture(t);
   save(admin,'note',{note:'Confidential draft text'});
   const second=save(admin,'duplicate',{name:'Private copy'}).plans[1];
@@ -145,9 +145,12 @@ test('A listed User sees only scoped PAL controls and can never replace other IP
   assert.equal(store.read(reader).palPlans,undefined);
   access(admin,true,reader.email);
   const view = store.read(reader);
-  assert.equal(view.plans.length,0);
+  assert.equal(view.plans.length,2);
+  assert.equal(view.plans[1].name,'Private copy');
+  assert.equal(view.palAccess[second.id].canEdit,false);
+  assert.equal(view.palAccess[plan().id].canEdit,true);
   assert.deepEqual(view.palPlans.map(p=>p.id),[plan().id]);
-  assert.doesNotMatch(JSON.stringify(view),/Private copy|Confidential|staffId|palAccess|audit|appointments|notes|workload|admin@|planner@/);
+  assert.doesNotMatch(JSON.stringify(view.palPlans),/Private copy|Confidential|staffId|palAccess|audit|appointments|notes|workload|admin@|planner@/);
   assert.equal(view.palPlans[0].cells.length,1);
   assert.deepEqual(view.palPlans[0].cells[0].manual,[]);
   const changes=[{rowId:rows[0].id,subjectId:pal,teachers:[b]}];
@@ -261,7 +264,7 @@ test('Upgrade revokes only system grants once, keeps history and permits later m
   setupPal(sql);
   assert.equal(info().history.length,3);
   assert.deepEqual(info().editors,[reader.email]);
-  assert.equal(store.read(planner).palAccess[source.id],undefined);
+  assert.equal(store.read(planner).palAccess[source.id].canEdit,false);
   access(admin,true,planner.email);
   setupPal(sql);
   assert.deepEqual(info().editors,[planner.email,reader.email]);

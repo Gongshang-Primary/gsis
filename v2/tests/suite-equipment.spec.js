@@ -31,7 +31,7 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await expect(logo).toHaveJSProperty('complete', true);
   expect(await logo.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await click('Book Devices');
+  await click('Book Devices Reserve a cart for a class or student group');
   await click(cart + ' · 08:00');
   await click(cart + ' · 09:00');
   await expect(field('End')).toHaveValue('09:30');
@@ -52,12 +52,12 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   const ref = (await mine.innerText()).match(/Loan [A-F0-9]{8}/)[0];
   await expect(mine).toContainText('3A · English');
   await click('Home');
-  await click('Collect Devices');
+  await click('Collect Devices Declare collection against an existing booking');
   await click('Collect', mine);
   await click('Collect', dialog);
   await expect(dialog).toHaveCount(0);
   await click('Home');
-  await click('Return Devices');
+  await click('Return Devices Complete a device return declaration');
   await click('Return', mine);
   await dialog.getByRole('spinbutton').fill('2');
   await expect(dialog).toContainText('Quantity mismatch');
@@ -66,7 +66,7 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await click('Return', dialog);
   await expect(mine).toContainText('× 3');
   await click('Home');
-  await click('Book Devices');
+  await click('Book Devices Reserve a cart for a class or student group');
   await expect(btn(cart + ' · 09:00')).toBeDisabled();
   await click(cart + ' · 09:30');
   const reason = field('Administrator reason for shortening the turnaround buffer');
@@ -138,6 +138,14 @@ test('The dashboard waits for its stylesheet on a narrow phone', async ({ page, 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await style.evaluate((node) => node.remove());
   }
+  await page.setViewportSize({width:320,height:740});
+  await page.evaluate(()=>{
+    const nodes=Array.from(document.querySelectorAll('.topbar *, .metric-grid *, .panel-heading *'));
+    const sizes=nodes.map(n=>parseFloat(getComputedStyle(n).fontSize));
+    nodes.forEach((n,i)=>{n.style.fontSize=2*sizes[i]+'px'});
+  });
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(await page.locator('.metric-card,.panel-heading').evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1))).toBe(true);
 });
 
 test('Singapore clock, period editing and private collection previews on both grids', async ({ page }) => {
@@ -172,7 +180,7 @@ test('Singapore clock, period editing and private collection previews on both gr
     expect(await x()).toBeGreaterThan(before + 6);
   };
   await page.goto('/v2/lord/');
-  await page.getByRole('button',{name:'Book Devices',exact:true}).click();
+  await page.getByRole('button',{name:'Book Devices Reserve a cart for a class or student group',exact:true}).click();
   await expect(page.locator('.resource-name small')).toHaveText('Samsung Tablet');
   await clock();
   await page.getByLabel('Date',{exact:true}).fill('2027-01-09');
@@ -197,4 +205,76 @@ test('Singapore clock, period editing and private collection previews on both gr
   await page.reload();
   await page.locator('.movement:not(.booking)').first().click();
   await expect(page.locator('dialog, iframe')).toHaveCount(0);
+});
+
+test('Phone users can cross a booking grid with one Tab and skip unavailable slots', async ({page}) => {
+  await page.setViewportSize({width:320,height:680});
+  await page.clock.install({time:new Date('2027-01-08T01:00:00Z')});
+  const email = 'admin@gsps.edu.sg';
+  const items = Array.from({length:10}, (_,i)=>({
+    id:'c'+i, name:'Tray '+i, cart:'Cart '+i, enabled:true, capacity:14, buffer:30, deviceType:'iPad',
+  }));
+  const bookings = items.map((item,i)=>({
+    id:'0000000'+i, owner:email, name:item.cart, subject:'Science', className:'Class',
+    date:'2027-01-08', from:'08:00', to:'08:30', requested:8, status:'Booked', items:[item],
+  }));
+  const state = {user:{email,role:'admin'},revision:1,data:{items,bookings,events:[]}};
+  await page.route('**/api/state', route=>route.fulfill({json:state}));
+  await page.goto('/v2/lord/');
+  await page.getByRole('button',{name:'Book Devices Reserve a cart for a class or student group',exact:true}).click();
+  const slots = page.locator('.timetable-cell');
+  const focused = page.locator('.timetable-cell:focus');
+  await expect(slots.first()).toBeVisible();
+  expect(await slots.evaluateAll(nodes=>nodes.filter(n=>n.tabIndex===0).length)).toBe(1);
+  await slots.first().focus();
+  await expect(focused).toHaveAccessibleDescription('P0 · iPad');
+  const move = async (key, name) => {
+    await page.keyboard.press(key);
+    await expect(focused).toHaveAccessibleName(name);
+    expect(await focused.evaluate(node=>{
+      const box=node.getBoundingClientRect(), wrap=node.closest('.resource-timetable-wrap');
+      const start=wrap.querySelector('.resource-name').getBoundingClientRect().right;
+      return box.left >= start-1 && box.right <= wrap.getBoundingClientRect().right+1;
+    })).toBe(true);
+  };
+  await move('ArrowRight','Cart 0 · 07:30');
+  await move('ArrowRight','Cart 0 · 08:30');
+  await move('ArrowDown','Cart 1 · 08:30');
+  await move('End','Cart 1 · 17:30');
+  await move('Home','Cart 1 · 07:00');
+  await move('Enter','Cart 1 · 07:00');
+  await move('ArrowRight','Cart 1 · 07:30');
+  await move('Space','Cart 1 · 07:30');
+  await expect(focused).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Equipment',{exact:true})).toBeFocused();
+  await page.addStyleTag({content:`
+    body.lord, body.lord input { font-size:32px !important }
+    body.lord .product-lockup h1 { font-size:46px !important }
+    body.lord .subtitle { font-size:22px !important }
+    body.lord .resource-name, body.lord .slot-time { font-size:26px !important }
+    body.lord .resource-name small { font-size:24px !important }
+  `});
+  const exposed = node=>{
+    const box=node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  };
+  await slots.last().focus();
+  for (let i=8;i>=0;i--) {
+    await move('ArrowUp','Cart '+i+' · 17:30');
+    await expect.poll(()=>focused.evaluate(exposed)).toBe(true);
+  }
+  const subject=page.getByLabel('Subject (public)');
+  await subject.focus();
+  await page.setViewportSize({width:320,height:370});
+  await expect.poll(()=>subject.evaluate(exposed)).toBe(true);
+  await page.setViewportSize({width:320,height:680});
+  await page.goto('/v2/overlord/');
+  const bar = page.locator('.movement.booking').first();
+  await expect(bar).toBeVisible();
+  expect((await bar.boundingBox()).height).toBeGreaterThanOrEqual(32);
+  await bar.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Edit booking');
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeFocused();
 });

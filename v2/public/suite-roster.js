@@ -666,6 +666,27 @@ export function mount(root, ctx) {
         (viewer ? '' : ' · Enter cover under Relief periods.'),
     );
   }
+  // Keep the selected day and any unfinished form intact across Singapore midnight.
+  const openedOn = today();
+  const dayNotice = el('p', null, 'ops-warning roster-date-notice');
+  dayNotice.setAttribute('role', 'status');
+  dayNotice.hidden = true;
+  let midnight;
+  function checkDay() {
+    clearTimeout(midnight);
+    if (destroyed || document.hidden) return;
+    const now = today();
+    const warning = now !== openedOn && date !== now
+      ? 'Today in Singapore is ' + now + '. Roster is still showing ' + date + '. Check the date before continuing.'
+      : '';
+    if (dayNotice.textContent !== warning) dayNotice.textContent = warning;
+    dayNotice.hidden = !warning;
+    const when = root.querySelector('.roster-duty-date');
+    const label = date === now ? 'today' : 'on this date';
+    if (when && when.textContent !== label) when.textContent = label;
+    const next = Date.parse(now + 'T00:00:00+08:00') + 86400000;
+    midnight = setTimeout(checkDay, Math.max(1, next - Date.now()));
+  }
   let warningTimer, warningCache;
   function rosterWarnings() {
     clearTimeout(warningTimer);
@@ -710,7 +731,7 @@ export function mount(root, ctx) {
         alert.hidden = !pending.length;
         alert.replaceChildren();
         if (pending.length) {
-          alert.append(el('strong', 'Relief awaiting acknowledgement today'));
+          alert.append(el('strong', 'Relief awaiting acknowledgement · ' + cache.result.date));
           for (const item of pending)
             alert.append(
               el('p', item.name + ' · P' + item.period + ' in ' + item.minutes + ' min'),
@@ -1099,6 +1120,8 @@ export function mount(root, ctx) {
       if (!items.some((item) => item.key === tab) || ['Settings', 'Download'].includes(tab))
         tab = 'Home';
       root.classList.add('roster-online');
+      ui.tools.before(dayNotice);
+      checkDay();
       const back = document.querySelector('#rosterHome');
       if (back) back.onclick = () => go('Home');
       if (tab !== 'Home') breadcrumb(ui, items, tab, go);
@@ -1178,7 +1201,7 @@ export function mount(root, ctx) {
         trigger.disabled = true;
         try {
           const { importRoster } = await import('./roster-import.js');
-          if (trigger.isConnected) await importRoster(ctx, day.date, render);
+          if (trigger.isConnected) await importRoster(ctx, day.date, saved => saved === day.date ? render() : changeDate(saved));
         } catch (error) {
           if (trigger.isConnected) ctx.status(error.message);
         } finally {
@@ -1720,6 +1743,8 @@ export function mount(root, ctx) {
     );
   }
   if (!offline) {
+    document.addEventListener('visibilitychange', checkDay);
+    window.addEventListener('focus', checkDay);
     window.addEventListener('hashchange', navigate);
     window.addEventListener('beforeunload', warnReport);
   }
@@ -1737,6 +1762,9 @@ export function mount(root, ctx) {
       stopPlanning = null;
       ctx.cancelRosterOpen?.();
       root.classList.remove('roster-online');
+      clearTimeout(midnight);
+      document.removeEventListener('visibilitychange', checkDay);
+      window.removeEventListener('focus', checkDay);
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('beforeunload', warnReport);
       destroyed = true;

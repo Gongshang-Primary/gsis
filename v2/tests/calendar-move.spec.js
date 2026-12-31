@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { dropLocation, relocatedEvent } from '../public/calendar-move.js';
-import { calendarDays, updateEventDays } from '../public/suite-calendar-grid.js';
+import { adjacentWeek, calendarDays, updateEventDays } from '../public/suite-calendar-grid.js';
 
 const source = {
   id: 'original',
@@ -94,10 +94,26 @@ test('Only changed days are updated and overlapping moves leave one record in ev
   expect(days.get('2027-01-10').events).toBe(untouched);
 });
 
-test('Events and Weekly stage drops without a network save, including the keyboard alternative', async ({ page }) => {
+test('Week arrows visit both parts of a split week and move directly to a Monday New Year', () => {
+  for (const [before, after] of [
+    ['2026-12-21','2026-12-28'],
+    ['2026-12-28','2027-01-01'],
+    ['2027-01-01','2027-01-04'],
+    ['2027-01-04','2027-01-11'],
+    ['2023-12-25','2024-01-01'],
+    ['2024-01-01','2024-01-08'],
+  ]) {
+    expect(adjacentWeek(before,1)).toBe(after);
+    expect(adjacentWeek(after,-1)).toBe(before);
+  }
+  expect(adjacentWeek('2026-12-31',1)).toBe('2027-01-01');
+  expect(adjacentWeek('2027-01-03',-1)).toBe('2026-12-28');
+});
+
+async function openCalendar(page) {
   await page.route('https://calendar.test/v2/calendar/**', (route) => {
     const name = new URL(route.request().url()).pathname.slice('/v2/calendar/'.length);
-    if (!name) return route.fulfill({ contentType: 'text/html', body: '<main id="content"></main>' });
+    if (!name) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="table.css"><main id="content"></main>'  });
     return route.fulfill({ path: fileURLToPath(new URL('../public/' + name, import.meta.url)) });
   });
   await page.goto('https://calendar.test/v2/calendar/');
@@ -117,6 +133,36 @@ test('Events and Weekly stage drops without a network save, including the keyboa
     mount(document.querySelector('main'), ctx);
   }, current);
   await expect(page.locator('main')).toHaveAttribute('data-view', 'weeks');
+}
+
+test('Calendar keeps local edits when visiting both sides of a split week at Singapore midnight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-31T16:00:01Z'));
+  await page.setViewportSize({ width: 390, height: 830 });
+  await openCalendar(page);
+  const date = page.getByLabel('Week containing');
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await expect(date).toHaveValue('2027-01-01');
+  await page.evaluate(() => {
+    const ctx = window.calendar;
+    ctx.calendarDraft.stage('2027', { ...ctx.data.years[2027], lanes: ['Day','Activities','Draft'] });
+  });
+  await click('‹ Week');
+  await expect(date).toHaveValue('2026-12-28');
+  await click('Week ›');
+  await expect(date).toHaveValue('2027-01-01');
+  const today = page.locator('[aria-current="date"]');
+  await expect(today).toHaveAttribute('data-date', '2027-01-01');
+  await expect(today).toBeInViewport({ ratio: 0.5 });
+  await click('Week ›');
+  await expect(date).toHaveValue('2027-01-04');
+  await click('‹ Week');
+  await expect(date).toHaveValue('2027-01-01');
+  expect(await page.evaluate(() => [window.calendar.calendarDraft.dirty,
+    window.calendar.data.years[2027].lanes.at(-1), window.calendar.saves])).toEqual([true,'Draft',0]);
+});
+
+test('Events and Weekly stage drops without a network save, including the keyboard alternative', async ({ page }) => {
+  await openCalendar(page);
   await page.getByRole('button', { name: 'Events', exact: true }).click();
   const events = () => page.evaluate(() => window.calendar.data.years[2027].events);
   const cell = (day, lane = '') =>

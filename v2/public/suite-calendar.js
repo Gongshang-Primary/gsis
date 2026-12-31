@@ -2,13 +2,12 @@ import { calendarDraft } from './calendar-draft.js';
 import { importYear, eventNotes, editedNotes } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
-import { calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
+import { adjacentWeek, calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
 import { relocatedEvent } from './calendar-move.js';
 import { calendarControls } from './suite-calendar-controls.js';
 import { button, el } from './ui.js';
 import {
   today,
-  plusDays,
   pick,
   dateControl,
   form,
@@ -468,7 +467,6 @@ export function mount(root, ctx) {
     const { terms, events, lanes } = current;
     const viewKey = [year, tab, list].join('/');
     const prev = root.querySelector('.sheet-scroll');
-    const initial = !lastView;
     const top = !jump && lastView === viewKey ? prev?.scrollTop : undefined;
     const left = prev?.scrollLeft ?? 0;
     lastView = viewKey;
@@ -665,6 +663,10 @@ export function mount(root, ctx) {
         if (!weekly) filteredDate = query && rows.length ? rows[0].id : undefined;
         if (!weekly) count.textContent = query ? rows.length + (rows.length === 1 ? ' day' : ' days') : '';
         const scroller = root.querySelector('.sheet-scroll');
+        // The admin actions can wrap to several rows on a phone. Leave the
+        // bottom of the last week in view without shortening a scrolled page.
+        const sheetTop = Math.ceil(scroller.getBoundingClientRect().top + window.scrollY);
+        scroller.style.setProperty('--calendar-top', sheetTop + 12 + 'px');
         const key = weekly ? monday(selectedDate()) : selectedDate();
         const target = scroller.querySelector('[data-row="' + key + '"]');
         const offset = target
@@ -673,8 +675,8 @@ export function mount(root, ctx) {
         const barHeight = scroller.querySelector('.sheet-scroll-top')?.offsetHeight || 0;
         scroller.scrollTop = top ?? Math.max(0, offset - 58 - barHeight);
         scroller.scrollLeft = top === undefined ? 0 : left;
-        // Centre once within the scrollable portion, leaving the date visible even in a tall week.
-        const cell = initial && weekly && scroller.querySelector('[aria-current="date"]')?.closest('td');
+        // Centre the selected date on navigation. Keep scroll position during edits.
+        const cell = weekly && top === undefined && scroller.querySelector('[data-date="' + selectedDate() + '"]')?.closest('td');
         if (cell) {
           const rect = cell.getBoundingClientRect();
           const viewport = scroller.getBoundingClientRect();
@@ -686,9 +688,9 @@ export function mount(root, ctx) {
       };
       if (weekly) {
         tools.append(
-          button('‹ Week', () => changeDate(plusDays(monday(selectedDate()), -7))),
+          button('‹ Week', () => changeDate(adjacentWeek(selectedDate(), -1))),
           dateControl('Week containing', selectedDate(), changeDate),
-          button('Week ›', () => changeDate(plusDays(monday(selectedDate()), 7))),
+          button('Week ›', () => changeDate(adjacentWeek(selectedDate(), 1))),
           button('Print / Save PDF', () => window.print()),
         );
       } else {

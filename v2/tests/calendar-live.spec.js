@@ -115,7 +115,7 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Events');
   const day = year + '-01-02';
   const note = 'Planning note ' + day;
-  await click(note);
+  await click('Add note · ' + note);
   await field(page, 'Planning note').fill('Staff reminder');
   await save(page, 'Apply note');
   await click('Add · ' + day + ' · After School · PM(ii)');
@@ -131,7 +131,7 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await page.reload();
   await click('Events');
   await selectedYear(page).selectOption(year);
-  await expect(button(page, note)).toHaveText('Staff reminder');
+  await expect(button(page, 'Staff reminder · ' + note)).toHaveText('Staff reminder');
   const cards = page.locator('.cal-event').filter({ hasText: '[CCA] Football' });
   await expect(cards.first()).toHaveCSS('background-color', 'rgb(171, 205, 239)');
   await click('Weekly view');
@@ -139,4 +139,16 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Parent view');
   await expect(page.locator('tbody')).toContainText('Team practice');
   await expect(page.locator('tbody')).not.toContainText(/Football|CCA|Staff reminder/);
+});
+
+test('Weekly view keeps the final December date above the phone screen edge', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-31T02:00:00Z'));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(path);
+  // Previous cases can leave only future calendar years in this shared test school.
+  await button(page, 'Today').click();
+  await expect(page.getByLabel('Week containing')).toHaveValue('2026-12-31');
+  const cell = page.locator('.cal-cell[data-date="2026-12-31"]').first();
+  await expect(cell).toBeInViewport({ ratio: 0.98 });
+  await expect(page.locator('#content .sheet-scroll')).toBeInViewport({ ratio: 0.99 });
 });

@@ -4,16 +4,19 @@
 
 | Source | Owner | Acceptance | State |
 | --- | --- | --- | --- |
-| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot verification pending |
-| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot verification pending |
-| 196 | Equipment | Show device type under each booking row label. | Live · Dot verification pending |
-| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Dot verification pending |
-| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Dot verification pending |
-| 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Dot verification pending |
-| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Dot verification pending |
-| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Dot verification pending |
-| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot verification pending |
-| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Dot verification pending |
+| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot 341E confirmed zero editors, no pending names and Admin access |
+| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot 341E confirmed both switches and no redundant column. Export and Roster checked locally |
+| 196 | Equipment | Show device type under each booking row label. | Live · Dot passed all ten labels |
+| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Inventory and iPad passed. Other thumbnails pending |
+| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Period controls passed. Buffer checks local only |
+| 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Local only. No private photo opened |
+| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Local only. Real booking skipped |
+| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Simulated only. Outside school hours |
+| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot passed both tile positions |
+| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Roster passed 15 definitions and 96 examples. Deploy passed five formulas |
+| 206 | Roster | Show weekday selection and focus missing dates. Link unique identical names and outline exceptions. | Live · Synthetic checks |
+| 207 | Roster | Accept an independent inclusive validity range up to 12 weeks, including holiday weekdays. | Live · Two full terms saved and reloaded locally |
+| 208 | Deploy | Active Users can view all Deploy screens. Require a separate grant for edits. Deny unlisted school accounts. | Live · 47 local service and 11 browser checks passed |
 
 ## Recovery checks
 
@@ -38,7 +41,7 @@ The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesso
 
 | Area | Release check | Remaining evidence |
 | --- | --- | --- |
-| Deploy | PAL scope and workload reconciliation | Inspect current plan without publishing a draft |
+| Deploy | PAL scope and workload reconciliation | Dot 341E checked the current plan. Separate reader and denial checks used synthetic roles |
 | Roster | Recovery tests and simulated morning | Approved source timetable, dated duty teams, verified snapshot, recovery and school approval |
 | LORD, OVERLORD and STARLORD | Period, custody and display checks | Inspect a permitted real collection and first eligible evening receipts |
 | Contacts and Calendar | Run access and calendar regression checks | Preserve current published identity and event links |
@@ -50,3 +53,21 @@ The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesso
 Cloudflare confirmed 100% traffic at 21:41:33 Singapore time on 31 December 2026 for version `ef3abbaa-713a-48ca-933a-ca6d001ee3c7` from [c7b90156](https://github.com/Gongshang-Primary/gsis/commit/c7b90156047ea7e451d8f377aec8d2ab4a66853d). All seven [GitHub checks](https://github.com/Gongshang-Primary/gsis/actions/runs/52970187707) passed after a rerun of the unchanged legacy Roster test group. The V2 run passed 744 service tests and 268 browser tests. All 24 bindings matched. Rollback uses version `73b1a1b8-4053-4909-a71e-a7d368eeaabb` with its assets. Preserve manual editor decisions and review PAL history before any data restoration.
 
 See [UAT evidence](RECOVERY-UAT.md) for Dot baseline 341A. SRC 204 assigns authenticated UAT to Dot. SRC 205 expands coverage through 07:00 SGT on 1 January. Batch 341B covers planning and equipment after release. Batch 341C covers Calendar, Venues, Layout and Contacts. Verify each result before marking it accepted. Keep school screenshots and records outside Git.
+
+## SRC 205 review
+
+[PR 342](https://github.com/Gongshang-Primary/gsis/pull/342) follows PR 341. Use [the evidence log](RECOVERY-UAT.md) and [school record links](RECOVERY-DOCS.md) alongside these items.
+
+| Area | Acceptance | Status |
+| --- | --- | --- |
+| Calendar | Move from 28 December through 1 January to 4 January and back without losing local edits. Keep the selected date visible on a phone. | Local checks passed |
+| Roster | Warn about an older tab after midnight without changing the selected date or losing work. | Automated checks passed |
+| Shared STAPLER | Flag room or class overlaps without blocking team teaching. | Synthetic checks passed |
+| Equipment | Reach the form in one Tab from the grid. Keep focus visible while moving by period. | Automated keyboard checks passed |
+| Manual | Search for SIUE and indexed letters. Keep numbering readable and links usable on a small phone. | Local checks passed |
+| Delivery | Respect quiet hours and avoid duplicate submissions. | Simulated delivery passed. Provider evidence pending |
+| Recovery | Restore a disposable snapshot and reject damaged inputs. | 43 synthetic checks passed. A verified school snapshot is still required |
+
+## PR 342 release
+
+Cloudflare assigned 100% of traffic to version 58e48f1d at 22:36 SGT on 31 December 2026. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/52980560555) passed on dd538723. This includes 747 service tests and 283 browser tests. Application files match 4ef88286. The final change selected Today in the Calendar test after a previous test created future years. No school data was imported and no roles changed. All five live checks passed in Dot 342A using an Administrator session for Deploy. Ordinary User access and import saves were tested with synthetic data. See [the evidence log](RECOVERY-UAT.md).

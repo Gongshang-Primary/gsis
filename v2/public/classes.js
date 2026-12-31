@@ -1,3 +1,4 @@
+import { readerSheet } from './published-view.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { rowName } from './ip-policy.js';
 import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
@@ -510,6 +511,13 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     return columns;
   }
   let columns = makeColumns();
+  if (ctx.user.role === 'user') {
+    page.querySelector('.toolbar').remove();
+    if (isTeacher) refreshNames(rows, ctx.plan);
+    counts.forEach((node, i) => { node.textContent = rows.filter(row => row.levels[i] !== null).length; });
+    if (kind === 'plts') page.prepend(el('p', 'PD periods per group · ' + ctx.plan.pdPeriods));
+    return readerSheet(grid, key, rows, columns, isTeacher ? teacherOrder(ctx.plan) : undefined);
+  }
   if (isSplit) page.classList.add('split-grid');
   if (isTeacher) page.classList.add('teacher-grid');
   if (isExclusion) page.classList.add('exclusion-grid');

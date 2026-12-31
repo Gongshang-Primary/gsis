@@ -198,6 +198,8 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   const confirm = async (title) => {
     await dialog.getByRole('button', { name: title, exact: true }).click();
     await dialog.waitFor({ state: 'detached' }).catch(async () => assert.fail(await dialog.innerText()));
+    // The open attribute disappears before the close event removes its preview table.
+    await page.locator('dialog:not([open])').first().waitFor({state:'detached'});
   };
   await open('blank.html');
   await press(page, 'Staff');

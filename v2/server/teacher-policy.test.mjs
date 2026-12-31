@@ -115,7 +115,7 @@ test('a specialist family pools only matching lessons for manually selected teac
   assert.equal(report.actual, 15);
 });
 
-test('history pages and field details hide new staff IDs and restrict recovery points', async (t) => {
+test('history pages and recovery metadata hide staff IDs and restrict backup contents', async (t) => {
   const { DatabaseSync } = await import('node:sqlite');
   const { Store } = await import('./store.mjs');
   const { extra } = await import('./recovery.mjs');
@@ -138,10 +138,13 @@ test('history pages and field details hide new staff IDs and restrict recovery p
   assert.ok(JSON.stringify(result).includes('Lee'));
   assert.ok(!JSON.stringify(result).includes(id));
   assert.ok(!JSON.stringify(store.read(editor)).includes(id));
-  for (const action of ['points', 'backup'])
-    assert.throws(() => extra(sql, editor, action, data), /Administrator/);
+  assert.throws(() => extra(sql, editor, 'backup', data), /Administrator/);
   const backup = extra(sql, admin, 'backup', { ...data, expectedActor: admin.email });
   assert.equal(backup.plan.teachers[0].staffId, id);
+  const { points } = extra(sql, editor, 'points', data);
+  assert.ok(points.some(point => point.id === backup.id));
+  assert.ok(points.every(point => !('data' in point)));
+  assert.ok(!JSON.stringify(points).includes(id));
   assert.throws(
     () => store.apply(editor, 'recover', { ...data, point: backup.id, name: 'Wrong' }),
     /Administrator/,

@@ -72,7 +72,7 @@ const deploy = {
   chapters: [
     chapter('plans', 'Choose the right plan and draft', manager, 'Deploy › Menu › Plans',
       'Deploy opens on the current publication when available. A plan can have a newer working draft while its previous revision is still in force.', [
-        'Find the plan name, year and term. Read the publication status and revision number before choosing Load.',
+        'Check the plan name, year, term and revision. Users select a draft under View plan. Editors choose Load. A draft may change before publication.',
         'Choose New plan for a blank plan. To reuse an existing setup, select the source and choose Duplicate. Give the copy a distinct name.',
         'Check the plan dates and record the purpose of the new revision. Save the note separately.',
         'After editing each page, select Save changes. Return to Plans to check which revision is still in force.'
@@ -168,8 +168,8 @@ const deploy = {
         'Use Back up to Drive for a separate copy of the saved plan. Confirm the file in the intended school Drive account.'
       ], ['Republish leaves the working draft in place. Drive backups include plan identifiers and notes but exclude history. Keep the file private.']),
     chapter('deploy-access', 'Choose a Deploy role', admin, 'Deploy › Menu › Audit › Users',
-      'Deploy checks its own access list. A school account alone does not grant planner access.', [
-        'Give User to staff who need the published view. They can read the available teaching and duty information.',
+      'Deploy checks its own access list. A school account without an active Deploy entry cannot open Deploy.', [
+        'Give User only to staff who may read all Deploy pages, including working drafts, published reports, settings, history and the access list. This role alone cannot change anything.',
         'Give Power User to staff responsible for editing and publishing working plans. Check PAL permissions separately.',
         'Give Admin to staff responsible for access and recovery. Review current grants and access history when duties change.'
       ], ['If the wrong data appears, check whether the person is looking at the published plan or a working draft before changing their role.'])
@@ -187,6 +187,8 @@ const lord = {
         'Check the borrower. To book for a colleague, an Admin or Power User can choose their active contact with a linked school email.',
         'Choose the date and check the device type below the cart name. The green line tracks Singapore time on today’s grid. Grey slots are unavailable.',
         'Select the first and last periods on one row or use Start period and End period. Both periods count. For a single period, select the same period for both.',
+        'With a keyboard, press Tab to reach the first available slot. Move with the arrow keys. Home and End jump to the first and last available periods on that row. Press Enter to select each end of the booking. Press Tab to reach Equipment.',
+        'To change a completed selection before saving, choose a new first period and a new last period. On a phone you can also choose Equipment, Start period and End period below the grid.',
         'Enter the quantity. The reservation holds the whole cart, even if you need fewer devices. Check whether the lesson needs styluses or headphones.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'Review the date, cart, quantity and periods. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'

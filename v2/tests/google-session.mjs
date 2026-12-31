@@ -322,7 +322,11 @@ try {
   const reader = await signIn('/deploy/', staff);
   const assigned = await state(deploy, reader);
   assert.equal(assigned.user.role, 'user');
-  assert.equal(assigned.access, undefined);
+  assert.deepEqual(assigned.access, (await state(deploy, auth)).access);
+  assert.equal(assigned.googleClientId, undefined);
+  assert.equal((await post('/deploy/api/users', reader, {
+    expectedActor: staff, emails: staff, operation: 'change', role: 'admin', revision: assigned.access.revision,
+  })).status, 403);
   assert.equal((await post('/deploy/api/create', reader, { expectedActor: staff, name: 'Blocked' })).status, 403);
   const denied = await mf.dispatchFetch(origin + '/deploy/api/live?clientId=' + crypto.randomUUID(), {
     headers: { cookie: reader, origin, Upgrade: 'websocket' },
@@ -336,7 +340,11 @@ try {
   await state(contacts, ordinary, 401);
   const p = await state(deploy, power);
   assert.equal(p.user.role, 'power');
-  assert.equal(p.access, undefined);
+  assert.deepEqual(p.access, (await state(deploy, auth)).access);
+  assert.equal(p.googleClientId, undefined);
+  assert.equal((await post('/deploy/api/users', power, {
+    expectedActor: staff, emails: staff, operation: 'change', role: 'admin', revision: p.access.revision,
+  })).status, 403);
   assert.equal((await state(contacts, power)).user.role, 'user');
   await change(auth, 'roster', 'add', 'admin');
   await state(route('roster'), power, 401);

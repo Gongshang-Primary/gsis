@@ -110,7 +110,6 @@ export function landing(area, ctx, go) {
     choices.forEach(([label, help], j) => {
       const action = button('', () => go(label), 'menu-action' + (j ? '' : ' primary-' + key));
       action.append(el('strong', label), el('span', help));
-      action.setAttribute('aria-label', label);
       options.append(action);
     });
     group.append(band, options);
@@ -398,8 +397,8 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   const header = el('div', null, 'resource-head');
   schedule.append(header);
   viewport.append(schedule);
-  installTableScroll(viewport, schedule, header);
-  card.append(el('p', 'Select the first and last period on one row. Grey cells are unavailable. The green line shows the current time in Singapore.', 'muted'), viewport);
+  const scrolling = installTableScroll(viewport, schedule, header);
+  card.append(el('p', 'Select the first and last period on one row. Grey cells are unavailable. Use arrow keys to move and Enter to select. The green line shows the current time in Singapore.', 'muted'), viewport);
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
   const choice = pick('Equipment', carts.map(c => [c.id, c.name + ' · ' + c.capacity]), initial.id);
@@ -490,7 +489,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
       send({ date: queue[0].date, owner: queue[0].owner, bookings: queue.slice() }), 'primary'));
   }
   let updateLine;
-  function draw() {
+  function draw(focusSlot) {
     const current = cart(), x = period(from.value), y = period(to.value);
     requested.max = Math.min(200, current.capacity);
     const active = bookings.filter(b => b.id !== edit?.id && b.date === date.value && ['Booked','Collected'].includes(b.status));
@@ -522,7 +521,12 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
       stamp.style.whiteSpace = 'pre-line';
       header.append(stamp);
     }
+    const rows = [];
+    let tabStop;
     for (const c of carts) {
+      const row = [];
+      const index = rows.length;
+      rows.push(row);
       const name = el('strong', c.name, 'resource-name');
       name.append(el('small', c.deviceType || 'Type unspecified'));
       schedule.append(name);
@@ -539,18 +543,46 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
             to.value = clock(t + 1);
             start = t;
           }
-          draw();
-          schedule.querySelector('[data-slot="' + c.id + ':' + t + '"]')?.focus({ preventScroll: true });
+          draw(cell.dataset.slot);
         }, 'timetable-cell' + (selected ? ' selected' : '') + (selected && start === t ? ' start-selected' : ''));
         cell.dataset.slot = c.id + ':' + t;
         cell.setAttribute('aria-label', c.name + ' · ' + clock(t));
+        cell.setAttribute('aria-description', 'P' + t + ' · ' + (c.deviceType || 'Type unspecified'));
         cell.setAttribute('aria-pressed', String(selected));
         cell.disabled = clashes(c, t, t + 1, admin ? 0 : c.buffer);
+        row.push(cell);
+        if (!cell.disabled && (!tabStop || cell.dataset.slot === focusSlot)) tabStop = cell;
+        cell.tabIndex = -1;
+        cell.onfocus = () => {
+          if (tabStop) tabStop.tabIndex = -1;
+          tabStop = cell;
+          cell.tabIndex = 0;
+          cell.scrollIntoView({block:'nearest', inline:'nearest'});
+          scrolling.refresh();
+        };
+        cell.onkeydown = event => {
+          if (event.altKey || event.metaKey || event.ctrlKey) return;
+          const key = event.key;
+          if (!['Home','End','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key)) return;
+          event.preventDefault();
+          const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+          const step = ['End','ArrowLeft','ArrowUp'].includes(key) ? -1 : 1;
+          let next = key === 'Home' ? 0 : key === 'End' ? row.length - 1 : (vertical ? index : t) + step;
+          while (next >= 0 && next < (vertical ? rows.length : row.length)) {
+            const target = vertical ? rows[next][t] : row[next];
+            if (!target.disabled) return target.focus();
+            next += step;
+          }
+        };
         schedule.append(cell);
       }
     }
     updateLine = updateNowLine(schedule, date.value, firstMinute, firstMinute + periodCount * periodMinutes);
     viewport.scrollLeft = old;
+    if (tabStop) {
+      tabStop.tabIndex = 0;
+      if (focusSlot) tabStop.focus({preventScroll:true});
+    }
     renderQueue();
   }
   for (const field of [date, choice, from, to]) field.onchange = () => { start = null; draw(); };

@@ -61,7 +61,7 @@
   width: 168px;
 }
 .calendar-app .sheet-scroll {
-  max-height: calc(100dvh - 249px);
+  max-height: calc(100dvh - max(249px, var(--calendar-top, 0px)));
   min-height: 130px;
 }
 .calendar-app .sheet-grid thead {
@@ -330,7 +330,7 @@ td.cal-target::after {
 }
 @media (max-width: 680px) {
   #content.calendar-app .sheet-scroll {
-    max-height: calc(100dvh - 319px);
+    max-height: calc(100dvh - max(319px, var(--calendar-top, 0px)));
   }
   .cal-mobile {
     display: block;
@@ -409,7 +409,7 @@ td.cal-target::after {
   border: 0;
 }
 .cal-note.cal-note-empty {
-  color: #536b80;
+  color: #435b70;
   background: transparent;
   font-weight: 400;
 }
