@@ -94,7 +94,7 @@ test('Inventory choices survive reload and drive LORD labels and STARLORD thumbn
     for (const [i,type] of types.entries()) {
       await row(i).getByRole('button',{name:'Edit',exact:true}).press('Enter');
       const dialog = page.getByRole('dialog');
-      await dialog.getByLabel('Device type').selectOption({label:type});
+      await dialog.getByLabel('Device type',{exact:true}).selectOption({label:type});
       await dialog.getByLabel('Turnaround periods').fill('1');
       await dialog.getByRole('button',{name:'Save changes'}).press('Enter');
       await expect(dialog).toHaveCount(0);
