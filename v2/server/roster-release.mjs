@@ -134,7 +134,8 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   const old = previous.archive?.findLast((record) => record.date === date);
   const links = old?.sharedAbsences ?? sharedLinks(prior.demands);
   const rows = before.filter((r) => {
-    if (!remove.has(r.period)) return true;
+    // Recess keys end with a period, never an absent teacher ID.
+    if (!remove.has(r.period) || r.id.startsWith('recess:')) return true;
     if (r.id.endsWith(':shared')) return !links[r.id]?.includes(row.staff);
     return !r.id.endsWith(':' + row.staff);
   });

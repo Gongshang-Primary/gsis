@@ -256,3 +256,27 @@ test('Mine and Relief periods confirm releases using the timetable command, neve
   assert.deepEqual(readRoster(sql).absenceCalendar, data.absenceCalendar);
   assert.deepEqual(errors, []);
 });
+
+test('Releasing P6 for staff ID 6 retains unrelated recess supervision in the draft and publication', t => {
+  const {day,data,sql,save}=fixture(t);
+  day.staff=['6','C','D'].map(staff);
+  day.lessons=[{id:'demo',subject:'Math',className:'4A',venue:'Room',teachers:['6'],periods:'6'}];
+  day.absences=[{id:'a1',staff:'6',periods:'6'}];
+  day.recess={baseName:'Duty',activations:[{id:'week',from:date,to:date,levels:[4],periodsByLevel:{4:[6]}}]};
+  day.assignments=[
+    {demandId:'demo_6:6',staffId:'C',origin:'manual'},
+    {demandId:'recess:4a:6',staffId:'D',origin:'manual'},
+  ];
+  const rows=display(day);
+  assert.equal(rows.length,2);
+  data.published[date]=data.archive[0].rows=rows;
+  writeRoster(sql,data);
+  save(admin,action([6]));
+  const result=readRoster(sql);
+  const wanted=rows.filter(r=>r.id==='recess:4a:6');
+  assert.equal(wanted.length,1);
+  assert.deepEqual(result.archive[0].rows,rows);
+  assert.deepEqual(result.archive[1].rows,wanted);
+  assert.deepEqual(result.published[date],wanted);
+  assert.deepEqual(display(result.days[date]),wanted);
+});
