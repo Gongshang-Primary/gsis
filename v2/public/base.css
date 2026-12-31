@@ -436,7 +436,7 @@ nav button:disabled:after {
   padding-block: .38rem;
   min-width: 0;
 }
-.school-equation > span:first-child { font-weight: 600; min-width: 10rem; }
+.school-equation > span:first-child { font-weight: 600; min-width: min(100%, 10rem); overflow-wrap: anywhere; }
 /* Let MathML measure subscripts and brackets before scrolling its container. */
 .school-math {
   display: inline-block;

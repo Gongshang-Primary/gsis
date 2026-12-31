@@ -1,4 +1,4 @@
-import { checkEquationLayout } from './equation-layout.mjs';
+import { checkEquationLayout, checkLargeEquations } from './equation-layout.mjs';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -220,6 +220,15 @@ test('Acknowledgement totals exclude cancellations and do not change under searc
     {op:'private',body:{action:'issue',date,staff:'d',publication:'release'}},
   ]);
   expect(errors).toEqual([]);
+});
+
+test.describe('Roster at high pixel density', () => {
+  test.use({ deviceScaleFactor: 2 });
+  test('Relief formulas and labels stay inside the guide and worked example at 200% text', async ({ page }) => {
+    await open(page, 'admin', '#home');
+    await page.getByRole('button', {name: 'Relief calculations', exact: true}).click();
+    await checkLargeEquations(page, page.locator('.quota-guide, .quota-worked, .school-equation'));
+  });
 });
 
 test('Shared STAPLER comes first and weekly relief explains each variable before use', async ({page}) => {
