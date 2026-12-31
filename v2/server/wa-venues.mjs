@@ -13,6 +13,16 @@ function eventFor(current, old) {
   if (current.status !== old.status || changed(current, old)) return 'amended';
   return '';
 }
+export function venueMembers(sql) {
+  return [...sql.exec("SELECT email,role FROM module_members WHERE module='venues' AND role='power'")];
+}
+
+// The room assignment alone grants no access after a role change.
+export function approvalOwners(booking, room, members) {
+  if (booking.kind !== 'Booking' || booking.status !== 'Pending' || !room?.special) return [];
+  return members.filter(m => m.role === 'power' && room.owners?.includes(m.email)).map(m => m.email);
+}
+
 export function venueNotices({
   previous = {},
   data,
@@ -20,7 +30,8 @@ export function venueNotices({
   now = Date.now(),
   revision,
   onBlocked,
-  managerEmails = [],
+  members = [],
+  onApproval,
 }) {
   if (!Number.isSafeInteger(revision) || revision < 0 || !Number.isFinite(now))
     throw Error('Use a valid venue revision and time.');
@@ -42,7 +53,11 @@ export function venueNotices({
       continue;
     }
     const recipients = new Set([email(b.owner)]);
-    if (b.status === 'Pending') for (const manager of managerEmails) recipients.add(email(manager));
+    const reviewers = new Set(approvalOwners(b, room, members));
+    for (const address of reviewers) {
+      recipients.add(address);
+      onApproval?.(b, address, until);
+    }
     for (const address of recipients) {
       const recipient = resolve(address, true);
       if (!recipient) {
@@ -51,7 +66,7 @@ export function venueNotices({
       }
       const fields = {
         recipient_name: recipient.name,
-        event,
+        event: reviewers.has(address) ? 'submitted for your approval' : event,
         venue: room.unit || room.name,
         date: b.date,
         status: b.status,

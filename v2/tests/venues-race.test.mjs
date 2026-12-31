@@ -81,8 +81,8 @@ test('Thirty staff requests for a shared room leave one booking and 29 stale rev
     owner: email,
     size: 4,
     purpose: 'Private ' + i,
-    from: '23:15',
-    to: '23:55',
+    from: '07:00',
+    to: '07:30',
   }));
   const result = await Promise.all(
     staff.map((person, i) =>
@@ -113,23 +113,23 @@ test('Thirty staff requests for a shared room leave one booking and 29 stale rev
             ...requests[loser],
             from,
             date,
-            to: date === winner.date ? '23:40' : '00:30',
+            to: '08:30',
           },
         ],
       },
     });
   for (const [from, date] of [
-    ['23:30', winner.date],
-    ['00:01', '2099-01-01'],
+    ['07:00', winner.date],
+    ['07:30', winner.date],
   ]) {
     const result = await retry(from, date);
     assert.equal(result.status, 400);
     assert.match(result.error, /unavailable/);
   }
-  assert.equal((await retry('00:05', '2099-01-01')).revision, 3);
+  assert.equal((await retry('08:00', winner.date)).revision, 3);
   const saved = await call(admin, 'state');
   assert.equal(saved.data.bookings.length, 2);
   assert.deepEqual(saved.data.bookings[0], winner);
   assert.equal(saved.data.bookings[1].owner, staff[loser].email);
-  assert.equal(saved.data.bookings[1].from, '00:05');
+  assert.equal(saved.data.bookings[1].from, '08:00');
 });

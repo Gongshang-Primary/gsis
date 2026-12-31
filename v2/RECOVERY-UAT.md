@@ -129,3 +129,26 @@ The consolidated equipment run for SRC 210 through 213 passed 47 browser checks 
 For SRC 214, [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) checks covered all four built in previews. JPEG, PNG and WebP files produced 240 × 160 thumbnails. Duplicate models, corrupt images and oversized files were rejected. A saved type remained available after reload. The picture appeared with both current and past synthetic bookings on STARLORD. An external image was ignored. The Add asset dialog was checked at 320, 390 and 1280 pixels. No public school display or inventory record was changed by these tests.
 
 The manual review covered all 87 chapters at 320 and 1366 pixels. All 174 views had a GSiS home link and fit the page. The index remained usable with double size text. A generated private HTML sample omitted the online home link. The local browser blocked file navigation, so the markup check alone cannot confirm offline use.
+
+## Venues review
+
+1. SRC 215. Assign two current Venues Power Users to one room. Check that each sees only their own assignment and can approve or decline its pending requests. Remove the role and retry with the older tab. An unrelated account must see only occupied times.
+2. SRC 215. Try deleting a room with an active booking, a linked room and a published room. Keep all three protected. Remove an unused local room. Retain the unit and name on cancelled and declined records without restoring a bookable room.
+3. SRC 216. Publish a room register. New rooms start closed. Check that a retired room with the same unit does not block a replacement. Reject attempts to edit published names or units in Venues.
+4. SRC 216. Check the 07:00 and 18:00 boundaries. Accept whole periods only for new bookings and amendments. Preserve older exact times on cancellation. Verify an ordinary weekly request confirms the first free date and reserves later dates pending approval. A special room needs a current Power User and approval for every date, including the first.
+5. SRC 216. Apply an overlapping Roster lesson after opening the booking page. The server must reject the conflicting save or approval. Check adjacent rooms, buffers, timetable exceptions and private fields.
+
+Local synthetic verification passed 20 service checks across suite-venues, venue-source, venues-race and wa-venues, four manual route checks and four manual browser checks. A 30 client race produced one accepted booking and 29 stale revisions. A separate synthetic run reconstructed 120,000 nonadjacent occupancy periods over 200 days from 147,766 bytes with no teacher, class or subject text. These checks used disposable data. School publication and live email or WhatsApp delivery remain unverified. See the [venue relay guide](venue-relay/README.md) before enabling email. The WhatsApp template requires approval.
+
+### Venue approval notices
+
+All 64 targeted local tests passed across the Venues and Roster mail relays, WhatsApp notices, catalogue and dispatch. Local tests checked active room assignments, changed roles, stale requests, duplicate claims and uncertain delivery. The Venues browser run passed 23 cases. A synthetic published register with 143 rooms was checked at 320 pixels, including approval and cancellation.
+
+A read only search for the exact venue template and the venue keyword in Gongshang Primary returned no matches. Template submission and live messaging remain unverified. The separate email relay requires explicit setup. These results do not establish school delivery.
+
+## Calendar weekly view
+
+1. SRC 217. Check a busy week at 1920 × 1080. Compare event visibility and regular title weight. Confirm that Weekly view has no arrow control beside the card.
+2. Drag a synthetic event to another date. Repeat with Ctrl or Option to copy. On touch, hold for half a second and drag. Check the proposed date, choose Move or Copy, then Apply. Check cancellation, ordinary taps and scrolling separately.
+3. Focus an editable card and press Alt+M. Check keyboard operation and confirm a reader cannot move an event.
+4. SRC 218 supersedes the earlier audience interpretation. Only an event cloned to Parent Calendar should have an orange PG. Compare with Parent view and check that a hidden or staff only event has no marker.

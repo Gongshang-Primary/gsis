@@ -45,14 +45,17 @@ export function users(root, ctx) {
   const calendar = ctx.module === 'calendar';
   const roles = calendar ? calendarRoles : standardRoles;
   const roleName = (role) => roles[role] || 'No access';
-  const description = calendar
+  const venues = ctx.module === 'venues';
+  const description = venues
+    ? 'Anyone with a school account can book an open room. Add a Power User here, then assign them to a room in Room settings.'
+    : calendar
     ? calendarAccess
     : contacts
       ? 'All school accounts can use Contacts. Power Users can view staff details.'
       : suite
         ? 'Access applies only to this module.'
         : deployAccess;
-  if (calendar || (!contacts && !suite)) root.append(el('p', description, 'muted'));
+  if (venues || calendar || (!contacts && !suite)) root.append(el('p', description, 'muted'));
   const { members, history, revision } = ctx.state.access;
   const admins = members.filter((m) => m.role === 'admin').length;
   const controls = [];
@@ -85,6 +88,8 @@ export function users(root, ctx) {
       );
     } else {
       m.add(el('strong', member.email, 'user-identity'), el('p', 'Current role · ' + roleName(member.role)));
+      if (venues && member.role === 'power')
+        m.add(el('p', 'Removing Power User access clears room assignments. A special room closes if it loses its last owner.'));
       if (remove)
         m.add(
           el(

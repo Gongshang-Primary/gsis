@@ -1,5 +1,13 @@
+import {
+  clock,
+  firstMinute,
+  minute as mins,
+  periodCount,
+  periodMinutes,
+  periodRange,
+} from './lord-schedule.js';
 import { installTableScroll } from './table.js';
-import { interval, linkedRooms, venueConflict } from './venue-time.js';
+import { interval, linkedRooms, timetableRows, venueConflict } from './venue-time.js';
 import { button, el } from './ui.js';
 import {
   today,
@@ -33,19 +41,15 @@ const blankRoom = () => ({
   buffer: 0,
   link: '',
   enabled: false,
+  restricted: false,
+  special: false,
+  owners: [],
   notes: '',
 });
-const knob = (label, time, change) => {
-  const field = el('input');
-  field.type = 'time';
-  field.setAttribute('aria-label', label);
-  field.value = time;
-  field.onchange = () => change(field.value);
-  return field;
-};
-const mins = (v) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3));
-const clock = (n) => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
-const slots = Array.from({ length: 22 }, (_, i) => ({ from: clock(420 + i * 30), to: clock(450 + i * 30) }));
+const slots = Array.from({ length: periodCount }, (_, i) => ({ from: clock(i), to: clock(i + 1) }));
+const options = (key) => slots.map((slot, i) => [slot[key], 'P' + i + ' · ' + slot[key]]);
+const display = (key, time) => options(key).find(([value]) => value === time)?.[1] || time;
+const approval = (r) => r?.restricted !== false || r.special;
 const tone = (label) =>
   ({ Booked: 'confirmed', Pending: 'pending', Timetable: 'tt', Buffer: 'buffer', Closed: 'closed' })[label];
 const matchesRoom = (r, search) => {
@@ -75,7 +79,9 @@ export function mount(root, ctx) {
   const sheet = el('section', null, 'card');
   const board = panel(sheet, ctx.user.email),
     admin = ctx.user.role === 'admin',
-    manager = admin || ctx.user.role === 'power';
+    deployed = (id) => ctx.deployedIds?.includes(id),
+    published = () => Array.isArray(ctx.deployedIds),
+    canApprove = (r) => admin || (ctx.user.role === 'power' && r?.owners?.includes(ctx.user.email));
   let cleanup = () => {},
     chosen = '',
     anchor = null,
@@ -89,9 +95,11 @@ export function mount(root, ctx) {
       interval(r, when, mins(start), mins(end)),
       interval(room(b.room), b.date, mins(b.from), mins(b.to)),
     );
+  const timetable = (start, end = start) =>
+    timetableRows(ctx.occupancy || [], start, end).filter((b) => room(b.room));
   const nearby = (dates, when) => {
     const days = new Set([when, plusDays(when, -1), plusDays(when, 1)]);
-    return dates.filter((b) => active(b) && days.has(b.date));
+    return dates.filter((b) => active(b) && days.has(b.date)).concat(timetable(when));
   };
   let tab = 'Book a venue',
     date = today(),
@@ -104,8 +112,10 @@ export function mount(root, ctx) {
   dayNotice.setAttribute('role', 'status');
   function warnIfPast(notice, value) {
     const day = today();
-    const message = value && value < day
-      ? 'Today is ' + day + ' in Singapore. Check the earlier booking date before saving.' : '';
+    const message =
+      value && value < day
+        ? 'Today is ' + day + ' in Singapore. Check the earlier booking date before saving.'
+        : '';
     notice.hidden = !message;
     if (notice.textContent !== message) notice.textContent = message;
   }
@@ -115,8 +125,11 @@ export function mount(root, ctx) {
     if (day === clockDay) return;
     if (refreshDialog) refreshDialog();
     const focus = document.activeElement;
-    if (document.querySelector('dialog[open]') ||
-        (root.contains(focus) && focus.matches('input[type=date],input[type=time]'))) return;
+    if (
+      document.querySelector('dialog[open]') ||
+      (root.contains(focus) && focus.matches('input[type=date],select[aria-label*=time]'))
+    )
+      return;
     clockDay = day;
     // Keep deliberate dates and work in progress. An untouched page follows Singapore today.
     const advance = followToday && !chosen && !purpose && !repeating && !timeEdited;
@@ -125,13 +138,19 @@ export function mount(root, ctx) {
       refreshGrid?.(day, true);
     }
     warnIfPast(dayNotice, date);
-    if ((tab === 'Room dashboard' && advance) ||
-        (tab === 'My bookings' && ['Upcoming', 'Past'].includes(mine))) draw();
+    if (
+      (tab === 'Room dashboard' && advance) ||
+      (tab === 'My bookings' && ['Upcoming', 'Past'].includes(mine))
+    )
+      draw();
   }
   const rooms = () => [...(ctx.data.rooms || [])].sort(roomOrder);
   let register = new Map();
   const room = (id) => register.get(id);
-  const roomOptions = () => rooms().map((r) => [r.id, roomLabel(r)]);
+  const roomOptions = () =>
+    rooms()
+      .filter((r) => !published() || deployed(r.id))
+      .map((r) => [r.id, roomLabel(r)]);
   async function save(edit, notice, onSaved) {
     const next = structuredClone(ctx.data);
     next.rooms ??= [];
@@ -142,40 +161,130 @@ export function mount(root, ctx) {
     draw();
     ctx.status(notice);
   }
+  function deleteRoom(r, close) {
+    if (
+      !admin ||
+      deployed(r.id) ||
+      ctx.data.rooms.some((x) => x.link === r.id) ||
+      ctx.data.bookings?.some((b) => b.room === r.id && active(b))
+    )
+      return null;
+    return button(
+      close ? 'Delete venue' : 'Delete',
+      () =>
+        confirmAction(
+          'Delete venue?',
+          roomLabel(r) + '. This removes the local room permanently.',
+          'Delete permanently',
+          () =>
+            save(
+              (data) => {
+                data.rooms = data.rooms.filter((x) => x.id !== r.id);
+              },
+              'Venue deleted.',
+              close,
+            ),
+        ),
+      'danger',
+    );
+  }
   function editRoom(row) {
+    const fixed = !!row && deployed(row.id);
     const fields = [
-      ['unit', 'Unit number'],
-      ['name', 'Venue name'],
+      ['unit', 'Unit number', 'text', { readOnly: fixed, required: true }],
+      ['name', 'Venue name', 'text', { readOnly: fixed, required: true }],
+      ['restricted', 'Always require approval', ['No', 'Yes']],
+      ['special', 'Special venue', ['No', 'Yes']],
       ['enabled', 'Open for bookings', ['No', 'Yes']],
       ['capacity', 'Capacity (0 if unknown)', 'number', { min: 0 }],
       ['buffer', 'Buffer (minutes)', 'number', { min: 0, max: 180 }],
       ['link', 'Shared space', [['', 'None'], ...roomOptions().filter(([id]) => id !== row?.id)]],
       ['notes', 'Booking conditions', 'area'],
     ];
-    form(
+    const owners = el('fieldset', null, 'venue-owners');
+    owners.append(el('legend', 'Room owners'));
+    const choices = (ctx.state?.access?.members || ctx.access?.members || [])
+      .filter((m) => m.role === 'power')
+      .map(({ email }) => {
+        const box = el('input');
+        box.type = 'checkbox';
+        box.value = email;
+        box.checked = !!row?.owners?.includes(email);
+        const label = el('label');
+        label.append(box, email);
+        owners.append(label);
+        return box;
+      });
+    if (!choices.length) owners.append(el('p', 'Add Power Users in Users to assign room owners.'));
+    const inputs = form(
       row ? 'Edit venue' : 'Add venue',
       fields,
-      { ...(row || blankRoom()), enabled: row?.enabled ? 'Yes' : 'No' },
+      {
+        ...(row || blankRoom()),
+        special: row?.special ? 'Yes' : 'No',
+        restricted: row && approval(row) ? 'Yes' : 'No',
+        enabled: row?.enabled ? 'Yes' : 'No',
+      },
       (v) =>
         save((data) => {
           const target = row ? data.rooms.find((r) => r.id === row.id) : blankRoom();
           Object.assign(target, v, {
+            restricted: v.restricted === 'Yes',
+            special: v.special === 'Yes',
+            owners: choices.filter((box) => box.checked).map((box) => box.value),
             enabled: v.enabled === 'Yes',
             capacity: Number(v.capacity),
             buffer: Number(v.buffer),
           });
           if (!row) data.rooms.push(target);
         }, 'Venue settings saved.'),
+      'Save changes',
+      row ? (dialog) => deleteRoom(row, dialog.close) || document.createDocumentFragment() : undefined,
     );
-  }
-  const publishedRooms = (ctx.venues || []).filter((v) => v.unit?.trim() && v.name?.trim());
-  function setupHint(visible) {
-    if (!visible.length) {
-      if (!admin) return 'No venues yet. Ask a Venues administrator to add rooms.';
-      return publishedRooms.length
-        ? 'Add a venue or copy rooms from the latest published Deploy plan. Copied rooms start closed.'
-        : 'Choose Add venue to set up a room. No rooms are available to copy from a published Deploy plan.';
+    if (row && published() && !fixed) {
+      for (const input of Object.values(inputs)) input.disabled = true;
+      inputs.unit.closest('label').before(el('p', 'This local room is closed because it is not in Deploy.'));
+      inputs.unit.form.querySelector('button.primary').remove();
+      inputs.unit.form.onsubmit = (event) => event.preventDefault();
+      return;
     }
+    inputs.special
+      .closest('label')
+      .after(
+        el(
+          'p',
+          'Special venues always require approval and need a Power User as room owner. For other rooms, weekly repeats require approval after the first date.',
+          'helper',
+        ),
+        owners,
+      );
+    const setSpecial = () => {
+      inputs.restricted.disabled = inputs.special.value === 'Yes';
+      if (inputs.restricted.disabled) inputs.restricted.value = 'Yes';
+    };
+    inputs.special.addEventListener('change', setSpecial);
+    setSpecial();
+    if (fixed) inputs.unit.closest('label').before(el('p', 'Deploy sets the unit number and venue name.'));
+  }
+  function editPolicy(r) {
+    form(
+      'Booking policy',
+      [['restricted', 'Always require approval', ['No', 'Yes']]],
+      { restricted: r.restricted === false ? 'No' : 'Yes' },
+      (v) =>
+        save((data) => {
+          data.rooms.find((x) => x.id === r.id).restricted = v.restricted === 'Yes';
+        }, 'Booking policy saved.'),
+    )
+      .restricted.closest('label')
+      .before(el('p', roomLabel(r)), el('p', 'Dates after the first in a series require approval.'));
+  }
+  function setupHint(visible) {
+    if (!visible.length && published()) return 'No rooms are listed in the published Deploy plan.';
+    if (!visible.length)
+      return admin
+        ? 'Choose Add venue to set up a room. No rooms are published in Deploy.'
+        : 'No venues yet. Ask a Venues administrator to add rooms.';
     if (!visible.some((r) => r.enabled))
       return admin
         ? 'All rooms are closed. In Room settings, edit a room and set Open for bookings to Yes.'
@@ -183,39 +292,43 @@ export function mount(root, ctx) {
     return '';
   }
   function setupButtons() {
-    return [
-      button('Add venue', () => editRoom(), 'primary'),
-      ...(publishedRooms.length ? [button('Copy from Deploy', importRegister)] : []),
-    ];
-  }
-  function importRegister() {
-    const existing = new Set(rooms().map((r) => r.unit.toUpperCase().replace(/\s/g, '')));
-    const additions = publishedRooms.filter((v) => !existing.has(v.unit.toUpperCase().replace(/\s/g, '')));
-    confirmAction(
-      'Copy venue register?',
-      additions.length + ' new rooms. Bookings stay closed until enabled. Existing rooms stay unchanged.',
-      'Copy rooms',
-      () =>
-        save((data) => {
-          for (const { unit, name } of additions) data.rooms.push({ ...blankRoom(), unit, name });
-        }, 'Register copied.'),
-    );
+    return published()
+      ? [el('p', 'Deploy supplies the published rooms. Edit their booking settings here.', 'helper')]
+      : [button('Add venue', () => editRoom(), 'primary')];
   }
   function editBooking(r, b, kind = 'Booking', draft = null) {
     const regular = kind === 'Booking';
+    const times = (key) => {
+      if (!regular) return 'time';
+      const choices = options(key);
+      if (b && !choices.some(([value]) => value === b[key])) choices.unshift(['', 'Choose a period']);
+      return choices;
+    };
     const fields = [
       ['room', 'Venue', roomOptions().filter(([id]) => !regular || room(id).enabled || id === b?.room)],
       ['date', 'Date', 'date', { required: true }],
-      ['from', 'Start', 'time', { required: true }],
-      ['to', 'End', 'time', { required: true }],
-      ['purpose', regular ? 'Purpose' : 'Reason', 'area', { required: true, maxLength: 300 }],
+      ['from', 'Start', times('from'), { required: true }],
+      ['to', 'End', times('to'), { required: true }],
+      ['purpose', regular ? 'Purpose' : 'Reason', 'area', { required: !regular, maxLength: 300 }],
     ];
     if (regular) fields.push(['size', 'Group size', 'number', { min: 0 }]);
-    if (manager && regular) fields.push(['owner', 'Booked for', 'email', { required: true }]);
+    if (admin && regular) fields.push(['owner', 'Booked for', 'email', { required: true }]);
     if (!b)
       fields.push(['repeat', 'Number of weekly occurrences', 'number', { min: 1, max: 52, required: true }]);
     const fresh = !draft && followToday && tab !== 'Room dashboard';
-    const initial = b || { room: r?.id, date: fresh ? today() : date, from, to, repeat: 1, size: 0, owner: ctx.user.email, ...draft };
+    const initial = b || {
+      room: r?.id,
+      date: fresh ? today() : date,
+      from,
+      to,
+      repeat: 1,
+      size: 0,
+      owner: ctx.user.email,
+      ...draft,
+    };
+    const later = b?.series && ctx.data.bookings.some((x) => x.series === b.series && order(x, b) < 0);
+    const pending = (id, n = 0) => regular && (approval(room(id)) || later || n > 0);
+    const action = (id) => (pending(id) ? 'Request approval' : 'Save');
     const inputs = form(
       b ? 'Amend ' + kind.toLowerCase() : regular ? 'Book venue' : 'Add ' + kind.toLowerCase(),
       fields,
@@ -224,6 +337,13 @@ export function mount(root, ctx) {
         const occurrences = Number(v.repeat || 1);
         if (!Number.isInteger(occurrences) || occurrences < 1 || occurrences > 52)
           throw Error('Use 1 to 52 weekly occurrences.');
+        if (v.from >= v.to) throw Error('Choose an end period at or after the start period.');
+        const target = room(v.room);
+        for (let i = 0; i < occurrences; i++) {
+          const when = plusDays(v.date, i * 7);
+          if (regular && timetable(when).some((item) => overlaps(target, item, v.from, v.to, when)))
+            throw Error('Timetable conflict on ' + when + '. Choose another period.');
+        }
         const series = b?.series || (occurrences > 1 ? crypto.randomUUID() : '');
         return save(
           (data) => {
@@ -238,14 +358,18 @@ export function mount(root, ctx) {
                 purpose: v.purpose,
                 size: Number(v.size || 0),
                 owner: v.owner?.toLowerCase() || b?.owner || ctx.user.email,
-                status: manager ? 'Confirmed' : 'Pending',
+                status: pending(v.room, n) ? 'Pending' : 'Confirmed',
                 series,
               };
               if (b) data.bookings[data.bookings.findIndex((x) => x.id === b.id)] = item;
               else data.bookings.push(item);
             }
           },
-          manager ? 'Booking saved.' : 'Submitted for approval.',
+          pending(v.room)
+            ? 'Submitted for approval.'
+            : regular && occurrences > 1
+              ? 'First date confirmed. Later dates submitted for approval.'
+              : 'Booking saved.',
           () => {
             if (date !== v.date) followToday = v.date === today();
             date = v.date;
@@ -260,23 +384,58 @@ export function mount(root, ctx) {
           },
         );
       },
-      manager ? 'Save' : 'Request approval',
+      action(initial.room),
     );
+    if (regular) {
+      if (b && (!inputs.from.value || !inputs.to.value)) {
+        inputs.from
+          .closest('label')
+          .before(
+            el(
+              'p',
+              'Saved times are ' +
+                b.from +
+                ' to ' +
+                b.to +
+                '. Choose whole periods to amend this booking. Cancel to keep the original times.',
+            ),
+          );
+      }
+      const result = el('p', '', 'helper');
+      result.setAttribute('aria-live', 'polite');
+      inputs.room.closest('label').after(result);
+      const update = () => {
+        const count = Number(inputs.repeat?.value || 1);
+        inputs.room.form.querySelector('button.primary').textContent = action(inputs.room.value);
+        result.textContent = pending(inputs.room.value)
+          ? 'Approval required for each date.'
+          : count > 1
+            ? 'The first date confirms immediately. Later dates require approval.'
+            : 'Confirms immediately if available.';
+      };
+      inputs.room.addEventListener('change', update);
+      inputs.repeat?.addEventListener('input', update);
+      update();
+    }
     const notice = dayNotice.cloneNode(false);
     inputs.date.closest('label').after(notice);
     refreshDialog = () => warnIfPast(notice, inputs.date.value);
     inputs.date.addEventListener('input', refreshDialog);
-    inputs.date.closest('dialog').addEventListener('close', () => {
-      refreshDialog = null;
-      checkDay();
-    }, { once: true });
+    inputs.date.closest('dialog').addEventListener(
+      'close',
+      () => {
+        refreshDialog = null;
+        checkDay();
+      },
+      { once: true },
+    );
     refreshDialog();
   }
   function decide(b, status, series = false) {
     const verb = { Confirmed: 'Approve', Cancelled: 'Cancel', Declined: 'Decline' }[status];
     confirmAction(
       verb + (series ? ' remaining occurrences?' : ' reservation?'),
-      room(b.room).unit + ' · ' + b.date + ' · ' + b.from + '–' + b.to + ' · ' + b.purpose,
+      room(b.room).unit + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.purpose,
       status === 'Cancelled' ? (series ? 'Cancel series' : 'Cancel booking') : verb,
       () =>
         save(
@@ -296,7 +455,6 @@ export function mount(root, ctx) {
         ),
     );
   }
-  // These are time shortcuts. V2 stores and checks exact times, including off-grid bookings.
   function bookPage(visible, dates) {
     const card = el('section', null, 'card');
     const heading = el('div', null, 'section-heading'),
@@ -374,7 +532,7 @@ export function mount(root, ctx) {
     corner.append(field('Find a room', search, 'grid-filter'));
     top.append(corner);
     for (const [i, slot] of slots.entries()) {
-      const th = el('th', i <= 16 ? 'P' + i : slot.from);
+      const th = el('th', 'P' + i);
       th.scope = 'col';
       th.append(el('small', slot.from + '–' + slot.to));
       top.append(th);
@@ -444,7 +602,7 @@ export function mount(root, ctx) {
       cell.className = busy ? 'grid-cell busy ' + tone(busy) : 'grid-cell';
       cell.setAttribute(
         'aria-label',
-        r.unit + ' ' + (i <= 16 ? 'P' + i + ' ' : '') + slot.from + ' to ' + slot.to + ' ' + state,
+        r.unit + ' ' + 'P' + i + ' ' + slot.from + ' to ' + slot.to + ' ' + state,
       );
     }
     for (const r of visible) {
@@ -453,6 +611,7 @@ export function mount(root, ctx) {
       rows.set(r.id, tr);
       label.scope = 'row';
       label.append(el('span', r.name, 'venue-name'));
+      if (approval(r)) label.append(el('span', 'Approval required', 'venue-name'));
       tr.append(label);
       for (const i of slots.keys()) {
         const cell = button('', () => choose(r, i));
@@ -499,13 +658,13 @@ export function mount(root, ctx) {
       reflect();
     };
     const repeatField = field('Weeks', weeks);
-    const start = knob('Start time', from, (v) => {
+    const start = pick('Start time', options('from'), from, (v) => {
       timeEdited = true;
       from = v;
       anchor = null;
       reflect();
     });
-    const end = knob('End time', to, (v) => {
+    const end = pick('End time', options('to'), to, (v) => {
       timeEdited = true;
       to = v;
       anchor = null;
@@ -544,7 +703,9 @@ export function mount(root, ctx) {
       review.disabled = !r || !validTime || !validWeeks || !!blocked;
       summary.replaceChildren(el('strong', r ? roomLabel(r) : 'Choose a room'));
       if (r) {
-        summary.append(el('div', date + ' · ' + from + '–' + to));
+        summary.append(el('div', date + ' · ' + periodRange({ from, to })));
+        if (approval(r)) summary.append(el('strong', 'Approval required'));
+        else if (repeating) summary.append(el('strong', 'Approval required after the first date'));
         if (r.capacity) summary.append(el('div', 'Capacity ' + r.capacity));
         if (r.notes) summary.append(el('p', r.notes));
         if (repeating && validWeeks) {
@@ -578,7 +739,7 @@ export function mount(root, ctx) {
     reflect();
     function updateNow() {
       const d = new Date(Date.now() + 8 * 3600000);
-      const offset = (d.getUTCHours() * 60 + d.getUTCMinutes() - 420) / 30;
+      const offset = (d.getUTCHours() * 60 + d.getUTCMinutes() - firstMinute) / periodMinutes;
       now.hidden = date !== today() || offset < 0 || offset >= slots.length;
       if (now.hidden) return;
       const th = top.cells[1 + Math.floor(offset)];
@@ -625,6 +786,7 @@ export function mount(root, ctx) {
         return;
       }
       const rows = dates
+        .concat(timetable(date, through || date))
         .filter(
           (b) =>
             selectedRooms.has(b.room) &&
@@ -643,10 +805,11 @@ export function mount(root, ctx) {
           const venue = el('div');
           venue.append(el('strong', room(b.room).unit), el('div', room(b.room).name, 'row-meta'));
           const timing = el('div', null, 'period-list');
-          timing.append(el('strong', b.date), el('span', b.from + '–' + b.to));
+          timing.append(el('strong', b.date), el('span', periodRange(b)));
           const detail = el('div', null, 'booking-content');
           // Staff see only their own private details. Other records contain occupancy only.
-          if (manager || b.owner === ctx.user.email)
+          if (b.source === 'Roster') detail.textContent = 'Timetable';
+          else if (admin || b.owner === ctx.user.email)
             detail.append(el('strong', b.purpose), el('div', b.owner, 'row-meta'));
           else detail.textContent = 'Occupied';
           entry.append(venue, timing, detail, el('span', b.status, 'badge ' + b.status.toLowerCase()));
@@ -728,15 +891,19 @@ export function mount(root, ctx) {
     refreshGrid = null;
     warnIfPast(dayNotice, date);
     const dates = ctx.data.bookings || [];
-    const visible = rooms();
-    register = new Map(visible.map((r) => [r.id, r]));
+    const allRooms = rooms();
+    const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
+    register = new Map(allRooms.map((r) => [r.id, r]));
+    const schedule = dates.filter((b) => room(b.room));
     const tabs = [
       'Book a venue',
       'My bookings',
       'Room dashboard',
-      ...(manager ? ['All bookings', 'Approvals'] : []),
+      ...(admin ? ['All bookings'] : []),
+      ...(admin || visible.some(canApprove) ? ['Approvals'] : []),
       ...(admin ? ['Room settings'] : []),
     ];
+    if (!tabs.includes(tab)) tab = 'Book a venue';
     if (!room(chosen)) chosen = '';
     nav.replaceChildren(
       ...tabs.map((name) => {
@@ -753,7 +920,7 @@ export function mount(root, ctx) {
     );
     if (tab === 'Book a venue') {
       board.destroy();
-      root.replaceChildren(nav, bookPage(visible, dates));
+      root.replaceChildren(nav, bookPage(visible, schedule));
       return;
     }
     root.replaceChildren(nav, sheet);
@@ -776,22 +943,17 @@ export function mount(root, ctx) {
         ['buffer', 'Buffer (min)'],
         ['link', 'Shared space', null, (r) => room(r.link)?.unit || ''],
         ['notes', 'Booking conditions'],
+        ['source', 'Source', null, (r) => (deployed(r.id) ? 'Deploy' : 'Local')],
+        ['restricted', 'Always require approval', null, (r) => (approval(r) ? 'Yes' : 'No')],
+        ['special', 'Special venue', null, (r) => (r.special ? 'Yes' : 'No')],
+        ['owners', 'Room owners', null, (r) => (r.owners || []).join(', ')],
         [
           'actions',
           'Actions',
           (r) =>
             actions(
               button('Edit', () => editRoom(r)),
-              button(
-                'Delete',
-                () =>
-                  confirmAction('Delete venue?', roomLabel(r), 'Delete', () =>
-                    save((data) => {
-                      data.rooms = data.rooms.filter((x) => x.id !== r.id);
-                    }, 'Venue deleted.'),
-                  ),
-                'danger',
-              ),
+              deleteRoom(r),
             ),
         ],
       ];
@@ -808,7 +970,11 @@ export function mount(root, ctx) {
                 throw Error('Check duplicate units and use Yes or No for Open.');
               seen.add(unit);
               let found = data.rooms.find((r) => r.unit === unit);
+              if (found && published() && !deployed(found.id)) continue;
+              if (found && deployed(found.id) && found.name !== name)
+                throw Error('Change published venue names in Deploy.');
               if (!found) {
+                if (published()) throw Error('Add new venues in Deploy.');
                 found = blankRoom();
                 data.rooms.push(found);
               }
@@ -822,6 +988,7 @@ export function mount(root, ctx) {
               });
             }
             for (const [unit, , , , , linked] of matrix) {
+              if (published() && !deployed(data.rooms.find((r) => r.unit === unit)?.id)) continue;
               const target = data.rooms.find((r) => r.unit === linked);
               if (linked && !target) throw Error('Unknown shared space ' + linked);
               data.rooms.find((r) => r.unit === unit).link = target?.id || '';
@@ -858,13 +1025,13 @@ export function mount(root, ctx) {
           draw();
         }),
         el('span', 'From'),
-        knob('From', from, (v) => {
+        pick('From', options('from'), from, (v) => {
           timeEdited = true;
           from = v;
           draw();
         }),
         el('span', 'to'),
-        knob('To', to, (v) => {
+        pick('To', options('to'), to, (v) => {
           timeEdited = true;
           to = v;
           draw();
@@ -877,11 +1044,11 @@ export function mount(root, ctx) {
           button('Block timetable', () => editBooking(null, null, 'Timetable')),
         );
       if (visible.length) {
-        const section = agenda(visible, dates);
+        const section = agenda(visible, schedule);
         section.dataset.agenda = '';
         tools.after(section);
       }
-      const daySlots = nearby(dates, date);
+      const daySlots = nearby(schedule, date);
       const entries = visible.map((r) => {
         const slots = daySlots
           .filter((b) => linked(r, b) && (b.date === date || overlaps(r, b, from, to)))
@@ -900,9 +1067,8 @@ export function mount(root, ctx) {
             .map(
               (b) =>
                 (b.date === date ? '' : b.date + ' · ') +
-                b.from +
-                '–' +
-                b.to +
+                (b.kind === 'Timetable' ? 'Timetable · ' : '') +
+                periodRange(b) +
                 (b.room !== r.id ? ' · ' + room(b.room).unit : ''),
             )
             .join(', '),
@@ -923,6 +1089,7 @@ export function mount(root, ctx) {
             actions(
               r.state === 'Available' && button('Book', () => editBooking(r)),
               admin && button('Settings', () => editRoom(r)),
+              !admin && !r.special && canApprove(r) && button('Booking policy', () => editPolicy(r)),
             ),
         ],
       ]);
@@ -982,7 +1149,7 @@ export function mount(root, ctx) {
               (mine === 'Past' && b.date < current) ||
               (mine === 'Upcoming' && b.date >= current && active(b)))
           : tab === 'Approvals'
-            ? b.status === 'Pending'
+            ? b.status === 'Pending' && canApprove(room(b.room))
             : true,
       )
       .sort(order);
@@ -990,9 +1157,14 @@ export function mount(root, ctx) {
       tools.append(button('Book venue', () => editBooking(visible.find((r) => r.enabled)), 'primary'));
     board.render(tab, entries, [
       ['date', 'Date'],
-      ['room', 'Venue', null, (b) => roomLabel(room(b.room))],
-      ['from', 'From'],
-      ['to', 'To'],
+      [
+        'room',
+        'Venue',
+        null,
+        (b) => (room(b.room) ? roomLabel(room(b.room)) : b.roomLabel || 'Deleted venue'),
+      ],
+      ['from', 'From', null, (b) => display('from', b.from)],
+      ['to', 'To', null, (b) => display('to', b.to)],
       ['status', 'Status'],
       ['kind', 'Type'],
       ['purpose', 'Purpose'],
@@ -1003,13 +1175,14 @@ export function mount(root, ctx) {
         'Actions',
         (b) => {
           if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
-          const pending = manager && b.status === 'Pending';
+          const pending = canApprove(room(b.room)) && b.status === 'Pending';
+          const editable = admin || b.owner === ctx.user.email;
           return actions(
             pending && button('Approve', () => decide(b, 'Confirmed'), 'primary'),
             pending && button('Decline', () => decide(b, 'Declined')),
-            button('Amend', () => editBooking(null, b, b.kind)),
-            button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
-            b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
+            editable && button('Amend', () => editBooking(null, b, b.kind)),
+            editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
+            editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
           );
         },
       ],

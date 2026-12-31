@@ -106,6 +106,11 @@ async function start() {
             saved.user?.role!==user.role || saved.data?.reviewDate!==reviewDate))
           throw Error('Refresh Roster to check the saved duty list.');
         ctx.data = saved.data;
+        if (app === 'venues') {
+          ctx.occupancy = saved.occupancy || [];
+          ctx.deployedIds = saved.deployedIds;
+          ctx.venues = saved.venues;
+        }
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
           ctx.rosterWarning = saved.warning || '';
@@ -136,6 +141,11 @@ async function start() {
         ...change,
         expectedActor: user.email,
       });
+      if (app === 'venues') {
+        const fresh = await api('state');
+        if (fresh.user.email !== user.email || fresh.user.role !== user.role) return clearSession();
+        Object.assign(ctx, fresh, { state:fresh });
+      }
       status('Access updated');
       draw(true);
     },

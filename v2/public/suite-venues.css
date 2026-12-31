@@ -626,3 +626,23 @@ main:has(> .venue-board) #suite-actions button {
     overflow: visible;
   }
 }
+
+dialog .venue-owners {
+  min-width: 0;
+  max-height: 15rem;
+  overflow: auto;
+  border: 1px solid #a8bfcd;
+  border-radius: 4px;
+}
+dialog .venue-owners label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+dialog .venue-owners input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}

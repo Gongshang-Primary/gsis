@@ -20,7 +20,8 @@ import { setupConnection, connectionState, checkConnection } from './wa-connecti
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher,
   reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
-import { venueNotices } from './wa-venues.mjs';
+import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
+import { approvalOwners, venueMembers, venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
   day = 1440 * minute;
@@ -337,25 +338,32 @@ function blocked(sql, actor) {
     );
   };
 }
-function managers(sql) {
-  return [
-    ...sql.exec(
-      "SELECT email FROM module_members WHERE module='venues' AND role IN ('admin','power')",
-    ),
-  ].map((m) => m.email);
-}
 function releaseSettings(sql) {
   return {prefs:preferences(sql), contacts:contacts(sql), catalog:catalogue(sql), masked};
 }
 // Run in the same transaction as the source edit. Pending records are rechecked on dequeue.
-export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now()) {
+export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now(), env = {}) {
   const record = module === 'roster' && data.archive?.[previous.archive?.length || 0];
   const explicit = record && record.noticeMode !== undefined;
   const settings = explicit && record.noticeMode !== 'quiet' && config(sql).enabled && releaseSettings(sql);
   const reviewed = explicit && reviewedPublication(sql,previous,record,actor,now,settings);
   if (module === 'roster') cancelHiddenNotices(sql,previous,data);
   const releases = module === 'roster' && carryAcknowledgements(sql, previous, data);
-  if (!['roster', 'venues'].includes(module) || !config(sql).enabled) return;
+  if (module === 'venues') {
+    const whatsApp = config(sql).enabled;
+    const mail = venueMailConnected(env);
+    if (!mail && !whatsApp) return;
+    const jobs = venueNotices({
+      data, previous, revision, now, members: venueMembers(sql),
+      contacts: whatsApp ? contacts(sql) : [],
+      onBlocked: whatsApp ? blocked(sql, actor) : undefined,
+      onApproval: mail ? (b, address, until) =>
+        queueVenueMail(sql, b, address, until, revision, now, env.VENUE_MAIL_EMAIL) : undefined,
+    });
+    if (whatsApp) enqueue(sql, jobs, data, actor);
+    return;
+  }
+  if (module !== 'roster' || !config(sql).enabled) return;
   const common = {
     ...(settings?.prefs || preferences(sql)).timing,
     data,
@@ -364,10 +372,6 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     contacts: settings?.contacts || contacts(sql),
     onBlocked: blocked(sql, actor),
   };
-  if (module === 'venues') {
-    enqueue(sql, venueNotices({ ...common, revision, managerEmails: managers(sql) }), data, actor);
-    return;
-  }
   if (data.exchange) {
     for (const event of exchangeEvents(data, previous, common.periodStarts, now)) {
       const jobs = rosterNotices({ ...common, mode: 'event', date: event.date, event });
@@ -453,12 +457,14 @@ function valid(sql, job, now) {
     return false;
   if (bookingId) {
     const saved = first(sql, "SELECT data FROM suite_documents WHERE module='venues'");
-    const b = saved && JSON.parse(saved.data).bookings.find((b) => b.id === bookingId);
+    const state = saved && JSON.parse(saved.data);
+    const b = state?.bookings.find(row => row.id === bookingId);
+    const room = b && state.rooms.find(r => r.id === b.room);
     return (
-      b &&
+      room && b.kind === 'Booking' &&
       JSON.stringify(b) === JSON.stringify(job.booking) &&
-      (b.owner === current.email ||
-        (b.status === 'Pending' && managers(sql).includes(current.email)))
+      resolver(current.email, true)?.id === recipient.id &&
+      (b.owner === current.email || approvalOwners(b, room, venueMembers(sql)).includes(current.email))
     );
   }
   const deadline = reportDeadline(job);

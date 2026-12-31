@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-const boot = async (app, t, initial = {}, role = 'admin', now) => {
+const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch });
   if (now) {
     await page.setViewportSize({ width: 600, height: 800 });
     await page.clock.setFixedTime(new Date(now));
@@ -628,5 +628,70 @@ test('Weekly date control retains the selected date after clear or an out of ran
     assert.equal(await date.inputValue(), boundary);
     assert.equal(await field('Calendar year').inputValue(), boundary.slice(0, 4));
   }
+  assert.deepEqual(errors, []);
+});
+
+const weeklyFixture = () => {
+  const event = {
+    id: 'staff', title: 'Staff event', start: '2027-01-04', end: '2027-01-04',
+    from: '09:00', to: '10:00', lane: 'Activities', audience: 'Staff', parentText: '', venue: 'Hall',
+  };
+  const shared = { ...event, id: 'shared', title: 'Concert', audience: 'Staff and parents', parentText: 'Separate title' };
+  const hidden = { ...shared, id: 'hidden', title: 'Draft', hidden: true };
+  return { years: { 2027: { terms: [], lanes: ['Activities'], events: [event, shared, hidden] } } };
+};
+
+test('Weekly at 1080p uses the full width and shows PG only for visible Parent view clones', async (t) => {
+  const { page, errors } = await boot('calendar', t, weeklyFixture(), 'admin', '2027-01-04T01:00:00Z');
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const cards = page.locator('.cal-event');
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 3);
+  assert.equal(await page.locator('.cal-pg').count(), 1);
+  assert.equal(await cards.filter({ hasText: 'Concert' }).locator('.cal-pg').getAttribute('title'), 'Included in Parent view');
+  assert.equal(await page.locator('.cal-move').count(), 0);
+  assert.equal(await cards.first().locator(':scope > span').evaluate(node => getComputedStyle(node).fontWeight), '400');
+  assert.ok(!(await page.locator('.cal-cell').allTextContents()).join('').includes('Separate title'));
+  const dimensions = await cards.first().evaluate(card => {
+    const scroller = card.closest('.sheet-scroll');
+    const cell = card.closest('.cal-cell');
+    return {
+      overflow: scroller.scrollWidth - scroller.clientWidth,
+      card: card.offsetWidth, cell: cell.offsetWidth, height: cell.offsetHeight,
+    };
+  });
+  t.diagnostic(JSON.stringify(dimensions));
+  assert.ok(dimensions.overflow <= 1 && dimensions.cell - dimensions.card <= 8 && dimensions.height <= 186);
+  assert.deepEqual(errors, []);
+});
+
+test('Weekly touch lets swipes scroll and requires hold then drag and confirmation to copy', async (t) => {
+  const { page, errors, saves } = await boot('calendar', t, weeklyFixture(), 'admin', '2027-01-04T01:00:00Z', true);
+  const session = await page.context().newCDPSession(page);
+  const card = page.locator('.cal-event').first();
+  const target = page.locator('.cal-cell[data-date="2027-01-05"]');
+  const touch = (type, touchPoints = []) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const position = async (node) => {
+    const {x, y, width, height} = await node.boundingBox();
+    return [{x: x + width / 2, y: y + height / 2}];
+  };
+  await card.scrollIntoViewIfNeeded();
+  await touch('touchStart', await position(card));
+  await touch('touchMove', await position(target));
+  await touch('touchEnd');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await card.scrollIntoViewIfNeeded();
+  await touch('touchStart', await position(card));
+  await page.locator('.cal-held').waitFor();
+  await touch('touchMove', await position(target));
+  await touch('touchEnd');
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByLabel('Date').inputValue(), '2027-01-05');
+  await dialog.getByLabel('Action').selectOption('Copy');
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await target.locator('.cal-event').waitFor();
+  assert.equal(await page.locator('.cal-event').count(), 4);
+  assert.equal(await page.locator('.cal-held, .cal-target').count(), 0);
+  assert.equal(saves.length, 0);
   assert.deepEqual(errors, []);
 });

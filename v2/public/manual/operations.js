@@ -35,6 +35,7 @@ const home = {
       ], [
         'Keep at least two Admins. Add and verify a replacement before removing an existing Admin.',
         'Contacts, Calendar, Venues, Roster and LORD give school accounts standard access. Removing an assigned role there leaves that basic access. Deploy and OVERLORD require explicit membership.',
+        'A Venues Power User needs a separate Room owners assignment before they can approve requests for that room.',
         'A Roster duty assignment and a Deploy PAL editor entry apply only to their specified dates or plans. Check these separately.'
       ]),
     chapter('module-import', 'Add a batch of users', admin, 'Module › Users › Import Excel',
@@ -64,6 +65,7 @@ const calendar = {
     chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Weekly view',
       'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
         'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore.',
+        'An orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
@@ -87,8 +89,9 @@ const calendar = {
       'Use a series for repeated dates. Copy an event if the new item should change independently.', [
         'Select Daily, Weekly or Custom weekdays. Set the interval and the count or final date. Keep all dates in the selected year.',
         'Review the occurrence dates before applying. Choose This occurrence to change one date. Choose Entire series only when the other dates should change too.',
-        'To move an event, drag it to the intended cell. To copy it, hold Ctrl or Option as you drag. The arrow beside a card also opens Move or copy.',
-        'Check the target date, category and any shift. Apply the change and Save.'
+        'In Weekly view, drag an event to its new date with the mouse. Hold Ctrl or Option while dragging to copy it.',
+        'On a touch screen, hold the event for half a second, then drag it to the new date. With a keyboard, focus the event and press Alt+M. In either dialog, choose Move or Copy and check the date before you select Apply.',
+        'Check the target date, category and any shift in the draft. Select Save to share the changes with other editors.'
       ], ['Moving one occurrence keeps its series link. A copy is independent. Review any dates that will disappear before updating an entire series.']),
     chapter('calendar-excel', 'Import event rows from Excel', manager, 'Calendar › Events › List',
       'The import matches an existing event by date, start time and title. A different value in any of these fields can create a new event.', [
@@ -118,7 +121,7 @@ const calendar = {
       ], ['A colour is a display aid. Always read the event title and audience before publishing.']),
     chapter('parent-calendar', 'Prepare an event for parents', 'Parent Calendar, Power User or Admin', 'Calendar › Parent publishing',
       'The Parent Calendar role can choose the parent audience and write the parent text. Main event details stay with the school calendar editors.', [
-        'Find the school event by date and title. The button under Clone to parent shows its current status. Click No to start a parent version or Yes to edit one.',
+        'Find the school event by date and title. The button under Clone to parent shows its current status. Click No to start a parent version or Yes to edit one. An orange PG in Weekly view marks a cloned event.',
         'Select Staff and parents. Write a clear Parent title and Parent details. Remove internal instructions and private names.',
         'Choose Apply changes and Save. Open Parent view and check the date, time, title, venue and description as a family would read them.',
         'Ask an Admin or Power User to publish and sync the parent calendar. To withdraw the parent version, choose Staff and save.'
@@ -372,50 +375,53 @@ const venues = {
   title: 'Venues',
   summary: 'Find a room, request a booking, review clashes and manage room availability.',
   chapters: [
-    chapter('book', 'Book one slot or a weekly series', staff, 'Venues › Book a venue',
-      'A pending request holds the room. Check its status before telling participants the venue is confirmed.', [
-        'Choose the date. Use Find a room to search by unit or name. Check the capacity and booking conditions.',
-        'Choose the first and last available slots in the same room. Use Start time and End time for exact times. Times are in Singapore time.',
+    chapter('book', 'Book one period or a weekly series', staff, 'Venues › Book a venue',
+      'Sign in with your school account. An ordinary room can confirm immediately. A pending request holds the time while you wait for a decision.', [
+        'Choose the date. Use Find a room to search by unit or name. Check capacity and booking conditions.',
+        'Select the first and last periods in the same room. Each period lasts 30 minutes. The booking day runs from 07:00 to 18:00 Singapore time.',
         'For a weekly booking, choose Repeating and set Weeks. Include the first date in the count. For example, 3 means this date and the next two weeks.',
-        'Choose Review booking. Check the venue, date, times and weekly count. Enter the purpose and group size.',
-        'Select Request approval. Check My bookings for Pending or Confirmed. An Admin or Power User can set Booked for to another school account and use Save to confirm directly.'
+        'Choose Review booking. Check the room, date, periods and group size. Add a purpose or preparation note if needed. Only an Admin can book for another school account.',
+        'Select Save or Request approval. Check each date under My bookings before announcing the venue.'
       ], [
-        'A clash on one date can stop the whole series. Check the dates one by one or split the series around the clash.',
-        'Naming a venue in Calendar does not reserve the room. Check Venues before you announce the event.'
+        'For an ordinary room with immediate booking, the first date confirms when free. Later dates in a series need approval. Special rooms and rooms set to Always require approval need a decision for every date.',
+        'If one date clashes with a lesson, closure or booking, split the series around that date. Naming a room in Calendar does not reserve it.'
       ]),
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
-      'Decide whether you need to change one date or cancel the rest of a series.', [
+      'Decide whether to change one date or cancel the rest of a series.', [
         'Use Show to select the status. Set From date and To date, or choose Clear filters if the entry is missing.',
-        'Check the room and date. Choose Amend to edit one occurrence. Review the change and submit it. A staff amendment goes back to Pending for approval.',
+        'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving.',
         'To release one date, choose Cancel and confirm with Cancel booking.',
         'To release this and later active bookings in the same series, choose Cancel remaining. Check the start date before selecting Cancel series.',
         'Check Cancelled bookings and the dates left in Upcoming. A cancelled or declined entry cannot be amended.'
-      ], ['If just one week moves, amend that date and leave the other weeks in place.']),
-    chapter('venue-approval', 'Approve or decline a request', manager, 'Venues › Approvals',
-      'Review each requested date. A single decision affects the selected occurrence.', [
-        'Open Approvals. Check the requester, venue, time, purpose and group size against the room conditions.',
-        'Use Room dashboard to check setup time and nearby bookings. Check each date of a weekly request.',
-        'Select Approve to confirm the booking or Decline to release the slot. Check the date once more in the confirmation.',
-        'Open All bookings and check the resulting status. If the list changed while you reviewed it, refresh before you act again.'
-      ], ['Use All bookings to amend an active booking for another person. Only Admins can change a closure or timetable block.']),
-    chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
-      'Check each room before staff can book it. Linked rooms can share a single space even if they have different names.', [
-        'Choose Add venue or use Copy from Deploy when a published register is available. Copy adds new units as closed rooms. Existing units keep their settings.',
-        'Check the unit number and venue name. Set Capacity to the room limit, or enter 0 if the limit is unknown.',
-        'Set Buffer in whole minutes from 0 to 180. Use Shared space to link rooms that cannot be used at the same time. Add booking conditions.',
-        'Set Open for bookings to Yes and save. Check one available time and one blocked time on Room dashboard, including the shared room.',
-        'For Excel changes, match the exact unit number and use Yes or No for Open. Check the changed rooms after import. Rows omitted from the file remain in the register.'
+      ], ['Older bookings may show exact times. You can cancel them without changing those times.']),
+    chapter('venue-approval', 'Approve or decline a request', 'Admin or assigned room owner', 'Venues › Approvals',
+      'An Admin can decide any request. A Power User can decide requests only for their assigned rooms. Check Approvals even if no message arrives.', [
+        'Open Approvals. Check the requester, room, period, purpose and group size.',
+        'Use Room dashboard to check lessons, setup time and nearby bookings. Review each date separately.',
+        'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',
+        'If the timetable or room changed while you reviewed a request, refresh and check availability again.'
       ], [
-        'Allow the longer buffer for linked rooms. This also applies across midnight. If a booking ends at 23:55 with a ten minute buffer, the next booking can start at 00:05.',
-        'To retire a room with booking history, close it to new bookings. Review any existing future bookings separately.'
+        'To change the policy for an ordinary room you own, open Room dashboard and select Booking policy. Choose whether every booking needs approval.',
+        'Only an Admin can amend a booking for someone else, set room owners, or change a closure or timetable block.'
+      ]),
+    chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
+      'Deploy supplies the published room register. Venues controls booking rules. New rooms start closed.', [
+        'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
+        'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
+        'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
+        'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions.',
+        'Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
+      ], [
+        'For Excel changes, match the unit number and use Yes or No for Open. Check owners and approval rules in Edit. Omitted rooms remain.',
+        'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Delete permanently preserves cancelled and declined booking history.'
       ]),
     chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',
-      'Use a timetable block for a recurring lesson. Use a closure for maintenance or another period when the room is unavailable.', [
+      'Check the applied Roster timetable first. Add a manual timetable block only for use that is missing. Use a closure for maintenance.', [
         'Choose the room and date. Check Occupied times, including pending bookings and linked spaces.',
         'Resolve any existing clash with the booking owner first. Move or cancel an affected booking only after checking the correct occurrence.',
         'Choose Add closure or Block timetable. Set the times, reason and number of weeks if it repeats.',
         'Select Save. The block takes effect immediately. Check its first and last dates in Room dashboard.',
-        'To release a block, open All bookings. Select the matching entry and use Amend or Cancel.'
+        'For a manual block, use Amend or Cancel under All bookings. Correct a Roster lesson in Roster.'
       ], ['If a room will stay closed indefinitely, use Room settings to stop new requests.']),
     chapter('venue-dashboard', 'Explain why a room is unavailable', staff, 'Venues › Room dashboard',
       'Use the dashboard to distinguish an occupied room from a buffer, a timetable lesson or a closure.', [
@@ -424,7 +430,7 @@ const venues = {
         'Under Room bookings, set Through for the last date to check. Use Find rooms, then select rooms individually or choose Select filtered. Clear rooms removes all selections.',
         'Use Show more for further entries. The list covers the selected dates. From and To control availability for the first date only.',
         'Open Book a venue for the grid and its key. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.'
-      ], ['Staff can check availability without seeing another person’s full booking details. Ask an Admin or Power User to review the specific date and room if needed.'])
+      ], ['Staff can check availability without seeing another person’s full booking details. Ask an Admin or the assigned room owner to review the date and room if needed.'])
   ]
 };
 

@@ -1,0 +1,147 @@
+import { Problem } from './classes.mjs';
+import { unitKey } from '../public/venue-fields.js';
+import { periods } from '../public/suite-roster-policy.js';
+import { clock, minute, periodCount, time } from '../public/lord-schedule.js';
+import { interval, venueConflict, timetableRows } from '../public/venue-time.js';
+
+// Deploy owns identity. Venues owns operating rules. Never copy a draft or
+// change storage on read. Old manual copies can have a different UUID.
+export function register(previous, source) {
+  const saved = previous.rooms || [];
+  if (!source) return { rooms:saved, bookings:previous.bookings || [] };
+  const ids = new Set(source.map(r => r.id));
+  const byId = new Map(saved.map(r => [r.id,r]));
+  const byUnit = new Map(saved.filter(r => !ids.has(r.id)).map(r => [unitKey(r.unit), r]));
+  const replaced = new Map();
+  const rooms = source.map(({id,unit,name,capacity}) => {
+    const existing = byId.get(id) || byUnit.get(unitKey(unit));
+    if (existing) {
+      replaced.set(existing.id,id);
+      return { ...existing, id, unit, name };
+    }
+    const seats = Number(capacity);
+    return { id, unit, name, enabled:false, capacity:Number.isInteger(seats) && seats > 0 && seats <= 10000 ? seats : 0,
+      buffer:0, link:'', notes:'', special:false, restricted:false, owners:[] };
+  });
+  for (const r of saved) if (!replaced.has(r.id)) rooms.push({...r,enabled:false});
+  for (const r of rooms) if (replaced.has(r.link)) r.link = replaced.get(r.link);
+  return { rooms, bookings:(previous.bookings || []).map(b => replaced.has(b.room) ? {...b,room:replaced.get(b.room)} : b) };
+}
+
+export function checkRegister(next, previous, deployedIds) {
+  if (!deployedIds) return;
+  const incoming = new Map(next.rooms.map(r => [r.id,r]));
+  const existing = new Set(previous.rooms.map(r => r.id));
+  const live = new Set(deployedIds);
+  for (const r of previous.rooms) {
+    if (!live.has(r.id)) continue;
+    const room = incoming.get(r.id);
+    if (room?.unit !== r.unit || room?.name !== r.name)
+      throw new Problem('The room register is set in Deploy. Refresh Venues to use the latest publication.',409);
+  }
+  if (next.rooms.some(r => !existing.has(r.id) || (!live.has(r.id) && r.enabled)))
+    throw new Problem('Only published Deploy rooms can be opened. Refresh Venues.');
+}
+
+function aliases(rooms, source) {
+  const units = new Map(), labels = new Map();
+  const put = (key,id) => {
+    if (!key?.trim()) return;
+    const name = unitKey(key);
+    if (!labels.has(name)) labels.set(name,new Set());
+    labels.get(name).add(id);
+  };
+  for (const r of rooms) {
+    units.set(unitKey(r.unit),[r.id]);
+    put(r.name,r.id);
+    put(r.unit + ' · ' + r.name,r.id);
+    if (unitKey(r.unit) === 'J1-ISH1' || unitKey(r.unit) === 'ISH-1') {
+      for (const slot of ['ISH-1A','ISH-1B','ISH-1']) put(slot,r.id);
+    }
+  }
+  for (const r of source || []) put(r.short,r.id);
+  return label => units.get(unitKey(label)) || labels.get(unitKey(label)) || [];
+}
+
+// The day record already contains the applied STAPLER replacement. Saved
+// versions and relief drafts are not competing sources of room occupancy.
+export function occupancy(sql, rooms, source, starts) {
+  if (!rooms.length || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='suite_roster_data'")].length) return [];
+  const resolve = aliases(source || rooms,source);
+  const ids = (source || rooms).map(r=>r.id);
+  const positions = new Map(ids.map((id,i)=>[id,i]));
+  const times = Array.from({length:periodCount},(_,p)=>{
+    const from = starts[p] || clock(p);
+    return [from,time(minute(from)+30)];
+  });
+  const days = {};
+  function dayRows(day) {
+    if (day.schoolDay === false) return;
+    const busy = {};
+    for (const lesson of day.lessons || []) {
+      if (lesson.suspended || !lesson.venue) continue;
+      for (const room of resolve(lesson.venue)) {
+        const key = positions.get(room);
+        for (const p of periods(lesson.periods)) if (p < periodCount) busy[key] |= 1 << p;
+      }
+    }
+    if (Object.keys(busy).length) days[day.date] = busy;
+  }
+  let key, chunks = [];
+  for (const {part,seq,content} of sql.exec("SELECT part,seq,content FROM suite_roster_data WHERE part GLOB 'day/*' ORDER BY part,seq")) {
+    if (key !== part) {
+      if (key) dayRows(JSON.parse(chunks.join('')));
+      key = part;
+      chunks = [];
+    }
+    if (chunks.length !== seq) throw new Problem('Incomplete Roster timetable. Refresh before booking.',409);
+    chunks.push(content);
+  }
+  if (key) dayRows(JSON.parse(chunks.join('')));
+  return {rooms:ids,times,days};
+}
+
+export function checkOccupancy(data, previous, slots) {
+  const rooms = new Map(data.rooms.map(r => [r.id,r]));
+  const previousRows = new Map(previous.bookings.map(b => [b.id,b]));
+  const span = b => interval(rooms.get(b.room),b.date,minute(b.from),minute(b.to));
+  const days = new Map();
+  for (const b of data.bookings) {
+    if (b.kind !== 'Booking' || !['Confirmed','Pending'].includes(b.status) ||
+        JSON.stringify(previousRows.get(b.id)) === JSON.stringify(b)) continue;
+    const request = span(b);
+    if (!days.has(b.date)) days.set(b.date,timetableRows(slots,b.date).filter(b=>rooms.has(b.room)).map(span));
+    if (days.get(b.date).some(other => venueConflict(request,other)))
+      throw new Problem('The Roster timetable uses this room or a linked space on ' + b.date + '. Refresh and choose another period.',409);
+  }
+}
+
+// Revoking Power also revokes room assignments, even if Power is regranted later.
+export function detachOwners(sql, revoked, actor) {
+  const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='venues'");
+  if (!doc || !revoked.length) return;
+  const data = JSON.parse(doc.data);
+  let count = 0;
+  for (const room of data.rooms || []) {
+    if (!room.owners?.some(email => revoked.includes(email))) continue;
+    room.owners = room.owners.filter(email => !revoked.includes(email));
+    if (room.special && !room.owners.length) room.enabled = false;
+    count++;
+  }
+  if (!count) return;
+  sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",JSON.stringify(data));
+  sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",doc.revision+1,actor,Date.now(),
+    'Removed owner access from ' + count + ' room(s)');
+}
+
+export function venueAudit(previous, next, actor) {
+  const prior = new Map(previous.bookings.map(b => [b.id,b]));
+  const actions = [];
+  for (const b of next.bookings) {
+    if (prior.get(b.id)?.status !== 'Pending' || !['Confirmed','Declined'].includes(b.status)) continue;
+    actions.push(b.status + ' ' + b.id + (b.owner === actor ? ' (own booking)' : ''));
+  }
+  const kept = new Set(next.rooms.map(r => r.id));
+  for (const r of previous.rooms) if (!kept.has(r.id)) actions.push('Deleted venue ' + r.unit);
+  return actions.length ? actions.join(' · ') : 'save';
+}

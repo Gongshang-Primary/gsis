@@ -370,7 +370,7 @@ export function mount(root, ctx) {
       }),
     );
   }
-  function relocate(event, destination, patch) {
+  function relocate(event, destination, patch, proposed) {
     const current = ctx.data.years[year];
     async function apply(values) {
       const latest = ctx.data.years[year];
@@ -398,7 +398,7 @@ export function mount(root, ctx) {
         ['lane', 'Category', current.lanes],
         ...shiftFields(current),
       ],
-      { action: 'Move', date: event.start, lane: event.lane },
+      proposed || { action: 'Move', date: event.start, lane: event.lane },
       apply,
       'Apply',
     );

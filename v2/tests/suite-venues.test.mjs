@@ -10,6 +10,7 @@ const hall = {
   unit: 'A2-01',
   name: 'Hall',
   enabled: true,
+  restricted: false,
   capacity: 30,
   buffer: 10,
   link: '',
@@ -50,19 +51,21 @@ test('Venues validates linked room, direct room, cooldown and capacity', () => {
     assert.throws(() => validate(doc, d, power));
   }
   const ok = structuredClone(d);
-  ok.bookings.push({ ...d.bookings[0], id: id(), from: '10:10', to: '10:30' });
+  ok.bookings.push({ ...d.bookings[0], id: id(), from: '10:30', to: '11:00' });
   validate(ok, d, power);
 });
 test('Venues owner privacy and protection for other staff across ordinary booking request', () => {
-  const d = create(),
-    publicDoc = view(d, user);
+  const d = create();
+  const scope = { powerUsers: [power.email] };
+  d.rooms[0] = { ...hall, restricted: true, owners: [power.email] };
+  const publicDoc = view(d, user, scope);
   assert.doesNotMatch(JSON.stringify(publicDoc), /Staff only|@gsps/);
   const next = structuredClone(publicDoc);
   next.bookings.push({
     ...d.bookings[0],
     id: id(),
-    from: '11:10',
-    to: '12:45',
+    from: '11:00',
+    to: '12:30',
     owner: user.email,
     status: 'Pending',
   });
@@ -76,7 +79,7 @@ test('Venues owner privacy and protection for other staff across ordinary bookin
   }
   const approved = structuredClone(next);
   approved.bookings[1].status = 'Confirmed';
-  validate(approved, next, power);
+  validate(approved, next, power, scope);
   const cancel = structuredClone(view(approved, user));
   cancel.bookings[1].status = 'Cancelled';
   validate(cancel, approved, user);
@@ -128,6 +131,8 @@ test('Turnaround applies across midnight in either direction for a room and shar
     for (const room of [hall.id, linked.id]) {
       const late = {
         ...create().bookings[0],
+        // Existing exact time blocks still participate in cross day conflicts.
+        kind: 'Timetable',
         date: from,
         from: '23:10',
         to: '23:55',
@@ -158,4 +163,152 @@ test('Turnaround applies across midnight in either direction for a room and shar
       validate({ ...document, bookings: [late, { ...early, status: 'Cancelled' }] }, document, admin);
     }
   }
+});
+
+const other = { role: 'power', email: 'other@gsps.edu.sg' };
+const scope = { powerUsers: [power.email, other.email] };
+const special = { ...hall, special: true, owners: [power.email, other.email] };
+const request = (values = {}) => ({
+  ...create().bookings[0], status: 'Pending', owner: user.email, ...values,
+});
+const draft = (stored, actor, options = scope) => structuredClone(view(stored, actor, options));
+
+test('An assigned current Power User can decide pending bookings, not edit or cancel for others', () => {
+  const stored = {
+    rooms: [special, { ...linked, owners: [other.email] }],
+    bookings: [request(), request({ room: linked.id, date:'2027-04-10', purpose:'Private' })],
+  };
+  const visible = draft(stored, power);
+  assert.deepEqual(visible.rooms[0].owners, [power.email]);
+  assert.deepEqual(visible.rooms[1].owners, []);
+  assert.equal(visible.bookings[0].purpose, 'Staff only');
+  assert.equal(visible.bookings[1].owner, undefined);
+  assert.doesNotMatch(JSON.stringify(visible), /Private|other@/);
+  for (const status of ['Confirmed','Declined']) {
+    const next = draft(stored, power);
+    next.bookings[0].status = status;
+    validate(next, stored, power, scope);
+    assert.deepEqual(next.rooms, stored.rooms);
+    assert.deepEqual(next.bookings[1], stored.bookings[1]);
+  }
+  for (const change of [{ status:'Cancelled' }, { purpose:'Edited' }, { owner: power.email },
+    { status:'Confirmed', date:'2027-04-11' }, { room: linked.id }]) {
+    const next = draft(stored, power);
+    Object.assign(next.bookings[0], change);
+    assert.throws(() => validate(next, stored, power, scope));
+  }
+  visible.bookings[1].status = 'Confirmed';
+  assert.throws(() => validate(visible, stored, power, scope), /cannot be modified/);
+  const revoked = { powerUsers: [other.email] };
+  const stale = draft(stored, power);
+  stale.bookings[0].status = 'Confirmed';
+  assert.throws(() => validate(stale, stored, power, revoked));
+  assert.equal(draft(stored, power, revoked).bookings[0].owner, undefined);
+});
+
+test('Admins grant current Power Users, and owners can only configure their own approval policy', () => {
+  const stored = { rooms:[{ ...hall, owners:special.owners }, linked], bookings:[] };
+  validate(stored, {}, admin, scope);
+  for (const owners of [[user.email], [power.email, power.email], [admin.email], 'all']) {
+    assert.throws(() => validate({ rooms:[{ ...hall, owners }], bookings:[] }, {}, admin, scope));
+  }
+  for (const owners of [undefined, []]) {
+    assert.throws(() => validate({ rooms:[{ ...special, owners }], bookings:[] }, {}, admin, scope), /Power User/);
+  }
+  const edit = draft(stored, power);
+  edit.rooms[0].restricted = true;
+  validate(edit, stored, power, scope);
+  assert.deepEqual(edit.rooms[0], { ...stored.rooms[0], restricted:true });
+  for (const [index, change] of [[0, { enabled:false }], [0, { owners:[] }], [0, { special:true }],
+    [0, { buffer:0 }], [1, { restricted:true }]]) {
+    const next = draft(stored, power);
+    Object.assign(next.rooms[index], change);
+    assert.throws(() => validate(next, stored, power, scope), /Administrator/);
+  }
+});
+
+test('Normal first occurrence confirms, special and legacy require approval even for owners, dates decide order', () => {
+  for (const room of [hall, special, { ...hall, restricted:undefined }, { ...hall, restricted:true }]) {
+    for (const actor of [user, power, admin]) {
+      const stored = { rooms: [room], bookings:[] };
+      const immediate = room === hall;
+      const series = id();
+      const next = draft(stored, actor);
+      const first = request({ owner:actor.email, purpose:'', series, status:immediate ? 'Confirmed' : 'Pending' });
+      const second = { ...first, id:id(), date:'2027-04-16', status:'Pending' };
+      next.bookings.push(second, first);
+      validate(next, stored, actor, scope);
+      for (const index of [0, 1]) {
+        const wrong = draft(stored, actor);
+        wrong.bookings = structuredClone(next.bookings);
+        wrong.bookings[index].status = index === 1 && immediate ? 'Pending' : 'Confirmed';
+        assert.throws(() => validate(wrong, stored, actor, scope));
+      }
+      const separate = draft(next, actor);
+      separate.bookings[0].status = 'Confirmed';
+      if (actor === admin || (room === special && actor === power)) validate(separate, next, actor, scope);
+      else assert.throws(() => validate(separate, next, actor, scope), /assigned room/);
+    }
+  }
+});
+
+test('Permanent local deletion retains immutable labels and does not permit reuse or removing active or deployed rooms', () => {
+  for (const status of ['Cancelled','Declined']) {
+    const stored = { rooms: [hall], bookings: [request({ status })] };
+    const next = draft(stored, admin);
+    next.rooms = [];
+    assert.throws(() => validate(next, stored, admin, { deployedIds:[hall.id] }), /Deployed/);
+    assert.throws(() => validate(next, stored, user), /Administrator/);
+    validate(next, stored, admin);
+    assert.equal(next.bookings[0].roomLabel, 'A2-01 · Hall');
+    assert.equal(next.rooms.length, 0);
+    validate(draft(next, user), next, user);
+    for (const patch of [{ roomLabel:'Another' }, { status:'Confirmed' }, { owner:admin.email }]) {
+      const altered = draft(next, admin);
+      Object.assign(altered.bookings[0], patch);
+      assert.throws(() => validate(altered, next, admin));
+    }
+    assert.throws(() => validate({ ...next, rooms:[hall] }, next, admin), /reused/);
+  }
+  for (const status of ['Confirmed','Pending']) {
+    const doc = { rooms:[hall], bookings:[request({status})] };
+    assert.throws(() => validate({...doc, rooms:[]}, doc, admin), /open bookings/);
+  }
+});
+
+test('Booking periods use 07:00 to 18:00 with exact historical cancellation and decision preserved', () => {
+  const stored = { rooms:[hall], bookings:[] };
+  for (const [from, to] of [['07:00','07:30'],['17:30','18:00'],['07:00','18:00']])
+    validate({ rooms:[hall], bookings:[request({from,to,status:'Confirmed'})] }, stored, user);
+  for (const [from,to] of [['06:30','07:00'],['17:30','18:30'],['10:01','11:00'],['10:30','11:01']]) {
+    const legacy = { rooms:[hall], bookings:[request({from,to,status:'Confirmed'})] };
+    assert.throws(() => validate(legacy, stored, user), /periods/);
+    validate(draft(legacy, user), legacy, user);
+    const cancel = draft(legacy, user);
+    cancel.bookings[0].status = 'Cancelled';
+    validate(cancel, legacy, user);
+    const pending = { ...legacy, bookings:[request({from,to})] };
+    const approve = draft(pending, admin);
+    approve.bookings[0].status = 'Confirmed';
+    validate(approve, pending, admin);
+  }
+});
+
+test('Deployed catalogue accepts 500 source rows and 500 local legacy rows with full length unit labels', () => {
+  const rooms = Array.from({length:1000},(_,i)=>({...hall,id:id(),unit:String(i).padStart(200,'A'),name:'R'.repeat(200)}));
+  const deployedIds = rooms.slice(0,500).map(r => r.id);
+  validate({ rooms, bookings:[] }, {}, admin, { deployedIds });
+  assert.throws(() => validate({ rooms, bookings:[] }, {}, admin), /500/);
+});
+
+test('A retired closed local room cannot block a published unit or bypass active unit uniqueness', () => {
+  const retired = { ...linked, unit:hall.unit, enabled:false };
+  const prior = { rooms:[hall, retired], bookings:[] };
+  const options = { deployedIds:[hall.id] };
+  validate(draft(prior, admin), prior, admin, options);
+  const reopen = draft(prior, admin);
+  reopen.rooms[1].enabled = true;
+  assert.throws(() => validate(reopen, prior, admin, options), /Duplicate venue/);
+  assert.throws(() => validate(draft(prior, admin), prior, admin,
+    {deployedIds:[hall.id, retired.id]}), /Duplicate venue/);
 });

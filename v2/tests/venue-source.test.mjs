@@ -1,0 +1,142 @@
+import { timetableRows } from '../public/venue-time.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { Suite } from '../server/suite.mjs';
+import { register } from '../server/venue-source.mjs';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+const admin = {role:'admin',email:'admin@gsps.edu.sg'};
+const staff = {role:'user',email:'ordinary@gsps.edu.sg'};
+const owner = {role:'power',email:'owner@gsps.edu.sg'};
+const date = '2027-01-05';
+const lab = {id:crypto.randomUUID(),unit:'B1-01',name:'Laboratory',short:'Lab',capacity:'40'};
+const hall = {id:crypto.randomUUID(),unit:'J1-ISH1',name:'Indoor Hall'};
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sql = {exec(query,...args) {
+    const rows = db.prepare(query).all(...args);
+    rows.toArray = () => rows.slice();
+    return rows;
+  }};
+  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  const publish = venues => sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({venues}));
+  const state = (user=admin) => suite.run('venues','state',user);
+  const save = (user,{revision,data}) => suite.run('venues','save',user,{revision,data,expectedActor:user.email});
+  const roster = (lessons, replacement=false) => writeRoster(sql,{days:{[date]:{date, lessons, ...(replacement && {staplerDate:date})}}});
+  publish([lab,hall]);
+  return {sql,suite,publish,state,save,roster};
+}
+function request(room,status='Confirmed') {
+  return {id:crypto.randomUUID(),kind:'Booking',room,date,from:'08:00',to:'09:00',owner:staff.email,status,size:2,purpose:'Test'};
+}
+
+test('Latest publication supplies closed rooms automatically, keeps rules, closes removed rooms, rejects stale saves',t=>{
+  const {state,publish,save,sql} = fixture(t);
+  const initial = state();
+  assert.deepEqual(initial.deployedIds,[lab.id,hall.id]);
+  assert.deepEqual(initial.data.rooms.map(r => r.enabled),[false,false]);
+  assert.equal(initial.data.rooms[0].capacity,40);
+  assert.equal(sql.exec("SELECT * FROM suite_documents WHERE module='venues'").length,0);
+  initial.data.rooms[0].enabled = true;
+  initial.data.rooms[1].enabled = true;
+  save(admin,initial);
+  const stale = state();
+  publish([{...lab,name:'Science room'}]);
+  assert.throws(()=>save(admin,stale),/register|Deploy/);
+  const current = state();
+  assert.equal(current.data.rooms[0].name,'Science room');
+  assert.equal(current.data.rooms[0].enabled,true);
+  assert.equal(current.data.rooms[1].enabled,false);
+  current.data.rooms[1].enabled = true;
+  assert.throws(()=>save(admin,current),/Deploy/);
+});
+
+test('Legacy manual copies keep their links and bookings by unit',()=>{
+  const id = crypto.randomUUID();
+  const data = register({rooms:[{...lab,id,unit:' b1-01 ',enabled:true},{...hall,link:id}],bookings:[request(id)]},[lab,hall]);
+  assert.equal(data.rooms.length,2);
+  assert.equal(data.rooms[0].enabled,true);
+  assert.equal(data.rooms[1].link,lab.id);
+  assert.equal(data.bookings[0].room,lab.id);
+});
+
+test('School users see anonymous timetable slots and a save checks the latest applied day',t=>{
+  const {suite,state,save,roster} = fixture(t);
+  assert.equal(suite.role('venues',staff.email),'user');
+  assert.equal(suite.role('venues','outsider@example.test'),null);
+  const initial = state();
+  initial.data.rooms[0].enabled = true;
+  save(admin,initial);
+  const attempt = state(staff);
+  attempt.data.bookings.push(request(lab.id));
+  const lesson = {venue:'Lab',periods:'2-3',subject:'Private',teachers:['Hidden']};
+  roster([lesson,lesson]);
+  assert.throws(()=>save(staff,attempt),/Roster/);
+  const current = state(staff);
+  assert.equal(timetableRows(current.occupancy,date).length,1);
+  assert.deepEqual(timetableRows(current.occupancy,date).map(r=>[r.room,r.from,r.to]),[[lab.id,'08:00','09:00']]);
+  assert.doesNotMatch(JSON.stringify(current),/Hidden|Private/);
+  roster([{...lesson,suspended:true},{...lesson,venue:'ISH-1A'}],true);
+  const saved = save(staff,attempt);
+  assert.equal(timetableRows(saved.occupancy,date)[0].room,hall.id);
+  assert.equal(saved.data.bookings.length,1);
+  assert.equal(state().data.bookings[0].status,'Confirmed');
+});
+
+test('Only a current Power User assigned to the room sees the requester. Approval rechecks linked occupancy',t=>{
+  const {sql,state,save,roster} = fixture(t);
+  const initial = state();
+  Object.assign(initial.data.rooms[0],{enabled:true,special:true,restricted:true,owners:[owner.email],link:hall.id});
+  assert.throws(()=>save(admin,initial),/Power/);
+  sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",owner.email);
+  save(admin,initial);
+  const draft = state(staff);
+  assert.doesNotMatch(JSON.stringify(draft),/owner@/);
+  draft.data.bookings.push(request(lab.id,'Pending'));
+  save(staff,draft);
+  const approval = state(owner);
+  assert.equal(approval.data.bookings[0].owner,staff.email);
+  approval.data.bookings[0].status = 'Confirmed';
+  roster([{periods:'2',venue:'Indoor Hall'}]);
+  assert.throws(()=>save(owner,approval),/Roster/);
+  sql.exec("DELETE FROM module_members WHERE module='venues' AND email=?",owner.email);
+  assert.throws(()=>save(owner,approval),/Access changed/);
+});
+
+test('A revoked grant stays removed after role restoration, and closes a special room without owners',t=>{
+  const {suite,state,save} = fixture(t);
+  function role(operation) {
+    const revision = state().access.revision;
+    return suite.run('venues','members',admin,{expectedActor:admin.email,revision,operation,role:'power',emails:owner.email});
+  }
+  role('add');
+  const draft = state();
+  Object.assign(draft.data.rooms[0],{enabled:true,special:true,owners:[owner.email],restricted:true});
+  save(admin,draft);
+  role('remove');
+  role('add');
+  const after = state();
+  assert.equal(after.revision,2);
+  assert.deepEqual(after.data.rooms[0].owners,[]);
+  assert.equal(after.data.rooms[0].enabled,false);
+});
+
+test('A busy term stays compact and only the requested dates are expanded',t=>{
+  const {sql,publish,state} = fixture(t);
+  const rooms = Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),unit:'R'+i,name:'Room '+i}));
+  publish(rooms);
+  const lessons = rooms.map(r=>({venue:r.unit,periods:'0,2,4,6,8,10,12,14,16,18'}));
+  const days = {};
+  for (let i=0;i<200;i++) {
+    const date = new Date(Date.UTC(2027,0,i+1)).toISOString().slice(0,10);
+    days[date] = {date,lessons};
+  }
+  writeRoster(sql,{days});
+  const result = state(staff);
+  const bytes = JSON.stringify(result.occupancy).length;
+  assert.ok(bytes < 200000);
+  assert.equal(timetableRows(result.occupancy,date).length,1800);
+  assert.equal(timetableRows(result.occupancy,'2028-01-01').length,0);
+});
