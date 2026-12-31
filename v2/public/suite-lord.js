@@ -445,7 +445,15 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     'Choose Start and End on one row. Repeat for another cart. For one period, select the same cell twice.', 'muted');
   const progress = el('strong', null, 'booking-progress');
   progress.setAttribute('aria-live','polite');
-  card.append(guide, progress, viewport);
+  const clearStart = button('Clear start', askClearStart);
+  const progressRow = el('div', null, 'booking-progress-row');
+  progressRow.append(progress, clearStart);
+  card.append(guide, progressRow, viewport);
+  card.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || start === null) return;
+    event.preventDefault();
+    askClearStart();
+  });
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
   const choice = pick('Equipment', carts.map(c => [c.id, c.name + ' · ' + c.capacity]), initial.id);
@@ -497,7 +505,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   card.append(info, staged, error, toolbar);
   // A range joins the batch only after the second endpoint. The initial
   // dropdown values remain usable without silently adding a first booking.
-  let activeRange = null, untouched = true;
+  let activeRange = null, beforeStart = null, untouched = true;
   const hover = button('Clear selection', () => askClear(hover.range), 'range-clear');
   hover.hidden = true;
   hover.tabIndex = -1;
@@ -541,22 +549,40 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     requested.value = entry.requested;
     notes.value = entry.notes;
   }
-  function askClear(entry) {
+  function confirmClear(question, label, summary, onClear) {
     hover.hidden = true;
     const dialog = el('dialog');
-    dialog.setAttribute('aria-label', 'Clear this selection?');
+    dialog.setAttribute('aria-label', question);
     const keep = button('Keep', () => dialog.close());
-    const clear = button('Clear selection', () => {
+    const clear = button(label, () => {
       dialog.close();
-      queue.splice(queue.indexOf(entry), 1);
-      if (entry === activeRange) loadRange(queue.at(-1));
       requestId = crypto.randomUUID();
-      draw(entry.item + ':' + entry.startPeriod);
+      onClear();
     }, 'danger');
-    dialog.append(el('h2','Clear this selection?'), el('p', description(entry)), actions(keep, clear));
+    dialog.append(el('h2',question), el('p', summary), actions(keep, clear));
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
     dialog.showModal();
+  }
+  function askClear(entry) {
+    confirmClear('Clear this selection?', 'Clear selection', description(entry), () => {
+      queue.splice(queue.indexOf(entry), 1);
+      if (entry === activeRange) loadRange(queue.at(-1));
+      draw(entry.item + ':' + entry.startPeriod);
+    });
+  }
+  function askClearStart() {
+    const slot = choice.value + ':' + start;
+    const summary = cart().name + ' · ' + date.value + ' · P' + start + ' · ' + clock(start);
+    confirmClear('Clear this start?', 'Clear start', summary, () => {
+      start = null;
+      // An edit temporarily removes its original range. Keep completed carts
+      // intact and stay on the current date when resuming a batch.
+      if (edit && beforeStart) queue.push(beforeStart);
+      const resume = queue.includes(beforeStart) ? beforeStart : queue.findLast(e => e.date === date.value);
+      if (resume) loadRange(resume);
+      draw(slot);
+    });
   }
   function offerClear(entry, cell) {
     const box = cell.getBoundingClientRect(), wrap = viewport.getBoundingClientRect();
@@ -608,6 +634,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
         error.textContent = 'Clear a selection before adding another. A batch holds up to 12 bookings.';
         return;
       }
+      if (start === null) beforeStart = activeRange;
       if (activeRange && !edit) {
         if (!requested.reportValidity()) return;
         activeRange = null;
@@ -644,6 +671,17 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
         prior.some(b => b.item === c.id && overlaps(b, b.startPeriod, b.endPeriod + 1));
     }
     const admin = ctx.user.role === 'admin';
+    const blocked = (c,t) => conflict(c,t,t+1,date.value,admin ? 0 : c.buffer,edit ? [] : queue);
+    choice.onchange = () => {
+      if (start !== null && blocked(cart(),start)) {
+        choice.value = current.id;
+        error.textContent = 'That equipment is unavailable at the selected start. Choose another cart or clear the start.';
+        return;
+      }
+      if (!edit) requested.value = defaultCount(cart());
+      if (start === null) finish();
+      draw();
+    };
     const entries = untouched ? [values()] : queue;
     let invalid = !date.value, overlap = false, buffered = false;
     for (const [i, entry] of entries.entries()) {
@@ -662,9 +700,10 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     // A date change detaches the form from the batch. Do not submit stale
     // rows while the visible quantity and notes belong to an unfinished range.
     const incomplete = !untouched && !activeRange;
+    clearStart.hidden = start === null;
     progress.textContent = start !== null ? current.name + ' · Start P' + start + ' · Choose End' :
       incomplete ? 'Choose Start and End' + (queue.length ? ' or select an existing range below.' : '.') :
-      queue.length ? queue.length + (queue.length === 1 ? ' selection' : ' selections') + ' of 12' : '';
+      queue.length ? queue.length + (queue.length === 1 ? ' selection' : ' selections') + ' of 12' : 'Choose Start';
     if (!edit) submit.textContent = queue.length > 1 ? 'Confirm batch (' + queue.length + ')' : 'Confirm booking';
     submit.disabled = !!error.textContent || incomplete;
     const old = viewport.scrollLeft;
@@ -701,7 +740,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
         if (entry && !edit) cell.onpointerenter = event => {
           if (event.pointerType === 'mouse') offerClear(entry, cell);
         };
-        cell.disabled = !selected && conflict(c, t, t+1, date.value, admin ? 0 : c.buffer, edit ? [] : queue);
+        cell.disabled = !selected && blocked(c,t);
         row.push(cell);
         if (!cell.disabled && (!tabStop || cell.dataset.slot === focusSlot)) tabStop = cell;
         cell.tabIndex = -1;
@@ -749,15 +788,21 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     }
   };
   date.onchange = () => {
-    if (edit) finish();
-    else {
+    if (edit) {
+      // A new date must not turn an unfinished Start into a one-period edit.
+      if (start !== null && beforeStart) {
+        beforeStart.date = date.value;
+        queue.push(beforeStart);
+        loadRange(beforeStart);
+      }
+      finish();
+    } else {
       if (activeRange) loadRange(null);
       else start = null;
     }
     draw();
   };
-  for (const field of [choice, from, to]) field.onchange = () => {
-    if (field === choice && !edit) requested.value = defaultCount(cart());
+  for (const field of [from, to]) field.onchange = () => {
     finish();
     draw();
   };
