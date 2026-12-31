@@ -57,7 +57,7 @@ async function start() {
   const state = await api('state'),
     { user } = state;
   watchSession(app, user);
-  let report;
+  let report, rebaseChoice;
   const ctx = {
     ...state,
     state,
@@ -69,14 +69,22 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data) => {
+    save: async (data, choice) => {
+      if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
+      if (roster) ctx.rosterSaving = true;
       try {
-        if (report && Object.keys(data).length === 1 && data.absenceEntry) return report(data.absenceEntry);
-        const saved = await api('save', {
-          expectedActor: user.email,
-          revision: ctx.revision,
-          data,
-        });
+        if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
+        const send = (revision,data) => api('save',{expectedActor:user.email,revision,data});
+        let saved;
+        try { saved = await send(ctx.revision,data); }
+        catch (error) {
+          if (!roster || !choice || error.status !== 409) throw error;
+          const fresh = await api('state');
+          if (fresh.user.email!==user.email || fresh.user.role!==user.role) throw Error('Access changed. Refresh.');
+          const merged = rebaseChoice(ctx.data,data,fresh.data,choice);
+          if (!merged) throw Error('This duty or timetable changed. Refresh and compare before assigning.');
+          saved = await send(fresh.revision,merged);
+        }
         ctx.data = saved.data;
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
@@ -98,7 +106,7 @@ async function start() {
       } catch (e) {
         status(e.message);
         throw e;
-      }
+      } finally { if (roster) ctx.rosterSaving = false; }
     },
     mutate: async (_, change) => {
       state.access = await api('members', {
@@ -119,6 +127,9 @@ async function start() {
   if (roster) {
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
+    const live = await import('./roster-live.js');
+    rebaseChoice = live.rebaseChoice;
+    if ('WebSocket' in window) live.liveRoster(ctx, api, () => page);
   }
   if (app === 'calendar') {
     if (state.helperSetup && location.hash === '#helper') {

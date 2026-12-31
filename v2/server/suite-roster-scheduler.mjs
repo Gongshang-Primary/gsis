@@ -1,4 +1,4 @@
-import { startFor } from './wa-roster.mjs';
+import { startFor, defaultPeriodStarts } from './wa-roster.mjs';
 import { run, schedule, periods } from '../public/suite-roster-policy.js';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { appendDraft, noticeRoster } from './suite-roster-storage.mjs';
@@ -56,7 +56,8 @@ export function runScheduledDraft(sql, now = Date.now()) {
   if (!configuredSchoolDay(data.days?.[date])) return receipt('no timetable');
   if (data.runs.some(r => r.date === date && Date.parse(r.at) >= start && Date.parse(r.at) <= now))
     return receipt('already run');
-  const starts = preferences(sql).timing.periodStarts;
+  const starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
+    ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
   const original = withPeerReservations(data,starts,now).days[date];
   const started = new Set(periods(original.started));
   for (let period=0; period<=16; period++) {

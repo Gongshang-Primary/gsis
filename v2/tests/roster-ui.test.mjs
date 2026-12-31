@@ -1,15 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { pages } from '../public/roster-home.js';
-import { updateChoice, summariseRange } from '../public/roster-tools.js';
+import { initialPage, pages } from '../public/roster-home.js';
+import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange } from '../public/roster-tools.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
 import { validateCustomInstructions, directions } from '../public/roster-notices.js';
 import { directionNotices } from '../server/wa-roster.mjs';
+import { snapshotTemplates, mergeTemplates, templateFor } from '../server/wa-catalog.mjs';
+import { setupDispatch, ownDuties, changeNotices } from '../server/wa.mjs';
 import { setupAcknowledgements, carryAcknowledgements, publishedRules } from '../server/suite-roster-ack.mjs';
 
 const date = '2027-01-04';
+test('direct links load a matching incoming peer request only on its own date', () => {
+  const location = new URL('https://roster.test/?date=' + date + '&peerRequest=first#myReliefDuties');
+  const ctx = {
+    user:{role:'user'},
+    exchange:{[date]:{requests:[{id:'first',incoming:true},{id:'second',incoming:false}]}},
+  };
+  const state = {};
+  assert.equal(initialPage(location,ctx,date,state), 'Lesson cover');
+  assert.deepEqual(state, {date,requests:true});
+  assert.equal(initialPage(location,ctx,'2027-01-05',{}), 'Duties');
+  location.searchParams.set('peerRequest','second');
+  assert.equal(initialPage(location,ctx,date,{}), 'Duties');
+  location.hash = 'Custom%20Notifications';
+  assert.equal(initialPage(location,ctx,date,{}), 'Home');
+  ctx.user.role = 'admin';
+  assert.equal(initialPage(location,ctx,date,{}), 'Custom Notifications');
+  assert.equal(initialPage(new URL('https://roster.test/'),ctx,date,{}), 'Home');
+});
+
 function fixture() {
   const day = emptyDay(date);
   day.staff = ['teacherA','teacherB','teacherC'].map(id => ({
@@ -98,11 +119,51 @@ test('custom directions validate, never target a draft, a different class, perio
   assert.equal(jobs[0].recipient.id,'a');
   assert.equal(jobs[0].ruleKey,'conditional_relief_instruction');
   assert.match(jobs[0].fields.changed_or_cancelled_duties,/Meet in the hall/);
+  const {templateKey, fields} = jobs[0];
+  const rendered = templateFor(templateKey, fields, snapshotTemplates);
+  assert.equal(rendered.name,'gsis_relief_updated_v1');
+  assert.equal(rendered.components[0].parameters.length,4);
+  assert.match(rendered.components[0].parameters[2].text,/Meet in the hall/);
+  assert.match(rendered.components[0].parameters[3].text,/publication=p1/);
+  assert.throws(() => templateFor(templateKey,fields,mergeTemplates([])), /No approved/);
   assert.deepEqual(directionNotices({...args,data:{...data,visibility:{}}},[rule],[]),[]);
   assert.deepEqual(directionNotices({...args,previous:data},[rule],[]),[]);
   assert.deepEqual(directionNotices({...args,now:args.now+1800000},[rule],[]),[]);
   assert.deepEqual(directionNotices({...args,previous:publication('p0',[rule])},[rule],[rule]),[]);
   assert.deepEqual(directionNotices({...args,contacts:[...args.contacts,{id:'c',mobile:'81112222',name:'Three'}]},[rule],[]),[]);
+});
+
+test('only a visible publication queues directions under the existing instruction setting', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql = { exec:(q,...args) => db.prepare(q).all(...args) };
+  setupDispatch(sql);
+  db.exec('CREATE TABLE contact_profiles(staff TEXT,data TEXT); CREATE TABLE publications(data TEXT)');
+  const email = 'teacher@gsps.edu.sg';
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','a',JSON.stringify({email,directoryName:'Teacher', mobile:'81112222'}));
+  sql.exec('UPDATE wa_settings SET enabled=1');
+  const now = Date.parse(date + 'T07:20:00+08:00');
+  const jobs = () => sql.exec("SELECT payload FROM wa_jobs WHERE status='queued'")
+    .map(r=>JSON.parse(r.payload)).filter(job=>job.ruleKey==='conditional_relief_instruction');
+  const draft = {customInstructions:[rule],days:{[date]:emptyDay(date)}};
+  const first = {...draft,...publication('p1',[rule])};
+  changeNotices(sql,'roster',draft,{},email,1,now);
+  assert.deepEqual(jobs(),[]);
+  changeNotices(sql,'roster',first,draft,email,2,now);
+  changeNotices(sql,'roster',first,first,email,3,now);
+  assert.equal(jobs().length,1);
+  assert.equal(jobs()[0].publication,'p1');
+  assert.equal(jobs()[0].recipient.id,'a');
+  assert.match(ownDuties(sql,first,email)[date].periods[0].instruction,/Meet in the hall/);
+  assert.deepEqual(ownDuties(sql,first,'other@gsps.edu.sg'),{});
+  const hidden = {...first,visibility:{}};
+  assert.deepEqual(ownDuties(sql,hidden,email),{});
+  sql.exec("INSERT INTO wa_preferences VALUES(1,?)",JSON.stringify({enabled:['relief_updated'],timing:{}}));
+  const next = {...draft,...publication('p2',[{...rule,text:'Changed'}])};
+  next.archive.unshift(...first.archive);
+  changeNotices(sql,'roster',next,first,email,4,now);
+  assert.equal(jobs().length,1);
+  assert.match(ownDuties(sql,next,email)[date].periods[0].instruction,/Changed/);
 });
 
 test('directions freeze at publication and only changed duties require fresh acknowledgement', t => {
@@ -122,4 +183,52 @@ test('directions freeze at publication and only changed duties require fresh ack
   carryAcknowledgements(sql,draft,second);
   assert.equal(publishedRules(sql,'p2')[0].text, 'New direction');
   assert.deepEqual(sql.exec("SELECT staff FROM wa_ack WHERE publication='p2'").map(r=>r.staff), ['b']);
+});
+
+test('legacy CSV and paste preserve weekly R, match names and require a valid historical cutoff', () => {
+  const day = fixture();
+  day.staff[0].name = 'Teacher A, "John"';
+  const source = '\uFEFF"Teacher","Cumulative quota to date (periods)","Cumulative relief done to date (periods)","As of date"\r\n"Teacher A, ""John""","21","22","2027-01-03"\r\n"B","5","0","2027-01-03"';
+  const changes = openingChanges(day.staff, readOpeningPaste(source,date));
+  assert.deepEqual(changes.map(({person,field,value}) => [person.id,field,value]), [
+    ['teacherA','given','22'],['teacherA','entitlement','21'],
+    ['teacherB','given','0'],['teacherB','entitlement','5'],
+  ]);
+  assert.deepEqual(readOpeningPaste('B\t4\t1',date),[['B','','1','4']]);
+  assert.throws(()=>readOpeningPaste('B,4,0,2027-01-04',date), /through/);
+  assert.throws(()=>readOpeningPaste('B,4,0,2026-12-31','2027-01-01'), /same year/);
+  assert.throws(()=>readOpeningPaste('B,4,=1+1',date));
+  assert.throws(()=>readOpeningPaste('"B,5,2',date));
+  assert.equal(day.staff[0].quota,'4');
+  assert.equal(day.staff[0].given,undefined);
+});
+
+test('balance workbook matching fails closed on duplicates, stale IDs, unknown staff and invalid amounts', () => {
+  const {staff} = fixture();
+  const base = ['a','4.5','','2'];
+  assert.deepEqual(openingChanges(staff,[base]).map(e=>e.field),['quota','entitlement']);
+  assert.throws(()=>openingChanges(staff,[base,[' A ','','0','0']]), /Duplicate/);
+  assert.throws(()=>openingChanges(staff,[Object.assign([...base],{rowId:'teacherB'})]), /ID/);
+  assert.throws(()=>openingChanges([...staff,{name:'A',id:'a2'}],[base]), /name/);
+  assert.throws(()=>openingChanges(staff,[['A','101','','']]), /Weekly/);
+  assert.throws(()=>openingChanges(staff,[['A','','-1','']]), /Annual/);
+  assert.throws(()=>openingChanges(staff,[['A','','','Infinity']]), /Annual/);
+  staff[0].group = 'Daily ad hoc';
+  assert.throws(()=>openingChanges(staff,[base]), /name/);
+});
+
+test('duty ranges apply inclusively and reject conflicting access without touching saved lists', () => {
+  const a = 'a@gsps.edu.sg', b = 'b@gsps.edu.sg';
+  const saved = {'2027-01-03':[b],[date]:[a],'2027-01-05':[a],'2027-01-07':[b]};
+  const edited = dutyRange(saved,date,'2027-01-06',[a,b,a],date);
+  assert.deepEqual(edited['2027-01-03'],[b]);
+  assert.deepEqual(edited['2027-01-07'],[b]);
+  for (const d of [date,'2027-01-05','2027-01-06']) assert.deepEqual(edited[d],[a,b]);
+  assert.throws(()=>dutyRange(saved,date,'2027-01-07',[a],date), /different team/);
+  assert.throws(()=>dutyRange(saved,date,'2027-01-06',[], '2027-01-05'), /later date/);
+  assert.throws(()=>dutyRange(saved,date,'2027-02-30',[b],date), /Choose/);
+  assert.throws(()=>dutyRange(saved,date,date,['a@example.com'],date), /school/);
+  assert.deepEqual(dutyRange(saved,date,'2027-01-05',[],date),{'2027-01-03':[b],'2027-01-07':[b]});
+  assert.deepEqual(saved[date],[a]);
+  assert.equal(saved['2027-01-06'],undefined);
 });

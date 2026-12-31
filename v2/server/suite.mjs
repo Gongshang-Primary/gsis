@@ -97,7 +97,7 @@ export async function suiteFetch(request, env, app) {
       "frame-src 'self' https://accounts.google.com" +
         (picker ? ' https://docs.google.com https://*.googleusercontent.com' : ''),
       "connect-src 'self' https://accounts.google.com https://www.googleapis.com" +
-        (app === 'calendar'
+        (['calendar','roster'].includes(app)
           ? ' ' + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host
           : '') +
         (picker ? ' https://content.googleapis.com https://docs.google.com' : ''),
@@ -418,6 +418,8 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);
     }
+    if (app === 'roster' && ['report','save'].includes(action))
+      school.suiteChanged?.('roster',result.revision);
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues','roster'].includes(app)) await school.scheduleExpiry();
     if (app === 'roster' && action === 'report' && result.revision === 1) {

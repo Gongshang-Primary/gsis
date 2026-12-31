@@ -85,3 +85,52 @@ test('future recess plans are administrative, scoped by date and do not publish'
   assert.equal(saved.published,undefined);
   assert.deepEqual(saved.days,{});
 });
+
+import { reviewAbsence, reportSubmitter } from '../public/suite-absence-calendar.js';
+import { reporter } from '../public/roster-reports.js';
+const prior = { id:'previous',email:staff.email,date,periods:[1,4],typeId:'late' };
+const incoming = { alias:'staff',date,periods:[2,4],typeId:'late' };
+
+test('overlap review proposes sorted union for the same record only and detects exact duplicates',()=>{
+  const rows=[prior,{...prior,id:'private',email:'other@gsps.edu.sg'}];
+  const plan=reviewAbsence(rows,incoming,starts);
+  assert.deepEqual(plan.conflicts,[prior]);
+  assert.deepEqual(plan.merge,{...incoming,id:prior.id,periods:[1,2,4]});
+  assert.deepEqual(prior.periods,[1,4]);
+  const duplicate=reviewAbsence(rows,{...incoming,periods:[4,1]},starts);
+  assert.equal(duplicate.duplicate,true);
+  assert.equal(duplicate.merge,undefined);
+  assert.equal(reviewAbsence(rows,{...incoming,periods:[2]},starts).conflicts.length,0);
+});
+
+test('mismatched types, multiple records and ranges cannot silently merge',()=>{
+  const many=reviewAbsence([prior,{...prior,id:'later',periods:[2]}],incoming,starts);
+  assert.equal(many.conflicts.length,2);
+  assert.equal(many.merge,undefined);
+  for(const command of [{...incoming,until:'2027-01-07'},{...incoming,typeId:'leave'}])
+    assert.equal(reviewAbsence([prior],command,starts).merge,undefined);
+  const timed={id:'old',date,email:staff.email,start:'07:20',end:'08:10'};
+  const change={date,alias:'staff',start:'08:00',end:'09:00'};
+  assert.deepEqual(reviewAbsence([timed],change,starts).merge,{...change,start:'07:20',id:'old'});
+});
+
+test('retry reuses the same receipt after an ambiguous save, refuses replacement and accepts definitive denials',async()=>{
+  const ctx={revision:0,user:staff,data:{absenceCalendar:[prior]},status(){}};
+  const requests=[];
+  const send=reporter(ctx,async(_,body)=>{
+    requests.push(body);
+    if(requests.length===1) throw Object.assign(Error('Unknown'),{status:503});
+    if(requests.length===3) throw Object.assign(Error('Conflict'),{status:409});
+    return {applied:1,revision:1,rows:[prior]};
+  });
+  const submit=reportSubmitter({save:({absenceEntry})=>send(absenceEntry)});
+  await assert.rejects(submit.save(incoming),/unconfirmed/);
+  assert.equal(submit.pending(),true);
+  await assert.rejects(submit.save({...incoming,periods:[0]}),/same report/);
+  await submit.retry();
+  assert.equal(requests.length,2);
+  assert.equal(requests[0].requestId,requests[1].requestId);
+  assert.equal(submit.pending(),false);
+  await assert.rejects(submit.save(incoming),/Conflict/);
+  assert.equal(submit.pending(),false);
+});

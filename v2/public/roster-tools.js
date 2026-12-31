@@ -1,5 +1,5 @@
 import { el, button, modal } from './ui.js';
-import { pick, dateControl, plusDays } from './suite-calendar-ui.js';
+import { pick, dateControl, plusDays, daysBetween, today } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { requireThat, periods } from './suite-roster-policy.js';
 
@@ -27,11 +27,36 @@ export function updateChoice(day, demandId, staffId, reason, operation) {
     ? { date: day.date, demandId, reason } : null;
 }
 
+// Build one replacement map so a conflicting day cannot leave a partial grant.
+export function dutyRange(schedule, from, to, emails, current = today()) {
+  const iso = date => /^20\d\d-\d\d-\d\d$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && plusDays(date,0) === date;
+  requireThat(iso(from) && iso(to) && from <= to && daysBetween(from,to) <= 365,
+    'Choose up to 366 calendar days, starting on the selected date.');
+  requireThat(from === to || from >= current, 'Choose today or a later date for a range.');
+  const next = structuredClone(schedule || {});
+  const members = [...new Set(emails)];
+  requireThat(members.every(s => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(s)),
+    'Use full school email addresses.');
+  const team = list => [...(list || [])].sort().join(',');
+  const initial = team(schedule?.[from]);
+  for (let d = from; d <= to; d = plusDays(d,1)) {
+    const prior = team(schedule?.[d]);
+    requireThat(!prior || prior === initial || prior === team(members),
+      'A different team is on duty on ' + d + '. Review that date first.');
+    if (members.length) next[d] = [...members];
+    else delete next[d];
+  }
+  return next;
+}
+
 export function dutyEditor(ctx, date, render) {
   const dialog = modal('SMC on duty · ' + date);
   const names = new Map((ctx.absenceContacts || []).map(p => [p.email, p.name]));
   const emails = new Set(ctx.data.onDuty?.[date] || []);
-  dialog.add(el('p', 'Officers can edit and publish relief on this date.'));
+  dialog.add(el('p', 'Officers can edit and publish relief. Choose the last date to apply the same team across a range.'));
+  const end = dialog.field('Through date', date, 'date');
+  Object.assign(end,{min:date, max:date < today() ? date : plusDays(date,365), required:true});
   const picker = pick('Find a duty officer', [['', 'Find a duty officer…'],
     ...[...names].map(([email, name]) => [email, name + ' · ' + email])], '', email => {
       if (email) emails.add(email);
@@ -53,14 +78,26 @@ export function dutyEditor(ctx, date, render) {
     if (!emails.size) list.append(el('span', 'No officers selected.'));
   }
   refresh();
-  dialog.add(picker, list);
+  dialog.add(picker, list, button('Clear selection', () => { emails.clear(); refresh(); }));
   const more = dialog.field('Other school email addresses, separated by commas');
   more.placeholder = 'name@gsps.edu.sg';
+  const check = el('input'), confirm = el('label',null,'check');
+  check.type = 'checkbox';
+  const info = el('span');
+  confirm.append(check,info);
+  dialog.add(confirm);
+  end.oninput = () => {
+    const count = daysBetween(date,end.value) + 1;
+    confirm.hidden = !(count > 1);
+    check.checked = false;
+    check.required = !confirm.hidden;
+    info.textContent = 'Apply to all ' + count + ' days, including weekends.';
+  };
+  end.oninput();
   dialog.submit('Save changes', async () => {
     const typed = more.value.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-    requireThat(typed.every(s => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(s)), 'Use full school email addresses.');
-    const onDuty = structuredClone(ctx.data.onDuty || {});
-    onDuty[date] = [...new Set([...emails, ...typed])];
+    requireThat(end.value === date || check.checked, 'Confirm the date range.');
+    const onDuty = dutyRange(ctx.data.onDuty,date,end.value,[...emails,...typed]);
     await ctx.save({ onDuty });
     render();
   });
@@ -72,6 +109,74 @@ const openingFields = [
   ['given', 'Annual R given', 100000],
   ['entitlement', 'Annual R quota', 100000],
 ];
+const balanceName = name => String(name || '').trim().replace(/\s+/gu, ' ').toLowerCase();
+
+// The earlier export is quota, relief done, as-of date. It never supplies
+// weekly capacity. Accept copied spreadsheet cells and the original quoted CSV.
+export function readOpeningPaste(text, date) {
+  requireThat(typeof text === 'string' && text.length <= 200000, 'Paste up to 512 teachers.');
+  const delimiter = text.includes('\t') ? '\t' : ',';
+  const rows = [];
+  let record = [], value = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (quoted && text[i+1] === '"') { value += '"'; i++; }
+      else if (quoted || !value.trim()) quoted = !quoted;
+      else throw Error('Check the quotes in the pasted table.');
+    } else if (!quoted && (char === delimiter || char === '\r' || char === '\n')) {
+      record.push(value.trim());
+      value = '';
+      if (char !== delimiter) {
+        if (record.some(Boolean)) rows.push(record);
+        record = [];
+      }
+    } else value += char;
+  }
+  requireThat(!quoted, 'Close the last quoted cell.');
+  record.push(value.trim());
+  if (record.some(Boolean)) rows.push(record);
+  if (['teacher','name','teacher name'].includes(balanceName(rows[0]?.[0])) &&
+      /quota/i.test(rows[0]?.[1]) && /relief|done/i.test(rows[0]?.[2])) rows.shift();
+  const through = plusDays(date,-1);
+  return rows.map((cells,i) => {
+    const [name,quota,given,asOf] = cells;
+    requireThat([3,4].includes(cells.length) && [quota,given].every(v => /^\d{1,4}$/.test(v)),
+      'Check row ' + (i+1) + '. Use a name, annual quota and relief done, both from 0 to 9999.');
+    requireThat(!asOf || (asOf === through && asOf.slice(0,4) === date.slice(0,4)),
+      'Check row ' + (i+1) + '. Use balances through ' + through + ' in the same year.');
+    return [name, '', given, quota];
+  });
+}
+
+// Fail the whole import on an unknown teacher, duplicate row or stale ID.
+// Empty cells preserve existing values. Zero is a valid explicit balance.
+export function openingChanges(rows, matrix) {
+  requireThat(matrix.length > 0 && matrix.length <= 512, 'Enter 1 to 512 teachers.');
+  const byName = new Map();
+  for (const person of rows) {
+    if (person.group === 'Daily ad hoc') continue;
+    const key = balanceName(person.name);
+    byName.set(key, byName.has(key) ? null : person);
+  }
+  const seen = new Set(), edits = [];
+  for (const [i, values] of matrix.entries()) {
+    const person = byName.get(balanceName(values[0]));
+    const row = ' in row ' + (i+1) + '.';
+    requireThat(person && (!values.rowId || values.rowId === person.id),
+      'Check the teacher name or ID' + row);
+    requireThat(!seen.has(person.id), 'Duplicate teacher' + row);
+    seen.add(person.id);
+    requireThat(values.length === 4, 'Check the number of columns' + row);
+    for (const [j,[field,label,max]] of openingFields.entries()) {
+      const value = String(values[j+1] ?? '').trim();
+      if (!value) continue;
+      requireThat(/^\d+(\.\d+)?$/.test(value) && +value <= max, 'Check ' + label + row);
+      edits.push({person,field,value});
+    }
+  }
+  return edits;
+}
 
 export function openingBalances(ui, day, save) {
   const rows = day.staff.filter(s => s.group !== 'Daily ad hoc');
@@ -80,47 +185,89 @@ export function openingBalances(ui, day, save) {
     return ui.render('Opening balances', rows, [['name', 'Teacher'],
       ...openingFields.map(([field, label]) => [field, label])]);
   }
-  const edits = new Map();
+  const edits = new Map(), invalid = new Set();
+  const proposed = (person, field) => edits.get(person.id + '/' + field)?.value ?? person[field] ?? '';
+  const warning = el('span', '', 'ops-warning');
+  warning.setAttribute('role', 'status');
   const apply = button('Save opening balances', () => {
     const dialog = modal('Review balances · ' + day.date, true);
     dialog.add(el('p', 'Only this date changes. Existing duties stay in place.'));
     const preview = el('ul');
-    for (const [key, edit] of edits) {
-      const [field, label] = openingFields.find(([field]) => key === edit.person.id + '/' + field);
-      preview.append(el('li', edit.person.name + ' · ' + label + ' · ' +
-        (String(edit.person[field] ?? '') || 'Blank') + ' → ' + (edit.value || 'Blank')));
+    for (const {person,field,value} of edits.values()) {
+      const [,label] = openingFields.find(([key]) => key === field);
+      preview.append(el('li', person.name + ' · ' + label + ' · ' +
+        (String(person[field] ?? '') || 'Blank') + ' → ' + (value || 'Blank')));
     }
     dialog.add(preview);
+    if (!warning.hidden) dialog.add(el('p', warning.textContent, 'ops-warning'));
     dialog.submit('Save changes', async () => {
       const next = structuredClone(day);
-      for (const edit of edits.values()) next.staff.find(s => s.id === edit.person.id)[edit.field] = edit.value;
+      const staff = new Map(next.staff.map(p => [p.id,p]));
+      for (const edit of edits.values()) staff.get(edit.person.id)[edit.field] = edit.value;
       await save(next);
     });
     dialog.show();
   }, 'primary');
-  const invalid = new Set();
-  const update = () => {
+  function update() {
     apply.disabled = !edits.size || !!invalid.size;
-  };
+    const over = rows.filter(p => proposed(p,'entitlement') !== '' &&
+      +proposed(p,'given') > +proposed(p,'entitlement'));
+    warning.hidden = !over.length;
+    warning.textContent = over.length ? 'Relief exceeds quota for ' + over.map(p => p.name).join(', ') : '';
+  }
+  function stage(edit) {
+    const {person,field,value} = edit;
+    const key = person.id + '/' + field;
+    if (value === String(person[field] ?? '')) edits.delete(key);
+    else edits.set(key,edit);
+  }
+  function applyImport(matrix) {
+    requireThat(!invalid.size, 'Correct the highlighted cells before importing.');
+    for (const edit of openingChanges(rows,matrix)) stage(edit);
+    draw();
+    update();
+  }
+  function paste() {
+    const dialog = modal('Paste opening balances', true);
+    dialog.add(el('p','Paste the earlier export or spreadsheet rows. Use teacher, annual quota, relief done and optional date through ' + plusDays(day.date,-1) + '. Weekly R stays unchanged.'));
+    const text = el('textarea');
+    text.setAttribute('aria-label','Pasted balances');
+    text.rows = 8;
+    text.required = true;
+    dialog.add(text);
+    dialog.submit('Apply to draft', () => applyImport(readOpeningPaste(text.value,day.date)));
+    dialog.show();
+  }
+  function draw() {
+    ui.render('Opening balances', rows, [
+      ['name', 'Teacher'],
+      ...openingFields.map(([field, label, max]) => [field, label, person => {
+        const key = person.id + '/' + field;
+        const input = el('input');
+        Object.assign(input, { type: 'number', min: '0', max, step: 'any', value: proposed(person,field) });
+        input.setAttribute('aria-label', person.name + ' · ' + label);
+        input.oninput = () => {
+          if (input.validity.valid && (!input.value || /^\d+(\.\d+)?$/.test(input.value))) invalid.delete(key);
+          else invalid.add(key);
+          input.setAttribute('aria-invalid', String(invalid.has(key)));
+          stage({person, field, value: input.value});
+          update();
+        };
+        return input;
+      }, person => proposed(person, field)]),
+    ], {
+      maxRows: 512, rowIds: true, hint:'Export this date first. Blank cells leave balances unchanged.',
+      validate(matrix) {
+        const values = new Map(openingChanges(rows,matrix).map(e => [e.person.id + '/' + e.field,e.value]));
+        return rows.map(p => [p.name,...openingFields.map(([k]) => values.get(p.id + '/' + k) ?? String(proposed(p,k)))]);
+      },
+      onImport:applyImport,
+    });
+  }
   update();
-  ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown.'), apply);
-  ui.render('Opening balances', rows, [
-    ['name', 'Teacher'],
-    ...openingFields.map(([field, label, max]) => [field, label, person => {
-      const key = person.id + '/' + field;
-      const input = el('input');
-      Object.assign(input, { type: 'number', min: '0', max, step: 'any', value: edits.get(key)?.value ?? person[field] ?? '' });
-      input.setAttribute('aria-label', person.name + ' · ' + label);
-      input.oninput = () => {
-        if (input.validity.valid) invalid.delete(key);
-        else invalid.add(key);
-        if (input.value === String(person[field] ?? '')) edits.delete(key);
-        else edits.set(key, { person, field, value: input.value });
-        update();
-      };
-      return input;
-    }]),
-  ]);
+  ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown.'),
+    button('Paste balances',paste), apply, warning);
+  draw();
 }
 
 export function summariseRange(data, from, to) {

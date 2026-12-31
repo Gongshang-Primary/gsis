@@ -51,9 +51,11 @@ export function readRoster(sql, reader = null) {
     if (reader.role === 'user' && Array.isArray(noticeIndex?.absenceDates)) {
       // Staff need their timetable releases, peer requests and instructions
       // even when those dates are not assigned to them as duty officers.
-      const dates = new Set(noticeIndex.absenceDates);
-      for (const r of other.exchange?.requests || []) dates.add(r.date);
-      for (const n of other.exchange?.notes || []) dates.add(n.date);
+      const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+      const dates = new Set(noticeIndex.absenceDates.filter((date) => date >= today));
+      for (const r of other.exchange?.requests || []) if (r.date >= today) dates.add(r.date);
+      // Published instructions can still refer to past lessons.
+      for (const n of other.exchange?.notes || []) if (visible(n.date)) dates.add(n.date);
       days = days.filter((date) => dates.has(date) || duty(date));
     }
     // Managers need all timetable dates for missing duty warnings. Any duty
@@ -71,7 +73,7 @@ export function readRoster(sql, reader = null) {
       ...(archive || []).map((id) => 'snapshot/' + id),
     ];
     // Keep each indexed lookup within the Worker SQL bind limit.
-    for (let i = 0; i < parts.length; i += 80) readChunks(sql, records, parts.slice(i, i+80));
+    for (let i = 0; i < parts.length; i += 80) readChunks(sql, records, parts.slice(i, i + 80));
   }
   const result = {
     ...other,

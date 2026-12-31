@@ -78,7 +78,8 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
           if (result.rows.length !== 1 || result.rows[0].email !== actor.email)
             errors.push('Incorrectly scoped receipt');
           // Drop one reply after commit. The real reporter must retry the same ID.
-          if (i === 0 && attempts.filter(a => a.i === i).length === 1) return route.abort();
+          if (i === 0 && attempts.filter(a => a.body.requestId === body.requestId).length <=
+            (body.absenceEntry.id ? 2 : 1)) return route.abort();
           return route.fulfill({ json: result });
         } catch (error) {
           errors.push(error.message);
@@ -137,6 +138,40 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
     durations.sort((a,b) => a-b);
     console.log('Synthetic Roster burst', { sessions:count, staff:200, attempts:attempts.length,
       browserMs:Math.round(elapsed), sqliteP95ms:durations[Math.ceil(.95*durations.length)-1].toFixed(2) });
+
+    // Exercise the review separately so its timings never count toward the burst.
+    const first = pages[0];
+    const click = name => first.getByRole('button', { name,exact:true }).click();
+    const choose = async picks => {
+      for (const n of picks) await first.locator('[data-period="' + n + '"]').click();
+      await click('Save absence');
+    };
+    await choose([1, 3, 6]);
+    await expect(first.getByRole('alert')).toContainText('already saved');
+    await expect(first.getByRole('button',{name:'Merge into existing'})).toHaveCount(0);
+    await click('Keep existing');
+    await choose([3, 4]);
+    await expect(first.getByText('Merged report · P1, P3, P4, P6')).toBeVisible();
+    await click('Edit existing');
+    const dialog = first.getByRole('dialog');
+    await expect(dialog.locator('[data-period][aria-pressed="true"]')).toHaveCount(3);
+    await dialog.getByRole('button',{ name:'Cancel' }).click();
+    expect(attempts).toHaveLength(count + 1);
+
+    // Lose the first reply and the automatic retry after the merge committed.
+    // Checking the receipt must use the exact same payload and cause no extra edit.
+    await click('Merge into existing');
+    await expect(first.getByRole('alert')).toContainText('Save unconfirmed');
+    await click('Retry same report');
+    await expect(first.locator('tbody')).toContainText('P1, P3, P4, P6');
+    const merged = attempts.slice(count + 1);
+    expect(merged).toHaveLength(3);
+    expect(merged[0].body).toEqual(merged[1].body);
+    expect(merged[0].body).toEqual(merged[2].body);
+    expect(readRoster(sql).absenceCalendar).toHaveLength(count);
+    expect(sql.exec("SELECT * FROM suite_history WHERE action='Edit report'")).toHaveLength(1);
+    expect(sql.exec('SELECT * FROM roster_report_receipts')).toHaveLength(count + 1);
+    expect(errors).toEqual([]);
   } finally {
     gate.resolve();
     await Promise.all(contexts.map(context => context.close()));

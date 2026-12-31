@@ -64,6 +64,44 @@ export function pages(editor, manager, inbox = manager, exchange = false, admin 
     );
 }
 
+export function initialPage(location, ctx, date, coverState) {
+  const key = location.hash.slice(1);
+  const peer = new URLSearchParams(location.search).get('peerRequest');
+  if (key === 'myReliefDuties' && peer &&
+    ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer)) {
+    coverState.date = date;
+    coverState.requests = true;
+    return 'Lesson cover';
+  }
+  if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
+    return 'Lesson cover';
+  const legacy = {
+    reportAbsence: 'Report',
+    report: 'Report',
+    inbox: 'WhatsApp Inbox',
+    myReliefDuties: 'Duties',
+    dailyNotify: 'Notify',
+    assignRelief: 'Relief',
+    myAbsences: 'Mine',
+    absencesByDate: 'Absences',
+    checkAvailability: 'Capacity',
+    timetable: 'Timetable',
+    statistics: 'Statistics',
+    smcDuty: 'Duty roster',
+    openingBalances: 'Opening balances',
+    dailyUpdates: 'Updates',
+    allocationLearning: 'Learn',
+    classView: 'Class view',
+    baseline: 'Baseline',
+  };
+  return (
+    (Object.hasOwn(legacy, key) && legacy[key]) ||
+    pages(true, true, true, !!ctx.exchange, ctx.user.role === 'admin').find((item) => encodeURIComponent(item.key) === key)
+      ?.key ||
+    (!key && new URLSearchParams(location.search).has('publication') ? 'Duties' : 'Home')
+  );
+}
+
 const descriptions = {
   Report: 'Choose dates and periods',
   Mine: 'Check or change a report',
@@ -245,7 +283,7 @@ export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
   const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
   if (!nav.isConnected) ui.tabs.append(nav);
-  if (!['Report', 'Mine', 'Absences', 'Timetable'].includes(tab))
+  if (!['Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression'].includes(tab))
     ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],

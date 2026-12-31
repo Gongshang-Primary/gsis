@@ -561,6 +561,17 @@ export function validate(next, previous = {}, user) {
       canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
       'Editing this date requires the on duty SMC or an administrator.',
     );
+    if (user.role !== 'admin') {
+      // Weekly R can be adjusted for this date. Imported opening balances
+      // follow the permanent staff ID, including through a spreadsheet edit.
+      const balances = rows => new Map(rows.map(p =>
+        [p.id, ['given','entitlement','annual'].map(key => p[key] ?? '')]));
+      const old = balances(prior[date]?.staff || []), proposed = balances(day.staff);
+      const blank = ['', '', ''];
+      for (const id of new Set([...old.keys(), ...proposed.keys()]))
+        requireThat(same(old.get(id) ?? blank, proposed.get(id) ?? blank),
+          'Only administrators can change opening balances.');
+    }
     requireThat(
       user.role === 'admin' ||
         same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),

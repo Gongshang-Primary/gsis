@@ -266,7 +266,7 @@ export class School extends DurableObject {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const [, app, api, op] = url.pathname.split('/');
-    if (app === 'calendar' && api === 'api' && op === 'live') {
+    if (['calendar','roster'].includes(app) && api === 'api' && op === 'live') {
       if (
         request.method !== 'GET' ||
         request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
@@ -279,15 +279,15 @@ export class School extends DurableObject {
       )
         return fail('Session expired.', 401);
       const [client, server] = Object.values(new WebSocketPair());
-      this.ctx.acceptWebSocket(server, ['calendar']);
+      this.ctx.acceptWebSocket(server, [app]);
       server.serializeAttachment({
         module: app,
         sessionId,
         email: user.email,
         expires: exp * 1000,
       });
-      const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='calendar'");
-      server.send(JSON.stringify({ type: 'calendar', revision: row?.revision || 0 }));
+      const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module=?",app);
+      server.send(JSON.stringify({ type: app, revision: row?.revision || 0 }));
       return new Response(null, { status: 101, webSocket: client });
     }
     if (isApp(app) && api === 'api')
@@ -429,17 +429,18 @@ export class School extends DurableObject {
 
   // Calendar receives revision numbers only. The normal authenticated
   // state request applies each reader's publication and role restrictions.
-  calendarChanged(revision) {
-    for (const ws of this.ctx.getWebSockets('calendar')) {
+  calendarChanged(revision) { this.suiteChanged('calendar', revision); }
+  suiteChanged(app, revision) {
+    for (const ws of this.ctx.getWebSockets(app)) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
         const session = ws.deserializeAttachment();
         if (
           !this.activeSocket(session) ||
-          (session.sessionId && !this.lookupSession(session.sessionId, 'calendar'))
+          (session.sessionId && this.lookupSession(session.sessionId, app)?.email !== session.email)
         )
           ws.close(1008, 'Session expired');
-        else ws.send(JSON.stringify({ type: 'calendar', revision }));
+        else ws.send(JSON.stringify({ type: app, revision }));
       } catch {
         ws.close(1011, 'Connection lost');
       }
@@ -451,7 +452,7 @@ export class School extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
-        if (ws.deserializeAttachment()?.module === 'calendar') continue;
+        if (['calendar','roster'].includes(ws.deserializeAttachment()?.module)) continue;
         if (!this.activeSocket(ws.deserializeAttachment())) ws.close(1008, 'Session expired');
         else ws.send(data);
       } catch {
@@ -466,7 +467,7 @@ export class School extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    if (ws.deserializeAttachment()?.module === 'calendar') return ws.close(1008, 'Read only');
+    if (['calendar','roster'].includes(ws.deserializeAttachment()?.module)) return ws.close(1008, 'Read only');
     const session = ws.deserializeAttachment();
     if (
       !this.activeSocket(session) ||
@@ -546,7 +547,10 @@ export class School extends DurableObject {
   async alarm() {
     this.sendLocks();
     try {
-      if (this.v2Workspace) scheduledWake(this.ctx.storage);
+      if (this.v2Workspace && scheduledWake(this.ctx.storage)) {
+        const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
+        this.suiteChanged('roster', row.revision);
+      }
       await dispatch(this);
       if (this.v2Workspace) {
         await dispatchLord(this);

@@ -1,0 +1,91 @@
+import { schedule } from './suite-roster-policy.js';
+
+const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+function context({ assignments, manualNoCover, noCoverReasons, ...rest }) { return rest; }
+function choice(day,id) {
+  return [
+    day.assignments.find(a=>a.demandId === id),
+    !!day.manualNoCover?.includes(id), day.noCoverReasons?.[id],
+  ];
+}
+
+// Only a single manual choice can move onto a newer revision. Never merge
+// publication, roster structure, run results, peer decisions or the same cell.
+export function rebaseChoice(base, draft, fresh, {date,id}) {
+  const old = base.days?.[date], mine = draft.days?.[date], current = fresh.days?.[date];
+  if (!old || !mine || !current ||
+      !same(context(old),context(current)) || !same(context(old),context(mine)) ||
+      !same(base.visibility?.[date],fresh.visibility?.[date]) ||
+      !same(base.archive?.findLast(r=>r.date===date),fresh.archive?.findLast(r=>r.date===date)) ||
+      !same(base.onDuty?.[date],fresh.onDuty?.[date]) ||
+      !same(choice(old,id),choice(current,id))) return null;
+  const [assignment,skip,reason] = choice(mine,id);
+  if (assignment && !['manual','smc'].includes(assignment.origin)) return null;
+  if (assignment && !same(old.assignments.filter(a=>a.staffId===assignment.staffId),
+    current.assignments.filter(a=>a.staffId===assignment.staffId))) return null;
+  const next = structuredClone(fresh);
+  delete next.absenceCalendar;
+  const day = next.days[date];
+  day.assignments = day.assignments.filter(a=>a.demandId !== id);
+  if (assignment) day.assignments.push(assignment);
+  if (day.manualNoCover) day.manualNoCover = day.manualNoCover.filter(v=>v!==id);
+  if (day.noCoverReasons) delete day.noCoverReasons[id];
+  if (skip) {
+    (day.manualNoCover ??= []).push(id);
+    (day.noCoverReasons ??= {})[id] = reason;
+  }
+  if (draft.overrideClear?.demandId === id) next.overrideClear = draft.overrideClear;
+  schedule(day);
+  return next;
+}
+
+export function liveRoster(ctx,api,current) {
+  let socket, timer, retry, latest=ctx.revision, delay=1000, refreshing=false;
+  const idle = () => current()?.canRefresh?.() && !ctx.rosterSaving && !document.hidden &&
+    !document.querySelector('dialog[open]') && !document.activeElement?.matches('input,textarea,select,[contenteditable]');
+  const refresh = async () => {
+    if (latest<=ctx.revision || refreshing) return;
+    if (!idle()) {
+      if (!ctx.rosterSaving && !document.hidden) ctx.status('Roster updated. Refresh after editing.');
+      return;
+    }
+    refreshing=true;
+    try {
+      const state=await api('state');
+      if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return location.reload();
+      if (!idle() || state.revision<=ctx.revision) return;
+      Object.assign(ctx,state);
+      ctx.state.access=state.access;
+      current().refresh();
+    } catch { ctx.status('Check your connection and refresh.'); }
+    finally { refreshing=false; }
+  };
+  function queue() {
+    clearTimeout(timer);
+    timer=setTimeout(refresh,500+Math.random()*650);
+  }
+  function connect() {
+    if (document.hidden || (socket && socket.readyState < 2)) return;
+    const url = new URL('./api/live',location.href);
+    url.protocol = url.protocol==='https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(url);
+    socket.onmessage=({data})=>{
+      const m=JSON.parse(data);
+      if (m.type!=='roster' || !Number.isSafeInteger(m.revision)) return;
+      delay=1000;
+      latest=Math.max(m.revision,latest);
+      queue();
+    };
+    socket.onclose=event=>{
+      if (event.code===1008) return ctx.status('Access changed. Sign in again.');
+      clearTimeout(retry);
+      retry=setTimeout(connect,delay+Math.random()*500);
+      delay=Math.min(30000,delay*2);
+    };
+  }
+  document.addEventListener('visibilitychange',()=>{connect();queue();});
+  document.addEventListener('close',queue,true);
+  window.addEventListener('hashchange',queue);
+  window.addEventListener('online',connect);
+  connect();
+}
