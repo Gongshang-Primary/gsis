@@ -10,7 +10,7 @@ export function math(expression) {
     if (/^[A-Za-z]+$/.test(token)) return '<mi>' + token + '</mi>';
     return '<mo>' + escape(token) + '</mo>';
   }).join('');
-  return '<math aria-label="' + escape(expression) + '"><mrow>' + body + '</mrow></math>';
+  return '<span class="school-math"><math aria-label="' + escape(expression) + '"><mrow>' + body + '</mrow></math></span>';
 }
 
 export function equation(label, expression) {

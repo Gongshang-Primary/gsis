@@ -177,3 +177,10 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | 237 | Calendar | Check staff and parent Google Calendar readiness, read access and differences without applying changes. | Ten Helper and two browser [diagnostics checks](RECOVERY-UAT.md#calendar-diagnostics) passed locally. |
 | 238 | Calendar | Show creator and last editor in Edit event. Show Not recorded for missing history. | Local [history checks](RECOVERY-UAT.md#event-history) passed. Live review pending. |
 | 239 | Calendar | Search by part of a room name or unit. Tick multiple venues and keep custom locations. | Nine service tests and a [phone width check](RECOVERY-UAT.md#calendar-venue-selection) passed locally. |
+
+## Equation spacing and LORD keyboard navigation
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 240 | Deploy and Roster | Leave vertical space around all displayed equations, including Allowance and Workload. | [Equation checks](RECOVERY-UAT.md#equation-spacing) passed at 320, 360 and 1280 pixels. |
+| Regression | LORD | Keep the focused booking cell visible when a larger font changes the header height. | Four equipment tests and eight [repeat checks](RECOVERY-UAT.md#lord-header-resizing) passed locally. |

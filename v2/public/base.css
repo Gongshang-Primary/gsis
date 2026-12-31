@@ -420,9 +420,21 @@ nav button:disabled:after {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: .2rem .8rem;
-  padding-block: .24rem;
+  gap: .25rem .8rem;
+  padding-block: .38rem;
   min-width: 0;
 }
-.school-equation > span { font-weight: 600; min-width: 10rem; }
-.school-equation math { max-width: 100%; overflow-x: auto; padding-block: .2em; font-size: 1.1em; }
+.school-equation > span:first-child { font-weight: 600; min-width: 10rem; }
+/* Let MathML measure subscripts and brackets before scrolling its container. */
+.school-math {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+  padding: .45em .12em;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.school-equation .school-math { font-size: 1.1em; }
+.school-math math { white-space: nowrap; }

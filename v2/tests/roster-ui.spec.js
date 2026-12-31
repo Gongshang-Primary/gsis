@@ -1,3 +1,4 @@
+import { checkEquationLayout } from './equation-layout.mjs';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -230,8 +231,9 @@ test('Shared STAPLER comes first and weekly relief explains each variable before
   await expect(guide.locator('dl')).toContainText('Teaching periods for teacher i');
   await expect(guide.locator('dl ~ .school-equation math')).toHaveCount(4);
   await expect(page.locator('.quota-worked math').last()).toHaveAttribute('aria-label',/ = 2$/);
-  for (const width of [360,1280]) {
+  for (const width of [320,360,1280]) {
     await page.setViewportSize({width,height:800});
+    await checkEquationLayout(page.locator('.school-equation math'));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(await page.locator('.quota-worked').evaluate(box =>
       box.getBoundingClientRect().right <= box.closest('td').getBoundingClientRect().right)).toBe(true);

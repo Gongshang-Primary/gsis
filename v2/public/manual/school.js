@@ -139,7 +139,7 @@ const deploy = {
       ], ['Check both assignments in a clash. A time change can affect everyone on the same duty.']),
     chapter('workload', 'Explain a teacher’s load status', manager, 'Deploy › Menu › Info › Teacher Ttb Load',
       'Sort by Load status beside the timetable name. Select At load, Underload, Overload or Over cap to open the calculation for that teacher.', [
-        'Check Demand against School Stats. Demand equals planned periods divided by eligible teachers.',
+        'Check Demand against School Stats. Demand equals planned periods divided by eligible teachers. On a narrow screen, scroll across a long equation to see the result.',
         'Review the teacher’s offload factors and any manual override. Multiply demand by the retained percentage, then apply any weekly cap to get the target.',
         'Read the Offloaded Range. The lower limit rounds 90% of the target down. The upper limit rounds 110% up, subject to the cap. Both endpoints count as At load.',
         'In Subject Specifics, switch on Staff Devt for the subjects that count as professional development (PD). The PD total includes their assigned periods and eligible groups. A teacher with two roles in one group counts once.',
