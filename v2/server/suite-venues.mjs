@@ -1,5 +1,6 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
 import { dayMinutes, interval, venueConflict } from '../public/venue-time.js';
+import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -14,23 +15,50 @@ const keys = (entry, allowed) =>
     Object.keys(entry).every((k) => allowed.includes(k)),
     'Unexpected venues field.',
   );
-export function view(data, user) {
-  if (['admin', 'power'].includes(user.role)) return data;
+// A stored assignment is never a substitute for current Venues membership.
+function assignments(rooms, user, powerUsers) {
+  return new Set(user.role === 'power' && powerUsers.includes(user.email)
+    ? rooms.filter(r => r.owners?.includes(user.email)).map(r => r.id)
+    : []);
+}
+function visibleRooms(rooms, user, assigned) {
+  return rooms.map(r => r.owners
+    ? { ...r, owners: assigned.has(r.id) ? [user.email] : [] }
+    : r);
+}
+const readable = (b, user, assigned) => b.owner === user.email ||
+  (active(b) && b.kind === 'Booking' && assigned.has(b.room));
+export function view(data, user, { powerUsers = [] } = {}) {
+  if (user.role === 'admin') return data;
+  const rooms = data?.rooms || [];
+  const assigned = assignments(rooms, user, powerUsers);
   return {
-    rooms: data?.rooms || [],
+    rooms: visibleRooms(rooms, user, assigned),
     bookings: (data?.bookings || [])
       .filter((b) => active(b) || b.owner === user.email)
-      .map((b) => (b.owner === user.email ? b : occupancy(b))),
+      .map((b) => (readable(b, user, assigned) ? b : occupancy(b))),
   };
 }
 
-function validateRooms(rooms) {
-  const byId = list(rooms, 500),
+function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
+  const byId = list(rooms, deployedIds.length ? 1000 : 500),
+    live = new Set(deployedIds),
     names = new Set();
   for (const r of rooms) {
-    keys(r, ['id', 'unit', 'name', 'enabled', 'capacity', 'buffer', 'link', 'notes']);
-    text(r.unit, 40);
-    text(r.name);
+    keys(r, ['id', 'unit', 'name', 'enabled', 'capacity', 'buffer', 'link', 'notes', 'restricted', 'special', 'owners']);
+    check(r.special === undefined || typeof r.special === 'boolean', 'Choose whether this is a special room.');
+    check(r.restricted === undefined || typeof r.restricted === 'boolean', 'Choose whether approval is required.');
+    if (r.owners !== undefined) {
+      check(Array.isArray(r.owners) && new Set(r.owners).size === r.owners.length,
+        'Assign each room owner only once.');
+      const prior = priorRooms.get(r.id);
+      if (!same(r.owners, prior?.owners))
+        check(r.owners.every(email => powerUsers.includes(email)), 'Assign existing Venues Power Users only.');
+    }
+    if (r.enabled && r.special && !same(r, priorRooms.get(r.id)))
+      check(r.owners?.some(email => powerUsers.includes(email)), 'Assign a current Venues Power User before opening a special room.');
+    text(r.unit, 200);
+    text(r.name, 200);
     text(r.notes, 500, true);
     check(typeof r.enabled === 'boolean', 'Set availability.');
     check(
@@ -42,6 +70,10 @@ function validateRooms(rooms) {
       'Enter a whole capacity or 0 for unspecified.',
     );
     check(!r.link || (r.id !== r.link && byId.has(r.link)), 'Choose a valid linked venue.');
+    // A published room can take the unit of a retired local room. The closed
+    // record remains available for its original links and history only.
+    const prior = priorRooms.get(r.id);
+    if (live.size && !live.has(r.id) && !r.enabled && prior?.unit === r.unit) continue;
     const key = r.unit.toUpperCase().replace(/\s/g, '');
     check(!names.has(key), 'Duplicate venue unit ' + r.unit);
     names.add(key);
@@ -49,18 +81,36 @@ function validateRooms(rooms) {
   return byId;
 }
 
-export function validate(next, previous, user) {
+export function validate(next, previous, user, { powerUsers = [], deployedIds = [] } = {}) {
   keys(next, ['rooms', 'bookings']);
-  const admin = user.role === 'admin',
-    manager = admin || user.role === 'power';
-  const rooms = validateRooms(next.rooms);
+  const admin = user.role === 'admin';
+  const previousRooms = previous?.rooms || [];
+  const priorRooms = new Map(previousRooms.map(r => [r.id, r]));
+  const assigned = assignments(previousRooms, user, powerUsers);
+  if (!admin) {
+    const visible = visibleRooms(previousRooms, user, assigned);
+    const denied = 'Administrator access required for room changes.';
+    check(Array.isArray(next.rooms) && next.rooms.length === visible.length, denied);
+    next.rooms = next.rooms.map((room, index) => {
+      const prior = previousRooms[index];
+      if (same(room, visible[index])) return prior;
+      check(assigned.has(prior.id) && !prior.special && typeof room.restricted === 'boolean' &&
+        same(room, { ...visible[index], restricted: room.restricted }), denied);
+      return { ...prior, restricted: room.restricted };
+    });
+  }
+  const rooms = validateRooms(next.rooms, priorRooms, powerUsers, deployedIds);
   const before = previous?.bookings || [],
     old = list(before, 5000);
-  check(admin || same(next.rooms, previous?.rooms || []), 'Administrator access required for room changes.');
+  for (const room of previousRooms) {
+    if (rooms.has(room.id)) continue;
+    check(!deployedIds.includes(room.id), 'Deployed venues cannot be deleted.');
+    check(!before.some(b => b.room === room.id && active(b)), 'Resolve open bookings or blocks before deletion.');
+  }
   // Hidden occupancy rows are projections. Restore private fields from authoritative records.
-  if (!manager) {
+  if (!admin) {
     for (const b of before) {
-      if (b.owner === user.email) continue;
+      if (readable(b, user, assigned)) continue;
       const index = next.bookings.findIndex((x) => x.id === b.id);
       // Tabs opened before block labels were added submit the older projection.
       const row = next.bookings[index];
@@ -74,13 +124,32 @@ export function validate(next, previous, user) {
   }
   const incoming = list(next.bookings, 5000);
   for (const b of before) check(incoming.has(b.id), 'Use Cancel to release an existing booking.');
+  // An amendment or cancellation cannot turn a later occurrence into the first
+  // occurrence. For new requests use dates, never the order of the submitted rows.
+  const first = new Map();
+  for (const b of next.bookings) {
+    const original = old.get(b.id) || b;
+    if (!original.series) continue;
+    const earliest = first.get(original.series);
+    if (!earliest || original.date < earliest.date ||
+      (original.date === earliest.date && original.from < earliest.from))
+      first.set(original.series, original);
+  }
   const intervals = new Map();
-  const priorRooms = new Map((previous?.rooms || []).map((r) => [r.id, r]));
   for (const b of next.bookings) {
     const prior = old.get(b.id),
       room = rooms.get(b.room);
+    if (prior?.roomLabel || !room) {
+      // A retired venue remains only as a label on immutable history.
+      check(!room && prior && !active(prior) && same(b, prior), 'A referenced venue cannot be removed or reused.');
+      if (!prior.roomLabel) {
+        const source = priorRooms.get(prior.room);
+        check(source, 'Missing historical venue.');
+        b.roomLabel = source.unit + ' · ' + source.name;
+      }
+      continue;
+    }
     keys(b, ['id', 'kind', 'room', 'date', 'from', 'to', 'purpose', 'size', 'owner', 'status', 'series']);
-    check(room, 'A referenced venue cannot be removed.');
     date(b.date);
     const start = time(b.from),
       end = time(b.to);
@@ -93,24 +162,35 @@ export function validate(next, previous, user) {
     check(typeof b.owner === 'string' && /^[^@\s]+@gsps\.edu\.sg$/.test(b.owner), 'Choose a school email.');
     check(Number.isInteger(b.size) && b.size >= 0 && b.size <= 10000, 'Enter a valid group size.');
     check(!b.series || uuid(b.series), 'Invalid series ID.');
-    text(b.purpose, 300);
+    text(b.purpose, 300, b.kind === 'Booking');
     const changed = !same(prior, b);
     if (changed) {
       check(!prior || active(prior), 'Cancelled or declined reservations cannot be changed.');
       check(!prior || prior.kind === b.kind, 'Reservation type cannot change.');
+      check(!prior || prior.series === b.series, 'Reservation series cannot change.');
       check(b.kind === 'Booking' || admin, 'Only administrators can manage closures or timetable blocks.');
-      check(!prior || manager || prior.owner === user.email, 'Booking owner required.');
-      check(manager || b.owner === user.email, 'You can only book for yourself.');
+      const decision = prior?.status === 'Pending' && b.kind === 'Booking' &&
+        ['Confirmed', 'Declined'].includes(b.status) && same({ ...b, status: prior.status }, prior);
+      if (decision) {
+        check(admin || assigned.has(b.room), 'Only an assigned room owner or administrator can decide this request.');
+      } else {
+        check(!prior || admin || prior.owner === user.email, 'Booking owner required.');
+        check(admin || b.owner === user.email, 'You can only book for yourself.');
+      }
       if (b.status === 'Cancelled' || b.status === 'Declined') {
-        check(
-          prior &&
-            (b.status === 'Cancelled' || (manager && prior.status === 'Pending')) &&
-            same({ ...b, status: prior.status }, prior),
-          'Invalid cancellation or decision.',
-        );
+        check(decision || (prior && b.status === 'Cancelled' && same({ ...b, status: prior.status }, prior)),
+          'Invalid cancellation or decision.');
       } else {
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
-        check(manager || b.status === 'Pending', 'Bookings require approval.');
+        if (!decision && b.kind === 'Booking') {
+          const from = period(b.from), to = period(b.to);
+          check(Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to <= periodCount,
+            'Choose whole periods between 07:00 and 18:00.');
+          const pending = room.special || room.restricted !== false ||
+            (b.series && first.get(b.series)?.id !== b.id);
+          check(b.status === (pending ? 'Pending' : 'Confirmed'),
+            pending ? 'This booking requires approval.' : 'This booking is confirmed immediately.');
+        }
         check(b.kind === 'Booking' || b.status === 'Confirmed', 'Closures must be confirmed.');
         check(!room.capacity || b.size <= room.capacity, 'Venue capacity exceeded.');
       }

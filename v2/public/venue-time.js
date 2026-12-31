@@ -13,3 +13,29 @@ export function venueConflict(a, b) {
   const buffer = Math.max(a.room.buffer || 0, b.room.buffer || 0);
   return a.start < b.end + buffer && a.end + buffer > b.start;
 }
+
+// One bit per period and one room index per day. Expand only the dates
+// currently in use, including adjacent days for the turnaround buffer.
+export function timetableRows(index, from, through = from) {
+  if (!index) return [];
+  if (Array.isArray(index)) return index;
+  const rows = [];
+  for (const [date, rooms] of Object.entries(index.days)) {
+    if (Date.parse(date) < Date.parse(from)-86400000 || Date.parse(date) > Date.parse(through)+86400000) continue;
+    for (const [key, mask] of Object.entries(rooms)) {
+      const room = index.rooms[key];
+      let prior;
+      for (let p=0; p<index.times.length; p++) {
+        if (!(mask & (1 << p))) continue;
+        const [start,end] = index.times[p];
+        if (prior && prior.to === start) prior.to = end;
+        else {
+          prior = {id:'roster:'+date+':'+room+':'+p, room, date, from:start, to:end,
+            kind:'Timetable', status:'Confirmed', source:'Roster'};
+          rows.push(prior);
+        }
+      }
+    }
+  }
+  return rows;
+}

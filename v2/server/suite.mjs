@@ -22,6 +22,7 @@ import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import * as calendar from './suite-calendar.mjs';
+import { venueAudit, detachOwners, register, occupancy, checkRegister, checkOccupancy } from './venue-source.mjs';
 import * as venues from './suite-venues.mjs';
 import * as roster from './suite-roster.mjs';
 import { equipmentRequest } from './equipment-db.mjs';
@@ -257,6 +258,7 @@ export class Suite {
   }
   constructor(sql, env) {
     this.sql = sql;
+    this.env = env;
     setupDispatch(sql);
     setupAllocationLogs(sql);
     this.client = env.GOOGLE_CLIENT_ID;
@@ -298,7 +300,8 @@ export class Suite {
       } else if (!['review','updates'].includes(action)) throw new Problem('Check the Roster action.');
     }
     if (action === 'members' && body) {
-      directory.apply(email, body);
+      const changed = directory.apply(email, body);
+      if (app === "venues" && (body.operation === "remove" || body.role !== "power")) detachOwners(this.sql, changed, email);
       return directory.read();
     }
     const handler = apps[app],
@@ -342,8 +345,22 @@ export class Suite {
     // privately when computing peer choices, never widen the returned view.
     const project = stored && providerAvailability(this.sql,
       action === 'state' && role === 'user' ? undefined : stored.absenceCalendar || []);
-    const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts, Date.now(), project)
+    let previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts, Date.now(), project)
       : doc ? JSON.parse(doc.data) : {};
+    let context = app;
+    const projection = {};
+    if (app === 'venues') {
+      const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+      const source = snapshot && JSON.parse(snapshot.data).venues;
+      previous = register(previous,source);
+      if (source) {
+        projection.deployedIds = source.map(r => r.id);
+        projection.venues = source.map(({id,unit,name,short}) => ({id,unit,name,short}));
+      }
+      context = { deployedIds:projection.deployedIds,
+        powerUsers:directory.all().filter(m => m.role === 'power').map(m => m.email) };
+      projection.occupancy = occupancy(this.sql,previous.rooms,source,preferences(this.sql).timing.periodStarts);
+    }
     if (action === 'save' && body) {
       if (
         (!handler.validate && !handler.apply) ||
@@ -404,7 +421,13 @@ export class Suite {
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
-        else handler.validate(data, previous, user, app);
+        else {
+          handler.validate(data, previous, user, context);
+          if (app === 'venues') {
+            checkRegister(data,previous,context.deployedIds);
+            checkOccupancy(data,previous,projection.occupancy);
+          }
+        }
       } catch (err) {
         if (err instanceof Problem) throw err;
         if (gap) throw new Problem('The report or timetable changed. Refresh and review before confirming.',409);
@@ -437,7 +460,7 @@ export class Suite {
         if (confirmation) confirmation.save(data.days[confirmation.date]);
         else writeRoster(this.sql, data, stored);
       }
-      changeNotices(this.sql, app, data, previous, email, revision + 1);
+      changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
       if (new TextEncoder().encode(raw).length > 1800000)
         throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
@@ -453,7 +476,7 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'roster' && body.data.dutyPeriod
+        app === 'venues' ? venueAudit(previous,data,email) : app === 'roster' && body.data.dutyPeriod
           ? (body.data.dutyPeriod.after ? body.data.dutyPeriod.before ? 'Edited' : 'Added' : 'Removed') +
             ' SMC duty period ' + (body.data.dutyPeriod.after || body.data.dutyPeriod.before).from + ' to ' +
             (body.data.dutyPeriod.after || body.data.dutyPeriod.before).to
@@ -499,7 +522,8 @@ export class Suite {
       return {
         revision: revision + 1,
         ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),
-        data: handler.view ? handler.view(data, user, app) : data,
+        ...projection,
+        data: handler.view ? handler.view(data, user, context) : data,
       };
     }
     if (action !== 'state' || body) throw new Problem('Unknown operation.', 404);
@@ -507,7 +531,8 @@ export class Suite {
       googleClientId: this.client,
       user,
       revision,
-      data: handler.view ? handler.view(previous, user, app) : role === 'user' ? {} : previous,
+      ...projection,
+      data: handler.view ? handler.view(previous, user, context) : role === 'user' ? {} : previous,
     };
     if (role === 'admin') {
       result.access = directory.read();
@@ -525,7 +550,7 @@ export class Suite {
     }
     if (app === 'roster')
       Object.assign(result,rosterProjection(this.sql,previous,user));
-    if (['layout', 'venues', 'calendar'].includes(app)) {
+    if (['layout', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
         const p = JSON.parse(snapshot.data);

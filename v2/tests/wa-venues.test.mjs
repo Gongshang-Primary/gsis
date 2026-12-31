@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { venueNotices } from '../server/wa-venues.mjs';
-const contacts = ['User', 'Reviewer', 'Admin'].map((name, i) => ({
+const contacts = ['User', 'Reviewer'].map((name, i) => ({
   id: name,
   name,
   email: name.toLowerCase() + '@gsps.edu.sg',
@@ -19,22 +19,41 @@ const booking = {
   size: 50,
   purpose: 'Sensitive reason',
 };
-const data = (b) => ({ rooms: [{ id: 'hall', unit: 'A2-01', name: 'Hall' }], bookings: [b] });
+const data = (b) => ({
+  rooms: [{ id: 'hall', unit: 'A2-01', name: 'Hall', special: true, owners: [contacts[1].email] }],
+  bookings: [b],
+});
 const now = Date.parse('2027-01-04T06:45:00+08:00');
 const opts = {
   now,
   revision: 1,
   contacts,
-  managerEmails: [...contacts.map((p) => p.email), contacts[1].email],
+  members: contacts.map(({ email }, i) => ({ email, role: i === 2 ? 'admin' : 'power' })),
 };
-test('Booking and pending amendments go to each active individual and manager once', () => {
+test('Pending venue notices require current membership and ownership of this room', () => {
+  const current = data(booking);
+  const room = current.rooms[0];
+  const recipients = (options = {}) =>
+    venueNotices({ ...opts, data: current, ...options }).map(j => j.recipient.id);
+  current.rooms.push({ id: 'other', special: true, owners: [contacts[1].email] });
+  room.owners = [];
+  assert.deepEqual(recipients(), ['User']);
+  room.owners = [contacts[1].email, contacts[0].email];
+  assert.deepEqual(recipients(), ['User', 'Reviewer']);
+  assert.deepEqual(recipients({ members: opts.members.slice(2) }), ['User']);
+  assert.deepEqual(recipients({ contacts: contacts.map(c => c.id === 'Reviewer' ? {...c, active:false} : c) }),
+    ['User']);
+  room.special = false;
+  assert.deepEqual(recipients(), ['User']);
+});
+test('Booking and pending amendments go to the holder, assigned owner only once', () => {
   const args = { ...opts, data: data(booking) },
     jobs = venueNotices(args);
   assert.deepEqual(
     jobs.map((j) => j.recipient.id),
-    ['User', 'Reviewer', 'Admin'],
+    ['User', 'Reviewer'],
   );
-  assert.equal(new Set(jobs.map((j) => j.key)).size, 3);
+  assert.equal(new Set(jobs.map((j) => j.key)).size, 2);
   assert.deepEqual(venueNotices(args), jobs);
   assert.equal(venueNotices({ ...args, previous: args.data }).length, 0);
   assert.deepEqual(Object.keys(jobs[0].fields), [
@@ -47,6 +66,7 @@ test('Booking and pending amendments go to each active individual and manager on
   ]);
   assert.equal(jobs[0].fields.venue, 'A2-01');
   assert.equal(jobs[0].fields.event, 'booked');
+  assert.equal(jobs[1].fields.event, 'submitted for your approval');
   assert.equal(jobs[0].bookingId, booking.id);
   assert.doesNotMatch(JSON.stringify(jobs), /Sensitive/);
   const edits = venueNotices({
@@ -55,7 +75,7 @@ test('Booking and pending amendments go to each active individual and manager on
     data: data({ ...booking, size: 47 }),
     revision: 2,
   });
-  assert.equal(edits.length, 3);
+  assert.equal(edits.length, 2);
   assert.equal(edits[0].fields.event, 'amended');
   assert.notEqual(edits[0].key, jobs[0].key);
 });

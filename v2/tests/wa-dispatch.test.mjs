@@ -57,6 +57,38 @@ function fixture(t) {
   ) => whatsapp(school, user, { operation, expectedActor: user.email, ...values }, send);
   return { school, sql, call };
 }
+test('Queued venue notices recheck the room assignment and module role before dispatch', async (t) => {
+  const { school, sql, call } = fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+  await call(admin, 'configure', { enabled: true });
+  sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+  sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
+  const owner = 'owner@gsps.edu.sg', other = 'other@gsps.edu.sg';
+  const members = [admin, power, {email:owner,role:'power'}, {email:other,role:'power'}];
+  for (const [i, {email, role}] of members.entries()) {
+    sql.exec('INSERT INTO module_members VALUES(?,?,?)', 'venues', email, role);
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)', email,
+      JSON.stringify({directoryName:'Example ' + i, mobile:'8000001' + i, email}));
+  }
+  const room = {id:'lab', unit:'Lab', special:true, owners:[power.email, owner]};
+  const data = {rooms:[room], bookings:[{ id:'one', room:room.id, kind:'Booking', status:'Pending',
+    date:publication().date, from:'09:00', to:'10:00', owner:viewer.email }]};
+  changeNotices(sql, 'venues', data, {}, viewer.email, 1);
+  const jobs = () => sql.exec("SELECT id,status FROM wa_jobs WHERE name='venue_booking' ORDER BY rowid");
+  assert.equal(jobs().length, 3);
+  assert.ok(jobs().every(j => j.status === 'queued' && !j.id.includes('other')));
+  room.owners = [owner];
+  sql.exec('INSERT INTO suite_documents VALUES(?,?)', 'venues', JSON.stringify(data));
+  sql.exec("DELETE FROM module_members WHERE module='venues' AND email=?", owner);
+  sql.exec('INSERT INTO module_members VALUES(?,?,?)', 'roster', owner, 'admin');
+  let attempts = 0;
+  await dispatch(school, async () => { attempts++; return ok(); });
+  assert.equal(attempts, 0);
+  // Only currently eligible contacts reach the missing template check.
+  assert.deepEqual(jobs().filter(j => j.status === 'cancelled').map(j => decodeURIComponent(j.id.split(':').at(-1))).sort(),
+    [owner, power.email].sort());
+  assert.equal(jobs().filter(j => j.status === 'blocked').length, 1);
+});
 test('Default off. Enforce roles, actor and credential independently of the client', async (t) => {
   const { school, sql, call } = fixture(t);
   const s = await call(power, 'state');
