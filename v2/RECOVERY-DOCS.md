@@ -31,3 +31,22 @@ Record local tests, hosted checks, deployment and live evidence separately. A sy
 2. [Daily Updates](roster-relay/README.md). The last release record reported scheduled mail inactive. A private email draft, a scheduler claim, provider acceptance and delivery require separate evidence.
 3. [Roster benchmarks](SUITE-REVIEW.md). The newer synthetic run completed 30 reports in 19 ms and 30 confirmations in 116 ms. Live morning performance remains unverified.
 4. [Recovery](ROSTER-RECOVERY.md). Reconcile a verified snapshot against the authoritative records, check message receipts and test the return path before operational transfer.
+
+## Browser acceptance
+
+[SRC 204](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.2ey9h43bjbyj) routes UAT through Dot. The private handoff failed. The coordinator posted [request 341A](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.ih0yy7b0n65p) in the current thread for retrieval.
+
+[341A results](https://docs.google.com/document/d/1-vMmPAqdcwmeysV1H__smol_Ls0vHcDWXdn2i0uQGl8/edit#heading=h.5zjb63hu8aco). Dot used authenticated Chrome on PR 340 at 21:38 to 21:39 Singapore time. All nine modules and ten manual sections opened. Manual search returned Deploy. The published plan showed no pending edits. No draft revision was visible. The offline STAPLER tile came first, formulas appeared before definitions and ten cart labels lacked device types. Recheck these three findings on the replacement build. No writes occurred.
+
+Request 341C covers Calendar year and audience, Venues grid date, Layout map and route controls, and Contacts directory search. Results are pending.
+
+Record the revision seen on each page. Check the nine modules, staff guide, selected Deploy plan and pending edits, Roster tile order and symbol definitions, and LORD cart labels. Keep this check read only. Do not publish, change access, send messages or retain personal data. A check on an earlier version cannot establish acceptance for a new release.
+
+## Overnight review
+
+[SRC 205](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.1caua299t6di) sets the review target at 07:00 Singapore time on 1 January 2027. These earlier items need explicit checks against the current build.
+
+1. [Roster scope](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.36jujpsoxot4). Test simultaneous room and class conflicts alongside valid joint lessons. Check duty exclusions, the original daily report and actual versus planned activity. Verify native STAPLER 4.3 exchange separately from downloading the legacy tool.
+2. [Duty identity](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.cm6oasphc4yi). Confirm the unresolved school account before any new privileges are assigned. Never infer an address from a person's name.
+3. [Calendar reconciliation](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.w4tz865mdpg4). Review matching event pairs against source identity and prior backups. Do not remove or resynchronise them based on title and time alone.
+4. [Equipment history](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.44264amml9wx). Keep older unknown and expired jobs intact without replay. Check that a scheduled loan closure remains distinct from physical return.

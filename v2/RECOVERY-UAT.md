@@ -34,4 +34,11 @@ The test cases above are acceptance criteria. Only completed checks with recorde
 9. The independent equipment review found that a generic laptop label could hide a verified legacy type, and an explicit Unspecified selection could be reclassified. Regression checks now cover both. The server still restricts photo file IDs to OVERLORD Admins and rejects overlapping edits.
 10. A separate Chromium check downloaded Teacher Ttb Load using Export All. Reading the workbook with ExcelJS confirmed numeric PD and TTb Occupancy values of 4, 2 and 0 for three synthetic teachers, zero compared periods, the IMP group label and no Staff Devt column.
 11. Local integration. All 744 service tests passed on the final service rerun. The Wrangler dry run completed. See [PR 341](https://github.com/Gongshang-Primary/gsis/pull/341) for separate GitHub checks.
-11. Visual inspection found a worked relief equation extending beyond the Details cell after resizing. The responsive width fix keeps it inside the cell. The new Chromium assertion passed at 360 and 1280 pixels. The formula guide uses native MathML with a definition list above all equations.
+12. Visual inspection found a worked relief equation extending beyond the Details cell after resizing. The responsive width fix keeps it inside the cell. The new Chromium assertion passed at 360 and 1280 pixels. The formula guide uses native MathML with a definition list above all equations.
+13. Local Roster assessment after the layout correction. All nine tests in `tests/roster-ui.spec.js` passed. All 19 relief scenarios passed. The local school sign in check passed across nine modules, including kiosk privacy, role changes and sign out.
+
+## Production baseline and extended checks
+
+Dot inspected the live release preceding PR 341 on 31 December 2026 at 21:38 to 21:39 Singapore time. Batch 341A confirmed nine modules and ten manual sections. Searching for concurrent edit opened the Deploy chapter. The selected 2027 T1 plan showed Published r112 and no pending edits. No separate draft revision was visible. Download STAPLER appeared first. Relief equations preceded definitions. All ten LORD booking rows lacked type subtitles. The operator made no changes. Repeat these checks after rollout before accepting the new interface.
+
+An isolated local browser run passed all 38 Calendar, Layout and Venues tests, including concurrent edits, linked room conflicts, private occupancy, stale saves, 3D recovery and the 2D fallback. These tests used fixtures. They do not establish live acceptance.

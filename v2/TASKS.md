@@ -4,16 +4,16 @@
 
 | Source | Owner | Acceptance | State |
 | --- | --- | --- | --- |
-| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | In review |
-| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | In review |
-| 196 | Equipment | Show device type under each booking row label. | In review |
-| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | In review |
-| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | In review |
-| 199 | Equipment | Inspect collection photos in an authorised dialog. | In review |
-| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | In review |
-| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | In review |
-| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | In review |
-| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | In review |
+| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot verification pending |
+| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot verification pending |
+| 196 | Equipment | Show device type under each booking row label. | Live · Dot verification pending |
+| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Dot verification pending |
+| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Dot verification pending |
+| 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Dot verification pending |
+| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Dot verification pending |
+| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Dot verification pending |
+| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot verification pending |
+| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Dot verification pending |
 
 ## Recovery checks
 
@@ -44,3 +44,9 @@ The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesso
 | Contacts and Calendar | Run access and calendar regression checks | Preserve current published identity and event links |
 | Layout and Venues | Run viewer and booking regression checks | Preserve occupancy boundaries and room access |
 | Manual and offline tools | Check online guide and isolated downloads | Refresh offline copies and record authorised screenshots |
+
+## Release of tasks 01 to 10
+
+Cloudflare confirmed 100% traffic at 21:41:33 Singapore time on 31 December 2026 for version `ef3abbaa-713a-48ca-933a-ca6d001ee3c7` from [c7b90156](https://github.com/Gongshang-Primary/gsis/commit/c7b90156047ea7e451d8f377aec8d2ab4a66853d). All seven [GitHub checks](https://github.com/Gongshang-Primary/gsis/actions/runs/52970187707) passed after a rerun of the unchanged legacy Roster test group. The V2 run passed 744 service tests and 268 browser tests. All 24 bindings matched. Rollback uses version `73b1a1b8-4053-4909-a71e-a7d368eeaabb` with its assets. Preserve manual editor decisions and review PAL history before any data restoration.
+
+See [UAT evidence](RECOVERY-UAT.md) for Dot baseline 341A. SRC 204 assigns authenticated UAT to Dot. SRC 205 expands coverage through 07:00 SGT on 1 January. Batch 341B covers planning and equipment after release. Batch 341C covers Calendar, Venues, Layout and Contacts. Verify each result before marking it accepted. Keep school screenshots and records outside Git.
