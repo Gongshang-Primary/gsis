@@ -1,0 +1,28 @@
+name: Export V2 test source
+on:
+  push:
+    branches: [codex/v2-checkout-190]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: c18be24e4102ac6e04976f467ace020907874b15
+      - name: Package tracked V2 test sources only
+        run: |
+          mkdir -p "$RUNNER_TEMP/v2check"
+          git rev-parse HEAD > "$RUNNER_TEMP/v2check/revision.txt"
+          git archive HEAD v2 roster-update/public/{jszip.min.js,converter.js,roster-model.js} calendar-backend/Code.gs lord-suite/Source/lord/_worker.js | gzip -n > "$RUNNER_TEMP/v2check/source.tar.gz"
+          cd "$RUNNER_TEMP/v2check"
+          sha256sum revision.txt source.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gsis-v2-test-checkout
+          path: ${{ runner.temp }}/v2check
+          if-no-files-found: error
+          retention-days: 1
