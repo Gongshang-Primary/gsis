@@ -1,3 +1,4 @@
+import { deviceImage } from './lord-devices.js';
 /* STARLORD. Keep the original student display with V2's public equipment feed. */
 (function () {
   const config = {
@@ -292,16 +293,8 @@
       requestedQuantity: row.requestedQuantity ?? row.qty ?? '—',
       resource: row.resource || row.cartDesignation || '—',
       deviceType: row.deviceType || 'Device',
-      deviceImage: resolveDeviceImage(row.deviceType),
+      deviceImage: deviceImage(row.deviceType, row.thumbnail),
     };
-  }
-
-  function resolveDeviceImage(deviceType) {
-    const text = String(deviceType || '').toLowerCase();
-    if (/mac[\s-]*book/.test(text)) return 'device-mbn.webp';
-    if (text.includes('ipad')) return 'device-ipad.webp';
-    if (/\bhp\b/.test(text)) return 'device-laptop.jpg';
-    return /samsung|android|tab s9/.test(text) ? 'device-android.webp' : 'device-unspecified.svg';
   }
 
   function renderPastStrip(rows) {

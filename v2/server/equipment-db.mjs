@@ -13,7 +13,7 @@ import { bookingChannels, lordStatus, lordHistory, lordReadiness, receiptCheck }
 import { lordNotices } from './lord-notices.mjs';
 import { Problem } from './classes.mjs';
 import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
-import { apply, view } from './suite-equipment.mjs';
+import { apply, view, validateDevice } from './suite-equipment.mjs';
 
 // Other borrowers' completed loans are irrelevant to a new reservation.
 // Keep open claims, unresolved physical returns and isolated test markers
@@ -28,6 +28,7 @@ const schema = [
   ...outboxSchema,
   ...custodySchema,
   'CREATE TABLE IF NOT EXISTS equipment_version (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, operation TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS equipment_device_types (name TEXT PRIMARY KEY COLLATE NOCASE, thumbnail TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
   "CREATE INDEX IF NOT EXISTS equipment_notices ON equipment_bookings(json_extract(record,'$.createdAt')) WHERE status IN ('Booked','Collected') AND json_extract(record,'$.notifyV2') IS NOT NULL",
@@ -88,21 +89,27 @@ async function read(db, app, user, owner, writing) {
       SELECT rowid FROM equipment_bookings WHERE json_extract(record,'$.owner')=?
       UNION SELECT rowid FROM equipment_bookings INDEXED BY equipment_required WHERE ${requiredLoans}
     ) ORDER BY rowid`).bind(owner) : db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid');
-  const [version, items, bookings, events, summary] = await db.batch([
+  const catalogue = app === 'overlord' && ['admin','power'].includes(user.role);
+  const [version, items, bookings, events, devices, summary] = await db.batch([
     db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
     db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
     loans,
     manager ? db.prepare('SELECT record FROM equipment_events ORDER BY rowid')
       : db.prepare("SELECT record FROM equipment_events INDEXED BY equipment_closures WHERE json_extract(record,'$.action')='closePeriod' ORDER BY rowid DESC LIMIT 1"),
+    db.prepare(catalogue ? 'SELECT name,thumbnail FROM equipment_device_types ORDER BY rowid'
+      : 'SELECT name FROM equipment_device_types'),
     // A successful write returns fresh summaries from its commit instead.
     ...(!writing ? [summaries(db,owner)] : []),
   ]);
+  const customNames = new Set(devices.results.map(row => row.name));
   return {
     summary: summary?.results,
     revision: version.results[0].revision,
     data: {
+      ...(catalogue && { customDevices: devices.results }),
       items: records(items).map(item => ({
-        ...item, deviceType: inventoryDevice(item.cart, item.name, item.deviceType),
+        ...item, deviceType: customNames.has(item.deviceType)
+          ? item.deviceType : inventoryDevice(item.cart, item.name, item.deviceType),
       })),
       bookings: records(bookings),
       events: records(events),
@@ -127,6 +134,9 @@ export async function commit(db, app, revision, command, data, jobs = [], contac
       .bind(operation, command.id));
   } else if (command.action === 'item') {
     const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
+    if (Object.hasOwn(command, 'thumbnail'))
+      writes.push(db.prepare('INSERT INTO equipment_device_types(name,thumbnail) SELECT ?,?' + guard)
+        .bind(item.deviceType, command.thumbnail, operation));
     writes.push(db
       .prepare(
         'INSERT INTO equipment_inventory(id,record) SELECT ?,?' +
@@ -183,11 +193,25 @@ export async function board(db, now = Date.now()) {
     json_extract(record,'$.headphones') AS headphones, json_extract(record,'$.styluses') AS styluses,
     CASE WHEN json_extract(record,'$.unverifiedClosure') OR json_extract(record,'$.unverifiedReturn') THEN 1 ELSE 0 END AS awaitingCheck,
     json_extract(record,'$.items[0].name') AS asset,
-    json_extract(record,'$.deviceType') AS deviceType
+    json_extract(record,'$.deviceType') AS deviceType,
+    (SELECT thumbnail FROM equipment_device_types WHERE name=json_extract(record,'$.deviceType')
+      AND name COLLATE BINARY=json_extract(record,'$.deviceType')) AS thumbnail
     FROM equipment_bookings WHERE day=? AND status IN ('Booked','Collected','Returned') ORDER BY start,rowid`,
     )
     .bind(date)
     .all();
+  const verified = new Map();
+  const device = (name, thumbnail, resource, asset) => {
+    if (thumbnail && !verified.has(name)) {
+      try {
+        validateDevice(name, thumbnail);
+        verified.set(name, { deviceType: name, thumbnail });
+      } catch {
+        verified.set(name, null);
+      }
+    }
+    return verified.get(name) || { deviceType: deviceLabel(name, resource, asset) || 'Device' };
+  };
   const epoch = (t) => Date.parse(date + 'T' + t + ':00+08:00');
   const time = (t) => (Number(t.slice(0, 2)) % 12 || 12) + t.slice(2) + (t < '12:00' ? ' AM' : ' PM');
   return {
@@ -199,7 +223,7 @@ export async function board(db, now = Date.now()) {
         classOrActivity,
         subject,
         resource,
-        asset, deviceType,
+        asset, deviceType, thumbnail,
         start,
         finish,
         status, headphones, styluses, awaitingCheck,
@@ -212,7 +236,7 @@ export async function board(db, now = Date.now()) {
         requestedQuantity,
         movementState: awaitingCheck ? 'Awaiting check' : status,
         ...((headphones || styluses) && {accessories:[headphones && 'Headphones',styluses && 'Styluses'].filter(Boolean).join(', ')}),
-        deviceType: deviceLabel(deviceType, resource, asset) || 'Device',
+        ...device(deviceType, thumbnail, resource, asset),
         epochStart: epoch(start),
         epochEnd: epoch(finish),
         startTime: time(start),

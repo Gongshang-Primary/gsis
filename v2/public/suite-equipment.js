@@ -1,4 +1,4 @@
-import { deviceTypes } from './lord-devices.js';
+import { deviceTypes, deviceImage } from './lord-devices.js';
 import { bufferPeriods, periodRange, watchClock } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
@@ -201,19 +201,35 @@ export function mount(root, ctx) {
     }
   }
   function edit(row = {}) {
-    form(
+    const custom = ctx.data.customDevices || [];
+    const types = [...deviceTypes, ...custom.map(d => d.name)];
+    const fields = form(
       row.id ? 'Edit asset' : 'Add asset',
       [
         ['name', 'Asset name'],
         ['cart', 'Cart name (optional)'],
-        ['deviceType', 'Device type', [['', 'Unspecified'], ...deviceTypes]],
+        ['deviceType', 'Device type', [['', 'Unspecified'], ...types, ['__new__', 'Add new…']]],
         ['location', 'Collection point'],
         ['capacity', 'Quantity', 'number', { min: 1, max: 200 }],
         ['bufferPeriods', 'Turnaround periods', 'number', { min: 0, max: 4, required: true }],
         ['enabled', 'Available', 'checkbox'],
       ],
       { capacity: 1, enabled: true, ...row, bufferPeriods: row.id ? bufferPeriods(row) : 1 },
-      (v) => save('item', { ...v, id: row.id }),
+      async v => {
+        if (v.deviceType === '__new__') {
+          v.deviceType = name.value.trim();
+          if (!v.deviceType) throw Error('Enter a device type.');
+          if (types.some(t => t.toLowerCase() === v.deviceType.toLowerCase()))
+            throw Error('Select this device type from the list instead.');
+          const task = pending;
+          const result = await task;
+          if (task !== pending || fields.deviceType.value !== '__new__' || name.value.trim() !== v.deviceType)
+            throw Error('The device type changed. Check the preview and save again.');
+          if (!result?.image) throw Error(result?.error || 'Upload a thumbnail for the new device type.');
+          v.thumbnail = result.image;
+        }
+        await save('item', { ...v, id: row.id });
+      },
       'Save changes',
       row.id && ctx.user.role === 'admin' && (editor => button('Delete asset', () => {
         const prompt = modal('Delete asset?');
@@ -227,6 +243,44 @@ export function mount(root, ctx) {
         prompt.show();
       }, 'danger')),
     );
+    const preview = el('img', null, 'inventory-thumbnail');
+    const nameLabel = el('label', 'New device type'), name = el('input');
+    name.maxLength = 40;
+    nameLabel.append(name);
+    const upload = el('label', 'Upload thumbnail'), file = el('input');
+    file.type = 'file';
+    file.accept = 'image/jpeg,image/png,image/webp';
+    upload.append(file);
+    const hint = el('small', 'Choose a product photo for STARLORD. JPEG, PNG or WebP up to 5 MB. Avoid people and personal details.');
+    const warning = el('p', null, 'error');
+    warning.setAttribute('role', 'alert');
+    const details = el('div', null, 'inventory-device');
+    details.append(nameLabel, upload, hint, warning);
+    fields.deviceType.closest('label').after(details, preview);
+    let pending, previewImage;
+    function refresh() {
+      const type = fields.deviceType.value, adding = type === '__new__';
+      details.hidden = !adding;
+      name.required = file.required = adding;
+      const picture = custom.find(d => d.name === type)?.thumbnail;
+      preview.alt = adding ? name.value.trim() || 'New device' : type || 'Unspecified';
+      const source = adding && previewImage ? previewImage : new URL(deviceImage(type, picture), import.meta.url).href;
+      if (preview.src !== source) preview.src = source;
+    }
+    fields.deviceType.onchange = refresh;
+    name.oninput = refresh;
+    file.onchange = async () => {
+      warning.textContent = '';
+      previewImage = null;
+      const task = pending = makeThumbnail(file.files[0]).catch(e => ({ error:e.message }));
+      refresh();
+      const result = await task;
+      if (pending !== task) return;
+      previewImage = result.image;
+      warning.textContent = result.error || '';
+      refresh();
+    };
+    refresh();
   }
   async function custody(b) {
     const collect = b.status === 'Booked';
@@ -454,4 +508,28 @@ export function mount(root, ctx) {
       document.body.classList.remove('equipment', ctx.module);
     },
   };
+}
+
+// Rasterise locally so the original file and its metadata never leave the browser.
+async function makeThumbnail(file) {
+  if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type))
+    throw Error('Choose a JPEG, PNG or WebP image.');
+  if (file.size > 5 * 1024 * 1024) throw Error('Choose an image up to 5 MB.');
+  const bitmap = await createImageBitmap(file).catch(() => { throw Error('Cannot read this image. Choose another photo.'); });
+  try {
+    const canvas = el('canvas');
+    canvas.width = 240;
+    canvas.height = 160;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, 240, 160);
+    const scale = Math.min(240 / bitmap.width, 160 / bitmap.height);
+    const w = bitmap.width * scale, h = bitmap.height * scale;
+    context.drawImage(bitmap, (240 - w) / 2, (160 - h) / 2, w, h);
+    for (const quality of [0.85, 0.7, 0.5]) {
+      const image = canvas.toDataURL('image/jpeg', quality);
+      if (image.length <= 32768) return { image };
+    }
+    throw Error('Choose a simpler product image.');
+  } finally { bitmap.close(); }
 }

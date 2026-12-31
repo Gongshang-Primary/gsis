@@ -9,6 +9,7 @@ async function inventory(page, baseURL, f, actor) {
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== baseURL) return route.abort();
+    if (url.pathname === '/v2/starlord/api/board') return route.fulfill({ json: await f.board() });
     if (url.pathname === '/v2/overlord/api/state')
       return route.fulfill({ json: await f.state(actor, 'overlord') });
     if (url.pathname !== '/v2/overlord/api/save') return route.continue();
@@ -73,6 +74,166 @@ test('Power Users can edit inventory without a permanent delete action',async ({
     await expect(button(page, 'Save changes')).toBeVisible();
     await expect(button(page, 'Delete asset')).toHaveCount(0);
     await expect(button(page, 'Delete permanently')).toHaveCount(0);
+    expect(writes).toEqual([]);
+  } finally {
+    f.db.close();
+  }
+});
+
+async function thumbnail(page, format) {
+  const mimeType = 'image/' + format;
+  const data = await page.evaluate(type => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#235da5';
+    ctx.fillRect(0, 0, 640, 480);
+    ctx.fillStyle = '#ffec39';
+    ctx.fillRect(240, 120, 160, 240);
+    return canvas.toDataURL(type).split(',')[1];
+  }, mimeType);
+  return { name:'test.' + format, mimeType, buffer:Buffer.from(data,'base64') };
+}
+
+const deviceType = dialog => dialog.getByLabel('Device type',{exact:true});
+const upload = dialog => dialog.getByLabel(/Upload thumbnail/);
+
+test('Inventory previews all four standard devices on Add and Edit', async ({page,baseURL}) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  const f = await fixture({spare:1});
+  try {
+    const writes = await inventory(page, baseURL, f, f.admin);
+    for (const open of [button(page,'Add asset'), button(tray(page,0),'Edit')]) {
+      await open.click();
+      const dialog = page.getByRole('dialog');
+      for (const [name, file] of [
+        ['iPad','device-ipad.webp'], ['Samsung Tablet','device-android.webp'],
+        ['HP Acad Laptop','device-laptop.jpg'], ['MacBook Neo','device-mbn.webp'],
+      ]) {
+        await deviceType(dialog).selectOption({label:name});
+        const image = dialog.getByAltText(name, {exact:true});
+        await expect(image).toBeVisible();
+        expect(new URL(await image.getAttribute('src'),page.url()).pathname.endsWith('/' + file)).toBe(true);
+        await expect.poll(() => image.evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+      }
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(writes).toEqual([]);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('A custom device saves a JPEG preview, can be reused and appears on STARLORD', async ({page,baseURL}) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  const f = await fixture({spare:1});
+  const name = 'Class Slate';
+  try {
+    await page.setViewportSize({width:390,height:820});
+    const writes = await inventory(page, baseURL, f, f.admin);
+    await button(page,'Add asset').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Asset name').fill('Test pack');
+    await dialog.getByLabel('Cart name (optional)').fill('Test equipment');
+    await deviceType(dialog).selectOption('__new__');
+    const custom = dialog.getByLabel('New device type');
+    await expect(custom).toHaveAttribute('maxlength','40');
+    await custom.fill(name);
+    await upload(dialog).setInputFiles(await thumbnail(page,'png'));
+    await expect(dialog.getByAltText(name,{exact:true})).toHaveAttribute('src',/^data:image\/jpeg;base64,/);
+    for (const width of [320,390,1280]) {
+      await page.setViewportSize({width,height:780});
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth + 1)).toBe(true);
+      const picture = await dialog.getByAltText(name,{exact:true}).boundingBox();
+      expect(picture.x).toBeGreaterThanOrEqual(0);
+      expect(picture.x + picture.width).toBeLessThanOrEqual(width);
+    }
+    await button(dialog,'Save changes').click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    const jpeg = writes[0].thumbnail;
+    expect(jpeg).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    expect(jpeg.length).toBeLessThanOrEqual(32768);
+    const {data} = await f.state(f.admin,'overlord');
+    expect(data.items.find(i => i.name === 'Test pack')?.deviceType).toBe(name);
+    expect(data.customDevices).toContainEqual({name,thumbnail:jpeg});
+    await page.reload();
+    await button(page,'Inventory').click();
+    await button(tray(page,0),'Edit').click();
+    await deviceType(dialog).selectOption({label:name});
+    await expect(dialog.getByAltText(name,{exact:true})).toHaveAttribute('src',jpeg);
+    await button(dialog,'Save changes').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(tray(page,0)).toContainText(name);
+    const borrower = await f.state();
+    expect(borrower.data.customDevices).toBeUndefined();
+    await f.save(borrower.revision,{...f.command(0),notes:'Private instruction'});
+    const board = await f.board();
+    expect(board.bookings).toHaveLength(1);
+    expect(board.bookings[0]).toMatchObject({deviceType:name,thumbnail:jpeg});
+    expect(JSON.stringify(board)).not.toContain('Private instruction');
+    await page.clock.setFixedTime(new Date(f.date + 'T08:15:00+08:00'));
+    await page.goto('/v2/starlord/');
+    const image = page.locator('.tile.now').getByAltText(name,{exact:true});
+    await expect(image).toHaveAttribute('src',jpeg);
+    await expect.poll(() => image.evaluate(i => i.naturalWidth)).toBe(240);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('A bad custom thumbnail cannot replace an inventory item', async ({page,baseURL}) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  const f = await fixture({spare:1});
+  try {
+    const writes = await inventory(page, baseURL, f, f.admin);
+    const dialog = page.getByRole('dialog');
+    for (const file of [
+      {name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('Not a photo')},
+      {name:'broken.png',mimeType:'image/png',buffer:Buffer.from('Not a PNG')},
+      {name:'oversize.jpeg',mimeType:'image/jpeg',buffer:Buffer.alloc(5*1024*1024+1)},
+    ]) {
+      await button(tray(page,0),'Edit').click();
+      await deviceType(dialog).selectOption('__new__');
+      await dialog.getByLabel('New device type').fill('Test Slate');
+      await upload(dialog).setInputFiles(file);
+      await expect(dialog.getByRole('alert').filter({hasText:/\S/}).first()).toBeVisible();
+      await button(dialog,'Save changes').click();
+      await expect(dialog).toBeVisible();
+      expect(writes).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+  } finally {
+    f.db.close();
+  }
+});
+
+test('Inventory converts PNG, JPEG and WebP locally and refuses a duplicate type',async ({page,baseURL}) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  const f = await fixture({spare:1});
+  try {
+    const writes = await inventory(page, baseURL, f, f.admin);
+    for (const format of ['png','jpeg','webp']) {
+      await button(tray(page,0),'Edit').click();
+      const dialog = page.getByRole('dialog');
+      await deviceType(dialog).selectOption('__new__');
+      const name = dialog.getByLabel('New device type');
+      await name.fill('Demo Slate');
+      await upload(dialog).setInputFiles(await thumbnail(page,format));
+      const img = dialog.getByAltText('Demo Slate',{exact:true});
+      await expect(img).toHaveAttribute('src',/^data:image\/jpeg;base64,/);
+      expect((await img.getAttribute('src')).length).toBeLessThanOrEqual(32768);
+      await expect.poll(() => img.evaluate(i => [i.naturalWidth,i.naturalHeight])).toEqual([240,160]);
+      await name.fill('ipad');
+      await button(dialog,'Save changes').click();
+      await expect(dialog).toContainText('Select this device type from the list');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
     expect(writes).toEqual([]);
   } finally {
     f.db.close();

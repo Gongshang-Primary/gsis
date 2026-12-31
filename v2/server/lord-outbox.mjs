@@ -54,7 +54,7 @@ export function decorate(data, rows) {
   return data;
 }
 
-async function digest(jpeg) {
+export function validatedJpeg(jpeg) {
   const invalid = () => new Problem('Choose a JPEG photo of up to 300 KiB.');
   if (typeof jpeg !== 'string' || !jpeg.length || jpeg.length > 409600 || jpeg.length % 4) throw invalid();
   let raw;
@@ -89,7 +89,11 @@ async function digest(jpeg) {
     i += size;
   }
   if (!scan) throw invalid();
-  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  return raw;
+}
+
+async function digest(jpeg) {
+  const bytes = Uint8Array.from(validatedJpeg(jpeg), (c) => c.charCodeAt(0));
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
 }

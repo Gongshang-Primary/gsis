@@ -268,7 +268,9 @@ const overlord = {
       'Inventory controls what staff can reserve and how much time staff have between uses.', [
         'Check existing assets and open reservations. Choose Add asset or Edit on the correct row.',
         'Enter a unique Asset name and a Collection point. Use the same cart name for assets that belong together.',
-        'Choose Device type for each asset. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
+        'Choose Device type and check the thumbnail. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
+        'If the model is missing, choose Add new… under Device type. Enter the model name in New device type. Choose Upload thumbnail and select a JPEG, PNG or WebP image up to 5 MB.',
+        'Check the preview before saving. The name and picture can appear on STARLORD. Show only the product. Leave out people, serial numbers, staff details and anything on a private screen.',
         'Set Quantity from 1 to 200. Enter Turnaround periods from 0 to 4. New assets default to one period. The longest buffer in the cart applies.',
         'Check Available, choose Save changes and verify the asset in the LORD booking view.'
       ], [
@@ -317,7 +319,7 @@ const starlord = {
     chapter('board', 'Read today’s public equipment board', 'Public view', 'STARLORD › Today',
       'The public board shows today’s bookings in Singapore time. Staff names and private notes stay off this screen.', [
         'Check the date and last update. Find the class or activity, subject, equipment and booking reference.',
-        'Match the device label and picture to the cart. The board distinguishes iPads, Samsung tablets, HP Acad laptops and MacBook Neo laptops. Ask the desk to confirm an unspecified device.',
+        'Match the device label and picture to the cart. The board shows iPads, Samsung tablets, HP Acad laptops, MacBook Neo laptops and new models added through Inventory. Ask the desk to confirm an unspecified device.',
         'Read the time and status. Check return means the equipment desk still needs to verify the items. Check the Past strip for earlier slots.',
         'Use LORD for collection or return. Ask the equipment desk to check the reference if the booking is missing.'
       ], ['The board refreshes about once a minute. If it shows Offline, a delay or the wrong date, verify the current booking with the desk before handing over devices.']),

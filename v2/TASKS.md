@@ -99,5 +99,6 @@ The overnight review runs through 07:00. The production baseline is PR 342, buil
 | 211 | Suite and LORD | Link GSiS home in online breadcrumbs. Ask before clearing a range by touch. | Local navigation and range checks passed. Verify links on the released build. |
 | 212 | LORD | Keep the relief teacher entry on the sign in page and omit it for signed in school staff. | Local entry and booking checks passed. Check both views on release. |
 | 213 | OVERLORD | Allow an Admin to delete an unused asset permanently. Protect booked and collected assets. | Two browser, ten integration and 99 targeted Node checks passed locally with disposable data. |
+| 214 | OVERLORD and STARLORD | Preview the selected device picture in Add asset and Edit asset. Require a thumbnail when adding a model. | Six browser and 101 targeted service checks passed locally. The original HP Acad Laptop image matches. Test bookings displayed the custom image in current and past views. |
 
-See [acceptance evidence](RECOVERY-UAT.md#booking-and-navigation-review). These entries do not establish deployment or school approval.
+See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance evidence](RECOVERY-UAT.md#booking-and-navigation-review). These entries do not establish deployment or school approval.
