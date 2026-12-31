@@ -103,3 +103,11 @@ No live uploads, edits, messages, bookings, access changes or publication occurr
 The Deploy reader search phrase failed before the alias was added and found Choose a Deploy role afterward. Six manual browser cases passed locally. The managed browser blocked the local file URL for the offline chapter, which remains a GitHub check. Of 75 campus checks, 74 passed on the first run. Creating a plan for the simultaneous planner test timed out while files were changing. Three isolated reruns passed without changing the test. Check the clean full run before release.
 
 [Planning checks](OVERNIGHT-PLANNING.md) cover Deploy roles and timetable publication changes. [Equipment tests](OVERNIGHT-EQUIPMENT.md) use synthetic images and bookings. Neither suite changes school records.
+
+### Overnight follow up
+
+The first batch passed 748 local service checks and 153 focused Deploy and Roster browser cases. Automated entry checks found no page overflow or violations of the selected accessibility rules across 55 combinations of screen and width. The widths were 320, 390, 768, 1024 and 1440 pixels. These checks did not inspect every subpage.
+
+The second batch preserves corrected labels for the same lesson during date review and keeps keyboard focus when equipment status changes. It refreshes LORD actions as deadlines pass. The manual clarifies which controls appear before a file is selected and when a publication is required. Focused results include 22 import cases and 39 equipment browser cases.
+
+Offline rehearsal now validates saved patterns using their original staff identifiers and dates. Five malformed synthetic snapshots previously passed the structural check. Cases cover a reversed week, an out of range date, a lesson with no teacher, an invalid period and an empty pattern. All 48 recovery and report storage checks passed locally, including valid historical formats. Two synthetic terms also passed with the independent witness. This is not approval to restore school data.

@@ -430,3 +430,60 @@ test('Revisiting a clash retains manual staff choices and invalidates the old le
   expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('Date changes keep reviewed lesson corrections isolated by upload, day and week',async ({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  const source=teachersSummary(4,true);
+  const tooLong='T'.repeat(130);
+  source.buffer=Buffer.from(source.buffer.toString().replaceAll('4A',tooLong));
+  const week=dialog.getByLabel('Timetable week');
+  const finish=dialog.getByLabel('Valid through');
+  const correction=dialog.getByLabel('2099-01-05 One P0-1 className');
+  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
+  await file.setInputFiles(source);
+  await week.selectOption('odd');
+  await correction.fill('4A');
+  await click('Preview lessons');
+  await confirm.check();
+  await finish.fill('2099-01-06');
+  await expect(confirm).toHaveCount(0);
+  await expect(correction).toHaveValue('4A');
+  await expect(dialog.getByLabel('2099-01-06 One P0-1 className')).toHaveValue(tooLong+' · G1');
+  await finish.fill('2099-01-05');
+  await week.selectOption('even');
+  await expect(correction).toHaveValue(tooLong+' · G1');
+  await correction.fill('4B');
+  await week.selectOption('odd');
+  await expect(correction).toHaveValue('4A');
+  await click('Preview lessons');
+  await expect(dialog.getByText('4A',{exact:true})).toBeVisible();
+  await file.setInputFiles({...source,name:'updated.xls'});
+  await week.selectOption('odd');
+  await expect(correction).toHaveValue(tooLong+' · G1');
+  await correction.fill('4C');
+  await finish.fill('2099-01-06');
+  await dialog.getByLabel('2099-01-06 One P0-1 className').fill('4D');
+  await click('Preview lessons');
+  await confirm.check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves[0].importBaseline.days.map(day=>day.lessons[0].className)).toEqual(['4C','4D']);
+  expect(errors).toEqual([]);
+});
+
+test('A correction follows its original lesson when resolving another clash in the same slot',async ({page})=>{
+  const {dialog,errors,file,saves}=await baseline(page);
+  const longClass='X'.repeat(125);
+  await file.setInputFiles({name:'clash.xls',mimeType:'application/vnd.ms-excel',
+    buffer:Buffer.from(html.toString().replaceAll('4A',longClass))});
+  const clash=dialog.getByLabel(/Keep lesson for One/);
+  const correction=dialog.getByLabel('2099-01-05 One P0 className');
+  await clash.selectOption('1');
+  await correction.fill('4A');
+  await clash.selectOption('0');
+  await expect(correction).toHaveValue(longClass);
+  await clash.selectOption('1');
+  await expect(correction).toHaveValue('4A');
+  expect(errors).toEqual([]);
+  expect(saves).toEqual([]);
+});

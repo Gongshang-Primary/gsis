@@ -70,10 +70,10 @@ const deploy = {
   title: 'Deploy',
   summary: 'Plan classes, teachers and duties. Check workload and publish a saved revision to other modules.',
   chapters: [
-    chapter('plans', 'Choose the right plan and draft', manager, 'Deploy › Menu › Plans',
+    chapter('plans', 'Choose the right plan and draft', 'All Deploy users can view. Admins and Power Users can edit.', 'Deploy › Menu › Plans',
       'Deploy opens on the current publication when available. A plan can have a newer working draft while its previous revision is still in force.', [
         'Check the plan name, year, term and revision. Users select a draft under View plan. Editors choose Load. A draft may change before publication.',
-        'Choose New plan for a blank plan. To reuse an existing setup, select the source and choose Duplicate. Give the copy a distinct name.',
+        'As an editor, choose New plan for a blank plan. To reuse an existing setup, select the source and choose Duplicate. Give the copy a distinct name.',
         'Check the plan dates and record the purpose of the new revision. Save the note separately.',
         'After editing each page, select Save changes. Return to Plans to check which revision is still in force.'
       ], ['A draft only reaches other modules when you publish it. Dates do not schedule a switch.']),
@@ -116,7 +116,9 @@ const deploy = {
         'For a class exception in Deploy › IP, choose Override FTs and assign the intended teachers. An empty override leaves that class with no PAL teachers.',
         'Choose Reset to auto to follow the plan switch again. Check any manual teachers that remain. Save the draft and review the class before publication.'
       ], [
-        'A listed User opens Edit PAL from the published view. Other draft pages stay read only. A Power User also needs a place on the plan’s PAL list.',
+        'A listed User can open Edit PAL from Published plan, PAL or IP. Check the plan name before editing. Changes save to the draft. The published plan stays in force until the next publication.',
+        'In the IP view for Users, (FT) marks an automatic form teacher assignment. [Manual only] means that only the teachers chosen for that class teach PAL, even when the switch is on.',
+        'Other draft pages stay read only for Users. A Power User also needs a place on the plan’s PAL list to edit PAL.',
         'If staff choices disappear after a failed edit, select Refresh PAL. Check the saved value and whether you still have access before making another edit.',
         'Check access for every new plan. If someone is missing from the picker, check Audit › Users first.'
       ]),
@@ -252,14 +254,14 @@ const overlord = {
   chapters: [
     chapter('dashboard', 'Find the bookings that need attention', manager, 'OVERLORD › Dashboard',
       'Use the timeline to locate a loan and Action required to find work awaiting attention.', [
-        'Choose Today, Previous day or Next day. Check the selected date before reading the timeline. Today’s totals still refer to today.',
+        'Choose Today to follow the current date through midnight in Singapore. Previous day, Next day and the date picker keep the selected date. Today’s totals still refer to today.',
         'Filter by cart, borrower or loan. Use Expand or Compact to adjust the view.',
         'The green line shows Singapore time on today’s grid. Select a booking and match its reference, borrower and due period.',
         'As an Admin, select a blue bar to edit a booking before collection. Check the new periods and choose Save booking changes. Resolve an open issue before editing.',
         'Select a bar in the Actual row as an Admin to inspect collection and return photos. Use Previous photo or Next photo. Open full photo in Drive if the preview does not load.',
         'Review Action required and the Activity log. Amber marks the one period return grace period. Red means the return is overdue.',
         'As an Admin, use Inspect any booking to review a reference outside the current view.'
-      ], ['Open the current record before acting on an earlier alert. A colleague may already have completed the handover.']),
+      ], ['The clock updates automatically. Choose Refresh schedule to see changes made by colleagues before acting on an alert.']),
     chapter('inventory', 'Add equipment or update a cart', manager, 'OVERLORD › Inventory',
       'Inventory controls what staff can reserve and how much time staff have between uses.', [
         'Check existing assets and open reservations. Choose Add asset or Edit on the correct row.',
@@ -316,10 +318,10 @@ const starlord = {
     chapter('display', 'Prepare a filtered display', 'Authorised display manager', 'STARLORD › Sign in',
       'The public board remains a public view even when you have a school session. Use the signed in display controls to change the view.', [
         'Open the STARLORD sign in page at /v2/starlord/signin and use your authorised school account.',
-        'Choose a date under Day. Use All dates to see the entire list or Selected day to return to one date. Check Equipment, Date, From, To and Status.',
+        'Choose a date under Day. Use All dates to see the entire list or Selected day to return to one date. Check Equipment, Date, Periods and Status.',
         'Check the resulting date and bookings. Choose Full screen when the board is ready for viewing.',
         'Clear old filters and check the date again when handing the display to another team.'
-      ], ['Display filters change the view only. Use OVERLORD to investigate a booking or change equipment availability.'])
+      ], ['While visible, the signed in display reloads every two minutes and returns to today. Choose the date or All dates again if needed.', 'Display filters change the view only. Use OVERLORD to investigate a booking or change equipment availability.'])
   ]
 };
 

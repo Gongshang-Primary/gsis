@@ -314,7 +314,10 @@ export function mount(root, ctx) {
       current = bookingForm(area, ctx, { day, manager, save, go, edit: editing });
       return;
     }
-    if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go, save });
+    if (lord && !options.includes(tab)) {
+      current = loanList(area, ctx, { tab, controls, go, save });
+      return;
+    }
     if (!lord && tab === 'Dashboard') {
       current = dashboard(area, ctx, {
         day, followToday,
@@ -418,8 +421,11 @@ export function mount(root, ctx) {
         }
         if (changed) {
           const control = document.activeElement;
+          // The table keeps data rows but recreates header buttons after a status change.
+          const field = area.contains(control) && control.closest('th')?.dataset.field;
           refresh();
-          if (area.contains(control)) control.focus({preventScroll: true});
+          const target = field ? area.querySelector(`th[data-field="${field}"] button`) : control;
+          if (target && area.contains(target)) target.focus({preventScroll: true});
         }
       });
       current = {destroy() { stop(); ui.destroy(); }};

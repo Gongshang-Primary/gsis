@@ -82,3 +82,11 @@ The overnight review runs through 07:00. The production baseline is PR 342, buil
 | Equipment | LORD and OVERLORD at midnight, device images and booking controls | Reproduce the stale date. Preserve deliberate selections and drafts |
 | Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Run campus checks and verify the Deploy reader search phrase from Dot 342A |
 | Documentation | Reconcile school records, update the UAT record and track Dot 343A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
+
+### Second review
+
+| Owner | Change | Evidence |
+| --- | --- | --- |
+| Planning | Preserve corrections when the same lesson remains in range. Validate dates and lessons during offline recovery. | Synthetic cases in [UAT](RECOVERY-UAT.md) |
+| Equipment | Keep focus when status changes and refresh actions when time windows change. | Synthetic bookings and keyboard checks |
+| Documentation | Correct file selection instructions, reader controls, booking periods and display refresh guidance. | Check revised chapters at phone and desktop widths |

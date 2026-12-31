@@ -262,8 +262,9 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       zoomButton.textContent = zoom === 62 ? 'Expand' : 'Compact';
       schedule.body.style.setProperty('--period',zoom + 'px');
     });
+    const todayButton = button('Today',()=>change(today(),true));
     tools.append(button('Previous day',()=>advance(-1)),field,button('Next day',()=>advance(1)),
-      button('Today',()=>change(today(),true)),search,zoomButton);
+      todayButton,search,zoomButton);
     if (admin) {
       const book = el('a','Book in LORD');
       book.href = '/v2/lord/';
@@ -295,13 +296,18 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       const matches = rows.filter(b => [b.name,b.owner,loanReference(b),b.className]
         .some(v => v?.toLowerCase().includes(q)));
       const assets = (ctx.data.items || []).filter(i => (i.cart || i.name).toLowerCase().includes(q));
-      const focused = schedule.body.contains(document.activeElement) ? document.activeElement.title : '';
+      const focused = schedule.body.contains(document.activeElement) && document.activeElement;
       const { scrollLeft, scrollTop } = schedule.body;
       schedule.body.replaceChildren();
       schedule.body.style.setProperty('--period',zoom + 'px');
       updateTimeline = timeline(schedule.body,day,assets,matches,Date.now(),select,inventory);
       schedule.body.scrollTo(scrollLeft, scrollTop);
-      if (focused) [...schedule.body.querySelectorAll('.movement')].find(bar => bar.title === focused)?.focus();
+      if (focused) {
+        const target = focused.title
+          ? [...schedule.body.querySelectorAll('.movement')].find(bar => bar.title === focused.title)
+          : schedule.body.querySelector('.sheet-scroll-top:not([hidden])');
+        (target || todayButton).focus();
+      }
     }
     search.oninput = refreshTimeline;
     refreshTimeline();
@@ -342,13 +348,14 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
     tick = () => {
       const now = Date.now();
       let recount = false;
-      if (today() !== clockDay && document.activeElement !== date && !document.querySelector('dialog[open]')) {
+      const dialogOpen = document.querySelector('dialog[open]');
+      if (today() !== clockDay && document.activeElement !== date && !dialogOpen) {
         clockDay = today();
         recount = true;
         if (followToday) day = date.value = clockDay;
         if (day === clockDay) refreshTimeline();
       }
-      if (updateTimeline?.(now)) refreshTimeline();
+      if (updateTimeline?.(now) && !dialogOpen) refreshTimeline();
       for (const {alert, b} of pending) {
         if (!alert.classList.contains('late') && overdue(b, now)) {
           alert.classList.add('late');

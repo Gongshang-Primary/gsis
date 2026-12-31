@@ -363,7 +363,7 @@ function resolveSlots(host, clashes, complete) {
   update();
 }
 
-function missingLabels(host, rows, names, changed, date) {
+function missingLabels(host, {rows, date, week}, names, changed, corrections) {
   const invalid = (value, key) => (!value && key !== 'venue') || value.length > 120 || /[\x00-\x1F]/.test(value);
   const keys = ['subject','className','venue'];
   const fixes = rows.filter(row => keys.some(k => invalid(row[k], k)));
@@ -380,10 +380,18 @@ function missingLabels(host, rows, names, changed, date) {
         cell.textContent = row[k];
         continue;
       }
+      // Rebuilding the date range must not erase a correction or copy it
+      // to a different lesson chosen for this slot during clash review.
+      const key = JSON.stringify([date, week, row.id, row.periods, row.cell, k]);
       const input = el('input');
+      row[k] = corrections.get(key) ?? row[k];
       input.value = row[k];
       input.setAttribute('aria-label', date + ' ' + names[row.source] + ' P' + row.periods + ' ' + k);
-      input.oninput = () => { row[k] = input.value.trim(); changed(); };
+      input.oninput = () => {
+        row[k] = input.value.trim();
+        corrections.set(key, row[k]);
+        changed();
+      };
       cell.append(input);
     }
   }
@@ -459,6 +467,7 @@ export function importRoster(ctx, date, render) {
   const actions = el('div',null,'toolbar');
   const recap = el('span');
   const skipped = new Set();
+  const corrections = new Map();
   let selection, modelForDates, namesForDates;
   const fixes = el('div');
   function updateCount() {
@@ -507,7 +516,7 @@ export function importRoster(ctx, date, render) {
         const labels = el('div');
         if (modelForDates && week.value) {
           day.rows = baselineRows(modelForDates,day.date,day.week);
-          missingLabels(labels, day.rows, namesForDates, clear, day.date);
+          missingLabels(labels, day, namesForDates, clear, corrections);
           labels.hidden = day.skip;
           fixes.append(labels);
         }
@@ -621,6 +630,7 @@ export function importRoster(ctx, date, render) {
   }
   source.onchange = async () => {
     const token = ++ticket, file = source.files[0];
+    corrections.clear();
     clear();
     modelForDates = null;
     week.replaceChildren();

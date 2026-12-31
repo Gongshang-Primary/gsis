@@ -200,12 +200,14 @@ const roster = {
         'As the duty officer, open Requests and check the lessons. Choose Approve or Decline. For an approved request, record the need under Relief periods and check Assign Relief.'
       ], ['Approval alone leaves the lessons unassigned. Check the published duties before relying on cover.']),
     chapter('baseline', 'Export aSc and import the timetable', admin, 'Roster › Baseline Timetable › Import aSc',
-      'Use the original Teachers Summary. Five rows include Time. Older four row files still work.', [
+      'If Timetable validity and the weekday boxes are missing, check that Deploy has a published plan with staff. Reopen Roster after publication.', [
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
-        'Choose Import aSc and select the file. Resolve any timetable clashes. Set Valid from, Valid through and First week. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one. For alternating weeks, choose the week that contains the start date.',
+        'Choose Import aSc. Under Timetable validity, set Valid from and Valid through. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
         'Under Weekdays to import, check the selected count. Each weekday has a checkbox, even for a single day. Weekends are skipped. Use Select all or Clear all for the range. The school calendar does not restrict this range. You can include a weekday holiday for testing. Untick dates marked In use and any closures you want to skip.',
+        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. First week appears after Roster reads the timetable. For alternating weeks, choose the week that contains the start date, even if you skipped every date in that week.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
+        'Choose Review dates to return to Timetable validity. Changing a clash in the same file keeps your teacher links. Choosing a file again starts a new review.',
         'Choose Preview lessons. Check the included and skipped dates, periods, classes, venues and teachers. After any change, preview again. Tick the review box and select Save timetable.'
       ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'If no dates are selected, Preview lessons returns focus to the first weekday checkbox. Select at least one available weekday.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'The week changes each Monday, even when a week is skipped. For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',

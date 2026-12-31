@@ -127,6 +127,10 @@ function reliefLink(booking, user) {
   const link = new URL('/v2/lord/adhoc', location.origin);
   link.hash = booking.id;
   const copy = button('Copy ad hoc link', async () => {
+    if (booking.date !== today()) {
+      copy.textContent = 'Link expired';
+      return;
+    }
     try {
       await navigator.clipboard.writeText(link.href);
       copy.textContent = 'Link copied · Share only with the relief teacher';
@@ -231,7 +235,13 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
   card.append(heading, search, list);
   if (collect || manage) card.append(button('Book Devices', () => go('Book Devices'), 'primary'));
   area.append(card);
+  const timed = [];
+  function updateActions() {
+    const day = today(), now = Date.now();
+    for (const update of timed) update(day, now);
+  }
   function draw() {
+    timed.length = 0;
     list.replaceChildren();
     const q = search.value.trim().toLowerCase();
     for (const b of rows) {
@@ -245,15 +255,17 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
       )
         continue;
       const row = el('article', null, 'loan-record');
+      let instruction;
       if (target && target.flow !== 'view') {
         const collect = ['collect', 'collection-response'].includes(target.flow);
         const action = collect ? 'Collect' : 'Return';
         const current = b.status === (collect ? 'Booked' : 'Collected');
-        row.append(el('p', current
+        instruction = el('p', current
           ? target.flow.endsWith('-response')
-            ? responseKind(b, ctx.user) ? 'Review this booking and report its status below.' : 'Only the borrower can report this status after the reminder window opens.'
+            ? 'Only the borrower can report this status after the reminder window opens.'
             : 'Check the booking, then choose ' + action + ' to complete your declaration.'
-          : action + ' is unavailable for the current booking status.', 'muted'));
+          : action + ' is unavailable for the current booking status.', 'muted');
+        row.append(instruction);
       }
       row.append(
         el('strong', b.name + ' · ' + loanStatus(b)),
@@ -283,16 +295,34 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
       if (b.backTimed) row.append(el('span', 'Back timed'));
       if (b.bufferOverrideUsed) row.append(el('span', 'Turnaround buffer overridden'));
       row.append(controls(b));
-      const kind = responseKind(b, ctx.user);
       for (const d of b.declarations || [])
         row.append(el('span', 'Report submitted · ' + ({ notCollected:'Not collected', later:'Collecting later',
           collectedNoPhoto:'Collected without photo', returnedNoPhoto:'Return unverified', stillUsing:'Still in use' })[d.outcome]));
-      if (kind && save && (!target || !target.flow.endsWith('-response') || target.flow === kind + '-response'))
-        row.append(button('Report ' + kind + ' status', () => declaration(b, kind, save)));
-      const share = reliefLink(b, ctx.user);
-      if (share) row.append(share);
+      if (b.status === 'Booked' || b.status === 'Collected') {
+        // Keep the row and any active controls intact as the reminder window opens.
+        let linkDay, share, report;
+        timed.push((day, now) => {
+          if (day !== linkDay) {
+            linkDay = day;
+            if (share && document.activeElement === share) search.focus();
+            share?.remove();
+            share = reliefLink(b, ctx.user);
+            if (share) row.append(share);
+          }
+          if (report || !save) return;
+          const kind = responseKind(b, ctx.user, now);
+          if (!kind) return;
+          if (target && target.flow.endsWith('-response')) {
+            if (target.flow !== kind + '-response') return;
+            instruction.textContent = 'Review this booking and report its status below.';
+          }
+          report = button('Report ' + kind + ' status', () => declaration(b, kind, save));
+          row.insertBefore(report, share);
+        });
+      }
       list.append(row);
     }
+    updateActions();
     if (!list.childElementCount)
       list.append(
         el(
@@ -313,6 +343,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
     draw();
   };
   draw();
+  return {destroy: watchClock(updateActions)};
 }
 
 function availableCarts(items) {

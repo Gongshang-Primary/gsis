@@ -20,3 +20,7 @@ The review used Chromium, a local Worker and synthetic equipment. No school reco
 4. A loan returned exactly at midnight appeared again on the new day. Its movement now ends on the preceding day.
 
 Clock updates use the records already loaded. Refresh to see changes made by another user. These local checks cannot confirm real phone behaviour, live Drive permissions or delivery of notifications.
+
+## Regression evidence
+
+All 36 browser checks passed across the LORD, equipment and STARLORD suites. The 20 [overnight checks](tests/equipment-overnight.spec.js) include a staged booking retained across midnight, keyboard photo navigation, protected edit exclusions and line alignment at 320, 1280 and 1920 pixels. All 98 equipment and LORD Node checks passed. No check was skipped.
