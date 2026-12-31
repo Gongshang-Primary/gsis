@@ -61,20 +61,38 @@ export function contacts(sql, { includeCes = false } = {}) {
   }
   return rows;
 }
-export function ownDuties(sql, data, email) {
+export function ownDuties(sql, data, email, directory) {
   const result = {};
   if (!data.archive?.length) return result;
-  const matches = contacts(sql).filter((c) => c.email === email);
+  const matches = (directory ?? contacts(sql)).filter((c) => c.email === email);
   if (matches.length !== 1) return result;
   const id = matches[0].id;
+  const revisions = new Map(data.archive.map(r => [r.date, r.id]));
+  const own = [];
   for (const [date, rows] of Object.entries(data.published || {})) {
-    const publication = latest(data, date);
-    if (!data.visibility?.[date] || !publication) continue;
-    if (!rows.some(r => r.coverStaffId === id)) continue;
-    const rules = publishedRules(sql, publication);
-    const periods = rows
-      .filter((r) => r.coverStaffId === id)
-      .map((row) => {
+    const publication = revisions.get(date);
+    if (data.visibility?.[date] !== true || !publication) continue;
+    const assigned = rows.filter(r => r.coverStaffId === id);
+    if (assigned.length) own.push({ date, publication, assigned });
+  }
+  // Load only the teacher's current visible publications. Bound the SQL
+  // parameters independently of the number of days in the school archive.
+  for (let offset = 0; offset < own.length; offset += 80) {
+    const batch = own.slice(offset, offset + 80);
+    const marks = batch.map(() => '(?)').join(',');
+    const saved = new Map();
+    for (const row of sql.exec(
+      `WITH selected(publication) AS (VALUES ${marks})
+       SELECT s.publication, d.rules, a.publication IS NOT NULL AS acknowledged
+       FROM selected s
+       LEFT JOIN roster_directions d ON d.publication=s.publication
+       LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=?`,
+      ...batch.map(entry => entry.publication), id,
+    )) saved.set(row.publication, row);
+    for (const { date, publication, assigned } of batch) {
+      const state = saved.get(publication);
+      const rules = state.rules ? JSON.parse(state.rules) : [];
+      const periods = assigned.map((row) => {
         const { period, className, subject, venue } = row;
         const instruction = instructions(data, date, row)
           .map((n) => n.fromName + ' · ' + n.text)
@@ -82,12 +100,8 @@ export function ownDuties(sql, data, email) {
           .join('\n');
         return { period, className, subject, venue, ...(instruction ? { instruction } : {}) };
       });
-    if (periods.length)
-      result[date] = {
-        publication,
-        periods,
-        acknowledged: acked(sql, publication, id),
-      };
+      result[date] = { publication, periods, acknowledged: !!state.acknowledged };
+    }
   }
   return result;
 }
@@ -96,10 +110,11 @@ const acked = (sql, publication, id) =>
 function acknowledge(sql, email, body) {
   if (typeof body.date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(body.date)) throw new Problem('Choose a date.');
   const data = noticeRoster(sql,body.date,body.date);
-  const duty = ownDuties(sql, data, email)[body.date];
+  const directory = contacts(sql);
+  const duty = ownDuties(sql, data, email, directory)[body.date];
   if (!uuid(body.publication) || body.publication !== duty?.publication)
     throw new Problem('Refresh and review your current published duties.', 409);
-  const staff = contacts(sql).find((c) => c.email === email).id;
+  const staff = directory.find((c) => c.email === email).id;
   sql.exec('INSERT OR IGNORE INTO wa_ack VALUES(?,?,?)', body.publication, staff, Date.now());
   return { acknowledged: true };
 }
@@ -295,8 +310,8 @@ function enqueue(sql, jobs, data, actor) {
   }
 }
 function blocked(sql, actor) {
-  return ({ date, templateKey, id, reason, bookingId }) => {
-    if (!preferences(sql).enabled.includes(templateKey)) return;
+  return ({ date, templateKey, ruleKey, id, reason, bookingId }) => {
+    if (!preferences(sql).enabled.includes(ruleKey || templateKey)) return;
     log(
       sql,
       JSON.stringify(['blocked', date, templateKey, id, bookingId, reason]),

@@ -272,7 +272,7 @@ export class School extends DurableObject {
         request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
         request.headers.get('Origin') !== url.origin
       )
-        return fail('Invalid calendar connection.', 403);
+        return fail('Invalid live connection.', 403);
       if (
         this.entryRole(user.email, app) !== user.role ||
         (sessionId && this.lookupSession(sessionId, app)?.email !== user.email)
@@ -427,7 +427,19 @@ export class School extends DurableObject {
     return active;
   }
 
-  // Calendar receives revision numbers only. The normal authenticated
+  // One short burst produces one fanout even when every report has
+  // a separate receipt. Reconnecting clients read the committed revision.
+  rosterChanged(revision) {
+    const pending = this.rosterRevision;
+    this.rosterRevision = Math.max(revision, pending ?? 0);
+    if (pending !== undefined) return;
+    this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve,250)).then(() => {
+      const latest = this.rosterRevision;
+      this.rosterRevision = undefined;
+      this.suiteChanged('roster',latest);
+    }));
+  }
+  // Calendar and Roster receive revision numbers only. The normal authenticated
   // state request applies each reader's publication and role restrictions.
   calendarChanged(revision) { this.suiteChanged('calendar', revision); }
   suiteChanged(app, revision) {

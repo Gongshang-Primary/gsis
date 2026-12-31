@@ -4,7 +4,7 @@ import { absenceOverlap } from '../public/absence-periods.js';
 import { previewRelief } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { display, schedule, run, requireThat, periods } from '../public/suite-roster-policy.js';
+import { display, schedule, run, requireThat, periods, freezeStarted } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -399,7 +399,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     next = mergeDuty(next, previous, user);
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
-  validate(next, previous, user);
+  validate(next, previous, user, periodStarts);
   const release = next.archive?.[previous.archive?.length || 0];
   if (release) {
     const day = next.days[release.date];
@@ -484,7 +484,7 @@ function visibility(next, previous, user) {
     );
   }
 }
-export function validate(next, previous = {}, user) {
+export function validate(next, previous = {}, user, periodStarts) {
   requireThat(
     user.role === 'admin' ||
       user.role === 'power' ||
@@ -549,7 +549,7 @@ export function validate(next, previous = {}, user) {
         prior[added.date],
       'Invalid new run.',
     );
-    const result = run(prior[added.date], added.id, added.mode, added.at);
+    const result = run(freezeStarted(prior[added.date],periodStarts), added.id, added.mode, added.at);
     requireThat(
       same(result.report, added) && same(result.day, days[added.date]),
       'Run does not match these saved inputs.',

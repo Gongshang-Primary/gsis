@@ -1,5 +1,7 @@
 import { updateChoice, dutyEditor, openingBalances, statistics, availability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
+import { health } from './roster-health.js';
+import { freezeStarted } from './suite-roster-policy.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
@@ -829,6 +831,7 @@ export function mount(root, ctx) {
     render(draft);
   }
   function render(draft = {}) {
+    ctx.checkRoster?.();
     const viewer = !canPublish();
     const day = dayAt();
     const items = pages(
@@ -918,6 +921,7 @@ export function mount(root, ctx) {
     }
     if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);
     if (tab === 'Learn') return learn(ui, day, go);
+    if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
     if (tab === 'Baseline') {
       if (admin && !offline) ui.tools.append(button('Import aSc', async event => {
         const trigger = event.currentTarget;
@@ -1243,7 +1247,7 @@ export function mount(root, ctx) {
                   : 'Keep all assignments and cover open periods?',
                 title,
                 async () => {
-                  const result = run(day, id(), mode, new Date().toISOString());
+                  const result = run(freezeStarted(day,ctx.periodStarts), id(), mode, new Date().toISOString());
                   await save(result.day, result.report);
                 },
               ),

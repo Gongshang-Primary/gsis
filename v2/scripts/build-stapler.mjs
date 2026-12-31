@@ -36,6 +36,9 @@ export async function staplerTemplate() {
       {
         name: 'offline',
         setup(api) {
+          api.onLoad({ filter: /\/roster-import\.js$/ }, () => ({
+            contents: 'export const importRoster=()=>false;',
+          }));
           // Keep network implementations out of the offline bundle.
           api.onLoad({ filter: /suite-(drive|whatsapp|stapler)\.js$/ }, () => ({
             contents:

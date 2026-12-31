@@ -55,9 +55,13 @@ export function carryAcknowledgements(sql, previous, next) {
   const old = published(previous);
   for (const [date, record] of published(next)) {
     const before = old.get(date);
+    const isNew = before?.id !== record.id;
+    const snapshot = isNew ? (next.customInstructions || []).filter(r => r.enabled) : null;
+    if (snapshot?.length)
+      sql.exec('INSERT OR IGNORE INTO roster_directions(publication,rules) VALUES(?,?)', record.id, JSON.stringify(snapshot));
     if (
       next.visibility?.[date] !== true ||
-      (previous.visibility?.[date] === true && before?.id === record.id)
+      (previous.visibility?.[date] === true && !isNew)
     )
       continue;
     const saved = basis(sql, date);
@@ -67,10 +71,7 @@ export function carryAcknowledgements(sql, previous, next) {
       : previous.visibility?.[date]
         ? before
         : null;
-    const rules = before?.id === record.id ? publishedRules(sql, record.id) :
-      (next.customInstructions || []).filter(r => r.enabled);
-    if (rules.length && before?.id !== record.id)
-      sql.exec('INSERT INTO roster_directions(publication,rules) VALUES(?,?)', record.id, JSON.stringify(rules));
+    const rules = snapshot ?? publishedRules(sql, record.id);
     const prior = duties(last?.rows, publishedRules(sql, last?.id));
     const origins = [];
     for (const [staff, signature] of duties(next.published?.[date], rules)) {

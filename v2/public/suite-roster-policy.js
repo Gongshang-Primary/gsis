@@ -346,6 +346,21 @@ export function reconcileDuties(draft, published) {
     };
   };
 }
+// Both browser and server derive fixed duties from school time. An officer
+// can exclude extra periods early but cannot restart a lesson by editing a box.
+export function freezeStarted(day, starts, now = Date.now()) {
+  if (!starts) return day;
+  const fixed = new Set(periods(day.started));
+  const before = fixed.size;
+  for (const [key,clock] of Object.entries(starts)) {
+    const n = Number(key.replace(/^P/,''));
+    if (!Number.isInteger(n) || n < 0 || n > 39 || !/^\d\d:\d\d$/.test(clock)) continue;
+    if (Date.parse(day.date + 'T' + clock + ':00+08:00') <= now) fixed.add(n);
+  }
+  if (before === fixed.size) return day;
+  return {...day,started:[...fixed].sort((a,b)=>a-b).join(',')};
+}
+
 export function run(day, id, mode, at) {
   const s = schedule(day, id);
   requireThat(s.demands.length, 'No lessons need cover for this date.');

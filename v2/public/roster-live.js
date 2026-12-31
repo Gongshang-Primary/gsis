@@ -1,3 +1,4 @@
+import { clearSession } from './session-guard.js';
 import { schedule } from './suite-roster-policy.js';
 
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -52,10 +53,13 @@ export function liveRoster(ctx,api,current) {
     refreshing=true;
     try {
       const state=await api('state');
-      if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return location.reload();
+      if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
       if (!idle() || state.revision<=ctx.revision) return;
-      Object.assign(ctx,state);
-      ctx.state.access=state.access;
+      Object.assign(ctx,{
+        staff:[], absenceContacts:[], adHocContacts:[], quotaInputs:undefined,
+        allocationFolderId:'', allocationLogs:[], exchange:{}, waDuties:{}, timetableAbsences:[],
+      },state);
+      ctx.state=state;
       current().refresh();
     } catch { ctx.status('Check your connection and refresh.'); }
     finally { refreshing=false; }
@@ -77,12 +81,14 @@ export function liveRoster(ctx,api,current) {
       queue();
     };
     socket.onclose=event=>{
-      if (event.code===1008) return ctx.status('Access changed. Sign in again.');
+      if (event.code===1008) return clearSession();
       clearTimeout(retry);
       retry=setTimeout(connect,delay+Math.random()*500);
       delay=Math.min(30000,delay*2);
     };
   }
+  ctx.checkRoster=()=>{ if (latest>ctx.revision) queue(); };
+  document.addEventListener('focusout',ctx.checkRoster);
   document.addEventListener('visibilitychange',()=>{connect();queue();});
   document.addEventListener('close',queue,true);
   window.addEventListener('hashchange',queue);

@@ -51,6 +51,8 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
   const contexts = [], pages = [], errors = [], durations = [], attempts = [];
   const files = new Map();
   const gate = Promise.withResolvers();
+  const arrived = new Set();
+  let gateTimer;
   const startPage = async (i) => {
     const actor = { email: staff[i].email, role: 'user' };
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers:'block' });
@@ -68,9 +70,11 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
       if (pathname === '/api/report') {
         const body = route.request().postDataJSON();
         attempts.push({ i, body });
-        // Hold responses until all 30 independent sessions have submitted.
-        if (attempts.length === count) gate.resolve();
-        await gate.promise;
+        // A duplicate attempt must never stand in for another session.
+        arrived.add(i);
+        if (arrived.size === count) gate.resolve(true);
+        if (!(await gate.promise))
+          return route.fulfill({ status: 408, json: { error: 'The test burst timed out.' } });
         const start = performance.now();
         try {
           const result = request(actor, 'report', body);
@@ -117,11 +121,18 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
     for (let i = 0; i < count; i += 5)
       await Promise.all(Array.from({ length: 5 }, (_, n) => startPage(i+n)));
     const started = performance.now();
-    await Promise.all(pages.map(async page => {
+    gateTimer = setTimeout(() => gate.resolve(false), 20000);
+    const allArrived = gate.promise.then(ready => {
+      clearTimeout(gateTimer);
+      if (ready) return;
+      const missing = pages.flatMap((_, i) => arrived.has(i) ? [] : [i]);
+      throw Error('No report within 20 seconds from browser sessions ' + missing.join(', '));
+    });
+    await Promise.all([allArrived, ...pages.map(async page => {
       await page.getByRole('button', { name:'Save absence' }).click();
       await expect(page.locator('output')).toContainText('Absence saved', { timeout: 30000 });
       await expect(page.locator('tbody')).toContainText('P1, P3, P6');
-    }));
+    })]);
     const elapsed = performance.now() - started;
     expect(errors).toEqual([]);
     expect(attempts).toHaveLength(count + 1);
@@ -173,7 +184,8 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
     expect(sql.exec('SELECT * FROM roster_report_receipts')).toHaveLength(count + 1);
     expect(errors).toEqual([]);
   } finally {
-    gate.resolve();
+    clearTimeout(gateTimer);
+    gate.resolve(false);
     await Promise.all(contexts.map(context => context.close()));
     db.close();
   }

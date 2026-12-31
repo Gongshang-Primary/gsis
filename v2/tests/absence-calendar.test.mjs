@@ -106,6 +106,8 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
     await dialog.waitFor({ state: 'detached' });
   };
   await page.goto('https://roster.test/?date=' + date);
+  // The module awaits the state bridge before mounting the tiles.
+  await page.locator('.roster-tile .function-title').first().waitFor();
   assert.deepEqual(
     await page
       .locator('.roster-tile .function-title')

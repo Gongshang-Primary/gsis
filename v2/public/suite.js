@@ -38,7 +38,7 @@ async function api(action, body) {
   );
   if (res.status === 401) {
     clearSession();
-    throw Error('Sign in again.');
+    throw Object.assign(Error('Sign in again.'),{status:401});
   }
   if (res.ok && action==='whatsapp' && body?.operation==='inboxMedia') return res.blob();
   const result = await res.json();
@@ -106,7 +106,9 @@ async function start() {
       } catch (e) {
         status(e.message);
         throw e;
-      } finally { if (roster) ctx.rosterSaving = false; }
+      } finally {
+        if (roster) { ctx.rosterSaving = false; ctx.checkRoster?.(); }
+      }
     },
     mutate: async (_, change) => {
       state.access = await api('members', {
@@ -125,6 +127,7 @@ async function start() {
   );
   let page;
   if (roster) {
+    ctx.rosterHealth = () => api('health');
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
     const live = await import('./roster-live.js');

@@ -32,6 +32,7 @@ const tasks = [
   ['Runs', 'Allocation log', 'records-prune', 'Relief'],
   ['Opening balances', 'Opening balances', 'baseline', 'Relief', 'duty'],
   ['Archive', 'Archive', 'daily-notify', 'Relief', 'duty'],
+  ['Health', 'System Health', 'records-prune', 'Settings', 'admin'],
   ['Class view', 'Class view', 'assign-relief', 'Relief', 'duty'],
   ['Lessons', 'Edit lessons', 'timetable', 'Timetable', 'duty'],
   ['WhatsApp settings', 'WhatsApp settings', 'system-config', 'WhatsApp', 'power'],
@@ -76,6 +77,7 @@ export function initialPage(location, ctx, date, coverState) {
   if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
     return 'Lesson cover';
   const legacy = {
+    systemHealth: 'Health',
     reportAbsence: 'Report',
     report: 'Report',
     inbox: 'WhatsApp Inbox',
@@ -130,6 +132,7 @@ const descriptions = {
   Requests: 'Track relief requests',
   Runs: 'See how duties were assigned',
   Archive: 'Review earlier publications',
+  Health: 'Check draft runs and storage',
   'Opening balances': 'Set R before the day starts',
   'Recess Regression': 'Plan classroom supervision',
   'Custom Notifications': 'Set relief directions',

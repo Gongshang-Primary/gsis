@@ -169,6 +169,7 @@ function context(o) {
       o.onBlocked?.({
         date,
         templateKey,
+        ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
         id,
         reason: 'Missing, inactive or ambiguous contact or mobile.',
       });

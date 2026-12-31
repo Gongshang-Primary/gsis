@@ -79,7 +79,7 @@ export function dutyEditor(ctx, date, render) {
   }
   refresh();
   dialog.add(picker, list, button('Clear selection', () => { emails.clear(); refresh(); }));
-  const more = dialog.field('Other school email addresses, separated by commas');
+  const more = dialog.field('School email addresses, separated by commas');
   more.placeholder = 'name@gsps.edu.sg';
   const check = el('input'), confirm = el('label',null,'check');
   check.type = 'checkbox';

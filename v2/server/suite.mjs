@@ -1,4 +1,5 @@
 import { reportAbsence } from './roster-reports.mjs';
+import { rosterHealth, importBaseline } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -112,7 +113,7 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
-function rosterInputs(sql, state, user) {
+function rosterInputs(sql, state, user, profiles) {
   const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
     user.role === 'admin' ||
@@ -123,7 +124,6 @@ function rosterInputs(sql, state, user) {
   const rosterIds = new Set(Object.values(state.days || {})
     .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
     .flatMap((day) => day.staff.map((p) => p.id)));
-  const profiles = contacts(sql);
   const absenceContacts = profiles
     .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
     .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
@@ -157,6 +157,22 @@ function rosterInputs(sql, state, user) {
       .filter(({ id }) => verified(id))
       .map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+// Resolve the same school directory once, within the current transaction.
+// Never retain a previous identity or an old publication across requests.
+function rosterProjection(sql, data, user) {
+  const profiles = contacts(sql);
+  const inputs = rosterInputs(sql,data,user,profiles);
+  return {
+    ...inputs,
+    ...allocationView(sql,data),
+    timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
+    waDuties: ownDuties(sql,data,user.email,profiles),
+    exchange: exchangeView(data,profiles,user,inputs.periodStarts),
+    rosterInbox: rosterInbox(sql,user.role,user.email,data),
+    rosterSummary: roster.dashboard(data,user),
   };
 }
 
@@ -198,6 +214,8 @@ export class Suite {
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
+    if (app === 'roster' && action === 'health' && !body)
+      return rosterHealth(this.sql,user,revision);
     if (app === 'roster' && action === 'report' && body)
       return reportAbsence(this.sql, user, body, revision);
     const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
@@ -219,7 +237,9 @@ export class Suite {
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
       try {
-        if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
+        if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
+          data = importBaseline(this.sql, previous, user, data);
+        } else if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
           data = releaseAbsence(this.sql, data, previous, user);
         } else if (
           app === 'roster' &&
@@ -244,7 +264,7 @@ export class Suite {
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           data = roster.confirmRelief(data, previous, user, contacts(this.sql),
             preferences(this.sql).timing.periodStarts);
-        } else if (app === 'roster' && Object.hasOwn(data, 'absenceEntry')) {
+        } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
@@ -289,7 +309,9 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'roster' && body.data.confirmRelief
+        app === 'roster' && body.data.importBaseline
+          ? 'Imported aSc timetable ' + body.data.importBaseline.date + ' · ' + body.data.importBaseline.week
+        : app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
           : app === 'calendar' && body.data.publishYear
@@ -302,22 +324,7 @@ export class Suite {
       );
       return {
         revision: revision + 1,
-        ...(app === 'roster'
-          ? {
-              ...rosterInputs(this.sql, data, user),
-              ...allocationView(this.sql, data),
-              timetableAbsences: timetableAbsences(this.sql, data, user),
-              waDuties: ownDuties(this.sql, data, email),
-              exchange: exchangeView(
-                data,
-                contacts(this.sql),
-                user,
-                preferences(this.sql).timing.periodStarts,
-              ),
-              rosterInbox: rosterInbox(this.sql, role, email, data),
-              rosterSummary: roster.dashboard(data, user),
-            }
-          : {}),
+        ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),
         data: handler.view ? handler.view(data, user, app) : data,
       };
     }
@@ -343,19 +350,7 @@ export class Suite {
         .toArray();
     }
     if (app === 'roster')
-      Object.assign(result, rosterInputs(this.sql, previous, user), {
-        ...allocationView(this.sql, previous),
-        timetableAbsences: timetableAbsences(this.sql, previous, user),
-        waDuties: ownDuties(this.sql, previous, email),
-        exchange: exchangeView(
-          previous,
-          contacts(this.sql),
-          user,
-          preferences(this.sql).timing.periodStarts,
-        ),
-        rosterInbox: rosterInbox(this.sql, role, email, previous),
-        rosterSummary: roster.dashboard(previous, user),
-      });
+      Object.assign(result,rosterProjection(this.sql,previous,user));
     if (['layout', 'venues', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
@@ -419,7 +414,7 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperClientId = helperClientId(school.env);
     }
     if (app === 'roster' && ['report','save'].includes(action))
-      school.suiteChanged?.('roster',result.revision);
+      school.rosterChanged?.(result.revision);
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
     if (action === 'save' && ['venues','roster'].includes(app)) await school.scheduleExpiry();
     if (app === 'roster' && action === 'report' && result.revision === 1) {

@@ -232,3 +232,60 @@ test('duty ranges apply inclusively and reject conflicting access without touchi
   assert.deepEqual(saved[date],[a]);
   assert.equal(saved['2027-01-06'],undefined);
 });
+
+test('year boundary, republished and hidden days use one SQL read per 80 personal dates', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  let count = 0;
+  const sql = { exec(q,...args) {
+    count++;
+    assert.ok(args.length <= 81);
+    return db.prepare(q).all(...args);
+  }};
+  setupDispatch(sql);
+  const directory = [{id:'a',email:'a@gsps.edu.sg'},{id:'b',email:'b@gsps.edu.sg'}];
+  const days = {published:{},archive:[],visibility:{}};
+  const first = '2026-12-31';
+  for (let i=0;i<164;i++) {
+    const key = new Date(Date.parse(first) + i*86400000).toISOString().slice(0,10);
+    const rows = publication('p'+i,[]).published[date];
+    days.published[key] = i===163 ? rows.slice(1) : rows;
+    days.visibility[key] = i !== 162;
+    days.archive.push({id:'p'+i,date:key});
+  }
+  sql.exec("INSERT INTO wa_ack VALUES('p0','a',1),('p1','b',1),('p80','a',1),('p160','a',1)");
+  sql.exec("INSERT INTO roster_directions VALUES('p1',?),('p161',?)",JSON.stringify([rule]),JSON.stringify([rule]));
+  days.archive.push({id:'new',date:first});
+  days.archive.splice(78,1); // a publication without an archive entry cannot appear
+  count = 0;
+  const duties = ownDuties(sql,days,directory[0].email,directory);
+  assert.equal(count,3);
+  assert.equal(Object.keys(duties).length,161);
+  assert.deepEqual(duties[first].publication,'new');
+  assert.equal(duties[first].acknowledged,false);
+  assert.equal(duties['2027-01-01'].acknowledged,false);
+  assert.match(duties['2027-01-01'].periods[0].instruction,/Meet in the hall/);
+  assert.deepEqual(Object.values(duties).filter(d=>d.acknowledged).map(d=>d.publication),['p80','p160']);
+  assert.equal(Object.values(duties).filter(d=>d.periods[0].instruction).length,2);
+  count = 0;
+  assert.deepEqual(ownDuties(sql,days,directory[0].email,[...directory,directory[0]]),{});
+  assert.deepEqual(ownDuties(sql,{...days,visibility:{}},directory[0].email,directory),{});
+  assert.equal(count,0);
+});
+
+test('hidden snapshots remain private and their instructions survive a draft change and reveal', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql = { exec:(q,...args) => db.prepare(q).all(...args) };
+  setupDispatch(sql);
+  const directory = [{id:'a',email:'a@gsps.edu.sg'}];
+  const hidden = {...publication('p1',[rule]),visibility:{}};
+  carryAcknowledgements(sql,{},hidden);
+  carryAcknowledgements(sql,{},hidden);
+  const changed = {...hidden,customInstructions:[{...rule,text:'Later draft'}]};
+  carryAcknowledgements(sql,hidden,changed);
+  assert.deepEqual(ownDuties(sql,changed,directory[0].email,directory),{});
+  const visible = {...changed,visibility:{[date]:true}};
+  carryAcknowledgements(sql,changed,visible);
+  assert.equal(ownDuties(sql,visible,directory[0].email,directory)[date].periods[0].instruction,'SMC · Meet in the hall');
+});

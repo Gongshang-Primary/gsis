@@ -8,8 +8,8 @@ const mayManage = (data, user, date) =>
   ['admin', 'power'].includes(user.role) || !!data.onDuty?.[date]?.includes(user.email);
 
 // Never match a timetable name or an absence calendar alias.
-function staffLink(sql, user) {
-  const matches = contacts(sql).filter((row) => row.email === user.email);
+function staffLink(sql, user, profiles) {
+  const matches = (profiles ?? contacts(sql)).filter((row) => row.email === user.email);
   return matches.length === 1 ? matches[0].id : null;
 }
 function editable(day, row, starts, now) {
@@ -23,10 +23,10 @@ function editable(day, row, starts, now) {
 
 // Kept outside the editable document. People can release their own periods
 // without seeing hidden assignments, notes or another officer's absences.
-export function timetableAbsences(sql, data, user, now = Date.now()) {
+export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   const days = Object.values(data.days || {}).filter((day) => day.absences?.length);
   if (!days.length) return [];
-  const staff = staffLink(sql, user);
+  const staff = staffLink(sql, user, profiles);
   const starts = preferences(sql).timing.periodStarts;
   const result = [];
   for (const day of days) {
