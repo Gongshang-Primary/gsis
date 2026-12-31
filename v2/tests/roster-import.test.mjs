@@ -228,3 +228,59 @@ test('never save a partial range, silently skip a day, or accept a per day overr
     assert.deepEqual(previous,{days:{}});
   }
 });
+
+test('Closures preserve the original week, including an omitted first week, Monday and trailing Friday', () => {
+  for (const first of ['odd','even','single']) {
+    const source = selection(first);
+    const ids = [...staffIds];
+    for (const [i,day] of source.entries()) {
+      day.skip = i !== 6;
+      if (day.skip) day.rows = [];
+    }
+    const skipped = source.filter(day => day.skip).map(day => day.date);
+    const target = source[6].date;
+    const input = baselineRangeCommand(source,ids);
+    const before = structuredClone(input);
+    assert.equal(input.date,date);
+    assert.equal(input.week,first);
+    assert.equal(input.through,last);
+    assert.deepEqual(input.skipped,skipped);
+    assert.deepEqual(input.days.map(d => [d.date,d.week]),[
+      [target,first === 'single' ? first : first === 'odd' ? 'even' : 'odd'],
+    ]);
+    const previous = {days:{[date]:{schoolDay:false}},archive:[{date:last}],published:{[skipped[1]]:[]}};
+    const old = structuredClone(previous);
+    const [day] = buildBaselines(input,deploy,previous);
+    assert.equal(day.date,target);
+    assert.equal(day.lessons[0].subject,'Science');
+    assert.deepEqual(previous,old);
+    // The command is a detached review. Later form changes cannot affect it.
+    source[0].skip = false;
+    source[6].rows[0].subject = 'Changed';
+    ids[0] = 'Changed';
+    assert.deepEqual(input,before);
+    assert.throws(()=>buildBaselines(input,deploy,{runs:[{date:target}]}),/unused date/);
+  }
+});
+
+test('Only explicit ordered weekday skips can remove a date from an import', () => {
+  const source = selection();
+  for (const n of [0,3,5]) source[n].skip = true;
+  const input = baselineRangeCommand(source,staffIds);
+  assert.deepEqual(input.skipped,[date,'2099-01-08','2099-01-12']);
+  assert.deepEqual(buildBaselines(input,deploy).map(d=>d.date),source.filter(d=>!d.skip).map(d=>d.date));
+  for (const change of [
+    x=>delete x.skipped, x=>x.skipped=null, x=>x.skipped='2099-01-05', x=>x.skipped.reverse(),
+    x=>x.skipped[1]=date, x=>x.skipped[0]='2099-01-04', x=>x.skipped[1]='2099-01-10',
+    x=>x.skipped[2]='2099-01-19', x=>x.skipped[1]=x.days[1].date, x=>x.skipped[0]=[date],
+    x=>x.days[0].date=date, x=>x.days[3].week='odd', x=>x.days[1].skip=true,
+    x=>x.days.splice(3,1), x=>x.through='2099-01-19',
+    x=>{ x.days=[]; x.skipped=source.map(d=>d.date); },
+  ]) {
+    const bad = structuredClone(input);
+    change(bad);
+    assert.throws(()=>buildBaselines(bad,deploy));
+  }
+  assert.throws(()=>baselineRangeCommand(source.map(d=>({...d,skip:true})),staffIds),/at least one weekday/);
+  assert.throws(()=>buildBaselines({...command(),skipped:[date]},deploy),/import/);
+});

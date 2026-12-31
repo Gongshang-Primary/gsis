@@ -2,6 +2,7 @@ import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { apply, view } from './suite-roster.mjs';
 import { preferences } from './wa-settings.mjs';
+import { changeNotices } from './wa.mjs';
 
 // Internal notification targets must never be serialized into the HTTP response.
 export const reportAudience = Symbol('report audience');
@@ -71,6 +72,10 @@ export function reportAbsence(sql, user, body, revision) {
   const expected = input.cancel ? [] : input.id
     ? data.absenceCalendar.filter(row=>row.id===input.id)
     : data.absenceCalendar.slice(priorCount);
+  // Only first reports marked by the saved rule enter the WhatsApp outbox.
+  // Keep the fast path independent of timetable reads and external services.
+  if (!input.id && expected.some(row => row.leaveSchoolEarly === true))
+    changeNotices(sql,'roster',{onDuty:data.onDuty,absenceCalendar:expected},{},user.email,revision+1);
   sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',user.email,requestId,
     JSON.stringify({payload,expected}),revision+1);
   const audience=new Set([user.email]);

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { readRoster } from '../server/suite-roster-storage.mjs';
 
-test('First and second week import uses one authorised revision and keeps existing dates intact',t=>{
+function fixture(t) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   const sql={exec(query,...args){
@@ -31,6 +31,11 @@ test('First and second week import uses one authorised revision and keeps existi
       return response;
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   };
+  return {admin,db,sql,save,data,days,date,through};
+}
+
+test('First and second week import uses one authorised revision and keeps existing dates intact',t=>{
+  const {admin,db,sql,save,data,days,date,through}=fixture(t);
   assert.throws(()=>save({role:'user',email:'user@gsps.edu.sg'}),{status:403});
   data.deployRevision=2;
   assert.throws(()=>save(),/Deploy changed/);
@@ -58,4 +63,41 @@ test('First and second week import uses one authorised revision and keeps existi
   const history=sql.exec('SELECT action FROM suite_history');
   assert.equal(history.length,1);
   assert.match(history[0].action,/2027-01-08 to 2027-01-11 · odd/);
+});
+
+test('An explicit closure range saves only included weekdays and never overwrites an existing start date',t=>{
+  const {admin,db,sql,save,data,days,date,through}=fixture(t);
+  save();
+  const prior=readRoster(sql);
+  const included=['2027-01-12','2027-01-14'];
+  const skipped=[date,through,'2027-01-13','2027-01-15'];
+  const command=data.importBaseline;
+  Object.assign(command,{
+    through:'2027-01-15',skipped,days:included.map(date=>({...days[1],date})),
+  });
+  const attempt=()=>save(admin,1);
+  assert.throws(()=>save({role:'user',email:'user@gsps.edu.sg'},1),{status:403});
+  command.skipped=skipped.slice(1);
+  assert.throws(attempt,/each weekday/);
+  command.skipped=skipped;
+  command.days[1].week='odd';
+  assert.throws(attempt,/week/);
+  command.days[1].week='even';
+  db.exec("CREATE TRIGGER stop BEFORE INSERT ON suite_roster_data WHEN NEW.part='day/2027-01-14' BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  assert.throws(attempt,/interrupted/);
+  db.exec('DROP TRIGGER stop');
+  assert.deepEqual(readRoster(sql),prior);
+  assert.equal(sql.exec('SELECT * FROM suite_history').length,1);
+  assert.equal(attempt().revision,2);
+  const current=readRoster(sql);
+  assert.deepEqual(Object.keys(current.days).sort(),[date,through,...included]);
+  for (const d of included) {
+    assert.equal(current.days[d].lessons[0].subject,'EL');
+    delete current.days[d];
+  }
+  assert.deepEqual(current,prior);
+  const history=sql.exec('SELECT action FROM suite_history ORDER BY revision');
+  assert.equal(history.length,2);
+  assert.equal(history[1].action,
+    'Imported aSc timetable 2027-01-08 to 2027-01-15 · odd · Skipped ' + skipped.join(', '));
 });

@@ -73,8 +73,16 @@ function summary(values) {
 export const rowKey = (r) =>
   JSON.stringify([r.period, r.subject, r.className, r.venue || '', r.coverStaffId]);
 const keyFor = (...parts) => parts.map((x) => encodeURIComponent(String(x))).join(':');
+// The report command appends new rows, edits in place and removes cancellations.
+// Only a new report can trigger the information notice.
+function addedLse(data, previous) {
+  const rows = data.absenceCalendar, count = previous.absenceCalendar?.length || 0;
+  if (!rows || rows.length <= count) return [];
+  return rows.slice(count).filter(row => row.leaveSchoolEarly === true);
+}
 export function rosterChangeDates(data, previous, today) {
   const dates = new Set();
+  for (const row of addedLse(data, previous)) if (row.date >= today) dates.add(row.date);
   const latest = new Map((data.archive || []).map((r) => [r.date, r.id]));
   const prior = new Map((previous.archive || []).map((r) => [r.date, r.id]));
   for (const date of Object.keys(data.days || {})) {
@@ -89,13 +97,26 @@ export function rosterChangeDates(data, previous, today) {
   return [...dates].sort();
 }
 
-export function noticeDirectory(contacts) {
-  const records =
+function directoryRows(contacts) {
+  return (
     contacts instanceof Map
       ? [...contacts].map(([id, p]) => ({ id, ...p }))
       : Array.isArray(contacts)
         ? contacts
-        : Object.entries(contacts || {}).map(([id, p]) => ({ id, ...p }));
+        : Object.entries(contacts || {}).map(([id, p]) => ({ id, ...p })));
+}
+// An absent teacher needs one active Contacts identity, but no mobile.
+// Mobile verification remains mandatory for every recipient.
+export function lseTeacher(contacts, address) {
+  const matches = directoryRows(contacts).filter(p => p && p.status !== 'Inactive' &&
+    ![false, 'N'].includes(p.active) && email(p.email || p.emails?.gsps) === email(address));
+  if (!address || matches.length !== 1) return null;
+  const [person] = matches;
+  const id = person.staffId || person.id, name = clean(person.ttbName || person.name || person.statutoryName);
+  return id && name ? { id, name } : null;
+}
+export function noticeDirectory(contacts) {
+  const records = directoryRows(contacts);
   const byStaff = new Map(),
     byEmail = new Map(),
     byMobile = new Map();
@@ -179,7 +200,7 @@ function context(o) {
     if (used.has(key)) return;
     const quiet = clock >= 1290 || clock < 345;
     const dueAt =
-      quiet && !options.urgent
+      quiet && !options.urgent && !options.lse?.reportId
         ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute
         : now;
     const expiresAt = options.expiresAt ?? start + 1440 * minute;
@@ -199,6 +220,7 @@ function context(o) {
       dueAt,
       expiresAt,
       urgent: !!options.urgent,
+      ...(options.lse ? { lse: options.lse } : {}),
 
       ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
       ...(options.ackStaffId
@@ -341,6 +363,19 @@ function currentDay(c) {
     ' still need cover.';
   return { rows, health, totals, open, low: capacity.usable ? low : [] };
 }
+function reportedLse(c, options) {
+  if (c.date < c.today) return;
+  for (const row of addedLse(c.data, c.previous)) {
+    if (row.date !== c.date) continue;
+    const teacher = lseTeacher(options.contacts, row.email);
+    if (!teacher) {
+      options.onBlocked?.({ date:c.date, templateKey:'lse_notice', reason:'Check the teacher in Contacts.' });
+      continue;
+    }
+    c.smc('lse_notice', { absent_teacher_name: teacher.name }, 'lse:' + teacher.id,
+      { lse: { reportId:row.id, staffId:teacher.id } });
+  }
+}
 function rosterChange(c) {
   const { day, previous, date, now, start, today, clock, smc, link, starts } = c;
   if (!day || date < today) return;
@@ -352,7 +387,11 @@ function rosterChange(c) {
     const staff = day.staff.find((p) => p.id === a.staff);
     if (old?.staff === a.staff && old.periods === a.periods && old.typeId === a.typeId) continue;
     if (a.typeId === 'lse') {
-      if (!old && staff) smc('lse_notice', { absent_teacher_name: staff.name }, 'lse:' + a.staff);
+      // Calendar reports use their first save, even if no timetable exists.
+      // A later confirmation must never trigger a second notice or an emergency.
+      if (!old && staff && !a.lseReportId)
+        smc('lse_notice', { absent_teacher_name: staff.name }, 'lse:' + a.staff,
+          { lse: { absenceId:a.id, staffId:a.staff } });
       continue;
     }
     if (date !== today) continue;
@@ -715,6 +754,7 @@ export function rosterNotices(options) {
     )
       publication(c, options);
 
+    reportedLse(c, options);
     rosterChange(c);
   } else throw Error('Unknown roster notification mode.');
   return c.jobs;

@@ -20,10 +20,11 @@ export function validateAbsenceTypes(types) {
   if (!Array.isArray(types) || types.length > 80) throw Error('Use up to 80 absence types.');
   const ids = new Set(), names = new Set();
   for (const t of types) {
-    if (!fields(t, ['id','label','allowSelectAll','todayOnly','allowedPeriods','afterMinutes','minStartMinutes']) ||
+    if (!fields(t, ['id','label','allowSelectAll','todayOnly','allowedPeriods','afterMinutes','minStartMinutes','leaveSchoolEarly']) ||
       !validId(t.id) || ids.has(t.id) || !named(t.label, 100) || names.has(t.label.toLowerCase()))
       throw Error('Give each absence type a unique name.');
     if (typeof t.todayOnly !== 'boolean' || typeof t.allowSelectAll !== 'boolean' ||
+      (Object.hasOwn(t,'leaveSchoolEarly') && typeof t.leaveSchoolEarly !== 'boolean') ||
       !minute(t.afterMinutes) || !minute(t.minStartMinutes) ||
       !(t.allowedPeriods === null || picks(t.allowedPeriods, periods)))
       throw Error('Check times and allowed periods for ' + t.label + '.');
@@ -52,7 +53,9 @@ export function validateAbsenceType(types = [], input, starts, now = Date.now())
     if (!Array.isArray(input.periods) || !input.periods.length || !input.periods.every(p => allowed.includes(p)))
       throw Error('Select permitted periods for ' + type.label + '.');
   }
-  return { typeId: type.id, typeLabel: type.label };
+  // Snapshot the administrator's choice at submission. Labels and IDs are editable.
+  return { typeId: type.id, typeLabel: type.label,
+    ...(type.leaveSchoolEarly === true ? { leaveSchoolEarly:true } : {}) };
 }
 
 export function validateRecess(recess) {
@@ -202,7 +205,10 @@ function typeEditor(host, types, starts, submit) {
       details.append(el('summary','Timing and selection rules'), inputs,
         el('p','Select allowed periods. Times are in Singapore time.', 'hint'),
         periodGrid(starts,t.allowedPeriods ?? periods,v => { t.allowedPeriods = v.length === 17 ? null : v; }));
-      card.append(row,details);
+      card.append(row);
+      control(card,'Leave School Early (LSE) · inform duty SMC on first report','checkbox',
+        t.leaveSchoolEarly === true,v => { t.leaveSchoolEarly = v; });
+      card.append(details);
       list.append(card);
     });
   }

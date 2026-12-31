@@ -4,6 +4,7 @@ import { updateChoice, dutyEditor, openingBalances, statistics, availability, me
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
 import { freezeStarted } from './suite-roster-policy.js';
+import { lseNotices } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
@@ -752,7 +753,7 @@ export function mount(root, ctx) {
   }
   async function reviewMessages(targetDate) {
     try {
-      const { messages, publication, enabled } = await ctx.whatsapp('dailyNotices', {
+      const { messages, publication, enabled, knownRelease } = await ctx.whatsapp('dailyNotices', {
         date: targetDate,
       });
       if (tab !== 'Notify' || date !== targetDate || destroyed) return;
@@ -765,14 +766,38 @@ export function mount(root, ctx) {
             : 'Dispatch is off. Published duties only.',
         ),
       );
+      const reviews = messages.flatMap(item => item.review ? [item.review] : []);
+      if (reviews.length) {
+        dialog.add(button('Review unsent changes (' + reviews.length + ')', () => {
+          const confirm = modal('Review WhatsApp changes', true);
+          const requestId = id();
+          const details = el('div', null, 'daily-messages');
+          for (const row of reviews) {
+            const item = el('div');
+            item.append(el('strong', row.name + ' · ' + row.recipient), el('span', row.summary));
+            details.append(item);
+          }
+          confirm.add(el('p', targetDate + ' · Only unsent changes. Check each recipient and cancellation.'), details);
+          confirm.submit('Queue ' + reviews.length + ' WhatsApp ' + (reviews.length === 1 ? 'message' : 'messages'), async () => {
+            const result = await ctx.whatsapp('dailyBatch', { date:targetDate, publication, reviews, requestId });
+            dialog.close();
+            ctx.status('Queued ' + result.queued + '. Check WhatsApp status for delivery.');
+          });
+          confirm.show();
+        }, 'primary'));
+      } else if (knownRelease === false) {
+        dialog.add(el('p', 'Earlier release history is incomplete. Review each teacher separately.', 'hint'));
+      }
       const list = el('div', null, 'daily-messages');
       if (!messages.length) list.append(el('p', 'No relief teachers assigned.'));
       for (const item of messages) {
         const row = el('div');
-        const status = item.acknowledged ? 'Acknowledged' : 'Awaiting acknowledgement';
+        const status = !item.periods.length ? 'No remaining duties'
+          : item.acknowledged ? 'Acknowledged' : 'Awaiting acknowledgement';
+        const detail = item.summary || item.periods.join(', ');
         row.append(
           el('strong', item.name + ' ' + item.recipient),
-          el('span', item.periods.join(', ')),
+          el('span', detail),
           el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
         );
         if (item.canSend)
@@ -782,7 +807,7 @@ export function mount(root, ctx) {
               const requestId = id();
               confirm.add(
                 el('p', item.name + ' · ' + item.recipient),
-                el('p', targetDate + ' · ' + item.periods.join(', ')),
+                el('p', targetDate + ' · ' + detail),
                 el(
                   'p',
                   'Previous status · ' +
@@ -797,6 +822,7 @@ export function mount(root, ctx) {
                   staff: item.id,
                   status: item.status,
                   recipient: item.recipient,
+                  reviewId: item.reviewId,
                   requestId,
                 });
                 dialog.close();
@@ -1273,6 +1299,8 @@ export function mount(root, ctx) {
     if (tab === 'Notify') {
       if (!offline && visible() && canPublish())
         ui.tools.append(button('WhatsApp status', () => reviewMessages(date)));
+      const notice = lseNotices(ctx, day);
+      if (notice) ui.tools.append(notice);
       notifySummary(ui, rows, ctx.data.published?.[date]);
       ui.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {

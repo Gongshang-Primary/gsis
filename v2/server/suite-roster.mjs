@@ -1,7 +1,7 @@
 import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
-import { previewRelief } from '../public/roster-confirm.js';
+import { previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted } from '../public/suite-roster-policy.js';
@@ -410,6 +410,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
   validate(next, previous, user, periodStarts);
+  protectLse(previous, next);
   const release = next.archive?.[previous.archive?.length || 0];
   if (release) {
     const day = next.days[release.date];

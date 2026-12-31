@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { buildBaseline } from '../public/roster-import.js';
+import { buildBaselines } from '../public/roster-import.js';
 
 const require = createRequire(import.meta.url);
 const JSZip = require('../../roster-update/public/jszip.min.js');
@@ -36,10 +36,13 @@ async function workbook() {
 async function baseline(page) {
   const errors = [];
   const saves = [];
+  const data = {days:{}};
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('store', command => {
     saves.push(command);
-    return buildBaseline(command.importBaseline, staff);
+    const batch = buildBaselines(command.importBaseline, staff, data);
+    for (const day of batch) data.days[day.date] = day;
+    return data;
   });
   // Intercept all traffic, including the dynamically loaded classic readers.
   await page.route('**/*', async route => {
@@ -54,7 +57,7 @@ async function baseline(page) {
         '<script type="module">import {mount} from "./suite-roster.js";' +
         'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:7,staff:' +
         JSON.stringify(staff) + '},status:msg=>{document.title=msg},save:async command=>{' +
-        'const day=await window.store(command);ctx.data={days:{[day.date]:day}};ctx.revision++}};' +
+        'ctx.data=await window.store(command);ctx.revision++}};' +
         'mount(document.querySelector("main"),ctx);</script>',
     });
     if (pathname === '/favicon.ico') return route.fulfill({status:204});
@@ -126,5 +129,53 @@ test('aSc Excel odd/even import invalidates the preview if the week changes', as
   expect(saves).toHaveLength(1);
   expect(saves[0].importBaseline.week).toBe('even');
   expect(saves[0].importBaseline.lessons[0].subject).toBe('Art');
+  expect(errors).toEqual([]);
+});
+
+test('aSc range can skip a used start and a whole week. Changing a closure requires a new preview', async ({page}) => {
+  const {dialog,click,saves,errors,file} = await baseline(page);
+  const book = {name:'summary.xlsx',mimeType:'application/octet-stream',buffer:await workbook()};
+  const load = async () => {
+    await file.setInputFiles(book);
+    await click('Match identical names');
+    await dialog.getByLabel('Timetable week').selectOption('odd');
+  };
+  const confirm = dialog.getByRole('checkbox',{name:/I checked/});
+  await load();
+  await click('Preview lessons');
+  await confirm.check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  await click('Import aSc');
+  await load();
+  await dialog.getByLabel('Through date').selectOption('2099-01-12');
+  const included = dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox');
+  await expect(included).toHaveCount(6);
+  for (const box of await included.all()) await expect(box).toBeChecked();
+  await click('Preview lessons');
+  await expect(dialog.getByRole('alert')).toHaveText(/unused date/);
+  const skipped = ['05','06','07','08','09'].map(n=>'2099-01-'+n);
+  for (const d of skipped) await dialog.getByRole('checkbox',{name:new RegExp('Include .*'+d)}).uncheck();
+  await click('Preview lessons');
+  await expect(dialog.getByText('Art',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('Skipped · '+skipped.join(', '))).toBeVisible();
+  await confirm.check();
+  await included.last().uncheck();
+  await expect(confirm).toHaveCount(0);
+  await click('Preview lessons');
+  await expect(dialog.getByRole('alert')).toHaveText(/at least one weekday/);
+  await included.last().check();
+  await click('Save timetable');
+  expect(saves).toHaveLength(1);
+  await click('Preview lessons');
+  await confirm.check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toHaveLength(2);
+  const command = saves[1].importBaseline;
+  expect(command.skipped).toEqual(skipped);
+  expect(command.date).toBe(date);
+  expect(command.week).toBe('odd');
+  expect(command.days.map(d=>[d.date,d.week,d.lessons[0].subject])).toEqual([['2099-01-12','even','Art']]);
   expect(errors).toEqual([]);
 });

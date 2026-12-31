@@ -34,6 +34,22 @@ async function open(page, role, suffix) {
       },
       async save(data) { window.writes.push(data); ctx.data = data; },
     };
+    if (role === 'admin' && location.hash === '#dailyNotify') {
+      ctx.data.visibility = {[date]:true};
+      ctx.data.published = {[date]:[]};
+      ctx.data.absenceCalendar = [{date,email:'example@gsps.edu.sg',leaveSchoolEarly:true}];
+      ctx.absenceContacts = [{id:'a',email:'example@gsps.edu.sg',name:'Example A'}];
+      const summary = 'Cancelled P2 Art 3A';
+      const review = {staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary};
+      ctx.whatsapp = async (op,body) => {
+        if (op === 'dailyNotices') return { enabled:true, publication:'release', knownRelease:true,
+          messages:[{id:'b',name:review.name,recipient:review.recipient,summary,review,
+            periods:[],canSend:true,status:'No send recorded'},
+          {id:'c',name:'Example C',recipient:'•••• 1111',periods:['P2 Art 3A'],canSend:false,status:'uncertain'}]};
+        window.writes.push({op,body});
+        return {queued:1};
+      };
+    }
     mount(document.querySelector('main'),ctx);
   },{date,role});
   return errors;
@@ -89,5 +105,25 @@ test('Staff can search the released timetable and no draft controls or prior res
   await expect(page.getByText('No published timetable for this date.')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('Studio');
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Daily Notify reviews only unsent changes, including the last cancelled duty', async ({page}) => {
+  await page.setViewportSize({width:375,height:780});
+  const errors = await open(page,'admin','#dailyNotify');
+  await expect(page.locator('[data-lse-notices]')).toContainText('Example A');
+  const click = name => page.getByRole('button',{name,exact:true}).click();
+  await click('WhatsApp status');
+  await click('Review unsent changes (1)');
+  const review = page.getByRole('dialog',{name:'Review WhatsApp changes'});
+  await expect(review).toContainText('Cancelled P2 Art 3A');
+  await expect(review).not.toContainText('Example C');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await click('Queue 1 WhatsApp message');
+  await expect(page.locator('output')).toContainText('Queued 1');
+  expect(await page.evaluate(()=>window.writes)).toEqual([{
+    op:'dailyBatch',body:{date,publication:'release',requestId:expect.any(String),
+      reviews:[{staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary:'Cancelled P2 Art 3A'}]},
+  }]);
   expect(errors).toEqual([]);
 });

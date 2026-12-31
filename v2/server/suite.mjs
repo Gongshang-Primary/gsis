@@ -351,7 +351,8 @@ export class Suite {
         app === 'roster' && body.data.importBaseline
           ? 'Imported aSc timetable ' + body.data.importBaseline.date +
             (body.data.importBaseline.through ? ' to ' + body.data.importBaseline.through : '') +
-            ' · ' + body.data.importBaseline.week
+            ' · ' + body.data.importBaseline.week +
+            (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
         : app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id

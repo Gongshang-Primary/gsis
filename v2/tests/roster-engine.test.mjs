@@ -72,6 +72,23 @@ test('AL04 and AL05 enforce all daily limits. Exact BLK interrupts a run but sti
   assert.equal(deriveDemands([{...lessons[0],subject:'PD2'}],absences,policy).length,0);
 });
 
+for (const [label, options] of [
+  ['daily ad hoc without weekly R', {group:'dailyAdhoc',dateActive:true,weekly:undefined}],
+  ['timetabled SRE with spare weekly R', {group:'SRE',busy:[9],quota:6}],
+]) {
+  test(`AL04 ${label} uses the layer default of three relief periods`, ()=>{
+    const s=snapshot([person('A',options)],[1,3,5,7]);
+    const policy=defaultPolicy();
+    const layer=policy.layers.find(l=>l.groups.includes(options.group));
+    assert.deepEqual([layer.maxTotal,layer.maxRelief,layer.maxConsecutive],[8,3,5]);
+    const result=runEngine(s,policy);
+    assert.equal(result.assignments.length,3);
+    assert.equal(result.unresolved.length,1);
+    layer.maxRelief=4;
+    assert.equal(runEngine(s,policy).assignments.length,4);
+  });
+}
+
 test('AL06 manual anchor and partial continuity cannot be split by a lower layer', ()=>{
   const s=snapshot([person('A',{group:'FAJT',available:[1]}),person('B')],[1,2],'FORM');
   s.assignments=[fixed(s.demands[0],'A')];

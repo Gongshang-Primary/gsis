@@ -152,6 +152,20 @@ export function writeRoster(sql, data, source = null) {
   }
 }
 
+// Read exactly one immutable publication for Daily Notify. Never assume that
+// the preceding archive entry was visible to teachers.
+export function visiblePredecessor(sql,date,publication) {
+  const [edge] = sql.exec('SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?', publication, date);
+  if (!edge) return undefined;
+  if (!edge.prior) return [];
+  const rows = new Map(), key = 'snapshot/' + edge.prior;
+  readChunks(sql, rows, [key]);
+  const prior = JSON.parse(rows.get(key)?.join('') || 'null');
+  if (prior?.id !== edge.prior || prior.date !== date || !Array.isArray(prior.rows))
+    throw Error('Check the previous visible publication before messaging.');
+  return prior.rows;
+}
+
 // Alarms only need the current day, the next configured day and publication identity.
 // Read older manifests normally until their next save writes the lightweight index.
 export function noticeRoster(sql, from, until, headersOnly = false) {

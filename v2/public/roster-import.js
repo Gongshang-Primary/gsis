@@ -111,10 +111,14 @@ export function baselineCommand(date, week, staffIds, rows) {
   return { date, week, staffIds:[...staffIds], lessons };
 }
 
+function usedDate(data,date) {
+  return Object.hasOwn(data.days || {}, date) || Object.hasOwn(data.published || {}, date) ||
+    data.archive?.some(r => r.date === date) || data.runs?.some(r => r.date === date);
+}
+
 export function checkImportDate(data, date) {
   const i = weekday(date);
-  requireThat(!Object.hasOwn(data.days || {}, date) && !Object.hasOwn(data.published || {}, date) &&
-    !data.archive?.some(r => r.date === date) && !data.runs?.some(r => r.date === date),
+  requireThat(!usedDate(data,date),
     date + ' already has a timetable or history. Choose an unused date.');
   return days[i];
 }
@@ -138,11 +142,15 @@ export function baselineDates(date, through, week) {
 }
 
 export function baselineRangeCommand(selection, staffIds) {
-  requireThat(selection.length, 'Choose at least one weekday.');
-  const commands = selection.map(({date,week,rows}) => baselineCommand(date,week,staffIds,rows));
-  if (commands.length === 1) return commands[0];
-  const {date, week} = commands[0];
-  return { date, through:commands.at(-1).date, week, staffIds:[...staffIds],
+  const included = selection.filter(day => day.skip !== true);
+  requireThat(included.length, 'Choose at least one weekday.');
+  const commands = included.map(({date,week,rows}) => baselineCommand(date,week,staffIds,rows));
+  if (selection.length === 1) return commands[0];
+  // Preserve the original calendar span, even when the entire first week closes.
+  const {date, week} = selection[0];
+  const skipped = selection.filter(day => day.skip === true).map(day => day.date);
+  return { date, through:selection.at(-1).date, week, staffIds:[...staffIds],
+    ...(skipped.length ? {skipped} : {}),
     days:commands.map(({date,week,lessons}) => ({date,week,lessons})) };
 }
 
@@ -151,11 +159,21 @@ export function buildBaselines(input, deployStaff, previous = {}) {
   const { date, through, week, staffIds } = input || {};
   let commands = [input];
   if (input && Object.hasOwn(input,'days')) {
-    requireThat(fields(input,['date','through','week','staffIds','days']) && Array.isArray(input.days),
+    requireThat(fields(input,['date','through','week','staffIds','days','skipped']) && Array.isArray(input.days),
       'Check the timetable range.');
-    const expected = baselineDates(date,through,week);
-    requireThat(expected.length > 1 && input.days.length === expected.length,
-      'Include each weekday in the range exactly once.');
+    const span = baselineDates(date,through,week);
+    const {skipped = []} = input;
+    requireThat(Array.isArray(skipped) && skipped.length < span.length,
+      'Choose at least one weekday. Check the skipped dates.');
+    // A sorted, explicit list disallows duplicates, weekends and out of range skips.
+    let i = 0;
+    const expected = span.filter(day => {
+      if (day.date !== skipped[i]) return true;
+      i++;
+      return false;
+    });
+    requireThat(i === skipped.length && span.length > 1 && input.days.length === expected.length,
+      'Include or skip each weekday in the range exactly once.');
     commands = expected.map(({date,week},i) => {
       const day = input.days[i];
       requireThat(fields(day,['date','week','lessons']) && day.date === date && day.week === week,
@@ -354,12 +372,14 @@ export function importRoster(ctx, date, render) {
   const deployRevision = ctx.quotaInputs?.revision ?? null;
   let label;
   try {
-    label = checkImportDate(ctx.data, date) + ' · ' + date;
+    label = days[weekday(date)] + ' · ' + date;
     requireThat(staff?.length, 'Publish a Deploy plan with staff before importing.');
   } catch (error) {
     dialog.error.textContent = error.message;
     return dialog.show();
   }
+  if (usedDate(ctx.data,date))
+    dialog.error.textContent = date + ' is in use. Choose an unused date or skip this date in a range.';
   dialog.add(el('strong', label),
     el('p', 'Choose a Teachers Summary export up to 8 MB. The file stays on your device.', 'hint'));
   const source = dialog.field('Teachers Summary', '', 'file');
@@ -396,24 +416,51 @@ export function importRoster(ctx, date, render) {
     }
     const range = el('div',null,'toolbar');
     range.append('Through', through, 'First week', week);
+    const include = el('div',null,'toolbar');
+    include.setAttribute('role','group');
+    include.setAttribute('aria-label','Weekdays to import');
+    const skipped = new Set();
+    const shortDate = new Intl.DateTimeFormat('en-SG',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
     const fixes = el('div');
     const links = el('details');
     links.open = true;
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
-    form.append(range, el('p','All weekdays must be unused. Weekends are skipped.' +
-      (single ? '' : ' The week switches on Monday.'),'hint'), links, fixes);
+    form.append(range, el('p','Uncheck holidays, closures and dates in use. Weekends are skipped.' +
+      (single ? '' : ' The week switches on Monday, even if closed.'),'hint'), include, links, fixes);
     const selected = linkStaff(links, names, staff, clear);
     let selection;
     function chooseWeek() {
       clear();
       fixes.replaceChildren();
+      include.replaceChildren();
       selection = null;
-      if (!week.value) return;
       try {
-        const dates = baselineDates(date,through.value,week.value);
-        for (const day of dates) checkImportDate(ctx.data,day.date);
-        selection = dates.map(d => ({...d, rows:baselineRows(model,d.date,d.week)}));
-        for (const day of selection) missingLabels(fixes, day.rows, names, clear, day.date);
+        const dates = baselineDates(date,through.value,week.value || 'single');
+        for (const day of dates) {
+          day.skip = skipped.has(day.date);
+          const labels = el('div');
+          if (week.value) {
+            day.rows = baselineRows(model,day.date,day.week);
+            missingLabels(labels, day.rows, names, clear, day.date);
+            labels.hidden = day.skip;
+            fixes.append(labels);
+          }
+          if (dates.length === 1 && !day.skip) continue;
+          const choice = el('label',null,'check'), box = el('input');
+          box.type = 'checkbox';
+          box.checked = !day.skip;
+          const used = usedDate(ctx.data,day.date) ? ' · In use' : '';
+          box.setAttribute('aria-label','Include ' + days[weekday(day.date)] + ' ' + day.date + used);
+          choice.append(box,shortDate.format(new Date(day.date)) + used);
+          box.onchange = () => {
+            clear();
+            day.skip = labels.hidden = !box.checked;
+            if (day.skip) skipped.add(day.date);
+            else skipped.delete(day.date);
+          };
+          include.append(choice);
+        }
+        if (week.value) selection = dates;
       } catch (error) {
         dialog.error.textContent = error.message;
       }
@@ -430,12 +477,14 @@ export function importRoster(ctx, date, render) {
       try {
         const command = baselineRangeCommand(selection,selected());
         const dates = buildBaselines(command,staff,ctx.data);
-        const header = previewLessons(preview,dates,selection,names);
+        const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names);
+        if (command.skipped) preview.append(el('p','Skipped · ' + command.skipped.join(', ')));
         const check = el('label', null, 'check');
         confirmed = el('input');
         confirmed.type = 'checkbox';
         const when = command.through ? date + ' through ' + command.through : label;
-        check.append(confirmed, 'I checked the dates, teacher links and lessons for ' + when + '.');
+        const checked = command.skipped ? 'dates, skips' : 'dates';
+        check.append(confirmed, 'I checked the ' + checked + ', teacher links and lessons for ' + when + '.');
         preview.append(el('p', 'Set availability and weekly R before allocating relief. This import does not publish.', 'hint'), check);
         reviewed = command;
         links.open = dates.length > 1;
