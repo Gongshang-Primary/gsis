@@ -165,16 +165,19 @@ const roster = {
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
       'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
-        'Set the first date. Choose On duty SMC or Edit dates for an existing entry.',
-        'Search for each officer by name and check the school email. Remove any officer who should no longer cover that date.',
-        'For one day, keep Through date equal to the first date. For a range, confirm every date should have this same team, including weekends.',
-        'Select Save changes. Check the team on the first and last dates and any date where the team had previously differed.'
+        'Choose On duty SMC. To change an existing team, use Edit dates beside its first date.',
+        'Search for each officer and check the school email. Reuse a duty team copies the officers from a saved date. Check the names before you continue.',
+        'Set Start date and End date. Both dates count. Use the same date twice for one day. Select Weekdays only to leave out Saturdays and Sundays.',
+        'Enter school closures under Skip dates in YYYY-MM-DD format. Separate the dates with commas or new lines. Skipped dates keep their existing teams.',
+        'Open Review dates and check the list. Changes to the team or dates require confirmation again. If another team is already assigned, check that date separately.',
+        'Confirm and select Save changes. Each date is saved separately. Start the next team on its own first day. To shorten an existing period, clear the officers on the dates they no longer cover.'
       ], ['A Power User can arrange duty access. The Power User role alone does not give daily publishing rights.']),
     chapter('absence', 'Report, change or cancel an absence', staff, 'Roster › Report Absence',
       'Anyone signed in with their @gsps.edu.sg account can report their own absence, even without a timetable. The duty team reviews cover separately.', [
         'Check your school account and dates. Choose the absence type when prompted. Select each period you will be away, including free periods. When Roster can match your account, you cannot be picked to cover someone else during these periods.',
         'For example, select P1 and P3 if you are available for P2. Use Clear periods to start again. Check any warning about a report that already exists.',
         'Choose Save absence and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
+        'After a reload, use Check last save or My save receipts. Look for your save time and number. A save receipt confirms the report only. Check Manage my absences for the current entry before you submit again.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
       ], ['If you have permission to submit for someone else, check their school email before saving.']),
     chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Absences by date',
@@ -254,7 +257,9 @@ const roster = {
     chapter('notify', 'Publish relief and check delivery', duty, 'Roster › Daily Notify',
       'Publishing makes the selected timetable, relief assignments and allocation log visible to staff. Enabled alerts may also be queued.', [
         'Check the date, unfilled periods, deliberate no cover decisions and changes since the visible release. Review staff facing reasons.',
-        'Choose Publish. Read the date in the confirmation and confirm Publish. Check for Published · school visible.',
+        'Choose Publish and check the date. Use Changed duties and cancellations for corrections. All eligible teachers also includes unchanged duties that have no previous notice.',
+        'Choose Quiet to publish without release messages. Separate scheduled reminders keep their settings.',
+        'Select Review publication. Check the recipients and exclusions. Choose Publish and queue or Publish quietly. Verify the published day and the WhatsApp status. A queued notice still needs delivery.',
         'Open WhatsApp status. Confirm the recipients and correct missing or shared numbers in Contacts before sending. Review unsent changes includes eligible additions and cancellations.',
         'If a correction is needed, amend the working day and publish again. Review who is affected and check delivery status.'
       ], ['Hide roster hides the release inside Roster. Show roster restores the last publication. Unpublished edits remain private. Earlier downloads and shared Drive files can still be read.', 'If a delivery result is uncertain, verify it with the provider before retrying.']),

@@ -1,7 +1,7 @@
 import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
-import { previewRelief, protectLse } from '../public/roster-confirm.js';
+import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
@@ -20,7 +20,7 @@ const validReason = (text) => typeof text === 'string' && text.length <= 250 &&
 const mayRecord = (user, data, email, date) =>
   user.email === email || user.role === 'power' || canPublish(user, data, date);
 
-export function confirmRelief(command, previous, user, directory, starts, now = Date.now()) {
+export function confirmRelief(command, previous, user, directory, starts, now = Date.now(), reviewed) {
   const input = command.confirmRelief;
   requireThat(Object.keys(command).length === 1 && input?.confirmed === true &&
     typeof input.id === 'string' && validDate(input.date) &&
@@ -30,7 +30,11 @@ export function confirmRelief(command, previous, user, directory, starts, now = 
     'Only the assigned SMC or an administrator can confirm timetable relief.');
   const report = previous.absenceCalendar?.find((r) => r.id === input.id && r.date === input.date);
   const day = previous.days?.[input.date];
-  const { staff, selected, draft } = previewRelief(report, day, directory, starts, now);
+  const preview = previewRelief(report, day, directory, starts, now);
+  const { staff, selected, draft } = preview;
+  if (reviewed !== undefined)
+    requireThat(same(reviewed,confirmationReview(report,day,starts,preview)),
+      'The report or timetable changed. Review the latest report.');
   requireThat(input.staffId === staff.id && same(input.periods, selected),
     'The teacher or eligible periods changed. Review the report again.');
   return { ...previous, days: { ...previous.days, [input.date]: draft } };
@@ -674,6 +678,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     requireThat(
       /^[a-f0-9-]{36}$/.test(latest.id) &&
         !old.some((v) => v.id === latest.id) &&
+        (latest.noticeMode === undefined || (['quiet','changed','all'].includes(latest.noticeMode) &&
+          next.visibility?.[latest.date] === true)) &&
         new Date(latest.at).toISOString() === latest.at &&
         canPublish(user, previous, latest.date) &&
         days[latest.date] &&

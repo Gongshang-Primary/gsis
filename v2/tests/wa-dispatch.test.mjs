@@ -557,9 +557,41 @@ test('Queued morning and evening reports recheck the saved timetable before send
     if (status === 'empty') day.lessons = [];
     writeRoster(sql, data);
     let count = 0;
+    await dispatch(school, async () => { count++; return ok(); }, evening + 60000);
     await dispatch(school, async () => { count++; return ok(); }, morning + 60000);
     assert.equal(count, status === 'open' ? 2 : 0, status);
     assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_jobs WHERE status='cancelled'")[0].n,
       status === 'open' ? 0 : 2, status);
+  }
+});
+
+test('Queued final and missed allocation summaries stop on closure, correction or expiry', async t => {
+  for (const outcome of ['final','missed','gaps']) for (const state of ['closed','fresh','expired','replaced']) {
+    const {school,sql,call}=fixture(t);
+    school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+    await call(admin,'configure',{enabled:true});
+    const {date,data}=publication();
+    const at=Date.parse(date+'T06:30:00+08:00');
+    const day=data.days[date];
+    day.staff=[{id:'staff',name:'Sample',group:'EO',quota:'4',available:'0-16'}];
+    day.lessons=[{id:'m',teachers:['staff'],subject:'Math',periods:'3',className:'1A'}];
+    data.onDuty={[date]:[viewer.email]};
+    data.runs=outcome==='missed'?[]:[{id:'draft',date,at:new Date(at-60000).toISOString()}];
+    if (outcome==='gaps') day.absences=[{id:'a',staff:'staff',periods:'3'}];
+    const [job]=rosterNotices({date,now:at,mode:'scheduled',data,contacts:[
+      {id:'staff',name:'Sample',email:viewer.email,mobile:'80000000'},
+    ]});
+    assert.equal(job.templateKey,{final:'relief_final',missed:'smc_attention',gaps:'relief_manual_review'}[outcome]);
+    sql.exec("INSERT INTO wa_jobs (id,name,status,due,payload) VALUES (?,?,'queued',?,?)",
+      job.key,job.templateKey,job.dueAt,JSON.stringify(job));
+    if (state==='closed') day.schoolDay=false;
+    if (state==='replaced') {
+      if (outcome==='missed') data.runs.push({id:'draft',date,at:new Date(at-60000).toISOString()});
+      else day.absences=outcome==='gaps'?[]:[{id:'a',staff:'staff',periods:'3'}];
+    }
+    writeRoster(sql,data);
+    let count=0;
+    await dispatch(school, async()=>{count++;return ok();},at+(state==='expired'?30:1)*60000);
+    assert.equal(count,state==='fresh'?1:0,outcome+' '+state);
   }
 });

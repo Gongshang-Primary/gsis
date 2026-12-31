@@ -1,7 +1,8 @@
+import { pendingReceipt, clearReceipt } from './roster-reports.js';
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
-import { eligibleRelief, previewRelief } from './roster-confirm.js';
+import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
 
@@ -494,6 +495,34 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   head.append(labels);
   const freshness = el('div', null, 'ops-freshness');
   freshness.append(button('Refresh records', () => location.reload()));
+  if ((mine || report) && ctx.reportReceipts) {
+    const pending = pendingReceipt();
+    const receipts = button(pending ? 'Check last save' : 'My save receipts', async () => {
+      const dialog = modal('My save receipts');
+      const message = el('p','Checking saved reports…');
+      message.setAttribute('role','status');
+      dialog.add(message);
+      dialog.show();
+      try {
+        const {recent,matched} = await ctx.reportReceipts(pending);
+        message.textContent = pending
+          ? matched ? 'Last save confirmed · receipt ' + matched
+            : 'No matching receipt yet for this account. Check Manage my absences before submitting again.'
+          : recent.length ? 'Your latest saves, in Singapore time.' : 'No saved reports found for this account.';
+        if (matched) clearReceipt(pending);
+        if (recent.length) {
+          const list = el('ol');
+          const clock = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'medium'});
+          for (const row of recent) list.append(el('li',clock.format(row.at) + ' · ' + row.action + ' · Receipt ' + row.revision));
+          dialog.add(list);
+        }
+        dialog.add(el('p','A receipt confirms a save. Check Manage my absences for later edits and cancellations. The duty team confirms cover separately.'));
+      } catch {
+        message.textContent = 'Unable to check receipts. Reconnect and try again before submitting a second report.';
+      }
+    });
+    freshness.append(receipts);
+  }
   const body = el('div');
   body.dataset.opsBody = '';
   root.replaceChildren(head, freshness, body);
@@ -515,6 +544,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       return;
     }
     const { staff, selected, lessons } = preview;
+    const reviewed = confirmationReview(
+      ctx.data.absenceCalendar.find(item => item.id === row.id), ctx.data.days[row.date], starts, preview);
     const dialog = modal('Review timetable relief');
     dialog.add(
       el('strong', staff.name + ' · ' + dateText(row.date)),
@@ -529,7 +560,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
       await ctx.save({ confirmRelief: {
         id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
-      } });
+      } }, {reviewed});
       refresh();
       ctx.status('Timetable absence saved. Review Assign Relief for ' + row.date + '.');
     });

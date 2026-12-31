@@ -36,16 +36,35 @@ async function open(page, role, suffix) {
     };
     if (role === 'admin' && location.hash === '#dailyNotify') {
       ctx.data.visibility = {[date]:true};
-      ctx.data.published = {[date]:[]};
+      const external={id:'d',name:'External D',group:'Daily ad hoc',available:'1-12',quota:'4'};
+      day.staff.push(external);
+      ctx.adHocContacts=[external];
+      const rows=[{coverStaffId:'d',period:3,className:'5A',subject:'EL',cover:'External D'}];
+      ctx.data.published = {[date]:rows};
+      ctx.data.archive = [{id:'release',date,rows}];
+      ctx.manageDutyLink=async body=>{
+        window.writes.push({op:'private',body});
+        return {path:'/v2/roster/external#fixture'};
+      };
       ctx.data.absenceCalendar = [{date,email:'example@gsps.edu.sg',leaveSchoolEarly:true}];
       ctx.absenceContacts = [{id:'a',email:'example@gsps.edu.sg',name:'Example A'}];
       const summary = 'Cancelled P2 Art 3A';
       const review = {staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary};
       ctx.whatsapp = async (op,body) => {
+        if (op === 'publicationPreview') {
+          window.preview = body;
+          return {
+            release:{id:'review-id',noticeMode:body.mode}, messages:[review],
+            skipped:[{name:'Example C',reason:'Earlier notice · uncertain'}],
+          };
+        }
         if (op === 'dailyNotices') return { enabled:true, publication:'release', knownRelease:true,
           messages:[{id:'b',name:review.name,recipient:review.recipient,summary,review,
             periods:[],canSend:true,status:'No send recorded'},
-          {id:'c',name:'Example C',recipient:'•••• 1111',periods:['P2 Art 3A'],canSend:false,status:'uncertain'}]};
+          {id:'c',name:'Example C',recipient:'•••• 1111',periods:['P2 Art 3A'],canSend:false,status:'uncertain'},
+          {id:'a',name:'Example A',recipient:'•••• 2222',periods:['P4 Art 4A'],acknowledged:true,canSend:false,status:'accepted'},
+          {id:'d',name:'External D',recipient:'',periods:['P3 EL 5A'],canSend:false,needsPrivateLink:true,
+            problem:'No unique school login. Share Private duties on the duty date.',status:'No send recorded'}]};
         window.writes.push({op,body});
         return {queued:1};
       };
@@ -125,5 +144,69 @@ test('Daily Notify reviews only unsent changes, including the last cancelled dut
     op:'dailyBatch',body:{date,publication:'release',requestId:expect.any(String),
       reviews:[{staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary:'Cancelled P2 Art 3A'}]},
   }]);
+  expect(errors).toEqual([]);
+});
+
+for (const mode of ['changed','all','quiet']) {
+  test('Publish relief reviews ' + mode + ' on a phone before making anything visible', async ({page}) => {
+    await page.setViewportSize({width:360,height:780});
+    const errors = await open(page,'admin','#dailyNotify');
+    await page.getByRole('button',{name:'Publish',exact:true}).click();
+    const choose=page.getByRole('dialog',{name:'Publish relief'});
+    const audience=choose.getByLabel('WhatsApp for this publication');
+    await expect(audience).toHaveValue('changed');
+    await audience.selectOption(mode);
+    await choose.getByRole('button',{name:'Review publication'}).click();
+    const review=page.getByRole('dialog',{name:'Review publication'});
+    await expect(review).toContainText(date);
+    await expect(review).toContainText('editor names');
+    expect(await page.evaluate(()=>window.writes)).toEqual([]);
+    if (mode === 'quiet') {
+      await expect(review).toContainText('No WhatsApp');
+      expect(await page.evaluate(()=>window.preview)).toBeUndefined();
+    } else {
+      await expect(review).toContainText('Example B · •••• 9999');
+      await expect(review).toContainText('Cancelled P2 Art 3A');
+      await expect(review).toContainText('Earlier notice · uncertain');
+      expect(await page.evaluate(()=>window.preview)).toEqual({date,mode});
+    }
+    expect(await review.evaluate(d=>d.scrollWidth <= d.clientWidth+1)).toBe(true);
+    await review.getByRole('button',{name:mode==='quiet'?'Publish quietly':'Publish and queue 1'}).click();
+    await expect(review).toHaveCount(0);
+    const [saved]=await page.evaluate(()=>window.writes);
+    expect(saved.archive).toHaveLength(2);
+    expect(saved.archive[1]).toMatchObject({noticeMode:mode,date,id:mode==='quiet'?expect.any(String):'review-id'});
+    expect(JSON.stringify(saved)).not.toContain('9999');
+    expect(errors).toEqual([]);
+  });
+}
+
+test('Acknowledgement totals exclude cancellations and do not change under search. Private duties stay manual.', async ({page})=>{
+  await page.clock.setFixedTime(new Date(date+'T08:00:00+08:00'));
+  await page.setViewportSize({width:375,height:780});
+  const errors=await open(page,'admin','#dailyNotify');
+  await page.getByRole('button',{name:'WhatsApp status'}).click();
+  const dialog=page.getByRole('dialog',{name:'WhatsApp · '+date});
+  await expect(dialog).toContainText('1 of 3 acknowledged · 2 pending');
+  const search=dialog.getByRole('searchbox',{name:'Find a relief teacher'});
+  await search.fill('tern');
+  await expect(dialog).not.toContainText('Example B');
+  await expect(dialog).toContainText('1 of 3 acknowledged · 2 pending');
+  await expect(dialog).toContainText('Review unsent changes (1)');
+  await expect(dialog).toContainText('No unique school login');
+  await search.fill('');
+  await dialog.getByLabel('Show teachers').selectOption('pending');
+  await expect(dialog).not.toContainText('Example A');
+  await expect(dialog).not.toContainText('Example B');
+  await expect(dialog).toContainText('Example C');
+  await dialog.getByRole('button',{name:'Private duties'}).click();
+  const link=page.getByRole('dialog',{name:'Private duties · External D'});
+  await expect(link).toContainText('registered mobile number');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await link.getByRole('button',{name:'Create new link'}).click();
+  await expect(link.getByLabel('Private link')).toHaveValue('https://roster.test/v2/roster/external#fixture');
+  expect(await page.evaluate(()=>window.writes)).toEqual([
+    {op:'private',body:{action:'issue',date,staff:'d',publication:'release'}},
+  ]);
   expect(errors).toEqual([]);
 });

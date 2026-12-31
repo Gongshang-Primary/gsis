@@ -304,7 +304,7 @@ export function mount(root, ctx) {
   }
   function withReports(day) {
     if (offline) return day;
-    const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts);
+    const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
     return away.length ? { ...day, reportedAway: away } : day;
   }
   async function save(day, report, publication, defaults = false, clear, choice) {
@@ -339,7 +339,8 @@ export function mount(root, ctx) {
       next.published[day.date] = rows;
       (next.visibility ??= {})[day.date] = true;
       (next.archive ??= []).push({
-        id: id(),
+        id: publication.id,
+        noticeMode: publication.noticeMode,
         date: day.date,
         at: new Date().toISOString(),
         rows,
@@ -776,6 +777,71 @@ export function mount(root, ctx) {
       ),
     );
   }
+  function publishRelief(day) {
+    const target = day.date;
+    const check = () => requireThat(
+      !destroyed && date === target && canPublish(target) && JSON.stringify(day) === JSON.stringify(dayAt()),
+      'This day changed. Refresh and review relief again.',
+    );
+    const dialog = modal('Publish relief');
+    const choices = [
+      ['changed', 'Changed duties and cancellations'],
+      ['all', 'All eligible teachers'],
+      ['quiet', 'Quiet · no release notices'],
+    ];
+    const hint = el('p', '', 'hint');
+    const describe = mode => {
+      hint.textContent = {
+        changed:'Compare with the last roster staff could see. Include teachers who lost all cover.',
+        all:'Include unchanged duties with no notice recorded. Review resends individually in Daily Notify.',
+        quiet:'Staff can see the roster. Scheduled reminders and other alerts keep their settings.',
+      }[mode];
+    };
+    const label = el('label', 'WhatsApp for this publication');
+    const audience = pick(label.textContent, choices, target < today() ? 'quiet' : 'changed', describe);
+    describe(audience.value);
+    label.append(audience);
+    dialog.add(el('strong', target),label,hint);
+    dialog.submit('Review publication', async () => {
+      check();
+      const mode = audience.value;
+      const {release,messages,skipped} = mode === 'quiet'
+        ? {release:{id:id(),noticeMode:mode},messages:[],skipped:[]}
+        : await ctx.whatsapp('publicationPreview',{date:target,mode});
+      check();
+      requireThat(release?.noticeMode === mode && release.id && mode === audience.value,
+        'Your choice changed. Review the publication again.');
+      const review = modal('Review publication', true);
+      const count = messages.length;
+      review.add(
+        el('strong',target + ' · ' + audience.selectedOptions[0].text),
+        el('p','Staff will see the timetable, cover and allocation log, including editor names and reasons. Shared files remain accessible after hiding the roster.'),
+        el('strong', count ? count + (count === 1 ? ' WhatsApp message' : ' WhatsApp messages') : 'No WhatsApp notices for this release.'),
+      );
+      if (count || skipped.length) {
+        const list = el('div',null,'daily-messages');
+        for (const item of messages) {
+          const row = el('div');
+          row.append(el('strong',item.name + ' · ' + item.recipient),el('span',item.summary));
+          list.append(row);
+        }
+        if (skipped.length) list.append(el('h3','Excluded from this send'));
+        for (const item of skipped) {
+          const row = el('div');
+          row.append(el('strong',item.name),el('span',item.reason));
+          list.append(row);
+        }
+        review.add(list);
+      }
+      review.submit(count ? 'Publish and queue ' + count : 'Publish quietly', async () => {
+        check();
+        await save(day,null,release);
+        ctx.status('Published ' + target + (count ? ' · Queued ' + count + '. Check WhatsApp status for delivery.' : ' · No release notices.'));
+      });
+      review.show();
+    });
+    dialog.show();
+  }
   async function reviewMessages(targetDate) {
     try {
       const { messages, publication, enabled, knownRelease } = await ctx.whatsapp('dailyNotices', {
@@ -791,6 +857,10 @@ export function mount(root, ctx) {
             : 'Dispatch is off. Published duties only.',
         ),
       );
+      if (messages.some(item=>item.status === 'uncertain'))
+        dialog.add(el('p','Delivery is uncertain. Check with the provider before contacting that teacher again.', 'hint'));
+      if (messages.some(item=>item.status === 'cancelled'))
+        dialog.add(el('p','Cancelled notices stay off. Review the teacher and current duties before sending an individual message.', 'hint'));
       const reviews = messages.flatMap(item => item.review ? [item.review] : []);
       if (reviews.length) {
         dialog.add(button('Review unsent changes (' + reviews.length + ')', () => {
@@ -813,8 +883,20 @@ export function mount(root, ctx) {
       } else if (knownRelease === false) {
         dialog.add(el('p', 'Earlier release history is incomplete. Review each teacher separately.', 'hint'));
       }
+      const assigned = messages.filter(item=>item.periods.length);
+      const acknowledged = assigned.filter(item=>item.acknowledged).length;
+      if (assigned.length) {
+        const totals = acknowledged + ' of ' + assigned.length + ' acknowledged · ' +
+          (assigned.length - acknowledged) + ' pending';
+        const progress = el('progress');
+        progress.max = assigned.length;
+        progress.value = acknowledged;
+        progress.setAttribute('aria-label','Teacher acknowledgements');
+        progress.setAttribute('aria-valuetext',totals);
+        dialog.add(el('strong',totals),progress);
+      }
       const list = el('div', null, 'daily-messages');
-      if (!messages.length) list.append(el('p', 'No relief teachers assigned.'));
+      const entries = [];
       for (const item of messages) {
         const row = el('div');
         const status = !item.periods.length ? 'No remaining duties'
@@ -825,6 +907,12 @@ export function mount(root, ctx) {
           el('span', detail),
           el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
         );
+        if (item.needsPrivateLink && targetDate === today()) {
+          const person = ctx.data.days?.[targetDate]?.staff.find(p=>p.id === item.id);
+          const latest = ctx.data.archive?.findLast(r=>r.date===targetDate);
+          const action = person && latest?.id === publication && dutyLink(ctx,targetDate,person);
+          row.append(action || el('small','Refresh and check Manage ad hoc relief.'));
+        }
         if (item.canSend)
           row.append(
             button('Review message', () => {
@@ -837,7 +925,7 @@ export function mount(root, ctx) {
                   'p',
                   'Previous status · ' +
                     item.status +
-                    '. This sends one WhatsApp message. Only one manual send per teacher per publication.',
+                    '. This sends one WhatsApp message. Only one manual send for these duties.',
                 ),
               );
               confirm.submit('Send WhatsApp', async () => {
@@ -856,8 +944,22 @@ export function mount(root, ctx) {
               confirm.show();
             }),
           );
-        list.append(row);
+        entries.push({item,row});
       }
+      if (entries.length) {
+        const search = dialog.field('Find a relief teacher','','search');
+        const show = pick('Show teachers',[['all','All teachers'],['pending','Awaiting acknowledgement']]);
+        dialog.add(show,el('small','Filters change the list only. Totals and bulk review include all teachers.'));
+        const filter = () => {
+          const query = search.value.trim().toLowerCase();
+          const found = entries.filter(({item}) => String(item.name || '').toLowerCase().includes(query) &&
+            (show.value === 'all' || (item.periods.length && !item.acknowledged)));
+          list.replaceChildren(...found.map(entry=>entry.row));
+          if (!found.length) list.append(el('p','No matching teachers.'));
+        };
+        search.oninput = show.onchange = filter;
+        filter();
+      } else list.append(el('p','No relief teachers assigned.'));
       dialog.add(list);
       dialog.show();
     } catch (error) {
@@ -1529,22 +1631,7 @@ export function mount(root, ctx) {
         button('Copy day', () => copyDialog(ctx.data, day, save, admin && !offline)),
       );
     }
-    ui.tools.append(
-      ...(!offline && canPublish()
-        ? [
-            button('Publish', () =>
-              confirmAction(
-                'Publish relief',
-                'Show the timetable and relief assignments for ' +
-                  date +
-                  ' and its allocation log, including editor names and reasons, to school staff? Enabled WhatsApp alerts may be queued. Shared files remain accessible after hiding the roster.',
-                'Publish',
-                () => save(day, null, true),
-              ),
-            ),
-          ]
-        : []),
-    );
+    if (!offline && canPublish()) ui.tools.append(button('Publish', () => publishRelief(day)));
     if (!offline && canPublish() && ctx.data.published?.[date]) {
       const label = visible() ? 'Hide roster' : 'Show roster';
       ui.tools.append(
@@ -1552,8 +1639,8 @@ export function mount(root, ctx) {
           confirmAction(
             label,
             visible()
-              ? 'Hide this published date from school users? Existing Drive exports remain accessible.'
-              : 'Show the last published version to the school? Unpublished edits remain private.',
+              ? 'Hide this roster, cancel queued notices and revoke private links? Messages already in progress may arrive. Shared files remain accessible.'
+              : 'Show the last publication? Draft edits stay private. Cancelled notices will not restart.',
             label,
             async () => {
               const next = data();

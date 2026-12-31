@@ -1,0 +1,55 @@
+# Roster recovery and migration decision
+
+**Current scope**  This is a local rehearsal for the V2 school SQLite Durable Object. The legacy Google service remains the production writer until a separate, witnessed handover. A code deployment, green test or successful rehearsal grants no change of authority.
+
+Use [Roster workflows](ROSTER-UI.md), [the earlier comparison](ROSTER-PARITY.md) and [the operations audit](ROSTER_AUDIT.md) alongside this procedure.
+
+## Rehearse a V2 backup
+
+1. Assign a source custodian and an independent verifier. Identify the school object, build, revision, capture time in Singapore, retention policy and recovery point. Record the prefreeze totals from System Health and a private source ledger. Record who may stop or reverse the handover.
+2. Obtain a consistent, closed SQLite snapshot through a reviewed school backup procedure. Preserve the entire original backup in restricted storage. This utility has no Cloudflare connection, backup download or importer. A D1 dump, Google workbook, JSON plan or copy of a busy SQLite file cannot serve as this snapshot. If a verified extraction path is unavailable, keep the handover on hold.
+3. Work in an isolated environment with Node 24.2 or newer in the 24 series, no production credentials, no network and enough RAM for the school data. Keep the approved source and the backup on read only storage. Keep evidence outside Git. Use an empty restricted evidence directory. Never remove SQLite sidecars to satisfy a check. Obtain a standalone rollback journal snapshot from the backup operator.
+4. From the V2 folder, the custodian runs the first command on the original consistent image. Retain the manifest separately under access control. Bind it to the source record and the capture time. The verifier receives a byte copy through the backup process and retrieves the original manifest separately. The verifier runs the second command. These are example paths.
+
+```sh
+umask 077
+node scripts/roster-recovery.mjs inspect /source/school.sqlite > /evidence/manifest.json
+node scripts/roster-recovery.mjs rehearse /backup/school.sqlite /evidence/manifest.json > /evidence/rehearsal.json
+```
+
+5. Require exit code zero and a complete report. Record the SHA256, revision, record counts, elapsed recovery time, exceptions and verifier. Compare with the independent source ledger. A manifest regenerated from the candidate copy cannot establish provenance. A matching digest cannot prove that the source included every legacy record.
+6. On an error, keep both files and the original manifest. Check the named stage against the source ledger. Reacquire the snapshot or investigate the missing records on an isolated copy. Never fill gaps by copying today's timetable, replaying requests or inventing a provider receipt.
+
+## What the rehearsal covers
+
+| Check | Evidence |
+| --- | --- |
+| Snapshot | Whole file digest before and after, SQLite integrity check, row counts and digests, exact comparison with the retained inventory. Unknown Roster, STAPLER or WhatsApp tables stop the run. |
+| Restore | Only allowlisted data goes into a new SQLite database in memory. The tool preserves row order and row IDs. It executes no source DDL, triggers, Worker startup, alarm or provider command. |
+| Reports and decisions | Current reader, contiguous chunks, report IDs, periods, receipts paired with revision history, saved runs, duty lists, daily assignment rules, manual decisions, peer data, edits and logs. Later cancellation may legitimately change a receipted report. |
+| Publications | Immutable rows, visible and hidden dates, ordinary staff projection, predecessor links, duty origins, acknowledgements, instructions, saved public timetables and original daily reports. Investigate every publication without a timetable. Older versions can lack this evidence. |
+| Plans | Saved pattern parts, STAPLER versions, initial grids, earlier alias maps, teacher references, confirmed applications and the actual lessons for each applied day. A separate saved plan can remain unapplied. |
+| Rollback compatibility | The real inline conversion runs in a savepoint. The tool compares ordered data, saves and reads with the current code, rolls back the savepoint and verifies the restored records again. The outer transaction is discarded. A previous Worker still needs its own compatibility test. |
+
+Deploy publications, Contacts profiles, private links, locks and WhatsApp state stay in the original image. The inventory checks their counts and hashes. The rehearsal copies only the Roster acknowledgement ledger from WhatsApp. Job counts include the shared queue. They show the backup state and say nothing about delivery. The rehearsal cannot replay jobs. It does not prove current membership, contact validity, callback ownership, live service performance, Drive access, alarm configuration or provider delivery. The tool validates the complete revision history and two Admin records. Older archives missing this evidence require review.
+
+## Before moving the Google service
+
+Each step requires recorded evidence. Any unresolved discrepancy keeps the existing writer and route in place.
+
+1. **Inventory the real source.** Identify the active Apps Script deployment, Sheets, Drive folders, offline plans, worker receipts and pending actions. Record active routes, service identities, triggers, callback, private link policy and time zone. Preserve native backups, change history and the old build. Historical D1 data alone cannot establish which actions took effect.
+2. **Freeze in a planned window.** Confirm authority for this Roster window. Pause edits and background writers at the source, drain accepted requests and capture the final change boundary. Account for late submissions. Keep a private record of callbacks arriving during the pause. Disable outbound access on the rehearsal target. Switching off automatic dispatch alone can still allow a manual send.
+3. **Map identities before importing.** Match school accounts and stable staff IDs against the published Deploy plan and Contacts. Verify the dated SMC schedule separately from Power User grants. Resolve ambiguous names and inactive accounts with an Admin. Preserve unmatched reports. Only matching baseline teachers or staff on the applied independent plan can generate relief demand.
+4. **Stage the exact records.** Use a reviewed importer in an isolated target. Retain source keys and revisions. Repeating the import must produce zero extra records. Resolve the legacy timetable effective range, priority and odd or even week for each date. Preserve recess settings and the complete confirmed STAPLER grid including suspended lessons. Record blank days explicitly. Never rerun the allocator to recreate historic choices.
+5. **Reconcile by date and identity.** Compare staff, periods, absence ranges, reasons, cancellations, original request IDs, instructions, protected and manual assignments, peer arrangements, combined or skipped cover, balances and audit logs. Check draft, hidden and released rows separately. Compare the original daily report, every visible correction, acknowledgements, saved plan versions and per day exports. Keep old evidence readable when an exact conversion is unavailable. Require an explicit decision on any exception.
+6. **Keep messages on hold.** Match jobs, retries and acknowledgements to provider receipts and the previous sender. Preserve completed, uncertain and interrupted outcomes. Check provider evidence before any retry. Never resend because the database was restored. Verify the callback and scheduler each have one owner. Expire prior editing leases and review private links before reopening access.
+7. **Decide and test.** Require a verified staged backup, successful independent rehearsal, zero unexplained discrepancies and a tested return path. Verify staff, duty officer, power and Admin access, simultaneous morning submissions, lost responses and fresh reads. Record a named decision before moving the writer, then the route. Observe the next morning run and reconcile every action accepted during the switch.
+8. **Reverse safely if needed.** Stop new mutations and dispatch. Capture the final delta, reconcile it against the last accepted source requests and preserve all job and audit evidence. Restore one writer and one callback. For an older reader that requires inline reports, perform the conversion only within an approved storage transaction after backup. Recheck every ordered ID and count before switching readers. A shared school object rollback also affects other modules and needs their own recovery checks.
+
+## Repeat local tests
+
+```sh
+TZ=Asia/Singapore node --test tests/roster-recovery.test.mjs tests/roster-report-store.test.mjs
+```
+
+The fixtures use synthetic school days, accounts and provider records. A test run supplies no live migration evidence.

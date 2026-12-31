@@ -28,20 +28,34 @@ export function updateChoice(day, demandId, staffId, reason, operation, origin =
     ? { date: day.date, demandId, reason } : null;
 }
 
-// Build one replacement map so a conflicting day cannot leave a partial grant.
-export function dutyRange(schedule, from, to, emails, current = today()) {
+export function dutyDates(from, to, { weekdays = false, exclude = '' } = {}, current = today()) {
   const iso = date => /^20\d\d-\d\d-\d\d$/.test(date) &&
     Number.isFinite(Date.parse(date)) && plusDays(date,0) === date;
   requireThat(iso(from) && iso(to) && from <= to && daysBetween(from,to) <= 365,
     'Choose up to 366 calendar days, starting on the selected date.');
   requireThat(from === to || from >= current, 'Choose today or a later date for a range.');
+  const skipped = new Set(exclude.trim().split(/[\s,]+/).filter(Boolean));
+  for (const d of skipped) requireThat(iso(d) && d >= from && d <= to,
+    'Use dates within this range in YYYY-MM-DD format. Check ' + d + '.');
+  const dates = [];
+  for (let d = from; d <= to; d = plusDays(d,1)) {
+    if (skipped.has(d) || (weekdays && [0,6].includes(new Date(d).getUTCDay()))) continue;
+    dates.push(d);
+  }
+  requireThat(dates.length, 'No dates selected. Review the range and exclusions.');
+  return dates;
+}
+
+// Validate every selected date before submitting one revision of the duty list.
+export function dutyRange(schedule, from, to, emails, current = today(), options = {}) {
+  const dates = dutyDates(from,to,options,current);
   const next = structuredClone(schedule || {});
   const members = [...new Set(emails)];
   requireThat(members.every(s => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(s)),
     'Use full school email addresses.');
   const team = list => [...(list || [])].sort().join(',');
-  const initial = team(schedule?.[from]);
-  for (let d = from; d <= to; d = plusDays(d,1)) {
+  const initial = dates[0] === from ? team(schedule?.[from]) : '';
+  for (const d of dates) {
     const prior = team(schedule?.[d]);
     requireThat(!prior || prior === initial || prior === team(members),
       'A different team is on duty on ' + d + '. Review that date first.');
@@ -52,12 +66,49 @@ export function dutyRange(schedule, from, to, emails, current = today()) {
 }
 
 export function dutyEditor(ctx, date, render) {
-  const dialog = modal('SMC on duty · ' + date);
+  const dialog = modal('SMC on duty');
   const names = new Map((ctx.absenceContacts || []).map(p => [p.email, p.name]));
-  const emails = new Set(ctx.data.onDuty?.[date] || []);
-  dialog.add(el('p', 'Officers can edit and publish relief. Choose the last date to apply the same team across a range.'));
-  const end = dialog.field('Through date', date, 'date');
-  Object.assign(end,{min:date, max:date < today() ? date : plusDays(date,365), required:true});
+  const schedule = ctx.data.onDuty || {};
+  const emails = new Set(schedule[date] || []);
+  dialog.add(el('p','Choose a team for this duty period. Officers can edit and publish relief on the selected dates.'));
+  const start = dialog.field('Start date', date, 'date');
+  const end = dialog.field('End date', date, 'date');
+  start.required = end.required = true;
+  const period = el('div',null,'buttons');
+  period.append(start.parentElement,end.parentElement);
+  dialog.add(period);
+  let previousStart = date;
+  function setBounds() {
+    if (!start.value) { preview(); return; }
+    if (end.value === previousStart || end.value < start.value) end.value = start.value;
+    previousStart = start.value;
+    end.min = start.value;
+    end.max = start.value < today() ? start.value : plusDays(start.value,365);
+    preview();
+  }
+  const weekday = dialog.field('Weekdays only', '', 'checkbox');
+  const skipLabel = el('label','Skip dates');
+  const skip = el('textarea');
+  skip.rows = 2;
+  skip.placeholder = 'YYYY-MM-DD, separated by commas or lines';
+  skipLabel.append(skip);
+  dialog.add(skipLabel);
+  const teams = new Map();
+  for (const d of Object.keys(schedule).sort().reverse()) {
+    const key = [...schedule[d]].sort().join(',');
+    if (key && !teams.has(key)) teams.set(key, d + ' · ' + schedule[d].map(e => names.get(e) || e).join(', '));
+  }
+  if (teams.size) {
+    const reuse = pick('Reuse a duty team', [['','Reuse a duty team…'], ...teams], '', key => {
+      if (!key) return;
+      emails.clear();
+      key.split(',').forEach(email => emails.add(email));
+      more.value = '';
+      reuse.value = '';
+      refresh();
+    });
+    dialog.add(reuse);
+  }
   const picker = pick('Find a duty officer', [['', 'Find a duty officer…'],
     ...[...names].map(([email, name]) => [email, name + ' · ' + email])], '', email => {
       if (email) emails.add(email);
@@ -77,28 +128,61 @@ export function dutyEditor(ctx, date, render) {
       return chip;
     }));
     if (!emails.size) list.append(el('span', 'No officers selected.'));
+    preview();
   }
-  refresh();
-  dialog.add(picker, list, button('Clear selection', () => { emails.clear(); refresh(); }));
+  dialog.add(picker, list, button('Clear selection', () => { emails.clear(); more.value = ''; refresh(); }));
   const more = dialog.field('School email addresses, separated by commas');
   more.placeholder = 'name@gsps.edu.sg';
   const check = el('input'), confirm = el('label',null,'check');
   check.type = 'checkbox';
   const info = el('span');
   confirm.append(check,info);
-  dialog.add(confirm);
-  end.oninput = () => {
-    const count = daysBetween(date,end.value) + 1;
-    confirm.hidden = !(count > 1);
+  const review = el('details'), dates = el('p'), status = el('p');
+  status.setAttribute('role','status');
+  review.append(el('summary','Review dates'), dates);
+  dialog.add(status,review,confirm);
+  const options = () => end.value === start.value ? {} : { weekdays:weekday.checked,exclude:skip.value };
+  const officers = () => [...new Set([...emails,...more.value.toLowerCase().split(',').map(s => s.trim()).filter(Boolean)])];
+  function preview() {
+    const range = end.value !== start.value;
+    const moved = start.value !== date;
+    weekday.parentElement.hidden = skipLabel.hidden = !range;
+    review.hidden = confirm.hidden = !range && !moved;
     check.checked = false;
-    check.required = !confirm.hidden;
-    info.textContent = 'Apply to all ' + count + ' days, including weekends.';
-  };
-  end.oninput();
+    check.required = range || moved;
+    dates.textContent = status.textContent = '';
+    status.className = '';
+    if (!range && !moved) return;
+    info.textContent = 'Confirm the date range';
+    try {
+      const selected = dutyDates(start.value,end.value,options());
+      const team = officers();
+      dates.textContent = selected.join(', ');
+      if (moved && selected.includes(start.value) && schedule[start.value]?.length)
+        requireThat([...schedule[start.value]].sort().join(',') === [...team].sort().join(','),
+          'An existing team covers ' + start.value + '. Choose Edit dates on that row to change its members.');
+
+      const count = selected.length + (selected.length === 1 ? ' date' : ' dates');
+      const action = team.length ? 'Assign ' + team.length + (team.length === 1 ? ' officer' : ' officers') : 'Clear duty';
+      status.textContent = action + ' for ' + count + '. ' +
+        (!range ? start.value : (weekday.checked ? 'Check school holidays.' : 'Weekends included unless skipped.'));
+      info.textContent = 'Confirm ' + count + ' and the selected team';
+      dutyRange(schedule,start.value,end.value,team,today(),options());
+    } catch (err) {
+      status.className = 'error';
+      status.textContent = err.message;
+    }
+  }
+  start.oninput = setBounds;
+  for (const control of [end,weekday,skip,more]) control.oninput = preview;
+  setBounds();
+  refresh();
   dialog.submit('Save changes', async () => {
-    const typed = more.value.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-    requireThat(end.value === date || check.checked, 'Confirm the date range.');
-    const onDuty = dutyRange(ctx.data.onDuty,date,end.value,[...emails,...typed]);
+    requireThat(!check.required || check.checked, 'Confirm the date range.');
+    requireThat(!status.className, status.textContent);
+    requireThat(JSON.stringify(ctx.data.onDuty || {}) === JSON.stringify(schedule),
+      'Duty has changed. Reopen the list and check the dates.');
+    const onDuty = dutyRange(schedule,start.value,end.value,officers(),today(),options());
     await ctx.save({ onDuty });
     render();
   });

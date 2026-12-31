@@ -102,7 +102,10 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   assert.equal(doc.policy.layers.length, 1);
   assert.equal(doc.policy.layers[0].groups.length, 11);
   await click('Publish');
-  await confirm('Publish');
+  await field('WhatsApp for this publication').selectOption('quiet');
+  await click('Review publication');
+  await confirm('Publish quietly');
+  assert.equal(doc.archive.at(-1).noticeMode,'quiet');
   assert.ok(doc.visibility['2099-09-09']);
   await click('Hide roster');
   await confirm('Hide roster');

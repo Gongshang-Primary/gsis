@@ -41,7 +41,7 @@ export function staplerSnapshot(day, ctx = {}) {
     const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
     return lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher));
   }
-  const unavailable = day.reportedAway || reportedAway(day, ctx.data?.absenceCalendar, ctx.absenceContacts);
+  const unavailable = day.reportedAway || reportedAway(day, ctx.data?.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
   const fresh = {
     ...(unavailable.length ? {reportedAway: unavailable.map(row => ({
       staffId:ids.get(row.staffId), periods:[...row.periods],

@@ -4,7 +4,7 @@ import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
-import { reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
+import { reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, importBaseline } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
@@ -15,7 +15,7 @@ import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbo
 import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
-import { readRoster, writeRoster, reportIndex, noticeRoster } from './suite-roster-storage.mjs';
+import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
@@ -202,6 +202,25 @@ function rosterProjection(sql, data, user) {
   };
 }
 
+const confirmationPrefix = date => 'Confirmed timetable absence ' + date + ' · ';
+
+// The client already has the baseline. Only skip a short, complete sequence
+// of calendar reports and confirmations whose effects fit the same date patch.
+// Any duty, publication, lesson or assignment edit requires a fresh review.
+function confirmationGap(sql,base,revision,date) {
+  if (!Number.isSafeInteger(base) || base < 0 || base >= revision || revision - base > 64) return;
+  let expected = base, reports = false;
+  for (const row of sql.exec(
+    "SELECT revision,action FROM suite_history WHERE module='roster' AND revision>? AND revision<=? ORDER BY revision",
+    base,revision,
+  )) {
+    if (row.revision !== ++expected) return;
+    if (['Report absence','Edit report','Cancel report'].includes(row.action)) reports = true;
+    else if (!row.action?.startsWith(confirmationPrefix(date))) return;
+  }
+  if (expected === revision) return {reports};
+}
+
 export class Suite {
   role(app, email) {
     if (!email) return openApps.has(app) ? 'user' : null;
@@ -232,6 +251,8 @@ export class Suite {
       { role, email } = user;
     if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
     if (body && body.expectedActor !== email) throw new Problem('Account changed.', 403);
+    if (app === 'roster' && body?.confirmationPatch && body.expectedRole && body.expectedRole !== role)
+      throw new Problem('Access changed. Refresh Roster.', 403);
     if (action === 'members' && body) {
       directory.apply(email, body);
       return directory.read();
@@ -253,6 +274,8 @@ export class Suite {
       return listBaselines(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
+    if (app === 'roster' && action === 'report-receipts' && body)
+      return reportReceipts(this.sql,user,body);
     if (app === 'roster' && action === 'report' && body)
       return reportAbsence(this.sql, user, body, revision);
     if (app === 'roster' && action === 'updates' && body) {
@@ -261,7 +284,13 @@ export class Suite {
       return reportsOnly(this.sql,body.revision,revision)
         ? reportChanges(this.sql,user,revision) : this.run(app,body.brief===true?'start':'state',user);
     }
-    const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
+    // Only this single command is allowed to work from a partial draft.
+    // Older browser tabs still need a complete replacement after every save.
+    const confirmation = app === 'roster' && action === 'save' && body?.data?.confirmRelief &&
+      body.confirmationPatch !== false && Object.keys(body.data).length === 1
+      ? confirmationDay(this.sql,body.data.confirmRelief.date) : null;
+    const stored = app === 'roster'
+      ? confirmation?.data ?? readRoster(this.sql, action === 'state' ? user : null) : null;
     // Scoped state can omit other teachers’ reports. Ask for the exact date
     // privately when computing peer choices, never widen the returned view.
     const project = stored && providerAvailability(this.sql,
@@ -275,13 +304,16 @@ export class Suite {
         app === 'starlord'
       )
         throw new Problem('Editing is restricted.', 403);
-      if (body.revision !== revision && !(app === 'roster' &&
+      const gap = confirmation && body.confirmationPatch === true && body.expectedRole === role &&
+        body.reviewed && confirmationGap(this.sql,body.revision,revision,confirmation.date);
+      if (body.revision !== revision && !gap && !(app === 'roster' &&
           body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
           reportsOnly(this.sql,body.revision,revision)))
         throw new Problem('Another user saved changes. Refresh before retrying.', 409);
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
+      let profiles;
       try {
         if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
           if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
@@ -318,15 +350,17 @@ export class Suite {
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           const day = previous.days?.[data.confirmRelief?.date];
           const allowed = day?.staff && (role === 'admin' || previous.onDuty?.[day.date]?.includes(email));
+          if (allowed) profiles = contacts(this.sql);
           data = roster.confirmRelief(data, previous, user,
-            allowed ? absenceDirectory(this.sql, contacts(this.sql), [day]) : [],
-            preferences(this.sql).timing.periodStarts);
+            allowed ? absenceDirectory(this.sql, profiles, [day]) : [],
+            preferences(this.sql).timing.periodStarts,Date.now(),body.reviewed);
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
         if (err instanceof Problem) throw err;
+        if (gap) throw new Problem('The report or timetable changed. Refresh and review before confirming.',409);
         throw new Problem(err.message);
       }
       if (app === 'roster') {
@@ -349,11 +383,12 @@ export class Suite {
         if (!Object.hasOwn(body.data, 'releaseAbsence')) verifyCaps(this.sql, previous, data, user);
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts, Date.now(),
-          providerAvailability(this.sql, data.absenceCalendar || []));
+          providerAvailability(this.sql, data.absenceCalendar || [],profiles));
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
-        writeRoster(this.sql, data, stored);
+        if (confirmation) confirmation.save(data.days[confirmation.date]);
+        else writeRoster(this.sql, data, stored);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
@@ -381,7 +416,7 @@ export class Suite {
             ' · ' + body.data.importBaseline.week +
             (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
         : app === 'roster' && body.data.confirmRelief
-          ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
+          ? confirmationPrefix(body.data.confirmRelief.date) +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
           : app === 'calendar' && body.data.publishYear
             ? (body.data.visible ? 'Published ' : 'Hid from staff ') + body.data.publishYear
@@ -391,6 +426,22 @@ export class Suite {
               (body.data.calendarControl.action === 'finish' ? ' ' + body.data.calendarControl.completed + '/' + previous.sync.count : '')
             : 'save',
       );
+      if (confirmation) {
+        const {date} = confirmation;
+        const {days,published} = roster.view(data,user);
+        const {absences,peerReservations} = days[date];
+        const periodStarts = preferences(this.sql).timing.periodStarts;
+        const now = Date.now();
+        return {
+          revision: revision + 1, confirmedDate: date, periodStarts,
+          ...(gap ? {rebasedFrom:body.revision} : {}),
+          ...(gap?.reports ? {reportRows:reportChanges(this.sql,user,revision + 1).reportRows} : {}),
+          ...(body.confirmationPatch === true ? {absences,peerReservations} : {data:{days,published}}),
+          timetableAbsences: timetableAbsences(this.sql,data,user,now,profiles),
+          exchange: exchangeView(data,profiles,user,periodStarts,now,
+            providerAvailability(this.sql,data.absenceCalendar,profiles)),
+        };
+      }
       return {
         revision: revision + 1,
         ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),
@@ -477,6 +528,9 @@ export async function suiteRequest(school, request, identity, app, action) {
       const result = await whatsapp(school, user, body);
       return result instanceof Response ? result : json(result);
     }
+    // A client must explicitly support merging just one day's confirmation.
+    if (app === 'roster' && action === 'save' && body?.data?.confirmRelief)
+      body.confirmationPatch = body.confirmationPatch === true;
     const result = school.ctx.storage.transactionSync(() =>
       school.suite.run(app, action, user, body),
     );

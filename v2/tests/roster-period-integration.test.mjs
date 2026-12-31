@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { Suite } from '../server/suite.mjs';
+import { Suite, suiteRequest } from '../server/suite.mjs';
+import { applyConfirmation } from '../public/roster-live.js';
 import { readRoster, writeRoster, noticeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
 import { protectAbsences, releaseAbsence } from '../server/roster-release.mjs';
 import { reports } from '../server/suite-roster.mjs';
 import { preferences } from '../server/wa-settings.mjs';
 import { emptyDay, display, publishedCounts, reconcileDuties, run, schedule } from '../public/suite-roster-policy.js';
-import { previewRelief, eligibleRelief, reliefTeacher } from '../public/roster-confirm.js';
+import { confirmationReview, previewRelief, eligibleRelief, reliefTeacher } from '../public/roster-confirm.js';
 import { quotaPreview } from '../public/suite-quota.js';
 
 const date = '2099-01-05';
@@ -44,7 +45,7 @@ function fixture(t, data) {
     suite.run('roster', 'save', actor, { expectedActor: actor.email, revision, data });
   const call = (actor, action, body) =>
     suite.run('roster', action, actor, { expectedActor: actor.email, ...body });
-  return { sql, state, save, command, call };
+  return { sql, suite, state, save, command, call };
 }
 
 test('Configured period boundaries, scoped reads and revision checks survive period report reloads', (t) => {
@@ -400,6 +401,176 @@ test('Only a confirmed, ID matched absence adds unstarted periods once and leave
   const id = draft.absences.at(-1).id;
   command(teacher, { releaseAbsence: { date, id, periods: [4], confirmed: true } });
   assert.deepEqual(readRoster(sql).days[date].absences.map((r) => r.periods), ['2', '0']);
+});
+
+for (const extra of [1,512]) test('Confirmation reads one draft and preserves ' + extra + ' other reports', async t => {
+  const day = {...datedDay(),absences:[]};
+  Object.assign(day.staff[1],{employmentCapRequired:true,actualWeeklyOccupied:9,actualWeeklyCap:10});
+  const otherDay = {...datedDay(),date:next};
+  const reports = [{id:'selected',date,periods:[4],email:teacher.email,leaveSchoolEarly:true},
+    ...Array.from({length:extra},(_,i)=>({id:'private'+i,date:next,periods:[4],email:user('away'+i).email}))];
+  const {sql,suite,state} = fixture(t,{
+    days:{[date]:day,[next]:otherDay},absenceCalendar:reports,
+    onDuty:{[date]:[duty.email],[next]:[duty.email]},
+    visibility:{[date]:true,[next]:false},
+    published:{[date]:[],[next]:display(otherDay)},
+    archive:[{id:'current',date,at:5,rows:[]},{id:'other',date:next,at:6,rows:display(otherDay)}],
+    runs:[{id:'run',date:next,at:7}],
+  });
+  sql.exec("INSERT INTO contact_profiles VALUES('A',?)",JSON.stringify({directoryName:'Teacher A',email:teacher.email}));
+  const before = readRoster(sql), ctx = state(duty);
+  const changed = [];
+  const school = {suite,ctx:{storage:{transactionSync:fn=>fn()}},
+    rosterChanged:revision=>changed.push(revision),scheduleExpiry:async()=>{}};
+  const submit = changes => suiteRequest(school,new Request('https://local.test/save',{
+    method:'POST',body:JSON.stringify({
+      expectedActor:duty.email,expectedRole:duty.role,revision:0,confirmationPatch:true,
+      data:{confirmRelief:{date,id:'selected',staffId:'A',periods:[4],confirmed:true}},
+      ...changes,
+    }),
+  }),{user:duty},'roster','save');
+  assert.equal((await submit({expectedActor:teacher.email})).status,403);
+  assert.equal((await submit({expectedRole:'admin'})).status,403);
+  const read = [], written = [], exec = sql.exec;
+  sql.exec = (query,...params) => {
+    const rows = exec(query,...params);
+    if (/FROM suite_roster_data/.test(query)) read.push(...rows.map(r=>r.part));
+    if (/INTO suite_roster_data/.test(query)) written.push(params[0]);
+    if (/FROM roster_absence_rows/.test(query) && !query.includes('count(*)'))
+      assert.ok(rows.every(r=>r.date===date));
+    return rows;
+  };
+  const response = await submit();
+  sql.exec = exec;
+  const result = await response.json();
+  assert.equal(response.status,200,JSON.stringify(result));
+  assert.deepEqual(read,['index','day/'+date,'publish/'+date]);
+  assert.deepEqual(written,['day/'+date,'index']);
+  assert.equal(result.data,undefined);
+  assert.equal(JSON.stringify(result).includes('private'),false);
+  assert.equal(result.absences[0].lseReportId,'selected');
+  assert.equal(result.timetableAbsences.length,1);
+  assert.equal((await submit()).status,409);
+  assert.deepEqual(changed,[1]);
+  const saved = readRoster(sql);
+  assert.deepEqual(saved,{...before,days:{...before.days,[date]:{...day,absences:result.absences}}});
+  assert.equal(state(teacher).timetableAbsences.some(r=>r.date===date),true);
+  // Preserve the second date and publication history. Clear expired requests
+  // and reservations for the changed date, including when none remain.
+  ctx.data.days[date].peerReservations = [{staffId:'A'}];
+  ctx.exchange = {[date]:{requests:['old']},[next]:{requests:['keep']}};
+  assert.throws(()=>applyConfirmation(ctx,result,next),/Refresh/);
+  applyConfirmation(ctx,result,date);
+  assert.deepEqual(ctx.data,state(duty).data);
+  assert.deepEqual(ctx.exchange,{[next]:{requests:['keep']}});
+  assert.deepEqual(ctx.timetableAbsences.map(r=>r.date).sort(),[date,next]);
+  assert.throws(()=>applyConfirmation(ctx,result,date),/Refresh/);
+});
+
+function reviewedPair(t,shared=false) {
+  const day = {...datedDay(),absences:[]};
+  if (shared) day.lessons = [{id:'form',subject:'FORM',venue:'Room',className:'1A',periods:'4',teachers:['A','B']}];
+  else day.lessons.push({id:'art',subject:'Art',className:'1B',periods:'4',teachers:['B']});
+  const {sql,state,call} = fixture(t,{days:{[date]:day},absenceCalendar:[
+    {id:'a',date,email:teacher.email,periods:[4]},
+    {id:'b',date,email:other.email,periods:[4]},
+  ]});
+  for (const [id,email] of [['A',teacher.email],['B',other.email]])
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',id,JSON.stringify({directoryName:'Teacher '+id,email}));
+  const ctx = state(duty);
+  const requests = ctx.data.absenceCalendar.map(row=>{
+    const preview = previewRelief(row,day,ctx.absenceContacts,ctx.periodStarts);
+    return {
+      revision:ctx.revision,expectedRole:duty.role,confirmationPatch:true,
+      reviewed:confirmationReview(row,day,ctx.periodStarts,preview),
+      data:{confirmRelief:{id:row.id,date,staffId:preview.staff.id,periods:preview.selected,confirmed:true}},
+    };
+  });
+  return {ctx,requests,sql,state,call,confirm:request=>call(duty,'save',request)};
+}
+
+test('Two independent reviews survive a report burst, retain privacy and apply exactly once', t=>{
+  const {ctx,requests:[first,second],state,call,confirm} = reviewedPair(t);
+  assert.equal(confirm(first).revision,1);
+  for (const day of [date,next]) call(user('new'),'report',{
+    requestId:crypto.randomUUID(),revision:0,absenceEntry:{date:day,alias:'new',periods:[3]},
+  });
+  assert.throws(()=>confirm({...second,reviewed:undefined}),{status:409});
+  const result = confirm(second);
+  assert.equal(result.rebasedFrom,0);
+  assert.equal(result.revision,4);
+  assert.deepEqual(result.absences.map(a=>a.staff),['A','B']);
+  assert.deepEqual(result.reportRows.map(r=>r.date),[date,date,date]);
+  applyConfirmation(ctx,result,date);
+  assert.deepEqual(ctx.data,state(duty).data);
+  assert.equal(ctx.revision,4);
+  assert.throws(()=>confirm(second),{status:409});
+  assert.throws(()=>applyConfirmation(ctx,result,date),/Refresh/);
+  assert.equal(state(duty).revision,4);
+});
+
+test('Concurrent confirmation stops if a co-teacher changes the shared lesson demand', t=>{
+  const {requests:[first,second],state,confirm} = reviewedPair(t,true);
+  assert.equal(second.reviewed.lessons.length,0);
+  confirm(first);
+  assert.throws(()=>confirm(second),{status:409});
+  assert.deepEqual(state(duty).data.days[date].absences.map(a=>a.staff),['A']);
+});
+
+test('Rechecking a stale review rejects a changed report, timings, identity, timetable or history gap', t=>{
+  const {requests:[first,second],state,sql,call,confirm} = reviewedPair(t);
+  confirm(first);
+  for (const change of [
+    r=>{r.reviewed.starts[4]='23:59';},
+    r=>{r.reviewed.teacher[0]='C';},
+    r=>{r.reviewed.lessons[0].classId='Changed';},
+    r=>{r.reviewed.report.email=user('otherperson').email;},
+    r=>{r.expectedRole=undefined;},
+  ]) {
+    const stale = structuredClone(second);
+    change(stale);
+    assert.throws(()=>confirm(stale),{status:409});
+  }
+  call(other,'report',{revision:1,requestId:crypto.randomUUID(),before:second.reviewed.report,
+    absenceEntry:{id:'b',date,alias:'other',periods:[3,4]}});
+  assert.throws(()=>confirm(second),{status:409});
+  const fresh = state(duty).data.absenceCalendar[1];
+  const reviewed = {...second.reviewed,report:fresh,selected:fresh.periods};
+  const data = {confirmRelief:{...second.data.confirmRelief,periods:fresh.periods}};
+  sql.exec("DELETE FROM suite_history WHERE module='roster' AND revision=1");
+  assert.throws(()=>confirm({...second,reviewed,data}),{status:409});
+  assert.equal(state(duty).revision,2);
+});
+
+test('Any planner edit or publication forces a fresh review, even for unchanged periods', t=>{
+  const {requests:[first],state,call,confirm} = reviewedPair(t);
+  const admin = {...user('admin'),role:'admin'};
+  const {absenceCalendar,...plan} = state(admin).data;
+  plan.published[date] = display(plan.days[date]);
+  plan.archive = [{id:crypto.randomUUID(),at:new Date().toISOString(),date,rows:plan.published[date]}];
+  plan.visibility = {[date]:true};
+  call(admin,'save',{revision:0,data:plan});
+  assert.throws(()=>confirm(first),{status:409});
+  assert.equal(state(duty).revision,1);
+});
+
+test('An older browser receives the full permitted view after confirmation', async t => {
+  const {sql,suite,state} = fixture(t,{
+    days:{[date]:datedDay(),[next]:{...datedDay(),date:next}},
+    onDuty:{[date]:[duty.email],[next]:[duty.email]},
+    absenceCalendar:[{id:'selected',date,periods:[4],email:teacher.email}],
+  });
+  sql.exec("INSERT INTO contact_profiles VALUES('A',?)",JSON.stringify({directoryName:'Teacher A',email:teacher.email}));
+  const school = {suite,ctx:{storage:{transactionSync:fn=>fn()}},scheduleExpiry:async()=>{}};
+  const response = await suiteRequest(school,new Request('https://local.test/save',{
+    method:'POST',body:JSON.stringify({expectedActor:duty.email,revision:0,
+      data:{confirmRelief:{date,id:'selected',staffId:'A',periods:[4],confirmed:true}}}),
+  }),{user:duty},'roster','save');
+  const result = await response.json();
+  assert.equal(response.status,200);
+  assert.equal(result.confirmedDate,undefined);
+  assert.ok(result.data.days[next]);
+  assert.deepEqual(result.data,state(duty).data);
 });
 
 test('Confirmation rejects ambiguous, inactive, detached, suspended and expired timetable links', (t) => {

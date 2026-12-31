@@ -13,6 +13,8 @@ function fixture(t) {
   db.exec(
     "CREATE TABLE suite_documents(module TEXT PRIMARY KEY,revision INTEGER,data TEXT); CREATE TABLE suite_history(module TEXT, revision INTEGER, actor TEXT, at INTEGER, action TEXT); INSERT INTO suite_documents VALUES('roster', 8, '{}')",
   );
+  // A saved all day report requires the same private identity lookup as a period report.
+  db.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT); CREATE TABLE publications(data TEXT)');
   const day = emptyDay(date);
   day.staff = ['A', 'B', 'C'].map((id) => ({
     id,

@@ -63,3 +63,36 @@ test('A private link has no staff navigation, clears the fragment and rejects an
   await expect(page.locator('li,nav,#users')).toHaveCount(0);
   expect(traffic.some(u=>u.includes(token)||u.includes('80000000')||/api\/(state|start)/.test(u))).toBe(false);
 });
+
+test('A lost response can be checked after reload without saving report details on the phone',async ({page,baseURL})=>{
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local Worker only');
+  await page.route('https://**/*',route=>route.abort());
+  await page.setViewportSize({width:390,height:850});
+  let requests=0, revision, key;
+  await page.route('**/roster/api/report',async route=>{
+    const data=route.request().postDataJSON();
+    if (!requests++) {
+      const result=await (await route.fetch()).json();
+      revision=result.applied;
+      key=data.requestId;
+    }
+    await route.abort('failed');
+  });
+  const path='/v2/roster/?date=2099-08-17#Report';
+  await page.goto(path);
+  await page.locator('[data-period="2"]').click();
+  await page.getByRole('button',{name:'Save absence',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Retry same report'})).toBeVisible();
+  expect(requests).toBe(2);
+  expect(revision).toBeTruthy();
+  const receipt=()=>page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'));
+  expect(await receipt()).toBe(key);
+  await page.reload();
+  await page.getByRole('button',{name:'Check last save'}).click();
+  const dialog=page.getByRole('dialog',{name:'My save receipts'});
+  await expect(dialog).toContainText('Last save confirmed · receipt '+revision);
+  await expect(dialog).toContainText('Report absence · Receipt '+revision);
+  await expect(dialog).not.toContainText('@gsps.edu.sg');
+  expect(await receipt()).toBeNull();
+  expect(requests).toBe(2);
+});

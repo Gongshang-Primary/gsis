@@ -3,7 +3,7 @@
 import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
-import { noticeRoster } from './suite-roster-storage.mjs';
+import { noticeRoster, publicationRows } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
 
 export function setupAcknowledgements(sql) {
@@ -30,7 +30,7 @@ export function publishedRules(sql, publication) {
   return saved ? JSON.parse(saved.rules) : [];
 }
 
-function duties(rows, rules) {
+export function duties(rows, rules) {
   const grouped = new Map();
   for (const row of rows || []) {
     if (!row.coverStaffId) continue;
@@ -57,6 +57,17 @@ export function dutyOrigins(sql, date, publication) {
   const current = noticeOrigins(sql,date,publication);
   for (const [staff, origin] of current) if (origin.cancelled) current.delete(staff);
   return current;
+}
+
+// Preview needs just the last visible snapshot, even after a hidden replacement.
+// The narrow alarm projection contains only the most recent archive header.
+export function lastVisible(sql, previous, date) {
+  const saved = basis(sql, date);
+  const current = previous.archive?.findLast(r => r.date === date);
+  const id = saved.publication || (previous.visibility?.[date] && current?.id);
+  if (!id) return {rows:[],origins:new Map()};
+  const rows = current?.id === id ? previous.published?.[date] : null;
+  return {id, rows:rows || publicationRows(sql,date,id), origins:saved.origins};
 }
 
 // Runs in the Roster save transaction, including while WhatsApp is switched off.

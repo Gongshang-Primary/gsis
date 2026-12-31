@@ -1,5 +1,6 @@
 import { periods, schedule, requireThat, timetableTeacher } from './suite-roster-policy.js';
 import { el } from './ui.js';
+import { absenceOverlap } from './absence-periods.js';
 
 export const timetableName = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -22,7 +23,7 @@ function linkedTeacher(day, contact, directory) {
 // A reported free period is not a lesson to cover. It still makes the
 // reporter unavailable to cover someone else's lesson. Derive only IDs and
 // periods. Never turn this projection into confirmed timetable absences.
-export function reportedAway(day, reports = [], directory = []) {
+export function reportedAway(day, reports = [], directory = [], starts) {
   if (!day?.staff?.length || !reports?.length || !directory?.length) return [];
   const byEmail = new Map(), periodsByStaff = new Map();
   for (const contact of directory) {
@@ -30,12 +31,24 @@ export function reportedAway(day, reports = [], directory = []) {
     if (key) byEmail.set(key, byEmail.has(key) ? null : contact);
   }
   for (const row of reports) {
-    if (row.date !== day.date || !row.periods?.length) continue;
+    if (row.date !== day.date) continue;
     const contact = byEmail.get(row.email?.trim().toLowerCase());
     const teacher = contact && linkedTeacher(day, contact, directory);
     if (!teacher) continue;
+    // Earlier reports may cover a clock interval or a whole day. Use the
+    // same boundaries as the report form, including a short partial overlap.
+    // These periods limit availability only. Confirmation still requires
+    // a report with explicit periods and an active lesson.
+    let unavailable = row.periods;
+    if (!unavailable) {
+      const all = Array.from({length:17},(_,p)=>p);
+      if (row.start) requireThat(row.end && all.every(p=>starts?.[p]),
+        'Check school timings before assigning cover.');
+      unavailable = row.start ? all.filter(p=>absenceOverlap(row,{periods:[p]},starts)) : all;
+    }
+    if (!unavailable.length) continue;
     if (!periodsByStaff.has(teacher.id)) periodsByStaff.set(teacher.id, new Set());
-    for (const n of row.periods) periodsByStaff.get(teacher.id).add(n);
+    for (const n of unavailable) periodsByStaff.get(teacher.id).add(n);
   }
   return Array.from(periodsByStaff, ([staffId, values]) => ({
     staffId, periods: [...values].sort((a,b) => a-b),
@@ -92,6 +105,16 @@ export function previewRelief(report, day, directory, starts, now = Date.now()) 
   const lessons = schedule(draft).demands.filter((d) =>
     selected.includes(d.period) && d.absentStaffIds.includes(staff.id));
   return { staff, selected, lessons, draft };
+}
+
+// Compare the report and the actual lesson decisions shown for this teacher.
+// An unrelated confirmation may append other absences on the same date.
+export function confirmationReview(report, day, starts, {staff,selected,lessons}) {
+  return {
+    report, starts, teacher:[staff.id,staff.name], selected, lessons,
+    existing:day.absences.filter(a => a.staff === staff.id),
+    reservations:day.peerReservations || [],
+  };
 }
 
 // Full day edits cannot create or move the marker. Only a server confirmation

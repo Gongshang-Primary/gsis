@@ -17,7 +17,9 @@ import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } fr
 import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
-import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher } from './wa-roster.mjs';
+import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher,
+  reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
+import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
 import { venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
@@ -183,7 +185,7 @@ export async function whatsapp(school, user, body, send = fetch) {
   if (!body || body.expectedActor !== email || !role || suite.role('roster', email) !== role)
     throw new Problem('Access changed.', 403);
   const op = body.operation;
-  if (op === 'dailyNotices' || op === 'dailySend' || op === 'dailyBatch')
+  if (op === 'publicationPreview' || op === 'dailyNotices' || op === 'dailySend' || op === 'dailyBatch')
     return dailyNotices(school, user, body, Date.now());
   if (op === 'rosterWarnings') return rosterWarnings(sql, user);
   if (op === 'ack') return acknowledge(sql, email, body);
@@ -342,16 +344,24 @@ function managers(sql) {
     ),
   ].map((m) => m.email);
 }
+function releaseSettings(sql) {
+  return {prefs:preferences(sql), contacts:contacts(sql), catalog:catalogue(sql), masked};
+}
 // Run in the same transaction as the source edit. Pending records are rechecked on dequeue.
 export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now()) {
+  const record = module === 'roster' && data.archive?.[previous.archive?.length || 0];
+  const explicit = record && record.noticeMode !== undefined;
+  const settings = explicit && record.noticeMode !== 'quiet' && config(sql).enabled && releaseSettings(sql);
+  const reviewed = explicit && reviewedPublication(sql,previous,record,actor,now,settings);
+  if (module === 'roster') cancelHiddenNotices(sql,previous,data);
   const releases = module === 'roster' && carryAcknowledgements(sql, previous, data);
   if (!['roster', 'venues'].includes(module) || !config(sql).enabled) return;
   const common = {
-    ...preferences(sql).timing,
+    ...(settings?.prefs || preferences(sql)).timing,
     data,
     previous,
     now,
-    contacts: contacts(sql),
+    contacts: settings?.contacts || contacts(sql),
     onBlocked: blocked(sql, actor),
   };
   if (module === 'venues') {
@@ -380,8 +390,13 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
       archive: (previous.archive || []).filter(r => r.id !== publication),
     } : previous;
     const options = { ...common, date, previous: source };
-    enqueue(sql, rosterNotices({ ...options, revision, mode: 'diff' }), data, actor);
-    if (releases.has(date)) {
+    // Preserve absence and duty alerts regardless of the release choice.
+    // Older clients without a choice retain the original changed-only policy.
+    const chosen = explicit && record.date === date;
+    const skipPublication = chosen || (!releases.has(date) && latest(previous,date) === publication);
+    enqueue(sql, rosterNotices({ ...options, revision, mode: 'diff', skipPublication }), data, actor);
+    if (chosen) enqueue(sql, reviewed, data, actor);
+    else if (releases.has(date)) {
       const extra = directionNotices(options, publishedRules(sql, publication), publishedRules(sql, prior?.id));
       enqueue(sql, extra, data, actor);
     }
@@ -427,7 +442,8 @@ function valid(sql, job, now) {
   if (job.ruleKey && job.timing && job.timing !== JSON.stringify(prefs.timing)) return false;
   const { recipient, bookingId, date, publication, ackStaffId } = job;
   const directory = contacts(sql);
-  const current = noticeDirectory(directory)(recipient.id);
+  const resolver = noticeDirectory(directory);
+  const current = resolver(recipient.id);
   if (
     !current ||
     current.mobile !== recipient.mobile ||
@@ -445,9 +461,19 @@ function valid(sql, job, now) {
         (b.status === 'Pending' && managers(sql).includes(current.email)))
     );
   }
-  const summary = ['relief_morning', 'relief_evening'].includes(job.templateKey);
-  const data = noticeRoster(sql, date, date, !summary);
-  if (summary && !configuredSchoolDay(data.days?.[date])) return false;
+  const deadline = reportDeadline(job);
+  const checkExternal = privateDutyLink(job.fields) && !hasSchoolLogin(current,resolver);
+  const data = noticeRoster(sql,date,date,!deadline && !checkExternal);
+  if (checkExternal && externalDuty(data.days?.[date],current,resolver)) return false;
+  if (deadline) {
+    if (now >= deadline || !configuredSchoolDay(data.days?.[date])) return false;
+    // Compare with the same slot against the current timetable. Suppress a
+    // stale success, gap or missed-run warning even on an open school day.
+    const currentReport = rosterNotices({...prefs.timing,date,data,now:job.dueAt,
+      mode:'scheduled',nextSchoolDay:date,contacts:directory}).find(r=>r.key===job.key);
+    if (currentReport?.templateKey !== job.templateKey ||
+        JSON.stringify(currentReport.fields) !== JSON.stringify(job.fields)) return false;
+  }
   if (job.templateKey === 'lse_notice') {
     if (!data.onDuty?.[date]?.includes(current.email) || !job.lse?.staffId) return false;
     const { reportId, absenceId, staffId } = job.lse;
@@ -525,7 +551,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
       const row = first(sql, "SELECT payload FROM wa_jobs WHERE id=? AND status='queued'", id);
       if (!row) continue;
       const job = JSON.parse(row.payload);
-      if (!valid(sql, job, Date.now())) {
+      if (!valid(sql, job, Math.max(now,Date.now()))) {
         finish(sql, id, {
           status: 'cancelled',
           detail:
@@ -888,7 +914,7 @@ function reviewKey(school,actor,publication,job,now) {
   let map = openReviews.get(school);
   if (!map) openReviews.set(school,map=new Map());
   const key = JSON.stringify([actor,publication,job.recipient.id]);
-  const identity = JSON.stringify([job.recipient,job.templateKey]);
+  const identity = JSON.stringify([job.recipient,job.templateKey,job.fields]);
   const saved = map.get(key);
   if (saved?.identity === identity && now < saved.until) return saved.id;
   const id = crypto.randomUUID();
@@ -917,12 +943,19 @@ async function dailyNotices(school, user, body, now) {
       'Only an administrator or the duty officer can review individual messages.',
       403,
     );
+  if (body.operation === 'publicationPreview') {
+    if (!config(sql).enabled || !ready(env))
+      throw new Problem('WhatsApp dispatch is off. Choose quiet publication or contact an administrator.',409);
+    if (date < singapore(now)) throw new Problem('Choose quiet publication for a past date.',409);
+    return previewPublication(sql,data,date,body.mode,user.email,now,releaseSettings(sql));
+  }
   const publication = latest(data, date);
   if (!publication || !data.visibility?.[date])
     throw new Problem('Make the roster visible before reviewing published notices.', 409);
   const prefs = preferences(sql);
   const priorRows = visiblePredecessor(sql,date,publication);
   const options = { date, now, data, contacts: contacts(sql), ...prefs.timing };
+  const resolver = noticeDirectory(options.contacts);
   const jobsByStaff = jobs => new Map(jobs.map(job => [job.recipient.id,job]));
   const jobs = jobsByStaff(rosterNotices({ ...options, mode:'resend' }));
   // For older releases without visibility evidence, keep individual review.
@@ -946,11 +979,8 @@ async function dailyNotices(school, user, body, now) {
   const origins = noticeOrigins(sql,date,publication);
   const priorJobs = new Map();
   for (const [staff,origin] of origins) {
-    if (origin.id === publication) continue;
     // A later release may change a different teacher while this job is pending.
-    const automatic = ['roster',date,'publication:' + origin.id,staff].map(encodeURIComponent).join(':');
-    const manual = 'manual:' + origin.id + ':' + staff;
-    const receipt = first(sql,'SELECT status, recipient FROM wa_jobs WHERE id IN (?,?) ORDER BY at DESC, rowid DESC LIMIT 1',manual,automatic);
+    const receipt = dutyReceipt(sql,date,origin.id,staff,publication);
     if (!receipt) continue;
     priorJobs.set(staff,receipt);
     if (origin.cancelled && !groups.has(staff)) {
@@ -967,12 +997,16 @@ async function dailyNotices(school, user, body, now) {
     }
     const change = changes.get(row.id);
     const job = change || jobs.get(row.id);
-    const prior = (job && first(sql, 'SELECT status FROM wa_jobs WHERE id=?', job.key)) || priorJobs.get(row.id);
-    const key = 'manual:' + publication + ':' + row.id;
-    const manual = first(sql, 'SELECT status FROM wa_jobs WHERE id=?', key);
+    const prior = priorJobs.get(row.id) || (job && first(sql, 'SELECT status FROM wa_jobs WHERE id=?', job.key));
+    const origin = origins.get(row.id)?.id || publication;
+    const key = 'manual:' + origin + ':' + row.id;
+    const manual = first(sql,'SELECT status FROM wa_jobs WHERE id IN (?,?)',key,'manual:' + publication + ':' + row.id);
     const acknowledged = acked(sql, publication, row.id);
     let problem = '';
-    if (!job) problem = date < singapore(now) ? 'Expired' : 'Check contact or shared number';
+    const external = externalDuty(data.days?.[date],resolver(row.id),resolver);
+    if (date < singapore(now)) problem = 'Expired';
+    else if (external) problem = privateDutyReason(row.periods.length);
+    else if (!job) problem = 'Check contact or shared number';
     else if (!prefs.enabled.includes(job.templateKey)) problem = 'Category off';
     else if (!enabled) problem = 'Dispatch off';
     else if (!acknowledged && !manual) {
@@ -989,8 +1023,7 @@ async function dailyNotices(school, user, body, now) {
       !acknowledged &&
       !['queued', 'sending', 'uncertain', 'rejected'].includes(status);
     const recipient = job ? masked(job.recipient.mobile) : '';
-    const summary = change && (change.fields.change_details || change.fields.changed_or_cancelled_duties ||
-      change.fields.lessons_periods_venues || change.fields.lesson_period_start_venue);
+    const summary = noticeSummary(job);
     const reviewId = canSend ? reviewKey(school,user.email,publication,job,now) : null;
     const review = canSend && change && !prior && summary
       ? { staff:row.id, name:row.name, recipient, template:change.templateKey, summary, reviewId } : null;
@@ -1000,6 +1033,7 @@ async function dailyNotices(school, user, body, now) {
     }
     messages.push({
       ...row,
+      ...(external && row.periods.length && date >= singapore(now) ? {needsPrivateLink:true} : {}),
       ...(summary ? { summary } : {}),
       ...(review ? { review } : {}),
       ...(reviewId ? {reviewId} : {}),
@@ -1014,7 +1048,7 @@ async function dailyNotices(school, user, body, now) {
       throw new Problem('Refresh this publication first.', 409);
     if (manual)
       throw new Problem(
-        'This teacher has already been sent a manual notice for this publication.',
+        'This teacher has already been sent a manual notice for these duties.',
         409,
       );
     if (!canSend || body.reviewId !== reviewId || body.recipient !== masked(job.recipient.mobile) || body.status !== status)
