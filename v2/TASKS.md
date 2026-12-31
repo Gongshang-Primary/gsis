@@ -90,3 +90,14 @@ The overnight review runs through 07:00. The production baseline is PR 342, buil
 | Planning | Preserve corrections when the same lesson remains in range. Validate dates and lessons during offline recovery. | Synthetic cases in [UAT](RECOVERY-UAT.md) |
 | Equipment | Keep focus when status changes and refresh actions when time windows change. | Synthetic bookings and keyboard checks |
 | Documentation | Correct file selection instructions, reader controls, booking periods and display refresh guidance. | Check revised chapters at phone and desktop widths |
+
+## Booking and navigation review · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 210 | LORD | Select multiple carts in the schedule. Show period boundaries, default to 42 devices within capacity and retain optional Notes. | Local checks passed. The original booking form supports Remarks. |
+| 211 | Suite and LORD | Link GSiS home in online breadcrumbs. Ask before clearing a range by touch. | Local navigation and range checks passed. Verify links on the released build. |
+| 212 | LORD | Keep the relief teacher entry on the sign in page and omit it for signed in school staff. | Local entry and booking checks passed. Check both views on release. |
+| 213 | OVERLORD | Allow an Admin to delete an unused asset permanently. Protect booked and collected assets. | Two browser, ten integration and 99 targeted Node checks passed locally with disposable data. |
+
+See [acceptance evidence](RECOVERY-UAT.md#booking-and-navigation-review). These entries do not establish deployment or school approval.

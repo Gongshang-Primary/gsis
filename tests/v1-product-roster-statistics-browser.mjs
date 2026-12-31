@@ -118,7 +118,12 @@ try {
 
   const denied = await f.request(ordinary, "roster", "/operations", { method: "POST", body: { operation: "statisticsRPercent" } });
   assert.equal(denied.status, 403);
-  const tooLong = await f.request(f.admin, "roster", "/operations", { method: "POST", body: { operation: "statistics", from: priorYear + "-01-01", to: today } });
+  // The range includes both endpoints. Check the same boundary on every day of the year.
+  const range = days => f.request(f.admin, "roster", "/operations", { method: "POST", body: {
+    operation: "statistics", from: new Date(Date.parse(today) - (days - 1) * 86400000).toISOString().slice(0, 10), to: today,
+  } });
+  assert.equal((await range(366)).status, 200);
+  const tooLong = await range(367);
   assert.equal(tooLong.status, 400);
   assert.deepEqual(await businessState(), before, "Reports cannot write duties, quota, opening/history, operations or outbox.");
   let reads = 0;

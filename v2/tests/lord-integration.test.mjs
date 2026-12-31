@@ -220,3 +220,46 @@ test('Legacy inventory, manual choice and explicit reset reach STARLORD without 
   put({...old,deviceType:'Unspecified'});
   assert.equal(await type(),'Unspecified');
 });
+
+test('Only an OVERLORD admin can permanently delete an unused asset, retaining history and the revision fence', async t => {
+  const { school, db, put, count } = await setup(t);
+  const email = 'admin@gsps.edu.sg';
+  const item = { id: slot, name: 'Tray', cart: 'Cart X', enabled: true, capacity: 3, buffer: 30 };
+  const command = { action: 'deleteItem', id: slot, requestId: crypto.randomUUID() };
+  const save = (data = command, role = 'admin', app = 'overlord', revision = 0) => {
+    school.suite.role = () => role;
+    return equipmentRequest(school, app, 'save', { email, role }, { expectedActor: email, revision, data });
+  };
+  db.prepare('INSERT INTO equipment_inventory VALUES(?,?)').run(slot, JSON.stringify(item));
+  const historical = { ...booking, status: 'Returned' };
+  put(historical);
+  for (const [role, app] of [['user','overlord'], ['power','overlord'], ['admin','lord'], ['admin','starlord']])
+    await assert.rejects(save(command, role, app), error => error.status === 403);
+  await assert.rejects(save({ action: 'deleteItem', id: crypto.randomUUID() }), /existing asset/);
+  await assert.rejects(save({ action: 'deleteItem' }), /existing asset/);
+  await assert.rejects(save(command, 'admin', 'overlord', 1), error => error.status === 409);
+  for (const loan of [booking, { ...booking, status: 'Collected' },
+      { ...historical, unverifiedClosure: true }, { ...historical, unverifiedReturn: true }]) {
+    put(loan);
+    await assert.rejects(save(), /outstanding|open/i);
+  }
+  assert.equal(count('equipment_inventory'), 1);
+  assert.equal(count('equipment_events'), 0);
+  assert.equal(count('lord_requests'), 0);
+  put(historical);
+  const result = await save();
+  assert.equal(result.revision, 1);
+  assert.deepEqual(result.data.items, []);
+  assert.equal(count('equipment_inventory'), 0);
+  assert.equal(count('lord_outbox'), 0);
+  assert.equal(db.prepare('SELECT record FROM equipment_bookings').get().record, JSON.stringify(historical));
+  const event = result.data.events.at(-1);
+  assert.equal(event.action, 'deleteItem');
+  assert.equal(event.actor, email);
+  assert.ok(event.detail.includes(item.name) && event.detail.includes(slot));
+  assert.equal((await save()).replayed, true);
+  await assert.rejects(save(command, 'power'), error => error.status === 403);
+  assert.equal(count('equipment_events'), 1);
+  await initialise(school.env.EQUIPMENT, { exec: () => [{ revision: 0, data: JSON.stringify({ items: [item] }) }] });
+  assert.equal(count('equipment_inventory'), 0);
+});

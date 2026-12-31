@@ -9,7 +9,7 @@ import { button, el } from './ui.js';
 import {
   today,
   pick,
-  dateControl,
+  weekControl,
   form,
   actions,
   confirmAction,
@@ -66,6 +66,9 @@ export function mount(root, ctx) {
     if (heading) heading.parentElement.append(publicationBar);
     else yearBar.after(publicationBar);
   }
+  const yearNotice = el('div', null, 'cf-notice');
+  yearNotice.setAttribute('role', 'status');
+  board.tabs.after(yearNotice);
   board.tabs.classList.add('cal-tabs');
   board.tools.classList.add('cal-tools');
   board.tools.nextElementSibling.classList.add('cal-sheet-tools');
@@ -463,6 +466,10 @@ export function mount(root, ctx) {
   }
   function draw(jump = false, reviewTarget) {
     const years = ctx.data.years || {};
+    // A teacher cannot distinguish a hidden publication from an absent year.
+    const missing = !years[year] && !['My submissions', 'Submissions', 'Google calendars'].includes(tab);
+    yearNotice.hidden = !missing;
+    yearNotice.textContent = missing ? 'No calendar is available to you for ' + year + '.' : '';
     const current = years[year] || empty();
     const { terms, events, lanes } = current;
     const viewKey = [year, tab, list].join('/');
@@ -689,7 +696,7 @@ export function mount(root, ctx) {
       if (weekly) {
         tools.append(
           button('‹ Week', () => changeDate(adjacentWeek(selectedDate(), -1))),
-          dateControl('Week containing', selectedDate(), changeDate),
+          weekControl(selectedDate(), changeDate),
           button('Week ›', () => changeDate(adjacentWeek(selectedDate(), 1))),
           button('Print / Save PDF', () => window.print()),
         );
@@ -804,6 +811,7 @@ export function mount(root, ctx) {
       root.classList.remove('calendar-app');
       delete root.dataset.view;
       yearBar.remove();
+      yearNotice.remove();
       publicationBar.remove();
       board.destroy();
     },

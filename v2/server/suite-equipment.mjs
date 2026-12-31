@@ -66,6 +66,18 @@ export function apply(cmd, data, user, app) {
     if (original) Object.assign(original, value);
     else items.push(value);
     detail = value.name;
+  } else if (action === 'deleteItem') {
+    check(app === 'overlord' && user.role === 'admin', 'Only OVERLORD admins can delete assets.');
+    const index = items.findIndex(i => i.id === id);
+    check(typeof id === 'string' && id && index >= 0, 'Choose an existing asset.');
+    const item = items[index];
+    check(!bookings.some(b =>
+      (active(b) || b.unverifiedClosure || b.unverifiedReturn) &&
+      (b.items.some(i => i.id === id) || (item.cart && b.name === item.cart))
+    ), 'Resolve open bookings and outstanding returns before deleting this asset.');
+    // Loan snapshots retain their own names, quantities and identifiers.
+    items.splice(index, 1);
+    detail = item.name + ' · ' + id;
   } else if (action === 'book' || action === 'editBooking') {
     return applyBooking(cmd, data, user, app);
   } else {

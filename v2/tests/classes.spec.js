@@ -311,3 +311,23 @@ test('a spreadsheet block cannot silently become a single class name', async ({ 
   await openClasses(page);
   await expect(name(page, 1)).toHaveValue('Oak');
 });
+
+test('GSiS breadcrumb checks a private Deploy draft before leaving', async ({ page, baseURL }) => {
+  await create(page);
+  await button(page, 'Add row').click();
+  await name(page, 1).fill('Unsaved class');
+  await page.setViewportSize({ width: 360, height: 740 });
+  const home = page.locator('#path').getByRole('link', { name: 'GSiS', exact: true });
+  await expect(home).toHaveAttribute('href', '/');
+  let message;
+  page.once('dialog', async dialog => {
+    message = dialog.message();
+    await dialog.dismiss();
+  });
+  await home.click();
+  expect(message).toMatch(/private draft/);
+  await expect(name(page, 1)).toHaveValue('Unsaved class');
+  page.once('dialog', dialog => dialog.accept());
+  await home.press('Enter');
+  await expect(page).toHaveURL(new URL('/', baseURL).href);
+});

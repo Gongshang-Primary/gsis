@@ -14,7 +14,7 @@ function brand(ctx) {
   const home = el('a'),
     logo = el('img', null, 'school-wordmark'),
     lockup = el('div', null, 'product-lockup');
-  home.href = '/v2/';
+  home.href = '/';
   home.title = 'GSiS home';
   logo.src = new URL('./gsps-wordmark.webp', import.meta.url);
   logo.alt = 'Gongshang Primary School';
@@ -190,6 +190,7 @@ export function mount(root, ctx) {
       return: 'Return recorded.',
       cancel: 'Booking cancelled.',
       item: 'Inventory saved.',
+      deleteItem: 'Asset deleted.',
     }[action];
     if (action === 'collect' || action === 'return') {
       const receipt = ctx.data.bookings.find((b) => b.id === values.id);
@@ -213,6 +214,18 @@ export function mount(root, ctx) {
       ],
       { capacity: 1, enabled: true, ...row, bufferPeriods: row.id ? bufferPeriods(row) : 1 },
       (v) => save('item', { ...v, id: row.id }),
+      'Save changes',
+      row.id && ctx.user.role === 'admin' && (editor => button('Delete asset', () => {
+        const prompt = modal('Delete asset?');
+        prompt.add(el('p', [row.name, row.cart].filter(Boolean).join(' · ')),
+          el('p', 'This permanently removes the asset from inventory. Booking history stays available. You cannot undo this.'));
+        prompt.submit('Delete permanently', async () => {
+          await save('deleteItem', { id: row.id });
+          editor.close();
+        }, 'Keep asset');
+        prompt.actions.lastElementChild.className = 'danger';
+        prompt.show();
+      }, 'danger')),
     );
   }
   async function custody(b) {

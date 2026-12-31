@@ -98,6 +98,11 @@ textarea:focus-visible {
   padding: 0 9px;
   line-height: 1;
 }
+#path a {
+  color: inherit;
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
 #path,
 #account,
 #plan,

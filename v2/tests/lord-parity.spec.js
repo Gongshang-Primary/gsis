@@ -83,14 +83,13 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
     }
     await page.goto(origin + '/v2/lord/');
     await click('Book Devices Reserve a cart for a class or student group');
-    await label('Quantity requested').fill('4');
     await label('Class / TG or activity (public)').fill('Practice group');
     await label('Subject (public)').fill('Science');
     for (const cart of ['Alpha', 'Beta']) {
       await click(cart + ' · 08:00');
       await click(cart + ' · 09:00');
       await expect(label('End')).toHaveValue('09:30');
-      await click('Add to batch');
+      await label('Number of devices').fill('4');
     }
     await click('Confirm batch (2)');
     const mine = page.locator('.loan-record');

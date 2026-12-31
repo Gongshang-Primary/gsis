@@ -117,7 +117,7 @@ export async function signIn(env, scope = false, request) {
   const manual = home && request && new URL(request.url).pathname === '/v2/manual/';
   const title =
     {
-      home: manual ? 'User manual' : 'Staff workspace',
+      home: manual ? 'User manual' : 'GSiS',
       deploy: 'Deploy',
       contacts: 'Contacts',
       calendar: 'Calendar',
@@ -125,6 +125,7 @@ export async function signIn(env, scope = false, request) {
       roster: 'Roster',
       layout: 'Layout',
     }[app] || app.toUpperCase();
+  const moduleTitle = home && !manual ? '' : ' ' + title;
   const path = home ? '/v2/' : ['contacts', 'deploy'].includes(app) ? '/' + app + '/' : '/v2/' + app + '/';
   const destination = manual ? '/v2/manual/' : app === 'starlord' ? path + '?manage=1' : path;
   let guidance = app === 'lord' ? '' : 'Use your @gsps.edu.sg Google account. One sign in covers all V2 modules you can access.';
@@ -135,22 +136,22 @@ export async function signIn(env, scope = false, request) {
         ? 'Your access changed. Sign in again to use this module.'
         : app === 'lord'
           ? 'This school account does not have access to LORD. Choose another authorised account.'
-          : 'Your current school account does not have access to this module. Choose another authorised account or return to the staff workspace.';
+          : 'Your current school account does not have access to this module. Choose another authorised account or return to GSiS.';
   }
   const seed = random();
   const nonce = await challengeHash(challenge, seed);
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · GSiS ${title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · GSiS${moduleTitle}</title>
 ${app==='roster'?`<link rel="stylesheet" href="/v2/roster-classic.css">
 <link rel="icon" href="/v2/roster-logo.png"></head>
-<body><header><img src="/v2/roster-logo.png" alt="Gongshang Primary School"><h1>GSiS Roster</h1><span>V2</span></header>
+<body><header><img src="/v2/roster-logo.png" alt="Gongshang Primary School"><h1><a href="/">GSiS</a> Roster</h1><span>V2</span></header>
 <div class="status-row"><p id="status">${guidance}</p></div>
 <div id="signin"><div id="googleButton"></div><p id="error" role="alert"></p></div>
-<main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section><a href="/v2/">Staff workspace</a></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
-<body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1>${guidance ? `<p>${guidance}</p>` : ''}
+<main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}header a{color:inherit;text-underline-offset:4px}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
+<body><header><a href="/">GSiS</a>${moduleTitle} · V2</header><main><h1>Sign in to ${title}</h1>${guidance ? `<p>${guidance}</p>` : ''}
 ${app === 'lord' ? lordEntries : '<div id="googleButton"></div>'}<p id="error" role="alert"></p>
-${app === 'lord' ? '' : '<a href="/v2/">Staff workspace</a>'}</main>
+</main>
 `}
 <script nonce="${nonce}">
 const error=document.getElementById('error');

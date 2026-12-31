@@ -6,7 +6,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
  const entries=Array.from({length:10},(_,i)=>({id:String(i).padStart(36,'0'),name:'Baseline '+i,from:(year-9+i)+'-01-01',to:(year-9+i)+'-12-31'})),models=new Map(entries.map((entry,i)=>[entry.id,{layoutMode:'single-week',maxPeriod:2,timing,recesses:[],single:{days:['Monday','Tuesday','Wednesday','Thursday','Friday'],perDay:3,blocks:[{name:'Teacher '+i,cells:Array.from({length:15},()=>['EL',String(i+1)+'A','Room '+i,''])}]}}]));
  let email='alice@gsps.edu.sg',ctx,poll,clockOffset=0;
  const reply=data=>({ok:true,status:200,json:async()=>({ok:true,data})}),wait=async predicate=>{for(let n=0;n<200;n++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw Error('Timed out: '+$('#content').textContent);};
- const date=i=>(year-9+i)+'-02-03',entryFor=d=>entries.find(e=>e.from<=d&&e.to>=d),readCalls=()=>calls.filter(c=>c.route==='read'),downloads=()=>readCalls().filter(c=>c.full),open=name=>{if(!$('.function-tile'))$('#nav [data-page="Home"]').click();$('.function-tile[data-page="'+name+'"]').click();},gate=d=>{let release;gates.set(d,new Promise(r=>release=r));return()=>{gates.delete(d);release();};};
+ // Availability only has weekday periods. Keep these reads distinct from the February 4 and 5 probes.
+ const date=i=>{
+  const day=new Date(Date.UTC(year-9+i,1,8));
+  day.setUTCDate(8+(8-day.getUTCDay())%7);
+  return day.toISOString().slice(0,10);
+ };
+ const entryFor=d=>entries.find(e=>e.from<=d&&e.to>=d),readCalls=()=>calls.filter(c=>c.route==='read'),downloads=()=>readCalls().filter(c=>c.full),open=name=>{if(!$('.function-tile'))$('#nav [data-page="Home"]').click();$('.function-tile[data-page="'+name+'"]').click();},gate=d=>{let release;gates.set(d,new Promise(r=>release=r));return()=>{gates.delete(d);release();};};
  w.confirm=()=>true;w.setInterval=(fn,ms)=>(ms===60000&&(poll=fn),1);w.Date.now=()=>Date.now()+clockOffset;w.HTMLElement.prototype.scrollIntoView=()=>{};w.addEventListener('error',e=>errors.push(e.error));
  vm.runInContext(fs.readFileSync('roster-update/public/roster-operations-ui.js','utf8'),dom.getInternalVMContext());
  w.RosterOpsUI={teacherMultiPicker:w.RosterOpsUI.teacherMultiPicker,pages:()=>[{name:'Read probe',group:'personal'}],render:async(page,value)=>{ctx=value;},unmount(){},resetPreloads(){},preload:async()=>{},isDirty:()=>false};

@@ -23,11 +23,18 @@ async function countHistoryCopies(work){const original=globalThis.structuredClon
 let passed=0;
 async function test(name,work){await work();console.log('PASS '+name);passed++;}
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
-async function until(check){for(let i=0;i<50&&!check();i++)await new Promise(setImmediate);assert(check(),'expected D1 query boundary reached');}
 function holdFirstRosterLoad(db){
- const original=db.batch.bind(db),hold=deferred();let loads=0;
- db.batch=async statements=>{const result=await original(statements);if(statements.some(s=>s.text.startsWith('SELECT r.collection,r.record_id,r.position,r.record_date,r.value_json'))){loads++;if(loads===1)await hold.promise;}return result;};
- return {get loads(){return loads;},release:hold.resolve};
+ const original=db.batch.bind(db),hold=deferred(),started=deferred();let loads=0;
+ db.batch=async statements=>{const result=await original(statements);if(statements.some(s=>s.text.startsWith('SELECT r.collection,r.record_id,r.position,r.record_date,r.value_json'))){loads++;if(loads===1){started.resolve();await hold.promise;}}return result;};
+ // Await the actual first query. A fixed number of event loop turns can expire before D1 responds.
+ async function waitForFirstLoad(){
+  let timer;
+  try{
+   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('expected D1 query boundary reached')),5000);});
+   await Promise.race([started.promise,timeout]);
+  }finally{clearTimeout(timer);}
+ }
+ return {get loads(){return loads;},release:hold.resolve,waitForFirstLoad};
 }
 
 await test('dated hydration keeps the raw CAS snapshot isolated and avoids unrelated objects',async()=>{
@@ -72,7 +79,7 @@ await test('packing hydrated allocation evidence preserves its original compress
 await test('concurrent background mutations wait before loading a second Roster snapshot',async()=>{
  const f=await fixture(),hold=holdFirstRosterLoad(f.db),jobs=[];try{
   for(let i=0;i<3;i++)jobs.push(mutateEdgeRoster(withRosterMutationAdmission(f.env),{actor:'memory-background',requestId:crypto.randomUUID(),command:{operation:'currentDuty',synthetic:i},needsContext:false,apply(state){state.systemConfig.syntheticEdits=(state.systemConfig.syntheticEdits||0)+1;return {saved:true};}}));
-  await until(()=>hold.loads>0);await new Promise(setImmediate);await new Promise(setImmediate);
+  await hold.waitForFirstLoad();await new Promise(setImmediate);await new Promise(setImmediate);
   assert.equal(hold.loads,1,'waiting commands must not materialize raw D1 rows or working copies');hold.release();await Promise.all(jobs);assert.equal(hold.loads,3,'serialized mutations must each read current state once');
   const saved=await f.store.load();assert.equal(saved.state.systemConfig.syntheticEdits,3);assert.equal(saved.state.audit.length,16);assert.equal(saved.state.staplerPlans.length,2);assert.equal(saved.state.staplerArchives.length,1);
   assert.equal(f.db.sql.prepare("SELECT count(*) n FROM gsis_edge_receipts WHERE scope='roster' AND actor='memory-background'").get().n,3,'all commands retain their individual receipts');
@@ -81,7 +88,7 @@ await test('concurrent background mutations wait before loading a second Roster 
 await test('foreground cancellation can commit while background materialization waits and CAS preserves it',async()=>{
  const f=await fixture(),hold=holdFirstRosterLoad(f.db);let background;try{
   background=mutateEdgeRoster(withRosterMutationAdmission(f.env),{actor:'memory-background',requestId:crypto.randomUUID(),command:{operation:'currentDuty'},needsContext:false,apply(state){state.systemConfig.syntheticEdits=(state.systemConfig.syntheticEdits||0)+1;return {saved:true};}});
-  await until(()=>hold.loads===1);let cancelled=false;
+  await hold.waitForFirstLoad();assert.equal(hold.loads,1);let cancelled=false;
   await mutateEdgeRoster(f.env,{actor:'memory-foreground',requestId:crypto.randomUUID(),command:{operation:'cancelAllocationRun',date},needsContext:false,apply(state){state.edgeAllocatorRuns||={};state.edgeAllocatorRuns[date]={id:'synthetic-manual-run',date,trigger:'manual',state:'cancelled'};cancelled=true;return {cancelled:true};}});
   assert.equal(cancelled,true);assert.equal(hold.loads,2,'foreground cancellation must not wait behind background admission');hold.release();await background;
   const saved=await f.store.load();assert.equal(saved.state.edgeAllocatorRuns[date].state,'cancelled');assert.equal(saved.state.systemConfig.syntheticEdits,1);assert.equal(saved.state.audit.length,16);assert.equal(hold.loads,3,'the stale background snapshot must retry after the foreground commit');

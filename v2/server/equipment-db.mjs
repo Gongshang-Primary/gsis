@@ -122,6 +122,9 @@ export async function commit(db, app, revision, command, data, jobs = [], contac
   const writes = [];
   if (command.action === 'closePeriod') {
     writes.push(...periodWrites(db,event,operation));
+  } else if (command.action === 'deleteItem') {
+    writes.push(db.prepare('DELETE FROM equipment_inventory' + guard + ' AND id=?')
+      .bind(operation, command.id));
   } else if (command.action === 'item') {
     const item = command.id ? data.items.find((i) => i.id === command.id) : data.items.at(-1);
     writes.push(db
@@ -242,6 +245,8 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     const { bookings } = await board(db);
     return { user, data: { items: [], bookings, events: [] } };
   }
+  if (body?.data?.action === 'deleteItem' && (app !== 'overlord' || role !== 'admin'))
+    throw new Problem('Only OVERLORD admins can delete assets.', 403);
   const receipt = body ? await requestReceipt(db,body.data,app+':'+email) : null;
   const owner = app === 'lord' && role === 'user' ? email : null;
   const { revision, data, summary } = await read(db, app, user, owner, body && !receipt?.replay);

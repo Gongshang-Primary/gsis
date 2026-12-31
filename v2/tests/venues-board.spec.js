@@ -53,7 +53,8 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
       { unit: 'D1', name: 'New room' },
     ],
   });
-  await page.clock.setFixedTime(new Date(today + 'T08:00:00+08:00'));
+  if (setup.midnight) await page.clock.install({ time: new Date(today + 'T23:59:30+08:00') });
+  else await page.clock.setFixedTime(new Date(today + 'T08:00:00+08:00'));
   await page.route('**/*', async (route) => {
     const req = route.request(),
       url = new URL(req.url());
@@ -445,4 +446,101 @@ test('Changing day keeps the room filter, focus and an accurate single grid', as
   await expect(button(page, 'Review booking')).toBeDisabled();
   await picker.fill('');
   await expect(picker).toHaveValue(today);
+});
+
+test('An idle booking page saves a fresh request on the new Singapore day', async ({ page }) => {
+  const { studio, read } = await fixture(page, 'user', [], { midnight: true });
+  const search = page.getByLabel('Find a room');
+  await search.fill('Studio');
+  await page.clock.fastForward(75000);
+  await expect(page.getByLabel('Booking date')).toHaveValue('2027-02-02');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('Studio');
+  await cells(page, studio).nth(3).press('Enter');
+  await page.getByLabel('Purpose or preparation').fill('Rehearsal');
+  await button(page, 'Review booking').click();
+  await button(page.getByRole('dialog'), 'Request approval').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(read().bookings.at(-1)).toMatchObject({ room: studio.id, date: '2027-02-02', status: 'Pending' });
+});
+
+test('A prior manual date stays selected across midnight and Today resumes the current day', async ({ page }) => {
+  await fixture(page, 'user', [], { midnight: true });
+  const picker = page.getByLabel('Booking date');
+  await picker.fill('2027-01-29');
+  await picker.blur();
+  await page.clock.fastForward(75000);
+  await expect(picker).toHaveValue('2027-01-29');
+  await expect(page.getByText(/Today is 2027-02-02 in Singapore/)).toBeVisible();
+  await button(page, 'Today').click();
+  await expect(picker).toHaveValue('2027-02-02');
+  await expect(page.getByText(/earlier booking date/)).toHaveCount(0);
+});
+
+test('Singapore midnight preserves the weekly draft and warns in the open review dialog', async ({ page }) => {
+  const { studio } = await fixture(page, 'user', [], { midnight: true });
+  await cells(page, studio).nth(2).press('Enter');
+  await button(page, 'Repeating').click();
+  await page.getByLabel('Weeks').fill('3');
+  await page.getByLabel('Purpose or preparation').fill('Draft rehearsal');
+  await button(page, 'Review booking').press('Enter');
+  const dialog = page.getByRole('dialog');
+  const purpose = dialog.getByLabel('Purpose');
+  await purpose.fill('Revised rehearsal');
+  await page.clock.fastForward(75000);
+  await expect(purpose).toBeFocused();
+  await expect(purpose).toHaveValue('Revised rehearsal');
+  await expect(dialog.getByLabel('Date')).toHaveValue(today);
+  await expect(dialog.getByLabel('Number of weekly occurrences')).toHaveValue('3');
+  await expect(dialog.getByRole('status')).toContainText('2027-02-02');
+  await dialog.getByLabel('Date').fill('2027-02-02');
+  await expect(dialog.getByRole('status')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Purpose or preparation')).toHaveValue('Draft rehearsal');
+  await expect(page.getByLabel('Booking date')).toHaveValue(today);
+  await expect(page.getByText(/Today is 2027-02-02 in Singapore/)).toBeVisible();
+});
+
+test('My bookings updates Upcoming and defaults new requests to the new date', async ({ page }) => {
+  const { read, other } = await fixture(page, 'user', [], { midnight: true });
+  read().bookings = [today, '2027-02-02'].map(date => ({
+    ...other, id: randomUUID(), date, owner: person('user').email,
+  }));
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await page.getByLabel('Show', { exact: true }).selectOption('Upcoming');
+  const rows = page.locator('.sheet-grid tbody tr');
+  await expect(rows).toHaveCount(2);
+  await page.clock.fastForward(75000);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('2027-02-02');
+  await button(page, 'Book venue').click();
+  await expect(page.getByRole('dialog').getByLabel('Date')).toHaveValue('2027-02-02');
+});
+
+test('Filtering a selected venue out clears the room and range anchor but keeps preparation', async ({ page }) => {
+  const { studio } = await fixture(page);
+  await cells(page, studio).nth(2).press('Enter');
+  await page.getByLabel('Purpose or preparation').fill('Keep this purpose');
+  await expect(button(page, 'Review booking')).toBeEnabled();
+  const search = page.getByLabel('Find a room');
+  await search.fill('No match');
+  await expect(page.getByText('No matching rooms.')).toBeVisible();
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await expect(page.getByLabel('Venue', { exact: true })).toHaveValue('');
+  await search.fill('Studio');
+  await cells(page, studio).nth(4).press('Enter');
+  await expect(page.getByLabel('Start time')).toHaveValue('09:00');
+  await expect(page.getByLabel('Purpose or preparation')).toHaveValue('Keep this purpose');
+});
+
+test('The first room choice after a sleeping tab checks the day before the next timer', async ({ page }) => {
+  const { studio } = await fixture(page, 'user', [], { midnight: true });
+  const picker = page.getByLabel('Booking date');
+  const venue = page.getByLabel('Venue', { exact: true });
+  await expect(picker).toHaveValue(today);
+  await page.clock.setSystemTime(new Date('2027-02-02T00:00:01+08:00'));
+  await venue.selectOption(studio.id);
+  await expect(picker).toHaveValue('2027-02-02');
+  await expect(venue).toHaveValue(studio.id);
 });

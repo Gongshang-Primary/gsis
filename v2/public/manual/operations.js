@@ -20,6 +20,7 @@ const home = {
       ], ['The school session lasts up to eight hours. If sign in has expired, sign in again and check whether your last change was saved.']),
     chapter('workspace', 'Choose the right module', staff, 'GSiS › Workspace',
       'Start with the task. A room, an event and the equipment for it can require separate actions.', [
+        'Select GSiS at the top of a page to return home. In this guide, select Manual to return to the list of modules.',
         'Open Contacts for a staff record. Use Deploy for form teachers, teaching assignments, duties and the published plan.',
         'Open Roster to report an absence, arrange relief or plan a suspended timetable. Check that you are in V2 before following the Roster chapters.',
         'Enter an event in Calendar. Reserve its room separately in Venues. Open Layout for a campus map or walking route.',
@@ -63,7 +64,7 @@ const calendar = {
     chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Weekly view',
       'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
         'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore.',
-        'Choose Print / Save PDF to print the weekly view. Check the Monday and Sunday dates in the preview.',
+        'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
@@ -138,6 +139,7 @@ const calendar = {
       ], ['Helper setup appears only for the configured Helper account. A destination with sync history is locked until its existing links are reconciled. Setup sends no events.']),
     chapter('calendar-sync', 'Sync one publication to Google', manager, 'Calendar › Google calendars',
       'The sync reads the last publication, even when a newer draft exists. Review staff and parent destinations separately.', [
+        'Save any local edits or discard them if you no longer need them. A pending edit can block sync even when the year has a publication.',
         'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
         'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',
@@ -418,9 +420,10 @@ const venues = {
     chapter('venue-dashboard', 'Explain why a room is unavailable', staff, 'Venues › Room dashboard',
       'Use the dashboard to distinguish an occupied room from a buffer, a timetable lesson or a closure.', [
         'Choose Today or select a date. Set From and To to cover the full time you need.',
-        'Filter the rooms. Use Select filtered to compare the matching rooms, or Clear rooms to start again.',
-        'Check Occupied times. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.',
-        'Check the agenda and use Show more for further entries. If a linked space is occupied, try a different time or room.'
+        'Check Availability in the rooms table. If a room is Busy, compare Occupied times and the buffer. A different unit beside a time means a linked space is in use.',
+        'Under Room bookings, set Through for the last date to check. Use Find rooms, then select rooms individually or choose Select filtered. Clear rooms removes all selections.',
+        'Use Show more for further entries. The list covers the selected dates. From and To control availability for the first date only.',
+        'Open Book a venue for the grid and its key. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.'
       ], ['Staff can check availability without seeing another person’s full booking details. Ask an Admin or Power User to review the specific date and room if needed.'])
   ]
 };
@@ -450,7 +453,8 @@ const layout = {
         'In Walking routes, choose From and To. You can also open a room and choose Route here to set the destination.',
         'Choose Show route. Open Route options and directions to read the steps in order.',
         'Choose a floor to inspect each part, then All to see the complete route. Check the purple links for stairs or lifts.',
-        'Try Avoid stairs to compare the suggested path. Use All paths to inspect the available connections. Choose Clear before planning a new route.'
+        'To compare a route without stairs, tick Avoid stairs and choose Show route again. Changing either endpoint or Avoid stairs clears the previous route.',
+        'Use All paths to inspect the available connections. Choose Clear before planning a new route.'
       ], [
         'Dashed links need a check on site. A missing route can mean the connection has not been mapped.',
         'Confirm lift access, closures and step free access on site. For emergencies, follow the school evacuation plan.'
