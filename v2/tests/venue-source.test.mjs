@@ -140,3 +140,41 @@ test('A busy term stays compact and only the requested dates are expanded',t=>{
   assert.equal(timetableRows(result.occupancy,date).length,1800);
   assert.equal(timetableRows(result.occupancy,'2028-01-01').length,0);
 });
+
+test('Calendar editors and proposers receive only published venue labels and retain multiple rooms',t=>{
+  const {suite,sql}=fixture(t);
+  const state=user=>suite.run('calendar','state',user);
+  suite.run('calendar','members',admin,{
+    expectedActor:admin.email,revision:state(admin).access.revision,operation:'add',role:'power',emails:owner.email,
+  });
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({
+    venues:[{...lab,name:'New laboratory',internal:'Private room detail'},hall],
+    ip:{venues:{[lab.id]:{groups:['Private group']}}},teachers:['Private teacher'],
+  }));
+  sql.exec("INSERT INTO suite_documents VALUES('calendar',1,?)",JSON.stringify({
+    years:{2027:{lanes:['Day'],terms:[],events:[],dayNotes:{[date]:'Private draft'}}},
+  }));
+  for(const actor of [admin,owner,staff]){
+    const snapshot=state(actor);
+    assert.deepEqual(snapshot.venues,[
+      {id:lab.id,unit:lab.unit,name:'New laboratory',short:lab.short},
+      {id:hall.id,unit:hall.unit,name:hall.name,short:undefined},
+    ]);
+    assert.equal(snapshot.plan,undefined);
+    assert.doesNotMatch(JSON.stringify(snapshot),/Private room detail|Private group|Private teacher/);
+  }
+  assert.deepEqual(state(staff).data.years,{});
+  const save=(user,eventRequest)=>suite.run('calendar','save',user,{
+    expectedActor:user.email,revision:state(user).revision,data:{eventRequest},
+  });
+  const venue=lab.unit+'; '+hall.unit;
+  const proposal=save(staff,{
+    action:'submit',start:date,end:date,from:'',to:'',title:'Joint session',lane:'Day',venue,
+  });
+  assert.deepEqual(proposal.data.years,{});
+  const accepted=save(owner,{action:'accept',id:proposal.data.requests[0].id});
+  assert.equal(accepted.data.years[2027].events[0].venue,venue);
+  assert.deepEqual(state(staff).data.years,{});
+  sql.exec('INSERT INTO publications VALUES(?)','{}');
+  assert.deepEqual(state(staff).venues,[]);
+});

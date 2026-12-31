@@ -560,7 +560,7 @@ export class Suite {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
         const p = JSON.parse(snapshot.data);
-        result.venues = p.venues.map(({ id, unit, name, short }) => ({
+        result.venues = (p.venues || []).map(({ id, unit, name, short }) => ({
           id,
           unit,
           name,

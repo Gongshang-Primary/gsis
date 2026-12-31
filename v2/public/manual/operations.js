@@ -87,7 +87,7 @@ const calendar = {
         'Select an available cell where the date and category meet. Striped cells are unavailable. You can also choose Add event and select the date and category yourself.',
         'Check Date and Until. Both show the selected date for a single day. For an event that spans several days, set Until to the last day. Check From and To below them. A scheduled category fills in both times.',
         'Choose Tag if available. Event name shows your choice in brackets. Type the name without repeating the tag. Choose Repeat for a recurring event.',
-        'Check Category. For Venue, choose a suggestion or type your own location.',
+        'Check Category. If rooms are available, open the arrow beside Venue. Type part of a room name or unit number. Tick each room you need and select Done. You can also type a custom location in Venue. Separate locations with a semicolon.',
         'Use Notes for the staff Google Calendar description. Anyone who can add or edit this event can enter the text. Keep private information out of Notes. Excel does not import or export this field.',
         'Select Staff or Staff and parents. If parents will see it, supply a Parent title and check the wording in Parent details.',
         'Check “Keep hidden from general staff? Usually used for tentative planning.” For new events the box starts ticked until the first publication of that year. After that it starts clear. Editing an existing event keeps its saved choice.',
@@ -114,7 +114,7 @@ const calendar = {
     chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › Menu › My submissions or Submissions',
       'A proposal lets a teacher suggest an event without editing the school calendar.', [
         'Open Events and select an available date and category cell, or choose Propose event. You can also start in My submissions.',
-        'Check Date, Until, From and To. Select a tag if available, enter the event name and choose Repeat if needed. Check the category, shift, venue and audience. Review any parent details and visibility choice.',
+        'Check Date, Until, From and To. Select a tag if available, enter the event name and choose Repeat if needed. Check the category, shift and audience. Use the arrow beside Venue to search for rooms and tick each venue you need. You can also enter a custom location. Review any parent details and visibility choice.',
         'Enter only information suitable for staff in Notes. Select Submit. Check My submissions for its status. The event still needs editor approval and publication.',
         'If the proposal is still pending, its author can choose Withdraw.',
         'As an Admin or Power User, save any local edits first. Open Submissions and review the details. Choose Add to draft, select the category and any shift or tag, then confirm. Choose Decline if it should not proceed.',

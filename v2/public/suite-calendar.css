@@ -748,3 +748,51 @@ dialog:has(.cal-schedule) .buttons {
 }
 .cal-diagnostics p, .cal-diagnostics ul { margin: 0 0 10px; }
 .cal-diagnostics .toolbar { flex-wrap: wrap; }
+
+.cal-venue-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px;
+}
+.cal-venue-field button {
+  min-width: 44px;
+  padding: 8px;
+}
+.cal-venue-options:not([hidden]) {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #a8bfcd;
+  border-radius: 6px;
+}
+.cal-venue-list {
+  grid-column: 1 / -1;
+  overflow: auto;
+  max-height: min(220px, 30dvh);
+}
+.cal-venue-list label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cal-venue-list label:is(:hover,:has(:checked)) {
+  background: #e8f5f5;
+}
+.cal-venue-list input[type='checkbox'] {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .cal-venue-field, .cal-venue-options > input, .cal-venue-options > button:first-of-type { grid-column: 1 / -1; }
+  .cal-editor .cal-venue-field label { grid-column: 1; }
+}

@@ -27,7 +27,7 @@ function calendar(t, api) {
   liveCalendar(ctx,async action=>{
     assert.equal(action,'state');
     const revision = await api();
-    return {user,revision,data:{version:revision}};
+    return {user,revision,venues:[{unit:'Room '+revision}],data:{version:revision}};
   },()=>rendered.push(ctx.revision));
   const notify=revision=>socket.onmessage({data:JSON.stringify({type:'calendar',revision})});
   return {notify,ctx,rendered,doc};
@@ -45,6 +45,7 @@ test('Calendar catches up after several remote saves arrive during one read',asy
   await settle();
   assert.equal(ctx.revision,4);
   assert.equal(ctx.data.version,4);
+  assert.deepEqual(ctx.venues,[{unit:'Room 4'}]);
   assert.deepEqual(rendered,[2,4]);
   notify(3);
   notify(4);

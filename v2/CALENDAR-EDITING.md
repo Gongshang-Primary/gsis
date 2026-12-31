@@ -20,7 +20,7 @@ Choose Daily, Weekly or Custom weekdays in the event editor. Use a positive inte
 
 Apply changes updates the local draft. Save commits all changed years together. Discard reloads the shared version. Unsaved changes are isolated by account and tab and normally survive refresh within that tab. Save before closing the tab. Storage limits can prevent recovery. A conflicting save keeps the local draft for review. Copy any changes you need before discarding.
 
-Check Date and Until, then From and To. Choose a Tag to show its bracketed prefix beside Event name. Enter the name once. Choose Repeat when needed. Venue accepts suggested and custom locations.
+Check Date and Until, then From and To. Choose a Tag to show its bracketed prefix beside Event name. Enter the name once. Choose Repeat when needed. Select Choose venues. In Search venues, enter part of a name or unit number. Tick one or more results. You can also enter a custom location in Venue. Separate locations with a semicolon. Reserve rooms separately in Venues.
 
 The event editor asks “Keep hidden from general staff? Usually used for tentative planning.” New events start hidden until the year has been published once. After that new events start visible for the next publication. Editing an existing event keeps its current setting. Clear the box to include a tentative event when it is ready. Save and publish the changes for teachers to see the new version. A parent event requires a parent title. Imported staff venues stay private when creating or extending a series.
 
