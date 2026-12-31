@@ -1,6 +1,7 @@
 import { calculateQuotas, openingCap, quotaInputs } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
 import { Problem } from './classes.mjs';
+import { reportIndex } from './suite-roster-storage.mjs';
 
 const guarded = (p) => p?.group === 'UT' || p?.employmentCapRequired === true || p?.actualWeeklyCap != null;
 const sameEvidence = (p, old) => old && p.group === old.group &&
@@ -17,64 +18,135 @@ function currentStaff(sql, settings) {
   return byId;
 }
 
-// Only the latest publication on each earlier day counts. The allocator
-// handles the selected day separately. Hidden publications count here too.
-function givenBefore(date, published, cache, previous, user) {
-  const end = Date.parse(date);
-  const sinceMonday = (new Date(end).getUTCDay() + 6) % 7;
+// Opening R is net of earlier publications only. A future commitment still
+// consumes a hard cap slot. Today's roster replaces today's publication.
+function otherDates(date, later) {
+  const start = Date.parse(date);
+  const weekday = (new Date(start).getUTCDay() + 6) % 7;
+  const keys = [];
+  for (let n = later ? 1 : -weekday; n <= (later ? 6 - weekday : -1); n++)
+    keys.push(new Date(start + n * 86400000).toISOString().slice(0,10));
+  return keys;
+}
+
+function weekCounts(date, published, cache, previous, user) {
   const totals = new Map();
-  for (let n = sinceMonday; n > 0; n--) {
-    const key = new Date(end - n * 86400000).toISOString().slice(0, 10);
-    if (!Object.hasOwn(published, key)) continue;
-    // Do not reveal withheld counts through trial submissions.
-    if (user && user.role !== 'admin' && previous.visibility?.[key] !== true &&
-        !previous.onDuty?.[key]?.includes(user.email))
-      throw new Problem('Ask an administrator to check earlier publications and apply R.', 403);
-    if (!cache.has(key)) cache.set(key, publishedCounts(published[key]));
-    const counts = cache.get(key);
-    if (!counts) throw new Problem('Check staff IDs and periods in earlier publications before applying R.', 409);
-    for (const [id, count] of Object.entries(counts)) totals.set(id, (totals.get(id) || 0) + count);
+  return (id, later = false) => {
+    if (!totals.has(later)) {
+      const sum = new Map();
+      for (const key of otherDates(date,later)) {
+        if (!Object.hasOwn(published, key)) continue;
+        // Do not reveal withheld counts through trial submissions.
+        if (user && user.role !== 'admin' && previous.visibility?.[key] !== true &&
+            !previous.onDuty?.[key]?.includes(user.email))
+          throw new Problem('Ask an administrator to check this week’s publications and apply R.', 403);
+        if (!cache.has(key)) cache.set(key, publishedCounts(published[key]));
+        const counts = cache.get(key);
+        if (!counts) throw new Problem('Check staff IDs and periods in published duties before applying R.', 409);
+        for (const [staffId, count] of Object.entries(counts)) sum.set(staffId, (sum.get(staffId) || 0) + count);
+      }
+      totals.set(later,sum);
+    }
+    return totals.get(later).get(id) ?? 0;
+  };
+}
+
+// The saved opening is evidence, never permission to exceed the current cap.
+// Return the effective hard-limit occupancy without changing the daily R balance.
+function checkedOccupancy(person, prior, source, given, assigning) {
+  if (source === null) throw new Problem('Check duplicate staff IDs in published Deploy.', 409);
+  const required = source ? openingCap(source).employmentCapRequired : guarded(prior);
+  if (required && !guarded(person))
+    throw new Problem('Keep the weekly employment cap. Check Deploy and apply R again.', 409);
+  if (!guarded(person) && person.actualWeeklyOccupied == null) return null;
+
+  // A baseline import or new-week copy can be deliberately unverified.
+  if (!assigning && person.actualWeeklyCap == null && person.actualWeeklyOccupied == null) return null;
+  if (!source || person.employmentCapRequired !== true || person.actualWeeklyCap == null ||
+      person.actualWeeklyCap !== source.cap || (person.group === 'UT' && source.capBasis !== 'total'))
+    throw new Problem('Weekly employment cap does not match published Deploy. Reload and apply R.', 409);
+  if (!assigning && person.actualWeeklyOccupied == null) return null;
+  const expected = openingCap(source, given(person.id));
+  if (expected.actualWeeklyOccupied == null || person.actualWeeklyOccupied !== expected.actualWeeklyOccupied)
+    throw new Problem('Weekly workload changed. Reload and apply R before assigning cover.', 409);
+  return expected.actualWeeklyOccupied + (assigning ? given(person.id,true) : 0);
+}
+
+// Check all charged cover at a run or publication. For ordinary edits check
+// only recipients of new duties, so removals and unrelated dates remain editable.
+function charges(day, before, review) {
+  const totals = new Map();
+  if (!review && before?.assignments === day.assignments) return totals;
+  const prior = new Map((before?.assignments || []).filter(a=>a.charge !== 0).map(a=>[a.demandId,a.staffId]));
+  const changed = new Set();
+  for (const a of day.assignments || []) {
+    if (a.charge === 0) continue;
+    if (prior.get(a.demandId) !== a.staffId) changed.add(a.staffId);
+    totals.set(a.staffId,(totals.get(a.staffId) || 0) + 1);
   }
+  if (!review) for (const id of totals.keys()) if (!changed.has(id)) totals.delete(id);
   return totals;
 }
 
-// Call after the roster save has validated identities, permissions and publication changes.
-// No Deploy read for unrelated edits or unchanged historical days.
+// Each save has already validated the new publication and the run's inputs.
 export function verifyCaps(sql, previous, next, user = null) {
-  let staff, published;
+  const added = next.archive?.[previous.archive?.length || 0];
+  const run = next.runs?.[previous.runs?.length || 0];
+  const published = added ? {...previous.published,[added.date]:added.rows} : previous.published || {};
   const cache = new Map();
+  let staff;
   for (const [date, day] of Object.entries(next.days || {})) {
     const before = previous.days?.[date];
-    if (before?.staff === day.staff) continue;
+    const duties = charges(day,before,run?.date === date || added?.date === date);
+    if (before?.staff === day.staff && !duties.size) continue;
     const old = new Map((before?.staff || []).map(p => [p.id, p]));
-    let given;
+    const given = weekCounts(date,published,cache,previous,user);
     for (const person of day.staff) {
-      const prior = old.get(person.id);
-      if (sameEvidence(person, prior)) continue;
+      const prior = old.get(person.id), count = duties.get(person.id) || 0;
+      if (!count && sameEvidence(person, prior)) continue;
       staff ??= currentStaff(sql, previous.quotaSettings);
-      const source = staff.get(person.id);
-      if (source === null) throw new Problem('Check duplicate staff IDs in published Deploy.', 409);
-      const required = source ? openingCap(source).employmentCapRequired : guarded(prior);
-      if (required && !guarded(person))
-        throw new Problem('Keep the weekly employment cap. Check Deploy and apply R again.', 409);
-
-      // A baseline import or new-week copy can be deliberately unverified.
-      // A UT or capped teacher then remains ineligible for automatic relief.
-      if (person.actualWeeklyCap == null && person.actualWeeklyOccupied == null) continue;
-      if (!source || person.employmentCapRequired !== true || person.actualWeeklyCap == null ||
-          person.actualWeeklyCap !== source.cap || (person.group === 'UT' && source.capBasis !== 'total'))
-        throw new Problem('Weekly employment cap does not match published Deploy. Reload and apply R.', 409);
-      if (person.actualWeeklyOccupied == null) continue;
-      // Use the server's full history, never a client's partial view. The
-      // validated save may have appended one new publication in this transaction.
-      if (!published) {
-        const added = next.archive?.[previous.archive?.length || 0];
-        published = added ? {...previous.published,[added.date]:added.rows} : previous.published || {};
-      }
-      given ??= givenBefore(date, published, cache, previous, user);
-      const expected = openingCap(source, given.get(person.id) ?? 0);
-      if (person.actualWeeklyOccupied !== expected.actualWeeklyOccupied)
-        throw new Problem('Weekly workload changed. Reload and apply R before auto relief.', 409);
+      const occupied = checkedOccupancy(person,prior,staff.get(person.id),given,count > 0);
+      if (count && occupied != null && occupied + count > person.actualWeeklyCap)
+        throw new Problem('Weekly employment cap exceeded. Check published duties and choose another teacher.',409);
     }
   }
+}
+
+// The alarm reads at most six other publications, never the school's archive.
+// A missing chunk is a storage failure, not an empty day.
+function scheduledWeek(sql,date,publishedDates) {
+  const published = {};
+  for (const key of [...otherDates(date,false),...otherDates(date,true)]) {
+    if (!publishedDates.includes(key)) continue;
+    const chunks = [];
+    for (const {seq,content} of sql.exec('SELECT seq,content FROM suite_roster_data WHERE part=? ORDER BY seq','publish/'+key)) {
+      if (seq !== chunks.length) throw Error('Incomplete weekly publication.');
+      chunks.push(content);
+    }
+    published[key] = JSON.parse(chunks.join(''));
+  }
+  return published;
+}
+
+export function scheduledCaps(sql,day) {
+  const {data,publishedDates} = reportIndex(sql);
+  const exists = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publications'")].length;
+  const current = exists ? currentStaff(sql,data.quotaSettings) : new Map();
+  let counts, withheld = false;
+  const given = (id,later) => {
+    counts ??= weekCounts(day.date,scheduledWeek(sql,day.date,publishedDates),new Map());
+    return counts(id,later);
+  };
+  const staff = day.staff.map(person => {
+    try {
+      const occupied = checkedOccupancy(person,person,current.get(person.id),given,true);
+      return occupied == null ? person : {...person,actualWeeklyOccupied:occupied};
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      // Retain existing commitments. Only new automatic cover is withheld.
+      withheld = true;
+      return {...person,employmentCapRequired:true,actualWeeklyCap:null,actualWeeklyOccupied:null};
+    }
+  });
+  return {day:{...day,staff},withheld};
 }

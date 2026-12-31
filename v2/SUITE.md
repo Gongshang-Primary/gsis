@@ -46,11 +46,21 @@ Configure REIGN_FOLDER_ID on the V2 Worker. The browser requests drive.file. If 
 
 ## Roster absence calendar
 
-Open **Report Absence** on the Roster home page and choose a date. Check the school alias, then select **Full day** or **Time range** and save. Use **Manage my absences** to edit or cancel your own entries. **Absences by date** shows the records you can manage for a selected date or range. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
+Open **Report Absence** on the Roster home page and choose a date. Check the school alias and dates. Select the affected periods or all periods and save. A saved report has a receipt. If the reply is lost, choose **Retry same report**. A conflict needs a fresh review. Use **Manage my absences** to edit or cancel your own entries. **Absences by date** shows the records you can manage for a selected date or range. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
 
-The calendar works without a Deploy publication, staff list or timetable. It does not change relief, send a notice, or write to Google Calendar or GSiS Calendar. **Relief periods** holds separate manual cover inputs, including previous period entries. Recording, editing or cancelling a calendar entry leaves existing cover unchanged. Review the cover separately.
+The calendar works without a Deploy publication, staff list or timetable. It does not change relief, send a notice, or write to Google Calendar or GSiS Calendar. **Relief periods** holds separate manual cover inputs, including previous period entries. Recording, editing or cancelling a calendar entry leaves existing cover unchanged. Review the cover separately. For a period report, the duty officer or administrator can confirm timetable cover after checking the staff match and eligible periods. Shortening confirmed cover requires a separate review.
 
 **Download STAPLER** offers two independent offline planners. See [offline instructions](offline/README.md) for starting blank and comparing a baseline without saving a link.
+
+## Roster acceptance checks for PR 330
+
+Use a test school and synthetic identities. The [page review](ROSTER-UI.md) records development scope and outstanding live checks.
+
+* In **Baseline Timetable**, an administrator chooses **Import aSc**. Use an HTML based Excel export or an XLSX workbook. Resolve clashes, link each teacher to one published Deploy record, and check each date. Review holidays yourself. Odd and even weeks switch on Monday. Existing dates or a changed publication block the batch.
+* Go to **Manage ad hoc relief**. After publishing and showing an assignment for today, select **Private duties**. A duty officer or administrator can copy or revoke a link for that teacher. A new link replaces the previous one. Check the registered mobile number privately. The check does not prove control of a phone. The link expires at midnight Singapore time.
+* In a school account, open **Timetable** and **Check availability** on a visible date. The staff view uses the lessons released with the roster. It stays unchanged after a draft edit. Hide the publication and reload. The lesson list should disappear. A timetable gap does not establish eligibility for relief.
+* Test a capped officer with a later published duty. The later duty counts against the hard cap. It does not consume opening R twice. Reapply R if Deploy or earlier duties changed. Try a combined lesson and check that it carries zero R.
+* In **System Health**, check the last draft slot, outcomes and receipt count. Scheduled drafts never publish. Keep the 06:29 receipt and 06:30 handover as separate checks.
 
 ## Relief allocation
 

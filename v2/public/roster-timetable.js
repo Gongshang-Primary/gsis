@@ -92,8 +92,8 @@ function printRows(rows, columns) {
   }
 }
 
-export function timetable({ ui, day, ctx, go }) {
-  if (ctx.user.role !== 'admin' && !ctx.data.onDuty?.[day.date]?.includes(ctx.user.email)) return;
+export function timetable({ ui, day, ctx, go, readOnly = false }) {
+  if (!readOnly && ctx.user.role !== 'admin' && !ctx.data.onDuty?.[day.date]?.includes(ctx.user.email)) return;
   const index = indexDay(day);
   const settings = preferences.get(ctx) || { type: 'teacher', chosen: {}, hidden: {} };
   preferences.set(ctx, settings);
@@ -123,7 +123,7 @@ export function timetable({ ui, day, ctx, go }) {
   cutoff.append(last);
   const toggles = el('div', null, 'field-toggles');
   if (day.lessons.length) ui.tools.append(cutoff, toggles);
-  ui.tools.append(button('Edit lessons', () => go('Lessons')));
+  if (!readOnly) ui.tools.append(button('Edit lessons', () => go('Lessons')));
   const fields = (type) => [
     ['subject', 'Subject'],
     ...(type === 'teacher' ? [['className', 'Class / TG']] : [['teachers', 'Teachers']]),
@@ -183,14 +183,16 @@ export function timetable({ ui, day, ctx, go }) {
     toggles.replaceChildren();
     if (!day.lessons.length) {
       result.append(
-        el('p', 'No timetable for this date. Use Edit lessons to add or import lessons.', 'empty-state'),
+        el('p', readOnly ? 'No published timetable for this date.' :
+          'No timetable for this date. Use Edit lessons to add or import lessons.', 'empty-state'),
       );
       return;
     }
     if (type === 'export') {
       toggles.append(el('p', 'Uses the field selections for each view.', 'hint'));
       const box = el('section', null, 'export-panel');
-      box.append(el('h3', 'Export all timetables'), el('p', 'Current roster · ' + day.date));
+      box.append(el('h3', 'Export all timetables'), el('p',
+        (readOnly ? 'Published timetable · ' : 'Current roster · ') + day.date));
       for (const [key, label] of [
         ['teacher', 'All teachers'],
         ['class', 'All classes / TGs'],

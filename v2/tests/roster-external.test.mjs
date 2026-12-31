@@ -99,6 +99,20 @@ test('only a current publisher may issue, rotate or revoke a private duty link',
   assert.equal((await call(current)).status,403);
 });
 
+test('a stale revoke cannot remove a link issued for a newer publication',async t=>{
+  const {manage,issue,call,state,rows,persist}=fixture(t);
+  await issue();
+  const replacement=crypto.randomUUID();
+  state.archive.push({id:replacement,date,rows});
+  persist();
+  const token=(await manage({publication:replacement})).path.split('#')[1];
+  await assert.rejects(manage({action:'revoke'},officer),{status:409});
+  assert.equal((await call(token)).status,200);
+  for (let i=0;i<2;i++)
+    assert.deepEqual(await manage({action:'revoke',publication:replacement},officer),{revoked:true});
+  assert.equal((await call(token)).status,403);
+});
+
 test('wrong numbers lock the issued token across requests, and changing mobile requires reissue',async t=>{
   const {issue,call,profile}=fixture(t);
   const token=await issue();

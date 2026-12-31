@@ -1,3 +1,4 @@
+import { indexedCalendar, persistCalendar } from './roster-report-store.mjs';
 // Cloudflare SQLite limits individual records. Keep each date, publication and run
 // independent so appending a day never shifts historical rows. The caller's
 // storage.transactionSync covers revision checks, chunks, manifest and audit.
@@ -75,8 +76,10 @@ export function readRoster(sql, reader = null) {
     // Keep each indexed lookup within the Worker SQL bind limit.
     for (let i = 0; i < parts.length; i += 80) readChunks(sql, records, parts.slice(i, i + 80));
   }
+  const reports = indexedCalendar(sql,index,reader);
   const result = {
     ...other,
+    ...(reports ? {absenceCalendar:reports} : {}),
     ...(archive ? { archive: archive.map((id) => get('snapshot/' + id)) } : {}),
     days: Object.fromEntries(days.map((date) => [date, get('day/' + date)])),
     published: Object.fromEntries(published.map((date) => [date, get('publish/' + date)])),
@@ -124,7 +127,10 @@ export function writeRoster(sql, data, source = null) {
   for (const [date, value] of Object.entries(published)) write('publish/' + date, value);
   for (const r of runs) write('run/' + r.id, r);
   for (const row of archive || []) write('snapshot/' + row.id, row);
-  write('index', {
+  const prior = records.has('index') ? JSON.parse(records.get('index').join('')) : {};
+  const { absenceCalendar, ...metadata } = other;
+  const index = {
+    ...(Object.hasOwn(prior,'reportCount') ? {reportCount:prior.reportCount} : {}),
     days: Object.keys(days),
     published: Object.keys(published),
     runs: ids,
@@ -135,8 +141,10 @@ export function writeRoster(sql, data, source = null) {
       latest: Object.fromEntries((archive || []).map(({ date, id, at }) => [date, { date, id, at }])),
       runs: runs.map(({ date, at }) => ({ date, at })),
     },
-    other,
-  });
+    other:metadata,
+  };
+  persistCalendar(sql,index,absenceCalendar);
+  write('index',index);
   for (const part of records.keys()) {
     if (part.startsWith('snapshot/')) throw Error('Cannot remove publication history.');
     if (part.startsWith('run/')) throw Error('Cannot remove saved auto relief reports.');
@@ -210,23 +218,47 @@ export function appendDraft(sql, day, report) {
   write('index', index);
 }
 
-// Report-only commands do not alter lessons, publications or notification
-// evidence. Read and write the manifest only, inside the caller's transaction.
-export function reportIndex(sql) {
+// The manifest describes the report format. Reading it alone does not scan
+// old reports. A scoped reader can only commit its own reviewed rows.
+function manifest(sql) {
   setup(sql);
-  const chunks = [];
-  for (const { seq, content } of sql.exec("SELECT seq,content FROM suite_roster_data WHERE part='index' ORDER BY seq")) {
-    if (seq !== chunks.length) throw Error('Missing Roster index chunk.');
-    chunks.push(content);
-  }
-  const index = chunks.length ? JSON.parse(chunks.join('')) : {
+  const records = new Map();
+  readChunks(sql,records,['index']);
+  const index = records.has('index') ? JSON.parse(records.get('index').join('')) : {
     days: [], published: [], runs: [], noticeIndex: {latest:{},runs:[]}, other: {},
   };
+  return {index,write:writer(sql,records)};
+}
+
+export function reportIndex(sql,reader=null) {
+  const {index,write} = manifest(sql);
+  let rows;
   return {
-    data: index.other,
-    save(rows) {
-      index.other.absenceCalendar = rows;
-      writer(sql, new Map([['index', chunks]]))('index', index);
+    data:{
+      ...index.other,
+      get absenceCalendar() {
+        return rows ??= indexedCalendar(sql,index,reader) ?? index.other.absenceCalendar ?? [];
+      },
+    },
+    publishedDates: index.published,
+    save(next) {
+      persistCalendar(sql,index,next,reader,rows);
+      write('index',index);
     },
   };
+}
+
+// Maintenance only. Freeze writes, back up and run in transactionSync before
+// returning to a Worker that only understands the old inline manifest.
+export function restoreInlineReports(sql) {
+  const {index,write} = manifest(sql);
+  const rows = indexedCalendar(sql,index);
+  if (!rows) return;
+  index.other.absenceCalendar = rows;
+  delete index.reportCount;
+  write('index',index);
+  const restored = manifest(sql).index.other.absenceCalendar;
+  if (JSON.stringify(restored) !== JSON.stringify(rows)) throw Error('Absence restore verification failed.');
+  sql.exec('DELETE FROM roster_absence_rows');
+  return rows.length;
 }

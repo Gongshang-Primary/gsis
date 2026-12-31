@@ -25,11 +25,21 @@ export function importBaseline(sql, previous, user, command) {
 // Never return a report, log text, staff identifier or a contact detail.
 export function rosterHealth(sql,user,revision,now=Date.now()) {
   administrator(user);
-  const tables = new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_slots','suite_roster_data','roster_report_receipts')")].map(r=>r.name));
+  const tables = new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_slots','suite_roster_data','roster_report_receipts','roster_absence_rows','roster_public_timetables')")].map(r=>r.name));
   const next = nextDraftAlarm(sql,now);
   const [size] = tables.has('suite_roster_data')
     ? sql.exec('SELECT coalesce(sum(length(CAST(content AS BLOB))),0) AS bytes, count(distinct part) AS records FROM suite_roster_data')
     : [{bytes:0,records:0}];
+  if (tables.has('roster_absence_rows')) {
+    const [reports]=sql.exec('SELECT count(*) AS n, coalesce(sum(length(CAST(content AS BLOB))),0) AS bytes FROM roster_absence_rows');
+    size.records+=reports.n;
+    size.bytes+=reports.bytes;
+  }
+  if (tables.has('roster_public_timetables')) {
+    const [snapshots]=sql.exec('SELECT count(distinct publication) AS n, coalesce(sum(length(CAST(content AS BLOB))),0) AS bytes FROM roster_public_timetables');
+    size.records+=snapshots.n;
+    size.bytes+=snapshots.bytes;
+  }
   const receipts = tables.has('roster_report_receipts')
     ? [...sql.exec('SELECT count(*) AS n FROM roster_report_receipts')][0].n : 0;
   const slots = tables.has('roster_slots')

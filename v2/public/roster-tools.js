@@ -427,7 +427,7 @@ export function statistics(ui, ctx, date, state) {
   draw();
 }
 
-export function availability(ui, day, cap) {
+function teacherSelection(ui, day, resetLabel, show) {
   const names = new Map(day.staff.map(s => [s.id, s.name]));
   const selected = new Set();
   const list = el('div', null, 'teacher-chips');
@@ -438,15 +438,81 @@ export function availability(ui, day, cap) {
       draw();
     });
   enhanceStaffSelect(picker);
-  const reset = button('All teachers', () => { selected.clear(); draw(); });
+  const reset = button(resetLabel, () => { selected.clear(); draw(); });
   ui.tools.append(picker, reset);
   ui.tools.after(list);
   function draw() {
     reset.disabled = !selected.size;
-    list.replaceChildren(...[...selected].map(id => button(names.get(id) + ' ×', () => {
-      selected.delete(id);
-      draw();
-    }, 'teacher-chip')));
+    list.replaceChildren(...[...selected].map(id => {
+      const chip = button(names.get(id) + ' ×', () => {
+        selected.delete(id);
+        draw();
+      }, 'teacher-chip');
+      chip.setAttribute('aria-label', 'Remove ' + names.get(id));
+      return chip;
+    }));
+    show(selected,names);
+  }
+  draw();
+}
+
+// Use the same period span as Timetable, including gaps and suspended slots.
+// No relief, absence, workload or contact data is needed to find a meeting.
+export function meetingAvailability(ui, day) {
+  const busy = [];
+  for (const lesson of day.lessons) {
+    for (const number of periods(lesson.periods)) {
+      while (busy.length <= number) busy.push(new Set());
+      if (lesson.suspended !== true)
+        for (const id of lesson.teachers) busy[number].add(id);
+    }
+  }
+  if (!busy.length || !day.staff.length) {
+    ui.tools.after(el('p','No timetable for this date.','empty-state'));
+    return;
+  }
+  const summary = el('p', null, 'common-label');
+  summary.setAttribute('role','status');
+  const box = el('div', null, 'table-scroll');
+  ui.tools.after(el('p','Timetable only. Check absences, other duties and relief eligibility separately.','hint'),
+    summary, box);
+  teacherSelection(ui, day, 'Clear selection', (selected,names) => {
+    box.replaceChildren();
+    if (!selected.size) {
+      summary.textContent = 'Choose teachers to find a meeting time.';
+      return;
+    }
+    const table = el('table', null, 'availability-table');
+    table.setAttribute('aria-label','Meeting times · ' + day.date);
+    const header = el('tr'), head = el('thead'), body = el('tbody');
+    header.append(el('th','Period'),el('th','Teachers with no lesson'));
+    head.append(header);
+    const common = [];
+    const ids = [...selected];
+    busy.forEach((occupied,number) => {
+      const free = ids.filter(id => !occupied.has(id));
+      const period = 'P' + number;
+      const together = free.length === ids.length;
+      const row = el('tr', null, together ? 'common-free' : '');
+      const label = el('th',period), cell = el('td');
+      label.scope = 'row';
+      if (!free.length) cell.append('None');
+      for (const id of free) cell.append(el('span', names.get(id), 'available-teacher'), ' ');
+      if (together) {
+        common.push(period);
+        cell.append(el('strong', 'All selected free', 'common-label'));
+      }
+      row.append(label,cell);
+      body.append(row);
+    });
+    summary.textContent = common.length ? 'All selected free · ' + common.join(', ') : 'No shared free periods.';
+    table.append(head,body);
+    box.append(table);
+  });
+}
+
+export function availability(ui, day, cap) {
+  teacherSelection(ui, day, 'All teachers', (selected,names) => {
     const rows = cap.periods.map(p => {
       const available = new Set(p.green);
       return {
@@ -460,11 +526,10 @@ export function availability(ui, day, cap) {
     });
     ui.render('Capacity', rows, [
       ['period', 'Period'],
-      ...(selected.size ? [['together', 'All selected free']] : []),
+      ...(selected.size ? [['together', 'All selected eligible']] : []),
       ['count', 'Available'], ['names', 'Eligible teachers'], ['blocked', 'Exclusions'],
     ]);
-  }
-  draw();
+  });
 }
 
 export function notifySummary(ui, rows, published) {

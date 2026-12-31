@@ -82,7 +82,10 @@ export async function manageExternal(school,user,body,sessionId) {
   if (body.action==='revoke') return school.ctx.storage.transactionSync(()=>{
     authorise();
     setup(sql);
-    sql.exec('DELETE FROM roster_external_links WHERE date=? AND staff=?',date,staff);
+    const [link]=sql.exec('SELECT publication FROM roster_external_links WHERE date=? AND staff=?',date,staff);
+    if (link && link.publication!==publication)
+      throw new Problem('The published duties changed. Reload before revoking the current link.',409);
+    sql.exec('DELETE FROM roster_external_links WHERE date=? AND staff=? AND publication=?',date,staff,publication);
     return {revoked:true};
   });
   const changed=()=>new Problem('Check today’s published ad hoc duties, availability and unique Contacts mobile.',409);

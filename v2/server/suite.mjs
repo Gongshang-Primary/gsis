@@ -1,3 +1,4 @@
+import { saveTimetable, publishedTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
 import { reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
@@ -169,7 +170,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
 // staff directory IDs, publications or notification credentials.
 function rosterStart(sql, user, revision) {
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
-  const {onDuty,absenceCalendar,absenceTypes}=reportIndex(sql).data;
+  const {onDuty,absenceCalendar,absenceTypes}=reportIndex(sql,user).data;
   const day=noticeRoster(sql,today,today);
   const profiles=contacts(sql);
   const visible=roster.view({onDuty,absenceCalendar,absenceTypes},user);
@@ -243,6 +244,8 @@ export class Suite {
     const revision = doc?.revision || 0;
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
+    if (app === 'roster' && action === 'timetable' && body)
+      return publishedTimetable(this.sql,body.date);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
     if (app === 'roster' && action === 'report' && body)
@@ -323,9 +326,10 @@ export class Suite {
             if (!previous.allocationDrive?.[id] && !available.has(id))
               throw new Problem('Only staff visible allocation logs can be shared.');
         }
-        verifyCaps(this.sql, previous, data, user);
+        if (!Object.hasOwn(body.data, 'releaseAbsence')) verifyCaps(this.sql, previous, data, user);
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
+        saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
         writeRoster(this.sql, data, stored);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);

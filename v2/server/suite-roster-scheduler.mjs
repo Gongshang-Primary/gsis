@@ -4,6 +4,7 @@ import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { appendDraft, noticeRoster } from './suite-roster-storage.mjs';
 import { withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
+import { scheduledCaps } from './roster-caps.mjs';
 
 const minute = 60000;
 const dayMs = 1440 * minute;
@@ -71,11 +72,14 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const state = schedule(day);
   const resolved = new Set([...state.assignments.map(a=>a.demandId), ...state.manualNoCover]);
   if (label !== '06:29' && state.demands.every(d=>resolved.has(d.id))) return receipt('no gaps');
+  const caps = state.demands.length ? scheduledCaps(sql,day) : {};
   const result = state.demands.length
-    ? run(day, id, mode, at)
+    ? run(caps.day, id, mode, at)
     : { day, report: { id, date, at, mode, text: 'No lessons need cover.\n' } };
-  const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + result.report.text };
-  appendDraft(sql, result.day, report);
+  const warning = caps.withheld ? 'Unverified weekly limits. Review Deploy and apply R before assigning more cover.\n' : '';
+  const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + warning + result.report.text };
+  // Future commitments affect eligibility only. Never store them as opening R.
+  appendDraft(sql, { ...result.day, staff:day.staff }, report);
   sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
   sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,
     'Scheduled draft ' + label + ' SGT');

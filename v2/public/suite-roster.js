@@ -1,6 +1,6 @@
 import { dutyLink } from './roster-link.js';
 import { openingCap } from './roster-quota.js';
-import { updateChoice, dutyEditor, openingBalances, statistics, availability, notifySummary, classView, learn, baseline } from './roster-tools.js';
+import { updateChoice, dutyEditor, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
 import { freezeStarted } from './suite-roster-policy.js';
@@ -118,6 +118,7 @@ export function mount(root, ctx) {
   }
   const plannerState = {};
   const statisticsState = {};
+  let meetingMode=false;
   let ui = panel(root, ctx.user.email);
   const data = () => {
     const { absenceCalendar: ignored, ...roster } = ctx.data;
@@ -812,6 +813,27 @@ export function mount(root, ctx) {
       ctx.status(error.message);
     }
   }
+  async function staffTimetable(target,requested,screen) {
+    const status=el('p','Loading published timetable…');
+    status.setAttribute('role','status');
+    target.tools.append(status);
+    ctx.status('Published timetable · '+requested);
+    try {
+      const result=await ctx.readTimetable(requested);
+      if (destroyed || target!==ui || date!==requested || tab!==screen || !status.isConnected) return;
+      if (!result.day?.lessons?.length) {
+        status.textContent='No published timetable for this date.';
+        return;
+      }
+      status.textContent='Published lessons · '+requested;
+      if (screen==='Capacity') meetingAvailability(target,result.day);
+      else timetable({ui:target,day:result.day,ctx,go,readOnly:true});
+    } catch (e) {
+      if (!status.isConnected) return;
+      status.textContent=e.message;
+      target.tools.append(button('Try again',()=>render()));
+    }
+  }
   async function navigate() {
     ctx.cancelRosterOpen?.();
     if (ctx.brief && (!(await ctx.openRoster()) || destroyed)) return;
@@ -909,6 +931,7 @@ export function mount(root, ctx) {
       if (tab === 'Mine') myReleases(ctx, ui, render);
       return;
     }
+    if (!offline && viewer && ['Timetable','Capacity'].includes(tab)) return staffTimetable(ui,date,tab);
     if (!offline && tab === 'Timetable') return timetable({ ui, day, ctx, go });
     if (tab === 'Lessons') return editRows('lessons');
     if (!offline && tab === 'Lesson cover')
@@ -1158,6 +1181,11 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'Capacity') {
+      ui.tools.append(button(meetingMode?'Check relief eligibility':'Find meeting time',()=>{
+        meetingMode=!meetingMode;
+        render();
+      }));
+      if (meetingMode) return meetingAvailability(ui,day);
       const cap = inspectCapacity(
         s,
         day.policy,
@@ -1278,7 +1306,8 @@ export function mount(root, ctx) {
                   : 'Keep all assignments and cover open periods?',
                 title,
                 async () => {
-                  const result = run(freezeStarted(day,ctx.periodStarts), id(), mode, new Date().toISOString());
+                  const result = run(freezeStarted(day,ctx.periodStarts), id(), mode, new Date().toISOString(),
+                    date=>ctx.quotaInputs?.weeklyGivenByDate?.[date]);
                   await save(result.day, result.report);
                 },
               ),
@@ -1308,7 +1337,7 @@ export function mount(root, ctx) {
             button('Publish', () =>
               confirmAction(
                 'Publish relief',
-                'Show the current assignments for ' +
+                'Show the timetable and relief assignments for ' +
                   date +
                   ' and its allocation log, including editor names and reasons, to school staff? Enabled WhatsApp alerts may be queued. Shared files remain accessible after hiding the roster.',
                 'Publish',
@@ -1353,7 +1382,8 @@ export function mount(root, ctx) {
     showingReports: () => ['Mine','Absences'].includes(tab),
     canRefresh: () => !syncing && !ui.reportsBusy?.() &&
       !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
-      ['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab),
+      (['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab) ||
+        (!canPublish() && ['Timetable','Capacity'].includes(tab))),
     refresh: render,
     destroy() {
       ctx.cancelRosterOpen?.();

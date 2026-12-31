@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { initialPage, pages } from '../public/roster-home.js';
 import { focusIncomingRequest } from '../public/roster-exchange.js';
-import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange } from '../public/roster-tools.js';
+import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange, meetingAvailability } from '../public/roster-tools.js';
+import { timetable } from '../public/roster-timetable.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { emptyDay, display, schedule, run, inspectCapacity, publishedCounts } from '../public/suite-roster-policy.js';
 import { calculateQuotas, quotaInputs, openingCap } from '../public/roster-quota.js';
@@ -73,6 +74,84 @@ function fixture() {
   day.absences = [{ id:'absenceA', staff:'teacherA', periods:'2-4', note:'Private' }];
   return day;
 }
+
+// Exercise the real controls in Node. Capture the nodes and their actions
+// without the spreadsheet, printing or a browser session.
+function controls(t) {
+  const nodes = [];
+  function createElement(tag) {
+    const node = {
+      tag, children:[], attrs:{}, classList:{add(){}},
+      setAttribute(k,v){this.attrs[k]=v;}, hasAttribute(k){return k in this.attrs;},
+      append(...children){this.children.push(...children);}, add(child){this.append(child);},
+      replaceChildren(...children){this.children=children;},
+      addEventListener(){}, before(){}, after(){}, querySelector(){return null;},
+    };
+    nodes.push(node);
+    return node;
+  }
+  globalThis.document = {createElement};
+  globalThis.Option = class { constructor(text,value){this.text=text;this.value=value;} };
+  t.after(()=>{ delete globalThis.document; delete globalThis.Option; });
+  return {ui:{tools:createElement('div')},nodes};
+}
+
+test('Meeting times show common gaps, co-teaching and suspended periods without relief or absence data', t => {
+  const {ui,nodes} = controls(t);
+  const day = fixture();
+  day.lessons[0].teachers.push('teacherC');
+  day.lessons[1].periods = '0,2';
+  day.lessons.push({periods:'5',teachers:['teacherA','teacherB'],suspended:true});
+  day.staff[1].quota = '0';
+  day.assignments.push({staffId:'teacherA',demandId:'Private duty'});
+  meetingAvailability(ui,day);
+  const picker = nodes.find(n => n.tag==='select');
+  const status = nodes.find(n => n.attrs.role==='status');
+  const chips = nodes.find(n => n.className==='teacher-chips');
+  const box = nodes.find(n => n.className==='table-scroll');
+  const choose = id => {picker.value=id; picker.onchange();};
+  assert.ok(picker.hasAttribute('data-staff-picker'));
+  assert.equal(box.children.length,0);
+  choose('teacherB');
+  assert.match(status.textContent,/P1, P3, P4, P5$/);
+  choose('teacherC');
+  choose('teacherC');
+  assert.equal(chips.children.length,2);
+  assert.match(status.textContent,/P1, P5$/);
+  const rows = box.children[0].children[1].children;
+  assert.deepEqual(rows.filter(r=>r.className==='common-free').map(r=>r.children[0].textContent),['P1','P5']);
+  assert.deepEqual(rows[2].children[1].children,['None']);
+  assert.doesNotMatch(JSON.stringify(box),/Private|quota|teacherA|teacherB|teacherC/);
+  chips.children[0].onclick();
+  assert.match(status.textContent,/P0, P1, P5$/);
+  nodes.find(n=>n.textContent==='Clear selection').onclick();
+  assert.equal(box.children.length,0);
+  assert.equal(chips.children.length,0);
+  meetingAvailability(ui,{date,staff:day.staff,lessons:[]});
+  assert.match(nodes.at(-1).textContent,/No timetable/);
+});
+
+test('Only the published reader opens for ordinary staff. It has no lesson editing controls or hints', t => {
+  const {ui,nodes} = controls(t);
+  const ctx = {user:{email:'user@gsps.edu.sg',role:'user'},data:{}};
+  const day = {date,staff:[{id:'T1',name:'Sample'}],lessons:[
+    {className:'4A',subject:'MA',venue:'Hall',periods:'1',teachers:['T1'],suspended:false},
+  ]};
+  const opened = [];
+  const args = {ui,day,ctx,go:tab=>opened.push(tab)};
+  timetable(args);
+  assert.equal(nodes.length,1);
+  timetable({...args,readOnly:true});
+  assert.ok(nodes.some(n=>n.textContent==='Teacher timetables'));
+  assert.ok(nodes.some(n=>n.tag==='datalist' && n.children[0].text==='Sample'));
+  timetable({...args,readOnly:true,day:{date,staff:[],lessons:[]}});
+  assert.ok(nodes.some(n=>n.textContent==='No published timetable for this date.'));
+  assert.ok(!nodes.some(n=>/Edit lessons/.test(n.textContent)));
+  ctx.data.onDuty = {[date]:[ctx.user.email]};
+  timetable(args);
+  nodes.find(n=>n.textContent==='Edit lessons').onclick();
+  assert.deepEqual(opened,['Lessons']);
+});
 
 function deployRow(cap, group = 'UT') {
   return quotaInputs({

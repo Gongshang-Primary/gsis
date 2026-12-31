@@ -28,6 +28,10 @@ async function open(page, role, suffix) {
       user:{email:'example@gsps.edu.sg',role},
       exchange:{[date]:{requests:[incoming]}},
       status(text) { document.querySelector('output').textContent = text; },
+      async readTimetable(target) {
+        return target!==date ? {day:null} : {day:{date,staff:[{id:'teacher',name:'Example A'}],
+          lessons:[{subject:'Art',className:'3A',venue:'Studio',teachers:['teacher'],periods:'2-3'}]}};
+      },
       async save(data) { window.writes.push(data); ctx.data = data; },
     };
     mount(document.querySelector('main'),ctx);
@@ -71,5 +75,19 @@ test('admin stages old balances and confirms changes for the selected date only'
   expect(results).toHaveLength(1);
   expect(Object.keys(results[0].days)).toEqual([date]);
   expect(results[0].days[date].staff[0]).toMatchObject({id:'a',quota:'4',entitlement:'9',given:'5'});
+  expect(errors).toEqual([]);
+});
+
+test('Staff can search the released timetable and no draft controls or prior results survive a date change', async ({page})=>{
+  const errors=await open(page,'user','#timetable');
+  const search=page.locator('#nameSearch');
+  await search.fill('ample');
+  await search.press('Enter');
+  await expect(page.locator('.roster-timetable')).toContainText('Studio');
+  await expect(page.getByRole('button',{name:'Edit lessons'})).toHaveCount(0);
+  await page.locator('input[type=date]').first().fill('2027-01-05');
+  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.locator('main')).not.toContainText('Studio');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

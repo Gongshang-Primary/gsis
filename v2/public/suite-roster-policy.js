@@ -373,8 +373,24 @@ export function freezeStarted(day, starts, now = Date.now()) {
   return {...day,started:[...fixed].sort((a,b)=>a-b).join(',')};
 }
 
-export function run(day, id, mode, at) {
+export function run(day, id, mode, at, countsForDate) {
   const s = schedule(day, id);
+  // Opening R accounts for earlier publications. Reserve later duties only
+  // against the hard cap, never against R or the saved opening a second time.
+  if (countsForDate && s.staff.some(p=>p.employmentCapRequired)) {
+    const start = Date.parse(day.date);
+    const monday = start - ((new Date(start).getUTCDay()+6)%7) * 86400000;
+    for (let t=monday;t<monday+7*86400000;t+=86400000) {
+      if (t===start) continue;
+      const counts = countsForDate(new Date(t).toISOString().slice(0,10));
+      if (counts === undefined) continue;
+      for (const p of s.staff) {
+        if (!p.employmentCapRequired || !Number.isFinite(p.actualWeeklyOccupied)) continue;
+        if (!counts) p.actualWeeklyOccupied=null;
+        else if (t>start && Object.hasOwn(counts,p.staffId)) p.actualWeeklyOccupied+=counts[p.staffId];
+      }
+    }
+  }
   requireThat(s.demands.length, 'No lessons need cover for this date.');
   const policy = validatePolicy(day.policy);
   const result = runEngine(s, policy, { mode });

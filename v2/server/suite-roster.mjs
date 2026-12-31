@@ -4,7 +4,7 @@ import { absenceOverlap } from '../public/absence-periods.js';
 import { previewRelief } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { display, schedule, run, requireThat, periods, freezeStarted } from '../public/suite-roster-policy.js';
+import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -559,7 +559,11 @@ export function validate(next, previous = {}, user, periodStarts) {
         prior[added.date],
       'Invalid new run.',
     );
-    const result = run(freezeStarted(prior[added.date],periodStarts), added.id, added.mode, added.at);
+    const result = run(freezeStarted(prior[added.date],periodStarts), added.id, added.mode, added.at, date=>{
+      if (!Object.hasOwn(previous.published || {},date)) return;
+      return canPublish(user,previous,date) || previous.visibility?.[date] === true
+        ? publishedCounts(previous.published[date]) : null;
+    });
     requireThat(
       same(result.report, added) && same(result.day, days[added.date]),
       'Run does not match these saved inputs.',

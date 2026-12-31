@@ -1,0 +1,90 @@
+// The caller's synchronous transaction includes the report, receipt, revision
+// and manifest. Never write a subset as if it were a complete calendar.
+const threshold = 512;
+function scope(reader, other) {
+  if (reader?.role !== 'user') return null;
+  const dates = new Set(Object.entries(other.onDuty || {})
+    .filter(([,staff])=>staff.includes(reader.email)).map(([date])=>date));
+  return {email:reader.email,dates,allows:row=>row.email===reader.email || dates.has(row.date)};
+}
+
+function checkCount(sql, count) {
+  if (!Number.isSafeInteger(count) || count < 0 ||
+      [...sql.exec('SELECT count(*) AS n FROM roster_absence_rows')][0].n !== count)
+    throw Error('Incomplete Roster absence history.');
+}
+
+function reportRows(sql,permitted) {
+  const all = 'SELECT rowid,email,date,content FROM roster_absence_rows';
+  if (!permitted) return sql.exec(all+' ORDER BY rowid');
+  const dates=[...permitted.dates];
+  if (!dates.length) return sql.exec(all+' WHERE email=? ORDER BY rowid',permitted.email);
+  // Read the owner's reports once and each duty date once. Keep row order
+  // across batches and avoid repeating own reports on covered dates.
+  const result=[...sql.exec(all+' WHERE email=?',permitted.email)];
+  for (let i=0;i<dates.length;i+=80) {
+    const batch=dates.slice(i,i+80);
+    const datesWhere='date IN ('+batch.map(()=>'?').join(',')+')';
+    for (const item of sql.exec(all+' WHERE '+datesWhere+' AND email<>?',...batch,permitted.email)) result.push(item);
+  }
+  return result.sort((a,b)=>a.rowid-b.rowid);
+}
+
+export function indexedCalendar(sql, index, reader) {
+  if (!Object.hasOwn(index,'reportCount')) return;
+  if (Object.hasOwn(index.other,'absenceCalendar')) throw Error('Conflicting Roster absence history.');
+  checkCount(sql,index.reportCount);
+  const permitted = scope(reader,index.other);
+  const rows=reportRows(sql,permitted);
+  const results = [];
+  for (const item of rows) {
+    if (permitted && !permitted.allows(item)) continue;
+    const row = JSON.parse(item.content);
+    if (item.email!==row.email || item.date!==row.date) throw Error('Check Roster absence ownership.');
+    results.push(row);
+  }
+  return results;
+}
+
+// Existing small calendars remain inline. First conversion is a complete,
+// ordered copy inside a successful save. Writes update only reviewed rows.
+export function persistCalendar(sql, index, next, reader=null, before=null) {
+  const indexed = Object.hasOwn(index, 'reportCount');
+  if (!indexed && (!next || next.length < threshold)) {
+    if (next !== undefined) index.other.absenceCalendar = next;
+    return;
+  }
+  if (!Array.isArray(next)) throw Error('Missing Roster absence history.');
+  if (!indexed) {
+    sql.exec('CREATE TABLE IF NOT EXISTS roster_absence_rows (id TEXT NOT NULL UNIQUE,email TEXT NOT NULL,date TEXT NOT NULL,content TEXT NOT NULL)');
+    sql.exec('CREATE INDEX IF NOT EXISTS roster_absence_owner ON roster_absence_rows(email)');
+    sql.exec('CREATE INDEX IF NOT EXISTS roster_absence_date ON roster_absence_rows(date)');
+    checkCount(sql,0);
+  }
+  const owner = indexed && scope(reader,index.other);
+  const prior = indexed ? before ?? indexedCalendar(sql,index,reader) : [];
+  const old = new Map(prior.map(r=>[r.id, r]));
+  const added = [], seen = new Set();
+  for (const row of next) {
+    if (!row.id || !row.email || !row.date || (owner && !owner.allows(row)) || seen.has(row.id))
+      throw Error('Check Roster absence identity.');
+    seen.add(row.id);
+    const existing = old.get(row.id);
+    if (!existing) {
+      added.push(row);
+    } else if (existing !== row && JSON.stringify(existing) !== JSON.stringify(row)) {
+      sql.exec('UPDATE roster_absence_rows SET email=?,date=?,content=? WHERE id=?',row.email,row.date,JSON.stringify(row),row.id);
+    }
+  }
+  for (const id of old.keys()) if (!seen.has(id)) sql.exec('DELETE FROM roster_absence_rows WHERE id=?',id);
+  // Keep each statement below the SQL parameter limit. SQLite rowid retains
+  // insertion order across edits. A duplicate key must abort the transaction.
+  for (let i=0; i<added.length; i+=20) {
+    const batch=added.slice(i,i+20);
+    sql.exec('INSERT INTO roster_absence_rows (id,email,date,content) VALUES '+batch.map(()=>'(?,?,?,?)').join(','),
+      ...batch.flatMap(r=>[r.id,r.email,r.date,JSON.stringify(r)]));
+  }
+  index.reportCount=(index.reportCount || 0) + next.length - prior.length;
+  checkCount(sql,index.reportCount);
+  delete index.other.absenceCalendar;
+}

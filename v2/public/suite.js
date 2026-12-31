@@ -165,6 +165,7 @@ async function start() {
     root.addEventListener('click', keepForm, true);
     ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
+    ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
     const live = await import('./roster-live.js');

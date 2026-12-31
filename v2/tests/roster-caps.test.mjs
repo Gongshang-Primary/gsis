@@ -8,7 +8,8 @@ import { calculateQuotas, quotaInputs } from '../public/roster-quota.js';
 import { quotaPreview } from '../public/suite-quota.js';
 import { copyPreview } from '../public/suite-roster-copy.js';
 import { buildBaseline } from '../public/roster-import.js';
-import { emptyDay, inspectCapacity, schedule } from '../public/suite-roster-policy.js';
+import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
+import { emptyDay, inspectCapacity, schedule, run, display } from '../public/suite-roster-policy.js';
 
 const monday = '2027-01-04', tuesday = '2027-01-05', wednesday = '2027-01-06';
 const cover = { cover: 'Earlier name', coverStaffId: 'officer', period: 1 };
@@ -175,4 +176,154 @@ test('Missing, superseded or ambiguous Deploy data cannot verify a cap. Historic
   next.days[monday].staff[0] = {id:'officer',name:'Updated',group:'EO',quota:'3'};
   assert.throws(()=>verifyCaps(sql,previous,next), /cap/);
   assert.throws(()=>verifyCaps({exec:()=>[]},{},previous), /cap/);
+});
+
+function dutyDay(rows, date, given = {}) {
+  const day = quotaPreview(rows,emptyDay(date),given,{add:true}).day;
+  day.staff[0].available = '1-8';
+  day.staff.push({id:'other',name:'Other',group:'EO',available:'',quota:''});
+  day.lessons = [{id:'lesson',subject:'Math',className:'2A',teachers:['other'],periods:'1-2'}];
+  day.absences = [{id:'out',staff:'other',periods:'1-2'}];
+  return day;
+}
+const automatic = day => run(day,crypto.randomUUID(),'auto',new Date().toISOString());
+
+test('a stale opening cannot authorise automatic cover or publication even if no staff field changed', t => {
+  const {sql,plan,publish} = fixture(t);
+  plan.offloads[0].cap = '25';
+  publish(plan);
+  const admin = {role:'admin',email:'admin@gsps.edu.sg'};
+  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  const date = '2099-01-06';
+  const original = dutyDay(calculateQuotas(quotaInputs(plan)),date);
+  const proposal = automatic(original);
+  assert.equal(proposal.day.assignments.length,1);
+  for (const publishOnly of [false,true]) {
+    const before = publishOnly ? proposal.day : original;
+    writeRoster(sql,{days:{[date]:before},published:{'2099-01-05':[cover]},runs:[],archive:[]});
+    const {data,revision} = suite.run('roster','state',admin);
+    if (publishOnly) {
+      const rows = display(before);
+      data.archive.push({id:crypto.randomUUID(),date,at:new Date().toISOString(),rows});
+      data.published[date] = rows;
+    } else {
+      data.runs.push(proposal.report);
+      data.days[date] = proposal.day;
+    }
+    assert.throws(()=>suite.run('roster','save',admin,{data,revision,expectedActor:admin.email}),/workload changed/);
+    const saved = readRoster(sql);
+    assert.deepEqual(saved.days[date],before);
+    assert.equal(saved.published[date],undefined);
+    assert.equal(saved.runs.length,0);
+    assert.equal(sql.exec('SELECT * FROM suite_history').length,0);
+  }
+});
+
+test('a lower Deploy cap, missing cap or newly capped employment prevents use of an unchanged profile', t => {
+  const {sql,plan,publish,rows} = fixture(t);
+  const day = automatic(dutyDay(rows,monday)).day;
+  const previous = {days:{[monday]:day}};
+  const next = {...previous,runs:[{date:monday}]};
+  assert.doesNotThrow(()=>verifyCaps(sql,previous,next));
+  plan.offloads[0].cap = '25';
+  publish(plan);
+  assert.throws(()=>verifyCaps(sql,previous,next),/cap/);
+  day.staff[0] = {id:'officer',group:'EO',name:'New name',quota:'4',available:'1-8'};
+  assert.throws(()=>verifyCaps(sql,previous,next),/cap/);
+  day.staff[0].group = 'UT';
+  assert.throws(()=>verifyCaps(sql,previous,next),/cap/);
+  const cleared = {...day,assignments:[]};
+  assert.doesNotThrow(()=>verifyCaps(sql,previous,{days:{[monday]:cleared}}));
+});
+
+test('charged assignments reserve later published duties once. Replacements, zero charge and other weeks are excluded', t => {
+  const {sql,rows} = fixture(t);
+  const day = dutyDay(rows,tuesday,{[monday]:{officer:1}});
+  const commitments = [cover,{...cover,period:2},{...cover,period:3,charge:0}];
+  const published = {
+    '2027-01-03':[cover],[monday]:[cover],[tuesday]:[cover],[wednesday]:commitments,'2027-01-11':[cover],
+  };
+  const previous = {days:{[tuesday]:day},published,visibility:{[monday]:true}};
+  for (const origin of ['manual','peer','smc']) {
+    const assignments = schedule(day).demands.map(d=>({staffId:'officer',origin,demandId:d.id}));
+    const next = {days:{[tuesday]:{...day,assignments}}};
+    assert.throws(()=>verifyCaps(sql,previous,next),/cap exceeded/);
+    assignments.pop();
+    assert.doesNotThrow(()=>verifyCaps(sql,previous,next)); // 24 + 1 + 1 + 2 = 28 / 28.5
+    const duty = {role:'user',email:'smc@gsps.edu.sg'};
+    assert.throws(()=>verifyCaps(sql,previous,next,duty),{status:403});
+    commitments.push({...cover,period:4});
+    assert.throws(()=>verifyCaps(sql,previous,next),/cap exceeded/);
+    commitments.pop();
+  }
+  const combined = {staffId:'officer',origin:'manual',demandId:'lesson_1:other',charge:0,overrideReason:'Combine'};
+  assert.doesNotThrow(()=>verifyCaps(sql,previous,{days:{[tuesday]:{...day,assignments:[combined]}}}));
+  commitments.push({...cover});
+  const scheduled = automatic(day);
+  assert.throws(()=>verifyCaps(sql,previous,{days:{[tuesday]:scheduled.day},runs:[scheduled.report]}),/periods/);
+});
+
+function alarm(sql, day, published) {
+  sql.exec('CREATE TABLE suite_documents(module TEXT PRIMARY KEY, revision INTEGER, data TEXT)');
+  sql.exec('CREATE TABLE suite_history(module TEXT, revision INTEGER, actor TEXT, at INTEGER, action TEXT)');
+  sql.exec("INSERT INTO suite_documents VALUES('roster',1,'{}')");
+  writeRoster(sql,{days:{[day.date]:day},published,runs:[]});
+  const at = Date.parse(day.date+'T06:29:00+08:00');
+  assert.equal(runScheduledDraft(sql,at),true);
+  const saved = readRoster(sql);
+  assert.deepEqual(saved.days[day.date].staff,day.staff);
+  assert.deepEqual(saved.published,published);
+  return {day:saved.days[day.date],report:saved.runs[0]};
+}
+
+test('scheduled drafts enforce future commitments without changing opening R or persisted cap evidence', t => {
+  const {sql,rows} = fixture(t);
+  const day = dutyDay(rows,monday);
+  const future = {[tuesday]:[cover,{...cover,period:2}], [wednesday]:[cover,{...cover,period:3,charge:0}]};
+  const result = alarm(sql,day,{...future,[monday]:[cover],'2027-01-11':[cover]});
+  assert.equal(result.day.assignments.length,1);
+  assert.match(result.report.selections[0].why,/Remaining R 4/);
+  assert.equal(result.day.staff[0].actualWeeklyOccupied,24);
+});
+
+test('scheduled draft excludes stale capped staff, still fills from a safe alternative and retains fixed cover', t => {
+  const {sql,rows} = fixture(t);
+  const day = dutyDay(rows,tuesday);
+  const manual = {demandId:'lesson_1:other',staffId:'officer',origin:'manual'};
+  day.assignments = [manual];
+  day.staff.push({id:'fallback',name:'Fallback',group:'EO',available:'1-8',quota:'1'});
+  const result = alarm(sql,day,{[monday]:[cover]});
+  assert.deepEqual(result.day.assignments[0],manual);
+  assert.equal(result.day.assignments[1].staffId,'fallback');
+  assert.match(result.report.text,/Unverified weekly limits/);
+});
+
+test('scheduled draft with superseded Deploy or invalid weekly history cannot authorise stale cover', t => {
+  for (const stalePlan of [true,false]) {
+    const {sql,rows,plan,publish} = fixture(t);
+    const day = dutyDay(rows,tuesday);
+    if (stalePlan) {
+      plan.offloads[0].cap='24';
+      publish(plan);
+    }
+    const result = alarm(sql,day,stalePlan ? {} : {[monday]:[cover,cover]});
+    assert.deepEqual(result.day.assignments,[]);
+    assert.match(result.report.text,/Unverified weekly limits/);
+  }
+});
+
+test('Interactive runs match the scheduler on later commitments and keep opening R, evidence and hidden counts private',t=>{
+  const {sql,rows}=fixture(t);
+  const day=dutyDay(rows,monday);
+  const future = {[tuesday]:[cover,{...cover,period:2}], [wednesday]:[cover,{...cover,period:3,charge:0}]};
+  const reserved = {[tuesday]:{officer:2},[wednesday]:{officer:1},[monday]:{officer:1},'2027-01-11':{officer:5}};
+  const preview = counts=>run(day,crypto.randomUUID(),'auto',new Date().toISOString(),d=>counts[d]);
+  const result=preview(reserved);
+  assert.equal(result.day.assignments.length,1);
+  assert.equal(result.day.staff[0].actualWeeklyOccupied,24);
+  assert.match(result.report.selections[0].why,/Remaining R 4/);
+  assert.deepEqual(result.day.assignments,alarm(sql,day,future).day.assignments);
+  assert.equal(preview({...reserved,[wednesday]:null}).day.assignments.length,0);
+  assert.equal(preview({}).day.assignments.length,2);
 });

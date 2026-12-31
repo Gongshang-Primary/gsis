@@ -86,7 +86,8 @@ export function staplerSnapshot(day, ctx = {}) {
     const monday = new Date(date);
     monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
     for (const [key, counts] of Object.entries(source.weeklyGivenByDate || {})) {
-      if (key < monday.toISOString().slice(0, 10) || key >= date) continue;
+      if (key < monday.toISOString().slice(0, 10) || key === date ||
+          Date.parse(key) >= monday.getTime()+7*86400000) continue;
       weeklyGivenByDate[key] =
         counts &&
         Object.fromEntries(
