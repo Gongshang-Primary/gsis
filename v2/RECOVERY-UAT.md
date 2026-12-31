@@ -367,3 +367,12 @@ Disabled groups moved to other workload. The total periods stayed the same. A ma
 SRC 211 and 237. At a width of 320 pixels the Deploy and Calendar home links now offer a 44 by 44 pixel target. Tapping the corner reached GSiS. Desktop alignment at 1280 pixels was unchanged. Keyboard navigation and the existing warning about unsaved Deploy changes passed.
 
 On Google calendars, start Test Google access by keyboard. Repeated Enter must not start a second check. Move focus away before the reply. The result must leave focus on the chosen control. Both roles passed in local Chromium. The diagnostics buttons wrapped at 200% text size without overflowing the panel at widths of 320, 390 and 1280 pixels.
+
+## PR 358 candidate
+
+Local evidence only. Dot 357A checked the preceding release.
+
+1. STARLORD. Reproduced false empty messages at Singapore midnight. All 28 equipment and display browser checks passed after correction. A confirmed empty day shows empty messages. An unavailable feed shows a wait or retry message. The board recovered after a failed rollover.
+2. Roster and STAPLER. All 34 Node and 23 browser checks passed. Changing Valid from kept manual odd and even choices with their original Mondays, including when the first row changed. Invalid JSON backups left the open plan intact.
+3. Layout. Eleven local browser checks passed, including disabled WebGL at 320 and 1280 pixels. Walking routes and Avoid stairs remained available on the 3D failure screen and after switching to 2D. Focus returned to Campus map.
+4. In Roster V2 offline, edit a plan and request Export JSON or Save HTML copy. Verify that requesting a download alone leaves the unsaved changes warning active, including when downloads are blocked. Check the saved file before selecting I verified my saved copy. Edit again and confirm the warning returns. A later edit must invalidate any earlier confirmation button. Classic 4.3 is unchanged.

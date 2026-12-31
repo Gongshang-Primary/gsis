@@ -4,7 +4,7 @@ import { compareBaseline } from './compare.js';
 import { mount } from '../public/suite-roster.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { calculateQuotas, validateQuotaSettings } from '../public/roster-quota.js';
-import { modal, el } from '../public/ui.js';
+import { button, modal, el } from '../public/ui.js';
 
 // Capture the file before any user edits. Only serialized data goes into subsequent copies.
 const shell = document.documentElement.cloneNode(true);
@@ -82,9 +82,14 @@ function download(asHTML) {
   a.download = 'GSiS STAPLER ' + ctx.offlineDate + (asHTML ? '.html' : '.json');
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  dirty = false;
-  state.classList.remove('dirty');
-  state.textContent = 'Download requested. Check your saved copy before closing.';
+  // Browsers can block or cancel downloads without notifying this page.
+  // Any later edit replaces the status text and removes this confirmation.
+  state.textContent = 'Download requested. Check your saved copy before closing. ';
+  if (dirty) state.append(button('I verified my saved copy', () => {
+    dirty = false;
+    state.classList.remove('dirty');
+    state.textContent = 'Saved copy verified.';
+  }));
 }
 get('planExcel').onclick = async event => {
   const date = ctx.offlineDate, day = ctx.data.days[date];
