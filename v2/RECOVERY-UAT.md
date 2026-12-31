@@ -484,3 +484,18 @@ The expanded run passed 53 checks. Four date reversals followed by a replay reta
 2. SRC 217. Load Weekly view at 1920 × 1080 with 42 events. Check that event titles and times remain visible. Five local Calendar checks passed. The week row measured 435 pixels with no clipping.
 
 The expanded local run passed three navigation tests and ten sign in checks. At 320 and 360 pixels, Venues kept the full GSiS label separate from Sign out at 200% text. The standard and Roster sign in layouts offered a GSiS target of at least 44 × 44 pixels. These measurements used browser viewports. Physical devices still require separate checks.
+
+## Roster labels after a room rename
+
+SRC 216. Use isolated records to check timetable occupancy after a room rename. All 53 local tests passed, including 24 venue source checks. The Deploy publisher retained the room ID.
+
+1. Publish a room, then rename it in Deploy. Leave the previous unit, name, short name or combined label in a baseline lesson or an applied STAPLER lesson. Check that the lesson still blocks the room.
+2. Give another current room the old label. Verify an exact current match takes priority over all older names. Check that the lookup reads history only for unmatched labels.
+3. Limit the search to the previous eight Deploy publications overall, then filter by the current plan and room ID. Check copied plans, replaced room IDs, malformed data and labels outside this window. Verify the availability result gives no historical room details and does not write to Roster.
+
+## Venue lists with no results
+
+Dot 361A found no status message in the empty Approvals table. Two local browser checks passed after the change, including at 320 pixels. All 27 checks in the broader Venues run passed.
+
+1. With no bookings, verify that My bookings, Approvals and All bookings each explain why the table is empty. An owner with no requests should see “No bookings await your approval.”
+2. Hide all rows with a column filter. Verify the message directs you to the column headings. Clear the filter and check that the rows return and the message disappears. In My bookings, a date or status filter should instead point to Clear filters.
