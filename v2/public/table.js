@@ -95,7 +95,7 @@ export function installTableScroll(host, content = host.querySelector('table'), 
   function sync() {
     const left = Math.max(0, Math.min(maximum, host.scrollLeft));
     if (bar.scrollLeft !== left) bar.scrollLeft = left;
-    thumb.style.left = (maximum ? Math.round(left * travel / maximum) : 0) + 'px';
+    thumb.style.transform = 'translateX(' + (maximum ? Math.round(left * travel / maximum) : 0) + 'px)';
     bar.setAttribute('aria-valuenow', String(Math.round(left)));
   }
   function move(left) {
@@ -138,7 +138,13 @@ export function installTableScroll(host, content = host.querySelector('table'), 
     const edge = Math.max(0, clip ? clip.getBoundingClientRect().top + clip.clientTop : 0);
     const shift = Math.max(0, Math.min(host.clientHeight - height,
       edge + inset - host.getBoundingClientRect().top - host.clientTop));
-    host.style.setProperty('--sheet-scroll-shift', shift + 'px');
+    // Scope frequent page scroll changes to the two moving elements. Updating
+    // their shared ancestor also restyles every body cell in a large report.
+    const offset = shift + 'px';
+    bar.style.setProperty('--sheet-scroll-shift', offset);
+    if (header) header.style.setProperty('--sheet-scroll-shift', offset);
+    else if (host.classList.contains('level-sheets'))
+      host.style.setProperty('--sheet-scroll-shift', offset);
   }
   function refresh() {
     if (bar.parentElement !== host || !host.contains(content)) return destroy();
@@ -178,6 +184,7 @@ export function installTableScroll(host, content = host.querySelector('table'), 
     bar.remove();
     host.classList.remove('sheet-scroll-host');
     header?.classList.remove('sheet-scroll-header');
+    header?.style.removeProperty('--sheet-scroll-shift');
     for (const key of ['--sheet-scroll-height', '--sheet-header-height', '--sheet-scroll-shift'])
       host.style.removeProperty(key);
     tableScrolls.delete(host);

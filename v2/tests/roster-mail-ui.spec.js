@@ -34,8 +34,8 @@ async function open(page,model,user=admin,connected=true) {
     const url=new URL(route.request().url());
     if (url.origin!=='https://roster.test') return route.abort();
     if (url.pathname==='/') return route.fulfill({contentType:'text/html',body:
-      '<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/roster-operations.css"><main></main>'});
-    if (!['/roster-daily-report.js','/ui.js','/base.css','/roster-operations.css'].includes(url.pathname)) return route.abort();
+      '<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-operations.css"><main></main>'});
+    if (!['/roster-daily-report.js','/ui.js','/table.js','/table.css','/base.css','/roster-operations.css'].includes(url.pathname)) return route.abort();
     return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/');
