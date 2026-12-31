@@ -1,3 +1,7 @@
+# Deploy PAL permissions, 31 December 2026
+
+Model: Codex. [SRC 185](docs/coordination/tasks/deploy-pal-185.md) gives each plan one Admin managed PAL list for the form teacher switch and manual assignments. Editors can override individual PAL cells. Only the 2027 T1 publication qualifies for the initial Year Head list. Missing accounts remain pending. No live access changes or deployment in this review.
+
 # Pending hotfix: local Excel export recovery, 17 November 2026
 
 Model: Codex. Export the loaded local timetable and current local assignments even when D1 response revisions differ or exportContext is missing. All three exports make no online read, retain snapshot labels and privacy, and refuse incomplete timetable data. Owner/date-scoped complete views survive cache invalidation for offline export recovery; online writes remain gated on current verification. See `docs/coordination/tasks/roster-local-export-recovery.md`. Frontend-only extension; no deployment or live settings/data changes by Codex.

@@ -1,6 +1,6 @@
 # GSiS Deploy V2
 
-Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Only administrators may change PAL.
+Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Admins manage one PAL editor list for each plan.
 
 ## Plans and history
 
@@ -43,7 +43,15 @@ The [school register](https://docs.google.com/spreadsheets/d/1rea9YQxeEHqCORQz-l
 
 Layout uses the original campus SVG and workbook geometry in layout-update/public. Historical classroom assignments, example dates, group labels in the TL room and legacy conditional formatting are excluded. The drawing has 130 registered boundaries. The screen lists the other 13 units separately. Neither Layout PDF nor Layout Excel includes this register. The 3D viewer uses local assets and no Plan data. Modelled routes need physical confirmation before wayfinding use.
 
-The IP editor projects saved assignments into plan.ip.venues keyed by venue row ID, with form, groups and pupil level. The room floor is a different field. Apply requirePalAdmin to all changes to PAL assignments, including imports, and use palTeachers for each class. The switch only adds that class’s P1 or P2 form teachers, preserving manual assignments. An IP save stores independent class and teaching group rows. Venue grouping is display only. Edit venues separates the saved group. A repeated form teacher blocks Save across all class rows.
+The IP editor projects saved assignments into plan.ip.venues keyed by venue row ID, with form, groups and pupil level. The room floor is a different field. The server checks permission for each change to a manual PAL assignment, including Excel imports. An IP save stores independent class and teaching group rows. Venue grouping is display only. Edit venues separates the saved group. A repeated form teacher blocks Save across all class rows.
+
+### Give someone PAL access
+
+Open **Settings › Program › PAL** on the intended draft. Admins can search by part of a name or school email, then add or remove an existing Deploy user. Admins always have access. A Power User needs a place on this list to edit PAL. An ordinary User on the list sees **Edit PAL** in the published reader and can change only the switch and the PAL teachers for that draft. All other permissions stay the same.
+
+The switch adds each P1 and P2 class’s form teachers to its manual PAL teachers. Switching it off keeps the current names as manual assignments. To replace form teachers in one class, choose **Override FTs** in **Deploy › IP**. An empty override assigns nobody. **Reset to auto** follows the plan switch again and retains manual teachers. The first line of a PAL Excel cell may be **[Manual only]** or **[Auto FT]**. Omit the marker to keep the current setting. Enter only manual teachers, one per line.
+
+The first setup checks exactly three active Year Heads against the 2027 T1 publication, Contacts and existing Deploy membership. A missing school address stays pending. An Admin reviews the verified link before granting access. The list is separate from plan content and publication. Duplicating a plan does not copy permissions. See [checks and recovery](../docs/coordination/tasks/deploy-pal-185.md).
 
 ## Local checks
 

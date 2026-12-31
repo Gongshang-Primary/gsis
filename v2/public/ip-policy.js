@@ -59,3 +59,33 @@ export function duplicateFT(rows, subjects) {
         }
   return issues;
 }
+
+// Store an explicit opt out per subject. No marker means the existing automatic
+// behaviour, including on plans created before overrides were introduced.
+export function canOverridePal(row, subject) {
+  return !!row.classId && ['P1', 'P2'].includes(row.level) && palSubject(subject);
+}
+export function overridesPal(row, key) {
+  return row?.palOverrides?.includes(key) === true;
+}
+export function setPalOverride(row, key, enabled) {
+  const keys = new Set(row.palOverrides);
+  if (enabled) keys.add(key);
+  else keys.delete(key);
+  if (keys.size) row.palOverrides = [...keys].sort();
+  else delete row.palOverrides;
+}
+
+// Compare only manual PAL selections and PAL group scope. Changing a form
+// teacher, a room, another subject or row sorting is a separate permission.
+export function manualPal(plan,rows=plan.ip?.rows || []) {
+  const ids = plan.subjects.filter(palSubject).map(s=>s.id).sort();
+  const result=[];
+  for (const row of rows) {
+    const manual=ids.filter(id=>row.teachers[id]?.length).map(id=>[id,row.teachers[id]]);
+    if (!manual.length && !row.palOverrides?.length && !ids.includes(row.subjectId)) continue;
+    result.push([row.id,manual,row.palOverrides,row.level,row.classIds,row.levels,row.classKeys,row.subjectId,
+      row.allClasses,row.weeklyPeriods,row.referenceLevel]);
+  }
+  return JSON.stringify(result.sort(([a],[b])=>a.localeCompare(b)));
+}

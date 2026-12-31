@@ -1,0 +1,103 @@
+import { fileURLToPath } from 'node:url';
+import { test, expect } from '@playwright/test';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://pal.test/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
+  });
+  await page.goto('https://pal.test/');
+});
+
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+
+test('Only Admins manage the searchable plan list. Power Users follow live access changes', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { pal } = await import('./pal.js');
+    const access = { editors: [], pending: [{name:'Third',email:'',reason:'Verify the GSPS email in Contacts.'}],
+      blocked: [], revision: 2, seeded: true };
+    const state = { access: { members: [{ email: 'test.reader@gsps.edu.sg', role: 'user' }], revision: 8 },
+      palAccess: { plan: access } };
+    const ctx = {
+      state, online: true, user: { role: 'admin' }, plan: { id: 'plan', name: 'First', revision: 1 },
+      status() {}, alert(message) { throw new Error(message); },
+      async mutate(op, data) {
+        window.last = { op, ...data };
+        access.editors = data.enabled ? [data.email] : [];
+        access.revision++;
+      },
+    };
+    const root = document.querySelector('main');
+    const view = pal(root, ctx);
+    window.power = () => {
+      view.destroy();
+      ctx.user.role = 'power';
+      state.palAccess = {};
+      const power = pal(root, ctx);
+      window.grant = () => { state.palAccess.plan = {canEdit:true}; power.update(); };
+    };
+  });
+  await expect(page.getByText(/Only Admins and the users listed below/)).toBeVisible();
+  await expect(page.getByText('Pending · Third')).toBeVisible();
+  await page.getByLabel('Select a Deploy user').click();
+  await page.getByRole('combobox', {name:'Search staff'}).fill('rea');
+  await page.getByRole('option', { name: /Test Reader/ }).click();
+  await button(page,'Add editor').click();
+  expect(await page.evaluate(() => window.last)).toEqual({
+    op:'pal-access', id:'plan', revision:1, membersRevision:8, accessRevision:2,
+    email:'test.reader@gsps.edu.sg', enabled:true,
+  });
+  await button(page,'Remove test.reader@gsps.edu.sg').click();
+  await expect(button(page,'Remove test.reader@gsps.edu.sg')).toHaveCount(0);
+  await page.evaluate(() => window.power());
+  await expect(page.getByRole('switch')).toBeDisabled();
+  await expect(button(page,'Add editor')).toHaveCount(0);
+  await page.evaluate(() => window.grant());
+  await expect(page.getByRole('switch')).toBeEnabled();
+});
+
+test('A listed User can leave a PAL class empty, assign manually, and restore automatic FTs', async ({page}) => {
+  await page.evaluate(async () => {
+    const { palReader } = await import('./pal.js');
+    const { publishedView } = await import('./published-view.js');
+    const root = document.querySelector('main');
+    publishedView(root);
+    const cell = {rowId:'P1:Red',subjectId:'pal',label:'1R',manual:[],automatic:['one'],canOverride:true,override:false};
+    const plan = { id:'draft',revision:1,name:'Draft',palFormTeachers:true,
+      staff:[{id:'one',name:'Alex'},{id:'two',name:'Robin'}],cells:[cell] };
+    const user = {role:'user',email:'reader@gsps.edu.sg'};
+    const state = {user,palPlans:[plan]};
+    window.calls = [];
+    palReader(root, { user,state,async request(op,data) {
+      if (op === 'state') return state;
+      window.calls.push({op,...data});
+      if (op === 'pal') plan.palFormTeachers = data.enabled;
+      else {
+        const [change] = data.changes;
+        cell.override = change.override;
+        cell.manual = change.teachers;
+      }
+      cell.automatic = !cell.override && plan.palFormTeachers ? ['one'] : [];
+      plan.revision++;
+      return state;
+    }});
+  });
+  await button(page,'Edit PAL').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Alex (FT)')).toBeVisible();
+  await button(dialog,'Override FTs').click();
+  await expect(dialog.getByText('Alex (FT)')).toHaveCount(0);
+  await dialog.getByLabel('Select a teacher').selectOption('two');
+  await button(dialog,'Add teacher').click();
+  await expect(button(dialog,'Remove Robin')).toBeVisible();
+  await button(dialog,'Reset to auto').click();
+  await expect(dialog.getByText('Alex (FT)')).toBeVisible();
+  await dialog.getByRole('switch').uncheck();
+  const calls = await page.evaluate(() => window.calls);
+  expect(calls[0]).toEqual({op:'pal-cells',id:'draft',revision:1,
+    changes:[{rowId:'P1:Red',subjectId:'pal',teachers:[],override:true}]});
+  expect(calls[1].changes[0].teachers).toEqual(['two']);
+  expect(calls[2].changes[0].override).toBe(false);
+  expect(calls[3]).toEqual({op:'pal',id:'draft',revision:4,enabled:false});
+});
