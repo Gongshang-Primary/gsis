@@ -2,13 +2,23 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 05:02:07 SGT Cloudflare routed 100% of traffic to [PR 360](https://github.com/Gongshang-Primary/gsis/pull/360), version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. Rollback is PR 359, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Revision `ce626fa3` changed only two test files after the application build at `d4f22785`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53035532675), including 846 service tests and 353 browser checks.
+At 05:19:49 SGT Cloudflare routed 100% of traffic to [PR 361](https://github.com/Gongshang-Primary/gsis/pull/361), revision `fda8799b`, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. Rollback is PR 360, version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53037921029), including 856 service tests and 357 browser checks. Dot 361A was requested.
+
+At 05:02:07 SGT Cloudflare routed 100% of traffic to [PR 360](https://github.com/Gongshang-Primary/gsis/pull/360), version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. Its predecessor was PR 359, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Revision `ce626fa3` changed only two test files after the application build at `d4f22785`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53035532675), including 846 service tests and 353 browser checks. [Dot 360A](RECOVERY-DOCS.md#production-and-acceptance) confirmed the desktop equations and Calendar export warning.
 
 At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Its predecessor was PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) verified the LORD Clear start dialog and Calendar room selection by keyboard. The Administrator cancelled both forms.
 
+### PR 362 local checks
+
+SRC 211 and 217. Three [navigation tests](RECOVERY-UAT.md#module-home-links-and-calendar-density) covered all nine modules and the Venues header at 200% text. Ten sign in checks passed. Phone home links measured at least 44 × 44 pixels without adding header rows. Five Calendar checks passed at 1920 × 1080. A week with 42 events fitted in a 435 pixel row without clipping.
+
+### PR 361 verification
+
+[PR 361](https://github.com/Gongshang-Primary/gsis/pull/361) revision `fda8799b` passed 856 local service tests. The [Roster holiday checks](RECOVERY-UAT.md#roster-week-selection) used synthetic data.
+
 ### OVERLORD inventory followup
 
-A cart awaiting physical return verification could still be edited. Both initial [inventory tests](RECOVERY-UAT.md#overlord-inventory-during-return-checks) failed before correction. All 92 local LORD checks and six synthetic D1 cases passed after it. Direct resolution for older returns passed 29 Node and three browser tests. Nine inventory browser checks confirmed role guidance and readable phone errors. No production change confirmed.
+A cart awaiting physical return verification could still be edited. Both initial [inventory tests](RECOVERY-UAT.md#overlord-inventory-during-return-checks) failed before correction. All 92 local LORD checks and six synthetic D1 cases passed after it. Direct resolution for older returns passed 29 Node and three browser tests. Nine inventory browser checks confirmed role guidance and readable phone errors. No production stock change was tested.
 
 ### Venue notice followup
 
@@ -16,7 +26,7 @@ SRC 219. [Queued room notices](RECOVERY-UAT.md#renamed-rooms-in-queued-notices) 
 
 ### PR 360 verification
 
-[PR 360](https://github.com/Gongshang-Primary/gsis/pull/360) revision `7286b7be` passed 846 local service tests. The first [hosted browser job](https://github.com/Gongshang-Primary/gsis/actions/runs/53031926816/job/164210274395) passed 352 checks. One Roster page exceeded 320 pixels at 200% text size. Revision `d4f22785` passed four local equation tests using Chrome 161, the version used in CI. [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53034057991) exposed two test issues after the width fix. Revision `ce626fa3` passed 10 local runs and 12 more with DejaVu Sans. [Calendar import and Roster rotation checks](RECOVERY-UAT.md#calendar-workbook-validation-and-roster-rotation) used synthetic records. Live acceptance remains open.
+[PR 360](https://github.com/Gongshang-Primary/gsis/pull/360) revision `7286b7be` passed 846 local service tests. The first [hosted browser job](https://github.com/Gongshang-Primary/gsis/actions/runs/53031926816/job/164210274395) passed 352 checks. One Roster page exceeded 320 pixels at 200% text size. Revision `d4f22785` passed four local equation tests using Chrome 161, the version used in CI. [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53034057991) exposed two test issues after the width fix. Revision `ce626fa3` passed 10 local runs and 12 more with DejaVu Sans. [Calendar import and Roster rotation checks](RECOVERY-UAT.md#calendar-workbook-validation-and-roster-rotation) used synthetic records. Live imports and physical phone rotation remain unverified.
 
 ### PR 360 checks for SRC 228 and 240
 

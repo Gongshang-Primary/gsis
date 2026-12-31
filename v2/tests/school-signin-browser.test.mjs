@@ -170,3 +170,34 @@ test('Protected tabs clear on workspace logout, account switch, role removal and
   await cleared();
   assert.deepEqual(errors, []);
 });
+
+test('Signed out GSiS header offers a full phone target on both sign in layouts', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({hasTouch:true});
+  const origin = 'https://school.test';
+  await page.route('**/*', async route => {
+    const {origin:site,pathname} = new URL(route.request().url());
+    if (site !== origin) return route.abort();
+    if (pathname === '/') return route.fulfill({contentType:'text/html',body:'Home'});
+    if (pathname === '/v2/roster-classic.css') return route.fulfill({
+      contentType:'text/css',body:await readFile(new URL('../public/roster-classic.css',import.meta.url)),
+    });
+    const app = pathname.split('/')[2];
+    if (!['venues','roster'].includes(app)) return route.abort();
+    const screen = await signIn({GOOGLE_CLIENT_ID:'local-test'}, app);
+    return route.fulfill({headers:Object.fromEntries(screen.headers), body:await screen.text()});
+  });
+  for (const app of ['venues','roster']) {
+    await page.goto(origin + '/v2/' + app + '/');
+    const home = page.locator('header a[href="/"]');
+    for (const width of [360,320]) {
+      await page.setViewportSize({width,height:680});
+      const rect = await home.boundingBox();
+      assert.ok(rect.width >= 44 && rect.height >= 44, app);
+      assert.equal(await page.locator('header').evaluate(n=>n.scrollWidth<=innerWidth),true);
+    }
+    await home.tap({position:{x:3,y:3}});
+    await page.waitForURL(origin + '/');
+  }
+});

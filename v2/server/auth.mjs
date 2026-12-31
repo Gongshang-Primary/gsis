@@ -148,7 +148,9 @@ ${app==='roster'?`<link rel="stylesheet" href="/v2/roster-classic.css">
 <body><header><img src="/v2/roster-logo.png" alt="Gongshang Primary School"><h1><a href="/">GSiS</a> Roster</h1><span>V2</span></header>
 <div class="status-row"><p id="status">${guidance}</p></div>
 <div id="signin"><div id="googleButton"></div><p id="error" role="alert"></p></div>
-<main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}header a{color:inherit;text-underline-offset:4px}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
+<main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}header a{color:inherit;text-underline-offset:4px}
+@media(max-width:680px){header{padding-block:2px}header a{display:inline-grid;place-items:center;vertical-align:middle;min-width:44px;min-height:44px;outline-offset:-3px}}
+main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
 <body><header><a href="/">GSiS</a>${moduleTitle} · V2</header><main><h1>Sign in to ${title}</h1>${guidance ? `<p>${guidance}</p>` : ''}
 ${app === 'lord' ? lordEntries : '<div id="googleButton"></div>'}<p id="error" role="alert"></p>
 </main>
