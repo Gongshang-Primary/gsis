@@ -1,0 +1,53 @@
+name: Package checked V2 sources
+on:
+  push:
+    branches: [codex/v2-package-190a]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 19353504e76309aacf51f525d72ee5fe7d001eaa
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Build locally without credentials
+        working-directory: v2
+        run: |
+          npm ci
+          npm run build
+          mkdir -p "$RUNNER_TEMP/package/worker"
+          cp -R public "$RUNNER_TEMP/package/"
+          find .wrangler/build -maxdepth 1 -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) -exec cp {} "$RUNNER_TEMP/package/worker/" \;
+          test -n "$(ls -A "$RUNNER_TEMP/package/worker")"
+          git rev-parse HEAD > "$RUNNER_TEMP/package/commit.txt"
+          git rev-parse HEAD:v2 > "$RUNNER_TEMP/package/tree.txt"
+          cd "$RUNNER_TEMP/package"
+          find worker public -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          du -sh worker public
+          npm install --prefix "$RUNNER_TEMP/hashes" --ignore-scripts --no-audit --no-fund @noble/hashes@1.8.0
+          NODE_PATH="$RUNNER_TEMP/hashes/node_modules" node <<'NODE'
+          const { blake3 } = require('@noble/hashes/blake3');
+          const fs = require('node:fs'), path = require('node:path');
+          const manifest = {};
+          for (const file of fs.readdirSync('public', {recursive: true}).sort()) {
+            const name = path.join('public',file);
+            if (!fs.statSync(name).isFile() || ['_headers','_redirects','.assetsignore'].includes(file)) continue;
+            const bytes = fs.readFileSync(name);
+            const hash = Buffer.from(blake3(Buffer.from(bytes.toString('base64') + path.extname(file).slice(1)))).toString('hex').slice(0,32);
+            manifest['/'+file] = {hash,size:bytes.length};
+          }
+          fs.writeFileSync('manifest.json', JSON.stringify(manifest));
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gsis-v2-package
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
