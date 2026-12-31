@@ -1,3 +1,4 @@
+import { reportedAway } from './roster-confirm.js';
 import { el, modal } from './ui.js';
 import { emptyDay, schedule } from './suite-roster-policy.js';
 import { validateQuotaSettings } from './roster-quota.js';
@@ -40,7 +41,11 @@ export function staplerSnapshot(day, ctx = {}) {
     const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
     return lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher));
   }
+  const unavailable = day.reportedAway || reportedAway(day, ctx.data?.absenceCalendar, ctx.absenceContacts);
   const fresh = {
+    ...(unavailable.length ? {reportedAway: unavailable.map(row => ({
+      staffId:ids.get(row.staffId), periods:[...row.periods],
+    }))} : {}),
     date,
     started: day.started,
     policy: day.policy,
@@ -74,6 +79,7 @@ export function staplerSnapshot(day, ctx = {}) {
         .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
     }} : {}),
     ...(day.schoolDay === false ? { schoolDay: false } : {}),
+    ...(day.staplerDate === date ? { staplerDate: date } : {}),
   };
   schedule(fresh);
   const data = { days: { [date]: fresh }, runs: [], policy: fresh.policy };

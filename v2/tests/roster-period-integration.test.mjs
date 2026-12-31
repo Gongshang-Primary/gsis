@@ -4,10 +4,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster, noticeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
+import { protectAbsences, releaseAbsence } from '../server/roster-release.mjs';
 import { reports } from '../server/suite-roster.mjs';
 import { preferences } from '../server/wa-settings.mjs';
-import { emptyDay, display, publishedCounts, reconcileDuties, schedule } from '../public/suite-roster-policy.js';
-import { previewRelief } from '../public/roster-confirm.js';
+import { emptyDay, display, publishedCounts, reconcileDuties, run, schedule } from '../public/suite-roster-policy.js';
+import { previewRelief, eligibleRelief, reliefTeacher } from '../public/roster-confirm.js';
 import { quotaPreview } from '../public/suite-quota.js';
 
 const date = '2099-01-05';
@@ -41,7 +42,9 @@ function fixture(t, data) {
     });
   const command = (actor, data, revision = state(actor).revision) =>
     suite.run('roster', 'save', actor, { expectedActor: actor.email, revision, data });
-  return { sql, state, save, command };
+  const call = (actor, action, body) =>
+    suite.run('roster', action, actor, { expectedActor: actor.email, ...body });
+  return { sql, state, save, command, call };
 }
 
 test('Configured period boundaries, scoped reads and revision checks survive period report reloads', (t) => {
@@ -122,6 +125,239 @@ function datedDay() {
     absences: [{ id: 'existing', staff: 'A', periods: '2' }],
   };
 }
+
+test('Any school account may report periods before a timetable exists. Matching is evaluated at review', t => {
+  const { sql, state, call, command } = fixture(t, {});
+  const entry = { alias:'teacher', date, periods:[4, 0] };
+  const submit = (actor, absenceEntry, before) => call(actor, 'report', {
+    revision:0, requestId:crypto.randomUUID(), absenceEntry, before,
+  });
+  assert.throws(() => submit(other, entry), /your own/);
+  assert.throws(() => submit({ role:'user', email:'teacher@other.edu.sg' }, entry), {status:403});
+  const [row] = submit(teacher, entry).rows;
+  assert.deepEqual(row.periods, [0, 4]);
+  assert.equal(state(other).data.absenceCalendar, undefined);
+  assert.equal(state(teacher).absenceContacts, undefined);
+  const canReview = () => {
+    const s = state(duty);
+    return eligibleRelief(s.data.absenceCalendar?.[0], s.data.days?.[date], s.absenceContacts, s.periodStarts);
+  };
+  assert.equal(canReview(), false);
+  writeRoster(sql, {...readRoster(sql), days:{[date]:datedDay()}});
+  assert.equal(canReview(), false);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','A',JSON.stringify({
+    email:teacher.email, directoryName:'Changed name',
+  }));
+  assert.equal(canReview(), true);
+  assert.deepEqual(submit(teacher, {id:row.id, cancel:true}, row).rows, []);
+  assert.equal(canReview(), false);
+  assert.throws(() => command(duty, {confirmRelief:{
+    id:row.id,date,staffId:'A',periods:[0,4],confirmed:true,
+  }}), /explicit periods/);
+  assert.deepEqual(readRoster(sql).days[date], datedDay());
+});
+
+test('Only applied STAPLER lessons allow an exact unique name match for this date', t => {
+  const day = {...datedDay(), started:'', absences:[]};
+  day.staff[1].baseline = false;
+  const { sql, state, call, command, save } = fixture(t, {days:{[date]:day,[next]:{...day,date:next}}});
+  const contact = (id, name, email, directoryStatus='Active') => sql.exec(
+    'INSERT OR REPLACE INTO contact_profiles VALUES(?,?)',id,
+    JSON.stringify({directoryName:name,email,directoryStatus}));
+  contact('current','  TEACHER   b ',teacher.email);
+  contact('A','Teacher A',other.email);
+  const [report] = save(teacher, {date,alias:'teacher',periods:[0,4]}).data.absenceCalendar;
+  const [original] = save(other, {date,alias:'other',periods:[4]}).data.absenceCalendar;
+  const prospective = row => {
+    const s = state(duty);
+    return eligibleRelief(row, s.data.days[date], s.absenceContacts, s.periodStarts);
+  };
+  const confirm = () => command(duty,{confirmRelief:{
+    date,id:report.id,staffId:'B',periods:[0,4],confirmed:true,
+  }});
+  const revision = state(duty).revision;
+  const plan = (action, body) => call(duty,'stapler',{action,date,revision,...body});
+  const open = plan('acquire',{version:0,copyLessons:true});
+  const token = open.token;
+  const alias = open.staff.find(p => p.name==='Teacher B').id;
+  const saved = plan('save',{token,version:open.version,
+    lessons:[{...open.lessons[0], teachers:[alias], periods:'4'}]});
+  const ready = plan('confirm',{token,version:saved.version});
+  assert.equal(prospective(original),true);
+  assert.equal(prospective(report),false);
+  assert.throws(confirm,/No linked/);
+  const forged = state(duty).data;
+  forged.days[date].staplerDate = date;
+  assert.throws(() => command(duty,forged),/applying a STAPLER/);
+  command(duty,{applyStapler:{date,token,revision,version:ready.version}});
+  assert.equal(prospective(original),false);
+  assert.equal(prospective(report),true);
+  assert.equal(prospective({...report,periods:[0]}),false);
+  assert.equal(prospective({...report,date:next}),false);
+  const latest = readRoster(sql);
+  assert.equal(latest.days[next].staplerDate,undefined);
+  // Older versions stored the application log without a marker on the grid.
+  delete latest.days[date].staplerDate;
+  writeRoster(sql,latest);
+  assert.equal(noticeRoster(sql,date,date).days[date].staplerDate,date);
+  assert.equal(prospective(report),true);
+  assert.equal(state(teacher).data.days,undefined);
+  assert.equal(state(teacher).absenceContacts,undefined);
+  contact('duplicate','Teacher B','');
+  assert.equal(prospective(report),false);
+  assert.throws(confirm,/No linked/);
+  contact('duplicate','Different',teacher.email.toUpperCase());
+  assert.equal(prospective(report),false);
+  assert.throws(confirm,/One active/);
+  contact('duplicate','Different','');
+  contact('B','Someone else',user('someone').email);
+  assert.equal(prospective(report),false);
+  assert.throws(confirm,/No linked/);
+  contact('B','Someone else',user('someone').email,'Inactive');
+  assert.equal(prospective(report),false);
+  assert.throws(confirm,/No linked/);
+  sql.exec("DELETE FROM contact_profiles WHERE staff='B'");
+  contact('current','Teacher',teacher.email);
+  assert.equal(prospective(report),false);
+  contact('current','Teacher B',teacher.email);
+  const draft = confirm().data.days[date];
+  assert.equal(prospective(report),false);
+  assert.deepEqual(draft.absences.map(a=>[a.staff,a.periods]),[['B','0,4']]);
+  assert.doesNotMatch(JSON.stringify(draft.absences), /@gsps|current|Teacher/);
+  assert.deepEqual(schedule(draft).demands.map(d=>[d.period,d.absentStaffIds]),[[4,['B']]]);
+  assert.equal(schedule(draft).staff.find(p=>p.staffId==='B').hasBaseline,false);
+});
+
+test('A local suspended timetable ID cannot be borrowed from another date in the same directory', t => {
+  const first = {...datedDay(), started:'', absences:[]};
+  first.staff[0].baseline = false;
+  const second = {...structuredClone(first), date:next};
+  second.staff[0].name = 'Second teacher';
+  const {sql, state, command, save} = fixture(t, {
+    days:{[date]:first,[next]:second}, onDuty:{[date]:[duty.email],[next]:[duty.email]},
+  });
+  sql.exec('CREATE TABLE stapler_applied(day TEXT PRIMARY KEY)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?),(?)', date, next);
+  for (const [id,name,email] of [['current','Teacher A',teacher.email], ['second','Second teacher',other.email]])
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',id,JSON.stringify({directoryName:name,email}));
+  const [one,two] = save(teacher, {alias:'teacher',date,until:next,periods:[4]}).data.absenceCalendar;
+  const officer = state(duty);
+  const directory = officer.absenceContacts;
+  const contact = directory.find(p=>p.email===teacher.email);
+  assert.deepEqual(contact.staplerByDate,{[date]:'A'});
+  assert.equal(eligibleRelief(one,officer.data.days[date],directory,officer.periodStarts),true);
+  assert.equal(eligibleRelief(two,officer.data.days[next],directory,officer.periodStarts),false);
+  // Even if a local grid is renamed between reads, the first date's mapping
+  // must not make a new target eligible against the old projection.
+  assert.equal(eligibleRelief(two,{...officer.data.days[next],staff:first.staff},directory,
+    officer.periodStarts),false);
+  assert.throws(()=>command(duty,{confirmRelief:{
+    id:two.id,date:next,staffId:'A',periods:[4],confirmed:true,
+  }}),/No linked/);
+});
+
+test('A name match cannot claim a current or historic Deploy identity missing from Contacts', t => {
+  const day = {...datedDay(), started:'', absences:[]};
+  day.staff[0].baseline = false;
+  const {sql,state,command,save} = fixture(t, {days:{[date]:day}});
+  sql.exec('CREATE TABLE stapler_applied(day TEXT PRIMARY KEY)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?)',date);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','new',
+    JSON.stringify({directoryName:'Teacher A',email:teacher.email}));
+  const [row] = save(teacher,{date,alias:'teacher',periods:[4]}).data.absenceCalendar;
+  const review = () => {
+    const s = state(duty);
+    return eligibleRelief(row,s.data.days[date],s.absenceContacts,s.periodStarts);
+  };
+  assert.equal(review(),true);
+  for (const edition of [
+    {teachers:[{id:'T1',staffId:'A',ttbName:'Teacher A',status:'Inactive'}]},
+    {teachers:[{id:'T1',staffId:'A',ttbName:'Teacher A',status:'Deploy'}]},
+    {teachers:[{id:'A',ttbName:'Teacher A',status:'Deploy'}]},
+  ]) {
+    sql.exec('DELETE FROM publications');
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(edition));
+    for (const current of [true,false]) {
+      if (!current) sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers:[]}));
+      assert.equal(review(),false);
+      assert.throws(()=>command(duty,{confirmRelief:{
+        id:row.id,date,staffId:'A',periods:[4],confirmed:true,
+      }}),/No linked/);
+    }
+  }
+  assert.deepEqual(readRoster(sql).days[date].absences,[]);
+});
+
+test('A retained or nonbaseline teacher cannot create ordinary cover by manual save or auto relief', t => {
+  const day = datedDay();
+  day.staff[0].baseline = false;
+  assert.equal(reliefTeacher(day,'A',[2,4]),undefined);
+  assert.equal(reliefTeacher({...day,staplerDate:next},'A',[2]),undefined);
+  assert.equal(reliefTeacher({...day,staplerDate:date},'A',[2,4]).id,'A');
+  assert.equal(reliefTeacher({...day,staplerDate:date},'A',[3]),undefined);
+  assert.equal(reliefTeacher({...day,staplerDate:date,schoolDay:false},'A',[2]),undefined);
+  assert.deepEqual(schedule(day).demands,[]);
+  assert.deepEqual(schedule(day).absences,[{staffId:'A',periods:[2]}]);
+  assert.throws(()=>run(day,'trial','auto','06:00'),/No lessons/);
+  const existing = {...day, assignments:[{demandId:'math_2:A',staffId:'C',origin:'automatic'}]};
+  assert.equal(schedule(existing).demands[0].retainedOnly,true);
+  assert.deepEqual(run(existing,'trial','auto','06:00').day.assignments, existing.assignments);
+  const shared = structuredClone(day);
+  shared.lessons[0].teachers.push('B');
+  shared.lessons[0].venue = 'Hall';
+  shared.absences.push({id:'second',staff:'B',periods:'2'});
+  shared.policy.sharedCoverSubjects = ['Math'];
+  assert.deepEqual(schedule(shared).demands.map(d=>d.absentStaffIds),[['B']]);
+  const {state, command, sql} = fixture(t, {days:{[date]:day}});
+  const attempt = state(duty).data;
+  attempt.days[date].assignments.push({demandId:'math_2:A',staffId:'B',origin:'manual'});
+  assert.throws(()=>command(duty,attempt),/No matching timetable/);
+  assert.deepEqual(readRoster(sql).days[date],day);
+  writeRoster(sql,{...readRoster(sql),days:{[date]:existing}});
+  const replace = state(duty).data;
+  replace.days[date].assignments = [{demandId:'math_2:A',staffId:'B',origin:'manual'}];
+  assert.throws(()=>command(duty,replace),/No matching timetable/);
+  const skip = state(duty).data;
+  skip.days[date].assignments = [];
+  skip.days[date].manualNoCover = ['math_2:A'];
+  skip.days[date].noCoverReasons = {'math_2:A':'Unavailable'};
+  assert.throws(()=>command(duty,skip),/No matching timetable/);
+  assert.deepEqual(readRoster(sql).days[date],existing);
+});
+
+test('A returning co-teacher releases shared cover even when only the other teacher was listed', t => {
+  const { sql } = fixture(t, {});
+  const key = 'math_2:shared';
+  for (const mode of ['unfilled','assigned','skipped','prior rule']) {
+    const day = datedDay();
+    day.staff[0].baseline = false;
+    day.lessons[0].teachers.push('B');
+    day.lessons[0].venue = 'Hall';
+    day.absences.push({id:'second',staff:'B',periods:'2'});
+    day.policy.sharedCoverSubjects = mode==='prior rule' ? [] : ['Math'];
+    if (mode==='assigned' || mode==='prior rule')
+      day.assignments=[{demandId:key,staffId:'C',origin:'manual'}];
+    if (mode==='skipped') {
+      day.manualNoCover = [key];
+      day.noCoverReasons = {[key]:'Covered'};
+    }
+    const rows = display(day);
+    assert.deepEqual(rows.map(row=>row.absent),['Teacher B'],mode);
+    const data = {days:{[date]:day},onDuty:{[date]:[duty.email]},
+      archive:[{date,id:crypto.randomUUID(),rows}],published:{[date]:rows}};
+    protectAbsences({},data);
+    assert.deepEqual(data.archive[0].sharedAbsences,{[key]:['A','B']},mode);
+    const released = releaseAbsence(sql,{releaseAbsence:{
+      date,id:'existing',periods:[2],confirmed:true,
+    }},data,duty);
+    assert.deepEqual(released.published[date],[],mode);
+    assert.deepEqual(released.days[date].assignments,[],mode);
+    assert.deepEqual(released.days[date].manualNoCover || [],[],mode);
+    assert.deepEqual(released.days[date].absences,[day.absences[1]],mode);
+    assert.deepEqual(released.archive[0].rows,rows,mode);
+    assert.equal(released.archive.length,2,mode);
+  }
+});
 
 test('Only a confirmed, ID matched absence adds unstarted periods once and leaves published duties intact', (t) => {
   const day = datedDay();
@@ -211,4 +447,97 @@ test('Weekly quota counts the latest visible duties once. Same totals can hide c
   const moved = current.map((r) => ({ ...r, period: 4 }));
   assert.deepEqual(reconcileDuties(moved, current)('B'), { comparison: 'Draft differs', published: 1 });
   assert.equal(reconcileDuties(current, undefined)('B').comparison, 'Unpublished');
+});
+
+test('Indexed morning reports reopen a full draft before handover and never become timetable records', t => {
+  const day = datedDay();
+  const history = Array.from({length:512},(_,i)=>({
+    date:next,id:crypto.randomUUID(),email:'history'+i+'@gsps.edu.sg',periods:[2],
+  }));
+  const {sql,save,state} = fixture(t, {days:{[date]:day},absenceCalendar:history});
+  sql.exec("INSERT INTO suite_documents VALUES('roster',0,'{}')");
+  const reads = [];
+  const alarm = {exec(query,...params) {
+    const rows = sql.exec(query,...params);
+    if (/FROM roster_absence_rows/i.test(query))
+      for (const row of rows) if (row.content) reads.push(JSON.parse(row.content).date);
+    return rows;
+  }};
+  const wake = time => runScheduledDraft(alarm,Date.parse(date+'T'+time+':00+08:00'));
+  assert.equal(wake('05:30'),true);
+  const first = readRoster(sql).days[date].assignments[0];
+  assert.equal(first.origin,'automatic');
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)',first.staffId,
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  save(teacher,{date,alias:'teacher',periods:[2]});
+  assert.equal(wake('05:45'),true);
+  const after = readRoster(sql);
+  assert.equal(after.days[date].assignments.length,1);
+  assert.notEqual(after.days[date].assignments[0].staffId,first.staffId);
+  assert.equal(wake('06:00'),false);
+  assert.equal(wake('06:29'),true);
+  assert.deepEqual(reads,[date,date,date]);
+  const final = readRoster(sql);
+  assert.deepEqual(final.days[date].assignments,after.days[date].assignments);
+  assert.deepEqual(final.days[date].absences,day.absences);
+  assert.equal(final.absenceCalendar.length,513);
+  assert.equal(final.runs.length,3);
+  assert.equal('reportedAway' in final.days[date],false);
+  assert.equal('reportedAway' in state(duty).data.days[date],false);
+  assert.equal(state(other).data.absenceCalendar,undefined);
+  assert.deepEqual(final.published,{});
+});
+
+test('Server replay uses the latest calendar despite stale revisions and forged derived fields', t => {
+  const day = datedDay();
+  const {sql,call,command,state} = fixture(t,{days:{[date]:day},runs:[],published:{},archive:[]});
+  const base = state(duty);
+  const id = crypto.randomUUID(), at = new Date().toISOString();
+  const trial = run(day,id,'fill-only',at);
+  const chosen = trial.day.assignments[0];
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)',chosen.staffId,
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  call(teacher,'report',{requestId:crypto.randomUUID(),revision:base.revision,
+    absenceEntry:{date,alias:'teacher',periods:[2]}});
+  const send = result => command(duty,{...base.data,
+    days:{[date]:{...result.day,reportedAway:[]}},runs:[result.report],
+  },base.revision);
+  assert.throws(()=>send(trial),/Run does not match/);
+  const fresh = state(duty);
+  const forged = structuredClone(fresh.data);
+  forged.absenceCalendar = [];
+  forged.days[date].reportedAway = [];
+  forged.days[date].assignments = [{...chosen,origin:'manual'}];
+  assert.throws(()=>command(duty,forged,base.revision),/calendar entries separately/);
+  delete forged.absenceCalendar;
+  assert.throws(()=>command(duty,forged,base.revision),/reported an absence/);
+  const result = run({...day,reportedAway:[{staffId:chosen.staffId,periods:[2]}]},id,'fill-only',at);
+  const saved = send(result);
+  assert.notEqual(saved.data.days[date].assignments[0].staffId,chosen.staffId);
+  assert.equal('reportedAway' in saved.data.days[date],false);
+  const stored = readRoster(sql);
+  assert.equal('reportedAway' in stored.days[date],false);
+  assert.deepEqual(stored.days[date].absences,day.absences);
+  assert.equal(stored.absenceCalendar.length,1);
+  assert.deepEqual(stored.runs,[result.report]);
+});
+
+test('A started peer duty cannot be removed by editing the start marker or forging unavailability', t => {
+  const day = datedDay();
+  day.started = '1,2';
+  day.assignments = [{demandId:'math_2:A',staffId:'B',origin:'peer'}];
+  const {sql,save,command,state} = fixture(t,{days:{[date]:day},runs:[],published:{},archive:[]});
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','B',
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  const clear = () => {
+    const data = state(duty).data;
+    data.days[date].started = '';
+    data.days[date].reportedAway = [{staffId:'B',periods:[2]}];
+    data.days[date].assignments = [];
+    command(duty,data);
+  };
+  assert.throws(clear,/peer/);
+  save(teacher,{date,alias:'teacher',periods:[2]});
+  assert.throws(clear,/peer/);
+  assert.deepEqual(readRoster(sql).days[date],day);
 });

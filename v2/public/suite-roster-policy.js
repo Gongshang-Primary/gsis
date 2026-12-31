@@ -59,6 +59,12 @@ const number = (v, max) =>
 const titleKey = (s) => s.trim().toLowerCase();
 const unique = (rows) =>
   new Set(rows.map((r) => r.id)).size === rows.length && rows.every((r) => code(r.id));
+// An applied STAPLER day replaces its baseline. A teacher can need cover on
+// that day without qualifying to give cover under the normal weekly rules.
+export function timetableTeacher(day, staff) {
+  return day.schoolDay !== false && staff.group !== 'Daily ad hoc' &&
+    (staff.baseline !== false || day.staplerDate === day.date);
+}
 export function snapshot(day, runId = 'preview') {
   const { staff, lessons, absences, date, policy } = day;
   requireThat(
@@ -178,7 +184,22 @@ export function snapshot(day, runId = 'preview') {
   });
   // Subject exclusions may be changed later. Existing commitments retain
   // their original scope until an editor deliberately clears them.
-  const demands = deriveDemands(timetable, unavail, policy);
+  // Keep all unavailable periods, including free periods, for candidate checks.
+  // Only teachers on this date's timetable can generate new cover. A shared
+  // group still needs cover when everyone in the room is away.
+  const eligible = new Set(staff.filter(p => timetableTeacher(day, p)).map(p => p.id));
+  function matchTeachers(demand) {
+    const listed = demand.absentStaffIds.filter(id => eligible.has(id));
+    if (!listed.length) return false;
+    if (listed.length !== demand.absentStaffIds.length) {
+      // Anyone returning to a shared class cancels its need for cover,
+      // including a co-teacher without a baseline of their own.
+      demand.releaseStaffIds = demand.absentStaffIds;
+      demand.absentStaffIds = listed;
+    }
+    return true;
+  }
+  const demands = deriveDemands(timetable, unavail, policy).filter(matchTeachers);
   const manualNoCover = day.manualNoCover ?? [];
   requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
   const missing = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
@@ -210,6 +231,9 @@ export function snapshot(day, runId = 'preview') {
               )
                 demands.splice(k, 1);
             }
+          // Match the restored group too, after checking its original scope.
+          // Decisions with no eligible teacher remain fixed until released.
+          if (!matchTeachers(d)) d.retainedOnly = true;
           demands.push(d);
         }
     }
@@ -289,6 +313,7 @@ export function schedule(day, runId) {
     booked.add(key);
     s.assignments.push({
       ...a,
+      ...(d.retainedOnly ? { protected: true } : {}),
       id: a.demandId,
       period: d.period,
       subject: d.subject,
@@ -299,8 +324,34 @@ export function schedule(day, runId) {
       status: 'draft',
     });
   }
+  // An absence reported after an assignment must not make the day
+  // unreadable. Keep it available for an explicit review and correction.
+  if (day.reportedAway?.length) {
+    const known = new Set(s.staff.map(p => p.staffId));
+    for (const entry of day.reportedAway) {
+      requireThat(known.has(entry.staffId) && Array.isArray(entry.periods) &&
+        entry.periods.every(p => Number.isInteger(p) && p >= 0 && p <= 16),
+      'Check reported periods for this date.');
+      s.absences.push({staffId:entry.staffId, periods:entry.periods, reportOnly:true});
+    }
+  }
   return s;
 }
+
+export function reportedConflict(day, staffId, period) {
+  return !!staffId && !!day.reportedAway?.some(r => r.staffId === staffId && r.periods.includes(period));
+}
+
+// An unchanged duty already visible when it started is historical. A new
+// choice, a hidden publication or a manually marked "started" period is not.
+export function sameVisibleStartedRow(date, row, visibleRows, starts, now = Date.now()) {
+  const clock = starts?.[row.period] ?? starts?.['P' + row.period];
+  if (!visibleRows || !/^\d\d:\d\d$/.test(clock) ||
+      !(Date.parse(date + 'T' + clock + ':00+08:00') <= now)) return false;
+  const prior = visibleRows.find(r => r.id === row.id);
+  return !!prior && JSON.stringify(prior) === JSON.stringify(row);
+}
+
 export function display(day, s = schedule(day)) {
   const names = new Map(day.staff.map((p) => [p.id, p.name]));
   const name = (id) => names.get(id) || '';
@@ -375,6 +426,11 @@ export function freezeStarted(day, starts, now = Date.now()) {
 
 export function run(day, id, mode, at, countsForDate) {
   const s = schedule(day, id);
+  // Fill gaps may replace a future automatic proposal after a late report.
+  // Never change a protected, manual, peer or already started commitment.
+  if (day.reportedAway?.length) s.assignments = s.assignments.filter(a =>
+    a.origin !== 'automatic' || a.protected || s.startedPeriods.includes(a.period) ||
+    !reportedConflict(day, a.staffId, a.period));
   // Opening R accounts for earlier publications. Reserve later duties only
   // against the hard cap, never against R or the saved opening a second time.
   if (countsForDate && s.staff.some(p=>p.employmentCapRequired)) {

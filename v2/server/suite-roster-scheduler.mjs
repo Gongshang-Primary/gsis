@@ -1,5 +1,6 @@
 import { startFor, defaultPeriodStarts } from './wa-roster.mjs';
-import { run, schedule, periods } from '../public/suite-roster-policy.js';
+import { run, schedule, periods, reportedConflict } from '../public/suite-roster-policy.js';
+import { providerAvailability } from './roster-availability.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { appendDraft, noticeRoster } from './suite-roster-storage.mjs';
 import { withPeerReservations } from './roster-exchange.mjs';
@@ -59,7 +60,8 @@ export function runScheduledDraft(sql, now = Date.now()) {
     return receipt('already run');
   const starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
     ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
-  const original = withPeerReservations(data,starts,now).days[date];
+  const project = providerAvailability(sql);
+  const original = project(withPeerReservations(data,starts,now,project).days[date]);
   const started = new Set(periods(original.started));
   for (let period=0; period<=16; period++) {
     const at = startFor({period}, date, starts);
@@ -70,7 +72,10 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const at = new Date(now).toISOString();
   const mode = 'fill-only';
   const state = schedule(day);
-  const resolved = new Set([...state.assignments.map(a=>a.demandId), ...state.manualNoCover]);
+  // A new report can reopen a formerly full draft between morning slots.
+  const resolved = new Set([...state.assignments.filter(a =>
+    a.origin !== 'automatic' || a.protected || started.has(a.period) ||
+    !reportedConflict(day,a.staffId,a.period)).map(a=>a.demandId), ...state.manualNoCover]);
   if (label !== '06:29' && state.demands.every(d=>resolved.has(d.id))) return receipt('no gaps');
   const caps = state.demands.length ? scheduledCaps(sql,day) : {};
   const result = state.demands.length
@@ -79,7 +84,8 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const warning = caps.withheld ? 'Unverified weekly limits. Review Deploy and apply R before assigning more cover.\n' : '';
   const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + warning + result.report.text };
   // Future commitments affect eligibility only. Never store them as opening R.
-  appendDraft(sql, { ...result.day, staff:day.staff }, report);
+  const { reportedAway, ...draft } = result.day;
+  appendDraft(sql, { ...draft, staff:day.staff }, report);
   sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
   sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,
     'Scheduled draft ' + label + ' SGT');

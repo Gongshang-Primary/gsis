@@ -1,7 +1,7 @@
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
-import { previewRelief } from './roster-confirm.js';
+import { eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
 
@@ -633,7 +633,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const menu = el('details', null, 'ops-row-menu'),
       summary = el('summary', '⋯');
     summary.setAttribute('aria-label', 'Actions for ' + row.date + ' ' + row.email);
-    if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)))
+    if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
+        eligibleRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts))
       choices.append(button('Review timetable relief', () => review(row)));
     choices.append(
       button('View', () => {
@@ -716,6 +717,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           { school, view: view.relief ??= {} },
         );
       } else {
+        area.append(el('p', 'All reports are listed. The duty team can review relief for matching lessons that have yet to start.', 'hint'));
         busy = records(area, title, rows, columns, { school, actions, remove: cancel, view });
         area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
@@ -754,7 +756,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   submitRow.append(submit);
   error.setAttribute('role', 'alert');
   const hint = el('p', 'Times are Singapore time.', 'hint');
-  const notice = el('p', 'Roster only. Arrange relief separately.', 'banner');
+  const notice = el('p', 'You can report an absence without a timetable. The duty team reviews cover for matching lessons separately.', 'banner');
   entry.append(top, el('hr'));
   const choices = el('div', null, 'ops-actions');
   const clearError = () => { error.textContent = ''; choices.replaceChildren(); };

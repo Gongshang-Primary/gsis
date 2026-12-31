@@ -178,7 +178,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
   if (editor && ctx.brief) info = ctx.timetable ? ctx.timetable + ' timetable · ' : 'No timetable · ';
   else if (editor && !day.lessons.length) info = 'No timetable · ';
   else if (editor)
-    info = day.lessons.some((l) => l.suspended)
+    info = day.staplerDate === day.date || day.lessons.some((l) => l.suspended)
       ? 'Suspended timetable · '
       : 'Regular timetable · ';
   else if (state?.published) info = 'Published · ';
