@@ -11,6 +11,9 @@ const count = (input, max = 200, min = 1) => {
   return n;
 };
 const active = (b) => ['Booked', 'Collected'].includes(b.status);
+const locksStock = (b, item) =>
+  (active(b) || b.unverifiedClosure || b.unverifiedReturn) &&
+  (b.items.some(i => i.id === item.id) || (item.cart && b.name === item.cart));
 const uid = () => crypto.randomUUID();
 const thumbnailPrefix = 'data:image/jpeg;base64,';
 const reserved = [...deviceTypes, 'Unspecified', 'Device', 'Add new'];
@@ -84,10 +87,8 @@ export function apply(cmd, data, user, app) {
     const lower = (s) => s.trim().toLowerCase();
     check(!items.some((i) => i.id !== id && lower(i.name) === lower(value.name)), 'Use a unique asset name.');
     check(
-      !bookings.some(
-        (b) => active(b) && (b.items.some((i) => i.id === id) || (value.cart && value.cart === b.name)),
-      ),
-      'Resolve open reservations before changing this cart.',
+      !bookings.some(b => locksStock(b, value)),
+      'Resolve open reservations and outstanding returns before changing this cart.',
     );
     if (value.enabled && value.cart)
       check(items.filter(i=>i.id!==id && i.enabled && i.cart===value.cart).length<20,
@@ -102,10 +103,8 @@ export function apply(cmd, data, user, app) {
     const index = items.findIndex(i => i.id === id);
     check(typeof id === 'string' && id && index >= 0, 'Choose an existing asset.');
     const item = items[index];
-    check(!bookings.some(b =>
-      (active(b) || b.unverifiedClosure || b.unverifiedReturn) &&
-      (b.items.some(i => i.id === id) || (item.cart && b.name === item.cart))
-    ), 'Resolve open bookings and outstanding returns before deleting this asset.');
+    check(!bookings.some(b => locksStock(b, item)),
+      'Resolve open bookings and outstanding returns before deleting this asset.');
     // Loan snapshots retain their own names, quantities and identifiers.
     items.splice(index, 1);
     detail = item.name + ' · ' + id;

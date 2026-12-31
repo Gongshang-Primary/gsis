@@ -134,3 +134,26 @@ test('an ambiguous mail from a prior borrower cannot be replayed after an edit',
   await commit(db,'overlord',0,action,d);
   assert.equal(sql.prepare('SELECT status FROM lord_outbox').get().status,'queued');
 });
+
+test('legacy unverified returns without an open issue require verified administrator custody', () => {
+  for (const flag of ['unverifiedClosure','unverifiedReturn']) {
+    const d=fixture(), b=d.bookings[0];
+    Object.assign(b,{status:'Returned',[flag]:true});
+    const checked={checked:true};
+    assert.throws(()=>operations(cmd('resolveIssue',checked),d,{role:'power'},'overlord'),/administrator/);
+    assert.throws(()=>run(d,'resolveIssue'),/physical custody/);
+    assert.throws(()=>run(d,'resolveIssue',{...checked,reason:' '}),/valid text/);
+    assert.equal(d.events.length,0);
+    assert.equal(b.items[0].returned,1);
+    run(d,'resolveIssue',checked);
+    assert.equal(b.unverifiedClosure,false);
+    assert.equal(b.unverifiedReturn,false);
+    assert.equal(b.items[0].returned,3);
+    assert.equal(b.accessories.styluses.returned,3);
+    assert.throws(()=>run(d,'resolveIssue',checked),/No open issue/);
+    assert.equal(d.events.length,1);
+    assert.equal(d.events[0].actor,user.email);
+    assert.equal(d.events[0].at,b.verifiedAt);
+    assert.match(d.events[0].detail,/Tray × 2 · styluses × 3 · Review in test/);
+  }
+});

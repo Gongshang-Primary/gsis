@@ -311,7 +311,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
     }
     search.oninput = refreshTimeline;
     refreshTimeline();
-    const out = rows.filter(b => b.status === 'Collected' || b.issue || reviews.has(b.id))
+    const out = rows.filter(b => b.status === 'Collected' || awaitingCheck(b) || b.issue || reviews.has(b.id))
       .sort((a,b)=>due(a)-due(b));
     if (!out.length) alerts.body.append(el('p', 'No outstanding actions.', 'empty-state'));
     const pending = [];

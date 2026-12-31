@@ -108,8 +108,8 @@ const calendar = {
       'To rename or move existing events, use Export All. Keep the hidden _PlanRowId column unchanged.', [
         'Open the correct year and choose List, then Export Excel. Export All includes private planning notes from earlier versions. Use Export Visible to omit those notes. Check the file before sharing.',
         'For an import, keep the original workbook headers. The current Notes field for Google Calendar stays in the event editor.',
-        'Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
-        'Select Import Excel and check the preview. Rows without IDs match by date, start time and title. If two rows match one event, keep one row and try again.',
+        'Use the selected year for both dates. Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
+        'Select Import Excel and check the preview. Rows without IDs match by date, start time and title. Remove exact duplicates of new events. If two rows match one event, keep one row and try again.',
         'Choose Apply events. Matched events keep their visibility. Unmatched rows become hidden drafts. Review each one before clearing the hidden setting. Its venue stays private to staff even after you unhide it.',
         'Select Save. Reopen the list and compare the amended records with the source.'
       ], ['Omitted events stay in place. An unknown row ID creates a hidden draft.']),
@@ -236,7 +236,7 @@ const roster = {
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
         'Choose Import aSc. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
         'Under Weekdays to import, read each row from Monday to Sunday. Saturday and Sunday show Unavailable because the Teachers Summary covers weekdays. Leave dates marked In use unticked.',
-        'Check each School holiday and Public holiday. Roster leaves these dates off when it recognises them in the published staff Calendar. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
+        'Check each School holiday and Public holiday. Roster leaves the whole date off when the published staff Calendar marks a holiday, even if the event has a start time. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
         'Select all ticks ordinary weekdays and keeps your holiday choices. Clear all unticks every date. Check the selected count.',
         'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed. If you change Valid from, your manual week choices stay with the same Mondays.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',

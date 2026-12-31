@@ -659,3 +659,78 @@ test('Reassigning a pending room back before dispatch leaves one approval and on
   // With no approved template only the current owner and requester reach template checks.
   assert.deepEqual(jobs().map(j=>j.status),['blocked','cancelled','cancelled','blocked']);
 });
+
+for (const scenario of ['current','cancelled','revoked','changed requester']) {
+  test('Room rename refreshes only eligible queued notices: '+scenario, async t=>{
+    const {school,sql,call}=fixture(t);
+    const {venueTemplate,venueApprovalTemplate}=await import('../server/wa-catalog.mjs');
+    school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+    await call(admin,'configure',{enabled:true});
+    sql.exec('UPDATE wa_settings SET catalog=? WHERE id=1',JSON.stringify(
+      [venueTemplate,venueApprovalTemplate].map(template=>({...template,status:'APPROVED'}))));
+    sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+    sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
+    const replacement='replacement@gsps.edu.sg';
+    for (const [i,email] of [power.email,replacement].entries()) {
+      sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",email);
+      sql.exec('INSERT INTO contact_profiles VALUES(?,?)',email,
+        JSON.stringify({directoryName:'Example '+i,mobile:'8000002'+i,email}));
+    }
+    const room={id:'lab',unit:'Old',name:'Science',special:true,owners:[power.email]};
+    const data={rooms:[room],bookings:[{id:'one',room:'lab',kind:'Booking',status:'Pending',
+      date:publication().date,from:'09:00',to:'10:00',owner:viewer.email}]};
+    changeNotices(sql,'venues',data,{},viewer.email,1);
+    const previous=structuredClone(data);
+    room.owners=[replacement];
+    changeNotices(sql,'venues',data,previous,admin.email,2);
+    room.unit='B1';
+    room.name='New Lab';
+    if (scenario==='cancelled') data.bookings[0].status='Cancelled';
+    if (scenario==='revoked') sql.exec('DELETE FROM module_members WHERE email=?',replacement);
+    if (scenario==='changed requester') sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.directoryName','Different') WHERE staff='staff'");
+    sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
+    const rendered=[];
+    await dispatch(school,async (_,options)=>{
+      const {to,template}=JSON.parse(options.body);
+      const values=template.components.find(c=>c.type==='body').parameters;
+      rendered.push([to,values[template.name===venueTemplate.name ? 2 : 1].text]);
+      return ok();
+    });
+    const requester=['6580000000','B1'], approval=['6580000021','B1 · New Lab'];
+    assert.deepEqual(rendered.sort(),scenario==='current' ? [requester,approval] : scenario==='revoked' ? [requester] : []);
+  });
+}
+
+test('Repeated venue date reversals retain one pending update per booking, recipient and notice type',async t=>{
+  const {school,sql,call}=fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+  await call(admin,'configure',{enabled:true});
+  sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+  sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",power.email);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)',power.email,
+    JSON.stringify({directoryName:'Reviewer',mobile:'80000023',email:power.email}));
+  const room={id:'lab',unit:'Lab',special:true,owners:[power.email]};
+  const date=publication().date, later=new Date(Date.parse(date)+86400000).toISOString().slice(0,10);
+  const booking={id:'one',room:'lab',kind:'Booking',status:'Pending',date,from:'09:00',to:'10:00',owner:viewer.email};
+  const data={rooms:[room],bookings:[booking,{...booking,id:'two',from:'11:00',to:'12:00'}]};
+  changeNotices(sql,'venues',data,{},viewer.email,1);
+  const records=()=>sql.exec("SELECT * FROM wa_jobs WHERE id LIKE 'history:%' ORDER BY id");
+  for (const state of ['accepted','uncertain','sending'])
+    sql.exec(`INSERT INTO wa_jobs SELECT ?,at,actor,name,recipient,?,detail,due,payload,receipt
+      FROM wa_jobs WHERE id='venues:one:1:booked:staff'`,'history:'+state,state);
+  const history=records();
+  assert.equal(history.length,3);
+  for (const [index,next] of [later,date,later,date].entries()) {
+    const previous=structuredClone(data);
+    booking.date=next;
+    changeNotices(sql,'venues',data,previous,viewer.email,index+2);
+  }
+  // Replaying the first enqueue cannot displace the latest amendment.
+  changeNotices(sql,'venues',data,{},viewer.email,1);
+  assert.deepEqual(records(),history);
+  const pending=sql.exec("SELECT id FROM wa_jobs WHERE status='queued' ORDER BY id").map(row=>row.id);
+  const reviewer=encodeURIComponent(power.email);
+  assert.deepEqual(pending,['venues:one:5:amended:'+reviewer,'venues:one:5:amended:staff',
+    'venues:two:1:booked:'+reviewer,'venues:two:1:booked:staff']);
+  assert.equal(sql.exec("SELECT count(*) AS n FROM wa_jobs WHERE status='cancelled' AND payload IS NULL")[0].n,8);
+});
