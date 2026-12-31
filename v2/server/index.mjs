@@ -1,3 +1,4 @@
+import { rejectRosterMail, rosterMailRequest } from './roster-mail.mjs';
 import { externalAsset, rejectExternal, externalApi } from './roster-external.mjs';
 import { eveningAlarm, eveningSweep } from './lord-evening.mjs';
 import { assetPaths, reliefAsset, rejectInvalid, reliefApi } from './lord-entry.mjs';
@@ -54,6 +55,8 @@ export default {
       return rejectInvalid(request) || schoolStore(env).fetch(request);
     const reliefPath = assetPaths.get(url.pathname);
     if (reliefPath && ['GET','HEAD'].includes(request.method)) return reliefAsset(env,request,reliefPath);
+    if (url.pathname === '/v2/roster-mail')
+      return rejectRosterMail(request,env) || schoolStore(env).fetch(request);
     if (url.pathname === '/v2/lord-relay') return lordRelayRequest(request, env, relay);
     if (url.pathname === '/v2/roster/api/whatsapp/webhook') return schoolStore(env).fetch(request);
     if (url.pathname === '/v2') return Response.redirect(url.origin + '/v2/', 302);
@@ -273,6 +276,7 @@ export class School extends DurableObject {
     return inboxAlert(this, event);
   }
   async fetch(request) {
+    if (new URL(request.url).pathname === '/v2/roster-mail') return rosterMailRequest(this,request);
     if (new URL(request.url).pathname === '/v2/roster/api/external') return externalApi(this,request);
     if (new URL(request.url).pathname === '/v2/lord/api/adhoc') return reliefApi(this,request);
     if (new URL(request.url).pathname === '/v2/roster/api/whatsapp/webhook') {

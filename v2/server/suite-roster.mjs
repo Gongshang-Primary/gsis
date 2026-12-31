@@ -1,3 +1,4 @@
+import { guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
 import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
@@ -215,6 +216,7 @@ export function view(data, user) {
     published,
     requests,
     ...settings,
+    ...(user.role==='power' && data.dutyPeriods ? {dutyPeriods:data.dutyPeriods} : {}),
     onDuty:
       user.role === 'power'
         ? data.onDuty || {}
@@ -376,6 +378,14 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     next = rest;
   }
   const keys = Object.keys(next);
+  if (Object.hasOwn(next,'dutyPeriod')) {
+    requireThat(keys.length===1 && ['admin','power'].includes(user.role),
+      'Scheduling requires administrator or power access.');
+    const merged=lineUpDuty(previous,next.dutyPeriod);
+    visibility(merged,previous,user);
+    return merged;
+  }
+  if (user.role==='admin' || user.role==='power') guardDutyPeriods(next,previous);
   if (Object.hasOwn(next, 'absenceEntry')) {
     requireThat(keys.length === 1, 'Save calendar entries separately.');
     return recordAbsence(next.absenceEntry, previous, user, periodStarts);
@@ -422,6 +432,10 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
       'Only assigned SMC staff can edit a roster.',
     );
     next = mergeDuty(next, previous, user);
+  }
+  if (previous.dutyPeriods) {
+    requireThat(!previous.dutyPeriods.length || next.onDuty, 'Keep the duty periods when saving this roster.');
+    next={...next,dutyPeriods:previous.dutyPeriods};
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
   validate(next, previous, user, periodStarts, project);

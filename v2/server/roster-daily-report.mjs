@@ -1,5 +1,5 @@
 // Daily Updates stays outside the editable roster and the ordinary staff projection.
-// There is no mail transport here. Preparing a file never implies delivery.
+// A prepared file is separate from the single claim allowed per scheduled day.
 import { Problem } from './classes.mjs';
 import { contacts } from './wa.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
@@ -20,6 +20,7 @@ function setup(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS roster_daily_originals(day TEXT PRIMARY KEY, publication TEXT NOT NULL, visible INTEGER NOT NULL, content TEXT NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_daily_settings(scope TEXT PRIMARY KEY, content TEXT NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_daily_activity(day TEXT, at INTEGER, actor TEXT, action TEXT, publication TEXT, version TEXT, people INTEGER)');
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_daily_mail(day TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,publication TEXT NOT NULL,version TEXT NOT NULL,people INTEGER NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL)');
   sql.exec('CREATE INDEX IF NOT EXISTS roster_daily_activity_by_date ON roster_daily_activity(day,at)');
 }
 
@@ -155,7 +156,8 @@ function settings(sql,scope) {
 }
 
 function selected(saved,people) {
-  return {...saved,recipients:saved.recipients.map(r => {
+  const {authorisedBy,...publicSettings}=saved;
+  return {...publicSettings,recipients:saved.recipients.map(r => {
     const person = people.get(r.id);
     return person && person.email === r.email ? person : {id:r.id,unavailable:true};
   })};
@@ -193,7 +195,7 @@ function reportText(snapshot) {
   ].join('\n');
 }
 
-export function dailyReport(sql,user,body,revision,now=Date.now()) {
+export function dailyReport(sql,user,body,revision,now=Date.now(),connected=false) {
   const {date,action} = body || {};
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date)
@@ -220,11 +222,22 @@ export function dailyReport(sql,user,body,revision,now=Date.now()) {
     if (body.version !== (global ? school : custom || school).version) stale();
     if (action === 'inherit') {
       if (global || !custom || body.defaultsVersion !== school.version) stale();
+      if (school.automatic && !admin) throw new Problem('An administrator must restore automatic delivery.',403);
+      if (school.automatic && !connected) throw new Problem('Connect the school mail relay first.',409);
+      if (school.automatic) checked(school,people);
       sql.exec('DELETE FROM roster_daily_settings WHERE scope=?',date);
       custom = null;
       log('Restored school defaults',school.version,school.recipients.length);
     } else {
       const saved = checked(body.settings,people);
+      if (body.settings.automatic === true) {
+        if (!admin) throw new Problem('Only an administrator can enable automatic mail.',403);
+        if (!connected) throw new Problem('Connect the school mail relay first.',409);
+        if (!saved.recipients.length || saved.recipients.length>49)
+          throw new Problem('Automatic mail requires 1 to 49 recipients.');
+        saved.automatic = true;
+        saved.authorisedBy = user.email;
+      }
       sql.exec('INSERT OR REPLACE INTO roster_daily_settings VALUES(?,?)',scope,JSON.stringify(saved));
       if (global) school = saved;
       else custom = saved;
@@ -258,8 +271,51 @@ export function dailyReport(sql,user,body,revision,now=Date.now()) {
   }
   const history = [...sql.exec('SELECT at,action,people FROM roster_daily_activity WHERE day=? ORDER BY at DESC,rowid DESC LIMIT 8',date)];
   return {
-    date,revision,contacts,settings:current,custom:!!custom,defaultsVersion:school.version,
+    date,revision,contacts,settings:current,custom:!!custom,defaultsVersion:school.version,defaultsAutomatic:!!school.automatic,
     ...(admin ? {school:selected(school,people)} : {}),
-    snapshot,preview,history,visible,deliveryConnected:false,canPrepare:!!snapshot && date<=dayOf(now),
+    snapshot,preview,history,visible,deliveryConnected:connected,
+    delivery:first(sql,'SELECT at,status,people FROM roster_daily_mail WHERE day=?',date) || null,
+    canPrepare:!!snapshot && date<=dayOf(now),
   };
+}
+
+// Invoked only by the authenticated school relay inside a synchronous transaction.
+// A claim is final even when either side loses a response. No automatic replay.
+export function claimDailyMail(sql,roleFor,now=Date.now(),sender='') {
+  setup(sql);
+  const date=dayOf(now);
+  const plan=settings(sql,date) || settings(sql,'school');
+  if (!plan?.automatic || !plan.authorisedBy || roleFor(plan.authorisedBy)!=='admin') return null;
+  const start=Date.parse(date+'T'+plan.time+':00+08:00');
+  const end=Math.min(start+3600000,Date.parse(date+'T00:00:00+08:00')+86400000);
+  if (!Number.isFinite(start) || now<start || now>=end ||
+    first(sql,'SELECT 1 FROM roster_daily_mail WHERE day=?',date)) return null;
+  const original=first(sql,'SELECT publication,content FROM roster_daily_originals WHERE day=? AND visible=1',date);
+  if (!original) return null;
+  const state=noticeRoster(sql,date,date,true);
+  if (state.visibility?.[date]!==true || !state.archive?.some(row=>row.date===date)) return null;
+  const snapshot=JSON.parse(original.content);
+  if (snapshot.date!==date || snapshot.publication!==original.publication) return null;
+  const people=new Map(directory(sql).map(p=>[p.id,p]));
+  const recipients=selected(plan,people).recipients;
+  if (recipients.length>49 || recipients.some(p=>p.unavailable)) return null;
+  const bcc=recipients.map(p=>p.email).filter(email=>email!==sender);
+  if (!bcc.length || new Set(bcc).size!==bcc.length || !singleLine(plan.subject)) return null;
+  const id=crypto.randomUUID();
+  sql.exec('INSERT INTO roster_daily_mail VALUES(?,?,?,?,?,?,?)',date,id,original.publication,plan.version,bcc.length,'claimed',now);
+  sql.exec('INSERT INTO roster_daily_activity VALUES(?,?,?,?,?,?,?)',date,now,plan.authorisedBy,'Mail claimed',original.publication,plan.version,bcc.length);
+  return {id,date,subject:plan.subject+' | '+date,text:reportText(snapshot),bcc,expiresAt:Math.min(now+90000,end)};
+}
+
+export function acknowledgeDailyMail(sql,{id,status},now=Date.now(),actor='relay') {
+  setup(sql);
+  const invalid=()=>{ throw new Problem('Invalid mail receipt.',409); };
+  if (typeof id!=='string' || !['accepted','blocked','uncertain'].includes(status)) invalid();
+  const prior=first(sql,'SELECT * FROM roster_daily_mail WHERE id=?',id);
+  if (!prior) invalid();
+  if (prior.status===status) return;
+  if (prior.status!=='claimed') invalid();
+  sql.exec('UPDATE roster_daily_mail SET status=?,at=? WHERE id=?',status,now,id);
+  sql.exec('INSERT INTO roster_daily_activity VALUES(?,?,?,?,?,?,?)',prior.day,now,actor,
+    'Mail '+status,prior.publication,prior.version,prior.people);
 }

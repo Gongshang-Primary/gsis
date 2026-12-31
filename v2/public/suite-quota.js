@@ -1,6 +1,6 @@
 import { button, el, modal } from './ui.js';
 import { plusDays } from './suite-calendar-ui.js';
-import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas, openingCap } from './roster-quota.js';
+import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas, openingCap, rosterGroup } from './roster-quota.js';
 import { groups } from './suite-roster-policy.js';
 
 const round = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : '');
@@ -83,7 +83,7 @@ export function quotaPreview(rows, day, history, { add = false, overwrite = fals
         continue;
       }
       const group =
-        [r.employment, ...(r.employmentTags || [])].find(
+        [rosterGroup(r), ...(r.employmentTags || [])].find(
           (g) => groups.includes(g) && !['Daily ad hoc', 'Excluded', 'EO'].includes(g),
         ) || 'EO';
       const item = {

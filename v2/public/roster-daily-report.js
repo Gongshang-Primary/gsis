@@ -1,4 +1,4 @@
-import { el, button } from './ui.js';
+import { el, button, modal } from './ui.js';
 
 const stamp = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
@@ -63,6 +63,41 @@ function table(host,headers,rows) {
   host.append(wrapper);
 }
 
+function mailStatus(data) {
+  const receipt = data.delivery;
+  if (!receipt) {
+    if (!data.settings.automatic) return 'Manual drafts only. No automatic send recorded.';
+    if (!data.deliveryConnected) return 'Automatic mail is paused. No claim recorded.';
+    return 'Automatic mail requested for ' + data.settings.time + ' SGT. No claim recorded.';
+  }
+  const detail = {
+    claimed:'Claimed. Delivery is unconfirmed. Check the school sending mailbox before sending a draft.',
+    uncertain:'Delivery uncertain. Check the school sending mailbox and recipients before sending a draft.',
+    blocked:'Blocked before submission. Check recipients, quota and relay settings.',
+    accepted:'Accepted by the mail service. Verify inbox delivery separately.',
+  };
+  return [detail[receipt.status] || 'Check the delivery receipt.', 'No automatic retry.',
+    stamp(receipt.at),receipt.people+' Bcc'].join(' · ');
+}
+
+function reviewAutomatic(scope,date,settings,save) {
+  const dialog = modal('Review automatic mail',true);
+  const recipients = el('ul');
+  recipients.style.cssText='max-height:32dvh;overflow:auto;overflow-wrap:anywhere';
+  for (const person of settings.recipients)
+    recipients.append(el('li',person.name+' · '+person.email));
+  dialog.add(
+    el('strong',scope==='school' ? 'School defaults · all dates without an override' : date+' only'),
+    el('p',settings.time+' SGT · '+settings.subject.trim()+' | '+(scope==='school' ? 'report date' : date)),
+    el('p','The relay can claim the first visible report for one hour from this time, until midnight at the latest. The roster must still be visible.'),
+    el('strong',settings.recipients.length+' selected'),
+    recipients,
+    el('p','The school sending mailbox gets a copy. Other recipients receive blind copies. Each date is claimed once.'),
+  );
+  dialog.submit('Confirm automatic mail',save);
+  dialog.show();
+}
+
 function settings(area,data,mark,submit) {
   let scope = 'date';
   const toolbar = el('div',null,'ops-toolbar');
@@ -98,6 +133,11 @@ function settings(area,data,mark,submit) {
     subject.required=true;
     const time = input('Automatic send time (SGT)','time',original.time);
     time.required=true;
+    const automatic = data.school ? input('Send automatically','checkbox','') : null;
+    if (automatic) {
+      automatic.checked = !!original.automatic && data.deliveryConnected;
+      automatic.disabled = !data.deliveryConnected;
+    }
     const search = input('Find recipients','search','');
     search.placeholder='Search name or school email';
     search.autocomplete='off';
@@ -108,22 +148,39 @@ function settings(area,data,mark,submit) {
     const save = button('Save report settings',null,'primary');
     save.type = 'submit';
     actions.append(save,button('Discard changes',()=>{ mark(false); draw(); }));
-    if (scope === 'date' && data.custom)
-      actions.append(button('Restore school defaults',()=>{
-        if (confirm('Replace settings for this date with the current school defaults?'))
-          submit({action:'inherit',scope,version:original.version,defaultsVersion:data.defaultsVersion});
-      }));
+    if (scope === 'date' && data.custom) {
+      const restore = button('Restore school defaults',()=>{
+        const apply = () => submit({action:'inherit',scope,version:original.version,defaultsVersion:data.defaultsVersion});
+        if (data.defaultsAutomatic) return reviewAutomatic(scope,data.date,data.school,apply);
+        if (confirm('Replace settings for this date with the current school defaults?')) apply();
+      });
+      restore.disabled = !!data.defaultsAutomatic && (!data.school || !data.deliveryConnected ||
+        data.school.recipients.some(p=>p.unavailable));
+      actions.append(restore);
+      if (restore.disabled)
+        actions.append(el('p','An Admin must review available recipients and a connected relay before restoring automatic defaults.','hint'));
+    }
+    const help = !data.deliveryConnected ? 'Automatic delivery is not connected. Saving a time does not send email.' :
+      'Automatic mail needs a running relay and 1 to 49 active school recipients. The sending mailbox also gets a copy.';
+    const warning = el('p',null,'hint');
     form.append(el('p',scope === 'school' ? 'Applies to all dates without their own settings.' :
       data.custom ? 'These settings apply to '+data.date+'.' : 'Using school defaults. Saving changes affects only '+data.date+'.','hint'),
-      fields,el('p','Automatic delivery is not connected. Saving a time does not send email.','hint'),
-      saved,options,actions);
+      fields,el('p',help,'hint'),warning,saved,options,actions);
     function changed() {
+      const canSchedule = automatic && !automatic.disabled;
       const dirty = subject.value !== original.subject || time.value !== original.time ||
+        (canSchedule && automatic.checked !== !!original.automatic) ||
         selected.size !== original.recipients.length ||
         original.recipients.some(row=>selected.get(row.id)?.email !== row.email || !selected.has(row.id));
-      mark(dirty);
-      save.disabled = !dirty || [...selected.values()].some(row=>row.unavailable);
+      const invalid = automatic?.checked && (selected.size<1 || selected.size>49);
+      warning.textContent = !automatic ? 'Only an Admin can schedule mail. Your date overrides are manual only.' :
+        invalid ? 'Select 1 to 49 recipients before scheduling mail.' :
+        original.automatic && !automatic.checked ? 'Saving makes these settings manual only.' : '';
+      warning.hidden = !warning.textContent;
+      mark(!!dirty);
+      save.disabled = !dirty || invalid || [...selected.values()].some(row=>row.unavailable);
     }
+    if (automatic) automatic.onchange=changed;
     function list() {
       const match = search.value.trim().toLowerCase();
       saved.replaceChildren(el('strong',selected.size+' selected'));
@@ -162,9 +219,18 @@ function settings(area,data,mark,submit) {
     form.onsubmit=e=>{
       e.preventDefault();
       if (save.disabled) return;
-      if (scope==='school' && !confirm('Change the school defaults for all dates without their own settings?')) return;
-      const recipients = [...selected.values()].map(({id,email})=>({id,email}));
-      submit({action:'save',scope,version:original.version,settings:{subject:subject.value,time:time.value,recipients}});
+      const rows = [...selected.values()];
+      const recipients = rows.map(({id,email})=>({id,email}));
+      const settings = {subject:subject.value,time:time.value,recipients};
+      const command = {action:'save',scope,version:original.version,settings};
+      if (automatic?.checked && data.deliveryConnected) {
+        settings.automatic = true;
+        return reviewAutomatic(scope,data.date,{...settings,recipients:rows},()=>submit(command));
+      }
+      if (scope==='school' && !confirm('Use manual drafts for all dates without their own settings?')) return;
+      if (scope==='date' && original.automatic &&
+          !confirm('Switch '+data.date+' to manual drafts only? This cannot recall an email already claimed.')) return;
+      submit(command);
     };
     list();
   }
@@ -228,7 +294,7 @@ export async function dailyReportPanel(ui,ctx,date,render) {
       nav.append(item);
     }
     nav.append(button('Refresh report',()=>{ if (mark(false,true)) render(); }));
-    content.replaceChildren(el('h3','Daily Updates · '+date),nav,area);
+    content.replaceChildren(el('h3','Daily Updates · '+date),el('p',mailStatus(data),'hint'),nav,area);
     if (tab==='Recipients and report settings') return settings(area,data,mark,request);
     if (!snapshot) return area.append(el('p',data.visible ?
       'No original snapshot was stored. Earlier reports cannot be reconstructed here.' :
@@ -249,7 +315,9 @@ export async function dailyReportPanel(ui,ctx,date,render) {
       text.style.whiteSpace='pre-wrap';
       const addresses=preview.recipients.map(p=>p.unavailable ? 'Unavailable contact' : p.name+' <'+p.email+'>');
       area.append(el('strong',preview.subject),el('p','Bcc · '+(addresses.join(', ') || 'No recipients')),text,
-        el('p','Automatic delivery is not connected. Review and send the draft from your school mailbox.','hint'));
+        el('p',data.delivery || data.settings.automatic ?
+          'A draft does not stop the relay. Check the school sending mailbox before sending manually.' :
+          'Review the draft in your school mailbox before sending.','hint'));
       const prepare=format=>request({action:'prepare',format,reviewed:preview});
       const draft=button('Download email draft (.eml)',()=>prepare('email'),'primary');
       const report=button('Download report (.txt)',()=>prepare('text'));

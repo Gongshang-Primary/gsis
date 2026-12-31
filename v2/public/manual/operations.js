@@ -165,12 +165,12 @@ const roster = {
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
       'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
-        'Choose On duty SMC. To change an existing team, use Edit dates beside its first date.',
-        'Search for each officer and check the school email. Reuse a duty team copies the officers from a saved date. Check the names before you continue.',
-        'Set Start date and End date. Both dates count. Use the same date twice for one day. Select Weekdays only to leave out Saturdays and Sundays.',
-        'Enter school closures under Skip dates in YYYY-MM-DD format. Separate the dates with commas or new lines. Skipped dates keep their existing teams.',
-        'Open Review dates and check the list. Changes to the team or dates require confirmation again. If another team is already assigned, check that date separately.',
-        'Confirm and select Save changes. Each date is saved separately. Start the next team on its own first day. To shorten an existing period, clear the officers on the dates they no longer cover.'
+        'Choose Add duty period. Use a separate row for each team, even if the change falls in the middle of a term.',
+        'Set Start date and End date. Both dates count. Use the same date twice for one day. Choose Weekdays only to skip Saturdays and Sundays.',
+        'Search for each SMC member and verify the school address. Reuse a duty team copies the members of a previous team. You can change the list.',
+        'Enter closures under Skip dates using YYYY-MM-DD. Separate the dates with commas or new lines. Open Review dates, check the list and confirm. Then select Save changes.',
+        'Use Edit period to move a handover or shorten a rotation. Remove ends the selected period. Completed dates retain their original team. If you see an overlap, check the other team before changing the dates.',
+        'Choose Review coverage to check the full year for gaps and handovers. Enter closure dates before counting gaps. Use Daily dates to check specific days or older individual assignments.'
       ], ['A Power User can arrange duty access. The Power User role alone does not give daily publishing rights.']),
     chapter('absence', 'Report, change or cancel an absence', staff, 'Roster › Report Absence',
       'Anyone signed in with their @gsps.edu.sg account can report their own absence, even without a timetable. The duty team reviews cover separately.', [
@@ -237,7 +237,7 @@ const roster = {
         'Choose the correct date. Select Add from Contacts. Search for the person, verify their identity and enter their available periods. Select Add to this date.',
         'Assign relief and publish. Check the duties are visible and the contact has a unique mobile number.',
         'For today, choose Private duties on that teacher’s row. Check the periods, select Create new link and use Copy link. Share it privately with the intended teacher.',
-        'Use Revoke link if it was misdirected. Creating a replacement makes the previous link invalid.'
+        'Use Revoke link if it was misdirected. A replacement invalidates the earlier link. Hiding the roster revokes the link. Showing it again requires a new link.'
       ], ['The link expires at midnight Singapore time. Copying a link does not send a message.']),
     chapter('lesson-cover', 'Arrange peer cover and lesson instructions', staff, 'Roster › Lesson cover',
       'A colleague can agree to cover a lesson before the duty team releases the roster.', [
@@ -261,6 +261,7 @@ const roster = {
         'Choose Quiet to publish without release messages. Separate scheduled reminders keep their settings.',
         'Select Review publication. Check the recipients and exclusions. Choose Publish and queue or Publish quietly. Verify the published day and the WhatsApp status. A queued notice still needs delivery.',
         'Open WhatsApp status. Confirm the recipients and correct missing or shared numbers in Contacts before sending. Review unsent changes includes eligible additions and cancellations.',
+        'Check Awaiting acknowledgement for outstanding replies. Search for a teacher by name. These filters change the list only. A bulk review still includes the whole eligible group.',
         'If a correction is needed, amend the working day and publish again. Review who is affected and check delivery status.'
       ], ['Hide roster hides the release inside Roster. Show roster restores the last publication. Unpublished edits remain private. Earlier downloads and shared Drive files can still be read.', 'If a delivery result is uncertain, verify it with the provider before retrying.']),
     chapter('duties', 'Read and acknowledge your duties', staff, 'Roster › My Relief Duties',
@@ -321,7 +322,9 @@ const roster = {
       'The first visible report is a record of the original release. Check later corrections separately.', [
         'Select the date. Use Refresh report and compare the first visible release with the latest duties.',
         'Check the authorised recipients and contents. If available, choose Download report (.txt) or Download email draft (.eml).',
-        'Review the email draft in the approved mail client before sending it. As Admin, review the school defaults separately from individual date settings.'
+        'Review the email draft in your school mail client before sending. Check the delivery history first to avoid sending it twice.',
+        'If the school mail relay is connected, an Admin can select Send automatically in Recipients and report settings. Review the time, recipients and whether the change applies to one date or to school defaults. A date override takes priority.',
+        'Automatic email uses the first visible report. It can leave only on the report date, while visible, within one hour of the chosen Singapore time. A separate school relay account receives a copy. If delivery is uncertain, verify the sent message before taking further action.'
       ], ['A saved time or downloaded email draft is not proof of a sent email.']),
     chapter('whatsapp', 'Review Roster messages', 'Admin, Power User or today’s duty officer', 'Roster › WhatsApp Inbox',
       'Replies go from the school number. Check the full recipient before sending any message.', [

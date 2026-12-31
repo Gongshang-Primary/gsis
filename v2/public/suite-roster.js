@@ -1,6 +1,8 @@
+import { periodDates } from './roster-duty-periods.js';
+import { reviewDutyCoverage } from './roster-duty-coverage.js';
 import { dutyLink } from './roster-link.js';
 import { openingCap } from './roster-quota.js';
-import { updateChoice, dutyEditor, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
+import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
 import { freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
@@ -37,6 +39,7 @@ import {
   panel,
   pick,
   today,
+  plusDays,
 } from './suite-calendar-ui.js';
 import {
   display,
@@ -95,6 +98,7 @@ const fields = {
   ],
 };
 export function mount(root, ctx) {
+  let dailyOfficers = false;
   const params = new URLSearchParams(location.search);
   const requestedDate = params.get('date');
   const validDate =
@@ -1194,9 +1198,57 @@ export function mount(root, ctx) {
     }
     if (tab === 'Statistics') return statistics(ui, ctx, date, statisticsState);
     if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null);
+    const editDuty = (d) => {
+      const existing = teamAt(ctx.data,d);
+      if (existing && existing.to < today()) return ctx.status('Completed duty periods are kept for reference.');
+      dutyEditor(ctx,d,render,existing || (ctx.data.onDuty?.[d]?.length || d<today() ? undefined : null));
+    };
     if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power))
-      ui.tools.append(button('On duty SMC', () => dutyEditor(ctx, date, render)));
+      ui.tools.append(button('On duty SMC', () => editDuty(date)));
     if (tab === 'Duty roster') {
+      if (!offline && (admin || power)) {
+        const periods=ctx.data.dutyPeriods || [];
+        const labels=new Map((ctx.absenceContacts || []).map(p=>[p.email,p.name]));
+        const names = row => row.emails.map(email=>labels.get(email) || email).join(', ');
+        const add = () => {
+          let d = date < today() ? today() : date;
+          // Start after the selected rotation, not on a skipped weekend within it.
+          for (const period of periods) if (period.from<=d && d<=period.to) d=plusDays(period.to,1);
+          while (ctx.data.onDuty?.[d]?.length) d=plusDays(d,1);
+          dutyEditor(ctx,d,render,null);
+        };
+        const remove = row => {
+          const dialog=modal('Remove duty period');
+          dialog.add(el('p',row.from+' to '+row.to+' · '+names(row)),
+            el('p','Remove access for the remaining dates in this period? Previous dates and other teams stay unchanged.'));
+          dialog.submit('Remove period',async()=>{
+            await ctx.save({dutyPeriod:{before:row,after:null}});
+            render();
+          });
+          dialog.show();
+        };
+        ui.tools.append(button('Add duty period',add,'primary'),
+          button('Review coverage', () => reviewDutyCoverage(ctx,date)),
+          button(dailyOfficers?'Duty lineup':'Daily dates',()=>{ dailyOfficers=!dailyOfficers;render(); }));
+        if (!dailyOfficers) {
+          if (ctx.rosterSummary?.[date]?.missingDuty) ui.tools.append(el('strong','⚠ No SMC scheduled','error'));
+          const covered = new Set(periods.flatMap(periodDates));
+          const ungrouped = Object.keys(ctx.data.onDuty || {}).filter(d=>!covered.has(d) && ctx.data.onDuty[d]?.length);
+          if (ungrouped.length) ui.tools.append(el('span',ungrouped.length+' dates scheduled individually. See Daily dates.'));
+          if (!periods.length) ui.tools.append(el('span','Add a row for each team. Choose any start and end dates.'));
+          return ui.render('SMC Duty Roster',periods.map(row=>({...row,
+            officers:names(row),count:periodDates(row).length,source:row})),[
+            ['from','Start date'],['to','End date'],['officers','SMC members on duty'],['count','Days'],
+            ['actions','',r=>{
+              if(r.to<today()) return el('span','Completed');
+              const actions=el('div',null,'buttons');
+              actions.append(button('Edit period',()=>dutyEditor(ctx,r.from,render,r.source)),
+                button('Remove',()=>remove(r.source)));
+              return actions;
+            }],
+          ]);
+        }
+      }
       const roster = ctx.data.onDuty || {};
       const missing = Object.keys(ctx.rosterSummary || {}).filter(
         (d) => ctx.rosterSummary[d].missingDuty,
@@ -1214,7 +1266,7 @@ export function mount(root, ctx) {
         [
           ['date', 'Date', (r) => button(r.date, () => changeDate(r.date), 'roster-link')],
           ['officers', 'SMC on duty'],
-          ['actions', '', (r) => button('Edit dates', () => dutyEditor(ctx, r.date, render))],
+          ['actions', '', (r) => button('Edit dates', () => editDuty(r.date))],
         ],
       );
     }

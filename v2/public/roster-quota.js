@@ -88,6 +88,27 @@ function specialistTags(plan, teacher) {
   return specialistNames.filter((k) => matches.has(k.toUpperCase()));
 }
 
+// Layer membership comes from published IDs. A timetable name, a custom
+// suffix and the amount of offload are never evidence of a role.
+function appointmentGroup(plan, teacher) {
+  const selected = new Set(ids(teacher.appointmentId));
+  const appointments = plan.appointments.filter(a => selected.has(a.id));
+  const linked = new Set(appointments.flatMap(a => plan.memberships?.[a.id] || []));
+  const groups = plan.groups.filter(g => linked.has(g.id)).map(code);
+  const titles = appointments.map(code);
+  if (groups.includes('HOD') || titles.some(t => /^HOD\b/.test(t))) return 'HOD';
+  if (groups.includes('BT') || titles.includes('BT')) return 'BT';
+}
+
+// Weekly budgets and caps still use employment. Only new staff rows need
+// this allocation group. Existing dates retain their reviewed group.
+export function rosterGroup(row) {
+  if (row.employment !== 'Full time') return row.employment;
+  if (row.employmentTags?.includes('BT')) return 'BT';
+  if (row.employmentTags?.includes('HOD')) return 'HOD';
+  return row.appointmentGroup || 'EO';
+}
+
 function employmentFor(plan, t) {
   const groups = groupIds(t, plan),
     appointments = ids(t.appointmentId);
@@ -222,6 +243,7 @@ export function quotaInputs(plan) {
       cap,
       employment,
       employmentTags,
+      appointmentGroup: appointmentGroup(source,t),
       specialists: specialistTags(source, t),
       reason,
       details: offloadBasis(rules, t, periods, percent, cap),

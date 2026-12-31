@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { captureDailyReport, dailyReport } from '../server/roster-daily-report.mjs';
+import { claimDailyMail, acknowledgeDailyMail } from '../server/roster-daily-report.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { Suite } from '../server/suite.mjs';
 import { emailDraft } from '../public/roster-daily-report.js';
@@ -269,4 +270,83 @@ test('A legacy hidden release without source evidence cannot reconstruct an orig
   writeRoster(sql,next);
   update({...next,visibility:{[date]:true}});
   assert.equal(call(duty).snapshot,null);
+});
+
+const scheduleMail=(sql,actor=admin,opt={}) => dailyReport(sql,actor,{
+  expectedActor:actor.email,date,action:'save',scope:'date',revision:7,version:'initial',
+  settings:{...settings,automatic:true}, ...opt
+},7,now,true);
+const approved=(actor)=>actor === admin.email ? 'admin' : 'user';
+test('Daily mail is disabled by default and requires an explicit administrator decision and active recipients',t=>{
+  const {save,sql,update}=fixture(t);
+  update();
+  assert.throws(()=>save(admin,{settings:{...settings,automatic:true}}),/connect/i);
+  assert.throws(()=>scheduleMail(sql,duty),{status:403});
+  assert.throws(()=>scheduleMail(sql,admin,{settings:{...settings,automatic:true,recipients:[]}}),/recipient/i);
+  save(admin);
+  assert.equal(claimDailyMail(sql,approved,now),null);
+});
+test('One claim for the original visible school report. A lost response never triggers a second email.',t=>{
+  const {sql,update,call}=fixture(t);
+  const first=update();
+  update(publish(first,true,'Second version'));
+  const result=scheduleMail(sql);
+  assert.equal(result.deliveryConnected,true);
+  assert.equal(result.settings.automatic,true);
+  assert.equal(claimDailyMail(sql,approved,now-16*60000),null);
+  assert.equal(claimDailyMail(sql,approved,now+60*60000),null);
+  assert.equal(claimDailyMail(sql,()=> 'user',now),null);
+  const job=claimDailyMail(sql,approved,now);
+  assert.deepEqual(job.bcc,[recipient.email]);
+  assert.equal(job.date,date);
+  assert.match(job.text,/Absent A/);
+  assert.doesNotMatch(job.text,/Second version|SECRET|Private|90000001/);
+  assert.ok(job.expiresAt>now);
+  assert.equal(claimDailyMail(sql,approved,now+60000),null);
+  assert.equal(call(duty).delivery.status,'claimed');
+  assert.throws(()=>acknowledgeDailyMail(sql,{id:job.id,status:'invented'},now),/receipt/i);
+  assert.throws(()=>acknowledgeDailyMail(sql,{id:crypto.randomUUID(),status:'accepted'},now),/receipt/i);
+  acknowledgeDailyMail(sql,{id:job.id,status:'accepted'},now+245);
+  acknowledgeDailyMail(sql,{id:job.id,status:'accepted'},now+246);
+  assert.equal(call(duty).delivery.status,'accepted');
+  assert.throws(()=>acknowledgeDailyMail(sql,{id:job.id,status:'uncertain'},now+247),/receipt/i);
+  assert.equal(claimDailyMail(sql,approved,now+248),null);
+  assert.doesNotMatch(JSON.stringify(call(duty).delivery),/id|bcc|@/);
+});
+test('Hidden, unavailable, edited or expired recipient plans cannot generate an automatic report',t=>{
+  const {sql,update,profile,save,call}=fixture(t);
+  const current=update();
+  const {settings:saved}=scheduleMail(sql);
+  writeRoster(sql,{...current,visibility:{[date]:false}});
+  assert.equal(claimDailyMail(sql,approved,now),null);
+  writeRoster(sql,current);
+  profile('one','changed@gsps.edu.sg');
+  assert.equal(claimDailyMail(sql,approved,now),null);
+  profile('one',recipient.email);
+  assert.throws(()=>scheduleMail(sql,admin,{version:'initial'}),{status:409});
+  save(duty,{version:saved.version,settings:{...settings,subject:'A private override'}});
+  assert.ok(!call(duty).settings.automatic);
+  assert.equal(claimDailyMail(sql,approved,now),null);
+});
+for (const status of ['blocked','uncertain']) test('Do not replay a '+status+' mail job',t=>{
+  const {sql,update,call}=fixture(t);
+  update();
+  scheduleMail(sql);
+  const {id}=claimDailyMail(sql,approved,now);
+  acknowledgeDailyMail(sql,{id,status},now);
+  assert.equal(call(duty).delivery.status,status);
+  assert.equal(claimDailyMail(sql,approved,now+1000),null);
+});
+
+test('An officer cannot enable delivery by restoring automatic defaults. A disconnected relay stays off.',t=>{
+  const {sql,call}=fixture(t);
+  const school=scheduleMail(sql,admin,{scope:'school'});
+  const local=call(duty,'save',{settings,scope:'date',version:school.defaultsVersion});
+  const restore={action:'inherit',scope:'date',date,revision:7,version:local.settings.version,
+    defaultsVersion:local.defaultsVersion};
+  assert.equal(local.defaultsAutomatic,true);
+  assert.throws(()=>dailyReport(sql,duty,{...restore,expectedActor:duty.email},7,now,true),{status:403});
+  assert.throws(()=>dailyReport(sql,admin,{...restore,expectedActor:admin.email},7,now,false),{status:409});
+  assert.equal(call(duty).custom,true);
+  assert.equal(dailyReport(sql,admin,{...restore,expectedActor:admin.email},7,now,true).settings.automatic,true);
 });
