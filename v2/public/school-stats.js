@@ -1,5 +1,5 @@
 import { math } from './math.js';
-import { pd, imp, developmentGroups, hasImpGroup } from './development.js';
+import { pd, isDevelopment, developmentGroups, placedGroup } from './development.js';
 export { pd };
 import { effectiveOffload } from "./offloads.js";
 import { allowed, classRows, ftSubject, tgLoad } from "./ip-policy.js";
@@ -89,7 +89,7 @@ function occupancy(staff, demand) {
 
 export function schoolReport(plan) {
   const development = developmentGroups(plan);
-  const subjects = plan.subjects.filter((s) => !pd(s));
+  const subjects = plan.subjects.filter((s) => !pd(s) || !isDevelopment(plan, s));
   const staff = plan.teachers.filter(canDeploy).map((t) => profile(t, plan));
   const people = new Map(staff.map((p) => [p.t.id, p]));
   const duties = dutyTotals(plan.safety);
@@ -115,9 +115,10 @@ export function schoolReport(plan) {
   for (const row of rows) {
     const scope = row.levels ?? [row.level];
     const level = scope.length > 1 ? multiple : scope[0];
-    for (const s of subjects) {
+    for (const s of plan.subjects) {
       const ids = allocations.get(key(row.id, s.id)) || [];
-      const assigned = imp(s) ? ids.filter(id => !hasImpGroup(development, id, row)) : ids;
+      if (!ids.length && pd(s)) continue;
+      const assigned = ids.length ? ids.filter(id => !placedGroup(development.get(id)?.groups, s, row)) : ids;
       if (ids.length && !assigned.length) continue;
       if (
         !assigned.length &&
@@ -129,7 +130,7 @@ export function schoolReport(plan) {
         : (!row.classId && row.weeklyPeriods) || tgLoad(plan, scope, s.id);
       const periods = Number(raw) || 0;
       if (!periods) continue;
-      const devt = plan.specifics?.[s.id]?.staffDevt;
+      const devt = isDevelopment(plan, s);
       if (!devt) {
         const teacherPeriods = periods * Math.max(1, assigned.length);
         planned += teacherPeriods;
@@ -170,7 +171,7 @@ export function schoolReport(plan) {
   const category = (s) => plan.specifics?.[s.id]?.staffDevt ? "Staff Devt" :
     ftSubject(s) || code(s) === "FORM"
       ? "Form"
-      : plan.specifics?.[s.id]?.teaching === false
+      : (plan.specifics?.[s.id]?.teaching ?? !pd(s)) === false
         ? "Non teaching"
         : "Teaching";
   const shared = [...cells.values()].some((list) =>

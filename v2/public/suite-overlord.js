@@ -306,7 +306,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
       selectBooking.style.maxWidth = '100%';
       selectBooking.append(new Option('Inspect any booking…',''));
       for (const row of rows.slice().reverse()) selectBooking.append(
-        new Option([row.date,row.from,row.name,loanStatus(row),loanReference(row)].join(' · '),row.id));
+        new Option([row.date,periodRange(row),row.name,loanStatus(row),loanReference(row)].join(' · '),row.id));
       selectBooking.onchange = () => {
         const row = rows.find(b => b.id === selectBooking.value);
         if (row) select(row);

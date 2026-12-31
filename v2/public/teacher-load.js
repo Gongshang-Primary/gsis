@@ -1,5 +1,5 @@
 import { math } from './math.js';
-import { imp } from './development.js';
+import { imp, placedGroup } from './development.js';
 import { schoolReport, pd, benchmark, demandExplanation } from './school-stats.js';
 import { ftSubject, rowName, classRows } from './ip-policy.js';
 import { shortName, teacherOrder } from './teacher-policy.js';
@@ -155,11 +155,14 @@ export function teacherReport(plan) {
   const { staff, demand, planned, full } = schoolReport(plan);
   const subjects = [...plan.subjects].sort((a, b) => Number(form(b)) - Number(form(a)));
   const source = new Map([...classRows(plan), ...(plan.ip?.rows || [])].map((r) => [r.id, r]));
+  const assignedGroups = new Map(staff.map(p => [p.t.id, p.teams]));
+  const bySubject = new Map(subjects.map(s => [s.id, s]));
   const codes = new Map(staff.map((p) => [p.t.id, new Map()]));
   for (const a of plan.ip?.assignments || []) {
     const map = codes.get(a.teacherId),
       row = source.get(a.rowId);
-    if (!map || !row) continue;
+    const subject = bySubject.get(a.subjectId);
+    if (!map || !row || !subject || placedGroup(assignedGroups.get(a.teacherId), subject, row)) continue;
     if (!map.has(a.subjectId)) map.set(a.subjectId, []);
     map.get(a.subjectId).push(rowName(plan, row));
   }
@@ -175,7 +178,7 @@ export function teacherReport(plan) {
       let teaching = 0;
       for (const s of subjects) {
         if (pd(s)) {
-          assignments.set(s.id, teams.filter(g => !hasImp || !g.imp).map(g => g.name));
+          assignments.set(s.id, [...(assignments.get(s.id) || []), ...teams.filter(g => !hasImp || !g.imp).map(g => g.name)]);
           continue;
         }
         if (imp(s)) {

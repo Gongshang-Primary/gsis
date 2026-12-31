@@ -140,7 +140,7 @@ const deploy = {
         'Review the teacher’s offload factors and any manual override. Multiply demand by the retained percentage, then apply any weekly cap to get the target.',
         'Read the Offloaded Range. The lower limit rounds 90% of the target down. The upper limit rounds 110% up, subject to the cap. Both endpoints count as At load.',
         'In Subject Specifics, switch on Staff Devt for the subjects that count as professional development (PD). The PD total includes their assigned periods and eligible groups. A teacher with two roles in one group counts once.',
-        'Compare that result with the range. Check total occupancy against the weekly cap separately. Over cap takes priority.'
+        'Use a class PD entry when the teacher has no PLT. A named IP group matching a placement counts once. Subtract PD once from TTb Occupancy. Compare the remaining periods with the range. Check total occupancy against the weekly cap separately. Over cap takes priority.'
       ], [
         'At two periods per group, one group adds two PD periods and two groups add four. For a teacher with 25 other periods and two groups, TTb Occupancy is 29. Subtract the four PD periods once to get 25 compared periods.',
         'A Head of Department has no fixed target here. Check the retained percentage and current demand. Full offload shows At load unless the cap is exceeded.'

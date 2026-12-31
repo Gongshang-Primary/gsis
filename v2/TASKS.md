@@ -29,3 +29,18 @@
 [PR 341](https://github.com/Gongshang-Primary/gsis/pull/341) · [UAT cases](RECOVERY-UAT.md). Local tests checked the home order and capped relief calculation at 360 and 1280 pixels. The previous test expected the offline download first. The revised test now asserts the requested order. A lock timeout passed on isolated rerun without changing its limit. An offline manual check encountered a managed browser file restriction. Check the clean repository run before promotion.
 
 The school Drive search found no confirmed timetable or named lineup. Verify the source file, date coverage, SMC membership, exclusions, notification readiness and recovery separately. Keep existing permissions and delivery settings unless a specific change is approved. The PAL upgrade retires system assignments and preserves deliberate editor choices.
+
+## Review and release evidence
+
+See the [school documentation index](RECOVERY-DOCS.md) for records and pending operational checks. Cross review caught a direct PD lesson missing from occupancy, a generic laptop label hiding an identified device, and an explicit device reset being lost. Regression cases cover these paths.
+
+The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesson rows per date. It saved 30 reports in 17 ms, accepted 30 retries in 7 ms, saved 30 confirmations in 77 ms, rejected all 30 duplicate confirmations and assigned all 90 lessons. These are local test measurements. School peak latency and real delivery remain unverified.
+
+| Area | Release check | Remaining evidence |
+| --- | --- | --- |
+| Deploy | PAL scope and workload reconciliation | Inspect current plan without publishing a draft |
+| Roster | Recovery tests and simulated morning | Approved source timetable, dated duty teams, verified snapshot, recovery and school approval |
+| LORD, OVERLORD and STARLORD | Period, custody and display checks | Inspect a permitted real collection and first eligible evening receipts |
+| Contacts and Calendar | Run access and calendar regression checks | Preserve current published identity and event links |
+| Layout and Venues | Run viewer and booking regression checks | Preserve occupancy boundaries and room access |
+| Manual and offline tools | Check online guide and isolated downloads | Refresh offline copies and record authorised screenshots |

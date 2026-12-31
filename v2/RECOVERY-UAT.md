@@ -2,6 +2,8 @@
 
 Use a private test workspace and synthetic accounts. The local build starts from [PR 340](https://github.com/Gongshang-Primary/gsis/pull/340). Local tests do not establish school approval, deployment or live acceptance. Keep account details, pupil data and collection photos out of Git.
 
+See the [school records](RECOVERY-DOCS.md) for scope and evidence links.
+
 ## Acceptance cases
 
 1. **Deploy PAL access.** Upgrade a plan with automatically assigned editors and pending names. Check that the boxed list starts empty and remains empty after reload. Confirm that Admins can add several editors and remove all of them. Confirm separate plans, manually granted access and ordinary Deploy permissions remain intact.
@@ -21,8 +23,10 @@ The test cases above are acceptance criteria. Only completed checks with recorde
 
 ### Local evidence
 
-1. Deploy and Roster. 23 Node tests passed in `server/pal-access.test.mjs`, `server/occupancy-report.test.mjs`, `tests/checks-coverage.test.mjs` and `tests/roster-quota.test.mjs`. These cover automatic grant retirement, manual additions and removals, PD totals of 0, 2 and 4, the Excel value provider, overlapping roles, IMP duplication and 900 relief calculations against V1.
+1. Deploy and Roster. 24 Node tests passed in `server/pal-access.test.mjs`, `server/occupancy-report.test.mjs`, `tests/checks-coverage.test.mjs` and `tests/roster-quota.test.mjs`. These cover automatic grant retirement, manual additions and removals, PD totals of 0, 2 and 4, the Excel value provider, overlapping roles, IMP duplication and 900 relief calculations against V1.
 2. LORD, OVERLORD and STARLORD. The equipment agent confirmed legacy device descriptions, photo inspection, blue booking edits and a moving time indicator. The agent reported 87 of 87 Node checks passed across `tests/lord*.test.mjs` and `tests/table-scroll-equipment.test.mjs`. All seven Chromium cases passed in `lord-parity.spec.js`, `suite-equipment.spec.js` and `starlord.spec.js`. A simulated private Drive route verified the preview. Live inspection of protected collection photos remains pending.
 3. Roster and shared maths. The build lead reported both cases in `tests/math.test.mjs` passed. The targeted `tests/roster-ui.spec.js` case verified the primary Shared STAPLER tile, definitions before equations and an example capped at two periods at 360 and 1280 pixels.
 4. Deploy. 12 targeted Chromium tests passed in `tests/ip.spec.js`, `tests/pal-access.spec.js`, `tests/placements.spec.js` and `tests/templates.spec.js`. The initial template assertion expected every subject to be teaching. The revised test checks 29 teaching subjects, PD as Staff Devt, an explicit disabled PD toggle after save and reload, and reactivation. Teacher calculations use native MathML and keep data exports numeric.
 5. Staff guide. The equipment agent reported four of four manual route checks and five of six browser cases passed. Managed Chromium blocked the local file URL for the offline guide. Offline verification is outstanding.
+6. Independent review found a directly assigned PD lesson without a PLT was omitted. A regression test first reproduced zero instead of two. Deploy and Roster now count direct PD, count matching group records once and preserve separate named groups. A class PD entry is a fallback when no PLT is recorded.
+7. A synthetic 360 pixel viewport check showed no horizontal page overflow in the PAL editor box, Teacher Ttb Load or calculation dialog.

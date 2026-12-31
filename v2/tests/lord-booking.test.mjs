@@ -129,7 +129,7 @@ test('Admin may shorten the period buffer editing from OVERLORD but cannot doubl
 });
 
 test('Legacy device labels recognise exact school trolley ranges only', async () => {
-  const { legacyDevice, deviceLabel } = await import('../public/lord-schedule.js');
+  const { legacyDevice, deviceLabel } = await import('../public/lord-devices.js');
   for (const [cart, asset, type] of [
     ['Cart E', 'Tablet E01 - E14', 'iPad'],
     ['Cart T', 'Tablet T15 - T28', 'Samsung Tablet'],
@@ -141,6 +141,8 @@ test('Legacy device labels recognise exact school trolley ranges only', async ()
     ['Laptops B', 'Laptop B15 - B42', ''],
     ['Cart E', 'Unknown 1', ''],
   ]) assert.equal(legacyDevice(cart, asset), type);
-  assert.equal(deviceLabel('HP Acad Laptop'), 'HP Acad Laptop');
+  assert.equal(deviceLabel('Laptop A01 - A14', 'Laptops A', 'Laptop A01 - A14'), 'MacBook Neo');
+  assert.equal(deviceLabel('HP Acad Laptop', 'Laptops A', 'Laptop A01 - A14'), 'HP Acad Laptop');
+  assert.equal(deviceLabel('Unspecified', 'Laptops A', 'Laptop A01 - A14'), 'Unspecified');
   assert.equal(deviceLabel('Private details @gsps.edu.sg'), '');
 });

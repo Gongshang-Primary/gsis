@@ -1,4 +1,4 @@
-import { periodMinutes, firstMinute, periodCount, clock, bufferPeriods, deviceLabel } from '../public/lord-schedule.js';
+import { periodMinutes, firstMinute, periodCount, clock, bufferPeriods } from '../public/lord-schedule.js';
 import { check, date, text, time } from './suite-calendar.mjs';
 import { uuid } from './classes.mjs';
 
@@ -48,7 +48,7 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
   const className = text(cmd.className ?? '', 100, true).trim();
   const subject = text(cmd.subject ?? '', 100, true).trim();
   check(!strict || (className && subject), 'Enter a class or activity and subject.');
-  const deviceType = deviceLabel(group.find(i => i.deviceType)?.deviceType, first.name);
+  const deviceType = group.find(i => i.deviceType)?.deviceType || 'Unspecified';
   const b = {
     id: original?.id || crypto.randomUUID(), owner, date: day, from, to,
     startPeriod, endPeriod, requested, name: first.cart || first.name, className, subject, deviceType,

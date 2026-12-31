@@ -199,3 +199,24 @@ test('OVERLORD booking editors receive the same published class and TG suggestio
   assert.equal((await state('overlord','user')).groupChoices, undefined);
   assert.equal((await state('starlord','user')).groupChoices, undefined);
 });
+
+test('Legacy inventory, manual choice and explicit reset reach STARLORD without an inventory rewrite', async t => {
+  const {school, db, put} = await setup(t);
+  const email = 'admin@gsps.edu.sg';
+  school.suite.role = () => 'admin';
+  const user = {role:'admin',email};
+  school.suite.members = new Map([['overlord',{read:()=>({})}]]);
+  const item = {id:crypto.randomUUID(), name:'Laptop A01 - A14', cart:'Laptops A', enabled:true, capacity:14, buffer:30};
+  db.prepare('INSERT INTO equipment_inventory VALUES(?,?)').run(item.id, JSON.stringify(item));
+  const read = () => equipmentRequest(school,'overlord','state',user);
+  assert.equal((await read()).data.items[0].deviceType,'MacBook Neo');
+  assert.equal(JSON.parse(db.prepare('SELECT record FROM equipment_inventory').get().record).deviceType,undefined);
+  const old = {...booking, name:item.cart, items:[item], deviceType:item.name};
+  const type = async () => (await board(school.env.EQUIPMENT)).bookings[0].deviceType;
+  put(old);
+  assert.equal(await type(),'MacBook Neo');
+  put({...old,deviceType:'HP Acad Laptop'});
+  assert.equal(await type(),'HP Acad Laptop');
+  put({...old,deviceType:'Unspecified'});
+  assert.equal(await type(),'Unspecified');
+});

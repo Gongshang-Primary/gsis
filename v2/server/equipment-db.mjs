@@ -1,4 +1,4 @@
-import { deviceLabel, legacyDevice } from '../public/lord-schedule.js';
+import { deviceLabel, inventoryDevice } from '../public/lord-devices.js';
 import { lordRelayReady } from './lord-relay.mjs';
 import { periodSchema, closePeriod, periodWrites } from './lord-period.mjs';
 import { requestReceipt, receiptSchema, receiptWrites } from './lord-request.mjs';
@@ -101,8 +101,9 @@ async function read(db, app, user, owner, writing) {
     summary: summary?.results,
     revision: version.results[0].revision,
     data: {
-      items: records(items).map(item => item.deviceType == null
-        ? { ...item, deviceType: legacyDevice(item.cart, item.name) } : item),
+      items: records(items).map(item => ({
+        ...item, deviceType: inventoryDevice(item.cart, item.name, item.deviceType),
+      })),
       bookings: records(bookings),
       events: records(events),
     },
@@ -208,7 +209,7 @@ export async function board(db, now = Date.now()) {
         requestedQuantity,
         movementState: awaitingCheck ? 'Awaiting check' : status,
         ...((headphones || styluses) && {accessories:[headphones && 'Headphones',styluses && 'Styluses'].filter(Boolean).join(', ')}),
-        deviceType: deviceLabel(deviceType) || legacyDevice(resource, asset) || deviceLabel(resource, asset) || 'Device',
+        deviceType: deviceLabel(deviceType, resource, asset) || 'Device',
         epochStart: epoch(start),
         epochEnd: epoch(finish),
         startTime: time(start),

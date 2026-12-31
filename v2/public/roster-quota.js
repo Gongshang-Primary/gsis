@@ -1,4 +1,4 @@
-import { pd as isPD, imp, developmentGroups, hasImpGroup } from './development.js';
+import { pd as isPD, isDevelopment, developmentGroups, placedGroup } from './development.js';
 // Roster owns these preferences. Never read a saved relief calculation from Deploy.
 import { ftSubject, tgLoad } from './ip-policy.js';
 import { normalLoad } from './load-policy.js';
@@ -184,11 +184,11 @@ export function quotaInputs(plan) {
       continue;
     }
     const row = rows.get(a.rowId) || a;
-    if (isPD(subject) || (imp(subject) && hasImpGroup(development, a.teacherId, row))) continue;
-    const category = source.specifics?.[subject.id]?.staffDevt ? 'pd' :
+    if (placedGroup(development.get(a.teacherId)?.groups, subject, row)) continue;
+    const category = isDevelopment(source, subject) ? 'pd' :
       ftSubject(subject) || code(subject) === 'FORM'
         ? 'form'
-        : source.specifics?.[subject.id]?.teaching === false
+        : (source.specifics?.[subject.id]?.teaching ?? !isPD(subject)) === false
           ? 'other'
           : 'teaching';
     const raw =

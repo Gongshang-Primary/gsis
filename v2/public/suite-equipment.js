@@ -1,4 +1,5 @@
-import { deviceTypes, bufferPeriods, periodRange } from './lord-schedule.js';
+import { deviceTypes } from './lord-devices.js';
+import { bufferPeriods, periodRange } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
@@ -214,7 +215,7 @@ export function mount(root, ctx) {
     const label = collect ? 'Collect' : 'Return';
     const dialog = modal(label + ' · ' + b.name + ' · ' + loanReference(b));
     const fields = el('fieldset');
-    dialog.add(el('p', b.date + ' · ' + b.from + ' to ' + b.to + ' · Requested ' + b.requested), fields);
+    dialog.add(el('p', b.date + ' · ' + periodRange(b) + ' · Requested ' + b.requested), fields);
     try {
       const form = await custodyFields(fields, b, ctx.user.email, ctx.proofEnabled === true);
       if (closed) return;
@@ -266,7 +267,7 @@ export function mount(root, ctx) {
           () =>
             confirmAction(
               'Cancel booking',
-              b.name + ' · ' + b.date + ' · ' + b.from + ' · ' + b.owner,
+              b.name + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.owner,
               'Cancel booking',
               () => save('cancel', { id: b.id }),
             ),

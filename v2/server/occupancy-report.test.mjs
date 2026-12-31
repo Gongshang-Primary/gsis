@@ -98,3 +98,25 @@ test('The same enabled groups produce 0, 2 and 4 PD periods in Deploy, Excel and
   plan.specifics.IMP.staffDevt = false;
   assert.deepEqual(totals(), [2, 2, 0]);
 });
+
+test('Direct PD applies without PLTs and distinct named PD groups are not lost or counted twice', () => {
+  const plan = fixture();
+  plan.classes = [{ id: 'c', short: 'C', levels: ['', null, null, null, null, null] }];
+  plan.specifics.PD = { staffDevt: true, teaching: false };
+  plan.loads[0].PD = '2';
+  plan.ip.assignments.push({ rowId: 'P1:c', level: 'P1', classId: 'c', subjectId: 'PD', teacherId: 'A' });
+  const check = expected => {
+    assert.equal(teacherReport(plan).rows[0].pd, expected);
+    assert.equal(quotaInputs(plan).staff[0].pd, expected);
+  };
+  check(2);
+  plan.plts = [{ id:'p', name:'Team' }];
+  plan.placements = {plts:{p:{members:['A']}}};
+  for (const name of ['Team','Second']) {
+    plan.ip.rows.push({ id:name, name, subjectId:'PD', levels:['P1'], weeklyPeriods:'2' });
+    plan.ip.assignments.push({ rowId:name, subjectId:'PD', teacherId:'A' });
+  }
+  check(4);
+  plan.specifics.PD.staffDevt = false;
+  check(0);
+});

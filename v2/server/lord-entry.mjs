@@ -3,7 +3,7 @@ import { adhocRequest } from './equipment-db.mjs';
 
 export const assetPaths = new Map([
   ['/v2/lord/adhoc','/lord-adhoc'],
-  ...['lord-adhoc.js','lord-custody-ui.js','lord-adhoc.css','suite-lord-proof.js','ui.js'].map(file=>['/v2/lord/'+file,'/'+file]),
+  ...['lord-adhoc.js','lord-schedule.js','lord-custody-ui.js','lord-adhoc.css','suite-lord-proof.js','ui.js'].map(file=>['/v2/lord/'+file,'/'+file]),
 ]);
 
 export async function reliefAsset(env,request,path) {

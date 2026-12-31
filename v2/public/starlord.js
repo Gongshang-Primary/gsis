@@ -300,13 +300,7 @@
     const text = String(deviceType || '').toLowerCase();
     if (/mac[\s-]*book/.test(text)) return 'device-mbn.webp';
     if (text.includes('ipad')) return 'device-ipad.webp';
-    if (
-      text.includes('laptop') ||
-      text.includes('notebook') ||
-      text.includes('windows') ||
-      /\bhp\b/.test(text)
-    )
-      return 'device-laptop.jpg';
+    if (/\bhp\b/.test(text)) return 'device-laptop.jpg';
     return /samsung|android|tab s9/.test(text) ? 'device-android.webp' : 'device-unspecified.svg';
   }
 

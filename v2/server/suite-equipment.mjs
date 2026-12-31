@@ -1,4 +1,5 @@
-import { deviceTypes, periodMinutes } from '../public/lord-schedule.js';
+import { deviceTypes, inventoryDevice } from '../public/lord-devices.js';
+import { periodMinutes } from '../public/lord-schedule.js';
 import { applyBooking } from './lord-booking.mjs';
 import { applyCustody } from './lord-custody.mjs';
 import { check, text } from './suite-calendar.mjs';
@@ -43,7 +44,7 @@ export function apply(cmd, data, user, app) {
       capacity: count(cmd.capacity),
       location: text(cmd.location ?? '', 100, true),
       enabled: cmd.enabled === true,
-      deviceType: cmd.deviceType ?? original?.deviceType ?? '',
+      deviceType: cmd.deviceType ?? original?.deviceType ?? inventoryDevice(cmd.cart, cmd.name),
       buffer: cmd.bufferPeriods === undefined ? count(cmd.buffer, 120, 0)
         : count(cmd.bufferPeriods, 4, 0) * periodMinutes,
     };

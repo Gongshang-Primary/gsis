@@ -1,3 +1,4 @@
+import { periodRange } from './lord-schedule.js';
 import { button, el, modal } from './ui.js';
 import { archiveFiles } from './suite-reign-files.js';
 
@@ -10,7 +11,7 @@ function decision(ctx,b,redraw,label,action,job,outcome) {
   const m = modal(label);
   const revision = ctx.revision;
   const requestId = crypto.randomUUID();
-  m.add(el('p',b.name + ' · ' + b.date + ' · ' + b.from + ' · ' + b.owner));
+  m.add(el('p',b.name + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.owner));
   let confirm, file;
   if (job) {
     m.add(el('p',job.filename || 'Booking email · ' + job.id.slice(0,8)));

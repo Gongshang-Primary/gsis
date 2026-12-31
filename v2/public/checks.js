@@ -87,8 +87,8 @@ export function issues(plan) {
       review = [],
       missing = [];
     for (const subject of plan.subjects) {
-      if (pd(subject)) continue;
       const assigned = allocated.has(row.id + ':' + subject.id);
+      if (!assigned && pd(subject)) continue;
       if (!assigned && (row.classId ? !allowed(plan, row, subject) : row.subjectId !== subject.id)) continue;
       const load =
         row.weeklyPeriods || tgLoad(plan, row.levels ?? [row.level], subject.id, row.referenceLevel);
