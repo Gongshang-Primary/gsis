@@ -748,6 +748,12 @@ dialog:has(.cal-schedule) .buttons {
 }
 .cal-diagnostics p, .cal-diagnostics ul { margin: 0 0 10px; }
 .cal-diagnostics .toolbar { flex-wrap: wrap; }
+.cal-diagnostics button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cal-diagnostics button[aria-disabled] { cursor: progress; }
 
 .cal-venue-field {
   display: grid;

@@ -2,21 +2,25 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com/Gongshang-Primary/gsis/pull/355), revision `ba84c027`, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. The prior version for rollback is `58e48f1d-29e9-48ce-b716-b6cdd2aa4706`.
+At 03:07:09 SGT Cloudflare routed 100% of traffic to [PR 356](https://github.com/Gongshang-Primary/gsis/pull/356), revision `e1ebe6f7`, version `1a895f85-6f63-44ac-baf7-dba628d2b40f`. Rollback is PR 355, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53020279628) passed, including 838 service tests, 344 browser checks and all four regression groups. [Dot 356A](RECOVERY-DOCS.md#production-and-acceptance) was requested. Live acceptance remains open.
+
+### Previous release and Dot 355A
+
+At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com/Gongshang-Primary/gsis/pull/355), revision `ba84c027`, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. Its predecessor was `58e48f1d-29e9-48ce-b716-b6cdd2aa4706`.
 
 [All seven GitHub checks](https://github.com/Gongshang-Primary/gsis/pull/355/checks) passed, including 825 service tests, 341 browser checks and the legacy regression groups. Local runs passed 825 service tests and 340 browser checks. Local browser policy blocked the offline file preview. That check passed on GitHub.
 
-**Dot 355A is open.** The coordinator requested live acceptance checks. The latest recorded report at release was 342A. Record the 355A findings separately before marking live checks complete.
+[Dot 355A](RECOVERY-DOCS.md#production-and-acceptance) covered all nine modules in a read only Administrator session from 02:48 to 02:52 SGT. Both equation displays and manual search passed. Layout had a working 2D fallback. The 3D route check remains open. This report predates PR 356.
 
-## Review after PR 355
+## Changes released in PR 356
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 210 | LORD | Preserve completed bookings across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Release pending. |
-| 216 | Venues | Reject room links or buffers that would introduce a timetable clash for an existing booking. Allow the Admin to reduce the buffer or remove the link. | All 11 [venue source checks](RECOVERY-UAT.md#room-links-and-timetable-conflicts) passed locally. Release pending. |
+| 210 | LORD | Preserve completed bookings across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Live in PR 356. |
+| 216 | Venues | Reject room links or buffers that would introduce a timetable clash for an existing booking. Allow the Admin to reduce the buffer or remove the link. | All 11 [venue source checks](RECOVERY-UAT.md#room-links-and-timetable-conflicts) passed locally. Live in PR 356. |
 | 219 | Venues | When owners change for a pending special room booking, queue approval notices only for newly assigned eligible owners. | Three regressions reproduced. All 53 initial [local checks](RECOVERY-UAT.md#pending-room-approvals-after-an-owner-change) passed. The rapid reassignment run passed 50 tests. Live delivery unverified. |
-| [237](RECOVERY-UAT.md#calendar-diagnostics) | Calendar | Preserve the only Google copy when a recreated event has the same title and start but a new ID. Exclude the match from removals. | [Managed match checks](RECOVERY-UAT.md#recreated-calendar-events) passed locally in 24 comparison and Helper tests and two browser role tests. Release pending. |
-| [239](RECOVERY-UAT.md#calendar-venue-selection) | Calendar | Keep venue search and room choices visible above the phone keyboard. | Four local Chromium [venue picker checks](RECOVERY-UAT.md#venue-picker-with-the-phone-keyboard) passed. Release pending. |
+| [237](RECOVERY-UAT.md#calendar-diagnostics) | Calendar | Preserve the only Google copy when a recreated event has the same title and start but a new ID. Exclude the match from removals. | [Managed match checks](RECOVERY-UAT.md#recreated-calendar-events) passed locally in 24 comparison and Helper tests and two browser role tests. Live in PR 356. |
+| [239](RECOVERY-UAT.md#calendar-venue-selection) | Calendar | Keep venue search and room choices visible above the phone keyboard. | Four local Chromium [venue picker checks](RECOVERY-UAT.md#venue-picker-with-the-phone-keyboard) passed. Live in PR 356. |
 
 ## Original intake
 
@@ -27,7 +31,7 @@ At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com
 | 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot 341E confirmed zero editors, no pending names and Admin access |
 | 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot 341E confirmed both switches and no redundant column. Export and Roster checked locally |
 | 196 | Equipment | Show device type under each booking row label. | Live · Dot passed all ten labels |
-| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Inventory and iPad passed. Other thumbnails pending |
+| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Inventory and iPad passed. Dot 355A verified the HP thumbnail in OVERLORD. Active STARLORD images still need checking |
 | 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Period controls passed. Buffer checks local only |
 | 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Local only. No private photo opened |
 | 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Local only. Real booking skipped |
@@ -72,7 +76,7 @@ The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesso
 
 Cloudflare confirmed 100% traffic at 21:41:33 Singapore time on 31 December 2026 for version `ef3abbaa-713a-48ca-933a-ca6d001ee3c7` from [c7b90156](https://github.com/Gongshang-Primary/gsis/commit/c7b90156047ea7e451d8f377aec8d2ab4a66853d). All seven [GitHub checks](https://github.com/Gongshang-Primary/gsis/actions/runs/52970187707) passed after a rerun of the unchanged legacy Roster test group. The V2 run passed 744 service tests and 268 browser tests. All 24 bindings matched. Rollback uses version `73b1a1b8-4053-4909-a71e-a7d368eeaabb` with its assets. Preserve manual editor decisions and review PAL history before any data restoration.
 
-See [UAT evidence](RECOVERY-UAT.md) for Dot baseline 341A. SRC 204 assigns authenticated UAT to Dot. SRC 205 expands coverage through 07:00 SGT on 1 January. Batch 341B covers planning and equipment after release. Batch 341C covers Calendar, Venues, Layout and Contacts. Verify each result before marking it accepted. Keep school screenshots and records outside Git.
+See [UAT evidence](RECOVERY-UAT.md) for Dot baseline 341A. SRC 204 assigns authenticated UAT to Dot. SRC 205 expands coverage through 07:00 SGT on 1 January. Batch 341B covers planning and equipment after release. Dot 341C passed Calendar, Venues and Contacts. Layout passed in 2D only. Keep school screenshots and records outside Git.
 
 ## SRC 205 review
 
@@ -100,8 +104,8 @@ The overnight review runs through 07:00. The production baseline at intake was P
 | --- | --- | --- |
 | Planning | Deploy reader parity and Roster imports after a plan switch | Reproduce automatic FT display and stale preview cases with synthetic plans |
 | Equipment | LORD and OVERLORD at midnight, device images and booking controls | Reproduce the stale date. Preserve deliberate selections and drafts |
-| Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Continue campus checks. The existing “Deploy reader” alias from Dot 342A returned “Choose a Deploy role” first in local Chromium at 320 and 1366 pixels. Both links opened the correct chapter. |
-| Documentation | Reconcile school records, update the UAT record and track Dot 343A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
+| Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Continue campus checks. The existing “Deploy reader” alias from Dot 342A returned “Choose a Deploy role” first in local Chromium at 320 and 1366 pixels. Both links opened the correct chapter. Dot 355A verified the live result. |
+| Documentation | Reconcile school records, update the UAT record and track Dot 356A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
 
 ### Second review
 
@@ -141,14 +145,14 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. Meta review is pending. [Relay setup](venue-relay/README.md) and live delivery remain open. |
+| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. At 03:09 SGT Meta still showed Pending review for the approval template. No separate booking holder template was visible. No test messages were sent. [Relay setup](venue-relay/README.md) and live delivery remain open. |
 | 220 | Roster | Show Valid from and Valid till when importing a timetable. Include both dates. | 17 local import tests and 21 browser tests passed. |
 
 ## Roster week selection · 1 January 2027 SGT
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 221 | Roster and Calendar | Show Monday through Sunday with Odd or Even at the left. Start known school and public holidays off. Allow Active by date and preserve each choice during Select all. | 64 local [import and recovery checks](RECOVERY-UAT.md#roster-week-selection) and 22 Roster browser tests passed. The inclusive range remains independent of Calendar. |
+| 221 | Roster and Calendar | Show Monday through Sunday with Odd or Even at the left. Start known school and public holidays off. Allow Active by date and preserve each choice during Select all. | 64 local [import and recovery checks](RECOVERY-UAT.md#roster-week-selection) and 22 Roster browser tests passed. The inclusive range remains independent of Calendar. Two Chromium checks and 38 service tests confirmed that only Admins may import and duplicate names require a choice. Live role checks remain open. |
 
 ## Calendar formatting · 1 January 2027 SGT
 
@@ -194,7 +198,7 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
 | 236 | Calendar | Keep Stats, Parent publishing and Google calendars out of the standard menu. Offer the event form for suggestions and retain editorial review. | Local [server checks](RECOVERY-UAT.md#calendar-access-and-submissions) passed. Live review pending. |
-| 237 | Calendar | Check staff and parent Google Calendar readiness, read access and differences without applying changes. | Ten Helper and two browser [diagnostics checks](RECOVERY-UAT.md#calendar-diagnostics) passed locally. |
+| 237 | Calendar | Check staff and parent Google Calendar readiness, read access and differences without applying changes. | Ten Helper and two browser [diagnostics checks](RECOVERY-UAT.md#calendar-diagnostics) passed locally. Two subsequent role tests passed for keyboard focus and 200% text. See [checks after PR 356](RECOVERY-DOCS.md#checks-after-pr-356). |
 | 238 | Calendar | Show creator and last editor in Edit event. Show Not recorded for missing history. | Local [history checks](RECOVERY-UAT.md#event-history) passed. Live review pending. |
 | 239 | Calendar | Search by part of a room name or unit. Tick multiple venues and keep custom locations. | Nine service tests and a [phone width check](RECOVERY-UAT.md#calendar-venue-selection) passed locally. |
 
