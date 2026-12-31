@@ -1,0 +1,44 @@
+name: Measure V2 on a fresh runner
+on:
+  push:
+    branches: [codex/v2-measure-190c]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: cdd215e5751f662e3b9d738a6b8c2d040b6eb97e
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Build locally without credentials
+        working-directory: v2
+        run: |
+          npm ci
+          npm run build
+          node_modules/.bin/playwright install chromium
+          echo "CHROMIUM=$(node --input-type=module -e 'import {chromium} from "@playwright/test"; console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Exercise local modules and measure entry times
+        working-directory: v2
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          TZ: Asia/Singapore
+          GSIS_SAMPLES: '5'
+        run: |
+          node scripts/benchmark-calendar.mjs
+          node scripts/roster-benchmark/run.mjs
+          node scripts/equipment-benchmark.mjs
+          node_modules/.bin/playwright test --config=scripts/benchmark-suite.config.js --reporter=line
+      - name: Repeat integrated flows with original time limits
+        working-directory: v2
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          TZ: Asia/Singapore
+        run: |
+          node --test --test-concurrency=1 tests/suite-calendar-browser.test.mjs
+          node_modules/.bin/playwright test --reporter=line tests/roster-lineup.spec.js tests/roster-review.spec.js tests/manual.spec.js tests/calendar-live.spec.js tests/suite.spec.js
