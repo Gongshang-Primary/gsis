@@ -213,13 +213,11 @@ export class School extends DurableObject {
     return mayEnter(role) ? role : null;
   }
   state(user, data = this.store.read(user)) {
-    return user.role === 'admin'
-      ? {
-          ...data,
-          googleClientId: this.env.GOOGLE_CLIENT_ID,
-          access: this.members.read(),
-        }
-      : data;
+    return {
+      ...data,
+      access: this.members.read(),
+      ...(user.role === 'admin' && { googleClientId: this.env.GOOGLE_CLIENT_ID }),
+    };
   }
   createSession(id, email, challenge, exp, module = false, previousId = null) {
     if (!isSchoolSession(id) || !this.entryRole(email, module)) return false;
@@ -334,7 +332,7 @@ export class School extends DurableObject {
     )
       return fail('Session expired.', 401);
     if (user.role === 'user' && !(action === 'state' && request.method === 'GET') &&
-        !(request.method==='POST' && ['pal','pal-cells'].includes(action)))
+        !(request.method==='POST' && ['pal','pal-cells','older','details','editions','points'].includes(action)))
       return fail('Deploy is read only for Users.', 403);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');

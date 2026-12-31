@@ -4,7 +4,7 @@ import { unstable_dev } from 'wrangler';
 import { operations } from '../server/store.mjs';
 import { readerState } from '../server/deploy-reader.mjs';
 
-test('Deploy User sees only the current publication, cannot edit or lock, and loses access on removal', async t => {
+test('Deploy User sees all plans, history and the current publication, cannot edit or lock, and loses access on removal', async t => {
   const admin = 'admin@gsps.edu.sg';
   const viewer = 'reader@gsps.edu.sg';
   const worker = await unstable_dev('server/index.mjs', {
@@ -33,7 +33,8 @@ test('Deploy User sees only the current publication, cannot edit or lock, and lo
   const { id } = (await api('create', { name: 'First', note: 'Private plan note' })).plans[0];
   const empty = await read();
   assert.equal(empty.user.role, 'user');
-  assert.deepEqual(empty.plans, []);
+  assert.equal(empty.plans[0].note, 'Private plan note');
+  assert.deepEqual(empty.publishedReports, []);
   assert.equal(empty.published, null);
 
   const [plan] = (await api('teachers', {
@@ -45,31 +46,47 @@ test('Deploy User sees only the current publication, cannot edit or lock, and lo
   await api('rename', { id, revision: result.plans[0].revision, name: 'Draft renamed' });
   const second = (await api('create', { name: 'Future' })).plans[1];
   const initial = await read();
-  assert.deepEqual(Object.keys(initial).sort(), ['plans', 'published', 'user']);
-  assert.equal(initial.plans.length, 1);
-  assert.equal(initial.plans[0].name, 'First');
+  assert.deepEqual(initial.plans.map(p => p.name), ['Draft renamed', 'Future']);
+  assert.equal(initial.plans[0].teachers[0].notes, 'Private profile note');
+  assert.equal(initial.plans[0].note, 'Private plan note');
+  assert.ok(initial.plans[0].audit.length);
   assert.equal(initial.published.id, id);
+  assert.equal(initial.published.name, 'First');
   assert.equal(initial.published.revision, result.published.revision);
-  assert.deepEqual(Object.keys(initial.plans[0]).sort(), ['id', 'name', 'publishedAt', 'reports', 'revision']);
-  assert.deepEqual(Object.keys(initial.published).sort(), ['id', 'name', 'publishedAt', 'revision']);
-  assert.ok(initial.plans[0].reports.some(report => report.rows.some(row => row.includes('Alex'))));
-  const text = JSON.stringify(initial);
-  for (const privateValue of [
-    admin, staffId, plan.teachers[0].id, 'Private plan note', 'Private profile note', 'Draft renamed', 'Future', second.id,
-    '"staffId"', '"publishedBy"', '"audit"',
-  ]) assert.equal(text.includes(privateValue), false, 'Unexpected private field or value');
+  assert.ok(initial.publishedReports.some(report => report.rows.some(row => row.includes('Alex'))));
+  assert.deepEqual(initial.access, (await api('state')).access);
+  assert.equal(initial.palAccess[id].canEdit,false);
+  assert.equal(initial.palPlans,undefined);
+  const {events} = await api('older',{id},true);
+  assert.deepEqual(events, initial.plans[0].audit);
+  const {fields} = await api('details',{id,revision:plan.revision},true);
+  assert.ok(fields.length);
+  assert.equal((await api('editions',{},true)).editions[0].name,'First');
+  const {points} = await api('points',{},true);
+  assert.ok(points.length);
+  for (const point of points) assert.equal(point.data,undefined);
+  const text = JSON.stringify({initial, fields, points});
+  for (const privateValue of [staffId, '"staffId"', '"googleClientId"', '"sessionId"'])
+    assert.equal(text.includes(privateValue), false, 'Unexpected private field or value');
 
   const before = await api('state');
   for (const action of [
-    ...operations, 'users', 'older', 'details', 'points', 'backup', 'editions', 'refresh-contacts', 'span-contacts',
+    ...operations, 'users', 'backup', 'refresh-contacts', 'span-contacts',
   ]) await api(action, { id, revision: result.published.revision, name: 'Blocked' }, true, 403);
   await api('live?clientId=' + crypto.randomUUID(), null, true, 403);
   assert.deepEqual(await api('state'), before);
 
   await api('publish', second);
-  assert.deepEqual((await read()).plans.map(p => p.name), ['Future']);
+  assert.equal((await read()).published.name,'Future');
+  assert.deepEqual((await read()).plans.map(p => p.name), ['Draft renamed','Future']);
   await member('remove');
   await api('state', null, true, 401);
+  await api('create', {name:'Blocked'}, true, 401);
+  await api('older', {id}, true, 401);
+  const options = {headers:{Cookie:'gsis_local_role=kp'}};
+  assert.equal((await fetch(new URL('/deploy/',url),options)).status,401);
+  const session = await fetch(new URL('/v2/api/session?module=deploy',url),options);
+  assert.equal((await session.json()).role,'');
 });
 
 test('published assignments resolve names in both directions and suppress nondeployed staff', () => {

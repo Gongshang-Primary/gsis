@@ -69,7 +69,11 @@ export function pal(root, ctx) {
       rendered = next;
       section.replaceChildren();
       if (admin && ctx.state?.access && access) editorList(section, ctx, change);
-      if (!admin) section.append(el('p', allowed ? 'You can edit PAL for this plan.' : label.title, 'muted'));
+      if (!admin) {
+        section.append(el('p', allowed ? 'You can edit PAL for this plan.' : label.title, 'muted'));
+        for (const email of access?.editors ?? []) section.append(el('p',email));
+        for (const email of access?.blocked ?? []) section.append(el('p',email + ' · Access paused'));
+      }
     }
     for (const item of section.querySelectorAll('button,select')) item.disabled = busy || !ctx.online;
   }
@@ -92,11 +96,11 @@ export function pal(root, ctx) {
   return { update, destroy() { for (const node of [rule, label, hint, section]) node.remove(); } };
 }
 
-// Users retain the published reader. Only this small projection of an authorised
-// draft is loaded, without the planner's live socket, menus or bulk save paths.
-export function palReader(root, ctx) {
-  if (!ctx.state.palPlans?.length) return;
-  let plans = ctx.state.palPlans;
+// Only the granted plan projection is editable. Do not open a live socket or a bulk save path.
+export function palReader(root, ctx, planId) {
+  const permitted = state => (state.palPlans || []).filter(p => !planId || p.id === planId);
+  let plans = permitted(ctx.state);
+  if (!plans.length) return;
   const edit = button('Edit PAL', open, 'primary');
   root.querySelector('.toolbar').append(edit);
 
@@ -107,7 +111,7 @@ export function palReader(root, ctx) {
     status.setAttribute('role', 'status');
     const refresh = button('Refresh PAL', () => save());
     dialog.add(section, status, refresh);
-    let selected, selectedCell, busy = false;
+    let selected = ctx.plan?.id, selectedCell, busy = false;
 
     async function save(op, data) {
       if (busy) return;
@@ -118,7 +122,7 @@ export function palReader(root, ctx) {
       try {
         const next = await ctx.request(op || 'state', data);
         if (next.user.email !== ctx.user.email || next.user.role !== 'user') return location.reload();
-        plans = next.palPlans || [];
+        plans = permitted(next);
         status.textContent = op ? 'Saved to the draft.' : '';
         draw();
       } catch (e) {

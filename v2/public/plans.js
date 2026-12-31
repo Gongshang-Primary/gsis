@@ -1,5 +1,5 @@
 import { el, button, modal, alias } from './ui.js';
-import { excelButtons } from './excel.js';
+import { excelButtons, excelExport } from './excel.js';
 import { sheet } from './table.js';
 import { isPublished, publishPlan } from './checks.js';
 import { versions, details, driveBackup, reverse, timeSG } from './plan-history.js';
@@ -13,7 +13,7 @@ function tools(toolbar, options) {
   toolbar.append(
     compact,
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-    excelButtons({ ...options, sheet: table }),
+    (options.readOnly ? excelExport : excelButtons)({ ...options, sheet: table }),
   );
   return table;
 }
@@ -97,11 +97,11 @@ export function plans(root, ctx) {
   toolbar.append(create);
   if (admin && rows.length) toolbar.append(refresh);
   toolbar.append(button('Publications', () => versions(ctx, 'Publications')));
+  toolbar.append(
+    button('Trash', () => versions(ctx, 'Trash')),
+    button('Recovery points', () => versions(ctx, 'Recovery points')),
+  );
   if (admin) {
-    toolbar.append(
-      button('Trash', () => versions(ctx, 'Trash')),
-      button('Recovery points', () => versions(ctx, 'Recovery points')),
-    );
     if (ctx.plan) {
       const backup = button('Back up to Drive', () => driveBackup(ctx, ctx.plan));
       backup.title = 'Back up ' + ctx.plan.name + ' to your private Google Drive';
@@ -373,6 +373,7 @@ export function audit(root, ctx) {
     }
     table = tools(toolbar, {
       name: 'Audit',
+      readOnly: ctx.user.role === 'user',
       key: 'audit:' + ctx.user.email + ':' + p.id,
       rows: events.map((event, index) => ({ ...event, id: String(event.cursor ?? index) })),
       columns,

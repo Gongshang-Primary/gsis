@@ -72,7 +72,7 @@ const deploy = {
   chapters: [
     chapter('plans', 'Choose the right plan and draft', manager, 'Deploy › Menu › Plans',
       'Deploy opens on the current publication when available. A plan can have a newer working draft while its previous revision is still in force.', [
-        'Find the plan name, year and term. Read the publication status and revision number before choosing Load.',
+        'Check the plan name, year, term and revision before choosing Load. Users can inspect drafts. A draft may change before publication.',
         'Choose New plan for a blank plan. To reuse an existing setup, select the source and choose Duplicate. Give the copy a distinct name.',
         'Check the plan dates and record the purpose of the new revision. Save the note separately.',
         'After editing each page, select Save changes. Return to Plans to check which revision is still in force.'
@@ -168,8 +168,8 @@ const deploy = {
         'Use Back up to Drive for a separate copy of the saved plan. Confirm the file in the intended school Drive account.'
       ], ['Republish leaves the working draft in place. Drive backups include plan identifiers and notes but exclude history. Keep the file private.']),
     chapter('deploy-access', 'Choose a Deploy role', admin, 'Deploy › Menu › Audit › Users',
-      'Deploy checks its own access list. A school account alone does not grant planner access.', [
-        'Give User to staff who need the published view. They can read the available teaching and duty information.',
+      'Deploy checks its own access list. A school account without an active Deploy entry cannot open Deploy.', [
+        'Give User only to staff who may read all Deploy pages, including working drafts, published reports, settings, history and the access list. This role alone cannot change anything.',
         'Give Power User to staff responsible for editing and publishing working plans. Check PAL permissions separately.',
         'Give Admin to staff responsible for access and recovery. Review current grants and access history when duties change.'
       ], ['If the wrong data appears, check whether the person is looking at the published plan or a working draft before changing their role.'])

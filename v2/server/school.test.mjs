@@ -174,7 +174,7 @@ test('manual membership enforces admin floor, batch atomicity, scope and role ch
     role: 'admin',
     revision,
   };
-  assert.equal((await api('state', null, 200, true)).access, undefined);
+  assert.deepEqual((await api('state', null, 200, true)).access, initial);
   await api('users', add, 403, true);
   const second = { emails: 'second@gsps.edu.sg', revision };
   await api('users', { ...second, operation: 'remove' }, 409);

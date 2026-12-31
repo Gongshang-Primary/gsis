@@ -75,3 +75,7 @@ The first Roster tile revision allowed a different tile to intercept pointer inp
 Dot 341C and 341E completed the nine module review. Calendar audience filters, Venues availability and approvals, Layout fit and zoom, and Contacts search reset passed. The 3D view used its fallback. Deploy showed an empty PAL list, both PD and IMP enabled, no extra Staff Devt column and five readable formulas. The live distribution was consistent with the enabled groups. Keep staff counts in the school records.
 
 SRC 206 and 207 use generated timetables. Two consecutive terms of 60 weekdays each saved and reloaded under local workerd with SQLite, including 100 staff and 36,000 lessons per term. A separate 81 staff rehearsal restored both terms. Production storage capacity with historical data remains unverified. No school timetable was imported.
+
+SRC 208 checks used synthetic accounts. All 47 targeted server checks and 11 browser checks passed. A listed User opened every Deploy menu page without sending a write request or opening a live editing connection. Power Users could inspect access history. Admin controls stayed restricted. PAL editing still requires a separate grant. Unlisted accounts failed entry and state checks. Role changes invalidated old sessions. No live role changed.
+
+One local offline STAPLER run observed the closed preview table before its close event removed it. The test now waits for the closed element to leave the document. Both offline checks passed three consecutive runs with the original content assertions.

@@ -8,7 +8,7 @@ import { canDeploy, normal } from './teacher-policy.js';
 import { colors } from './layout.js';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-function savedRows(plan) {
+export function savedRows(plan) {
   const saved = plan.ip?.rows ?? [];
   const named = classRows(plan).map((r) => saved.find((x) => x.id === r.id) ?? r);
   const result = [];

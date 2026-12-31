@@ -58,17 +58,17 @@ export function permittedPlans(sql,user) {
   return new Set(grants(sql,user.email).filter(g=>!g.blocked).map(g=>g.plan));
 }
 
-function planAccess(sql,id,current) {
+function planAccess(sql,id,current,reader) {
   const editors=current.filter(g=>g.plan===id && !g.blocked).map(g=>g.email);
   const blocked=current.filter(g=>g.plan===id && g.blocked).map(g=>g.email);
+  if (reader) return {canEdit:editors.includes(reader.email),editors,blocked};
   const history=[...sql.exec('SELECT revision,at,actor,email,enabled FROM deploy_pal_history WHERE plan=? ORDER BY revision DESC LIMIT 30',id)];
   return {canEdit:true,editors,blocked,history,revision:history[0]?.revision || 0};
 }
 
 export function palAccess(sql,user,plans) {
-  if (user.role!=='admin') return Object.fromEntries([...permittedPlans(sql,user)].map(id=>[id,{canEdit:true}]));
   const current=grants(sql);
-  return Object.fromEntries(plans.map(plan=>[plan.id,planAccess(sql,plan.id,current)]));
+  return Object.fromEntries(plans.map(plan=>[plan.id,planAccess(sql,plan.id,current,user.role==='admin' ? null : user)]));
 }
 
 function member(sql,email) {
@@ -112,8 +112,7 @@ export function requirePalAdmin(user, delegated=false) {
     throw new Problem('Administrator access required for PAL unless listed in Settings › Program › PAL.',403);
 }
 
-// A delegated User can see assignment handles and timetable names only.
-// Never share a staff profile, another draft subject, the access list or audit.
+// Keep the delegated PAL editing model separate from read only plan data.
 function rowsOf(plan) {
   return plan.ip?.rows ?? classRows(plan);
 }

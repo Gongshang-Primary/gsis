@@ -85,9 +85,9 @@ export function extra(sql, user, action, b) {
         ),
       ],
     };
-  if (user.role !== 'admin') throw new Problem('Administrator access required.', 403);
   if (action === 'points')
     return { points: [...sql.exec('SELECT id,name,revision,actor,at,kind FROM recovery ORDER BY at DESC')] };
+  if (user.role !== 'admin') throw new Problem('Administrator access required.', 403);
   if (action === 'backup') {
     const [p] = sql.exec('SELECT data FROM plans WHERE id=?', b.id);
     if (!p) throw new Problem('Plan not found.');

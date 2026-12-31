@@ -84,7 +84,7 @@ export function versions(ctx, title) {
             { key: 'actor', label: 'User', value: (r) => alias(r.actor) },
             { key: 'kind', label: 'Reason', value: (r) => r.kind },
           ]),
-      {
+      ...(ctx.user.role === 'user' || (!publication && ctx.user.role !== 'admin') ? [] : [{
         key: 'action',
         label: 'Action',
         render: (r) =>
@@ -92,7 +92,7 @@ export function versions(ctx, title) {
             m.close();
             restore(ctx, r, publication);
           }),
-      },
+      }]),
     ],
     'No records yet.',
   );

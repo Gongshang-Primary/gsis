@@ -164,8 +164,8 @@ export class Store {
   read(user, internal = false) {
     const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
     const published = snapshot ? JSON.parse(snapshot.data) : null;
-    const restricted = user.role === 'user' ? permittedPlans(this.sql,user) : null;
-    if (restricted && !restricted.size) return readerState(user,published);
+    // PAL saves can only work with the explicitly granted plans. Readers can inspect all drafts.
+    const restricted = internal && user.role === 'user' ? permittedPlans(this.sql,user) : null;
     const plans = restricted
       ? [...restricted].flatMap(id=>[...this.sql.exec('SELECT data FROM plans WHERE id=?',id)].map(r=>JSON.parse(r.data)))
       : [...this.sql.exec('SELECT data FROM plans ORDER BY rowid')].map((r) => JSON.parse(r.data));
@@ -187,7 +187,6 @@ export class Store {
       plan.types = typeRows(plan.subjects, plan.types);
       plan.loads = loadRows(plan.subjects, plan.loads);
     }
-    if (restricted && !internal) return {...readerState(user,published),palPlans:plans.map(palPlan)};
     if (!internal) for (const p of plans) p.audit = history(this.sql, user, p.id);
     if (!internal) for (const plan of [...plans, published])
       for (const officer of plan?.spanContacts ?? []) delete officer.staffId;
@@ -199,12 +198,15 @@ export class Store {
             e.detail = e.detail.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, '[record]');
       }
     }
-    return {
-      user,
-      plans,
-      published,
-      ...(!internal && {palAccess:palAccess(this.sql,user,plans)}),
-    };
+    const result = { user, plans, published };
+    if (internal) return result;
+    result.palAccess = palAccess(this.sql,user,plans);
+    if (user.role !== 'admin') result.publishedReports = readerState(user,published).plans[0]?.reports ?? [];
+    if (user.role === 'user') {
+      const editable = plans.filter(p => result.palAccess[p.id]?.canEdit);
+      if (editable.length) result.palPlans = editable.map(palPlan);
+    }
+    return result;
   }
 
   apply(user, action, body, locks = []) {

@@ -1,6 +1,6 @@
 import { alias, button, el, modal } from './ui.js';
 import { sheet } from './table.js';
-import { excelButtons } from './excel.js';
+import { excelButtons, excelExport } from './excel.js';
 
 const standardRoles = { user: 'User', power: 'Power User', admin: 'Admin' };
 const calendarRoles = { ...standardRoles, 'parent-cal': 'Parent Calendar' };
@@ -8,7 +8,7 @@ const calendarAccess =
   'Users can view published events and propose events. Parent Calendar editors can choose which events appear on the parent calendar and edit their parent titles and details. Power Users can also create, edit and delete events, publish changes, hide years and sync published events to Google through Helper. Admins manage settings and access.';
 
 const deployAccess =
-  'Assigned Users have read only access to the latest published plan. They can view teacher and class assignments, program placements and safety duties. They cannot see drafts by default. Power Users can edit and publish plans. Only Admins and the PAL editors they select in Settings › Program › PAL can change the FT switch and manually edit PAL teachers in Deploy › IP. Listed Users can edit just those PAL settings and cells for the selected plan. Staff profiles, workload reports and history remain hidden from Users. Admins manage access.';
+  'Assigned Users can read all Deploy plans, settings, assignments, reports, history and Users. A school email alone does not grant access. Power Users can edit and publish plans. Only Admins and the PAL editors they select can change the FT switch and manually edit PAL teachers for that plan. Admins manage access.';
 
 function rolePicker(dialog, current, roles, description) {
   const label = el('label', current ? 'New role' : 'Role');
@@ -29,13 +29,14 @@ function userTable(root, toolbar, options) {
   toolbar.append(
     button('Compact', () => table.compact(), 'push'),
     button('Columns', (e) => table.columnsMenu(e.currentTarget)),
-    excelButtons({ ...options, sheet: table }),
+    (options.readOnly ? excelExport : excelButtons)({ ...options, sheet: table }),
   );
   return table;
 }
 
 export function users(root, ctx) {
-  if (ctx.user.role !== 'admin' || !ctx.state.access) {
+  const reader = ctx.module === 'deploy' && ['user', 'power'].includes(ctx.user.role);
+  if ((!reader && ctx.user.role !== 'admin') || !ctx.state.access) {
     root.append(el('p', 'Only admins can manage users.', 'muted'));
     return { update() {}, destroy() {} };
   }
@@ -128,7 +129,7 @@ export function users(root, ctx) {
   }
 
   const toolbar = el('div', null, 'toolbar');
-  toolbar.append(
+  if (!reader) toolbar.append(
     action('Add users', () => edit('add'), false, 'primary'),
     el('span', admins + ' admins · Minimum 2', 'users-minimum'),
   );
@@ -165,6 +166,8 @@ export function users(root, ctx) {
   }
   const directory = userTable(root, toolbar, {
     name: 'Users',
+    readOnly: reader,
+    ...(reader ? {} : {
     hint: 'Enter Email and Role for new users. Leave User blank. Add one role per import.',
     previewText: 'Review new accounts. Access changes only after you confirm Add users.',
     applyLabel: 'Review additions',
@@ -175,19 +178,20 @@ export function users(root, ctx) {
     onImport(matrix) {
       edit('add', null, additions(matrix));
     },
+    }),
     key: (contacts ? 'contacts:' : '') + 'users:' + ctx.user.email,
     rows: members.map((m) => ({ ...m, id: m.email })),
     columns: [
       { key: 'name', label: 'User', pin: true, private: true, value: (r) => alias(r.email) },
       { key: 'email', label: 'Email', private: true, value: (r) => r.email },
       { key: 'role', label: 'Role', value: (r) => roleName(r.role) },
-      { key: 'actions', label: 'Actions', render: actions },
+      ...(reader ? [] : [{ key: 'actions', label: 'Actions', render: actions },
       {
         key: 'delete',
         label: 'Delete',
         render: (member) =>
           action('Delete', () => edit('remove', member), member.role === 'admin' && admins <= 2, 'danger'),
-      },
+      }]),
     ],
   });
 
@@ -196,6 +200,7 @@ export function users(root, ctx) {
   if (history.length === 100) auditBar.append(el('span', 'Latest 100 changes', 'muted'));
   const audit = userTable(root, auditBar, {
     name: 'Access history',
+    readOnly: reader,
     key: (contacts ? 'contacts:' : '') + 'users-history:' + ctx.user.email,
     rows: history.map((entry, i) => ({ ...entry, id: String(i) })),
     columns: [
@@ -213,7 +218,7 @@ export function users(root, ctx) {
   });
 
   function update() {
-    if (ctx.user.role !== 'admin' || ctx.state.access?.revision !== revision) return ctx.redraw();
+    if ((!reader && ctx.user.role !== 'admin') || ctx.state.access?.revision !== revision) return ctx.redraw();
     for (const { control, restricted } of controls) control.disabled = restricted || !ctx.online;
   }
   update();

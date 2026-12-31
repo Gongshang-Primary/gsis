@@ -16,7 +16,7 @@
 | 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Roster passed 15 definitions and 96 examples. Deploy passed five formulas |
 | 206 | Roster | Show weekday selection and focus missing dates. Link unique identical names and outline exceptions. | PR 342 · Synthetic checks |
 | 207 | Roster | Accept an independent inclusive validity range up to 12 weeks, including holiday weekdays. | PR 342 · Two full terms saved and reloaded locally |
-| 208 | Deploy | Active Users can view all Deploy screens. Require a separate grant for edits. Deny unlisted school accounts. | In progress |
+| 208 | Deploy | Active Users can view all Deploy screens. Require a separate grant for edits. Deny unlisted school accounts. | PR 342 · 47 local service and 11 browser checks passed |
 
 ## Recovery checks
 
