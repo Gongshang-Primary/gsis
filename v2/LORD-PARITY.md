@@ -34,6 +34,6 @@ All optional switches default off. Keep credentials in the existing Worker secre
 
 31 December 2026, Singapore. SRC 191. PR 338.
 
-The signed out LORD page shows two equally sized controls. Gongshang teachers opens the official Google sign in control. Staff choose their school account there. Ad hoc relief teachers opens the existing collection and return page even if Google cannot load. The Staff workspace link is omitted on this page only.
+The signed out LORD page shows two equally sized controls. Gongshang teachers opens the official Google sign in control. Staff choose their school account there. Ad hoc relief teachers opens the existing collection and return page even if Google cannot load. The school logo links to GSiS home.
 
 Check both choices on narrow phones and desktop. Check keyboard access, repeated opening and a booking link with a query and fragment. A failed Google sign in must leave ad hoc collection available. Check the other modules keep their original links. Signing in must never create a booking or confirm a return.

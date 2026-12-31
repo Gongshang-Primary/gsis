@@ -13,7 +13,7 @@ const contacts = {
     chapter('directory', 'Find a colleague', staff, 'Contacts › Directory',
       'The directory combines contact details with assignments from the published Deploy plan.', [
         'Check the plan shown above the list. Choose Refresh if a new plan has just been published.',
-        'Type part of a name. Use Columns to show the details you need. On a small screen, check More.',
+        'Type part of a name in Search contacts. Choose Columns to show the details you need. On a phone, open Tools first.',
         'Open the TTb name to check the person’s details. Choose Call if a phone number is available.',
         'Select + to download a contact card. Open the file on your phone to add the person to your contacts.'
       ], [
@@ -25,7 +25,8 @@ const contacts = {
         'Choose + Add filter. Select a category such as Levels, Subjects, Specialist, Dept, Committees, CCAs, PLT, Events, Duties or Groups.',
         'Type in Find a value and select the individual entries. Use Match ANY for at least one selected value or Match ALL for every selected value.',
         'Add more categories to narrow the list. For example, P3 and English together find staff who teach English at P3.',
-        'Choose Show contacts using the count on the button. Check the filters and the names, then use Copy column on the email column.',
+        'Choose Show contacts using the count on the button. Check the filters and the names. On a phone, open Tools.',
+        'Use Columns to show the email address you need, such as GSPS Email. Choose Copy column and select that column. Only visible columns are available to copy.',
         'Check the pasted addresses before using them. Choose Clear filters to start again.'
       ], [
         'Copy column skips blank values and removes duplicate email addresses. The address count can be smaller than the staff count.',
@@ -188,16 +189,17 @@ const lord = {
         'If you see the sign in page, choose Gongshang teachers. Use the Google button that appears and select your @gsps.edu.sg account.',
         'Check the borrower. To book for a colleague, an Admin or Power User can choose their active contact with a linked school email.',
         'Choose the date and check the device type below the cart name. The green line tracks Singapore time on today’s grid. Grey slots are unavailable.',
-        'Select the first and last periods on one row or use Start period and End period. Both periods count. For a single period, select the same period for both.',
-        'With a keyboard, press Tab to reach the first available slot. Move with the arrow keys. Home and End jump to the first and last available periods on that row. Press Enter to select each end of the booking. Press Tab to reach Equipment.',
-        'To change a completed selection before saving, choose a new first period and a new last period. On a phone you can also choose Equipment, Start period and End period below the grid.',
-        'Enter the quantity. The reservation holds the whole cart, even if you need fewer devices. Check whether the lesson needs styluses or headphones.',
+        'Select the first period for a cart. Start appears in red on yellow. Select the last period on the same row. The range turns dark blue with Start and End in white. For one period, select the same cell twice.',
+        'Check both periods. Start period shows the start time and End period shows the finish time. For example, P2 to P3 covers 08:00 to 09:00.',
+        'With a keyboard, press Tab to reach the grid. Move with the arrow keys. Home and End jump to the first and last available periods on that row. Press Enter or Space to select each end.',
+        'Check Number of devices. It starts at 42 or the cart capacity if lower. Adjust it as needed. The booking reserves the whole cart. Select Headphones or Styluses if needed. Notes are optional.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
-        'Review the date, cart, quantity and periods. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'
+        'For another cart, select its first and last periods in the grid. Your earlier selection stays in the booking. You can select up to 12 bookings.',
+        'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range.',
+        'Review each cart, date, device count and period range. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
       ], [
         'If you leave the form open past midnight, check the booking date before you save. Your draft keeps its original date.',
         'Class, activity and subject can appear on the public display. Keep personal details and private notes out of those fields.',
-        'For multiple bookings, use Add to batch for each entry. Check the list of up to 12 entries before Confirm batch. Only listed entries are included.',
         'Leave the stated number of periods free between bookings. For a one period buffer after P3, start at P5. An Admin can book P4 with a reason. Nobody can overlap a reservation.'
       ]),
     chapter('amend', 'Change or cancel a booking', 'Borrower or Admin', 'LORD › Home › Manage Bookings',
@@ -225,8 +227,8 @@ const lord = {
         'Follow each photo prompt, including the empty trolley if requested. Check the trolley and its orientation before confirming the declaration.',
         'Submit the return. Check Pending Return for any balance and follow up with the equipment team if the figures disagree.'
       ], ['A partial return can leave items outstanding. Never enter a full return to clear the list when items are missing.']),
-    chapter('adhoc', 'Help a relief teacher collect or return', 'Ad hoc relief teacher', 'LORD › Ad hoc relief teachers',
-      'A relief teacher can use the ad hoc page without signing into Google. For a specific booking today, the borrower can use Copy ad hoc link and share it privately.', [
+    chapter('adhoc', 'Help a relief teacher collect or return', 'Ad hoc relief teacher', 'LORD › Sign in › Ad hoc relief teachers',
+      'The Ad hoc relief teachers option appears on the sign in page. Staff signed in with a school account see the usual collection and return options instead. For a specific booking today, the borrower can use Copy ad hoc link and share it privately.', [
         'Choose Ad hoc relief teachers on the LORD sign in page or open the link from the borrower. Enter your name and your own eight digit Singapore phone number starting with 6, 8 or 9.',
         'Leave the booking ID blank and select Continue to see today’s available bookings. Under Collect Devices, search by class, subject, device or loan number.',
         'Choose Select booking. Count the equipment, follow the photo prompts and select Confirm collection.',
@@ -266,10 +268,16 @@ const overlord = {
       'Inventory controls what staff can reserve and how much time staff have between uses.', [
         'Check existing assets and open reservations. Choose Add asset or Edit on the correct row.',
         'Enter a unique Asset name and a Collection point. Use the same cart name for assets that belong together.',
-        'Choose Device type for each asset. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
+        'Choose Device type and check the thumbnail. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
+        'If the model is missing, choose Add new… under Device type. Enter the model name in New device type. Choose Upload thumbnail and select a JPEG, PNG or WebP image up to 5 MB.',
+        'Check the preview before saving. The name and picture can appear on STARLORD. Show only the product. Leave out people, serial numbers, staff details and anything on a private screen.',
         'Set Quantity from 1 to 200. Enter Turnaround periods from 0 to 4. New assets default to one period. The longest buffer in the cart applies.',
         'Check Available, choose Save changes and verify the asset in the LORD booking view.'
-      ], ['Resolve affected reservations before reducing stock or taking an asset out of service.']),
+      ], [
+        'For a temporary withdrawal, clear Available and save. The asset stays in Inventory.',
+        'Only an Admin can delete an asset. Check the asset and its cart for open bookings, collected equipment and unverified returns. Resolve these before deleting.',
+        'Choose Edit on the asset row. In Edit asset, choose Delete asset. Check the name and cart. Choose Keep asset to cancel or Delete permanently to remove it. You cannot undo deletion. Booking history stays available.'
+      ]),
     chapter('reconcile', 'Check outstanding and unverified loans', admin, 'OVERLORD › Dashboard › Inspect any booking',
       'A closed record can still need a physical check. At the end of the day, inspect both outstanding loans and unresolved issues.', [
         'Find the loan and open Custody and issue history. Compare the booking, actual collection, returns, photos and reports.',
@@ -311,7 +319,7 @@ const starlord = {
     chapter('board', 'Read today’s public equipment board', 'Public view', 'STARLORD › Today',
       'The public board shows today’s bookings in Singapore time. Staff names and private notes stay off this screen.', [
         'Check the date and last update. Find the class or activity, subject, equipment and booking reference.',
-        'Match the device label and picture to the cart. The board distinguishes iPads, Samsung tablets, HP Acad laptops and MacBook Neo laptops. Ask the desk to confirm an unspecified device.',
+        'Match the device label and picture to the cart. The board shows iPads, Samsung tablets, HP Acad laptops, MacBook Neo laptops and new models added through Inventory. Ask the desk to confirm an unspecified device.',
         'Read the time and status. Check return means the equipment desk still needs to verify the items. Check the Past strip for earlier slots.',
         'Use LORD for collection or return. Ask the equipment desk to check the reference if the booking is missing.'
       ], ['The board refreshes about once a minute. If it shows Offline, a delay or the wrong date, verify the current booking with the desk before handing over devices.']),

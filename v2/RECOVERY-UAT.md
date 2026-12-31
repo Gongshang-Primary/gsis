@@ -111,3 +111,21 @@ The first batch passed 748 local service checks and 153 focused Deploy and Roste
 The second batch preserves corrected labels for the same lesson during date review and keeps keyboard focus when equipment status changes. It refreshes LORD actions as deadlines pass. The manual clarifies which controls appear before a file is selected and when a publication is required. Focused results include 22 import cases and 39 equipment browser cases.
 
 Offline rehearsal now validates saved patterns using their original staff identifiers and dates. Five malformed synthetic snapshots previously passed the structural check. Cases cover a reversed week, an out of range date, a lesson with no teacher, an invalid period and an empty pattern. All 48 recovery and report storage checks passed locally, including valid historical formats. Two synthetic terms also passed with the independent witness. This is not approval to restore school data.
+
+## Booking and navigation review
+
+1 January 2027 SGT. Local checks used synthetic data. No school booking, inventory record or permission was changed.
+
+| Source | What to check | Evidence |
+| --- | --- | --- |
+| 210 | Select one period twice or choose a range. Confirm a red Start on yellow, then white endpoints on dark blue. Choose another cart, check each quantity and confirm both together. | [Selection cases](tests/lord-selection.spec.js) cover the range, period times, a second cart, smaller capacity, notes and editing. [Original LORD](../lord-suite/Source/lord/assets/app.js#L389) accepted optional Remarks per selection. |
+| 211 | Tap a completed range. Keep must preserve both carts. Clear selection must remove only the chosen range. Follow GSiS home with keyboard and touch. | Local tests covered the question, pointer and keyboard controls, nine module destinations and cancel before leaving unsaved work in Deploy and Contacts. The shared school session check passed. |
+| 212 | Check the separate ad hoc entry when signed out, including when Google is unavailable. Sign in as school staff and confirm the duplicate entry is absent. | Seven LORD entry checks passed after a keyboard issue was found on the first run. The signed in view passed the equipment checks. |
+| 213 | As an Admin open Inventory, Edit asset and Delete asset. First choose Keep asset. Then remove a disposable asset with Delete permanently and reload. Test a Power User, a booked asset and a collected asset separately. | Two local browser cases passed. Keep preserved the asset. Deletion left its sibling in the cart after reload. The Power User saw no delete control. All ten integration checks and 99 targeted Node checks passed. |
+| 214 | Compare device previews in Add asset and Edit asset. Choose Add new… and require a name and product image. Save a valid model, reload and verify the STARLORD picture. | The [original laptop picture](../lord-suite/Source/starlord/assets/device-laptop.jpg) and [V2 picture](public/device-laptop.jpg) are identical across all 64,965 bytes. Six browser and 100 targeted service checks passed locally. |
+
+The consolidated equipment run for SRC 210 through 213 passed 47 browser checks with the configured single worker and 99 Node checks. A parallel run against shared revisions had one stale write rejection. The counts overlap across rows.
+
+For SRC 214, [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) checks covered all four built in previews. JPEG, PNG and WebP files produced 240 × 160 thumbnails. Duplicate models, corrupt images and oversized files were rejected. A saved type remained available after reload. The picture appeared with both current and past synthetic bookings on STARLORD. An external image was ignored. The Add asset dialog was checked at 320, 390 and 1280 pixels. No public school display or inventory record was changed by these tests.
+
+The manual review covered all 87 chapters at 320 and 1366 pixels. All 174 views had a GSiS home link and fit the page. The index remained usable with double size text. A generated private HTML sample omitted the online home link. The local browser blocked file navigation, so the markup check alone cannot confirm offline use.

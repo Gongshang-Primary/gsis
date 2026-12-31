@@ -585,3 +585,48 @@ test('Calendar Users distinguishes User and Parent Calendar and offers the paren
   }
   assert.deepEqual(errors, []);
 });
+
+test('Weekly navigation distinguishes a missing year from an empty published year without disclosing a hidden draft', async t => {
+  const { view } = await import('../server/suite-calendar.mjs');
+  const published = { terms: [], lanes: ['Holiday'], events: [] };
+  const visible = { published };
+  const hidden = { published: { ...published, lanes: ['Private lane'] }, visible: false };
+  const data = view({ years: { 2028: visible, 2029: hidden } }, { role: 'user' });
+  const { page, click, field, fill, errors } = await boot('calendar', t, data, 'user', '2028-12-31T01:00:00Z');
+  const date = field('Week containing');
+  const notice = page.getByRole('status').filter({ hasText: 'No calendar is available' });
+  await date.waitFor();
+  assert.equal(await notice.count(), 0);
+  await click('Week ›');
+  assert.equal(await date.inputValue(), '2029-01-01');
+  assert.equal(await notice.innerText(), 'No calendar is available to you for 2029.');
+  assert.doesNotMatch(await page.locator('main').innerText(), /Private lane|hidden|unpublished/i);
+  await fill('Week containing', '2030-01-01');
+  assert.equal(await notice.innerText(), 'No calendar is available to you for 2030.');
+  await fill('Week containing', '2028-02-29');
+  assert.equal(await date.inputValue(), '2028-02-29');
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('Weekly date control retains the selected date after clear or an out of range year', async t => {
+  const { field, fill, errors } = await boot('calendar', t, {}, 'user', '2028-02-29T01:00:00Z');
+  const date = field('Week containing');
+  for (const invalid of ['2100-01-01', '1999-12-31', '']) {
+    await fill('Week containing', invalid);
+    await date.blur();
+    assert.equal(await date.inputValue(), '2028-02-29');
+    assert.equal(await field('Calendar year').inputValue(), '2028');
+  }
+  await date.focus();
+  await date.press('ArrowRight');
+  await date.press('ArrowRight');
+  await date.pressSequentially('2032');
+  assert.equal(await date.inputValue(), '2032-02-29');
+  for (const boundary of ['2000-01-01', '2099-12-31']) {
+    await fill('Week containing', boundary);
+    assert.equal(await date.inputValue(), boundary);
+    assert.equal(await field('Calendar year').inputValue(), boundary.slice(0, 4));
+  }
+  assert.deepEqual(errors, []);
+});

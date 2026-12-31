@@ -144,7 +144,7 @@ test('LORD entry keeps staff sign-in and relief collection separate', async (t) 
   await t.test('Matching cards at phone, reference screenshot and desktop widths', async () => {
     const { page, teachers, adhoc, errors, posts } = await fixture(browser, 784);
     await page.getByRole('heading', { name: 'Sign in to LORD' }).waitFor();
-    assert.equal(await page.getByRole('link', { name: 'Staff workspace', includeHidden: true }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: 'GSiS', exact: true }).getAttribute('href'), '/');
     assert.equal(await page.locator('a[href="/v2/"]').count(), 0);
     assert.equal(await teachers.count(), 1);
     assert.equal(await adhoc.count(), 1);
@@ -202,6 +202,8 @@ test('LORD entry keeps staff sign-in and relief collection separate', async (t) 
     try {
       await teachers.waitFor();
       await page.keyboard.press('Tab');
+      assert.ok(await page.locator('header a').evaluate(link => link.matches(':focus-visible')));
+      await page.keyboard.press('Tab');
       assert.ok(
         await teachers.evaluate(
           (el) => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none',
@@ -219,6 +221,8 @@ test('LORD entry keeps staff sign-in and relief collection separate', async (t) 
   await t.test('Ad hoc keyboard entry still works when Google is unavailable', async () => {
     const { page, adhoc, errors, posts } = await fixture(browser, 390, 'offline');
     assert.match(await page.getByRole('alert').textContent(), /Google sign in could not load/);
+    await page.keyboard.press('Tab');
+    assert.ok(await page.locator('header a').evaluate(link => link.matches(':focus-visible')));
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     assert.ok(
@@ -250,13 +254,14 @@ test('The LORD cards do not appear in other sign-in pages', async () => {
   ]) {
     const html = await (await signIn(env, scope)).text();
     assert.ok(!html.includes(staff) && !html.includes(relief) && !html.includes('lordTeacherEntry'), scope);
-    assert.match(html, /<a href="\/v2\/">Staff workspace<\/a>/);
+    assert.match(html, /<header>.*<a href="\/">GSiS<\/a>/);
+    assert.doesNotMatch(html, /staff\s+workspace/i);
     assert.match(html, /<div id="googleButton"><\/div>/);
     assert.match(html, /One sign in covers all V2 modules you can access/);
   }
 });
 
-test('LORD access guidance also omits Staff workspace and keeps the relief choice', async () => {
+test('LORD access guidance keeps the home link and relief choice', async () => {
   const school = {
     lookupSession: () => ({ role: 'user', email: 'test@gsps.edu.sg', exp: Date.now() / 1000 + 300 }),
     entryRole: () => null,
@@ -265,6 +270,6 @@ test('LORD access guidance also omits Staff workspace and keeps the relief choic
   const response = await signIn({ ...env, SCHOOL: { getByName: () => school } }, 'lord', request);
   const html = await response.text();
   assert.match(html, /does not have access/);
-  assert.doesNotMatch(html, /staff workspace/i);
+  assert.doesNotMatch(html, /staff\s+workspace/i);
   assert.match(html, /href="\/v2\/lord\/adhoc"/);
 });

@@ -94,7 +94,7 @@ test('Inventory choices survive reload and drive LORD labels and STARLORD thumbn
     for (const [i,type] of types.entries()) {
       await row(i).getByRole('button',{name:'Edit',exact:true}).press('Enter');
       const dialog = page.getByRole('dialog');
-      await dialog.getByLabel('Device type').selectOption({label:type});
+      await dialog.getByLabel('Device type',{exact:true}).selectOption({label:type});
       await dialog.getByLabel('Turnaround periods').fill('1');
       await dialog.getByRole('button',{name:'Save changes'}).press('Enter');
       await expect(dialog).toHaveCount(0);
@@ -186,10 +186,12 @@ for (const role of ['user','power','admin']) {
         continue;
       }
       await slot(i).press('Enter');
+      await slot(i).press('Space');
       const reason = page.getByLabel(/Administrator reason/);
       await expect(reason).toBeVisible();
       expect(await reason.evaluate(el => el.required && !el.checkValidity())).toBe(true);
-      await slot(i).press('Space');
+      await page.getByRole('button',{name:/Clear selection.*Unit 0/}).click();
+      await page.getByRole('button',{name:'Clear selection',exact:true}).click();
     }
   });
 }
@@ -321,12 +323,13 @@ test('LORD warns about staged entries when the form date advances after midnight
   await page.locator('[data-slot="asset0:0"]').press('Enter');
   await page.getByLabel('Class / TG or activity (public)').fill('Synthetic test');
   await page.getByLabel('Subject (public)').fill('Reading');
-  await page.getByRole('button',{name:'Add to batch'}).press('Enter');
-  await expect(page.getByRole('button',{name:'Confirm batch (1)'})).toBeVisible();
+  await page.locator('[data-slot="asset0:0"]').press('Space');
+  await expect(page.getByRole('button',{name:'Confirm booking'})).toBeVisible();
   await page.clock.fastForward(60000);
   await dateField(page).fill(next);
   await expect(page.locator('.booking-card [role="status"]')).toContainText(next);
-  await page.getByRole('button',{name:'Remove',exact:true}).click();
+  await page.getByRole('button',{name:/Clear selection.*Unit 0/}).click();
+  await page.getByRole('button',{name:'Clear selection',exact:true}).click();
   await expect(page.locator('.booking-card [role="status"]')).toBeEmpty();
 });
 

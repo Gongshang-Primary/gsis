@@ -35,7 +35,7 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await click(cart + ' · 08:00');
   await click(cart + ' · 09:00');
   await expect(field('End')).toHaveValue('09:30');
-  await field('Quantity requested').fill('5');
+  await field('Number of devices').fill('5');
   await field('Class / TG or activity (public)').fill('3A');
   await field('Subject (public)').fill('English');
   await field('Notes').fill('Sample notes');
@@ -68,6 +68,7 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await click('Home');
   await click('Book Devices Reserve a cart for a class or student group');
   await expect(btn(cart + ' · 09:00')).toBeDisabled();
+  await click(cart + ' · 09:30');
   await click(cart + ' · 09:30');
   const reason = field('Administrator reason for shortening the turnaround buffer');
   await expect(reason).toBeVisible();

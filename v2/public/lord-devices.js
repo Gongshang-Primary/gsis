@@ -35,3 +35,15 @@ export function inventoryDevice(cart, name, value) {
   const type = deviceLabel(value, cart, name);
   return deviceTypes.includes(type) ? type : '';
 }
+
+// Both the inventory preview and the public display use the same pictures.
+// Only embedded JPEG thumbnails can override a built in image.
+export function deviceImage(type, thumbnail) {
+  if (typeof thumbnail === 'string' && thumbnail.length <= 32768 &&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(thumbnail)) return thumbnail;
+  const text = String(type || '').toLowerCase();
+  if (/mac[\s-]*book/.test(text)) return 'device-mbn.webp';
+  if (text.includes('ipad')) return 'device-ipad.webp';
+  if (/\bhp\b/.test(text)) return 'device-laptop.jpg';
+  return /samsung|android|tab s9/.test(text) ? 'device-android.webp' : 'device-unspecified.svg';
+}

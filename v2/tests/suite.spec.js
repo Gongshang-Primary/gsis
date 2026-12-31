@@ -3,13 +3,16 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/v2/');
+  await expect(page.locator('header a', { hasText: 'GSiS' })).toHaveAttribute('href', '/');
+  await expect(page.locator('html')).not.toContainText(/staff\s+workspace/i);
   await expect(page.locator('main a')).toHaveCount(9);
   await expect(page.locator('main a[target="_blank"][rel~="noopener"]')).toHaveCount(9);
   const [opened] = await Promise.all([
     page.waitForEvent('popup'),
     page.locator('main a[href="/v2/roster/"]').click(),
   ]);
-  await expect(opened.locator('#rosterHome')).toHaveText('GSiS Roster');
+  await expect(opened.locator('header h1 a')).toHaveAttribute('href', '/');
+  await expect(opened.locator('#rosterHome')).toHaveText('Roster');
   expect(await opened.evaluate(() => window.opener === null)).toBe(true);
   await expect(page).toHaveURL(new URL('/v2/', baseURL).href);
   await opened.close();
@@ -28,6 +31,9 @@ test('V2 landing page and nine destinations', async ({ page, baseURL }) => {
       await expect(page.getByRole('button', { name: 'Users' })).toHaveCount(0);
       await page.goto(link + '?manage=1');
     }
+    await expect(page.locator('html')).not.toContainText(/staff\s+workspace/i);
+    if (!['/v2/lord/', '/v2/overlord/'].includes(link))
+      await expect(page.locator('header a').filter({ hasText: /^GSiS$/ }).first()).toHaveAttribute('href', '/');
     if (!link.startsWith('/v2/')) {
       await expect(page.locator('header')).toBeVisible();
       continue;

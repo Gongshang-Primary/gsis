@@ -225,6 +225,11 @@ function pager(page) {
 function article(page) {
   const crumbs=el('nav',null,'crumbs');
   crumbs.setAttribute('aria-label','Breadcrumb');
+  if (!offline) {
+    const home=el('a','GSiS');
+    home.href='/';
+    crumbs.append(home,arrow());
+  }
   crumbs.append(link(null,'Manual'));
   for (const parent of page.parents) crumbs.append(arrow(),link(parent,parent.title));
   main.append(crumbs);
@@ -312,7 +317,7 @@ function initialise(modules) {
     document.querySelector('.layout').before(warning);
   } else {
     const home=el('a','GSiS home','mobile-home');
-    home.href='/v2/';
+    home.href='/';
     contents.append(home);
   }
   get('menu').onclick=()=>{drawer.append(contents);drawer.showModal();};
@@ -388,7 +393,7 @@ start().catch(()=>{
   if (packed) main.append(el('p','Open the original file from school storage.'));
   else {
     const home=el('a','GSiS home');
-    home.href='/v2/';
+    home.href='/';
     main.append(el('p','Reload the manual or sign in again from GSiS home.'),home);
   }
 });

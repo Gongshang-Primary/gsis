@@ -1,0 +1,222 @@
+import { test, expect } from '@playwright/test';
+import { applyBooking } from '../server/lord-booking.mjs';
+
+const day = '2027-01-08';
+const user = { email: 'synthetic.teacher@gsps.edu.sg', role: 'user' };
+const field = (root, name) => root.getByLabel(name, { exact: true });
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const slot = (root, cart, period) => root.locator(`[data-slot="${cart}:${period}"]`);
+const clearCart = (page, name) => page.getByRole('button', { name: new RegExp('Clear selection.*' + name) });
+
+async function open(page, role = 'user') {
+  const items = [
+    ['a', 'Atlas', 21], ['a2', 'Atlas', 21], ['b', 'Birch', 14], ['c', 'Cedar', 60],
+  ].map(([id, cart, capacity]) => ({
+    id, cart, capacity, name: 'Set ' + id, enabled: true, buffer: 30, deviceType: 'iPad',
+  }));
+  const state = { user: {...user, role}, revision: 1, data: { items, bookings: [], events: [] } };
+  await page.clock.setFixedTime(new Date(day + 'T07:30:00+08:00'));
+  await page.route('**/api/state', route => route.fulfill({ json: state }));
+  await page.route('**/api/save', route => {
+    const { data } = route.request().postDataJSON();
+    try {
+      applyBooking(data, state.data, state.user, 'lord');
+      state.revision++;
+      return route.fulfill({ json: state });
+    } catch (error) {
+      return route.fulfill({ status: 400, json: { error: error.message } });
+    }
+  });
+  await page.goto('/v2/lord/');
+  await page.getByRole('button', { name: /^Book Devices / }).click();
+  return state.data;
+}
+
+async function details(page) {
+  await field(page, 'Class / TG or activity (public)').fill('Test group');
+  await field(page, 'Subject (public)').fill('Science');
+  await field(page, 'Notes').fill('Collect from the desk');
+}
+
+async function checkColours(cell, pending) {
+  const [background, text] = await cell.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.backgroundColor, style.color].map(css => css.match(/\d+/g).map(Number));
+  });
+  const [r, g, b] = background;
+  if (pending) {
+    expect(r > 200 && g > 150 && b < 160).toBe(true);
+    expect(text[0]).toBeGreaterThan(Math.max(text[1], text[2]) + 60);
+  } else {
+    expect(b).toBeGreaterThan(Math.max(r, g));
+    expect(text).toEqual([255, 255, 255]);
+  }
+}
+
+test('LORD distinguishes pending and completed periods, then saves two carts together', async ({page}) => {
+  const data = await open(page);
+  const quantity = field(page, 'Number of devices');
+  await expect(quantity).toHaveValue('42');
+  await expect(button(page, 'Add to batch')).toHaveCount(0);
+  await details(page);
+  const start = slot(page, 'a', 2), end = slot(page, 'a', 4);
+  await start.press('Enter');
+  await expect(start).toContainText('Start');
+  await checkColours(start, true);
+  await expect(button(page, 'Confirm booking')).toBeDisabled();
+  await end.press('Space');
+  await expect(start).toContainText('Start');
+  await expect(end).toContainText('End');
+  for (const i of [2, 3, 4]) await checkColours(slot(page, 'a', i), false);
+  await expect(button(page, 'Confirm booking')).toBeEnabled();
+  await quantity.fill('25');
+  const single = slot(page, 'b', 7);
+  await single.press('Enter');
+  await single.press('Space');
+  await expect(single).toContainText('Start');
+  await expect(single).toContainText('End');
+  await expect(quantity).toHaveValue('14');
+  await quantity.fill('11');
+  await field(page,'Notes').fill('Second cart only');
+  const labels = await page.locator('.booking-accessories label').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().top));
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toBe(labels[1]);
+  await field(page, 'Headphones').check();
+  await field(page, 'Styluses').check();
+  await field(page, 'Subject (public)').fill('Art');
+  await expect(clearCart(page, 'Atlas')).toBeVisible();
+  await expect(clearCart(page, 'Birch')).toBeVisible();
+  expect(data.bookings).toHaveLength(0);
+  await button(page, 'Confirm batch (2)').press('Enter');
+  await expect(page.locator('.loan-record')).toHaveCount(2);
+  expect(data.events).toHaveLength(1);
+  expect(data.bookings).toHaveLength(2);
+  expect(data.bookings[0]).toMatchObject({ name:'Atlas', requested:25, startPeriod:2, endPeriod:4, notes:'Collect from the desk' });
+  expect(data.bookings[1]).toMatchObject({ name:'Birch', requested:11, startPeriod:7, endPeriod:7, notes:'Second cart only' });
+  for (const row of data.bookings) expect(row).toMatchObject({
+    owner:user.email, className:'Test group', subject:'Art', headphones:true, styluses:true,
+  });
+});
+
+test('LORD dropdowns show only the relevant period boundary and can submit without grid clicks', async ({page}) => {
+  const data = await open(page);
+  const start = field(page, 'Start'), end = field(page, 'End');
+  for (const [control, first, last] of [[start, '07:00', '17:30'], [end, '07:30', '18:00']]) {
+    const options = control.locator('option');
+    await expect(options).toHaveCount(22);
+    await expect(options.first()).toHaveText('P0 · ' + first);
+    await expect(options.last()).toHaveText('P21 · ' + last);
+  }
+  await start.selectOption('08:30');
+  await end.selectOption('10:00');
+  await details(page);
+  await button(page, 'Confirm booking').click();
+  await expect(page.locator('.loan-record')).toHaveCount(1);
+  expect(data.bookings[0]).toMatchObject({
+    name:'Atlas', requested:42, startPeriod:3, endPeriod:5, notes:'Collect from the desk',
+  });
+});
+
+test('LORD hover and keyboard clear only the intended range', async ({page}) => {
+  const data = await open(page);
+  for (const cart of ['a','b']) {
+    await slot(page, cart, 1).click();
+    await slot(page, cart, 3).click();
+  }
+  await slot(page, 'a', 2).hover();
+  await button(page, 'Clear selection').click();
+  await expect(page.getByRole('dialog',{ name:'Clear this selection?' })).toBeVisible();
+  await button(page, 'Clear selection').click();
+  await expect(clearCart(page, 'Atlas')).toHaveCount(0);
+  await expect(slot(page, 'a', 2)).toHaveAttribute('aria-pressed','false');
+  await expect(slot(page, 'b', 2)).toHaveAttribute('aria-pressed','true');
+  await expect(button(page, 'Confirm booking')).toBeVisible();
+  await clearCart(page, 'Birch').press('Enter');
+  await expect(page.getByText('Clear this selection?', {exact:true})).toBeVisible();
+  await button(page, 'Keep').press('Enter');
+  await expect(slot(page, 'b', 2)).toHaveAttribute('aria-pressed','true');
+  await clearCart(page, 'Birch').press('Enter');
+  await button(page, 'Clear selection').press('Enter');
+  await expect(clearCart(page, 'Birch')).toHaveCount(0);
+  expect(data.events).toHaveLength(0);
+});
+
+test.describe('LORD on a phone', () => {
+  test.use({ hasTouch:true, viewport:{width:360,height:760} });
+  test('Tapping a completed period clears its range without losing the other cart', async ({page}) => {
+    const data = await open(page);
+    await details(page);
+    for (const [cart, quantity] of [['c','42'],['b','14']]) {
+      const cell = slot(page,cart,3);
+      await cell.tap();
+      await cell.tap();
+      await expect(field(page, 'Number of devices')).toHaveValue(quantity);
+    }
+    await expect(button(page, 'Confirm batch (2)')).toBeVisible();
+    await slot(page,'b',3).tap();
+    await expect(page.getByText('Clear this selection?', {exact:true})).toBeVisible();
+    await button(page,'Keep').tap();
+    await expect(button(page,'Confirm batch (2)')).toBeVisible();
+    await slot(page,'b',3).tap();
+    await button(page,'Clear selection').tap();
+    await expect(clearCart(page, 'Cedar')).toBeVisible();
+    await expect(clearCart(page, 'Birch')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const name of ['Headphones','Styluses']) {
+      const box = field(page,name);
+      const label = box.locator('..');
+      const size = await label.boundingBox();
+      expect(Math.min(size.width,size.height)).toBeGreaterThanOrEqual(44);
+      await label.tap();
+      await expect(box).toBeChecked();
+    }
+    await button(page,'Confirm booking').tap();
+    await expect(page.locator('.loan-record')).toHaveCount(1);
+    expect(data.bookings[0]).toMatchObject({ name:'Cedar', requested:42, startPeriod:3, endPeriod:3,
+      headphones:true, styluses:true });
+  });
+});
+
+test('LORD can submit defaults and edit the existing booking without creating a batch', async ({page}) => {
+  const data = await open(page, 'admin');
+  await details(page);
+  await button(page,'Confirm booking').click();
+  await expect(page.locator('.loan-record')).toHaveCount(1);
+  expect(data.bookings[0]).toMatchObject({ name:'Atlas', requested:42, from:'08:00', to:'09:00' });
+  const id = data.bookings[0].id;
+  await button(page,'Edit booking').click();
+  await expect(field(page,'Notes')).toHaveValue('Collect from the desk');
+  await slot(page,'a',7).click();
+  await expect(button(page,'Save booking changes')).toBeDisabled();
+  await slot(page,'a',6).click();
+  await expect(page.getByRole('button',{name:/Confirm batch/})).toHaveCount(0);
+  await expect(field(page,'Start')).toHaveValue('10:00');
+  await expect(field(page,'End')).toHaveValue('11:00');
+  await button(page,'Save booking changes').click();
+  await expect(page.locator('.sheet-grid')).toContainText('10:00');
+  expect(data.bookings).toHaveLength(1);
+  expect(data.bookings[0]).toMatchObject({ id, startPeriod:6, endPeriod:7, notes:'Collect from the desk' });
+});
+
+test('A new day starts with fresh notes and quantity while the first selection stays intact', async ({page}) => {
+  const data = await open(page);
+  await details(page);
+  const cell = slot(page,'a',4);
+  await cell.click();
+  await cell.click();
+  const quantity = field(page,'Number of devices');
+  const notes = field(page,'Notes');
+  await quantity.fill('12');
+  await field(page,'Date').fill('2027-01-09');
+  await expect(notes).toHaveValue('');
+  await expect(quantity).toHaveValue('42');
+  await expect(cell).toHaveAttribute('aria-pressed','false');
+  await cell.click();
+  await cell.click();
+  await notes.fill('Second day');
+  await button(page,'Confirm batch (2)').click();
+  await expect(page.locator('.loan-record')).toHaveCount(2);
+  expect(data.bookings[0]).toMatchObject({date:day, notes:'Collect from the desk', requested:12});
+  expect(data.bookings[1]).toMatchObject({date:'2027-01-09', notes:'Second day', requested:42});
+});

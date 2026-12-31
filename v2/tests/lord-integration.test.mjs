@@ -16,7 +16,7 @@ const booking = {
   items: [{ id: slot, name: 'Tray', capacity: 3, out: 0, returned: 0, privateField: 'Private' }],
 };
 
-async function setup(t) {
+async function setup(t, existing = false) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const run = (query, values = []) => ({
@@ -47,7 +47,12 @@ async function setup(t) {
     v2Workspace: true, suite: { role: () => 'user' }, sql: { exec: () => [] },
     env: { EQUIPMENT: equipment, LORD_SCRIPT_AUDIENCE: 'test', LORD_SCRIPT_EMAIL: 'test@gsps.edu.sg' },
   };
+  if (existing) {
+    db.exec("CREATE TABLE equipment_version(id INTEGER PRIMARY KEY, revision INTEGER, operation TEXT); INSERT INTO equipment_version VALUES(1, 7, 'existing')");
+    school.sql.exec = () => assert.fail('Existing database must not read the old document');
+  }
   school.equipmentReady = initialise(equipment, school.sql);
+  school.sql.exec = () => [];
   await school.equipmentReady;
   const put = row => db.prepare('INSERT OR REPLACE INTO equipment_bookings VALUES(?,?,?,?)')
     .run(row.id, row.date, row.status, JSON.stringify(row));
@@ -219,4 +224,123 @@ test('Legacy inventory, manual choice and explicit reset reach STARLORD without 
   assert.equal(await type(),'HP Acad Laptop');
   put({...old,deviceType:'Unspecified'});
   assert.equal(await type(),'Unspecified');
+});
+
+test('Only an OVERLORD admin can permanently delete an unused asset, retaining history and the revision fence', async t => {
+  const { school, db, put, count } = await setup(t);
+  const email = 'admin@gsps.edu.sg';
+  const item = { id: slot, name: 'Tray', cart: 'Cart X', enabled: true, capacity: 3, buffer: 30 };
+  const command = { action: 'deleteItem', id: slot, requestId: crypto.randomUUID() };
+  const save = (data = command, role = 'admin', app = 'overlord', revision = 0) => {
+    school.suite.role = () => role;
+    return equipmentRequest(school, app, 'save', { email, role }, { expectedActor: email, revision, data });
+  };
+  db.prepare('INSERT INTO equipment_inventory VALUES(?,?)').run(slot, JSON.stringify(item));
+  const historical = { ...booking, status: 'Returned' };
+  put(historical);
+  for (const [role, app] of [['user','overlord'], ['power','overlord'], ['admin','lord'], ['admin','starlord']])
+    await assert.rejects(save(command, role, app), error => error.status === 403);
+  await assert.rejects(save({ action: 'deleteItem', id: crypto.randomUUID() }), /existing asset/);
+  await assert.rejects(save({ action: 'deleteItem' }), /existing asset/);
+  await assert.rejects(save(command, 'admin', 'overlord', 1), error => error.status === 409);
+  for (const loan of [booking, { ...booking, status: 'Collected' },
+      { ...historical, unverifiedClosure: true }, { ...historical, unverifiedReturn: true }]) {
+    put(loan);
+    await assert.rejects(save(), /outstanding|open/i);
+  }
+  assert.equal(count('equipment_inventory'), 1);
+  assert.equal(count('equipment_events'), 0);
+  assert.equal(count('lord_requests'), 0);
+  put(historical);
+  const result = await save();
+  assert.equal(result.revision, 1);
+  assert.deepEqual(result.data.items, []);
+  assert.equal(count('equipment_inventory'), 0);
+  assert.equal(count('lord_outbox'), 0);
+  assert.equal(db.prepare('SELECT record FROM equipment_bookings').get().record, JSON.stringify(historical));
+  const event = result.data.events.at(-1);
+  assert.equal(event.action, 'deleteItem');
+  assert.equal(event.actor, email);
+  assert.ok(event.detail.includes(item.name) && event.detail.includes(slot));
+  assert.equal((await save()).replayed, true);
+  await assert.rejects(save(command, 'power'), error => error.status === 403);
+  assert.equal(count('equipment_events'), 1);
+  await initialise(school.env.EQUIPMENT, { exec: () => [{ revision: 0, data: JSON.stringify({ items: [item] }) }] });
+  assert.equal(count('equipment_inventory'), 0);
+});
+
+test('Custom types are created with their asset, reused by exact name and only shown on verified signage', async t => {
+  const { school, db, count, put } = await setup(t);
+  const email = 'manager@gsps.edu.sg';
+  const thumbnail = 'data:image/jpeg;base64,' + jpeg;
+  const deviceType = 'Chromebook 2+';
+  const add = { action: 'item', name: 'Portable A', capacity: 8, bufferPeriods: 1, enabled: true, deviceType, thumbnail };
+  const save = (revision, data, role = 'power', app = 'overlord') => {
+    school.suite.role = () => role;
+    return equipmentRequest(school, app, 'save', { email, role }, { expectedActor: email, revision, data });
+  };
+  await assert.rejects(save(0, add, 'user'), { status: 403 });
+  await assert.rejects(save(0, add, 'admin', 'lord'), /Inventory requires OVERLORD/);
+  for (const name of ['iPaD', 'Unspecified', ' ', 'x'.repeat(41), '<script>', 'person@example.test', '81234567'])
+    await assert.rejects(save(0, { ...add, deviceType: name }), /device type/i);
+  for (const image of ['', 'data:image/png;base64,' + jpeg, thumbnail + 'A'.repeat(32768),
+    'data:image/jpeg;base64,AA==', 'data:image/jpeg;base64,/9j/2Q=='])
+    await assert.rejects(save(0, { ...add, thumbnail: image }), /JPEG/);
+  const { thumbnail: omitted, ...reuse } = add;
+  await assert.rejects(save(0, reuse), /device type/i);
+  assert.equal(count('equipment_device_types'), 0);
+  assert.equal(count('equipment_inventory'), 0);
+  const added = await save(0, add);
+  assert.deepEqual(added.data.customDevices, [{ name: deviceType, thumbnail }]);
+  assert.equal(added.data.items[0].deviceType, deviceType);
+  await assert.rejects(save(1, { ...add, deviceType: deviceType.toLowerCase(), name: 'Another' }), /device type/i);
+  await assert.rejects(save(1, { ...add, deviceType: 'Second custom' }), /unique asset/);
+  await assert.rejects(save(0, { ...add, deviceType: 'Stale type', name: 'Another' }), { status: 409 });
+  const again = await save(1, { ...reuse, name: 'Portable B' }, 'admin');
+  assert.equal(again.data.items[1].deviceType, deviceType);
+  assert.equal(count('equipment_device_types'), 1);
+  assert.equal(db.prepare('SELECT record FROM equipment_inventory').get().record.includes('base64'), false);
+  school.suite.role = () => 'user';
+  const borrower = await equipmentRequest(school, 'lord', 'state', { email, role: 'user' });
+  assert.equal(borrower.data.items[0].deviceType, deviceType);
+  assert.equal('customDevices' in borrower.data, false);
+  assert.equal(JSON.stringify(borrower).includes('base64'), false);
+  await save(2, { action: 'book', date: today, from: '08:00', to: '08:30', className: 'Group', subject: 'Math',
+    requested: 2, item: added.data.items[0].id, deviceType: 'Untrusted' }, 'user', 'lord');
+  const display = async () => (await board(school.env.EQUIPMENT)).bookings;
+  const posted = (await display()).find(row => row.resource === add.name);
+  assert.equal(posted.deviceType, deviceType);
+  assert.equal(posted.thumbnail, thumbnail);
+  put({ ...booking, deviceType: 'Untrusted', thumbnail: 'fake' });
+  const legacy = (await display()).find(row => row.resource === booking.name);
+  assert.notEqual(legacy.deviceType, 'Untrusted');
+  assert.equal('thumbnail' in legacy, false);
+  assert.equal(count('equipment_events'), 3);
+});
+
+test('Existing equipment databases add the catalogue without reseeding, and a failed item insert rolls back the image', async t => {
+  const { school, db, count } = await setup(t, true);
+  const email = 'manager@gsps.edu.sg', user = { role: 'power', email };
+  school.suite.role = () => user.role;
+  const image = Buffer.from(jpeg, 'base64');
+  const thumbnail = 'data:image/jpeg;base64,' + Buffer.concat([
+    image.subarray(0, -2), Buffer.alloc(24558 - image.length), image.subarray(-2),
+  ]).toString('base64');
+  assert.equal(thumbnail.length, 32767);
+  const data = { action:'item', name:'Portable', deviceType:'Model 1', enabled:true, capacity:1, buffer:0, thumbnail };
+  const save = () => equipmentRequest(school, 'overlord', 'save', user, { revision:7, expectedActor:email, data });
+  assert.equal(count('equipment_device_types'), 0);
+  db.exec("CREATE TRIGGER synthetic_failure BEFORE INSERT ON equipment_inventory WHEN NEW.record LIKE '%Portable%' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+  await assert.rejects(save(), /synthetic failure/);
+  assert.equal(count('equipment_device_types'), 0);
+  assert.equal(count('equipment_events'), 0);
+  data.name = 'Cart B';
+  assert.equal((await save()).revision, 8);
+  assert.equal(count('equipment_device_types'), 1);
+  const manager = await equipmentRequest(school, 'overlord', 'state', user);
+  assert.equal(manager.data.customDevices[0].thumbnail, thumbnail);
+  assert.equal(JSON.stringify(manager).split('data:image/jpeg;base64,').length, 2);
+  const lord = await equipmentRequest(school, 'lord', 'state', user);
+  assert.equal(JSON.stringify(lord).includes('base64'), false);
+  assert.equal(lord.data.items[0].deviceType, data.deviceType);
 });

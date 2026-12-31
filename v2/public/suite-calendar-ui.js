@@ -26,7 +26,23 @@ export function dateControl(label, value, change) {
   };
   return field;
 }
-export function form(title, fields, values, submit, action = 'Save changes') {
+export function weekControl(value, change) {
+  const field = dateControl('Week containing', value, change);
+  field.min = '2000-01-01';
+  field.max = '2099-12-31';
+  field.onchange = () => {
+    // Chromium emits change for each digit while typing a year.
+    if (field.value && field.validity.valid) change(field.value);
+  };
+  field.onblur = () => {
+    if (field.value && field.validity.valid) return;
+    const invalid = field.value;
+    field.value = value;
+    if (invalid) change(invalid);
+  };
+  return field;
+}
+export function form(title, fields, values, submit, action = 'Save changes', extraAction) {
   const dialog = modal(title);
   const inputs = {};
   for (const [key, label, type = 'text', extra] of fields) {
@@ -52,6 +68,7 @@ export function form(title, fields, values, submit, action = 'Save changes') {
       ),
     ),
   );
+  if (extraAction) dialog.actions.prepend(extraAction(dialog));
   dialog.show();
   return inputs;
 }

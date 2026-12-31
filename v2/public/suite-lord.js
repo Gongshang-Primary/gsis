@@ -116,7 +116,7 @@ export function landing(area, ctx, go) {
     if (i) card.append(el('div', null, 'menu-divider'));
     card.append(group);
   });
-  identity.insertAdjacentHTML('afterend', reliefEntry);
+  if (!/@gsps\.edu\.sg$/i.test(ctx.user.email)) identity.insertAdjacentHTML('afterend', reliefEntry);
   area.append(card);
 }
 
@@ -441,18 +441,24 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   schedule.append(header);
   viewport.append(schedule);
   const scrolling = installTableScroll(viewport, schedule, header);
-  card.append(el('p', 'Select the first and last period on one row. Grey cells are unavailable. Use arrow keys to move and Enter to select. The green line shows the current time in Singapore.', 'muted'), viewport);
+  const guide = el('p', edit ? 'Choose the first and last periods on one row.' :
+    'Choose Start and End on one row. Repeat for another cart. For one period, select the same cell twice.', 'muted');
+  const progress = el('strong', null, 'booking-progress');
+  progress.setAttribute('aria-live','polite');
+  card.append(guide, progress, viewport);
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
   const choice = pick('Equipment', carts.map(c => [c.id, c.name + ' · ' + c.capacity]), initial.id);
   const label = el('label', 'Equipment');
   label.append(choice);
   details.append(label);
-  const requested = input(details, 'Quantity requested', 'number', edit?.requested || '1');
+  const defaultCount = c => Math.min(42, c.capacity);
+  const requested = input(details, 'Number of devices', 'number', edit?.requested ?? defaultCount(initial));
+  requested.inputMode = 'numeric';
   requested.min = 1;
   const periodInput = (title, value, offset) => {
     const options = Array.from({length: periodCount}, (_, i) => [
-      clock(i + offset), 'P' + i + ' · ' + clock(i) + ' to ' + clock(i + 1),
+      clock(i + offset), 'P' + i + ' · ' + clock(i + offset),
     ]);
     const field = pick(title, options, value);
     field.required = true;
@@ -467,15 +473,16 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   suggestGroups(className, ctx.data.groupChoices, card);
   const subject = input(details, 'Subject (public)', 'text', edit?.subject || '');
   className.maxLength = subject.maxLength = 100;
+  const accessories = el('div', null, 'booking-accessories');
+  card.append(accessories);
   const accessory = (key, title) => {
-    const box = input(details, title, 'checkbox', 'yes');
+    const box = input(accessories, title, 'checkbox', 'yes');
     box.required = false;
     box.checked = !!edit?.[key];
     return box;
   };
   const headphones = accessory('headphones', 'Headphones');
   const styluses = accessory('styluses', 'Styluses');
-  card.append(el('p', 'Class and subject appear on STARLORD. Choose a published class or TG, or type an activity. Leave out personal details.', 'muted'));
   const notes = el('textarea'), wrapper = el('label', 'Notes');
   Object.assign(notes, { rows: 2, maxLength: 300, value: edit?.notes || '' });
   wrapper.append(notes);
@@ -486,16 +493,17 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   error.setAttribute('role', 'alert');
   const submit = el('button', edit ? 'Save booking changes' : 'Confirm booking', 'primary');
   let start = null, requestId = crypto.randomUUID();
-  const queueButton = button('Add to batch', () => {
-    draw();
-    if (queueButton.disabled || !card.reportValidity()) return;
-    queue.push(values());
-    start = null;
-    requestId = crypto.randomUUID();
-    draw();
-  });
-  const toolbar = actions(button('Cancel', () => go('Home')), ...(!edit ? [queueButton] : []), submit);
-  card.append(info, error, toolbar, staged);
+  const toolbar = actions(button('Cancel', () => go('Home')), submit);
+  card.append(info, staged, error, toolbar);
+  // A range joins the batch only after the second endpoint. The initial
+  // dropdown values remain usable without silently adding a first booking.
+  let activeRange = null, untouched = true;
+  const hover = button('Clear selection', () => askClear(hover.range), 'range-clear');
+  hover.hidden = true;
+  hover.tabIndex = -1;
+  viewport.append(hover);
+  viewport.onpointerleave = viewport.onscroll = () => { hover.hidden = true; };
+  card.addEventListener('input', () => { requestId = crypto.randomUUID(); });
   const cart = () => carts.find(c => c.id === choice.value);
   function values() {
     return {
@@ -513,49 +521,140 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     catch (e) { error.textContent = e.message; }
     finally { card.inert = false; }
   }
+  function description(entry) {
+    const name = carts.find(c => c.id === entry.item).name;
+    return name + ' · ' + entry.date + ' · ' +
+      periodRange({from:clock(entry.startPeriod), to:clock(entry.endPeriod + 1)});
+  }
+  function loadRange(entry) {
+    activeRange = entry;
+    start = null;
+    if (!entry) return;
+    choice.value = entry.item;
+    date.value = entry.date;
+    from.value = clock(entry.startPeriod);
+    to.value = clock(entry.endPeriod + 1);
+    requested.value = entry.requested;
+    notes.value = entry.notes;
+  }
+  function askClear(entry) {
+    hover.hidden = true;
+    const dialog = el('dialog');
+    dialog.setAttribute('aria-label', 'Clear this selection?');
+    const keep = button('Keep', () => dialog.close());
+    const clear = button('Clear selection', () => {
+      dialog.close();
+      queue.splice(queue.indexOf(entry), 1);
+      if (entry === activeRange) loadRange(queue.at(-1));
+      requestId = crypto.randomUUID();
+      draw(entry.item + ':' + entry.startPeriod);
+    }, 'danger');
+    dialog.append(el('h2','Clear this selection?'), el('p', description(entry)), actions(keep, clear));
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  function offerClear(entry, cell) {
+    const box = cell.getBoundingClientRect(), wrap = viewport.getBoundingClientRect();
+    hover.range = entry;
+    hover.hidden = false;
+    hover.style.left = viewport.scrollLeft + Math.max(0, Math.min(box.left - wrap.left,
+      viewport.clientWidth - hover.offsetWidth)) + 'px';
+    hover.style.top = viewport.scrollTop + box.top - wrap.top - hover.offsetHeight + 2 + 'px';
+  }
   function renderQueue() {
     staged.replaceChildren();
-    if (!queue.length) return;
-    staged.append(el('h3', 'Pending bookings · ' + queue.length + ' of 12'),
-      el('p', 'Only the bookings listed below will be saved together.'));
-    queue.forEach((entry, i) => {
-      const row = el('article', null, 'loan-record');
-      const name = carts.find(c => c.id === entry.item).name;
-      row.append(el('strong', name + ' · ' + entry.date + ' · ' + periodRange({from:clock(entry.startPeriod), to:clock(entry.endPeriod + 1)})),
-        el('span', [entry.owner, entry.className, entry.subject, entry.requested + ' devices',
-          entry.headphones && 'Headphones', entry.styluses && 'Styluses', entry.overrideReason].filter(Boolean).join(' · ')),
-        button('Remove', () => { queue.splice(i, 1); requestId = crypto.randomUUID(); draw(); }));
+    if (edit || !queue.length) return;
+    for (const entry of queue) {
+      const row = el('div', null, 'selection-row');
+      const select = button(description(entry), () => {
+        loadRange(entry);
+        draw();
+        requested.focus();
+      });
+      select.setAttribute('aria-pressed', String(entry === activeRange));
+      const clear = button('Clear selection', () => askClear(entry));
+      clear.setAttribute('aria-label', 'Clear selection · ' + description(entry));
+      row.append(select, clear);
       staged.append(row);
-    });
-    staged.append(button('Confirm batch (' + queue.length + ')', () =>
-      send({ date: queue[0].date, owner: queue[0].owner, bookings: queue.slice() }), 'primary'));
+    }
+  }
+  function finish() {
+    if (!activeRange) {
+      if (queue.length >= 12) {
+        loadRange(queue.at(-1));
+        return;
+      }
+      activeRange = {};
+      queue.push(activeRange);
+    }
+    start = null;
+    untouched = false;
+    Object.assign(activeRange, values());
+  }
+  function selectSlot(c, t, cell, entry) {
+    if (entry && !edit) return askClear(entry);
+    requestId = crypto.randomUUID();
+    if (start !== null && c === cart()) {
+      from.value = clock(Math.min(t, start));
+      to.value = clock(Math.max(t, start) + 1);
+      finish();
+    } else {
+      if (!edit && queue.length >= 12) {
+        error.textContent = 'Clear a selection before adding another. A batch holds up to 12 bookings.';
+        return;
+      }
+      if (activeRange && !edit) {
+        if (!requested.reportValidity()) return;
+        activeRange = null;
+        notes.value = '';
+        requested.value = defaultCount(c);
+      } else if (requested.valueAsNumber === defaultCount(cart()) || requested.valueAsNumber > c.capacity) {
+        requested.value = defaultCount(c);
+      }
+      if (edit) { queue.length = 0; activeRange = null; }
+      untouched = false;
+      choice.value = c.id;
+      from.value = clock(t);
+      to.value = clock(t + 1);
+      start = t;
+    }
+    draw(cell.dataset.slot);
   }
   let updateLine;
   function draw(focusSlot) {
     checkDate();
     const current = cart(), x = period(from.value), y = period(to.value);
     requested.max = Math.min(200, current.capacity);
-    const active = bookings.filter(b => b.id !== edit?.id && b.date === date.value && ['Booked','Collected'].includes(b.status));
-    for (const row of queue) if (row.date === date.value)
-      active.push({ ...row, name: carts.find(c => c.id === row.item).name });
-    const clashes = (c, a, z, buffer = 0) => active.some(b =>
-      (b.items ? b.items.some(i => c.ids.has(i.id)) : c.name === b.name) &&
-        a < (b.endPeriod !== undefined ? b.endPeriod + 1 : period(b.to)) + buffer &&
-        z + buffer > (b.startPeriod ?? period(b.from)));
-    const invalid = !date.value || !from.value || !to.value || x >= y;
-    const overlap = !invalid && clashes(current, x, y);
-    const buffered = !invalid && !overlap && clashes(current, x, y, current.buffer);
+    hover.hidden = true;
+    const reserved = bookings.filter(b => b.id !== edit?.id && ['Booked','Collected'].includes(b.status));
+    function conflict(c, a, z, day, buffer, prior) {
+      const overlaps = (b, first, last) => b.date === day && a < last + buffer && z + buffer > first;
+      return reserved.some(b => b.items.some(i => c.ids.has(i.id)) && overlaps(b, period(b.from), period(b.to))) ||
+        prior.some(b => b.item === c.id && overlaps(b, b.startPeriod, b.endPeriod + 1));
+    }
     const admin = ctx.user.role === 'admin';
-    override.closest('label').hidden = override.disabled = !(buffered && admin);
+    const entries = untouched ? [values()] : queue;
+    let invalid = !date.value, overlap = false, buffered = false;
+    for (const [i, entry] of entries.entries()) {
+      const c = carts.find(c => c.id === entry.item);
+      const first = entry.startPeriod, last = entry.endPeriod + 1;
+      invalid ||= !entry.date || !(first < last);
+      const prior = entries.slice(0, i);
+      overlap ||= conflict(c, first, last, entry.date, 0, prior);
+      buffered ||= conflict(c, first, last, entry.date, c.buffer, prior);
+    }
+    override.closest('label').hidden = override.disabled = !(buffered && !overlap && admin);
     override.required = !override.disabled;
-    const late = Date.parse(date.value + 'T' + from.value + ':00+08:00') < Date.now();
+    const late = entries.some(e => Date.parse(e.date + 'T' + clock(e.startPeriod) + ':00+08:00') < Date.now());
     info.textContent = [current.location, current.capacity + ' devices', current.buffer + ' period buffer',
       'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
     error.textContent = invalid ? 'Choose a date and a valid period range.'
       : overlap ? 'This cart is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
-    submit.hidden = !!queue.length;
-    submit.disabled = invalid || overlap || (buffered && !admin);
-    queueButton.disabled = submit.disabled || queue.length >= 12;
+    progress.textContent = start !== null ? current.name + ' · Start P' + start + ' · Choose End' :
+      queue.length ? queue.length + (queue.length === 1 ? ' selection' : ' selections') + ' of 12' : '';
+    if (!edit) submit.textContent = queue.length > 1 ? 'Confirm batch (' + queue.length + ')' : 'Confirm booking';
+    submit.disabled = !!error.textContent || start !== null || !entries.length;
     const old = viewport.scrollLeft;
     schedule.replaceChildren(header);
     header.replaceChildren(el('strong', 'Cart', 'resource-name'));
@@ -574,25 +673,23 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
       name.append(el('small', c.deviceType || 'Type unspecified'));
       schedule.append(name);
       for (let t = 0; t < periodCount; t++) {
-        const selected = c === current && t < y && t + 1 > x;
-        const cell = button('', () => {
-          if (start !== null && c === current) {
-            from.value = clock(Math.min(t, start));
-            to.value = clock(Math.max(t, start) + 1);
-            start = null;
-          } else {
-            choice.value = c.id;
-            from.value = clock(t);
-            to.value = clock(t + 1);
-            start = t;
-          }
-          draw(cell.dataset.slot);
-        }, 'timetable-cell' + (selected ? ' selected' : '') + (selected && start === t ? ' start-selected' : ''));
+        const entry = queue.find(e => e.item === c.id && e.date === date.value &&
+          t >= e.startPeriod && t <= e.endPeriod);
+        const pending = start === t && c === current;
+        const selected = pending || !!entry;
+        const caption = pending ? 'Start' : !entry ? '' :
+          t === entry.startPeriod ? (t === entry.endPeriod ? 'Start\nEnd' : 'Start') : t === entry.endPeriod ? 'End' : '';
+        const cell = button(caption, () => selectSlot(c, t, cell, entry),
+          'timetable-cell' + (selected ? ' selected' : '') + (pending ? ' start-selected' : ''));
         cell.dataset.slot = c.id + ':' + t;
         cell.setAttribute('aria-label', c.name + ' · ' + clock(t));
-        cell.setAttribute('aria-description', 'P' + t + ' · ' + (c.deviceType || 'Type unspecified'));
+        cell.setAttribute('aria-description', 'P' + t + ' · ' + (c.deviceType || 'Type unspecified') +
+          (caption ? ' · ' + caption : ''));
         cell.setAttribute('aria-pressed', String(selected));
-        cell.disabled = clashes(c, t, t + 1, admin ? 0 : c.buffer);
+        if (entry && !edit) cell.onpointerenter = event => {
+          if (event.pointerType === 'mouse') offerClear(entry, cell);
+        };
+        cell.disabled = !selected && conflict(c, t, t+1, date.value, admin ? 0 : c.buffer, edit ? [] : queue);
         row.push(cell);
         if (!cell.disabled && (!tabStop || cell.dataset.slot === focusSlot)) tabStop = cell;
         cell.tabIndex = -1;
@@ -628,13 +725,43 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     }
     renderQueue();
   }
-  for (const field of [date, choice, from, to]) field.onchange = () => { start = null; draw(); };
+  for (const field of [requested, notes]) field.oninput = () => {
+    if (activeRange) {
+      activeRange.requested = requested.valueAsNumber;
+      activeRange.notes = notes.value.trim();
+    }
+  };
+  date.onchange = () => {
+    if (edit) finish();
+    else {
+      if (activeRange) {
+        notes.value = '';
+        requested.value = defaultCount(cart());
+      }
+      activeRange = null;
+      start = null;
+    }
+    draw();
+  };
+  for (const field of [choice, from, to]) field.onchange = () => {
+    if (field === choice && !edit) requested.value = defaultCount(cart());
+    finish();
+    draw();
+  };
   card.onsubmit = async event => {
     event.preventDefault();
     draw();
-    if (submit.disabled || queue.length || !card.reportValidity()) return;
-    await send({ ...values(), ...(edit && { id: edit.id }) });
+    if (submit.disabled || !card.reportValidity()) return;
+    const shared = values();
+    const rows = untouched ? [shared] : queue.map(entry => ({
+      ...entry, owner: shared.owner, className: shared.className, subject: shared.subject,
+      headphones: shared.headphones, styluses: shared.styluses,
+      overrideReason: shared.overrideReason,
+    }));
+    await send(rows.length > 1 ? {date:rows[0].date, owner:shared.owner, bookings:rows}
+      : {...rows[0], ...(edit && {id:edit.id})});
   };
+  if (edit) finish();
   draw();
   return {destroy: watchClock(() => { checkDate(); updateLine(); })};
 }

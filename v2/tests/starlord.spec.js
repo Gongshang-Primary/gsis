@@ -103,3 +103,38 @@ test('Device thumbnails distinguish all four types and unknown equipment', async
     await expect.poll(()=>img.evaluate(el=>el.naturalWidth)).toBeGreaterThan(0);
   }
 });
+
+test('STARLORD renders embedded JPEGs for current and returned equipment and ignores external images',async ({page}) => {
+  const epochStart = Date.parse('2027-01-08T09:00:00+08:00');
+  await page.clock.setFixedTime(new Date(epochStart + 60000));
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#134f84';
+    ctx.fillRect(0,0,240,160);
+    return canvas.toDataURL('image/jpeg');
+  });
+  const attachments = [jpeg, jpeg, 'https://example.invalid/external.jpg',
+    'data:image/png;base64,AA==', 'data:image/jpeg;base64,/9j/' + 'A'.repeat(32768)];
+  const bookings = attachments.map((thumbnail,i) => ({
+    thumbnail, deviceType:'Test Slate ' + i, resource:'Cart ' + i, reference:'Loan ' + i,
+    epochStart, epochEnd:epochStart + 3600000, startTime:'9:00 AM', endTime:'10:00 AM',
+    movementState:i === 1 ? 'Returned' : 'Booked', requestedQuantity:1,
+  }));
+  const external = [];
+  await page.route('https://example.invalid/**',route => {
+    external.push(route.request().url());
+    return route.abort();
+  });
+  await page.route('**/api/board',route => route.fulfill({json:{ok:true,date:'2027-01-08',bookings}}));
+  await page.goto('/v2/starlord/');
+  for (const i of bookings.keys()) {
+    const root = page.locator(i === 1 ? '.past-card' : '.tile.now');
+    const img = root.getByAltText('Test Slate ' + i,{exact:true});
+    await expect(img).toHaveAttribute('src',i < 2 ? jpeg : 'device-unspecified.svg');
+    await expect.poll(() => img.evaluate(node => node.naturalWidth)).toBeGreaterThan(0);
+  }
+  expect(external).toEqual([]);
+});

@@ -95,8 +95,39 @@ export function mount(root, ctx) {
   };
   let tab = 'Book a venue',
     date = today(),
+    clockDay = date,
+    followToday = true,
+    timeEdited = false,
     from = '08:00',
     to = '09:00';
+  const dayNotice = el('p', '', 'error');
+  dayNotice.setAttribute('role', 'status');
+  function warnIfPast(notice, value) {
+    const day = today();
+    const message = value && value < day
+      ? 'Today is ' + day + ' in Singapore. Check the earlier booking date before saving.' : '';
+    notice.hidden = !message;
+    if (notice.textContent !== message) notice.textContent = message;
+  }
+  let refreshGrid, refreshDialog;
+  function checkDay() {
+    const day = today();
+    if (day === clockDay) return;
+    if (refreshDialog) refreshDialog();
+    const focus = document.activeElement;
+    if (document.querySelector('dialog[open]') ||
+        (root.contains(focus) && focus.matches('input[type=date],input[type=time]'))) return;
+    clockDay = day;
+    // Keep deliberate dates and work in progress. An untouched page follows Singapore today.
+    const advance = followToday && !chosen && !purpose && !repeating && !timeEdited;
+    if (advance) {
+      date = day;
+      refreshGrid?.(day, true);
+    }
+    warnIfPast(dayNotice, date);
+    if ((tab === 'Room dashboard' && advance) ||
+        (tab === 'My bookings' && ['Upcoming', 'Past'].includes(mine))) draw();
+  }
   const rooms = () => [...(ctx.data.rooms || [])].sort(roomOrder);
   let register = new Map();
   const room = (id) => register.get(id);
@@ -183,8 +214,9 @@ export function mount(root, ctx) {
     if (manager && regular) fields.push(['owner', 'Booked for', 'email', { required: true }]);
     if (!b)
       fields.push(['repeat', 'Number of weekly occurrences', 'number', { min: 1, max: 52, required: true }]);
-    const initial = b || { room: r?.id, date, from, to, repeat: 1, size: 0, owner: ctx.user.email, ...draft };
-    form(
+    const fresh = !draft && followToday && tab !== 'Room dashboard';
+    const initial = b || { room: r?.id, date: fresh ? today() : date, from, to, repeat: 1, size: 0, owner: ctx.user.email, ...draft };
+    const inputs = form(
       b ? 'Amend ' + kind.toLowerCase() : regular ? 'Book venue' : 'Add ' + kind.toLowerCase(),
       fields,
       initial,
@@ -215,7 +247,9 @@ export function mount(root, ctx) {
           },
           manager ? 'Booking saved.' : 'Submitted for approval.',
           () => {
+            if (date !== v.date) followToday = v.date === today();
             date = v.date;
+            timeEdited = false;
             anchor = null;
             chosen = '';
             if (draft) {
@@ -228,6 +262,15 @@ export function mount(root, ctx) {
       },
       manager ? 'Save' : 'Request approval',
     );
+    const notice = dayNotice.cloneNode(false);
+    inputs.date.closest('label').after(notice);
+    refreshDialog = () => warnIfPast(notice, inputs.date.value);
+    inputs.date.addEventListener('input', refreshDialog);
+    inputs.date.closest('dialog').addEventListener('close', () => {
+      refreshDialog = null;
+      checkDay();
+    }, { once: true });
+    refreshDialog();
   }
   function decide(b, status, series = false) {
     const verb = { Confirmed: 'Approve', Cancelled: 'Cancel', Declined: 'Decline' }[status];
@@ -264,8 +307,10 @@ export function mount(root, ctx) {
     );
     // Preserve focus, filter and scroll position. Only replace the state of
     // affected slots when changing day, not thousands of controls.
-    function changeDate(value) {
+    function changeDate(value, follow = false) {
+      followToday = follow;
       date = picker.value = value;
+      warnIfPast(dayNotice, date);
       anchor = null;
       chosen = venue.value = '';
       setDay();
@@ -276,6 +321,7 @@ export function mount(root, ctx) {
       reflect();
       updateNow();
     }
+    intro.append(dayNotice);
     heading.append(intro);
     card.append(heading);
     if (!visible.length) {
@@ -283,10 +329,12 @@ export function mount(root, ctx) {
       return card;
     }
     const picker = bookingDate('Booking date', () => date, changeDate);
-    heading.append(button('Today', () => changeDate(today())));
+    refreshGrid = changeDate;
+    heading.append(button('Today', () => changeDate(today(), true)));
     const tools = el('div', null, 'toolbar');
     const venue = pick('Venue', [['', 'All rooms'], ...roomOptions()], chosen, (id) => {
-      chosen = id;
+      checkDay();
+      chosen = venue.value = id;
       anchor = null;
       if (id) {
         query = search.value = '';
@@ -358,8 +406,15 @@ export function mount(root, ctx) {
     function filter() {
       for (const r of visible) rows.get(r.id).hidden = !matchesRoom(r, query);
       matches.hidden = visible.some((r) => !rows.get(r.id).hidden);
+      if (chosen && rows.get(chosen)?.hidden) {
+        chosen = venue.value = '';
+        anchor = null;
+        reflect();
+      }
     }
     function choose(r, i) {
+      checkDay();
+      if (reason(r, slots[i].from, slots[i].to)) return;
       let first = i,
         last = i;
       if (chosen === r.id && anchor !== null) {
@@ -445,11 +500,13 @@ export function mount(root, ctx) {
     };
     const repeatField = field('Weeks', weeks);
     const start = knob('Start time', from, (v) => {
+      timeEdited = true;
       from = v;
       anchor = null;
       reflect();
     });
     const end = knob('End time', to, (v) => {
+      timeEdited = true;
       to = v;
       anchor = null;
       reflect();
@@ -668,6 +725,8 @@ export function mount(root, ctx) {
   function draw() {
     cleanup();
     cleanup = () => {};
+    refreshGrid = null;
+    warnIfPast(dayNotice, date);
     const dates = ctx.data.bookings || [];
     const visible = rooms();
     register = new Map(visible.map((r) => [r.id, r]));
@@ -772,8 +831,10 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'Room dashboard') {
+      board.tabs.append(dayNotice);
       tools.append(
         button('‹', () => {
+          followToday = false;
           date = plusDays(date, -1);
           draw();
         }),
@@ -781,25 +842,30 @@ export function mount(root, ctx) {
           'Date',
           () => date,
           (v) => {
+            followToday = false;
             date = v;
             draw();
           },
         ),
         button('›', () => {
+          followToday = false;
           date = plusDays(date, 1);
           draw();
         }),
         button('Today', () => {
+          followToday = true;
           date = today();
           draw();
         }),
         el('span', 'From'),
         knob('From', from, (v) => {
+          timeEdited = true;
           from = v;
           draw();
         }),
         el('span', 'to'),
         knob('To', to, (v) => {
+          timeEdited = true;
           to = v;
           draw();
         }),
@@ -950,8 +1016,12 @@ export function mount(root, ctx) {
     ]);
   }
   draw();
+  const dayTimer = setInterval(checkDay, 15000);
+  document.addEventListener('visibilitychange', checkDay);
   return {
     destroy() {
+      clearInterval(dayTimer);
+      document.removeEventListener('visibilitychange', checkDay);
       cleanup();
       board.destroy();
       root.classList.remove('venue-board');

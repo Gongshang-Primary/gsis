@@ -72,7 +72,7 @@ function clear(message) {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   $('#account').hidden = $('#refresh').hidden = $('#menu').disabled = true;
   $('#account').textContent = $('#plan').textContent = '';
-  $('#path').textContent = 'GSiS › Contacts';
+  $('#trail').textContent = ' › Contacts';
   $('nav').replaceChildren();
   $('.contact-heading').hidden = true;
   status(message);
@@ -99,7 +99,7 @@ function show(next) {
   view = allowed.includes(next) ? next : 'directory';
   const title = labels[view];
   document.title = title + ' · GSiS Contacts';
-  $('#path').textContent = 'GSiS › Contacts › ' + title;
+  $('#trail').textContent = ' › Contacts › ' + title;
   $('.contact-heading').hidden = false;
   $('h1').textContent = title;
   $('#menu').disabled = $('#account').hidden = $('#refresh').hidden = false;

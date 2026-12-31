@@ -182,7 +182,7 @@ try {
   const lordLogin = await challenge(lordPath, staff);
   assert.equal(lordLogin.endpoint, lordPath + 'api/login');
   assert.match(lordLogin.html, /Gongshang teachers/);
-  assert.doesNotMatch(lordLogin.html, /<a href="\/v2\/">Staff workspace<\/a>/);
+  assert.match(lordLogin.html, /<header><a href="\/">GSiS<\/a> LORD/);
   assert.equal(await (await get(lordPath + 'adhoc')).text(), '/lord-adhoc');
   const lordUser = await signIn(lordPath, staff);
   assert.equal(await (await get(lordPath, lordUser)).text(), '/suite');

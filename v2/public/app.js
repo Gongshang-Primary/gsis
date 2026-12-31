@@ -256,6 +256,13 @@ function notice(msg = '') {
   get('notice').textContent = msg;
   get('notice').hidden = !msg;
 }
+function canLeave() {
+  return !view?.dirty?.() || confirm('Leave this page? Your private draft will remain in this tab.');
+}
+document.querySelector('#path a').addEventListener('click', (event) => {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !canLeave())
+    event.preventDefault();
+});
 function navigate(next) {
   if (page === next) {
     menu.close();
@@ -266,12 +273,7 @@ function navigate(next) {
     menu.close();
     return;
   }
-  if (
-    page !== next &&
-    view?.dirty?.() &&
-    !confirm('Leave this page? Your private draft will remain in this tab.')
-  )
-    return;
+  if (!canLeave()) return;
   page = next;
   menu.close();
   notice();
@@ -390,7 +392,7 @@ function render() {
   if (!reader) refreshPending();
   root.replaceChildren();
   get('plan').textContent = ctx.plan?.name || '';
-  get('path').textContent = ['GSiS', 'Deploy', ...paths[page]].join('  ›  ');
+  get('trail').textContent = ' › ' + ['Deploy', ...paths[page]].join(' › ');
   document.querySelector('h1').textContent = assignmentPages[page] ?? page;
   document.title = (assignmentPages[page] ?? page) + ' · GSiS Deploy';
   if (reader && page === 'Published plan') {

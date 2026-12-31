@@ -35,14 +35,14 @@ export function modal(title, wide = false) {
     add(wrapper);
     return input;
   }
-  function submit(label, fn) {
-    cancel.textContent = 'Cancel';
+  function submit(label, fn, cancelLabel = 'Cancel') {
+    cancel.textContent = cancelLabel;
     const send = el('button', label, 'primary');
     actions.append(send);
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (send.disabled) return;
-      send.disabled = cancel.disabled = true;
+      for (const control of actions.children) control.disabled = true;
       dialog.oncancel = (e) => e.preventDefault();
       try {
         await fn();
@@ -50,12 +50,12 @@ export function modal(title, wide = false) {
       } catch (err) {
         error.textContent = err.message;
       } finally {
-        send.disabled = cancel.disabled = false;
+        for (const control of actions.children) control.disabled = false;
         dialog.oncancel = null;
       }
     };
   }
-  return { add, close, field, submit, error, show: () => dialog.showModal() };
+  return { add, close, field, submit, error, actions, show: () => dialog.showModal() };
 }
 
 export function alias(email) {
