@@ -69,7 +69,7 @@ const calendar = {
         'In Events and Weekly view, an orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'In Events or Weekly view, use Find date or event. Enter a date such as 20/03, a month and year, or a full date. You can also enter part of an event name or a tag such as [HBL]. Upper and lower case both work.',
-        'Events shows matching dates. Weekly view shows the whole week for each match. Select Clear to see the other dates again.',
+        'Events shows matching dates. Weekly view shows the whole week for each match. Both views bring the first matching event into view. Keep typing to narrow the results. Select Clear to see the other dates again.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
     chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Menu › Year setup',

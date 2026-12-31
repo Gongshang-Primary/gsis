@@ -957,3 +957,33 @@ test('Find date or event matches tagged titles and spans while Weekly retains fu
   assert.equal(await rows.count(),365);
   assert.deepEqual(errors, []);
 });
+
+test('A phone search reveals a late event in a busy day without moving focus', async t => {
+  const data = weeklyFixture();
+  const day = data.years[2027];
+  day.events = Array.from({length:12}, (_, i) => ({
+    ...day.events[0], id: crypto.randomUUID(), start:'2027-01-10', end:'2027-01-10',
+    title: i === 11 ? 'Student review' : 'Early meeting ' + i,
+    from: (i + 7).toString().padStart(2,'0') + ':00', to: (i + 7).toString().padStart(2,'0') + ':30'
+  }));
+  const {page, fill, errors} = await boot('calendar', t, data, 'admin', '2027-01-04T01:00:00Z', true);
+  await page.setViewportSize({width:320,height:680});
+  for (const view of ['Weekly view','Events']) {
+    await calendarView(page, view);
+    await fill('Find date or event','');
+    await fill('Find date or event','Student review');
+    const status = await page.locator('.cal-found-event').evaluate(node => {
+      const sheet = node.closest('.sheet-scroll');
+      const area = sheet.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const pinned = node.closest('tr').querySelector('.sheet-pin');
+      return {
+        visible: box.bottom <= area.bottom + 1 && box.top >= sheet.querySelector('thead').getBoundingClientRect().bottom - 1 &&
+          box.left >= (pinned?.getBoundingClientRect().right ?? area.left) - 1 && box.right <= area.right + 1,
+        stillTyping: document.activeElement.type === 'search',
+      };
+    });
+    assert.deepEqual(status, {visible:true,stillTyping:true},view);
+  }
+  assert.deepEqual(errors, []);
+});
