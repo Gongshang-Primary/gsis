@@ -1276,7 +1276,26 @@ export function mount(root, ctx) {
       return availability(ui, day, cap);
     }
     const rows = display(day, s);
-    if (tab === 'Class view') return classView(ui, rows, row => {
+    // The planning pane can show a single period or teacher. Always capture
+    // the complete working day before loading Excel or switching dates.
+    const dayUi = {...ui,render: (name,list,columns,options) =>
+      ui.render(name+' '+day.date,list,columns,{...options,exportLabel:'Export table'})};
+    if (offline || canPublish()) {
+      const download = button('Export day to Excel', async () => {
+        download.disabled = true;
+        try {
+          const {exportReliefDay} = await import('./roster-day-excel.js');
+          await exportReliefDay({date:day.date,rows,offline});
+        } catch (error) {
+          ctx.status('Excel download failed. '+error.message);
+        } finally {
+          download.disabled = false;
+        }
+      });
+      download.title = 'All relief for '+day.date+', including teachers and classes outside this view';
+      ui.tools.append(download);
+    }
+    if (tab === 'Class view') return classView(dayUi, rows, row => {
       const demand = s.demands.find(d => d.id === row.id);
       Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });
       go('Relief');
@@ -1353,12 +1372,12 @@ export function mount(root, ctx) {
       const notice = lseNotices(ctx, day);
       if (notice) ui.tools.append(notice);
       notifySummary(ui, rows, ctx.data.published?.[date]);
-      ui.render('Daily Notify', rows, reportColumns.slice(0, 7));
+      dayUi.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {
-      if (offline) ui.render('Relief', rows, reportColumns);
+      if (offline) dayUi.render('Relief', rows, reportColumns);
       else
         planner({
-          ui,
+          ui:dayUi,
           day,
           rows,
           reportColumns,

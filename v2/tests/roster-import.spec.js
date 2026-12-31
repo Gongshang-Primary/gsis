@@ -17,7 +17,24 @@ const html = Buffer.from('<table><tr><th></th>' + days.map(day => '<th colspan="
   '</tr><tr><td>Music<br>4A<br>Room</td>' + '<td></td>'.repeat(9) +
   '</tr><tr><td>Old Name</td><td>Math<br>5A<br>Lab<br>G1</td>' + '<td></td>'.repeat(9) + '</tr></table>');
 
-async function workbook() {
+// The original EduPage .xls is quoted printable HTML. Each lesson is one
+// cell, with breaks even for empty fields. Odd and Even share a single table.
+function teachersSummary(rows, alternate, time = '07:00–08:00') {
+  const headings = alternate ? ['Odd','Even'].flatMap(week => days.map(day => week + ' - ' + day)) : days;
+  const periods = Array.from({length:17}, (_,p) => '<td>' + p + '</td>').join('');
+  const lesson = fields => [...fields,...(rows === 5 ? [time] : [])].join('<br>');
+  const first = headings.map(day => '<td colspan="2">' +
+    lesson([day.startsWith('Even') ? 'Science' : 'Music','4A','Hall','G1']) + '</td>' + '<td></td>'.repeat(15));
+  const last = headings.map(() => '<td></td>'.repeat(16) + '<td>' + lesson(['Art','5A','','G2']) + '</td>');
+  const content = '<table><tr><th></th>' + headings.map(day => '<th colspan="17">' + day + '</th>').join('') +
+    '</tr><tr><th>Teacher</th>' + periods.repeat(headings.length) +
+    '</tr><tr><td>One</td>' + first.join('') + '</tr><tr><td>Two</td>' + last.join('') + '</tr></table>';
+  const body = content.replaceAll('=', '=3D').replaceAll('–', '=E2=80=93').replaceAll('Music', 'Mu=\r\nsic');
+  return {name:'Teachers.xls',mimeType:'application/vnd.ms-excel',buffer:Buffer.from(
+    'Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n' + body)};
+}
+
+async function workbook(rows) {
   const zip = new JSZip();
   zip.file('xl/workbook.xml', '<workbook xmlns:r="urn:rel"><sheets><sheet name="Odd Week" r:id="odd"/>' +
     '<sheet name="Even Week" r:id="even"/></sheets></workbook>');
@@ -26,9 +43,13 @@ async function workbook() {
   const cell = (ref, text) => '<c r="' + ref + '" t="inlineStr"><is><t>' + text + '</t></is></c>';
   for (const [week, lesson] of [['odd', 'Music'], ['even','Art']]) {
     const row = (n, values) => '<row>' + values.map((value, i) => cell('ABCDEF'[i] + n, value)).join('') + '</row>';
+    const fields = [lesson,'4A','Hall','G1','7:00 am - 7:30 am'];
+    const teacher = rows ? fields.slice(0,rows).map((field,i) => row(i+3,[i ? '' : 'One',field])).join('') :
+      row(3,['One',lesson + '\n4A\nHall']);
+    const merge = rows ? '<mergeCells><mergeCell ref="A3:A' + (2+rows) + '"/></mergeCells>' : '';
     zip.file('xl/' + week + '.xml', '<worksheet><sheetData>' +
       row(1,['Teacher', ...days]) + row(2,['Teacher',0,0,0,0,0]) +
-      row(3,['One', lesson + '\n4A\nHall']) + '</sheetData></worksheet>');
+      teacher + '</sheetData>' + merge + '</worksheet>');
   }
   return zip.generateAsync({type:'nodebuffer'});
 }
@@ -65,7 +86,7 @@ async function baseline(page) {
         'mount(document.querySelector("main"),ctx);</script>',
     });
     if (pathname === '/favicon.ico') return route.fulfill({status:204});
-    const file = pathname.startsWith('/roster-asc-')
+    const file = /^\/roster-asc-(?:jszip\.min|converter|roster-model)\.js$/.test(pathname)
       ? '../../roster-update/public/' + pathname.slice('/roster-asc-'.length) : '../public' + pathname;
     const body = await readFile(new URL(file, import.meta.url));
     return route.fulfill({body, contentType: pathname.endsWith('.js') ? 'text/javascript' :
@@ -77,6 +98,83 @@ async function baseline(page) {
   const dialog = page.getByRole('dialog', {name:'Import aSc timetable'});
   return {dialog, click, saves, errors, file:dialog.getByLabel('Teachers Summary')};
 }
+
+test('The aSc guide shows the school export settings and the legacy four row option before upload', async ({page}) => {
+  const {dialog,saves,errors} = await baseline(page);
+  const guide = dialog.locator('details.asc-guide');
+  await guide.getByText('How to export from aSc / EduPage').click();
+  await expect(guide.locator('ol ol > li')).toHaveText(['Subject','Class','Classroom','Group','Time']);
+  await expect(guide).toContainText(/gsps\.edupage\.org.*Timetable online.*Export.*XLS.*Summary timetable of teachers.*Change.*Background Color.*dash.*\.xls/s);
+  await expect(guide.locator('p')).toContainText(/four row.*omit Time.*period numbers/);
+  expect(saves).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const rows of [4,5]) {
+  for (const week of ['single','odd','even']) {
+    test('Native aSc .xls imports ' + rows + ' rows for the ' + week + ' week', async ({page}) => {
+      const {dialog,click,saves,errors,file} = await baseline(page);
+      await file.setInputFiles(teachersSummary(rows,week !== 'single'));
+      await expect(dialog.getByRole('status').filter({hasText:'P0 to P16'})).toContainText(
+        rows === 5 ? '5 rows with Time' : '4 rows');
+      const which = dialog.getByLabel('Timetable week');
+      if (week !== 'single') {
+        await expect(which).toHaveValue('');
+        await which.selectOption(week);
+      }
+      await expect(which).toHaveValue(week);
+      await click('Match identical names');
+      await click('Preview lessons');
+      const subject = week === 'even' ? 'Science' : 'Music';
+      await expect(dialog.getByRole('cell',{name:subject,exact:true})).toBeVisible();
+      await expect(dialog.getByRole('cell',{name:'5A · G2'})).toBeVisible();
+      expect(saves).toEqual([]);
+      await dialog.getByRole('checkbox',{name:/I checked/}).check();
+      await click('Save timetable');
+      await expect(dialog).toHaveCount(0);
+      expect(saves).toHaveLength(1);
+      const command = saves[0].importBaseline;
+      expect(command).toMatchObject({date,week,staffIds:['id1','id2']});
+      expect(command.lessons).toEqual([
+        {id:expect.any(String),subject,className:'4A · G1',venue:'Hall',periods:'0-1',teachers:['id1']},
+        {id:expect.any(String),subject:'Art',className:'5A · G2',venue:'',periods:'16',teachers:['id2']},
+      ]);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('Excel accepts a ' + rows + ' row teacher block with a merged name on both week sheets', async ({page}) => {
+    const {dialog,click,saves,errors,file} = await baseline(page);
+    await file.setInputFiles({name:'Teachers.xlsx',mimeType:'application/octet-stream',buffer:await workbook(rows)});
+    await dialog.getByLabel('Timetable week').selectOption('even');
+    await click('Match identical names');
+    await click('Preview lessons');
+    await dialog.getByRole('checkbox',{name:/I checked/}).check();
+    await click('Save timetable');
+    await expect(dialog).toHaveCount(0);
+    expect(saves).toHaveLength(1);
+    expect(saves[0].importBaseline.lessons).toEqual([
+      {id:expect.any(String),subject:'Art',className:'4A · G1',venue:'Hall',periods:'0',teachers:['id1']},
+    ]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('An unexpected fifth field blocks import and clears the previous confirmation', async ({page}) => {
+  const {dialog,click,saves,errors,file} = await baseline(page);
+  await file.setInputFiles(teachersSummary(4,false));
+  await click('Match identical names');
+  await click('Preview lessons');
+  const check = dialog.getByRole('checkbox',{name:/I checked/});
+  await check.check();
+  await file.setInputFiles(teachersSummary(5,false,'Extra group'));
+  await expect(dialog.getByRole('alert')).toContainText(/ambiguous lesson rows/i);
+  await expect(check).toHaveCount(0);
+  await click('Save timetable');
+  await expect(dialog.getByRole('alert')).toContainText('Preview the timetable');
+  expect(saves).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 test('aSc HTML export requires clash selection, explicit identity and dated confirmation before one save', async ({page}) => {
   const {dialog, click, saves, errors, file} = await baseline(page);

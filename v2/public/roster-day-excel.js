@@ -1,0 +1,133 @@
+// Accept a single, already authorised date. The exporter has no baseline,
+// history, directory or network data source. ExcelJS is bundled offline.
+import { excelLibrary } from './excel.js';
+import { periods } from './suite-roster-policy.js';
+
+const order = new Intl.Collator('en-SG',{numeric:true});
+function checkDate(date,rows) {
+  if (typeof date!=='string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date ||
+      rows.some(row=>row.date!=null && row.date!==date))
+    throw Error('Choose one valid date for this workbook.');
+}
+const words = (...fields) => fields.filter(Boolean).join(' · ');
+const cell = (group,name,period,text) => {
+  if (!name) return;
+  if (!group.has(name)) group.set(name,new Map());
+  const cells=group.get(name);
+  if (!cells.has(period)) cells.set(period,[]);
+  cells.get(period).push(text);
+};
+function grid(name,label,date,group,last) {
+  const numbers=Array.from({length:last+1},(_,i)=>i);
+  return {name,headers:['Date',label,...numbers.map(n=>'P'+n)],
+    widths:[15,26,...numbers.map(()=>22)],
+    rows:[...group.keys()].sort(order.compare).map(key=>[date,key,...numbers.map(n=>
+      (group.get(key).get(n)||[]).join('\n'))])};
+}
+const sorted=(a,b)=>a[1]-b[1] || order.compare(a[2],b[2]);
+
+export function staplerSheets({date,staff,lessons}) {
+  checkDate(date,lessons);
+  const names=new Map(staff.map(({id,name})=>[id,name]));
+  const teachers=new Map(staff.map(({name})=>[name,new Map()]));
+  const classes=new Map(), rows=[];
+  let last=0;
+  for(const l of lessons) {
+    const people=l.teachers.map(id=>names.get(id));
+    if(!people.length || people.some(name=>!name)) throw Error('Check the teacher for each lesson.');
+    const team=people.join(', ');
+    const flag=l.suspended?'Suspended':'';
+    for (const p of periods(l.periods,false)) {
+      last=Math.max(last,p);
+      rows.push([date,p,l.className,l.subject,l.venue||'',team,flag||'Active']);
+      for (const name of people)
+        cell(teachers,name,p,words(flag,l.className,l.subject,l.venue));
+      cell(classes,l.className,p,words(flag,l.subject,team,l.venue));
+    }
+  }
+  return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
+    widths:[15,10,22,20,19,35,16],rows:rows.sort(sorted)},
+    grid('Teachers','Teacher',date,teachers,last),grid('Classes','Class / TG',date,classes,last)];
+}
+
+export function reliefSheets({date,rows}) {
+  checkDate(date,rows);
+  const teachers=new Map(), classes=new Map(), absent=new Map(), list=[];
+  let last=0;
+  for (const row of rows) {
+    const p=row.period;
+    if (!Number.isInteger(p) || p<0 || p>39) throw Error('Check the relief periods.');
+    last=Math.max(last,p);
+    const flag=row.cover ? row.charge===0 ? 'Combined' : row.origin : row.origin==='No relief' ? 'No relief':'Unfilled';
+    const count=row.cover && row.charge!==0 ? 1:0;
+    list.push([date,p,row.className,row.subject,row.venue||'',row.absent||'',row.cover||'',flag,count]);
+    const cover=words(row.cover,flag);
+    cell(teachers,row.cover,p,words(row.className,row.subject,row.venue,row.absent && 'for '+row.absent,flag));
+    cell(classes,row.className,p,words(row.subject,row.venue,row.absent && 'for '+row.absent,cover));
+    cell(absent,row.absent,p,words(row.className,row.subject,row.venue,cover));
+  }
+  return [{name:'Relief',headers:['Date','Period','Class / TG','Subject','Room','Absent teacher','Relief teacher','Status','R charged'],
+    widths:[15,10,22,19,18,28,28,16,13],rows:list.sort(sorted)},
+    grid('Relief teachers','Teacher',date,teachers,last),grid('Classes','Class / TG',date,classes,last),
+    grid('Absent teachers','Absent teacher',date,absent,last)];
+}
+
+async function download(kind,date,sheets,state) {
+  const ExcelJS=await excelLibrary();
+  const book=new ExcelJS.Workbook();
+  book.creator='GSiS';
+  book.title=kind+' '+date;
+  for (const {name,headers,widths,rows} of sheets) {
+    const sheet=book.addWorksheet(name,{
+      views:[{state:'frozen',xSplit:2,ySplit:2}],
+      pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:2'},
+    });
+    sheet.columns=widths.map(width=>({width}));
+    sheet.mergeCells(1,1,1,headers.length);
+    const heading=sheet.getCell(1,1);
+    heading.value=words('GSiS '+kind,date,name,state);
+    heading.font={size:14,bold:true,color:{argb:'FFFFFFFF'}};
+    heading.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF10344B'}};
+    heading.alignment={vertical:'middle',indent:1};
+    sheet.getRow(1).height=30;
+    const line=sheet.addRow(headers);
+    line.height=22;
+    line.eachCell(c=>{
+      c.font={bold:true,color:{argb:'FFFFFFFF'}};
+      c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF076860'}};
+      c.alignment={vertical:'middle',indent:1};
+    });
+    for (const values of rows) {
+      // Only scalar values enter Excel. Never interpret uploaded text as a formula.
+      const row=sheet.addRow(values.map(v=>typeof v==='number'?v:String(v??'')));
+      let height=1;
+      row.eachCell((c,i)=>{
+        c.alignment={wrapText:true,vertical:'middle'};
+        const lines=String(c.value??'').split('\n');
+        height=Math.max(height,lines.reduce((n,s)=>n+Math.max(1,Math.ceil(s.length/(widths[i-1]-2))),0));
+        const warning=['Unfilled','Suspended'].includes(c.value);
+        if (warning || row.number%2===0)
+          c.fill={type:'pattern',pattern:'solid',fgColor:{argb:warning?'FFFFE4BC':'FFEAF4F6'}};
+      });
+      row.height=Math.min(405,7+height*15);
+    }
+    sheet.autoFilter={from:{row:2,column:1},to:{row:2,column:headers.length}};
+  }
+  const blob=new Blob([await book.xlsx.writeBuffer()],{
+    type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='GSiS '+kind+' '+date+'.xlsx';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+export async function exportStaplerDay(input) {
+  const state=input.dirty ? 'Unsaved draft' : Number.isSafeInteger(input.version) && input.version>0 ?
+    'Version '+input.version : 'Working copy';
+  return download('STAPLER',input.date,staplerSheets(input),state);
+}
+export async function exportReliefDay(input) {
+  return download('Relief',input.date,reliefSheets(input),input.offline?'Offline copy':'Working copy');
+}

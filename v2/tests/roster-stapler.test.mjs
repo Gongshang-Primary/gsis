@@ -42,7 +42,9 @@ function fixture(t) {
   writeRoster(sql,data);
   const call=(user,action='read',extra={},at=now,revision=1)=>
     transaction(()=>stapler(sql,user,{date,action,...extra},revision,at));
-  const acquire=(user=officer,version=0,revision=1,at=now)=>call(user,'acquire',{version,revision},at,revision);
+  const acquire=(user=officer,version=0,revision=1,at=now)=>call(user,'acquire',{version,revision,
+    ...(!sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_versions'").length ||
+      !sql.exec('SELECT 1 FROM stapler_versions WHERE day=?',date).length ? {copyLessons:true} : {})},at,revision);
   const activate=(user,command,source=data,revision=1,at=now)=>transaction(()=>{
     const next=applyStapler(sql,source,user,command,revision,at);
     writeRoster(sql,next);
@@ -110,7 +112,7 @@ test('One tab per date. Expired, replaced or released tokens cannot write or unl
   assert.notEqual(a.token,b.token);
   for (const action of ['save','release','renew','confirm','validate','revert'])
     assert.throws(()=>f.call(officer,action,{...old,lessons:a.lessons},at),conflict);
-  assert.throws(()=>f.call(officer,'save',{...command(b),lessons:b.lessons},at,2),conflict);
+  assert.throws(()=>f.call(officer,'save',{...command(b),version:1,lessons:b.lessons},at,2),conflict);
   f.call(officer,'release',command(b),at);
   assert.throws(()=>f.call(officer,'renew',command(b),at),conflict);
   assert.equal(f.acquire(admin,0,2,at).lock.owner,admin.email);
@@ -154,11 +156,19 @@ test('Validate before saving. No hidden fields, unknown teachers, clashes or sta
   const edited=structuredClone(f.data);
   edited.days[date].lessons[0].venue='New venue';
   writeRoster(f.sql,edited);
-  assert.equal(f.call(officer).stale,true);
-  assert.throws(()=>f.call(officer,'confirm',{...command(saved,start.token),revision:2},now,2),conflict);
-  const reviewed=f.call(officer,'save',{...command(saved,start.token),revision:2,lessons:next},now,2);
-  assert.equal(reviewed.stale,false);
-  assert.equal(reviewed.baseline[0].venue,'New venue');
+  const frozen=f.call(officer);
+  assert.equal(frozen.startLessons[0].venue,'Hall');
+  assert.deepEqual(frozen.lessons,next);
+  // A new operational revision cannot mutate or stall a saved plan.
+  const confirmed=f.call(officer,'confirm',command(saved,start.token),now,2);
+  assert.equal(confirmed.confirmedVersion,2);
+  assert.equal(confirmed.revision,2);
+  assert.equal(confirmed.startLessons[0].venue,'Hall');
+  assert.equal(confirmed.operational[0].venue,'New venue');
+  const apply=command(confirmed,start.token);
+  assert.throws(()=>f.activate(officer,{...apply,revision:1},edited,2),conflict);
+  const activated=f.activate(officer,apply,edited,2);
+  assert.equal(activated.days[date].lessons[0].venue,'Hall');
 });
 
 test('RO03 saves an independent plan. Applying preserves absence, history and baseline for reversal',t=>{
@@ -178,9 +188,9 @@ test('RO03 saves an independent plan. Applying preserves absence, history and ba
   assert.throws(()=>guardStapler(f.sql,activated,f.data),conflict);
   guardStapler(f.sql,activated,{...activated,visibility:{}});
   const open=f.acquire(officer,2,2);
-  assert.equal(open.stale,false);
+  assert.equal(open.initialised,true);
   assert.equal(open.appliedVersion,2);
-  assert.equal(open.baseline[0].venue,'Hall');
+  assert.equal(open.startLessons[0].venue,'Hall');
   const restore={...command(open),targetVersion:0};
   assert.equal(f.call(officer,'preview',restore,now,2).preview[0].venue,'Hall');
   const draft=f.call(officer,'revert',restore,now,2);
@@ -192,13 +202,13 @@ test('RO03 saves an independent plan. Applying preserves absence, history and ba
   const confirmed=f.call(officer,'confirm',command(draft,open.token),now,2);
   const restored=f.activate(officer,command(confirmed,open.token),activated,2);
   assert.equal(restored.days[date].lessons[0].venue,'Hall');
-  assert.equal(f.call(officer).baseline[0].venue,'Hall');
-  assert.deepEqual(f.call(officer).history.map(r=>r.kind),['confirm','revert','confirm','save']);
+  assert.equal(f.call(officer).startLessons[0].venue,'Hall');
+  assert.deepEqual(f.call(officer).history.map(r=>r.kind),['confirm','revert','confirm','save','Independent copy']);
   // Once applied, a deleted import or source day is not needed to recover
   // the confirmed lesson grid or its original teacher labels.
   writeRoster(f.sql,{...restored,days:{[other]:restored.days[other]}});
   const past=f.call(admin);
-  assert.equal(past.canEdit,false);
+  assert.equal(past.canEdit,true);
   assert.equal(past.lessons[0].venue,'Hall');
   assert.equal(past.staff.find(p=>p.id===past.lessons[0].teachers[0]).name,'First');
   const pruned=readRoster(f.sql);
@@ -209,7 +219,7 @@ test('RO03 saves an independent plan. Applying preserves absence, history and ba
 test('Applying refuses contested, started, stale, published or protected days, including hidden publications',t=>{
   const f=fixture(t), cmd=confirm(f);
   for (const patch of [{assignments:[{origin:'manual'}]}, {started:'1'}, {manualNoCover:['lesson']},
-    {peerReservations:[{status:'pending'}]}, {lessons:[]}]) {
+    {peerReservations:[{status:'pending'}]}, {schoolDay:false}]) {
     const changed=structuredClone(f.data);
     Object.assign(changed.days[date],patch);
     assert.throws(()=>f.activate(officer,cmd,changed),conflict);
@@ -246,7 +256,7 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   f.sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   const run=(operation,body)=>f.transaction(()=>suite.run('roster',operation,admin,{expectedActor:admin.email,...body}));
   assert.throws(()=>run('stapler',{expectedActor:author.email,date,action:'read'}),denied);
-  const open=run('stapler',{date,action:'acquire',version:0,revision:0});
+  const open=run('stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
   const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],className:'5B'}]});
   const confirmed=run('stapler',{...command(saved,open.token),action:'confirm'});
   const apply={applyStapler:command(confirmed,open.token)};
@@ -263,4 +273,182 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   result.data.days[date].lessons=[];
   assert.throws(()=>run('save',{revision:1,data:result.data}),conflict);
   assert.equal(readRoster(f.sql).days[date].lessons[0].className,'5B');
+});
+
+function deploy(f) {
+  f.sql.exec('CREATE TABLE publications(data TEXT)');
+  f.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({revision:7,
+    teachers:['Andrea','Frank'].map((ttbName,i)=>({
+      id:'source_'+i,staffId:'permanent_'+i,ttbName,status:'Deploy',mobile:'88888888',email:'do-not-show@gsps.edu.sg',
+    })),
+  }));
+}
+
+test('Start without a baseline, keep a complete date and roster, and activate only that day',async t=>{
+  const {Suite}=await import('../server/suite.mjs');
+  const f=fixture(t);
+  const suite=new Suite(f.sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  f.sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  deploy(f);
+  const initial={days:{[other]:f.data.days[other]},onDuty:f.data.onDuty,absenceCalendar:[]};
+  writeRoster(f.sql,initial);
+  const run=(operation,body)=>f.transaction(()=>suite.run('roster',operation,officer,
+    {expectedActor:officer.email,...body}));
+  const before=run('stapler',{date,action:'read'});
+  assert.deepEqual(before.lessons,[]);
+  assert.deepEqual(before.staff.map(p=>p.name),['Andrea','Frank']);
+  assert.doesNotMatch(JSON.stringify(before),/permanent_|88888888|do-not-show|private_|medical|Other/);
+  const request=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id:request.id,decision:'approve'});
+  const visitor=f.call(author);
+  assert.equal(visitor.canEdit,false);
+  assert.deepEqual(visitor.staff,[]);
+  assert.throws(()=>f.acquire(author),denied);
+  const open=run('stapler',{date,action:'acquire',version:0,revision:0,blank:true});
+  const lessons=[{id:'x',periods:'3,5',subject:'Music',className:'5B',teachers:[open.staff[0].id]}];
+  const saved=run('stapler',{...command(open),action:'save',lessons});
+  assert.equal(saved.lessons.length,1);
+  assert.deepEqual(f.call(author).staff,saved.staff);
+  assert.equal(readRoster(f.sql).days[date],undefined);
+  const ready=run('stapler',{...command(saved,open.token),action:'confirm'});
+  const body={revision:0,data:{applyStapler:command(ready,open.token)}};
+  const result=run('save',body);
+  assert.equal(result.revision,1);
+  const after=readRoster(f.sql);
+  assert.deepEqual(after.days[other],initial.days[other]);
+  assert.deepEqual(after.published,{});
+  assert.deepEqual(after.days[date].lessons[0].teachers,['permanent_0']);
+  assert.equal(after.days[date].lessons[0].periods,'3,5');
+  assert.deepEqual(after.days[date].staff.map(p=>[p.name,p.group,p.available,p.quota]),
+    [['Andrea','EO','',''],['Frank','EO','','']]);
+  assert.deepEqual(after.days[date].assignments,[]);
+  assert.deepEqual(after.days[date].absences,[]);
+  assert.equal(f.call(officer).appliedVersion,2);
+});
+
+test('Two independent dates can be planned, confirmed and applied with no original Roster days',t=>{
+  const f=fixture(t);
+  deploy(f);
+  writeRoster(f.sql,{onDuty:f.data.onDuty});
+  const create=day=>f.call(admin,'acquire',{date:day,version:0,revision:1,blank:true});
+  const one=create(date),two=create(other);
+  assert.notEqual(one.staff[0].id,two.staff[0].id);
+  const assign=(s,subject,teacher=s.staff[0].id)=>f.call(admin,'save',{...command(s),lessons:[
+    {id:'lesson',periods:'2',subject,className:'1G',teachers:[teacher]},
+  ]});
+  assert.throws(()=>assign(one,'Music',two.staff[0].id),{status:400});
+  const a=assign(one,'Music'),b=assign(two,'Art');
+  const c1=f.call(admin,'confirm',command(a,one.token));
+  const c2=f.call(admin,'confirm',command(b,two.token));
+  const first=f.activate(admin,command(c1,one.token),{onDuty:f.data.onDuty});
+  assert.equal(first.days[other],undefined);
+  const second=f.activate(admin,{...command(c2,two.token),revision:2},first,2);
+  assert.equal(second.days[date].lessons[0].subject,'Music');
+  assert.equal(second.days[other].lessons[0].subject,'Art');
+  assert.equal(f.call(admin).lessons[0].subject,'Music');
+  assert.equal(f.call(admin,'read',{date:other}).lessons[0].subject,'Art');
+  assert.equal(f.sql.exec('SELECT * FROM stapler_versions').length,6);
+});
+
+test('A blank day uses no old lessons. Earlier working changes and deleted source dates cannot retarget saved aliases',t=>{
+  const f=fixture(t);
+  const open=f.call(admin,'acquire',{date,blank:true,revision:1,version:0});
+  assert.deepEqual(open.lessons,[]);
+  assert.equal(open.operational[0].subject,'Art');
+  assert.deepEqual(open.startLessons,[]);
+  const lessons=[{id:'one',className:'6A',subject:'STEM',periods:'1',teachers:[open.staff[1].id]}];
+  const saved=f.call(admin,'save',{...command(open),lessons});
+  writeRoster(f.sql,{days:{[other]:f.data.days[other]},onDuty:f.data.onDuty});
+  const fresh=f.call(admin);
+  assert.deepEqual(fresh.lessons,saved.lessons);
+  assert.deepEqual(fresh.staff,saved.staff);
+  assert.deepEqual(fresh.startLessons,[]);
+  assert.equal(fresh.canEdit,true);
+  const c=f.call(admin,'confirm',command(saved,open.token),now,2);
+  const result=f.activate(admin,command(c,open.token),readRoster(f.sql),2);
+  assert.deepEqual(result.days[date].lessons[0].teachers,['private_1']);
+  assert.equal(result.days[date].lessons.length,1);
+  assert.deepEqual(result.days[date].staff.map(p=>p.name),['First','Second']);
+  assert.doesNotMatch(JSON.stringify(result.days[date]),/Private reason|80000000|hidden@|medical/);
+});
+
+test('Only managers of both dates can copy a confirmed plan. Copies use fresh aliases and lesson IDs',t=>{
+  const f=fixture(t);
+  const from=confirm(f);
+  const copy={date,version:from.version};
+  const into=(user=officer,extra={})=>f.call(user,'acquire',{date:other,version:0,revision:1,copy,...extra});
+  assert.deepEqual(f.call(officer,'read',{date:other}).copies.map(row=>({...row})),[copy]);
+  assert.throws(()=>into(officer,{copy:{date,version:1}}),conflict);
+  assert.throws(()=>into(officer,{copy:{date:other,version:2}}),conflict);
+  const request=f.call(author,'request',{date:other,sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{date:other,id:request.id,decision:'approve'});
+  assert.equal(f.call(author,'read',{date:other}).copies,undefined);
+  assert.throws(()=>into(author),denied);
+  writeRoster(f.sql,{...f.data,onDuty:{[other]:[officer.email]}});
+  assert.deepEqual(f.call(officer,'read',{date:other}).copies,[]);
+  assert.throws(()=>into(),denied);
+  writeRoster(f.sql,f.data);
+  const target=into();
+  const before=f.call(officer,'read',{date});
+  assert.notEqual(target.staff[0].id,before.staff[0].id);
+  assert.notEqual(target.lessons[0].id,before.lessons[0].id);
+  assert.equal(target.lessons[0].teachers[0],target.staff[0].id);
+  assert.equal(target.lessons[0].venue,'Room B');
+  assert.doesNotMatch(JSON.stringify(target),/private_|medical|hidden@/);
+  const edit=f.call(officer,'save',{...from,lessons:[{...before.lessons[0],venue:'Library'}]});
+  f.call(officer,'confirm',command(edit,from.token));
+  const saved=f.call(officer,'save',{...command(target),lessons:target.lessons});
+  const ready=f.call(officer,'confirm',command(saved,target.token));
+  const after=f.activate(officer,command(ready,target.token));
+  assert.equal(after.days[other].lessons[0].venue,'Room B');
+  assert.equal(after.days[date].lessons[0].venue,'Hall');
+  assert.equal(f.call(officer).lessons[0].venue,'Library');
+  assert.throws(()=>into(officer,{version:ready.version}),conflict);
+});
+
+test('Comparing a plan is temporary. A blank start stores no comparison data, source date or lesson links',t=>{
+  const f=fixture(t);
+  const read=()=>f.call(admin);
+  read();
+  assert.equal(f.sql.exec('SELECT * FROM stapler_aliases').length,0);
+  assert.equal(f.sql.exec('SELECT * FROM stapler_chunks').length,0);
+  assert.throws(()=>f.call(admin,'acquire',{version:0,revision:1}),/starting point/);
+  const start=f.call(admin,'acquire',{version:0,revision:1,blank:true});
+  const stored=()=>f.sql.exec('SELECT content FROM stapler_chunks ORDER BY version,seq').map(row=>row.content).join('');
+  const original=stored();
+  assert.equal(start.history[0].version,0);
+  assert.equal(start.history[0].kind,'Started blank');
+  assert.deepEqual(JSON.parse(original).lessons,[]);
+  assert.doesNotMatch(original,/Art|Hall|4A|medical|hidden@|note|baseline|2099|private_2/);
+  const operational=structuredClone(f.data);
+  operational.days[date].lessons[0].subject='Uncopied';
+  operational.days[date].staff.push({id:'temporary',name:'Newcomer',group:'EO',available:'',quota:''});
+  writeRoster(f.sql,operational);
+  const comparison=read();
+  assert.equal(comparison.operational[0].subject,'Uncopied');
+  assert.deepEqual(comparison.lessons,[]);
+  assert.equal(comparison.staff.some(s=>s.name==='Newcomer'),false);
+  assert.equal(stored(),original);
+  assert.equal(f.sql.exec('SELECT * FROM stapler_aliases').length,0);
+});
+
+test('Old versions can still be applied and restored. The next saved version omits its old comparison field',t=>{
+  const f=fixture(t), current=f.call(admin);
+  for (const [i,p] of current.staff.entries())
+    f.sql.exec('INSERT INTO stapler_aliases VALUES(?,?,?)',date,'private_'+i,p.id);
+  for (const [version,kind] of [[1,'save'],[2,'confirm']]) {
+    const plan={staff:current.staff,baseline:current.lessons,lessons:[{...current.lessons[0],subject:'Music'}]};
+    f.sql.exec('INSERT INTO stapler_versions VALUES(?,?,?,?,?,?)',date,version,admin.email,now,kind,null);
+    f.sql.exec('INSERT INTO stapler_chunks VALUES(?,?,?,?)',date,version,0,JSON.stringify(plan));
+  }
+  const open=f.acquire(admin,2);
+  assert.equal(open.startLessons[0].subject,'Art');
+  const applied=f.activate(admin,command(open));
+  assert.deepEqual(applied.days[date].lessons[0].teachers,['private_0']);
+  assert.equal(applied.days[date].lessons[0].subject,'Music');
+  const next=f.acquire(admin,2,2);
+  const restored=f.call(admin,'revert',{...command(next),targetVersion:0},now,2);
+  assert.equal(restored.lessons[0].subject,'Art');
+  const stored=JSON.parse(f.sql.exec('SELECT content FROM stapler_chunks WHERE day=? AND version=3',date)[0].content);
+  assert.equal(Object.hasOwn(stored,'baseline'),false);
 });

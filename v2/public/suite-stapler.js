@@ -113,6 +113,7 @@ export function staplerSnapshot(day, ctx = {}) {
             'other',
             'offload',
             'cap',
+            'capWorkload',
             'employment',
             'employmentTags',
             'specialists',
@@ -141,8 +142,8 @@ export function downloadStapler(ctx, day, canInclude) {
   selection.onchange = () => {
     const original = selection.value === 'original';
     info.textContent = original
-      ? 'Start a blank plan, import an Excel timetable or open a STAPLER JSON file. Compare baseline shows differences without saving a link.'
-      : 'Use V2 allocation and manual overrides offline. Compare a V2 Excel timetable or JSON backup without saving a link. Save an HTML copy to keep your plan.';
+      ? 'Plan one date. Start blank, copy a day from aSc or open saved STAPLER JSON. Save each date separately. Compare baseline leaves the plan unchanged.'
+      : 'Use V2 allocation and manual overrides offline. Import aSc into an empty date. Excel exports one day. Save an HTML copy to keep your work.';
     if (include) include.parentElement.hidden = original;
     privacy.hidden = original || !include;
   };

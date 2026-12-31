@@ -23,3 +23,11 @@ The full GitHub workflow passed at [991a9297](https://github.com/Gongshang-Prima
 The [next run](https://github.com/Gongshang-Primary/gsis/actions/runs/52879799729) at b8e27743 passed 536 V2 service checks, 19 Roster scenarios and 187 Chromium tests. Thirty phone sessions with 200 synthetic staff produced 30 distinct receipts in 481 ms including one lost response and retry. This excludes school network time.
 
 The following revision adds saved baseline reuse, shared STAPLER and Daily Updates originals. Use the acceptance cases in SUITE.md and ROSTER-UI.md. The sponsor grants date specific planning access only. Applying a confirmed timetable uses the same transaction and revision checks as a Roster save. The original daily report uses the first visible version. A draft email has no automatic transport. Preserve the supplementary SQL tables during rollback. No school data or service settings were changed.
+
+## SRC 186 • One plan and one workbook per date
+
+The shared planner stores its own starting version, staff aliases, complete lessons and history. A comparison reads the current timetable only for review. Copying a confirmed day checks both dates and issues fresh aliases. Application requires a current lock and an officer or administrator. It cannot publish or send messages. Start from the published Deploy staff list if no timetable exists.
+
+[Check both offline files](../../../v2/offline/README.md) and the [daily workbook tests](../../../v2/ROSTER-UI.md) with synthetic records. Four and five row aSc files share a guide. The separate Excel actions for the complete day and the current table have different labels. The working copy, saved version and unsaved draft are distinct from a publication. Check actual Excel downloads and the offline build in Actions, alongside scoped SQLite tests. See PR 330 for results against the pushed revision.
+
+Before reverting, retain all plan versions including version zero, their identity mappings, locks, approvals, receipts and application records. An older reader may require its original baseline field and aliases. Freeze writes and restore a matching verified backup or use a compatible reader. Preserve newer saved work for reconciliation. Keep the updated standalone HTML with each new offline JSON backup. Older standalone tools cannot be assumed to read a newer save.

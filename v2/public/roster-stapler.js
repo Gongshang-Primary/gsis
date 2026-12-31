@@ -235,7 +235,7 @@ export function sharedStapler(ui,ctx,date,render) {
   }
   function put(lessons) {
     resetReview();
-    cache.set(key,{lessons,version:state.version,revision:state.revision});
+    cache.set(key,{lessons,version:state.version});
     tell('Unsaved changes. Preview before saving.');
     draw();
   }
@@ -298,7 +298,7 @@ export function sharedStapler(ui,ctx,date,render) {
         throw Error('The saved version could not be verified.');
     }
     if (!result.canEdit || ['save','revert','confirm'].includes(action)) clearDraft();
-    if (result.version !== state?.version || result.revision !== state?.revision) resetReview();
+    if (result.version !== state?.version) resetReview();
     state = result;
     lease();
   }
@@ -387,6 +387,46 @@ export function sharedStapler(ui,ctx,date,render) {
     }
   }
 
+  function startCopy() {
+    const d=dialog('Copy a confirmed day');
+    const choices=state.copies;
+    const from=pick('Confirmed day',choices.map((row,i)=>[String(i),row.date+' · v'+row.version]),'0');
+    const check=guarded();
+    d.add(el('p','Copy lessons and teachers to '+date+'. Later edits stay on their own date.'),from);
+    d.submit('Start with copy',()=>{
+      if (!live() || busy) throw Error('Wait for the current check.');
+      call('acquire',{...check,copy:choices[Number(from.value)]});
+    });
+    d.show();
+  }
+  function applyPlan(names) {
+    const d=dialog('Apply to Roster');
+    const changes=el('div');
+    const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+    comparison(changes,state.operational,state.lessons,labels,'Changes to Roster');
+    d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
+      '? Existing absences stay. Staff publication stays separate.'),
+      el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
+    d.submit('Apply to Roster',()=>{
+      if (busy || !mine()) throw Error('Refresh the plan and check this date again.');
+      if (live()) call('apply');
+    });
+    d.show();
+  }
+  function exportButton(lessons,dirty) {
+    const input={date,lessons,dirty,staff:state.staff,version:state.version};
+    const download=button('Export day to Excel',async()=>{
+      download.disabled=true;
+      try {
+        const {exportStaplerDay}=await import('./roster-day-excel.js');
+        if (live() && download.isConnected) await exportStaplerDay(input);
+      } catch(error) {
+        if (live() && download.isConnected) tell(error.message,true);
+      } finally { download.disabled=false; }
+    });
+    return download;
+  }
+
   function draw() {
     if (!live()) return;
     const tools = el('div',null,'toolbar');
@@ -395,7 +435,7 @@ export function sharedStapler(ui,ctx,date,render) {
     ctx.status('Shared STAPLER · '+date);
     if (!state) return;
     const {version,revision,confirmedVersion,appliedVersion,lock} = state;
-    const meta = [version ? 'Version '+version : state.canEdit ? 'Baseline' : 'Planning access'];
+    const meta = [date, version ? 'Version '+version : state.initialised ? 'Day plan' : 'New plan'];
     if (confirmedVersion) meta.push('Confirmed v'+confirmedVersion);
     if (appliedVersion) meta.push('Applied v'+appliedVersion);
     if (changed()) meta.push('Unsaved edits');
@@ -404,24 +444,36 @@ export function sharedStapler(ui,ctx,date,render) {
     if (state.blocked && state.canApply) host.append(el('p',state.blocked,'ops-warning'));
     if (!state.canEdit) {
       if (!state.lessons?.length || state.confirmedVersion !== version) {
-        if (!state.canRequest && !state.requests.length)
-          host.append(el('p','Planning is unavailable for this date. Ask SMC to check the timetable.'));
+        if (state.requests.some(r=>r.status==='approved' && r.email===actor))
+          host.append(el('p','Ask the duty officer to start this date, then refresh the plan.'));
+        else if (!state.canRequest && !state.requests.length)
+          host.append(el('p','Planning is unavailable for this date. Ask the duty officer.'));
         return;
       }
       tools.prepend(el('span','View only'));
     }
     const names = new Map(state.staff.map(p=>[p.id,p.name]));
     const pending = cache.get(key);
-    const conflict = pending && (pending.version !== version || pending.revision !== revision);
+    const conflict = pending && pending.version !== version;
     if (state.canEdit) {
       if (mine()) {
         tools.append(button('Finish editing',()=>call('release',{token})));
       } else if (lock?.expiresAt > Date.now()) {
         tools.append(el('span',(lock.owner || 'Another editor')+' is editing · '+time(lock.expiresAt)));
-      } else if (state.staff.length) {
+      } else if (state.initialised) {
         tools.append(button('Start editing',()=>call('acquire',{version,revision}),'primary'));
+      } else {
+        if (state.staff.length) tools.append(button('Start blank',()=>
+          call('acquire',{version,revision,blank:true}),'primary'));
+        if (state.lessons.length) tools.append(button('Copy these lessons once',()=>
+          call('acquire',{version,revision,copyLessons:true})));
+        if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
+        if (!state.staff.length && !state.copies?.length)
+          host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
       }
-      if (state.stale) host.append(el('p','The baseline changed. Compare the plan and save a new draft.','ops-warning'));
+      host.append(el('p',state.initialised ?
+        'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
+        'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint'));
       if (conflict) {
         host.append(el('p','The online plan changed. Compare it with your unsaved edits.','ops-warning'));
         comparison(host,state.lessons,pending.lessons,names,'Online versus your draft');
@@ -434,6 +486,8 @@ export function sharedStapler(ui,ctx,date,render) {
     }
     const editing = mine() && !conflict;
     const lessons = conflict ? state.lessons : current();
+    if (state.initialised && lessons.length)
+      tools.append(exportButton(lessons,changed() && !conflict));
     const editCard = item=>editLesson(dialog,lessons,names,item,edit);
     if (editing) {
       const actions = el('div',null,'toolbar');
@@ -443,7 +497,7 @@ export function sharedStapler(ui,ctx,date,render) {
         return control;
       };
       actions.append(button('Add lesson',()=>editCard()),step('Undo',undo,redo),step('Redo',redo,undo));
-      if (changed() || !version || state.stale) {
+      if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
           ()=>call('save',{...guarded(),lessons:checked}),'primary'));
         else actions.append(button('Preview draft',()=>call('validate',{...guarded(),lessons}),'primary'));
@@ -454,15 +508,13 @@ export function sharedStapler(ui,ctx,date,render) {
       } else if (state.canApply && !state.blocked && confirmedVersion === version && appliedVersion !== version) {
         if (revision !== ctx.revision)
           actions.append(el('span','Refresh Roster before applying this version.'));
-        else actions.append(button('Apply to Roster',()=>ask('Apply to Roster',
-          'Use confirmed version '+version+' for relief on '+date+'? Staff publication stays separate.',
-          ()=>call('apply')),'primary'));
+        else actions.append(button('Apply to Roster',()=>applyPlan(names),'primary'));
       }
       host.append(actions);
     }
     const tabs = el('div',null,'subnav');
     const choices = ['Teachers','Classes'];
-    if (state.canEdit) choices.push('Changes','History');
+    if (state.canEdit && state.initialised) choices.push('Changes','History');
     if (!choices.includes(view.tab)) view.tab = 'Teachers';
     for (const tab of choices) {
       const b = button(tab,()=>{
@@ -477,7 +529,11 @@ export function sharedStapler(ui,ctx,date,render) {
     if (view.tab === 'Changes') {
       const proposed = checked || lessons;
       if (changed()) comparison(host,state.lessons,proposed,names,'Changes to the saved plan');
-      comparison(host,state.baseline,proposed,names,'Changes to the baseline');
+      comparison(host,state.startLessons,proposed,names,'Changes since day start');
+      if (state.canApply) {
+        const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+        comparison(host,state.operational,proposed,labels,'Changes to Roster');
+      }
     } else if (view.tab === 'History') {
       if (!state.history.length) host.append(el('p','No versions saved.'));
       else {
@@ -489,7 +545,9 @@ export function sharedStapler(ui,ctx,date,render) {
             ()=>call('revert',{...guarded(),targetVersion})),'primary'));
         }
         const body = table(host,['Version','Change','Saved by','Singapore time','Review'],'Plan history');
-        for (const entry of [...state.history,{version:0,kind:'Original baseline'}]) {
+        const history=state.history.some(item=>item.version===0) ? state.history :
+          [...state.history,{version:0,kind:'Day start'}];
+        for (const entry of history) {
           const row = body.insertRow();
           for (const value of [entry.version,entry.kind,entry.by,entry.at ? time(entry.at) : '']) row.append(el('td',value));
           const cell = row.insertCell();

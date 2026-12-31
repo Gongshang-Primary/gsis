@@ -1,3 +1,4 @@
+import { ascGuide } from './roster-asc-guide.js';
 import { openingCap } from './roster-quota.js';
 import { emptyDay, groups, requireThat, schedule } from './suite-roster-policy.js';
 import { button, el, modal } from './ui.js';
@@ -367,6 +368,7 @@ function previewLessons(host, dates, selection, names) {
 export function importRoster(ctx, date, render) {
   if (ctx.user.role !== 'admin' || ctx.offline) return;
   const dialog = modal('Import aSc timetable', true);
+  dialog.add(ascGuide());
   const staff = ctx.quotaInputs?.staff;
   const revision = ctx.revision;
   const deployRevision = ctx.quotaInputs?.revision ?? null;
@@ -506,7 +508,9 @@ export function importRoster(ctx, date, render) {
       const [converter, validator] = await loadReaders();
       const parsed = await converter.parseFile(await file.arrayBuffer());
       if (token !== ticket || !source.isConnected) return;
-      status.textContent = parsed.teacherCount + ' teachers · P0 to P' + parsed.maxPeriod;
+      const fields = parsed.sourceMode === 'five-line-time' ? ' · 5 rows with Time' :
+        ['legacy-four-line','xlsx-four-row'].includes(parsed.sourceMode) ? ' · 4 rows' : '';
+      status.textContent = parsed.teacherCount + ' teachers · P0 to P' + parsed.maxPeriod + fields;
       resolveSlots(clashes, parsed.importClashes || [], choices => {
         clear();
         form.replaceChildren();

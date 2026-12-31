@@ -38,7 +38,7 @@ function school() {
   return {db,request,read:()=>readRoster(sql),errors:[],dropNextSave:false};
 }
 
-async function open(page,model,user) {
+async function open(page,model,user,day=date) {
   page.on('pageerror',e=>model.errors.push(e.message));
   await page.route('**/*',async route=>{
     const {origin,pathname} = new URL(route.request().url());
@@ -58,6 +58,8 @@ async function open(page,model,user) {
         return route.fulfill({status:e.status || 500,json:{error:e.message}});
       }
     }
+    if (pathname === '/exceljs.min.js') return route.fulfill({contentType:'text/javascript',
+      body:await readFile(new URL('../node_modules/exceljs/dist/exceljs.min.js',import.meta.url))});
     if (!/^\/[\w.-]+\.(js|css)$/.test(pathname)) return route.abort();
     return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':'text/css',
       body:await readFile(new URL('../public'+pathname,import.meta.url))});
@@ -83,7 +85,7 @@ async function open(page,model,user) {
       stop = sharedStapler({tools},ctx,date,render);
     }
     render();
-  },{user,date});
+  },{user,date:day});
   await expect(page.getByRole('button',{name:'Refresh plan'})).toBeVisible();
   const click = name=>page.locator('main').getByRole('button',{name,exact:true}).click();
   const accept = async name=>{
@@ -113,7 +115,7 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await officer.accept('Approve access');
     await expect(other.locator('main')).toContainText('approved');
     await teacher.click('Refresh plan');
-    await teacher.click('Start editing');
+    await teacher.click('Copy these lessons once');
     await teacher.edit('Art');
     await teacher.click('Undo');
     await expect(page.getByRole('button',{name:'Math · 4A · Room'})).toBeVisible();
@@ -144,7 +146,7 @@ test('One editor per date, stale token recovery, review of previous lessons and 
   const model = school();
   try {
     const first = await open(page,model,admin);
-    await first.click('Start editing');
+    await first.click('Copy these lessons once');
     await first.edit('Drama');
     const second = await context.newPage();
     await open(second,model,admin);
@@ -175,7 +177,7 @@ test('An interrupted save never claims success or blindly retries a committed dr
   const model = school();
   try {
     const editor = await open(page,model,admin);
-    await editor.click('Start editing');
+    await editor.click('Copy these lessons once');
     await editor.edit('Music');
     await editor.click('Preview draft');
     model.dropNextSave = true;
@@ -184,8 +186,63 @@ test('An interrupted save never claims success or blindly retries a committed dr
     await expect(page.locator('main')).not.toContainText('Saved draft');
     await editor.click('Refresh plan');
     await expect(page.locator('main')).toContainText('Version 1');
-    expect(model.request(admin,'stapler',{date,action:'read'}).history).toHaveLength(1);
+    expect(model.request(admin,'stapler',{date,action:'read'}).history).toHaveLength(2);
     expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Standalone STAPLER starts blank, exports one full day, then copies a confirmed version independently',async ({page,context})=>{
+  const model=school(), day='2099-01-06', target='2099-01-07';
+  model.db.prepare('INSERT INTO publications VALUES (?)').run(JSON.stringify({
+    revision:4,teachers:['Ann','Bernard'].map((ttbName,i)=>({id:'source_'+i,staffId:'staff_'+i,ttbName,status:'Deploy'})),
+  }));
+  try {
+    const editor=await open(page,model,admin,day);
+    await editor.click('Start blank');
+    await expect(page.locator('main')).toContainText('This plan belongs to '+day);
+    await expect(page.locator('main')).not.toContainText('Math');
+    await editor.click('Add lesson');
+    const panel=page.getByRole('dialog');
+    await panel.getByLabel('Add teacher').selectOption({label:'Ann'});
+    await panel.getByLabel('Class / TG').fill('3G');
+    await panel.getByLabel('Subject').fill('Coding');
+    await panel.getByLabel('Venue').fill('Lab');
+    await panel.getByLabel('Periods').fill('1,3');
+    await editor.accept('Update draft');
+    await page.getByLabel('Find a teacher').fill('Bernard');
+    await expect(page.locator('main')).not.toContainText('Coding');
+    const pending=page.waitForEvent('download');
+    await editor.click('Export day to Excel');
+    const xlsx=await pending;
+    expect(xlsx.suggestedFilename()).toBe('GSiS STAPLER '+day+'.xlsx');
+    const {default:ExcelJS}=await import('exceljs');
+    const workbook=new ExcelJS.Workbook();
+    await workbook.xlsx.load(await readFile(await xlsx.path()));
+    expect(workbook.worksheets.map(sheet=>sheet.name)).toEqual(['Plan','Teachers','Classes']);
+    const rows=workbook.getWorksheet('Plan').getSheetValues();
+    expect(rows[1][1]).toContain('Unsaved draft');
+    expect(rows[3].slice(1)).toEqual([day,1,'3G','Coding','Lab','Ann','Active']);
+    expect(rows[4].slice(1)).toEqual([day,3,'3G','Coding','Lab','Ann','Active']);
+    for (const sheet of workbook.worksheets) {
+      const content=JSON.stringify(sheet.getSheetValues());
+      expect(content).not.toMatch(/2099-01-05|2099-01-07|Alex|Math|private_|source_|staff_/);
+      expect(content).toContain(day);
+    }
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Confirm plan');
+    await editor.accept('Confirm plan');
+    await expect(page.locator('main')).toContainText('Confirmed v2');
+    const second=await context.newPage();
+    const copy=await open(second,model,admin,target);
+    await copy.click('Copy a confirmed day');
+    await expect(second.getByRole('dialog')).toContainText(day+' · v2');
+    await copy.accept('Start with copy');
+    await expect(second.locator('main')).toContainText('This plan belongs to '+target);
+    await expect(second.locator('main')).toContainText('Coding');
+    await expect(second.locator('main')).not.toContainText('Confirmed v2');
+    expect(Object.keys(model.read().days)).toEqual([date]);
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });

@@ -1,3 +1,5 @@
+import { ascDay, standaloneDay } from './day.js';
+import { exportStaplerDay } from '../public/roster-day-excel.js';
 import { compareBaseline } from './compare.js';
 import { mount } from '../public/suite-roster.js';
 import { schedule } from '../public/suite-roster-policy.js';
@@ -12,35 +14,6 @@ let ctx,
   mounted,
   dirty = false;
 
-// Only carry the local roster schema forward from backups. The staff baseline
-// flag controls relief eligibility and never identifies an external timetable.
-function standaloneDay({ date, policy, staff, lessons, started, absences, assignments }) {
-  const pick = (keys) => (row) =>
-    Object.fromEntries(keys.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]));
-  return {
-    date,
-    policy,
-    started,
-    staff: staff.map(
-      pick([
-        'id',
-        'name',
-        'group',
-        'available',
-        'quota',
-        'given',
-        'entitlement',
-        'annual',
-        'baseline',
-        'rotation',
-      ]),
-    ),
-    lessons: lessons.map(pick(['id', 'teachers', 'className', 'periods', 'subject', 'venue', 'suspended'])),
-    absences: absences.map(pick(['id', 'staff', 'periods', 'note'])),
-    assignments: assignments.map(pick(['demandId', 'staffId', 'origin'])),
-  };
-}
-
 function openDocument(payload) {
   const { format, date, data, quotaInputs } = payload;
   if (
@@ -54,7 +27,6 @@ function openDocument(payload) {
   const days = {};
   for (const [key, day] of Object.entries(data.days)) {
     if (key !== day.date) throw Error('Check the roster dates.');
-    schedule(day);
     days[key] = standaloneDay(day);
   }
   if (data.policy)
@@ -113,6 +85,79 @@ function download(asHTML) {
   state.classList.remove('dirty');
   state.textContent = 'Download requested. Check your saved copy before closing.';
 }
+get('planExcel').onclick = async event => {
+  const date = ctx.offlineDate, day = ctx.data.days[date];
+  if (!day) return ctx.status('Add a timetable for '+date+' first.');
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await exportStaplerDay(standaloneDay(day));
+  } catch (e) { ctx.status(e.message); }
+  finally { button.disabled = false; }
+};
+get('asc').onclick = () => {
+  const date = ctx.offlineDate;
+  const dialog = modal('Import aSc · '+date,true);
+  const current = ctx.data.days[date];
+  if (current && (current.staff.length || current.lessons.length || current.absences.length ||
+      current.assignments.length || current.started || current.manualNoCover?.length ||
+      current.peerReservations?.length || current.recess?.activations.length) ||
+      ctx.data.runs.some(r=>r.date===date)) {
+    dialog.add(el('p','This date has a plan. Choose an unused date to import a copy.'));
+    return dialog.show();
+  }
+  dialog.add(el('p','Copy only '+date+'. Check staff, availability and weekly R before allocating relief.'));
+  const file = dialog.field('Teachers Summary','','file');
+  file.accept = '.xls,.xlsx,.html,.htm';
+  const week = el('select'), status = el('p');
+  week.setAttribute('aria-label','Timetable week');
+  week.hidden = true;
+  status.setAttribute('role','status');
+  dialog.add(week,status);
+  let source, preview;
+  function review() {
+    preview = null;
+    dialog.error.textContent = '';
+    if (!source || !week.value) { status.textContent='Choose the timetable week.'; return; }
+    try {
+      preview = ascDay(source,date,week.value,current?.policy || ctx.data.policy);
+      const count=(n,name)=>n+' '+name+(n===1?'':'s');
+      status.textContent=[count(preview.staff.length,'teacher'),count(preview.lessons.length,'lesson'),date].join(' · ');
+    } catch (e) { dialog.error.textContent=e.message; status.textContent=''; }
+  }
+  week.onchange=review;
+  file.onchange=async()=>{
+    const selected = file.files[0];
+    source = preview = null;
+    status.textContent='Reading…';
+    dialog.error.textContent='';
+    week.hidden=true;
+    file.disabled=true;
+    try {
+      const model=await window.readStaplerAsc(selected);
+      if (!file.isConnected) return;
+      source=model;
+      week.replaceChildren();
+      if (model.layoutMode==='single-week') week.add(new Option('Single week','single'));
+      else {
+        week.add(new Option('Choose a week',''));
+        week.add(new Option('Odd week','odd'));
+        week.add(new Option('Even week','even'));
+      }
+      week.hidden=false;
+      review();
+    } catch(e) { dialog.error.textContent=e.message; status.textContent=''; }
+    finally { file.disabled=false; }
+  };
+  dialog.submit('Use this day',async()=>{
+    if (!preview) throw Error('Check the file and timetable week first.');
+    if (ctx.offlineDate!==date || ctx.data.days[date]!==current) throw Error('Reopen this date.');
+    await ctx.save({days:{...ctx.data.days,[date]:preview}});
+    mounted.refresh();
+    ctx.status('Saved in this tab. Check availability and weekly R in Staff.');
+  });
+  dialog.show();
+};
 get('save').onclick = () => download(true);
 get('export').onclick = () => download(false);
 get('compare').onclick = () =>
