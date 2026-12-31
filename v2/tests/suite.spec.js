@@ -123,7 +123,7 @@ test('Deploy and Calendar home links have independent phone touch targets and ke
       await page.locator('#menu').waitFor();
       await expect(page.locator('#account')).toBeEnabled();
       const home = page.locator('header').getByRole('link', {name:'GSiS',exact:true});
-      for (const width of [1280,320]) {
+      for (const width of [1280,360,320]) {
         await page.setViewportSize({width,height:720});
         const size = await home.evaluate(link => {
           const rect = link.getBoundingClientRect();
@@ -138,12 +138,63 @@ test('Deploy and Calendar home links have independent phone touch targets and ke
         });
         expect(size.clear).toBe(true);
         expect(size.offset).toBeLessThan(2);
-        if (width === 320) expect(Math.min(size.width,size.height)).toBeGreaterThanOrEqual(44);
+        if (width <= 360) expect(Math.min(size.width,size.height)).toBeGreaterThanOrEqual(44);
       }
       await home.tap({position:{x:3,y:3}});
       await expect(page).toHaveURL(new URL('/',baseURL).href);
     }
   } finally {
     await page.close();
+  }
+});
+
+test('Module home links stay clear of adjacent controls on small phones', async ({browser, baseURL}) => {
+  const page = await browser.newPage({baseURL, hasTouch:true});
+  try {
+    // Public STARLORD is full screen signage. Its management view has navigation.
+    for (const path of ['/contacts/', '/v2/roster/', '/v2/venues/', '/v2/layout/',
+      '/v2/starlord/?manage=1', '/v2/lord/', '/v2/overlord/']) {
+      await page.goto(path);
+      await page.locator(path === '/contacts/' ? '#account:visible' : '#content:not(:empty)').waitFor();
+      const home = page.locator('header a[href="/"]:visible');
+      for (const width of [1280,360,320]) {
+        await page.setViewportSize({width,height:720});
+        const target = await home.evaluate(link => {
+          const rect = link.getBoundingClientRect();
+          const clear = [rect.left+3, rect.right-3].every(x =>
+            [rect.top+3, rect.bottom-3].every(y => link.contains(document.elementFromPoint(x,y))));
+          return { clear, size: Math.min(rect.width,rect.height), right:link.closest('header').getBoundingClientRect().right };
+        });
+        expect(target.clear, path + ' at ' + width).toBe(true);
+        expect(target.right, path).toBeLessThanOrEqual(width);
+        if (width <= 360) expect(target.size, path).toBeGreaterThanOrEqual(44);
+      }
+      await home.tap({position:{x:3,y:3}});
+      await expect(page).toHaveURL(new URL('/',baseURL).href);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('Venues at double text keeps the full GSiS label separate from sign out', async ({page}) => {
+  await page.goto('/v2/venues/');
+  await page.locator('.venue-board').waitFor();
+  await page.addStyleTag({ content:'header .crumbs > a, header #account { font: bold 26px "DejaVu Sans", sans-serif }' });
+  for (const width of [320,360]) {
+    await page.setViewportSize({width,height:720});
+    const edges = await page.locator('header a[href="/"]').evaluate(link => {
+      const label = document.createRange();
+      label.selectNodeContents(link);
+      return {
+        text:label.getBoundingClientRect().right,
+        target:link.getBoundingClientRect().right,
+        account:document.querySelector('#account').getBoundingClientRect().left,
+        header:link.closest('header').scrollWidth,
+      };
+    });
+    expect(edges.text).toBeLessThanOrEqual(edges.target + 1);
+    expect(edges.target).toBeLessThan(edges.account);
+    expect(edges.header).toBeLessThanOrEqual(width);
   }
 });
