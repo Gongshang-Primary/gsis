@@ -1,6 +1,6 @@
 # GSiS Deploy V2
 
-Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Only administrators may change PAL.
+Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Admins manage one PAL editor list for each plan.
 
 ## Plans and history
 
@@ -43,7 +43,15 @@ The [school register](https://docs.google.com/spreadsheets/d/1rea9YQxeEHqCORQz-l
 
 Layout uses the original campus SVG and workbook geometry in layout-update/public. Historical classroom assignments, example dates, group labels in the TL room and legacy conditional formatting are excluded. The drawing has 130 registered boundaries. The screen lists the other 13 units separately. Neither Layout PDF nor Layout Excel includes this register. The 3D viewer uses local assets and no Plan data. Modelled routes need physical confirmation before wayfinding use.
 
-The IP editor projects saved assignments into plan.ip.venues keyed by venue row ID, with form, groups and pupil level. The room floor is a different field. Apply requirePalAdmin to all changes to PAL assignments, including imports, and use palTeachers for each class. The switch only adds that class’s P1 or P2 form teachers, preserving manual assignments. An IP save stores independent class and teaching group rows. Venue grouping is display only. Edit venues separates the saved group. A repeated form teacher blocks Save across all class rows.
+The IP editor projects saved assignments into plan.ip.venues keyed by venue row ID, with form, groups and pupil level. The room floor is a different field. The server checks permission for each change to a manual PAL assignment, including Excel imports. An IP save stores independent class and teaching group rows. Venue grouping is display only. Edit venues separates the saved group. A repeated form teacher blocks Save across all class rows.
+
+### Give someone PAL access
+
+Open **Settings › Program › PAL** on the intended draft. Admins can search by part of a name or school email, then add or remove an existing Deploy user. Admins always have access. A Power User needs a place on this list to edit PAL. An ordinary User on the list sees **Edit PAL** in the published reader and can change only the switch and the PAL teachers for that draft. All other permissions stay the same.
+
+The switch adds each P1 and P2 class’s form teachers to its manual PAL teachers. Switching it off keeps the current names as manual assignments. To replace form teachers in one class, choose **Override FTs** in **Deploy › IP**. An empty override assigns nobody. **Reset to auto** follows the plan switch again and retains manual teachers. The first line of a PAL Excel cell may be **[Manual only]** or **[Auto FT]**. Omit the marker to keep the current setting. Enter only manual teachers, one per line.
+
+The first setup checks exactly three active Year Heads against the 2027 T1 publication, Contacts and existing Deploy membership. A missing school address stays pending. An Admin reviews the verified link before granting access. The list is separate from plan content and publication. Duplicating a plan does not copy permissions. See [checks and recovery](../docs/coordination/tasks/deploy-pal-185.md).
 
 ## Local checks
 
@@ -53,7 +61,7 @@ Use Node 24 and Chromium. Set CHROMIUM if the browser is outside /usr/bin/chromi
 
 Staff can sign in from the public workspace at /v2/ or from any authorised module. The V2 school session lasts eight hours and is shared by all V2 modules on the same host. Staff must sign in once after upgrading from separate module sessions. Signing out of any module ends the current browser session across V2 and closes its Deploy connections. Switching accounts rotates that session. Other devices, V1 and v0.9 stay independent. Sign in again in a module after an administrator changes your role there.
 
-Each module has its own individual roles. Every request checks current access. The V2 identity alone grants no administrator privileges. School accounts can use Contacts, Calendar, Venues, Roster and LORD. Deploy requires an explicit role. Users can read teacher and class assignments, program placements and safety duties from the latest publication only. Power Users can edit and publish. Administrators also manage access. OVERLORD requires membership. Layout and the STARLORD display have public views. The STARLORD board always uses public data, even on a browser with a signed in administrator. Staff with display management access use /v2/starlord/signin to open /v2/starlord/?manage=1.
+Each module has its own individual roles. Every request checks current access. The V2 identity alone grants no administrator privileges. School accounts can use Contacts, Calendar, Venues, Roster and LORD. Deploy requires an explicit role. Users can read published teacher and class assignments, program placements and safety duties. A listed User can also edit the PAL switch and PAL teachers in the named draft. Power Users can edit and publish plans. Only Admins and listed editors can change PAL. Administrators also manage access. OVERLORD requires membership. Layout and the STARLORD display have public views. The STARLORD board always uses public data, even on a browser with a signed in administrator. Staff with display management access use /v2/starlord/signin to open /v2/starlord/?manage=1.
 
 Set GOOGLE_CLIENT_ID to the school Google web client ID. Include https://gsis.gsps.edu.sg in authorised JavaScript origins. The Worker verifies the Google Identity Services token and a short lived challenge for the requested module. Sign in needs no client secret or Drive permissions. Put /v2/, /deploy/ and /contacts/ on the same V2 Worker and host. Keep workers.dev disabled. Cloudflare Access must not intercept the application routes. The School SQLite Durable Object is separate from V1. To roll back to an Access based version, reinstate its Access application and verify its audience and issuer before restoring the previous Worker. Never remove the School namespace.
 

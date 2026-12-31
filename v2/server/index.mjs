@@ -23,6 +23,7 @@ import { Problem, fields, groupFields, uuid } from './classes.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { reportingChoices } from './span-contacts.mjs';
 import { Store, operations } from './store.mjs';
+import { seedPal } from './pal.mjs';
 
 const json = (body, status = 200) =>
   Response.json(body, {
@@ -163,6 +164,8 @@ export class School extends DurableObject {
     this.v2Workspace = ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
     this.uat = !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') && this.v2Workspace;
     if (this.uat) ctx.storage.transactionSync(() => prepareWorkspace(this.store));
+    if (this.v2Workspace && env.GOOGLE_CLIENT_ID)
+      ctx.storage.transactionSync(() => seedPal(this.sql));
     // Existing V2 workspaces also need a first wake after the upgrade. Preserve
     // an earlier alarm for editing locks or the dispatch queue.
     if (this.v2Workspace)
@@ -315,7 +318,8 @@ export class School extends DurableObject {
       (sessionId && this.lookupSession(sessionId)?.email !== user.email)
     )
       return fail('Session expired.', 401);
-    if (user.role === 'user' && !(action === 'state' && request.method === 'GET'))
+    if (user.role === 'user' && !(action === 'state' && request.method === 'GET') &&
+        !(request.method==='POST' && ['pal','pal-cells'].includes(action)))
       return fail('Deploy is read only for Users.', 403);
     if (action === 'live' && request.method === 'GET') {
       const clientId = url.searchParams.get('clientId');

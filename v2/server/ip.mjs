@@ -6,6 +6,9 @@ import {
   duplicateFT,
   ftSubject,
   palSubject,
+  canOverridePal,
+  overridesPal,
+  setPalOverride,
   rowName,
 } from '../public/ip-policy.js';
 import { canDeploy, normal } from '../public/teacher-policy.js';
@@ -115,6 +118,17 @@ function validateRows(plan, input) {
         checkLoad(plan, row, row.subjectId);
       }
     } else if (previous?.levels) throw new Problem('Reload IP to preserve the saved TG settings.', 409);
+    if (raw.palOverrides !== undefined) {
+      const keys = raw.palOverrides;
+      if (!Array.isArray(keys) || new Set(keys).size !== keys.length)
+        throw new Problem('Choose distinct PAL cells to override.');
+      for (const key of keys) {
+        const subject = subjects.get(key);
+        if (!subject || !canOverridePal(row, subject) || !allowed(plan, row, subject))
+          throw new Problem('Only P1 and P2 PAL cells can override automatic form teachers.');
+        setPalOverride(row, key, true);
+      }
+    }
     const label = normal(rowName(plan, row));
     if (names.has(label)) throw new Problem('Choose distinct class and teaching group names.');
     names.add(label);
@@ -165,7 +179,7 @@ function project(plan, rows) {
     if (classId && plan.palFormTeachers) {
       const form = formSubjects.flatMap((s) => row.teachers[s.id] ?? []);
       for (const subject of pal)
-        if (allowed(plan, row, subject))
+        if (allowed(plan, row, subject) && !overridesPal(row, subject.id))
           effective[subject.id] = palTeachers(plan, level, form, effective[subject.id]);
     }
     for (const [subjectId, ids] of Object.entries(effective)) {
@@ -209,7 +223,7 @@ function describe(row, source) {
   return labels.join(' ');
 }
 
-export function saveIP(plan, input, user, checkLock, prior = plan) {
+export function saveIP(plan, input, user, checkLock, prior = plan, palEditor = false) {
   const rows = validateRows(plan, input);
   const previous = byId(plan.ip?.rows ?? classRows(plan));
   const next = byId(rows);
@@ -245,12 +259,14 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
     }
     const old = before?.teachers ?? {},
       current = after?.teachers ?? {};
-    const affected = new Set([...Object.keys(old), ...Object.keys(current)]);
+    const affected = new Set([...Object.keys(old), ...Object.keys(current),
+      ...(before?.palOverrides ?? []), ...(after?.palOverrides ?? [])]);
     if (groupChanged) for (const key of [before?.subjectId, after?.subjectId]) if (key) affected.add(key);
     for (const key of affected) {
-      const subject = subjects.get(key);
-      const changed = !same(old[key], current[key]);
-      if ((changed || groupChanged) && palSubject(subject)) requirePalAdmin(user);
+      const subject = subjects.get(key) || prior.subjects.find(s => s.id === key);
+      const modeChanged = overridesPal(before, key) !== overridesPal(after, key);
+      const changed = modeChanged || !same(old[key], current[key]);
+      if ((changed || groupChanged) && palSubject(subject)) requirePalAdmin(user,!groupChanged && palEditor);
       if (!changed && !groupChanged) continue;
       checkLock(id, key);
       const names = (ids) => ids?.map((t) => staff.get(t).ttbName).join(', ') || 'None';
@@ -262,7 +278,8 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
             ' · ' +
             names(old[key]) +
             ' → ' +
-            names(current[key]),
+            names(current[key]) +
+            (modeChanged ? (overridesPal(after, key) ? ' · Manual only' : ' · Use FT setting') : ''),
         );
     }
   }
@@ -272,7 +289,7 @@ export function saveIP(plan, input, user, checkLock, prior = plan) {
 
 // Reconcile the same revision as the Settings write. Settings may not silently
 // discard a staffed subject or turn an existing assignment into a PAL/FT one.
-export function reconcileIP(plan, user, checkLock, prior, clearUnavailable = false) {
+export function reconcileIP(plan, user, checkLock, prior, clearUnavailable = false, palEditor = false) {
   const priorSubjects = byId(prior.subjects);
   const defaults = classRows(plan);
   const formed = byId(defaults);
@@ -290,6 +307,12 @@ export function reconcileIP(plan, user, checkLock, prior, clearUnavailable = fal
   );
   const target = byId(retained);
   for (const row of retained) {
+    for (const key of row.palOverrides ?? []) {
+      const subject = subjects.get(key);
+      if (unavailable(row, key)) setPalOverride(row, key, false);
+      else if (!subject || !canOverridePal(row, subject) || !allowed(plan, row, subject))
+        throw new Problem('Reset the PAL override in ' + rowName(plan, row) + ' first.', 409);
+    }
     if (row.classKeys?.some((key) => !formed.has(key)))
       throw new Problem(
         'Change the selected classes for ' + row.name + ' in IP before unforming a linked class.',
@@ -336,5 +359,5 @@ export function reconcileIP(plan, user, checkLock, prior, clearUnavailable = fal
     venueId: venues.has(row.venueId) ? row.venueId : '',
     classIds: row.classIds.filter((id) => formed.has(row.level + ':' + id)),
   }));
-  return saveIP(plan, rows, user, checkLock, prior);
+  return saveIP(plan, rows, user, checkLock, prior, palEditor);
 }
