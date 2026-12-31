@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { pages } from '../public/roster-home.js';
+import { updateChoice, summariseRange } from '../public/roster-tools.js';
+import { staplerSnapshot } from '../public/suite-stapler.js';
+import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
+import { validateCustomInstructions, directions } from '../public/roster-notices.js';
+import { directionNotices } from '../server/wa-roster.mjs';
+import { setupAcknowledgements, carryAcknowledgements, publishedRules } from '../server/suite-roster-ack.mjs';
+
+const date = '2027-01-04';
+function fixture() {
+  const day = emptyDay(date);
+  day.staff = ['teacherA','teacherB','teacherC'].map(id => ({
+    id, name: id.slice(-1), group:'EO', available:'1-12', quota:'4', annual:'',
+  }));
+  day.lessons = [
+    { id:'lessonA', className:'4A', subject:'MA', periods:'2-4', teachers:['teacherA'] },
+    { id:'lessonB', className:'4B', subject:'MA', periods:'2', teachers:['teacherB'] },
+  ];
+  day.absences = [{ id:'absenceA', staff:'teacherA', periods:'2-4', note:'Private' }];
+  return day;
+}
+test('home routes respect dated access, WhatsApp and administrator settings', () => {
+  const keys = (...args) => pages(...args).map(p => p.key);
+  const staff = keys(false,false,false,true), editor = keys(true,false,false,true);
+  const manager = keys(false,true,true,true), admin = keys(true,true,true,true,true);
+  assert.ok(staff.includes('Lesson cover'));
+  for (const key of ['Baseline','Class view','Statistics','Opening balances','Relief']) {
+    assert.ok(!staff.includes(key) && !manager.includes(key));
+    assert.ok(editor.includes(key) && admin.includes(key));
+  }
+  for (const key of ['Manage Absence Type','Custom Notifications','Recess Regression']) {
+    assert.ok(admin.includes(key));
+    assert.ok(!editor.includes(key) && !manager.includes(key) && !staff.includes(key));
+  }
+  assert.equal(new Set(admin).size, admin.length);
+  assert.deepEqual(admin.slice(0,8), ['Report','Mine','Relief','Notify','Absences','Manage ad hoc relief','Download','WhatsApp Inbox']);
+});
+
+test('manual decisions preserve peer work and zero-charge combined lessons offline', () => {
+  const day = fixture();
+  const [a,b,c] = display(day);
+  updateChoice(day, a.id, 'teacherB', 'Private reason', 'combine');
+  updateChoice(day, b.id, null, 'A teacher is present', 'skip');
+  day.assignments.push({demandId:c.id,staffId:'teacherC',origin:'peer'});
+  assert.throws(() => updateChoice(day,c.id,null,'','release'), /peer/);
+  assert.deepEqual(display(day).map(r=>r.origin), ['manual','No relief','peer']);
+  const snapshot = staplerSnapshot(day);
+  const output = display(snapshot.data.days[date]);
+  assert.equal(output[0].charge, 0);
+  assert.equal(output[1].origin, 'No relief');
+  assert.equal(output[2].origin, 'peer');
+  assert.doesNotMatch(JSON.stringify(snapshot), /Private|teacherA|lessonA|teacherC|A teacher is present/);
+  updateChoice(day, a.id, null, '', 'release');
+  updateChoice(day, b.id, null, '', 'resume');
+  assert.equal(schedule(day).assignments.length, 1);
+  assert.deepEqual(day.noCoverReasons, {});
+});
+
+test('range includes visible data once, no claims about unavailable dates or duplicate duties', () => {
+  const day = fixture();
+  const [a,b,c] = display(day);
+  updateChoice(day,a.id,'teacherB','Combine','combine');
+  updateChoice(day,b.id,'teacherC','');
+  updateChoice(day,c.id,'teacherC','');
+  const rows = display(day);
+  const data = {days:{[date]:day},published:{[date]:[...rows,rows[0]]}};
+  const result = summariseRange(data,date,date);
+  assert.equal(result.totals.find(r => r.id==='teacherA').absent,3);
+  assert.equal(result.details[0].combined,1);
+  assert.equal(result.details[0].charged,2);
+  assert.equal(result.details[0].relief,3);
+  assert.equal(result.unknown,1);
+  assert.equal(summariseRange(data,'2027-01-05','2027-02-01').details.length,0);
+});
+
+const rule = { id:'n1', levels:[4], classes:['4A'], periods:[2], enabled:true, text:'Meet in the hall' };
+function publication(id, rules) {
+  const rows = [
+    { id:'r1', className:'4A', period:2, subject:'MA', coverStaffId:'a' },
+    { id:'r2', className:'4A', period:3, subject:'MA', coverStaffId:'b' },
+  ];
+  return { archive:[{id,date,rows}], published:{[date]:rows},visibility:{[date]:true},customInstructions:rules };
+}
+test('custom directions validate, never target a draft, a different class, period or an expired duty', () => {
+  const data = publication('p1',[rule]), rows = data.published[date];
+  assert.throws(() => validateCustomInstructions([{...rule,levels:[7]}]));
+  assert.throws(() => validateCustomInstructions([{...rule,enabled:1}]));
+  assert.throws(() => validateCustomInstructions([{...rule,levels:[],text:' '}]));
+  assert.deepEqual(directions([rule],{...rows[0],className:'4B'}), []);
+  assert.deepEqual(directions([{...rule,enabled:false}],rows[0]), []);
+  const args = {date, data, now:Date.parse(date+'T07:30:00+08:00'),
+    contacts:[{id:'a',name:'One',mobile:'81112222'},{id:'b',name:'Two',mobile:'81112223'}]};
+  const jobs = directionNotices(args,[rule],[]);
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].recipient.id,'a');
+  assert.equal(jobs[0].ruleKey,'conditional_relief_instruction');
+  assert.match(jobs[0].fields.changed_or_cancelled_duties,/Meet in the hall/);
+  assert.deepEqual(directionNotices({...args,data:{...data,visibility:{}}},[rule],[]),[]);
+  assert.deepEqual(directionNotices({...args,previous:data},[rule],[]),[]);
+  assert.deepEqual(directionNotices({...args,now:args.now+1800000},[rule],[]),[]);
+  assert.deepEqual(directionNotices({...args,previous:publication('p0',[rule])},[rule],[rule]),[]);
+  assert.deepEqual(directionNotices({...args,contacts:[...args.contacts,{id:'c',mobile:'81112222',name:'Three'}]},[rule],[]),[]);
+});
+
+test('directions freeze at publication and only changed duties require fresh acknowledgement', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql = { exec:(q,...args) => db.prepare(q).all(...args) };
+  sql.exec('CREATE TABLE wa_ack(publication TEXT,staff TEXT,at INTEGER,PRIMARY KEY(publication,staff))');
+  setupAcknowledgements(sql);
+  const first = publication('p1',[rule]);
+  carryAcknowledgements(sql,{},first);
+  sql.exec("INSERT INTO wa_ack VALUES('p1','a',1),('p1','b',2)");
+  const draft = {...first,customInstructions:[{...rule,text:'New direction'}]};
+  carryAcknowledgements(sql,first,draft);
+  assert.deepEqual(publishedRules(sql,'p1'), [rule]);
+  const second = publication('p2',draft.customInstructions);
+  second.archive.unshift(...first.archive);
+  carryAcknowledgements(sql,draft,second);
+  assert.equal(publishedRules(sql,'p2')[0].text, 'New direction');
+  assert.deepEqual(sql.exec("SELECT staff FROM wa_ack WHERE publication='p2'").map(r=>r.staff), ['b']);
+});

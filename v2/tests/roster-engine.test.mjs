@@ -1,0 +1,249 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultPolicy, validatePolicy, runEngine, inspectCapacity, deriveDemands, blockKey } from '../public/suite-roster-engine.js';
+import { display, emptyDay, run, schedule } from '../public/suite-roster-policy.js';
+
+const date = '2099-05-18';
+const periodRange = (n, first=1) => Array.from({length:n}, (_,i)=>first+i);
+function person(staffId, { group='EO', quota=6, busy=[], available=periodRange(16), ...extra }={}) {
+  return { staffId, active:true, eo:true, employment:group, available, occupied:busy.map(period=>({period,subject:'Math'})),
+    hasBaseline:group!=='dailyAdhoc', dailyAdhoc:group==='dailyAdhoc', adhocEligible:group==='dailyAdhoc',
+    weekly:{quality:'verified',remaining:quota}, ...extra };
+}
+const demand = (period, subject='Math') => ({ id:'d'+period, period, subject, lessonId:'L', classId:'1R', absentStaffIds:['away'] });
+const snapshot = (staff, periods=[1], subject) => ({ schemaVersion:1, schoolId:'school', date, runId:'run', inputDigest:'fixture',
+  observedAt:1, assignments:[], staff, demands:periods.map(p=>demand(p,subject)) });
+const capacity = () => ({ ...defaultPolicy(),ranking:'capacity' });
+function fixed(d, staffId, origin='manual') {
+  return { id:'fixed:'+d.id,demandId:d.id,staffId,origin,period:d.period,subject:d.subject,lessonId:d.lessonId,classId:d.classId,blockKey:blockKey(d) };
+}
+
+test('AL01 and AL02 exhaust layers and spiral across different opportunities', ()=>{
+  const workers = ['A','B','C','D'].map((id,i)=>person(id,{group:'FAJT',quota:i?2:8}));
+  const s=snapshot([person('P',{group:'dailyAdhoc',available:[1]}),...workers,person('E')],periodRange(7));
+  const result=runEngine(s,capacity());
+  assert.deepEqual(result.assignments.map(x=>x.layer),[1,2,2,2,2,2,2]);
+  assert.equal(new Set(result.assignments.slice(1,5).map(x=>x.staffId)).size,4);
+  const split=snapshot([person('A',{group:'FAJT',available:[1,2]}),person('B',{group:'FAJT',available:[3]})],[1,2,3]);
+  assert.deepEqual(runEngine(split,capacity()).assignments.map(a=>a.period),[1,3,2]);
+});
+
+test('AL03 lighter day wins ahead of weekly R, rotation and annual utilisation only in capacity mode', ()=>{
+  const s=snapshot([person('A',{busy:[3,5,7,9],quota:3,rotation:7,annualPercent:200}),
+    person('B',{busy:[3,5,7,9,11],quota:8,rotation:1,annualPercent:0})]);
+  const policy=capacity();
+  assert.equal(policy.layers[2].spiral,false);
+  assert.equal(runEngine(s,policy).assignments[0].staffId,'A');
+  assert.equal(runEngine(s,defaultPolicy()).assignments[0].staffId,'B');
+  policy.layers[2].preferences=['rotation','dailyCapacity'];
+  assert.equal(runEngine(s,policy).assignments[0].staffId,'B');
+  policy.layers[2].preferences=[];
+  assert.equal(runEngine(s,policy).assignments[0].staffId,'A');
+});
+
+test('Saved pre-upgrade rules keep gap ranking and caps. Unknown ranking fails closed.', ()=>{
+  const old=defaultPolicy();
+  delete old.ranking;
+  old.layers[2].preferences.unshift('annualUtilisation');
+  old.layers[2].preferenceOrder.unshift('annualUtilisation');
+  old.layers[2].maxTotal=9;
+  const next=validatePolicy(old);
+  assert.equal(next.ranking,'gap');
+  assert.equal(next.layers[2].maxTotal,9);
+  assert.ok(!next.layers[2].preferences.includes('annualUtilisation'));
+  assert.throws(()=>validatePolicy({...old,ranking:'bad'}));
+});
+
+test('AL04 and AL05 enforce all daily limits. Exact BLK interrupts a run but still occupies a period.', ()=>{
+  const s=snapshot([person('A',{busy:[1,2,3,4,5,7,9]})],[6]);
+  const policy=capacity();
+  assert.deepEqual(inspectCapacity(s,policy,[6]).periods[0].green,[]);
+  s.staff[0].occupied[2].subject='BLK';
+  assert.deepEqual(inspectCapacity(s,policy,[3,6]).periods.map(p=>p.green),[[],['A']]);
+  s.staff[0].occupied.push({period:11,subject:'Science'});
+  assert.equal(runEngine(s,policy).assignments.length,0);
+  s.staff[0].occupied=[];
+  s.demands=periodRange(4).map(p=>demand(p));
+  assert.equal(runEngine(s,policy).assignments.length,3);
+  const lessons=['A','B'].map(id=>({id,staffIds:[id],period:3,subject:'Form',venueId:'1A'}));
+  const absences=['A','B'].map(staffId=>({staffId,periods:[3]}));
+  assert.equal(deriveDemands(lessons,absences,policy).length,1);
+  assert.equal(deriveDemands(lessons,absences.slice(1),policy).length,0);
+  assert.equal(deriveDemands([{...lessons[0],subject:'PD2'}],absences,policy).length,0);
+});
+
+test('AL06 manual anchor and partial continuity cannot be split by a lower layer', ()=>{
+  const s=snapshot([person('A',{group:'FAJT',available:[1]}),person('B')],[1,2],'FORM');
+  s.assignments=[fixed(s.demands[0],'A')];
+  const policy=capacity();
+  policy.layers[2].continuity.FORM=1;
+  const blocked=runEngine(s,policy);
+  assert.equal(blocked.assignments.length,0);
+  assert.equal(blocked.unresolved.length,1);
+  s.staff[0].available=[1,2];
+  assert.equal(runEngine(s,policy).assignments[0].staffId,'A');
+});
+
+test('AL07 missing, exhausted and inactive staff are ineligible, activated ad hoc is date scoped', ()=>{
+  const s=snapshot([person('A',{quota:0}),person('B',{weekly:undefined}),person('C',{active:false}),
+    person('D',{group:'dailyAdhoc',dateActive:true,active:false,available:[1],weekly:undefined})],[1,2]);
+  const result=runEngine(s,capacity());
+  assert.deepEqual(result.assignments.map(a=>a.staffId),['D']);
+  s.staff.push(s.staff[0]);
+  assert.throws(()=>runEngine(s,capacity()),/duplicate/);
+});
+
+test('AL08 backfill preserves use of higher layer and logs the remaining gap', ()=>{
+  const s=snapshot([person('A',{group:'FAJT',quota:1,available:[2,3]}),person('B',{available:[2]})],[2,3,4]);
+  const result=runEngine(s,capacity());
+  assert.equal(result.backfill.length,1);
+  assert.deepEqual(result.assignments.map(a=>[a.period,a.staffId]),[[3,'A'],[2,'B']]);
+  assert.equal(result.unresolved[0].demandId,'d4');
+});
+
+test('AL09 and AL10 preserve fixed work and independently reject corrupt proposals', ()=>{
+  const s=snapshot([person('A',{quota:1}),person('B')],[1,2,3]);
+  s.assignments=[fixed(s.demands[0],'A','automatic'),fixed(s.demands[1],'B','automatic')];
+  s.assignments[1].protected=true;
+  assert.equal(runEngine(s,capacity(),{mode:'fill-only'}).retained.length,2);
+  const proposal=runEngine(s,capacity());
+  assert.equal(proposal.retained.length,1);
+  proposal.assignments[0].period=8;
+  assert.throws(()=>runEngine(s,capacity(),{},()=>proposal),/invalid/);
+});
+
+function dayPlan() {
+  const day = emptyDay(date);
+  day.policy=capacity();
+  day.staff=['A','B','C'].map(id=>({id,name:id,group:'EO',quota:1,available:'1-12'}));
+  day.lessons=[{id:'lesson',className:'1R',subject:'Math',periods:'1-3',teachers:['A']},
+    {id:'other',className:'2R',subject:'Math',periods:'1',teachers:['B']}];
+  day.absences=[{id:'leave',staff:'A',periods:'1-3'}];
+  return day;
+}
+test('Combined cover stays attached, consumes no R, protected gaps and pending peer reservations survive reruns', ()=>{
+  const day=dayPlan();
+  day.assignments=[{demandId:'lesson_1:A',staffId:'B',origin:'smc',overrideReason:'Shared room',charge:0}];
+  day.manualNoCover=['lesson_3:A'];
+  day.peerReservations=[{staffId:'C',periods:[2],status:'pending'}];
+  const result=run(day,'R','auto','09:00');
+  const rows=display(result.day);
+  assert.deepEqual(rows.map(r=>r.coverStaffId),['B','B',null]);
+  assert.equal(rows[0].charge,0);
+  assert.equal(rows[2].origin,'No relief');
+  assert.match(result.report.text,/Daily capacity/i);
+  assert.doesNotMatch(result.report.text,/largest eligible gap first/);
+  assert.equal(result.day.assignments[0].charge,0);
+  day.assignments[0].staffId='C';
+  assert.throws(()=>schedule(day));
+});
+
+test('Busy morning, deterministic, within comparison budget, does not mutate inputs', ()=>{
+  const s=snapshot(periodRange(180).map(n=>person('T'+n,{busy:[1+(n%5),7+(n%4)]})));
+  s.demands=periodRange(120).map(n=>({...demand(n%12+1),id:'d'+n,lessonId:'L'+n}));
+  const before=structuredClone(s);
+  for(const policy of [defaultPolicy(),capacity()]){
+    const result=runEngine(s,policy);
+    assert.equal(result.assignments.length,120);
+    assert.ok(result.search.comparisons<policy.maxComparisons);
+    assert.deepEqual(runEngine(s,policy).assignments,result.assignments);
+  }
+  assert.deepEqual(s,before);
+});
+
+test('Zero-charge combination counts once as a duty and never against published weekly R', async ()=>{
+  const { publishedCounts, reconcileDuties }=await import('../public/suite-roster-policy.js');
+  const { quotaPreview }=await import('../public/suite-quota.js');
+  const day=dayPlan();
+  day.assignments=[{demandId:'lesson_1:A',staffId:'B',origin:'manual',overrideReason:'Combine',charge:0}];
+  const publication=display(day);
+  assert.deepEqual(publishedCounts(publication),{B:0});
+  assert.equal(reconcileDuties(publication,publication)('B').published,1);
+  const next={...day,date:'2099-05-19'};
+  const rows=[{id:'B',name:'B',quota:1},{id:'C',name:'C',quota:0}];
+  const result=quotaPreview(rows,next,{[date]:publishedCounts(publication)},{overwrite:true});
+  assert.deepEqual(result.entries.map(e=>e.opening),['1','0']);
+  const corrupt=quotaPreview(rows,next,{[date]:{B:null}},{overwrite:true});
+  assert.equal(corrupt.unknown,true);
+  assert.equal(corrupt.changes,0);
+});
+
+test('Peer request reserves only its periods. Withdrawal, decline, acceptance and stale block release it.', async ()=>{
+  const { exchangeAction, exchangeView, withPeerReservations }=await import('../server/roster-exchange.mjs');
+  const now=Date.parse(date+'T06:00:00+08:00');
+  const starts={1:'07:30'};
+  const day=dayPlan();
+  const data={days:{[date]:day}};
+  const contacts=day.staff.map(({id})=>({id,email:id.toLowerCase()+'@gsps.edu.sg'}));
+  const [asker,,recipient]=contacts;
+  const id=exchangeView(data,contacts,asker,starts,now)[date].blocks[0].id;
+  const asked=exchangeAction(data,contacts,asker,{date,id,action:'ask',recipientId:'C'},starts,now);
+  const request=asked.exchange.requests[0];
+  assert.deepEqual(asked.days[date].peerReservations,[{staffId:'C',periods:[1,2,3],status:'pending'}]);
+  assert.ok(!run(asked.days[date],'peer','auto','06:00').day.assignments.some(a=>a.staffId==='C'));
+  for (const action of ['withdraw','decline','accept']) {
+    const next=exchangeAction(asked,contacts,action==='withdraw'?asker:recipient,{date,id:request.id,action},starts,now+1);
+    assert.equal(next.days[date].peerReservations,undefined);
+    if(action==='accept'){
+      const after=run(next.days[date],'R','auto','06:00');
+      assert.ok(after.day.assignments.length===3 && after.day.assignments.every(a=>a.origin==='peer'&&a.staffId==='C'));
+    }
+  }
+  const changed=structuredClone(asked);
+  changed.days[date].lessons[0].subject='Science';
+  const noClaim = (source, when=now, config=starts) =>
+    assert.equal(withPeerReservations(source,config,when).days[date].peerReservations,undefined);
+  noClaim(changed);
+  noClaim(asked,request.expiresAt);
+  noClaim(asked,request.expiresAt,{1:'09:00'});
+  noClaim(asked,now,{1:'05:00'});
+  noClaim({...asked,visibility:{[date]:true}});
+  noClaim({...asked,exchange:{requests:[]}});
+  noClaim({...asked,days:{[date]:{...asked.days[date],manualNoCover:['lesson_1:A']}}});
+  assert.equal(day.peerReservations,undefined);
+});
+
+test('Activated recess needs real cover for each class without inventing absent staff', ()=>{
+  const day=dayPlan();
+  day.absences=[];
+  day.recess={baseName:'Duty',activations:[{id:'week',from:date,to:date,levels:[1],periodsByLevel:{1:[6]}}]};
+  const result=run(day,'R','auto','06:00');
+  const rows=display(result.day);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,'recess:1r:6');
+  assert.equal(rows[0].subject,'Recess');
+  assert.equal(rows[0].absent,'');
+  assert.ok(rows[0].coverStaffId);
+  assert.equal(display({...day,schoolDay:false}).length,0);
+});
+
+test('AL06 deliberate No relief period does not block its contiguous neighbour', ()=>{
+  const s=snapshot([person('A')],[1,2],'FORM');
+  s.manualNoCover=['d1'];
+  const result=runEngine(s,capacity());
+  assert.deepEqual(result.assignments.map(a=>a.period),[2]);
+});
+
+test('AL10 an adapter cannot split a higher-layer manual anchor by silently lowering its continuity rule', ()=>{
+  const s=snapshot([person('A',{group:'FAJT',available:[1]}),person('B')],[1,2],'FORM');
+  s.assignments=[fixed(s.demands[0],'A')];
+  const policy=capacity();
+  policy.layers[2].continuity.FORM=1;
+  const fake=runEngine(s,policy);
+  const weak=structuredClone(policy);
+  weak.layers[1].continuity.FORM=1;
+  fake.assignments=runEngine(s,weak).assignments;
+  fake.unresolved=[];
+  assert.throws(()=>runEngine(s,policy,{},()=>fake),/block/);
+});
+
+test('Published automatic choice is retained with its metadata and No relief survives subject settings edits', ()=>{
+  const day=dayPlan();
+  const published={demandId:'lesson_2:A',staffId:'B',origin:'automatic',protected:true};
+  day.assignments=[published];
+  day.manualNoCover=['lesson_3:A'];
+  day.policy.noReliefSubjects.push('Math');
+  const after=run(day,'release','auto','06:00').day;
+  assert.deepEqual(after.assignments,[published]);
+  assert.deepEqual(display(after).map(row=>row.origin),['automatic','No relief']);
+});

@@ -4,7 +4,7 @@ import { nextLordAlarm, dispatchLord, notifyEvening } from './lord-dispatch.mjs'
 import { lordRelayRequest } from './lord-relay.mjs';
 import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
-import { nextDraftAlarm, runScheduledDraft } from './suite-roster-scheduler.mjs';
+import { nextDraftAlarm, scheduledWake } from './suite-roster-scheduler.mjs';
 import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
@@ -546,7 +546,7 @@ export class School extends DurableObject {
   async alarm() {
     this.sendLocks();
     try {
-      if (this.v2Workspace) this.ctx.storage.transactionSync(() => runScheduledDraft(this.sql));
+      if (this.v2Workspace) scheduledWake(this.ctx.storage);
       await dispatch(this);
       if (this.v2Workspace) {
         await dispatchLord(this);

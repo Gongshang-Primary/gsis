@@ -24,7 +24,10 @@ export function quotaPreview(rows, day, history, { add = false, overwrite = fals
       unknown = true;
       continue;
     }
-    for (const [id, n] of Object.entries(history[date])) prior.set(id, (prior.get(id) || 0) + n);
+    for (const [id, n] of Object.entries(history[date])) {
+      if (!Number.isSafeInteger(n) || n < 0) unknown = true;
+      else prior.set(id, (prior.get(id) ?? 0) + n);
+    }
   }
   for (const r of rows) {
     const person = byId.get(r.id),
@@ -101,7 +104,7 @@ function preview(rows, day, inputs, save) {
   const m = modal('Apply R · ' + day.date, true);
   const notice = el(
     'p',
-    'Weekly R less published cover from Monday through the previous day. Today’s relief counts separately. New teachers have blank availability. Check Staff before allocation.',
+    'Weekly R less published cover since Monday. Combined classes cost zero R. Today’s duties count separately. Set availability for new staff.',
   );
   const options = el('div', null, 'roster-copy-options');
   function choice(label) {

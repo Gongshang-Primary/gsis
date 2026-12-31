@@ -1,8 +1,7 @@
-// Based on v1/allocator/index.mjs, with V0.9 annual utilisation ranking.
+// V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/4';
+export const ENGINE_VERSION = 'gsis-layered/5';
 export const PREFERENCES = Object.freeze([
-  'annualUtilisation',
   'dailyCapacity',
   'alternatives',
   'weeklyRemaining',
@@ -59,18 +58,20 @@ export function defaultPolicy() {
   });
   return {
     schemaVersion: 1,
-    version: 'initial/1',
+    version: 'initial/2',
+    ranking: 'gap',
     layers: [
       layer(1, ['dailyAdhoc'], true),
       layer(2, ['FAJT', 'CAJT', 'SRE'], true),
-      layer(3, ['EO', 'HOD', 'JnrKP', 'TLs', 'BT', 'UT', '4/5'], true),
+      layer(3, ['EO', 'HOD', 'JnrKP', 'TLs', 'BT', 'UT', '4/5'], false),
     ],
     noReliefSubjects: ['PD*', 'BLK*', 'BLOCK', 'IMP', 'RRP', 'SDR', 'CCE-EL'],
-    consecutiveBreakSubjects: ['BLK*'],
+    consecutiveBreakSubjects: ['BLK'],
     sharedCoverSubjects: ['FORM', 'PAL'],
     sharedCoverOff: [],
     employmentRestrictedPeriods: {
       FAJT: [0, 13, 14, 15, 16],
+      CAJT: [0, 13, 14, 15, 16],
       SRE: [0, 13, 14, 15, 16],
     },
     maxComparisons: 50000,
@@ -78,6 +79,8 @@ export function defaultPolicy() {
 }
 export function validatePolicy(value) {
   const p = clone(value ?? defaultPolicy());
+  if (p.ranking === undefined) p.ranking = 'gap';
+  if (!['gap', 'capacity'].includes(p.ranking)) fail('Choose a supported ranking rule.');
   if (
     p.schemaVersion !== 1 ||
     !identity(p.version) ||
@@ -89,6 +92,9 @@ export function validatePolicy(value) {
   const ids = new Set(),
     groups = new Set();
   for (const l of p.layers) {
+    // Old dates retain their saved limits. Annual utilisation is for reporting.
+    for (const key of ['preferenceOrder', 'preferences'])
+      if (Array.isArray(l[key])) l[key] = l[key].filter((v) => v !== 'annualUtilisation');
     if (!integer(l.id, 1, 9) || ids.has(l.id) || !Array.isArray(l.groups) || typeof l.spiral !== 'boolean')
       fail('Each layer must have a unique identity and groups.');
     ids.add(l.id);
@@ -151,6 +157,7 @@ export function resolveLayer(person, policy) {
   const employment = policy.layers.filter((l) =>
     l.groups.some((group) => [person.employment, ...(person.employmentTags || [])].includes(group)),
   );
+  if (employment.length > 1) fail('A person resolves to conflicting employment layers.');
   if (employment.length) return employment[0].id;
   const appointments = policy.layers.filter((l) =>
     (person.appointments || []).some((a) => l.groups.includes(a)),
@@ -208,7 +215,8 @@ function validateSnapshot(s) {
     demands.add(d.id);
   }
   for (const a of s.assignments)
-    if (!identity(a.id) || !staff.has(a.staffId) || !integer(a.period, 0, 39) || !identity(a.demandId))
+    if (!identity(a.id) || !staff.has(a.staffId) || !integer(a.period, 0, 39) || !identity(a.demandId) ||
+        (a.charge !== undefined && ![0, 1].includes(a.charge)))
       fail('Invalid assignment.');
   return clone(s);
 }
@@ -436,13 +444,34 @@ export function inspectCapacity(input, rawPolicy, periods) {
   };
 }
 
+function anchorDetails(retained, snapshot, policy) {
+  const staff = new Map(snapshot.staff.map((p) => [p.staffId, p]));
+  const demands = new Map(snapshot.demands.map((d) => [d.id, d]));
+  return retained.map((a) => {
+    const layerId = resolveLayer(staff.get(a.staffId), policy);
+    const layer = policy.layers.find((l) => l.id === layerId);
+    const d = demands.get(a.demandId);
+    return {
+      ...a,
+      blockKey: a.blockKey ?? (d && blockKey(d)),
+      blockLength: a.blockLength ?? layer?.continuity[normal(d?.subject ?? a.subject)] ?? 1,
+    };
+  });
+}
 function unitsFor(demands, layer, assignments) {
   const blocks = new Map(),
     units = [];
+  // A later layer cannot split an anchored block, even when it has no
+  // continuity rule. An unrelated block of the same subject remains free.
+  const anchored = new Map();
+  for (const a of assignments) {
+    if (!a.blockKey || !(a.blockLength > 1)) continue;
+    anchored.set(a.blockKey, Math.max(anchored.get(a.blockKey) || 1, a.blockLength));
+  }
   for (const d of demands) {
     const key = blockKey(d),
       length = layer.continuity[normal(d.subject)] || 1;
-    if (length === 1) {
+    if (length === 1 && !anchored.has(key)) {
       units.push({ demands: [d], key, anchors: [], length });
       continue;
     }
@@ -451,7 +480,8 @@ function unitsFor(demands, layer, assignments) {
   }
   for (const [key, members] of blocks) {
     const d = members[0],
-      length = layer.continuity[normal(d.subject)];
+      length = layer.continuity[normal(d.subject)] || 1,
+      span = Math.max(length, anchored.get(key) || 1);
     const byPeriod = new Map(members.map((d) => [d.period, d]));
     const fixed = new Map(
       assignments
@@ -470,7 +500,7 @@ function unitsFor(demands, layer, assignments) {
       previous = -2,
       count = 0;
     for (const n of periods) {
-      if (n !== previous + 1 || count === length) {
+      if (n !== previous + 1 || count === span) {
         current = { demands: [], key, anchors: [], length };
         units.push(current);
         count = 0;
@@ -481,7 +511,13 @@ function unitsFor(demands, layer, assignments) {
       count++;
     }
   }
-  return units.filter((u) => u.demands.length);
+  return units.filter((u) => u.demands.length).flatMap((unit) => {
+    if (unit.anchors.length || unit.demands.length <= unit.length) return unit;
+    const chunks = [];
+    for (let i = 0; i < unit.demands.length; i += unit.length)
+      chunks.push({ ...unit, demands: unit.demands.slice(i, i + unit.length) });
+    return chunks;
+  });
 }
 /** Result includes all bounded comparisons and honest unresolved/search status. */
 export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
@@ -490,7 +526,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     mode = options.mode || 'auto';
   if (!['auto', 'fill-only'].includes(mode)) fail('Unknown allocation mode.');
   const retained = s.assignments.filter((a) => fixed(a, s, mode)),
-    assigned = clone(retained),
+    assigned = anchorDetails(retained, s, policy),
     retainedIds = new Set(retained.map((a) => a.demandId)),
     excluded = [],
     audit = [],
@@ -499,6 +535,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   let comparisons = 0,
     exhausted = false,
     capacityCache = new Map();
+  const gapFirst = policy.ranking === 'gap';
   const rotation = new Map(s.staff.map((p) => [p.staffId, p.rotation || 0]));
   let pickNumber = Math.max(0, ...rotation.values());
   const maxComparisons = Math.min(policy.maxComparisons, options.maxComparisons ?? policy.maxComparisons);
@@ -510,7 +547,24 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       .filter((d) => !retainedIds.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
       .map((d) => [d.id, d]),
   );
-  const staff = s.staff.map((p) => ({ ...p, layer: resolveLayer(p, policy) }));
+  const staff = s.staff.map((p) => ({
+    ...p, layer: resolveLayer(p, policy), subjectSet: new Set((p.subjects || []).map(normal)),
+  }));
+  const byStaff = new Map(staff.map((p) => [p.staffId, p]));
+  // One representative per outstanding period suffices for capacity. Removing
+  // a lesson only affects this index when the last vacancy in that period goes.
+  const active = new Map();
+  for (const d of remaining.values()) {
+    const entry = active.get(d.period);
+    if (entry) entry.count++;
+    else active.set(d.period, { demand: d, count: 1 });
+  }
+  function resolveDemand(d) {
+    remaining.delete(d.id);
+    if (--active.get(d.period).count) return;
+    active.delete(d.period);
+    for (const entry of capacityCache.values()) entry.eligiblePeriodSet?.delete(d.period);
+  }
   // An opening quota is already net of earlier dates. Subtract today's
   // retained and new charges once. Ad hoc has no quota, so rank by fewest
   // duties within its pool. The pool goes first in a mixed priority layer.
@@ -539,10 +593,12 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   });
   function candidates(unit, layer, list = assigned, members = staff.filter((x) => x.layer === layer.id)) {
     const candidates = [];
-    let anchorIds = new Set(unit.anchors.map((a) => a.staffId));
+    const anchorIds = new Set(unit.anchors.map((a) => a.staffId));
+    const demandIds = unit.demands.map((d) => d.id);
+    const subjects = unit.demands.map((d) => normal(d.subject));
     if (anchorIds.size > 1) {
       excluded.push({
-        demandIds: unit.demands.map((d) => d.id),
+        demandIds,
         reason: 'incompatible-block-anchors',
       });
       return candidates;
@@ -550,7 +606,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     const requiredLength = Math.max(unit.length, ...unit.anchors.map((a) => a.blockLength || 1));
     if (unit.anchors.some((a) => a.blockLength > 1 && unit.length !== a.blockLength)) {
       excluded.push({
-        demandIds: unit.demands.map((d) => d.id),
+        demandIds,
         reason: 'incompatible-layer-block-rule',
       });
       return candidates;
@@ -583,7 +639,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       if (reasons.length) {
         audit.push({
           layer: layer.id,
-          demandIds: unit.demands.map((d) => d.id),
+          demandIds,
           staffId: p.staffId,
           reasons,
         });
@@ -591,8 +647,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       }
       if (!cache.eligiblePeriodSet) {
         cache.eligiblePeriodSet = new Set();
-        const periods = new Map([...remaining.values()].map((d) => [d.period, d]));
-        for (const d of periods.values()) {
+        for (const { demand: d } of active.values()) {
           if (!cache.byPeriod.has(d.period) && ++comparisons > maxComparisons) {
             exhausted = true;
             break;
@@ -606,25 +661,16 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       if (layer.maxTotal !== null) terms.push(layer.maxTotal - check.state.occupied.size);
       if (layer.maxRelief !== null) terms.push(layer.maxRelief - check.state.rel.length);
       const values = {
-        annualUtilisation: [
-          p.annualEntitlement > 0 && Number.isFinite(p.annualGiven)
-            ? Math.floor((100 * (p.annualGiven + check.state.rel.length)) / p.annualEntitlement)
-            : Number.isFinite(p.annualPercent)
-              ? Math.floor(p.annualPercent)
-              : 100,
-        ],
         dailyCapacity: [check.state.occupied.size, -Math.max(0, Math.min(...terms))],
         alternatives: [eligiblePeriodSet.size],
         weeklyRemaining: [-(check.remaining ?? 0)],
         rotation: [rotation.get(p.staffId)],
-        subjectMatch: [
-          unit.demands.every((d) => (p.subjects || []).map(normal).includes(normal(d.subject))) ? -1 : 0,
-        ],
+        subjectMatch: [subjects.every((subject) => p.subjectSet.has(subject)) ? -1 : 0],
         levelMatch: [unit.demands.every((d) => (p.levels || []).includes(d.level)) ? -1 : 0],
       };
       audit.push({
         layer: layer.id,
-        demandIds: unit.demands.map((d) => d.id),
+        demandIds,
         staffId: p.staffId,
         reasons: check.reasons,
         values,
@@ -640,9 +686,11 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         });
     }
     candidates.sort((a, b) => {
-      if (a.gap !== b.gap) return b.gap - a.gap;
-      const turn = rotation.get(a.p.staffId) - rotation.get(b.p.staffId);
-      if (turn) return turn;
+      if (gapFirst) {
+        if (a.gap !== b.gap) return b.gap - a.gap;
+        const turn = rotation.get(a.p.staffId) - rotation.get(b.p.staffId);
+        if (turn) return turn;
+      } else if (layer.spiral && a.round !== b.round) return a.round - b.round;
       for (const key of layer.preferences) {
         for (let i = 0; i < a.values[key].length; i++) {
           const diff = a.values[key][i] - b.values[key][i];
@@ -663,23 +711,22 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     // A group's eligibility can only shrink as assignments are added.
     const members = staff.filter((p) => p.layer === layer.id);
     if (!members.length) continue;
-    const gaps = new Map(members.map((p) => [p.staffId, priority(p, stateFor(p, assigned, policy))]));
+    const rank = (p, state) => gapFirst ? priority(p, state) : layer.spiral ? -state.rel.length : 0;
+    const ranks = new Map(members.map((p) => [p.staffId, rank(p, stateFor(p, assigned, policy))]));
     const units = unitsFor([...remaining.values()], layer, assigned).sort(
       (a, b) => a.demands[0].period - b.demands[0].period || (a.demands[0].id > b.demands[0].id ? 1 : -1),
     );
-    const active = new Map();
     capacityCache.clear();
-    for (const d of remaining.values()) active.set(d.period, (active.get(d.period) || 0) + 1);
     const open = new Set(units);
     const blocked = new Map(units.map((u) => [u, new Set()]));
-    // Keep the largest eligible gap first, then choose the least recently
-    // used staff member in that cohort. A block consumes its entire length.
+    // Rank the whole pool before choosing a period. In a spiral a teacher
+    // with one duty must wait even if a colleague can only cover a later lesson.
     while (open.size && !exhausted) {
-      const largest = Math.max(...gaps.values());
+      const largest = Math.max(...ranks.values());
       if (!Number.isFinite(largest)) break;
-      const tied = members.filter((p) => gaps.get(p.staffId) === largest);
+      const tied = members.filter((p) => ranks.get(p.staffId) === largest);
       const turn = Math.min(...tied.map((p) => rotation.get(p.staffId)));
-      const cohort = tied.filter((p) => rotation.get(p.staffId) === turn);
+      const cohort = gapFirst ? tied.filter((p) => rotation.get(p.staffId) === turn) : tied;
       let choice;
       for (const unit of open) {
         const skip = blocked.get(unit);
@@ -702,19 +749,17 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       }
       if (exhausted) break;
       if (!choice) {
-        for (const p of cohort) gaps.set(p.staffId, -Infinity);
+        for (const p of cohort) ranks.set(p.staffId, -Infinity);
         continue;
       }
       const { unit, candidate: c } = choice;
       open.delete(unit);
       for (const d of unit.demands) {
         assigned.push({ ...assignedDuty(c.p, d, layer, c.round, unit.key), blockLength: c.requiredLength });
-        remaining.delete(d.id);
-        active.set(d.period, active.get(d.period) - 1);
-        if (!active.get(d.period))
-          for (const entry of capacityCache.values()) entry.eligiblePeriodSet?.delete(d.period);
+        resolveDemand(d);
       }
-      gaps.set(c.p.staffId, Math.max(0, c.gap - unit.demands.length));
+      ranks.set(c.p.staffId, rank(c.p, stateFor(c.p, assigned, policy)));
+      const previousTurn = rotation.get(c.p.staffId);
       rotation.set(c.p.staffId, ++pickNumber);
       capacityCache.delete(c.p.staffId);
       audit.push({
@@ -722,7 +767,9 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         eligible: choice.eligible,
         tieBreak: choice.tieBreak,
         gap: c.p.dailyAdhoc && !c.p.hasBaseline ? null : c.gap,
-        turn,
+        turn: previousTurn,
+        occupied: c.values.dailyCapacity[0],
+        feasible: -c.values.dailyCapacity[1],
         layer: layer.id,
         round: c.round,
         demandIds: unit.demands.map((d) => d.id),
@@ -737,10 +784,11 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       for (const old of assigned.filter(
         (a) => a.origin === 'automatic' && !retainedIds.has(a.demandId) && a.blockLength === 1,
       )) {
-        const p = staff.find((p) => p.staffId === old.staffId),
+        const p = byStaff.get(old.staffId),
           layer = policy.layers.find((l) => l.id === old.layer),
           oldDemand = s.demands.find((d) => d.id === old.demandId);
-        if (!p || !layer || !oldDemand || (layer.continuity[normal(gap.subject)] || 1) > 1) continue;
+        if (!p || !layer || !oldDemand || (layer.continuity[normal(gap.subject)] || 1) > 1 ||
+            assigned.some((a) => a.blockLength > 1 && a.blockKey === blockKey(gap))) continue;
         const rest = assigned.filter((a) => a.id !== old.id);
         if (++comparisons > maxComparisons) {
           exhausted = true;
@@ -763,6 +811,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
             lower,
             [...rest, moved],
           );
+          if (exhausted) break;
           const c = cs.find((c) => c.p.staffId !== p.staffId);
           if (c) {
             replacement = {
@@ -779,7 +828,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
             moved,
             replacement,
           );
-          remaining.delete(gap.id);
+          resolveDemand(gap);
           backfill.push({
             fromDemandId: old.demandId,
             toDemandId: gap.id,
@@ -878,24 +927,28 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
     used.add(d.id);
     list.push(a);
   }
-  for (const layer of p.layers)
-    for (const unit of unitsFor(s.demands, layer, list)) {
-      if (unit.length <= 1) continue;
-      const rows = list.filter((a) => unit.demands.some((d) => d.id === a.demandId));
-      if (
-        rows.some(
-          (a) =>
-            !expected.some((e) => e.id === a.id) &&
-            resolveLayer(
-              s.staff.find((p) => p.staffId === a.staffId),
-              p,
-            ) === layer.id,
-        ) &&
-        (rows.length !== unit.demands.length ||
-          new Set([...rows, ...unit.anchors].map((a) => a.staffId)).size > 1)
-      )
+  // Replay layer boundaries independently. Earlier anchors survive later,
+  // weaker block settings. A deliberate No relief cell is not a vacancy.
+  const anchors = anchorDetails(expected, s, p);
+  const closed = new Set([...excluded, ...expected.map((a) => a.demandId)]);
+  for (const layer of p.layers) {
+    const proposed = new Map(proposal.assignments.filter((a) => a.layer === layer.id)
+      .map((a) => [a.demandId, a]));
+    if (!proposed.size) continue;
+    const pending = s.demands.filter((d) => !closed.has(d.id));
+    for (const unit of unitsFor(pending, layer, anchors)) {
+      if (unit.length === 1 && !unit.anchors.length) continue;
+      const rows = unit.demands.map((d) => proposed.get(d.id)).filter(Boolean);
+      if (rows.length && (rows.length !== unit.demands.length ||
+          unit.anchors.some((a) => a.blockLength > 1 && a.blockLength !== unit.length) ||
+          new Set([...rows, ...unit.anchors].map((a) => a.staffId)).size > 1))
         fail('Engine response split a continuous block.');
     }
+    for (const a of proposed.values()) {
+      closed.add(a.demandId);
+      anchors.push(a);
+    }
+  }
   const missing = s.demands
     .filter((d) => !used.has(d.id) && !excluded.has(d.id))
     .map((d) => d.id)

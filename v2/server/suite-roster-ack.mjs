@@ -1,11 +1,15 @@
 // The latest visible revision for each date anchors acknowledgement and reminder identity.
 // Hidden edits cannot invalidate an acknowledgement for an unchanged set of duties.
+import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
 
 export function setupAcknowledgements(sql) {
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS roster_directions(publication TEXT PRIMARY KEY, rules TEXT NOT NULL)',
+  );
   sql.exec(
     'CREATE TABLE IF NOT EXISTS roster_duty_basis(day TEXT PRIMARY KEY, publication TEXT, origins TEXT)',
   );
@@ -15,12 +19,20 @@ function published(data) {
   return new Map((data.archive || []).map((record) => [record.date, record]));
 }
 
-function duties(rows) {
+// Snapshot rules once at publication. Draft edits, show/hide and retries cannot
+// change the instructions already seen by a relief teacher.
+export function publishedRules(sql, publication) {
+  if (!publication) return [];
+  const [saved] = sql.exec('SELECT rules FROM roster_directions WHERE publication=?', publication);
+  return saved ? JSON.parse(saved.rules) : [];
+}
+
+function duties(rows, rules) {
   const grouped = new Map();
   for (const row of rows || []) {
     if (!row.coverStaffId) continue;
     if (!grouped.has(row.coverStaffId)) grouped.set(row.coverStaffId, []);
-    grouped.get(row.coverStaffId).push(rowKey(row));
+    grouped.get(row.coverStaffId).push(JSON.stringify([rowKey(row), directions(rules, row)]));
   }
   return new Map([...grouped].map(([id, keys]) => [id, JSON.stringify(keys.sort())]));
 }
@@ -55,9 +67,13 @@ export function carryAcknowledgements(sql, previous, next) {
       : previous.visibility?.[date]
         ? before
         : null;
-    const prior = duties(last?.rows);
+    const rules = before?.id === record.id ? publishedRules(sql, record.id) :
+      (next.customInstructions || []).filter(r => r.enabled);
+    if (rules.length && before?.id !== record.id)
+      sql.exec('INSERT INTO roster_directions(publication,rules) VALUES(?,?)', record.id, JSON.stringify(rules));
+    const prior = duties(last?.rows, publishedRules(sql, last?.id));
     const origins = [];
-    for (const [staff, signature] of duties(next.published?.[date])) {
+    for (const [staff, signature] of duties(next.published?.[date], rules)) {
       const same = prior.get(staff) === signature;
       if (same)
         sql.exec(
@@ -100,3 +116,4 @@ export function rosterWarnings(sql, user, now = Date.now()) {
   }
   return { date, pending };
 }
+

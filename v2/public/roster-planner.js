@@ -2,9 +2,9 @@ import { enhanceStaffSelect } from './staff-picker.js';
 import { pick } from './suite-calendar-ui.js';
 import { button, el, modal } from './ui.js';
 import { periods } from './suite-roster-policy.js';
-import { inspectCapacity, resolveLayer } from './suite-roster-engine.js';
+import { inspectCapacity, resolveLayer, matches } from './suite-roster-engine.js';
 
-const unfilled = (row) => !row.coverStaffId;
+const unfilled = (row) => !row.coverStaffId && row.origin !== 'No relief';
 
 // A single shared assignment can appear under several teachers. Keep its original
 // identity so that the all-teachers sheet and its totals count it only once.
@@ -19,6 +19,12 @@ function indexTeachers(day, schedule, rows) {
   }
   const byId = new Map(rows.map((row) => [row.id, row]));
   for (const demand of schedule.demands) {
+    if (!demand.absentStaffIds.length) {
+      const key = 'recess:' + demand.classId;
+      if (!teachers.has(key)) teachers.set(key, {name: 'Recess · ' + demand.classId, periods: new Set(), rows: []});
+      teachers.get(key).periods.add(demand.period);
+      teachers.get(key).rows.push(byId.get(demand.id));
+    }
     for (const id of demand.absentStaffIds) teachers.get(id).rows.push(byId.get(demand.id));
   }
   return teachers;
@@ -54,6 +60,7 @@ function timetable(day, schedule) {
       times.add(p);
       byId.get(a.staffId).absent.add(p);
     }
+  for (const d of schedule.demands) times.add(d.period);
   for (const a of schedule.assignments) byId.get(a.staffId).relief.set(a.period, a);
   return { byId, times: [...times].sort((a, b) => a - b) };
 }
@@ -63,6 +70,17 @@ function lessonText(parent, lesson) {
   const lines = [lesson.subject, lesson.className || lesson.classId, lesson.venue || lesson.venueId];
   parent.title = lines.filter(Boolean).join(' · ');
   lines.forEach((text, i) => parent.append(el('span', text || '\u00a0', i === 0 ? 'subject' : '')));
+}
+
+function decision(row, staff, assign, action, label, note) {
+  const dialog = modal(label + ' · P' + row.period);
+  dialog.add(el('p', [row.className, row.subject, staff?.name].filter(Boolean).join(' · ')), el('p', note));
+  const reason = dialog.field('Reason visible to staff');
+  reason.maxLength = 250;
+  reason.required = true;
+  reason.placeholder = 'Omit personal details';
+  dialog.submit(label, () => assign(row, staff?.id, reason.value.trim(), action));
+  dialog.show();
 }
 
 function confirmCover(row, staff, assign) {
@@ -120,7 +138,15 @@ function candidateCard(person, row, times, balance, tier, eligible, assign) {
         () => confirmCover(row, person, assign),
         'ops-assign-button',
       );
-      action.disabled = !eligible;
+      const combine = !eligible && lesson && !lesson.suspended && !person.absent.has(p) &&
+        !person.relief.has(p) && periods(person.available).includes(p) &&
+        !matches(lesson.subject, ['BLK*','BLOCK','PD*','DUTY*','IMP']);
+      if (combine) {
+        action.textContent = 'Combine';
+        action.onclick = () => decision(row, person, assign, 'combine', 'Combine',
+          'Teach both classes together with ' + lesson.className + '. No extra relief period is charged.');
+      }
+      action.disabled = !eligible && !combine;
       action.setAttribute('aria-label', action.textContent + ' ' + person.name + ' for P' + p);
       slot.append(action);
     }
@@ -237,11 +263,21 @@ function selectedDetails(row, model, assign) {
   const clear = button('Clear assignment', () => confirmCover(row, null, assign));
   clear.dataset.clearAssignment = '';
   clear.disabled = !row.coverStaffId;
-  actions.append(others, clear);
+  actions.append(others);
+  if (row.origin === 'peer') actions.append(el('span','Agreed peer cover'));
+  else if (row.origin === 'No relief') {
+    actions.append(button('Resume cover', () => assign(row, null, '', 'resume')));
+  } else {
+    actions.append(clear, button('No relief needed', () => decision(row, null, assign, 'skip',
+      'No relief needed', 'Automatic runs will leave this period uncovered until you resume cover.')));
+    if (row.coverStaffId && ['manual','smc'].includes(row.origin))
+      actions.append(button('Return to auto', () => decision(row, null, assign, 'release',
+        'Return to auto', 'Remove this choice and let the next run select a teacher.')));
+  }
   const info = el('div', null, 'ops-selected-relief');
   info.append(
     el('strong', [row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
-    el('span', row.cover ? row.cover + ' · ' + row.origin : 'Unassigned'),
+    el('span', row.cover ? row.cover + ' · ' + (row.charge === 0 ? 'Combined' : row.origin) : row.origin === 'No relief' ? row.origin : 'Unassigned'),
   );
   const group = document.createDocumentFragment();
   group.append(actions, info);
@@ -357,10 +393,10 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       const head = el('span', null, 'ops-day-head');
       head.append(el('b', 'P' + p));
       const lesson = el('span', null, 'ops-day-lesson');
-      const topic = model.byId.get(state.id).lessons.get(p);
+      const topic = model.byId.get(state.id)?.lessons.get(p);
       lessonText(lesson, row || topic);
       const status = row
-        ? row.cover || 'Unassigned'
+        ? row.cover || (row.origin === 'No relief' ? row.origin : 'Unassigned')
         : topic?.suspended
           ? 'Suspended'
           : affected
@@ -393,7 +429,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       if (selected && assign)
         detail.append(
           selectedDetails(selected, model, assign),
-          candidates(day, schedule, model, selected, assign),
+          ...(['peer','No relief'].includes(selected.origin) ? [] : [candidates(day, schedule, model, selected, assign)]),
         );
       if (!selected) detail.append(el('p', 'No cover needed.'));
       ui.render(

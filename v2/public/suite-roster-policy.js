@@ -1,5 +1,6 @@
 import {
   defaultPolicy,
+  matches,
   blockKey,
   deriveDemands,
   inspectCapacity,
@@ -8,6 +9,7 @@ import {
   PREFERENCES,
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
+import { recessSlots, validateRecess } from './roster-rules.js';
 export const groups = [
   'EO',
   'FAJT',
@@ -79,6 +81,7 @@ export function snapshot(day, runId = 'preview') {
   );
   const staffIds = new Set(staff.map((r) => r.id));
   const occupied = new Map(staff.map((r) => [r.id, []]));
+  const levels = new Map(staff.map((r) => [r.id, new Set()]));
   const timetable = [];
   const seen = new Set();
   const names = new Set();
@@ -92,6 +95,7 @@ export function snapshot(day, runId = 'preview') {
         l.teachers.every((id) => staffIds.has(id)),
       'Check lesson subject, class and teachers.',
     );
+    const level = Number(l.className.match(/[1-6]/)?.[0]) || 0;
     for (const period of periods(l.periods, false)) {
       if (l.suspended === true) continue;
       for (const id of l.teachers) {
@@ -99,6 +103,7 @@ export function snapshot(day, runId = 'preview') {
         requireThat(!seen.has(key), 'Teacher already timetabled in period ' + period + '.');
         seen.add(key);
         occupied.get(id).push({ period, subject: l.subject });
+        levels.get(id).add(level);
       }
       timetable.push({
         id: l.id + '_' + period,
@@ -106,7 +111,7 @@ export function snapshot(day, runId = 'preview') {
         subject: l.subject,
         classId: l.className,
         venueId: l.venue || null,
-        level: Number(l.className.match(/[1-6]/)?.[0]) || 0,
+        level,
         period,
         staffIds: l.teachers,
       });
@@ -146,7 +151,7 @@ export function snapshot(day, runId = 'preview') {
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
       available: periods(p.available),
       subjects: occupied.get(p.id).map((o) => o.subject),
-      levels: timetable.filter((l) => l.staffIds.includes(p.id)).map((l) => l.level),
+      levels: [...levels.get(p.id)],
     };
     if (+p.entitlement > 0 && p.given !== '' && p.given != null) {
       profile.annualGiven = +p.given;
@@ -163,7 +168,9 @@ export function snapshot(day, runId = 'preview') {
   // Subject exclusions may be changed later. Existing commitments retain
   // their original scope until an editor deliberately clears them.
   const demands = deriveDemands(timetable, unavail, policy);
-  const missing = new Set(day.assignments.map((a) => a.demandId));
+  const manualNoCover = day.manualNoCover ?? [];
+  requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
+  const missing = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
   for (const d of demands) missing.delete(d.id);
   if (missing.size) {
     for (const sharedCoverSubjects of [[], [...new Set(timetable.map((l) => l.subject))]]) {
@@ -196,6 +203,29 @@ export function snapshot(day, runId = 'preview') {
         }
     }
   }
+  if (day.recess) {
+    validateRecess(day.recess);
+    for (const slot of recessSlots(day.recess, day)) {
+      demands.push({
+        id: slot.id,
+        lessonId: slot.id.slice(0, slot.id.lastIndexOf(':')),
+        classId: slot.className,
+        period: slot.period,
+        subject: slot.subject,
+        level: Number(slot.className.match(/[1-6]/)?.[0]) || 0,
+        venueId: slot.group,
+        absentStaffIds: [],
+      });
+    }
+  }
+  const demandIds = new Set(demands.map((d) => d.id));
+  requireThat(new Set(manualNoCover).size === manualNoCover.length &&
+    manualNoCover.every((id) => demandIds.has(id)), 'Check the periods marked No relief.');
+  const peerReservations = day.peerReservations ?? [];
+  requireThat(Array.isArray(peerReservations) && peerReservations.length <= 2000 &&
+    peerReservations.every((r) => staffIds.has(r.staffId) && r.status === 'pending' &&
+      Array.isArray(r.periods) && r.periods.length > 0 && r.periods.length <= 40 &&
+      r.periods.every((p) => Number.isInteger(p) && p >= 0 && p < 40)), 'Check pending peer requests.');
   return {
     schemaVersion: 1,
     schoolId: 'gsps',
@@ -204,6 +234,8 @@ export function snapshot(day, runId = 'preview') {
     observedAt: Date.parse(date),
     inputDigest: runId,
     staff: people,
+    manualNoCover,
+    peerReservations,
     absences: unavail,
     demands: demands.sort((a, b) => a.period - b.period),
     assignments: [],
@@ -213,23 +245,37 @@ export function snapshot(day, runId = 'preview') {
 export function schedule(day, runId) {
   const s = snapshot(day, runId);
   const demand = new Map(s.demands.map((d) => [d.id, d]));
+  const persons = new Map(s.staff.map((p) => [p.staffId, p]));
+  const skipped = new Set(s.manualNoCover);
   const used = new Set();
+  const booked = new Set();
   for (const a of day.assignments) {
     const d = demand.get(a.demandId),
-      p = s.staff.find((p) => p.staffId === a.staffId);
+      p = persons.get(a.staffId);
     requireThat(
-      d && p && !used.has(a.demandId) && ['automatic', 'manual', 'peer', 'smc'].includes(a.origin),
+      d && p && !used.has(a.demandId) && !skipped.has(a.demandId) &&
+        ['automatic', 'manual', 'peer', 'smc'].includes(a.origin),
       'An existing assignment no longer matches. Clear its cover first.',
     );
     used.add(a.demandId);
+    const combined = a.charge === 0;
+    const base = p.occupied.find((o) => o.period === d.period);
+    const key = a.staffId + ':' + d.period;
+    requireThat((a.charge === undefined || a.charge === 1 || combined) &&
+      (a.protected === undefined || typeof a.protected === 'boolean'), 'Invalid cover flags.');
+    if (combined)
+      requireThat(['manual', 'smc'].includes(a.origin) && base?.occupied && a.overrideReason?.trim() &&
+        !matches(base.subject, ['BLK*', 'BLOCK', 'PD*', 'DUTY*', 'IMP']),
+      'Combine needs a timetabled lesson and a reason.');
     requireThat(
       p.eo &&
         p.available.includes(d.period) &&
-        !p.occupied.some((o) => o.period === d.period) &&
+        (combined || !base) &&
         !s.absences.some((u) => u.staffId === a.staffId && u.periods.includes(d.period)) &&
-        !s.assignments.some((b) => b.period === d.period && b.staffId === a.staffId),
+        !booked.has(key),
       'Assigned teacher is unavailable or already booked in period ' + d.period + '.',
     );
+    booked.add(key);
     s.assignments.push({
       ...a,
       id: a.demandId,
@@ -245,9 +291,12 @@ export function schedule(day, runId) {
   return s;
 }
 export function display(day, s = schedule(day)) {
-  const name = (id) => day.staff.find((p) => p.id === id)?.name || '';
+  const names = new Map(day.staff.map((p) => [p.id, p.name]));
+  const name = (id) => names.get(id) || '';
+  const byDemand = new Map(s.assignments.map((a) => [a.demandId, a]));
+  const skipped = new Set(s.manualNoCover);
   return s.demands.map((d) => {
-    const a = s.assignments.find((a) => a.demandId === d.id);
+    const a = byDemand.get(d.id);
     return {
       id: d.id,
       period: d.period,
@@ -257,30 +306,34 @@ export function display(day, s = schedule(day)) {
       absent: d.absentStaffIds.map(name).join(', '),
       cover: name(a?.staffId),
       coverStaffId: a?.staffId || null,
-      origin: a?.origin || 'Unfilled',
+      origin: a?.origin || (skipped.has(d.id) ? 'No relief' : 'Unfilled'),
+      ...(a?.charge === 0 ? { charge: 0 } : {}),
     };
   });
 }
 // Count only the current publication. Never attribute a legacy duty by name
 // or count a double booking as two periods of workload.
-export function publishedCounts(rows) {
+export function publishedCounts(rows, { includeCombined = false } = {}) {
   if (!Array.isArray(rows)) return null;
-  const covered = new Map();
+  const covered = new Map(), charges = new Map();
   for (const row of rows) {
     if (!row.cover && !row.coverStaffId) continue;
     if (!row.cover || !code(row.coverStaffId) || !Number.isInteger(row.period) ||
-        row.period < 0 || row.period > 39) return null;
+        row.period < 0 || row.period > 39 ||
+        (row.charge !== undefined && ![0,1].includes(row.charge))) return null;
     if (!covered.has(row.coverStaffId)) covered.set(row.coverStaffId, new Set());
     const used = covered.get(row.coverStaffId);
     if (used.has(row.period)) return null;
     used.add(row.period);
+    charges.set(row.coverStaffId, (charges.get(row.coverStaffId) ?? 0) +
+      (includeCombined ? 1 : row.charge ?? 1));
   }
-  return Object.fromEntries([...covered].map(([staff, used]) => [staff, used.size]));
+  return Object.fromEntries(charges);
 }
 
 export function reconcileDuties(draft, published) {
-  const counts = publishedCounts(published);
-  const key = (r) => JSON.stringify([r.id, r.period, r.className, r.subject, r.venue, r.origin]);
+  const counts = publishedCounts(published, { includeCombined: true });
+  const key = (r) => JSON.stringify([r.id, r.period, r.className, r.subject, r.venue, r.origin, r.charge ?? 1]);
   const duties = (rows, id) => rows.filter((r) => r.coverStaffId === id).map(key).sort();
   return (id) => {
     if (!published) return { published: '', comparison: 'Unpublished' };
@@ -296,13 +349,15 @@ export function reconcileDuties(draft, published) {
 export function run(day, id, mode, at) {
   const s = schedule(day, id);
   requireThat(s.demands.length, 'No lessons need cover for this date.');
-  const result = runEngine(s, day.policy, { mode });
-  const assignments = [...result.retained, ...result.assignments].map(({ demandId, staffId, origin, overrideReason }) => ({
-    demandId,
-    staffId,
-    origin,
-    ...(overrideReason ? { overrideReason } : {}),
-  }));
+  const policy = validatePolicy(day.policy);
+  const result = runEngine(s, policy, { mode });
+  // Preserve the exact metadata of fixed duties, including peer arrangements,
+  // publication protection and zero-charge combined lessons.
+  const fixed = new Set(result.retained.map((a) => a.demandId));
+  const assignments = [
+    ...day.assignments.filter((a) => fixed.has(a.demandId)),
+    ...result.assignments.map(({ demandId, staffId, origin }) => ({ demandId, staffId, origin })),
+  ];
   const next = { ...day, assignments };
   const lines = [
     'GSiS Roster • Auto relief',
@@ -330,10 +385,12 @@ export function run(day, id, mode, at) {
   for (const layer of result.layers) {
     for (const staffId of layer.staffIds) {
       const p = s.staff.find((p) => p.staffId === staffId);
-      const n = assignments.filter((a) => a.staffId === staffId).length;
+      const duties = assignments.filter((a) => a.staffId === staffId);
+      const n = duties.length;
       if (!n) continue;
+      const charges = duties.reduce((sum, a) => sum + (a.charge ?? 1), 0);
       const annual = p.annualEntitlement
-        ? ((100 * (p.annualGiven + n)) / p.annualEntitlement).toFixed(2) + '%'
+        ? ((100 * (p.annualGiven + charges)) / p.annualEntitlement).toFixed(2) + '%'
         : Number.isFinite(p.annualPercent)
           ? p.annualPercent + '% opening'
           : 'unknown';
@@ -343,7 +400,7 @@ export function run(day, id, mode, at) {
           day.staff.find((p) => p.id === staffId).name,
           p.employment,
           n,
-          p.dailyAdhoc ? 'ad hoc' : p.weekly ? Math.max(0, p.weekly.remaining - n) : 'unknown',
+          p.dailyAdhoc ? 'ad hoc' : p.weekly ? Math.max(0, p.weekly.remaining - charges) : 'unknown',
           annual,
         ].join(' | '),
       );
@@ -359,12 +416,14 @@ export function run(day, id, mode, at) {
   lines.push(
     '',
     'Selection policy',
-    'Employment layers first. Largest remaining R gap then rotation. Daily ad hoc staff level Given first.',
+    policy.ranking === 'gap'
+      ? 'Employment layers first. Largest remaining R gap then rotation. Daily ad hoc staff level Given first.'
+      : 'Employment layers first. Daily capacity mode uses the saved preferences within each layer.',
   );
-  for (const l of day.policy.layers)
+  for (const l of policy.layers)
     lines.push(
       l.groups.join(', ') +
-        ' | R gap then rotation' +
+        (policy.ranking === 'gap' ? ' | R gap then rotation' : l.spiral ? ' | Spiral rounds' : ' | Saved order') +
         ' | daily ' +
         l.maxTotal +
         ' | relief ' +
@@ -386,22 +445,26 @@ export function run(day, id, mode, at) {
     if (c.selected) for (const key of c.demandIds) picks.set(key, c);
   const moved = new Set(result.backfill.flatMap((b) => [b.fromDemandId, b.toDemandId]));
   const selections = result.assignments.map(({ demandId, staffId, layer }) => {
-    const policy = day.policy.layers.find((l) => l.id === layer);
+    const rule = policy.layers.find((l) => l.id === layer);
     const c = picks.get(demandId);
     const tie = c?.tieBreak === 'staff ID' ? c.tieBreak : c?.tieBreak?.replace(/([A-Z])/g, ' $1').toLowerCase();
     const why = moved.has(demandId)
       ? 'Backfill to cover a gap while preserving higher priority relief.'
       : [
-          c.gap === null ? 'Daily ad hoc, ' + c.round + ' duties before selection' : 'Remaining R ' + c.gap + ' (largest eligible gap first)',
-          'rotation ' + (c.turn || 'unused') + ' (least recently used first)',
-          c.eligible + ' eligible in this priority and rotation group',
+          c.gap === null ? 'Daily ad hoc, ' + c.round + ' duties before selection' : 'Remaining R ' + c.gap +
+            (policy.ranking === 'gap' ? ' (largest eligible gap first)' : ''),
+          ...(policy.ranking === 'gap'
+            ? ['rotation ' + (c.turn || 'unused') + ' (least recently used first)']
+            : [c.occupied + ' occupied, capacity for ' + c.feasible,
+                ...(rule.spiral ? ['Spiral round ' + (c.round + 1)] : [])]),
+          c.eligible + ' eligible in this priority group',
           c.blockJump + ' period(s)',
           ...(tie ? ['tie with next candidate decided by ' + tie] : []),
         ].join(' | ');
     return {
       demandId, staffId,
-      why: ENGINE_VERSION + ' | priority ' + (day.policy.layers.indexOf(policy) + 1) +
-        ' (' + policy.groups.join(', ') + ') | ' + why,
+      why: ENGINE_VERSION + ' | priority ' + (policy.layers.indexOf(rule) + 1) +
+        ' (' + rule.groups.join(', ') + ') | ' + why,
     };
   });
   return { day: next, report: { id, at, date: day.date, mode, selections, text: lines.join('\n') + '\n' } };

@@ -2,6 +2,7 @@ import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
 import { previewRelief } from './roster-confirm.js';
+import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
 
 const dateText = (date) =>
@@ -286,7 +287,7 @@ function records(container, name, rows, columns, { school, actions, remove }) {
   draw();
 }
 
-function periodPicker(starts, draft, changed) {
+function periodPicker(starts, draft, changed, type) {
   const node = el('div'),
     actions = el('div', null, 'ops-actions'),
     tiles = el('div', null, 'ops-periods'),
@@ -295,6 +296,7 @@ function periodPicker(starts, draft, changed) {
   tiles.setAttribute('aria-label', 'Periods');
   status.setAttribute('aria-live', 'polite');
   const periods = Object.keys(starts).map(Number).sort((a, b) => a - b);
+  const allowed = typePeriods(type, starts);
   const buttons = periods.map((p) => {
     const start = starts[p],
       end = periodEnd(p, starts);
@@ -305,6 +307,7 @@ function periodPicker(starts, draft, changed) {
       update(periods.filter((n) => selected.has(n)));
     }, 'ops-period');
     tile.dataset.period = p;
+    tile.disabled = !allowed.includes(p);
     tile.setAttribute('aria-label', 'Period ' + p + ', ' + start + ' to ' + end);
     const times = el('small', start);
     times.append(el('br'), end);
@@ -319,17 +322,43 @@ function periodPicker(starts, draft, changed) {
       tile.classList.toggle('selected', pressed);
       tile.setAttribute('aria-pressed', String(pressed));
     });
-    status.textContent = selection.length + ' of ' + periods.length + ' selected';
+    status.textContent = selection.length + ' of ' + allowed.length + ' selected';
     changed?.();
   }
   actions.append(
-    button('Select All', () => update(periods), 'primary'),
+    ...(type?.allowSelectAll === false ? [] : [button('Select All', () => update(allowed), 'primary')]),
     button('Clear periods', () => update([])),
     status,
   );
-  update(draft.periods || []);
+  update((draft.periods || []).filter(p => allowed.includes(p)));
   node.append(el('h3', 'Periods and timings'), actions, tiles,
     el('p', 'Select every period you are unavailable, including free periods. Times are Singapore time.', 'hint'));
+  return node;
+}
+
+function typePicker(types, starts, draft, changed) {
+  const node = el('div');
+  const info = el('p', null, 'hint');
+  const picker = el('div');
+  const choices = [['', 'Choose a type'], ...types.map(t => [t.id,t.label])];
+  const input = pick('Absence type', choices, draft.typeId || '', refresh);
+  input.required = true;
+  function refresh(id) {
+    draft.typeId = id;
+    const type = types.find(t => t.id === id);
+    const notes = [];
+    if (type?.todayOnly) notes.push('Today only');
+    if (type?.afterMinutes != null) {
+      const n = type.afterMinutes;
+      notes.push('Submit from ' + String(Math.floor(n / 60)).padStart(2,'0') + ':' +
+        String(n % 60).padStart(2,'0') + ' Singapore time');
+    }
+    info.textContent = notes.join(' · ');
+    info.hidden = !notes.length;
+    if (starts) picker.replaceChildren(periodPicker(starts, draft, changed, type));
+  }
+  refresh(input.value);
+  node.append(field('Absence type',input),info,picker);
   return node;
 }
 
@@ -407,6 +436,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   ctx.status(title);
   const refresh = () => select(date, school ? { until } : {});
   const starts = ctx.periodStarts;
+  const types = ctx.data.absenceTypes || [];
   const missingPeriods = 'Select at least one period.';
   const calendarOnly = 'Timetable cover stays separate. Use Shorten or cancel to release confirmed periods.';
   function review(row) {
@@ -445,6 +475,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
     const selection = starts && (!row || row.periods) ? { periods: row?.periods } : null;
+    const choice = selection || {};
+    if (types.length && row?.typeId) choice.typeId = row.typeId;
     const dateManager = row ? canManage(row.date) : manage;
     const initial = row || { email: manage ? '' : email, date };
     const inputs = form(
@@ -465,13 +497,17 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       { ...initial, alias: initial.email.split('@')[0] },
       async (values) => {
         if (selection && !selection.periods.length) throw Error(missingPeriods);
-        await ctx.save({ absenceEntry: { ...values, ...selection, ...(row ? { id: row.id } : {}) } });
+        const input = { ...values, ...choice, ...(row ? { id: row.id } : {}) };
+        validateAbsenceType(types, input, starts);
+        await ctx.save({ absenceEntry: input });
         select(values.date);
         ctx.status('Absence saved in Roster · ' + values.date);
       },
       'Save absence',
     );
-    if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
+    if (types.length)
+      inputs.date.closest('label').after(typePicker(types, selection ? starts : null, choice));
+    else if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
     if (row) inputs.alias.closest('label').after(el('p', calendarOnly, 'hint'));
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
@@ -503,6 +539,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const columns = [
     dateColumn,
     ...(mine ? [] : [{ label: 'Absentee', value: (r) => r.email }]),
+    ...(types.length || rows.some(r => r.typeLabel) ? [{ label: 'Type', value: (r) => r.typeLabel || '' }] : []),
     { label: 'Absent for', value: (r) => r.time },
     { label: 'Reported by', value: (r) => r.by },
     {
@@ -641,8 +678,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const hint = el('p', 'Times are Singapore time.', 'hint');
   const notice = el('p', 'Roster only. Arrange relief separately.', 'banner');
   entry.append(top, el('hr'));
-  if (starts) entry.append(periodPicker(starts, draft, () => { error.textContent = ''; }));
-  else entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
+  const clearError = () => { error.textContent = ''; };
+  if (types.length) entry.append(typePicker(types, starts, draft, clearError));
+  else if (starts) entry.append(periodPicker(starts, draft, clearError));
+  if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
   entry.append(notice, error, submitRow);
   body.append(entry);
   if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
@@ -672,6 +711,15 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const values = starts ? { periods: draft.periods }
       : draft.mode === 'Time range' ? { start: draft.start, end: draft.end } : { start: '', end: '' };
+    if (types.length) {
+      values.typeId = draft.typeId;
+      try {
+        validateAbsenceType(types, { ...values, date, until: to.value }, starts);
+      } catch (err) {
+        error.textContent = err.message;
+        return;
+      }
+    }
     if (to.value > plusDays(date, 365)) {
       error.textContent = 'Report up to 366 calendar days at a time.';
       return;

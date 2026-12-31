@@ -1,6 +1,8 @@
+import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent } from './roster-exchange.mjs';
 import {
   setupAcknowledgements,
+  publishedRules,
   carryAcknowledgements,
   dutyOrigins,
   rosterWarnings,
@@ -13,7 +15,7 @@ import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } fr
 import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
-import { rosterNotices, noticeDirectory, rosterChangeDates } from './wa-roster.mjs';
+import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates } from './wa-roster.mjs';
 import { venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
@@ -68,12 +70,15 @@ export function ownDuties(sql, data, email) {
   for (const [date, rows] of Object.entries(data.published || {})) {
     const publication = latest(data, date);
     if (!data.visibility?.[date] || !publication) continue;
+    if (!rows.some(r => r.coverStaffId === id)) continue;
+    const rules = publishedRules(sql, publication);
     const periods = rows
       .filter((r) => r.coverStaffId === id)
       .map((row) => {
         const { period, className, subject, venue } = row;
         const instruction = instructions(data, date, row)
           .map((n) => n.fromName + ' · ' + n.text)
+          .concat(directions(rules, row).map(text => 'SMC · ' + text))
           .join('\n');
         return { period, className, subject, venue, ...(instruction ? { instruction } : {}) };
       });
@@ -89,7 +94,8 @@ export function ownDuties(sql, data, email) {
 const acked = (sql, publication, id) =>
   !!first(sql, 'SELECT 1 FROM wa_ack WHERE publication=? AND staff=?', publication, id);
 function acknowledge(sql, email, body) {
-  const data = readRoster(sql);
+  if (typeof body.date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(body.date)) throw new Problem('Choose a date.');
+  const data = noticeRoster(sql,body.date,body.date);
   const duty = ownDuties(sql, data, email)[body.date];
   if (!uuid(body.publication) || body.publication !== duty?.publication)
     throw new Problem('Refresh and review your current published duties.', 409);
@@ -336,8 +342,14 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
       enqueue(sql, jobs, data, actor);
     }
   }
-  for (const date of rosterChangeDates(data, previous, singapore(now)))
+  for (const date of rosterChangeDates(data, previous, singapore(now))) {
     enqueue(sql, rosterNotices({ ...common, date, revision, mode: 'diff' }), data, actor);
+    const publication = latest(data, date), prior = latest(previous, date);
+    if (publication && publication !== prior && data.visibility?.[date]) {
+      const extra = directionNotices({ ...common, date }, publishedRules(sql, publication), publishedRules(sql, prior));
+      enqueue(sql, extra, data, actor);
+    }
+  }
 }
 function timedNotices(sql, now) {
   const today = singapore(now);

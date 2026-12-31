@@ -19,7 +19,7 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
     if (key < date || key >= target.date) continue;
     publications++;
     for (const row of rows) {
-      if (!row.cover) continue;
+      if (!row.cover || row.charge === 0) continue;
       if (!row.coverStaffId) {
         unknown++;
         continue;

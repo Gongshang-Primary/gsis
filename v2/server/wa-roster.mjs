@@ -1,3 +1,4 @@
+import { directions } from '../public/roster-notices.js';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 // Pure notification planning. No provider calls, writes or tokens generated here.
 // Timing follows shared/roster-operations.js and the V1 final run split.
@@ -278,6 +279,40 @@ function publication(c, o) {
     });
   }
 }
+// A duty update belongs to the current visible teacher only. Use the
+// assignment update template because SMC directions have no absent sender.
+export function directionNotices(options, rules, priorRules) {
+  if (!rules.length && !priorRules.length) return [];
+  const { date, data, previous, starts, emit, latest, link, jobs, now } = context(options);
+  if (!latest || !data.visibility?.[date] ||
+      previous.archive?.some(record => record.id === latest.id)) return [];
+  const prior = new Map((previous.published?.[date] || []).map(r => [rowKey(r), r]));
+  const changes = new Map();
+  for (const row of data.published?.[date] || []) {
+    const start = startFor(row, date, starts);
+    if (!row.coverStaffId || start === null || start <= now) continue;
+    const old = prior.get(rowKey(row));
+    const before = old ? directions(priorRules, old) : [];
+    const after = directions(rules, row);
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+    if (!changes.has(row.coverStaffId)) changes.set(row.coverStaffId, []);
+    changes.get(row.coverStaffId).push({ row, start, after });
+  }
+  for (const [staff, entries] of changes) {
+    const detail = entries.map(({ row, after }) =>
+      'P' + row.period + ' ' + row.className + ' · ' +
+      (after.length ? 'SMC · ' + after.join(' · ') : 'Earlier SMC directions withdrawn.'));
+    emit('relief_updated', staff, {
+      changed_or_cancelled_duties: summary(detail),
+      private_timetable_url: link,
+    }, 'directions:' + latest.id, {
+      ruleKey: 'conditional_relief_instruction',
+      expiresAt: Math.min(...entries.map(e => e.start)),
+    });
+  }
+  return jobs;
+}
+
 function currentDay(c) {
   if (!c.day) return { rows: [], health: 'No roster saved.' };
   const s = schedule(c.day),
@@ -287,7 +322,7 @@ function currentDay(c) {
       !s.startedPeriods.includes(r.period) &&
       (startFor(r, c.date, c.starts) ?? Number.MAX_SAFE_INTEGER) > c.now,
   );
-  const open = active.filter((r) => !r.cover);
+  const open = active.filter((r) => !r.cover && r.origin !== 'No relief');
   const capacity = inspectCapacity(s, c.day.policy, [...new Set(active.map((r) => r.period))]);
   const low = capacity.periods.filter((p) => p.green.length <= 2);
   const health = !capacity.usable

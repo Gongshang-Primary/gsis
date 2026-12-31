@@ -1,5 +1,6 @@
+import { reportAbsence } from './roster-reports.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
-import { exchangeAction, exchangeView } from './roster-exchange.mjs';
+import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
@@ -196,8 +197,12 @@ export class Suite {
       key = app;
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
-    const revision = doc?.revision || 0,
-      previous = app === 'roster' ? readRoster(this.sql) : doc ? JSON.parse(doc.data) : {};
+    const revision = doc?.revision || 0;
+    if (app === 'roster' && action === 'report' && body)
+      return reportAbsence(this.sql, user, body, revision);
+    const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
+    const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts)
+      : doc ? JSON.parse(doc.data) : {};
     if (action === 'save' && body) {
       if (
         (!handler.validate && !handler.apply) ||
@@ -205,7 +210,10 @@ export class Suite {
         app === 'starlord'
       )
         throw new Problem('Editing is restricted.', 403);
-      if (body.revision !== revision)
+      if (body.revision !== revision && !(app === 'roster' &&
+          body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
+          Number.isSafeInteger(body.revision) && body.revision >= 0 && body.revision < revision &&
+          [...this.sql.exec("SELECT count(*) AS n FROM suite_history WHERE module='roster' AND revision>? AND revision<=? AND action IN ('Report absence','Edit report','Cancel report')", body.revision,revision)][0].n === revision-body.revision))
         throw new Problem('Another user saved changes. Refresh before retrying.', 409);
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
@@ -262,7 +270,8 @@ export class Suite {
               throw new Problem('Only staff visible allocation logs can be shared.');
         }
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
-        writeRoster(this.sql, data);
+        data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
+        writeRoster(this.sql, data, stored);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
@@ -410,7 +419,12 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperClientId = helperClientId(school.env);
     }
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
-    if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
+    if (action === 'save' && ['venues','roster'].includes(app)) await school.scheduleExpiry();
+    if (app === 'roster' && action === 'report' && result.revision === 1) {
+      // Calendar-only reports need no alarm until a timetable is saved.
+      // Do not turn a committed receipt into a failed HTTP response.
+      try { await school.scheduleExpiry(); } catch { console.error('Roster alarm setup pending'); }
+    }
     return json(result);
   } catch (e) {
     return e instanceof Problem

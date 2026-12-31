@@ -1,3 +1,5 @@
+import { validateCustomInstructions } from '../public/roster-notices.js';
+import { validateAbsenceType, validateAbsenceTypes, validateRecess } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
 import { previewRelief } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
@@ -43,7 +45,7 @@ function recordAbsence(input, previous, user, starts) {
       input &&
       typeof input === 'object' &&
       !Array.isArray(input) &&
-      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until'].includes(k)),
+      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId'].includes(k)),
     'Invalid absence entry.',
   );
   const rows = previous.absenceCalendar || [];
@@ -81,7 +83,7 @@ function recordAbsence(input, previous, user, starts) {
       'Choose up to 366 calendar days for a new absence.',
     );
   }
-  const record = { email, start, end, by: user.email, at: new Date().toISOString() };
+  const record = { email, start, end, ...validateAbsenceType(previous.absenceTypes,input,starts), by: user.email, at: new Date().toISOString() };
   if (selection) {
     const picks = input.periods;
     requireThat(
@@ -185,6 +187,8 @@ export function view(data, user) {
   const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
   const entries = (data.absenceCalendar || []).filter((r) => mayRecord(user, data, r.email, r.date));
   const settings = {
+    ...(data.absenceTypes ? {absenceTypes:data.absenceTypes} : {}),
+    ...(data.recess ? {recess:data.recess} : {}),
     ...(entries.length ? { absenceCalendar: entries } : {}),
     ...(data.policy ? { policy: data.policy } : {}),
     ...(data.quotaSettings ? { quotaSettings: data.quotaSettings } : {}),
@@ -316,6 +320,26 @@ function mergeDuty(next, previous, user) {
 }
 
 export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts) {
+  if (Object.keys(next).length === 1 && Object.hasOwn(next,'customInstructions')) {
+    requireThat(user.role === 'admin','Only administrators can edit directions.');
+    return {...previous,customInstructions:validateCustomInstructions(next.customInstructions)};
+  }
+  if (Object.keys(next).length === 1 && (Object.hasOwn(next,'absenceTypes') || Object.hasOwn(next,'recess'))) {
+    requireThat(user.role === 'admin','Only administrators can change absence or recess settings.');
+    if (Object.hasOwn(next,'absenceTypes'))
+      return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes)};
+    const recess = validateRecess(next.recess);
+    const days = {...previous.days};
+    const today = new Date(Date.now()+28800000).toISOString().slice(0,10);
+    for (const [date,day] of Object.entries(days)) {
+      if (date < today) continue;
+      const updated = {...day, recess};
+      // A settings change must never discard an existing decision.
+      schedule(updated);
+      days[date] = updated;
+    }
+    return {...previous,days,recess};
+  }
   if (Object.hasOwn(next, 'overrideClear')) {
     const { overrideClear, ...rest } = next;
     const { date, demandId, reason } = overrideClear || {};
@@ -362,6 +386,10 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
       requests: requestChanges(next, previous, user, 'own'),
     };
   }
+  for (const key of ['absenceTypes','recess','customInstructions']) {
+    requireThat(next[key] === undefined || same(next[key],previous[key]), 'Save rules separately.');
+    if (previous[key] && user.role === 'admin') next = {...next,[key]:previous[key]};
+  }
   if (user.role === 'power' || user.role === 'user') {
     requireThat(
       user.role === 'power' ||
@@ -372,6 +400,12 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
   validate(next, previous, user);
+  const release = next.archive?.[previous.archive?.length || 0];
+  if (release) {
+    const day = next.days[release.date];
+    const assignments = day.assignments.map(a => a.origin === 'automatic' ? {...a,protected:true} : a);
+    next = {...next,days:{...next.days,[release.date]:{...day,assignments}}};
+  }
   return next;
 }
 function visibility(next, previous, user) {
@@ -532,6 +566,15 @@ export function validate(next, previous = {}, user) {
         same(day.policy, prior[date]?.policy || previous.policy || defaultPolicy()),
       'Only administrators can edit business rules.',
     );
+    requireThat(same(day.recess, prior[date] ? prior[date].recess : previous.recess),
+      'Reload the recess rules for this date.');
+    requireThat(same(day.peerReservations, prior[date]?.peerReservations),
+      'Peer requests changed. Reload the roster.');
+    const reasons = day.noCoverReasons ?? {};
+    const skipped = day.manualNoCover ?? [];
+    requireThat(Array.isArray(skipped) && Object.keys(reasons).length === skipped.length &&
+      skipped.every(id => Object.hasOwn(reasons,id) && validReason(reasons[id]) && reasons[id].trim()),
+      'Give each no relief decision a short reason without personal details.');
     if (added?.date !== date)
       for (const a of day.assignments) {
         requireThat(
@@ -539,6 +582,10 @@ export function validate(next, previous = {}, user) {
             (a.origin !== 'automatic' && validReason(a.overrideReason)),
           'Use a short staff visible reason without emails, phone numbers or line breaks.',
         );
+        requireThat(a.protected === undefined || prior[date]?.assignments.some(prev=>same(prev,a) || (prev.protected && a.origin !== 'automatic' && a.demandId === prev.demandId)),
+          'Cannot change protected status directly.');
+        if (a.origin === 'peer') requireThat(prior[date]?.assignments.some(prev=>same(prev,a)),
+          'Accept a peer request first.');
         if (a.origin === 'automatic') {
           requireThat(
             prior[date]?.assignments.some((prev) => same(prev, a)),
@@ -546,6 +593,8 @@ export function validate(next, previous = {}, user) {
           );
         }
       }
+    for (const a of prior[date]?.assignments || []) if (a.origin === 'peer')
+      requireThat(day.assignments.some(next => same(a,next)),'Resolve peer cover first.');
     schedule(day);
   }
   const archive = next.archive || [],

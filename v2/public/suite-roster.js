@@ -1,3 +1,6 @@
+import { updateChoice, dutyEditor, openingBalances, statistics, availability, notifySummary, classView, learn, baseline } from './roster-tools.js';
+import { customNotices } from './roster-notices.js';
+import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
 import { lessonCover, instructionNote } from './roster-exchange.js';
@@ -110,6 +113,7 @@ export function mount(root, ctx) {
   }
   const plannerState = {};
   const coverState = {};
+  const statisticsState = {};
   let ui = panel(root, ctx.user.email);
   const data = () => {
     const { absenceCalendar: ignored, ...roster } = ctx.data;
@@ -119,6 +123,7 @@ export function mount(root, ctx) {
     structuredClone(
       ctx.data.days?.[date] || {
         ...emptyDay(date),
+        ...(ctx.data.recess ? { recess: ctx.data.recess } : {}),
         ...(ctx.data.policy ? { policy: ctx.data.policy } : {}),
       },
     );
@@ -629,7 +634,7 @@ export function mount(root, ctx) {
     if (ctx.rosterSummary?.[date]?.missingDuty) {
       const missing = el('div', null, 'ops-warning');
       missing.append(el('strong', 'No SMC scheduled for ' + date + '. '));
-      if (tab !== 'Duty roster') missing.append(button('Assign SMC', () => go('Duty roster')));
+      if ((admin || power) && tab !== 'Duty roster') missing.append(button('Assign SMC', () => go('Duty roster')));
       ui.tools.before(missing);
     }
     if (!ctx.rosterSummary?.[today()] || !ctx.whatsapp) return;
@@ -788,6 +793,13 @@ export function mount(root, ctx) {
   }
   function initialPage() {
     const key = location.hash.slice(1);
+    const peer = new URLSearchParams(location.search).get('peerRequest');
+    if (key === 'myReliefDuties' && peer &&
+      ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer)) {
+      coverState.date = date;
+      coverState.requests = true;
+      return 'Lesson cover';
+    }
     if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
       return 'Lesson cover';
     const legacy = {
@@ -798,10 +810,20 @@ export function mount(root, ctx) {
       dailyNotify: 'Notify',
       assignRelief: 'Relief',
       myAbsences: 'Mine',
+      absencesByDate: 'Absences',
+      checkAvailability: 'Capacity',
+      timetable: 'Timetable',
+      statistics: 'Statistics',
+      smcDuty: 'Duty roster',
+      openingBalances: 'Opening balances',
+      dailyUpdates: 'Updates',
+      allocationLearning: 'Learn',
+      classView: 'Class view',
+      baseline: 'Baseline',
     };
     return (
       legacy[key] ||
-      pages(true, true, true, !!ctx.exchange).find((item) => encodeURIComponent(item.key) === key)
+      pages(true, true, true, !!ctx.exchange, admin).find((item) => encodeURIComponent(item.key) === key)
         ?.key ||
       (!key && params.has('publication') ? 'Duties' : 'Home')
     );
@@ -822,7 +844,12 @@ export function mount(root, ctx) {
         !canPublish(),
       );
     tab = key;
-    if (!offline) history.pushState(null, '', '#' + encodeURIComponent(key));
+    if (!offline) {
+      const url = new URL(location.href);
+      url.hash = encodeURIComponent(key);
+      if (key !== 'Lesson cover') url.searchParams.delete('peerRequest');
+      history.pushState(null, '', url);
+    }
     render();
     window.scrollTo(0, 0);
   }
@@ -832,6 +859,7 @@ export function mount(root, ctx) {
       const address = new URL(location.href);
       address.searchParams.set('date', date);
       if (date !== requestedDate) address.searchParams.delete('publication');
+      address.searchParams.delete('peerRequest');
       history.replaceState(null, '', address);
     }
     render(draft);
@@ -844,6 +872,7 @@ export function mount(root, ctx) {
       admin || power,
       ctx.rosterInbox ?? (admin || power),
       !!ctx.exchange,
+      admin,
     );
     if (offline) {
       ctx.offlineDate = date;
@@ -914,40 +943,25 @@ export function mount(root, ctx) {
       }
       return quotaView({ ctx, ui, day, admin, visible: !viewer, save, render });
     }
-    if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power)) {
-      ui.tools.append(
-        button('On duty SMC', () => {
-          const m = modal('On duty SMC · ' + date);
-          m.add(el('p', 'Officers can edit proposals and control visibility for this date.'));
-          const emails = m.field(
-            'School email addresses, separated by commas',
-            (ctx.data.onDuty?.[date] || []).join(', '),
-          );
-          const chosen = el('div', null, 'toolbar');
-          function refresh() {
-            const selected = [...new Set(asList(emails.value.toLowerCase()))];
-            chosen.replaceChildren(
-              ...selected.map((email) =>
-                button(email + ' ×', () => {
-                  emails.value = selected.filter((x) => x !== email).join(', ');
-                  refresh();
-                }),
-              ),
-            );
-          }
-          emails.oninput = refresh;
-          refresh();
-          m.add(chosen);
-          m.submit('Save changes', async () => {
-            const onDuty = structuredClone(ctx.data.onDuty || {});
-            onDuty[date] = [...new Set(asList(emails.value.toLowerCase()))];
-            await ctx.save({ onDuty });
-            render();
-          });
-          m.show();
-        }),
-      );
+    if (!offline && ['Recess Regression', 'Manage Absence Type'].includes(tab)) {
+      const target = el('section', null, 'roster-rules');
+      ui.tools.after(target);
+      return rosterRules({
+        ui: target, tab, day, starts: ctx.periodStarts,
+        absenceTypes: ctx.data.absenceTypes, recess: ctx.data.recess, admin,
+        save: async command => { await ctx.save(command); render(); },
+      });
     }
+    if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);
+    if (tab === 'Learn') return learn(ui, day, go);
+    if (tab === 'Baseline') return baseline(ui, ctx.data, saved => {
+      changeDate(saved);
+      go('Timetable');
+    }, () => copyDialog(ctx.data, day, save, admin));
+    if (tab === 'Statistics') return statistics(ui, ctx, date, statisticsState);
+    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null);
+    if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power))
+      ui.tools.append(button('On duty SMC', () => dutyEditor(ctx, date, render)));
     if (tab === 'Duty roster') {
       const roster = ctx.data.onDuty || {};
       const missing = Object.keys(ctx.rosterSummary || {}).filter(
@@ -1076,6 +1090,7 @@ export function mount(root, ctx) {
       const rows = day.staff.map((person) => {
         const staff = s.staff.find((p) => p.staffId === person.id);
         const duties = s.assignments.filter((a) => a.staffId === person.id);
+        const charged = duties.filter(a => a.charge !== 0).length;
         const absence = new Set(
           s.absences.filter((a) => a.staffId === person.id).flatMap((a) => a.periods),
         );
@@ -1091,11 +1106,12 @@ export function mount(root, ctx) {
           relief: duties.length,
           ...compare(person.id),
           manual: duties.filter((a) => a.origin !== 'automatic').length,
-          total: baseline + duties.length,
-          remaining: person.quota === '' ? '' : Number(person.quota) - duties.length,
+          charged,
+          total: baseline + charged,
+          remaining: person.quota === '' ? '' : Number(person.quota) - charged,
           annual: staff.annualEntitlement
             ? Number(
-                ((100 * (staff.annualGiven + duties.length)) / staff.annualEntitlement).toFixed(2),
+                ((100 * (staff.annualGiven + charged)) / staff.annualEntitlement).toFixed(2),
               )
             : person.annual,
         };
@@ -1116,6 +1132,7 @@ export function mount(root, ctx) {
         ['relief', offline ? 'Relief' : 'Draft relief'],
         ...(offline ? [] : [['published', 'Published relief'], ['comparison', 'Duty comparison']]),
         ['manual', 'Manual / SMC / peer'],
+        ['charged', 'R used'],
         ['total', 'Daily total'],
         ['remaining', 'Weekly R left'],
         ['hasBaseline', 'Has baseline timetable'],
@@ -1137,34 +1154,24 @@ export function mount(root, ctx) {
           ]),
         ].sort((a, b) => a - b),
       );
-      ui.render(
-        'Capacity',
-        cap.periods.map((p) => ({
-          id: p.period,
-          period: p.period,
-          count: p.green.length,
-          names: p.green.map((x) => day.staff.find((t) => t.id === x).name).join(', '),
-          blocked: Object.entries(p.exclusions)
-            .map(([k, n]) => k + ' × ' + n)
-            .join(', '),
-        })),
-        [
-          ['period', 'Period'],
-          ['count', 'Available'],
-          ['names', 'Eligible teachers'],
-          ['blocked', 'Exclusions'],
-        ],
-      );
-      return;
+      return availability(ui, day, cap);
     }
     const rows = display(day, s);
+    if (tab === 'Class view') return classView(ui, rows, row => {
+      const demand = s.demands.find(d => d.id === row.id);
+      Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });
+      go('Relief');
+    });
     reportColumns.splice(4, 0, ['absent', 'Absent teacher']);
     reportColumns.push(
       [
         'origin',
         'Source',
         (r) => {
-          if (['automatic', 'Unfilled'].includes(r.origin)) return r.origin;
+          if (r.origin === 'No relief') return r.origin;
+          if (r.charge === 0) return el('span', 'Combined · 0 R', 'roster-protected');
+          if (['automatic', 'Unfilled'].includes(r.origin) &&
+            !day.assignments.find(a => a.demandId === r.id)?.protected) return r.origin;
           const badge = el('span', r.origin + ' · protected', 'roster-protected');
           badge.title =
             'Both automatic actions preserve this assignment. Use Assign to change or clear it.';
@@ -1175,6 +1182,7 @@ export function mount(root, ctx) {
         'actions',
         'Assignment',
         (r) =>
+          r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ? 'No relief' :
           button('Assign', () => {
             const a = day.assignments.find((a) => a.demandId === r.id);
             const choices = inspectCapacity(
@@ -1199,7 +1207,7 @@ export function mount(root, ctx) {
                     ]),
                   ],
                 ],
-                ['origin', 'Source', ['manual', 'smc', 'peer']],
+                ['origin', 'Source', ['manual', 'smc']],
                 ['overrideReason', 'Reason visible to staff (optional)', 'text',
                   { maxLength: 250, placeholder: 'No personal or absence details' }],
               ],
@@ -1223,7 +1231,8 @@ export function mount(root, ctx) {
     if (tab === 'Notify') {
       if (!offline && visible() && canPublish())
         ui.tools.append(button('WhatsApp status', () => reviewMessages(date)));
-      ui.render('Daily Notify', rows, reportColumns.slice(0, 6));
+      notifySummary(ui, rows, ctx.data.published?.[date]);
+      ui.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {
       if (offline) ui.render('Relief', rows, reportColumns);
       else
@@ -1234,12 +1243,10 @@ export function mount(root, ctx) {
           reportColumns,
           schedule: s,
           state: plannerState,
-          assign: async (row, staffId, overrideReason) => {
+          assign: async (row, staffId, reason, operation) => {
             const next = dayAt();
-            next.assignments = next.assignments.filter((a) => a.demandId !== row.id);
-            if (staffId) next.assignments.push({ staffId, origin: 'manual', demandId: row.id, overrideReason });
-            await save(next, null, false, false, !staffId && overrideReason
-              ? { date, demandId: row.id, reason: overrideReason } : null);
+            const clear = updateChoice(next, row.id, staffId, reason, operation);
+            await save(next, null, false, false, clear);
           },
         });
       for (const [title, mode] of [
@@ -1323,7 +1330,7 @@ export function mount(root, ctx) {
         el('strong', visible() ? 'Published · school visible' : 'Published · hidden'),
       );
     ctx.status(
-      rows.filter((r) => !r.cover).length + ' of ' + rows.length + ' periods unfilled · ' + date,
+      rows.filter((r) => !r.cover && r.origin !== 'No relief').length + ' of ' + rows.length + ' periods unfilled · ' + date,
     );
   }
   if (!offline) window.addEventListener('hashchange', navigate);

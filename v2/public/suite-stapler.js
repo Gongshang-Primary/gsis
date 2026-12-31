@@ -32,6 +32,11 @@ export function staplerSnapshot(day, ctx = {}) {
       'rotation',
     ]),
   }));
+  function demandKey(demandId) {
+    if (/^recess:[a-z0-9]{1,60}:\d+$/.test(demandId)) return demandId;
+    const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
+    return lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher));
+  }
   const fresh = {
     date,
     started: day.started,
@@ -48,15 +53,24 @@ export function staplerSnapshot(day, ctx = {}) {
       periods: a.periods,
       note: '',
     })),
-    assignments: day.assignments.map(({ demandId, staffId, origin }) => {
-      const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
-      return {
-        demandId:
-          lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher)),
-        staffId: ids.get(staffId),
-        origin,
-      };
-    }),
+    assignments: day.assignments.map(({ demandId, staffId, origin, protected: fixed, charge }) => ({
+      demandId: demandKey(demandId),
+      staffId: ids.get(staffId),
+      origin,
+      ...(fixed ? { protected: true } : {}),
+      ...(charge === 0 ? { charge: 0, overrideReason: 'Combined' } : {}),
+    })),
+    ...(day.manualNoCover?.length ? { manualNoCover: day.manualNoCover.map(demandKey) } : {}),
+    ...(day.peerReservations?.length ? { peerReservations: day.peerReservations.map(r => ({
+      staffId: ids.get(r.staffId), periods: r.periods, status: 'pending',
+    })) } : {}),
+    ...(day.formClasses ? { formClasses: day.formClasses.map(c => fields(c, ['name','className','level'])) } : {}),
+    ...(day.recess ? { recess: {
+      baseName: day.recess.baseName,
+      activations: day.recess.activations.filter(a => a.from <= date && date <= a.to)
+        .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
+    }} : {}),
+    ...(day.schoolDay === false ? { schoolDay: false } : {}),
   };
   schedule(fresh);
   const data = { days: { [date]: fresh }, runs: [], policy: fresh.policy };

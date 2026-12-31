@@ -57,6 +57,7 @@ async function start() {
   const state = await api('state'),
     { user } = state;
   watchSession(app, user);
+  let report;
   const ctx = {
     ...state,
     state,
@@ -70,6 +71,7 @@ async function start() {
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
     save: async (data) => {
       try {
+        if (report && Object.keys(data).length === 1 && data.absenceEntry) return report(data.absenceEntry);
         const saved = await api('save', {
           expectedActor: user.email,
           revision: ctx.revision,
@@ -114,6 +116,10 @@ async function start() {
     './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
   );
   let page;
+  if (roster) {
+    const { reporter } = await import('./roster-reports.js');
+    report = reporter(ctx, api);
+  }
   if (app === 'calendar') {
     if (state.helperSetup && location.hash === '#helper') {
       const { helperSetup } = await import('./calendar-helper-setup.js');

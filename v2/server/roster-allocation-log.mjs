@@ -8,7 +8,11 @@ export function setupAllocationLogs(sql) {
 }
 
 const clean = (value) => String(value || '').replace(/\S+@\S+/g, '[redacted]').replace(/[\x00-\x1f]/g, ' ');
-const byDemand = (day) => new Map(day?.assignments.map((a) => [a.demandId, a]) || []);
+function byDemand(day) {
+  const result = new Map(day?.assignments.map(a => [a.demandId,a]) || []);
+  for (const id of day?.manualNoCover || []) result.set(id, {origin:'No relief',overrideReason:day.noCoverReasons?.[id]});
+  return result;
+}
 const cover = (day, a) => clean(day?.staff.find((p) => p.id === a?.staffId)?.name) || 'Unfilled';
 const visible = (data, date) => data.visibility?.[date] === true && !!data.published?.[date];
 const latest = (data) => new Map((data.archive || []).map((r) => [r.date, r]));
@@ -28,9 +32,9 @@ function captureEdits(sql, before, data, actor, revision, command) {
     for (const id of new Set([...prior.keys(), ...current.keys()])) {
       const a = prior.get(id);
       const b = current.get(id);
-      if (a?.staffId === b?.staffId && a?.origin === b?.origin && a?.overrideReason === b?.overrideReason)
+      if (a?.staffId === b?.staffId && a?.origin === b?.origin && a?.charge === b?.charge && a?.overrideReason === b?.overrideReason)
         continue;
-      const action = peer ? 'Peer exchange' : 'Manual override';
+      const action = peer ? 'Peer exchange' : b?.charge === 0 ? 'Combined lesson' : 'Manual override';
       const from = cover(old, a) + (a ? ' (' + a.origin + ')' : '');
       const to = cover(day, b) + (b ? ' (' + b.origin + ')' : '');
       const reason = clean(!b && clear?.date === date && clear.demandId === id ? clear.reason : b?.overrideReason).trim();

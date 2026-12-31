@@ -1,0 +1,352 @@
+import { el, button, modal } from './ui.js';
+import { pick, dateControl, plusDays } from './suite-calendar-ui.js';
+import { enhanceStaffSelect } from './staff-picker.js';
+import { requireThat, periods } from './suite-roster-policy.js';
+
+export function updateChoice(day, demandId, staffId, reason, operation) {
+  const current = day.assignments.find(a => a.demandId === demandId);
+  requireThat(current?.origin !== 'peer', 'Resolve the peer request before changing this duty.');
+  if (operation === 'combine' || operation === 'skip')
+    requireThat(reason?.trim(), 'Give a reason that staff can read.');
+  if (operation === 'combine') requireThat(staffId, 'Choose a teacher.');
+  if (operation === 'skip') {
+    day.manualNoCover = [...new Set([...(day.manualNoCover || []), demandId])];
+    (day.noCoverReasons ??= {})[demandId] = reason.trim();
+  } else {
+    if (day.manualNoCover) day.manualNoCover = day.manualNoCover.filter(id => id !== demandId);
+    if (day.noCoverReasons) delete day.noCoverReasons[demandId];
+  }
+  day.assignments = day.assignments.filter(a => a.demandId !== demandId);
+  if (staffId && !['skip','resume','release'].includes(operation)) {
+    day.assignments.push({
+      demandId, staffId, origin: 'manual', overrideReason: reason || '',
+      ...(operation === 'combine' ? { charge: 0 } : {}),
+    });
+  }
+  return current && (!staffId || operation === 'skip' || operation === 'release') && reason
+    ? { date: day.date, demandId, reason } : null;
+}
+
+export function dutyEditor(ctx, date, render) {
+  const dialog = modal('SMC on duty · ' + date);
+  const names = new Map((ctx.absenceContacts || []).map(p => [p.email, p.name]));
+  const emails = new Set(ctx.data.onDuty?.[date] || []);
+  dialog.add(el('p', 'Officers can edit and publish relief on this date.'));
+  const picker = pick('Find a duty officer', [['', 'Find a duty officer…'],
+    ...[...names].map(([email, name]) => [email, name + ' · ' + email])], '', email => {
+      if (email) emails.add(email);
+      picker.value = '';
+      refresh();
+    });
+  enhanceStaffSelect(picker);
+  const list = el('div', null, 'teacher-chips');
+  function refresh() {
+    list.replaceChildren(...[...emails].map(email => {
+      const label = names.has(email) ? names.get(email) + ' · ' + email : email;
+      const chip = button(label + ' ×', () => {
+        emails.delete(email);
+        refresh();
+      }, 'teacher-chip');
+      chip.setAttribute('aria-label', 'Remove ' + label);
+      return chip;
+    }));
+    if (!emails.size) list.append(el('span', 'No officers selected.'));
+  }
+  refresh();
+  dialog.add(picker, list);
+  const more = dialog.field('Other school email addresses, separated by commas');
+  more.placeholder = 'name@gsps.edu.sg';
+  dialog.submit('Save changes', async () => {
+    const typed = more.value.toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+    requireThat(typed.every(s => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(s)), 'Use full school email addresses.');
+    const onDuty = structuredClone(ctx.data.onDuty || {});
+    onDuty[date] = [...new Set([...emails, ...typed])];
+    await ctx.save({ onDuty });
+    render();
+  });
+  dialog.show();
+}
+
+const openingFields = [
+  ['quota', 'Weekly R left', 100],
+  ['given', 'Annual R given', 100000],
+  ['entitlement', 'Annual R quota', 100000],
+];
+
+export function openingBalances(ui, day, save) {
+  const rows = day.staff.filter(s => s.group !== 'Daily ad hoc');
+  if (!save) {
+    ui.tools.append(el('span', 'Opening balances before this day. Only admins can edit here.'));
+    return ui.render('Opening balances', rows, [['name', 'Teacher'],
+      ...openingFields.map(([field, label]) => [field, label])]);
+  }
+  const edits = new Map();
+  const apply = button('Save opening balances', () => {
+    const dialog = modal('Review balances · ' + day.date, true);
+    dialog.add(el('p', 'Only this date changes. Existing duties stay in place.'));
+    const preview = el('ul');
+    for (const [key, edit] of edits) {
+      const [field, label] = openingFields.find(([field]) => key === edit.person.id + '/' + field);
+      preview.append(el('li', edit.person.name + ' · ' + label + ' · ' +
+        (String(edit.person[field] ?? '') || 'Blank') + ' → ' + (edit.value || 'Blank')));
+    }
+    dialog.add(preview);
+    dialog.submit('Save changes', async () => {
+      const next = structuredClone(day);
+      for (const edit of edits.values()) next.staff.find(s => s.id === edit.person.id)[edit.field] = edit.value;
+      await save(next);
+    });
+    dialog.show();
+  }, 'primary');
+  const invalid = new Set();
+  const update = () => {
+    apply.disabled = !edits.size || !!invalid.size;
+  };
+  update();
+  ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown.'), apply);
+  ui.render('Opening balances', rows, [
+    ['name', 'Teacher'],
+    ...openingFields.map(([field, label, max]) => [field, label, person => {
+      const key = person.id + '/' + field;
+      const input = el('input');
+      Object.assign(input, { type: 'number', min: '0', max, step: 'any', value: edits.get(key)?.value ?? person[field] ?? '' });
+      input.setAttribute('aria-label', person.name + ' · ' + label);
+      input.oninput = () => {
+        if (input.validity.valid) invalid.delete(key);
+        else invalid.add(key);
+        if (input.value === String(person[field] ?? '')) edits.delete(key);
+        else edits.set(key, { person, field, value: input.value });
+        update();
+      };
+      return input;
+    }]),
+  ]);
+}
+
+export function summariseRange(data, from, to) {
+  // Never join by display name. Use the latest publication only for each
+  // authorised date. A combined lesson is a duty but adds no R charge.
+  const dates = Object.keys(data.days || {}).filter(d => d >= from && d <= to).sort();
+  const totals = new Map();
+  const details = [];
+  let unknown = 0;
+  function person(id, name) {
+    if (!totals.has(id)) totals.set(id, { id, name, absentDays: 0, absent: 0, relief: 0, combined: 0, charged: 0 });
+    return totals.get(id);
+  }
+  for (const date of dates) {
+    const day = data.days[date];
+    const names = new Map(day.staff.map(p => [p.id, p.name]));
+    const seen = new Map();
+    for (const row of day.absences) {
+      if (!seen.has(row.staff)) seen.set(row.staff, new Set());
+      for (const p of periods(row.periods)) seen.get(row.staff).add(p);
+    }
+    for (const [id, set] of seen) {
+      const p = person(id, names.get(id) || 'Unknown');
+      p.absentDays++;
+      p.absent += set.size;
+    }
+    const duties = new Set();
+    let combined = 0, charged = 0;
+    const published = data.published?.[date];
+    for (const row of published || []) {
+      if (!row.coverStaffId) {
+        if (row.cover) unknown++;
+        continue;
+      }
+      const key = row.coverStaffId + '/' + row.period;
+      if (duties.has(key)) { unknown++; continue; }
+      duties.add(key);
+      const p = person(row.coverStaffId, names.get(row.coverStaffId) || row.cover);
+      p.relief++;
+      if (row.charge === 0) { p.combined++; combined++; }
+      else { p.charged++; charged++; }
+    }
+    details.push({ id: date, date, absentDays: seen.size, relief: published ? duties.size : '',
+      combined: published ? combined : '', charged: published ? charged : '',
+      status: !published ? 'Draft' : data.visibility?.[date] ? 'Visible' : 'Hidden' });
+  }
+  return { totals: [...totals.values()], details, unknown };
+}
+
+export function statistics(ui, ctx, date, state) {
+  state.from ??= date.slice(0, 8) + '01';
+  state.to ??= date;
+  const label = (name, field) => {
+    const l = el('label', name);
+    l.append(field);
+    return l;
+  };
+  const start = dateControl('From date', state.from, d => { state.from = d; draw(); });
+  const end = dateControl('To date', state.to, d => { state.to = d; draw(); });
+  const range = (from, to) => {
+    state.from = start.value = from;
+    state.to = end.value = to;
+    draw();
+  };
+  const group = pick('Group by', [['teacher', 'By teacher'], ['date', 'By date']], state.group || 'teacher',
+    v => { state.group = v; draw(); });
+  const monday = plusDays(date, -((new Date(date).getUTCDay() + 6) % 7));
+  ui.tools.replaceChildren(label('From', start), label('To', end), group,
+    button('This week', () => range(monday, plusDays(monday, 6))),
+    button('Year to date', () => range(date.slice(0,4) + '-01-01', date)));
+  ui.tools.after(el('p', 'Timetable absences and the latest published duties on dates you can edit. Combined lessons add no R.', 'hint'));
+  function draw() {
+    const byDate = state.group === 'date';
+    const { totals, details, unknown } = summariseRange(ctx.data, state.from, state.to);
+    ctx.status(state.from > state.to ? 'Choose an end date on or after the start.' :
+      details.length + ' saved dates · ' + totals.length + ' teachers' +
+      (unknown ? ' · ' + unknown + ' missing or duplicate duty IDs excluded' : ''));
+    ui.render(byDate ? 'Daily statistics' : 'Teacher statistics', byDate ? details : totals, [
+      ...(byDate ? [['date', 'Date'], ['status', 'Publication'], ['absentDays', 'Absent teachers']]
+        : [['name', 'Teacher'], ['absentDays', 'Days absent'], ['absent', 'Periods absent']]),
+      ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used'],
+    ]);
+  }
+  draw();
+}
+
+export function availability(ui, day, cap) {
+  const names = new Map(day.staff.map(s => [s.id, s.name]));
+  const selected = new Set();
+  const list = el('div', null, 'teacher-chips');
+  const picker = pick('Check teachers together',
+    [['', 'Choose teachers…'], ...names], '', id => {
+      if (id) selected.add(id);
+      picker.value = '';
+      draw();
+    });
+  enhanceStaffSelect(picker);
+  const reset = button('All teachers', () => { selected.clear(); draw(); });
+  ui.tools.append(picker, reset);
+  ui.tools.after(list);
+  function draw() {
+    reset.disabled = !selected.size;
+    list.replaceChildren(...[...selected].map(id => button(names.get(id) + ' ×', () => {
+      selected.delete(id);
+      draw();
+    }, 'teacher-chip')));
+    const rows = cap.periods.map(p => {
+      const available = new Set(p.green);
+      return {
+        id: p.period,
+        period: p.period,
+        count: available.size,
+        names: p.green.map(x => names.get(x)).join(', '),
+        blocked: Object.entries(p.exclusions).map(([k, n]) => k + ' × ' + n).join(', '),
+        together: [...selected].every(id => available.has(id)) ? 'Yes' : 'No',
+      };
+    });
+    ui.render('Capacity', rows, [
+      ['period', 'Period'],
+      ...(selected.size ? [['together', 'All selected free']] : []),
+      ['count', 'Available'], ['names', 'Eligible teachers'], ['blocked', 'Exclusions'],
+    ]);
+  }
+  draw();
+}
+
+export function notifySummary(ui, rows, published) {
+  const summary = el('div', null, 'roster-summary');
+  const covered = rows.filter(row => row.coverStaffId);
+  const skipped = rows.filter(row => row.origin === 'No relief');
+  const gaps = rows.length - covered.length - skipped.length;
+  const status = published ? 'Compared with latest publication' : 'Unpublished draft';
+  summary.setAttribute('aria-label', status);
+  for (const [number, label] of [
+    [new Set(covered.map(row => row.coverStaffId)).size, 'relief teachers'],
+    [covered.length, 'covered'], [gaps, 'open'], [skipped.length, 'no relief'],
+  ]) {
+    const item = el('span');
+    item.append(el('strong', String(number)), ' ' + label);
+    if (gaps && label === 'open') item.classList.add('needs-cover');
+    summary.append(item);
+  }
+  if (published) {
+    const key = row => JSON.stringify([row.period, row.coverStaffId, row.className, row.subject, row.venue, row.origin, row.charge ?? 1]);
+    const previous = new Map(published.map(row => [row.id, key(row)]));
+    let changes = 0;
+    for (const row of rows) {
+      if (previous.get(row.id) !== key(row)) changes++;
+      previous.delete(row.id);
+    }
+    summary.append(el('span', (changes + previous.size) + ' changes since publication'));
+  } else summary.append(el('span', status));
+  ui.tools.after(summary);
+}
+
+export function classView(ui, rows, open) {
+  const classes = new Map();
+  const slots = new Set();
+  for (const row of rows) {
+    const name = row.className;
+    slots.add(row.period);
+    if (!classes.has(name)) classes.set(name, { id: name, name, cells: new Map() });
+    const cells = classes.get(name).cells;
+    if (!cells.has(row.period)) cells.set(row.period, []);
+    cells.get(row.period).push(row);
+  }
+  const content = row => [row.subject, row.venue, (row.absent ? row.absent + ' → ' : '') +
+    (row.origin === 'No relief' ? 'No relief' : row.cover || 'Open') +
+    (row.charge === 0 ? ' · Combined' : '')].filter(Boolean).join(' · ');
+  const columns = [...slots].sort((a,b) => a - b).map(period => [
+    'p' + period, 'P' + period, entry => {
+      const box = el('div', null, 'roster-class-slot');
+      for (const row of entry.cells.get(period) || []) {
+        const cell = button(content(row), () => open(row));
+        cell.setAttribute('aria-label', row.className + ' P' + period + ' · ' + content(row));
+        if (row.origin === 'Unfilled') cell.className = 'needs-cover';
+        box.append(cell);
+      }
+      return box;
+    }, entry => (entry.cells.get(period) || []).map(content).join('\n'),
+  ]);
+  ui.tools.append(el('span', 'Choose a class period to review cover.'));
+  ui.render('Class relief', [...classes.values()].sort((a,b) =>
+    a.name.localeCompare(b.name, 'en', { numeric: true })), [['name','Class / TG'], ...columns]);
+}
+
+export function baseline(ui, data, choose, copy) {
+  const rows = Object.values(data.days || {})
+    .filter(saved => saved.staff.length || saved.lessons.length)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map(saved => ({
+      id: saved.date, date: saved.date,
+      teachers: saved.staff.filter(p => p.group !== 'Daily ad hoc').length,
+      lessons: saved.lessons.length,
+      suspended: saved.lessons.filter(l => l.suspended).length,
+      status: data.visibility?.[saved.date] ? 'Published' : data.published?.[saved.date] ? 'Hidden' : 'Draft',
+    }));
+  ui.tools.append(button('Copy earlier day', copy),
+    el('span', 'Open a saved date or copy staff and lessons to an empty date.'));
+  ui.render('Saved timetables', rows, [
+    ['date', 'Date', r => button(r.date, () => choose(r.date), 'roster-link')],
+    ['teachers','Teachers'], ['lessons','Lessons'], ['suspended','Suspended'], ['status','Roster'],
+  ]);
+}
+
+export function learn(ui, day, go) {
+  const guide = el('section', null, 'roster-guide');
+  const layers = el('ol');
+  for (const layer of day.policy.layers) {
+    const labels = layer.groups.map(g => g === 'dailyAdhoc' ? 'Daily ad hoc' : g);
+    const rules = [[layer.maxTotal, 'total'], [layer.maxRelief, 'relief'], [layer.maxConsecutive, 'in a row']]
+      .filter(([limit]) => limit != null).map(([limit, name]) => limit + ' ' + name);
+    const entry = el('li');
+    entry.append(el('strong', labels.join(', ') || 'Empty layer'), ' · ' + (rules.join(', ') || 'No period limits'));
+    layers.append(entry);
+  }
+  guide.append(el('h3','Who gets picked?'),
+    el('p', 'Check each group in order. Skip teachers who are absent, busy or outside their limits.'),
+    layers, el('p', day.policy.ranking === 'capacity'
+      ? 'Use each layer’s preferences. Spiral shares one round of duties before the next.'
+      : 'Start with the most R left. Rotate between teachers who tie.'),
+    el('h3', 'When does it run?'),
+    el('p', 'On scheduled school days, fill gaps every 30 minutes from 4 pm the day before to 5.30 am. Then run at 5.45, 6, 6.15 and 6.29 am. From 6.30 am the duty team takes over.'),
+    el('h3', 'Check a decision'),
+    el('p', 'Choose the date, open the published log and find the class and period. Check who was eligible, which rule decided the duty and whether an officer changed it.'),
+    button('Open allocation log', () => go('Runs')),
+  );
+  ui.tools.after(guide);
+}

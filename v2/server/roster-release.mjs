@@ -123,6 +123,10 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
       .map((d) => d.id),
   );
   const revised = { ...day, absences, assignments: day.assignments.filter((a) => !affected.has(a.demandId)) };
+  if (day.manualNoCover) {
+    revised.manualNoCover = day.manualNoCover.filter(id => !affected.has(id));
+    revised.noCoverReasons = Object.fromEntries(revised.manualNoCover.map(id => [id,day.noCoverReasons?.[id]]));
+  }
   schedule(revised);
   const result = { ...previous, days: { ...previous.days, [date]: revised } };
   const before = previous.published?.[date];
