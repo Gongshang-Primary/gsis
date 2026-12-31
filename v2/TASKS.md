@@ -2,7 +2,23 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 03:07:09 SGT Cloudflare routed 100% of traffic to [PR 356](https://github.com/Gongshang-Primary/gsis/pull/356), revision `e1ebe6f7`, version `1a895f85-6f63-44ac-baf7-dba628d2b40f`. Rollback is PR 355, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53020279628) passed, including 838 service tests, 344 browser checks and all four regression groups. [Dot 356A](RECOVERY-DOCS.md#production-and-acceptance) was requested. Live acceptance remains open.
+At 03:29:15 SGT Cloudflare routed 100% of traffic to [PR 357](https://github.com/Gongshang-Primary/gsis/pull/357), revision `66f0e0b0`, version `25691f20-2cc6-40c5-b829-1710f0ec8743`. Rollback is PR 356, version `1a895f85-6f63-44ac-baf7-dba628d2b40f`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53023285844) passed, including 838 service tests and 345 browser checks.
+
+SRC 211 and 237. The Deploy and Calendar home links now have larger phone targets. Calendar diagnostics keep keyboard focus and prevent repeated activation. [Local checks](RECOVERY-UAT.md#keyboard-focus-and-phone-links) passed. [Dot 357A](RECOVERY-DOCS.md#production-and-acceptance) passed the desktop link and keyboard checks. Phone widths were tested locally.
+
+### PR 358 candidate
+
+| Area | Local result | Remaining check |
+| --- | --- | --- |
+| STARLORD | 28 equipment and display browser tests passed for unavailable feeds and midnight recovery. | Check the next rollover on a live display. |
+| Roster and STAPLER | 34 Node and 23 browser checks passed for manual week choices and invalid backup rejection. | Check the saved file before acknowledging the offline download. Verify the timetable with an approved test file. |
+| Layout | 11 browser checks passed, including text routes and Avoid stairs when 3D graphics fail. | Check route controls on the school browser. |
+
+See [candidate checks](RECOVERY-UAT.md#pr-358-candidate). These results precede deployment.
+
+### Previous release and Dot 356A
+
+At 03:07:09 SGT Cloudflare routed 100% of traffic to [PR 356](https://github.com/Gongshang-Primary/gsis/pull/356), revision `e1ebe6f7`, version `1a895f85-6f63-44ac-baf7-dba628d2b40f`. Its predecessor was PR 355, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53020279628) passed, including 838 service tests, 344 browser checks and all four regression groups. [Dot 356A](RECOVERY-DOCS.md#production-and-acceptance) verified Calendar search, desktop venue selection and LORD date and clearing behaviour without saving. Phone acceptance remains open.
 
 ### Previous release and Dot 355A
 
@@ -16,7 +32,7 @@ At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 210 | LORD | Preserve completed bookings across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Live in PR 356. |
+| 210 | LORD | Preserve completed selections across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Live in PR 356. |
 | 216 | Venues | Reject room links or buffers that would introduce a timetable clash for an existing booking. Allow the Admin to reduce the buffer or remove the link. | All 11 [venue source checks](RECOVERY-UAT.md#room-links-and-timetable-conflicts) passed locally. Live in PR 356. |
 | 219 | Venues | When owners change for a pending special room booking, queue approval notices only for newly assigned eligible owners. | Three regressions reproduced. All 53 initial [local checks](RECOVERY-UAT.md#pending-room-approvals-after-an-owner-change) passed. The rapid reassignment run passed 50 tests. Live delivery unverified. |
 | [237](RECOVERY-UAT.md#calendar-diagnostics) | Calendar | Preserve the only Google copy when a recreated event has the same title and start but a new ID. Exclude the match from removals. | [Managed match checks](RECOVERY-UAT.md#recreated-calendar-events) passed locally in 24 comparison and Helper tests and two browser role tests. Live in PR 356. |
@@ -105,7 +121,7 @@ The overnight review runs through 07:00. The production baseline at intake was P
 | Planning | Deploy reader parity and Roster imports after a plan switch | Reproduce automatic FT display and stale preview cases with synthetic plans |
 | Equipment | LORD and OVERLORD at midnight, device images and booking controls | Reproduce the stale date. Preserve deliberate selections and drafts |
 | Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Continue campus checks. The existing “Deploy reader” alias from Dot 342A returned “Choose a Deploy role” first in local Chromium at 320 and 1366 pixels. Both links opened the correct chapter. Dot 355A verified the live result. |
-| Documentation | Reconcile school records, update the UAT record and track Dot 356A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
+| Documentation | Reconcile school records, update the UAT record and track Dot 357A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
 
 ### Second review
 

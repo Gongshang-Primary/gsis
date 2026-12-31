@@ -111,7 +111,7 @@ import { deviceImage } from './lord-devices.js';
       boardData = cached.rows;
       lastSuccessfulAt = Number(cached.savedAt) || 0;
       lastSuccessfulDate = String(cached.date || '');
-      if (boardData.length) renderBoard(boardData);
+      renderBoard(boardData);
       setFeedStatus(`Cached · last updated ${formatTime(lastSuccessfulAt)}`, true);
     } catch (error) {
       console.warn('STARLORD cache restore failed:', error);
@@ -139,12 +139,8 @@ import { deviceImage } from './lord-devices.js';
     const dateKey = isoDate(now);
     if (dateKey !== currentDateKey) {
       currentDateKey = dateKey;
-      boardData = [];
-      renderBoard(boardData);
-      setFeedStatus(
-        lastSuccessfulDate && lastSuccessfulDate !== dateKey ? 'Previous-day data · updating…' : 'Updating…',
-        true,
-      );
+      showWaiting(false);
+      setFeedStatus('Updating…', true);
       scheduleLoad(0);
     }
 
@@ -199,6 +195,7 @@ import { deviceImage } from './lord-devices.js';
       boardData = rows;
       lastSuccessfulAt = Date.now();
       lastSuccessfulDate = payload.date;
+      currentDateKey = payload.date;
       retryIndex = 0;
       lastRenderMinute = new Date().getHours() * 60 + new Date().getMinutes();
       saveLastGood(payload, rows);
@@ -211,34 +208,36 @@ import { deviceImage } from './lord-devices.js';
         Array.isArray(config.retryMs) && config.retryMs.length ? config.retryMs : [15000, 30000, 60000];
       const delay = delays[Math.min(retryIndex, delays.length - 1)];
       retryIndex = Math.min(retryIndex + 1, delays.length - 1);
-      if (boardData.length || lastSuccessfulAt) {
-        const previousDay = lastSuccessfulDate && lastSuccessfulDate !== isoDate(new Date());
-        setFeedStatus(
-          previousDay
-            ? `Previous-day data · live update delayed`
-            : `Live update delayed · last updated ${formatTime(lastSuccessfulAt)}`,
-          true,
-        );
+      if (lastSuccessfulDate === isoDate(new Date())) {
+        setFeedStatus(`Live update delayed · last updated ${formatTime(lastSuccessfulAt)}`, true);
         renderBoard(boardData);
       } else {
-        stopStripScroll();
-        elements.pastStrip.innerHTML = '<div class="empty-past">No cached bookings available.</div>';
-        elements.activeGrid.innerHTML =
-          '<article class="error-card">Unable to load live bookings. Retrying automatically…</article>';
+        showWaiting(true);
         const diagnostic =
           error && error.code
             ? error.code
             : error && error.name === 'AbortError'
               ? 'BOARD_TIMEOUT'
               : 'BOARD_NETWORK';
-        setFeedStatus(`Live connection unavailable (${diagnostic})`, true);
-        fitBoard();
+        setFeedStatus(`Today’s bookings · live update delayed (${diagnostic})`, true);
       }
       scheduleLoad(delay);
     } finally {
       clearTimeout(timeout);
       fetchInFlight = false;
     }
+  }
+
+  function showWaiting(delayed) {
+    boardData = [];
+    lastSuccessfulAt = 0;
+    lastSuccessfulDate = '';
+    stopStripScroll();
+    elements.pastStrip.innerHTML = '<div class="empty-past">Waiting for today’s bookings.</div>';
+    elements.activeGrid.innerHTML = delayed
+      ? '<article class="error-card">Unable to load live bookings. Retrying automatically…</article>'
+      : '<article class="loading-card">Loading today’s bookings…</article>';
+    fitBoard();
   }
 
   function renderBoard(rows) {

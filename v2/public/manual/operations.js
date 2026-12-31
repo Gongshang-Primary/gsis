@@ -236,7 +236,7 @@ const roster = {
         'Under Weekdays to import, read each row from Monday to Sunday. Saturday and Sunday show Unavailable because the Teachers Summary covers weekdays. Leave dates marked In use unticked.',
         'Check each School holiday and Public holiday. Roster leaves these dates off when it recognises them in the published staff Calendar. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
         'Select all ticks ordinary weekdays and keeps your holiday choices. Clear all unticks every date. Check the selected count.',
-        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed.',
+        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed. If you change Valid from, your manual week choices stay with the same Mondays.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
         'Choose Review dates to return to Timetable validity. Changing a clash in the same file keeps your teacher links. Choosing a file again starts a new review.',
         'Choose Preview lessons. Check the included and skipped dates, periods, classes, venues and teachers. After any change, preview again. Tick the review box and select Save timetable.'
@@ -334,7 +334,9 @@ const roster = {
         'In Classic, choose Start blank plan or select a Teachers Summary, week, weekday and matching date. Choose Load day. Use Save Plan State or Save Relief State before switching dates.',
         'In V2 offline, choose an empty weekday and select Import aSc. Check the week and select Use this day. Review Staff, Timetable and Absences before running Auto relief.',
         'If a saved decision no longer matches the timetable, open Relief and choose Release earlier decision. Select the period and confirm. The absence stays in Absences until you edit or delete it. Peer cover stays protected.',
-        'Use Compare baseline for a temporary check. Close it to discard the comparison. In V2, choose Save HTML copy or Export JSON to keep local dates. Use Open JSON in the matching tool to resume.'
+        'Use Compare baseline for a temporary check. Close it to discard the comparison. In V2, choose Save HTML copy or Export JSON to keep local dates.',
+        'Before closing V2 offline, check that the downloaded file opens and contains your latest changes. Select I verified my saved copy to clear the warning. If you edit again, save and check a new copy.',
+        'Use Open JSON in the matching tool to resume. If V2 rejects the backup, your open plan stays in place. Choose a valid STAPLER JSON export.'
       ], ['Classic saves one selected date. A V2 offline backup can hold several local dates. Each Excel export covers just one day.', 'Anyone with a populated file can read its contents. Keep it in approved school storage.']),
     chapter('daily-excel', 'Export a complete day to Excel', duty, 'Roster › Assign Relief, Daily Notify or Shared STAPLER',
       'Use the day export when another officer needs all teachers and classes, even if you are looking at a single period.', [
@@ -486,6 +488,7 @@ const layout = {
       ], ['Use Whole campus to clear the floor focus. Showcase moves the camera through the campus.']),
     chapter('walking-routes', 'Trace a route between rooms', staff, 'Layout › 3D › Walking routes',
       'Check the start, destination and floor changes before using a suggested route.', [
+        'If 3D cannot load, use Walking routes for text directions on the error screen or open the 2D map. Choose Avoid stairs if needed.',
         'The campus map marks room positions. The 3D view uses separate entrances and approach points. Some rooms have a map position but no route to the door.',
         'In Walking routes, choose From and To. You can also open a room and choose Route here to set the destination.',
         'Choose Show route. Open Route options and directions to read the steps in order.',

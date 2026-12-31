@@ -195,7 +195,7 @@ const lord = {
         'Check Number of devices. It starts at 42 or the cart capacity if lower. Adjust it as needed. The booking reserves the whole cart. Select Headphones or Styluses if needed. Notes are optional.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'For another cart, select its first and last periods in the grid. Your earlier selection stays in the booking. You can select up to 12 bookings.',
-        'If you change the date, select both periods for the new day before confirming. To return to an earlier selection, choose its entry in the list. Check the device count and Notes for each range.',
+        'Changing the date clears a yellow Start without asking. Completed blue ranges stay in the list with their device counts and Notes. Select Start and End on the new date or choose an earlier range from the list before confirming.',
         'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range. Clearing the last range resets Number of devices and clears Notes.',
         'Review each cart, date, device count and period range. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
       ], [
@@ -320,6 +320,7 @@ const starlord = {
     chapter('board', 'Read today’s public equipment board', 'Public view', 'STARLORD › Today',
       'The public board shows today’s bookings in Singapore time. Staff names and private notes stay off this screen.', [
         'Check the date and last update. Find the class or activity, subject, equipment and booking reference.',
+        'If the board says it is waiting for bookings, it cannot yet confirm availability. It retries automatically. Check with the equipment desk before relying on an empty board.',
         'Match the device label and picture to the cart. The board shows iPads, Samsung tablets, HP Acad laptops, MacBook Neo laptops and new models added through Inventory. Ask the desk to confirm an unspecified device.',
         'Read the time and status. Check return means the equipment desk still needs to verify the items. Check the Past strip for earlier slots.',
         'Use LORD for collection or return. Ask the equipment desk to check the reference if the booking is missing.'

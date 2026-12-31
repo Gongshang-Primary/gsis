@@ -129,6 +129,21 @@ test('Inventory choices survive reload and drive LORD labels and STARLORD thumbn
 
 test.describe('Singapore timing on a browser outside Singapore', () => {
   test.use({timezoneId:'America/New_York'});
+  test('STARLORD distinguishes a confirmed empty day from an unavailable feed', async ({page}) => {
+    await page.clock.install({time:new Date(day + 'T08:30:00+08:00')});
+    let online = true;
+    await page.route('**/api/board', route => online
+      ? route.fulfill({json:{ok:true,date:day,bookings:[]}})
+      : route.fulfill({status:503,json:{ok:false}}));
+    await page.goto('/v2/starlord/');
+    await expect(page.locator('#feedStatus')).toContainText('Updated');
+    online = false;
+    await page.reload();
+    await expect(page.locator('#feedStatus')).toContainText('last updated');
+    await expect(page.locator('#activeGrid')).toContainText('No active or upcoming bookings');
+    await expect(page.locator('#pastStrip')).toContainText('No past or returned bookings');
+  });
+
   test('STARLORD clears yesterday during a midnight feed failure and recovers', async ({page}) => {
     await page.clock.install({time:new Date(day + 'T23:59:30+08:00')});
     const feed = (date,resource) => {
@@ -142,15 +157,21 @@ test.describe('Singapore timing on a browser outside Singapore', () => {
     await page.route('**/api/board',route => {
       count++;
       if (count === 2) return route.fulfill({status:503,json:{ok:false}});
-      return route.fulfill({json: count === 1 ? feed(day,'Old cart') : feed(next,'Fresh cart')});
+      return route.fulfill({json: count <= 3 ? feed(day,'Old cart') : feed(next,'Fresh cart')});
     });
     await page.goto('/v2/starlord/');
+    await expect(page.locator('body')).toContainText('Old cart');
+    await page.reload();
+    await expect(page.locator('#feedStatus')).toContainText('Live update delayed');
     await expect(page.locator('body')).toContainText('Old cart');
     await page.clock.fastForward(35000);
     await expect(page.locator('body')).not.toContainText('Old cart');
     await expect(page.locator('#currentDayLabel')).toHaveText('Friday');
     await expect(page.locator('#feedStatus')).toContainText('live update delayed');
-    await page.clock.fastForward(16000);
+    await expect(page.locator('#activeGrid')).not.toContainText('No active or upcoming bookings');
+    await expect(page.locator('#pastStrip')).not.toContainText('No past or returned bookings');
+    await expect(page.locator('.error-card')).toContainText('Retrying');
+    await page.clock.fastForward(31000);
     await expect(page.locator('.tile')).toContainText('Fresh cart');
   });
 

@@ -108,6 +108,18 @@ main:has(#content > .campus-viewer) {
   white-space: nowrap;
   min-width: 0;
 }
+dialog label.layout-avoid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+dialog label.layout-avoid input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
 .layout-map-tools:empty, .layout-graphics:empty, .layout-routes:empty {
   display: none;
 }
