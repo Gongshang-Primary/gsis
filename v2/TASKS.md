@@ -2,13 +2,23 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 05:19:49 SGT Cloudflare routed 100% of traffic to [PR 361](https://github.com/Gongshang-Primary/gsis/pull/361), revision `fda8799b`, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. Rollback is PR 360, version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53037921029), including 856 service tests and 357 browser checks. Dot 361A was requested.
+At 05:37:12 SGT Cloudflare routed 100% of traffic to [PR 362](https://github.com/Gongshang-Primary/gsis/pull/362), revision `e19f4c9e`, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. Rollback is PR 361, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53040212047), including 857 service tests and 359 browser checks. Dot 362A was requested.
+
+At 05:19:49 SGT Cloudflare routed 100% of traffic to [PR 361](https://github.com/Gongshang-Primary/gsis/pull/361), revision `fda8799b`, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. Its predecessor was PR 360, version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53037921029), including 856 service tests and 357 browser checks. [Dot 361A](RECOVERY-DOCS.md#production-and-acceptance) verified the Roster holiday default and inventory form. No return or approval was waiting, so neither warning was tested live.
 
 At 05:02:07 SGT Cloudflare routed 100% of traffic to [PR 360](https://github.com/Gongshang-Primary/gsis/pull/360), version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. Its predecessor was PR 359, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Revision `ce626fa3` changed only two test files after the application build at `d4f22785`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53035532675), including 846 service tests and 353 browser checks. [Dot 360A](RECOVERY-DOCS.md#production-and-acceptance) confirmed the desktop equations and Calendar export warning.
 
 At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Its predecessor was PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) verified the LORD Clear start dialog and Calendar room selection by keyboard. The Administrator cancelled both forms.
 
+### Venues local followup
+
+SRC 216. [Local room history checks](RECOVERY-UAT.md#roster-labels-after-a-room-rename) passed 53 tests, including 24 venue source checks. A current room label takes priority. When there is no match, Venues checks only the preceding eight Deploy publications overall and requires the same plan and room ID. Update Roster promptly after a rename, especially before reusing a label.
+
+Dot 361A found an empty Approvals table with no explanation. Two [local checks](RECOVERY-UAT.md#venue-lists-with-no-results) passed for empty lists and filter instructions, including at 320 pixels. The broader Venues run passed 27 checks.
+
 ### PR 362 local checks
+
+[PR 362](https://github.com/Gongshang-Primary/gsis/pull/362) passed 857 local service tests.
 
 SRC 211 and 217. Three [navigation tests](RECOVERY-UAT.md#module-home-links-and-calendar-density) covered all nine modules and the Venues header at 200% text. Ten sign in checks passed. Phone home links measured at least 44 × 44 pixels without adding header rows. Five Calendar checks passed at 1920 × 1080. A week with 42 events fitted in a 435 pixel row without clipping.
 

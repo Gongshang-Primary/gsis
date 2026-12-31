@@ -269,3 +269,107 @@ test('Changing a shared room buffer checks the new cutoff against late lessons o
   boundary.data.rooms[1].buffer = 180;
   assert.deepEqual(timetableRows(save(admin,boundary).occupancy,date),[]);
 });
+
+for (const applied of [false,true]) for (const field of ['unit','name','short']) {
+  test('A renamed '+field+' keeps '+(applied?'applied STAPLER':'baseline')+' occupancy by room ID',t=>{
+    const {sql,state,save,roster}=fixture(t);
+    const plan=crypto.randomUUID();
+    const publish=venues=>sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({id:plan,venues}));
+    publish([lab,hall]);
+    const initial=state();
+    initial.data.rooms[0].enabled=true;
+    save(admin,initial);
+    roster([{venue:lab[field],periods:'2-3'}],applied);
+    const updated={...lab,[field]:'Revised'};
+    publish([updated,hall]);
+    publish([updated,hall]);
+    const staffView=state(staff);
+    assert.deepEqual(timetableRows(staffView.occupancy,date).map(r=>r.room),[lab.id]);
+    assert.equal(staffView.venues[0][field],'Revised');
+    staffView.data.bookings.push(request(lab.id));
+    assert.throws(()=>save(staff,staffView),/Roster timetable/);
+    // Current labels win, even when another room now uses an old label.
+    publish([updated,{...hall,[field]:lab[field]}]);
+    assert.deepEqual(timetableRows(state(staff).occupancy,date).map(r=>r.room),[hall.id]);
+  });
+}
+
+test('Unmatched Roster rooms never bridge plans or room IDs and history stays bounded',t=>{
+  const {sql,state,roster}=fixture(t);
+  const plan=crypto.randomUUID();
+  const publish=(id,room)=>sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({id,venues:[room]}));
+  const rows=()=>timetableRows(state(staff).occupancy,date);
+  roster([{venue:'Original',periods:'2-3'}]);
+  publish(crypto.randomUUID(),{...lab,unit:'Original'});
+  publish(plan,{...lab,id:crypto.randomUUID(),unit:'Original'});
+  publish(plan,lab);
+  assert.deepEqual(rows(),[]);
+  publish(plan,{...lab,unit:'Original'});
+  for(let i=0;i<8;i++) publish(plan,lab);
+  assert.equal(rows().length,1);
+  publish(plan,lab);
+  assert.deepEqual(rows(),[]);
+});
+
+test('Venue availability reads recent labels only on demand and never exposes them',t=>{
+  const {sql,state,roster}=fixture(t);
+  const id=crypto.randomUUID();
+  for (const unit of ['Former unit',lab.unit])
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({id,venues:[{...lab,unit}],private:'Private plan text'}));
+  const exec=sql.exec, reads=[];
+  sql.exec=(query,...args)=>{
+    const rows=exec(query,...args);
+    if (/FROM publications/i.test(query)) {
+      reads.push(query);
+      assert.doesNotMatch(JSON.stringify(rows),/Private plan text/);
+    }
+    return rows;
+  };
+  roster([{venue:lab.unit,periods:'2'}]);
+  assert.equal(timetableRows(state(staff).occupancy,date).length,1);
+  assert.equal(reads.length,1);
+  reads.length=0;
+  roster([{venue:'Former unit',periods:'2'},{venue:'Former unit',periods:'3'},{venue:'Unknown venue',periods:'4'}]);
+  const current=state(staff);
+  assert.equal(reads.length,2);
+  assert.doesNotMatch(JSON.stringify(current),/Former unit|Private plan text|Unknown venue/);
+  assert.deepEqual(timetableRows(current.occupancy,date).map(r=>[r.from,r.to]),[['08:00','09:00']]);
+  assert.equal(exec("SELECT * FROM suite_documents WHERE module='venues'").length,0);
+});
+
+test('Incomplete historical rows do not break valid room lookups or contribute speculative matches',t=>{
+  const {sql,state,roster}=fixture(t);
+  const id=crypto.randomUUID();
+  for(const venues of [
+    ['Old classroom',null,{id:lab.id,name:'Old Lab'},{...lab,unit:'Former unit'}, {...hall,short:3}],
+    [lab,hall],
+  ]) sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({id,venues}));
+  roster([{venue:'Old Lab',periods:'1'},{venue:'Former unit',periods:'2'},{venue:'Old classroom',periods:'3'}]);
+  assert.deepEqual(timetableRows(state(staff).occupancy,date).map(r=>[r.room,r.from,r.to]),[[lab.id,'08:00','08:30']]);
+});
+
+test('Deploy publisher preserves plan and room identifiers across renames despite malformed venue history', async t=>{
+  const {Store}=await import('../server/store.mjs');
+  const {sql,state,roster}=fixture(t);
+  const store=new Store(sql);
+  const save=(action,values={})=>{
+    const plan=store.read(admin).plans[0];
+    return store.apply(admin,action,{expectedActor:admin.email,id:plan?.id,revision:plan?.revision,...values});
+  };
+  const id=save('create',{name:'Fixture plan'}).plans[0].id;
+  save('venues',{edits:[{id:lab.id,added:true,values:{name:'Fixture lab',unit:'OLD-101'}}]});
+  const first=save('publish').published;
+  assert.equal(first.id,id);
+  assert.equal(first.venues.find(r=>r.id===lab.id).unit,'OLD-101');
+  save('venues',{edits:[{id:lab.id,values:{unit:'NEW-101'}}]});
+  const second=save('publish').published;
+  assert.equal(second.id,id);
+  assert.equal(second.venues.find(r=>r.id===lab.id).unit,'NEW-101');
+  // Insert malformed older venue fields before restoring the current edition.
+  sql.exec("INSERT INTO publications VALUES('invalid')");
+  for (const venues of ['Old classroom',JSON.stringify([{...lab,unit:'Fake unit'}]),42,null,{}])
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({id,venues}));
+  save('publish');
+  roster([{venue:'OLD-101',periods:'2'},{venue:'Fake unit',periods:'3'}]);
+  assert.deepEqual(timetableRows(state(staff).occupancy,date).map(r=>[r.room,r.to]),[[lab.id,'08:30']]);
+});

@@ -820,3 +820,45 @@ test('Review links never disclose other rooms or act on invalid, expired or dupl
   await expect(page).toHaveURL(origin + '/v2/venues/');
   expect(writes).toBe(0);
 });
+
+test('Venues distinguishes empty lists from filtered bookings on phones', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const state = await fixture(page, 'power');
+  const notice = page.locator('.section-heading [role="status"]');
+  await button(page, 'Approvals').click();
+  await expect(notice).toHaveText('No bookings await your approval.');
+  await button(page, 'My bookings').click();
+  await expect(notice).toHaveText('You have no bookings.');
+  await state.as('admin');
+  await button(page, 'My bookings').click();
+  await expect(notice).toBeHidden();
+  await page.getByLabel('Show', { exact: true }).selectOption('Past');
+  await expect(notice).toContainText('Select Clear filters');
+  await button(page, 'Clear filters').click();
+  await expect(notice).toBeHidden();
+  await expect(page.getByText('Private meeting')).toBeVisible();
+  state.read().bookings.length = 0;
+  await page.reload();
+  await button(page, 'All bookings').click();
+  await expect(notice).toHaveText('There are no bookings.');
+});
+
+test('Venues keeps approvals recoverable when column filters hide all pending requests', async ({ page }) => {
+  const state = await fixture(page, 'admin');
+  state.other.status = 'Pending';
+  state.other.room = state.studio.id;
+  await state.as('power');
+  await button(page, 'Approvals').click();
+  const notice = page.locator('.section-heading [role="status"]');
+  await expect(button(page, 'Approve')).toBeVisible();
+  await button(page, 'Filter Date').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'Clear').click();
+  await button(dialog, 'OK').click();
+  await expect(notice).toContainText('No bookings match the column filters.');
+  await expect(button(page, 'Approve')).toBeHidden();
+  await button(page, 'Filter Date (filtered)').click();
+  await button(dialog, 'Clear filter').click();
+  await expect(notice).toBeHidden();
+  await expect(button(page, 'Approve')).toBeVisible();
+});

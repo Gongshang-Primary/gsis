@@ -428,7 +428,7 @@ const venues = {
     chapter('venue-approval', 'Approve or decline a request', 'Admin or assigned room owner', 'Venues › Approvals',
       'An Admin can decide any request. A Power User can decide requests only for their assigned rooms. Check Approvals even if no message arrives.', [
         'When delivery is enabled, use the WhatsApp review button or email link for a special room. Sign in with your school account. Opening the request leaves it pending.',
-        'Open Approvals. Check the requester, room, period, purpose and group size.',
+        'Open Approvals. If column filters hide all requests, clear them in the column headings. Check the requester, room, period, purpose and group size.',
         'Use Room dashboard to check lessons, setup time and nearby bookings. Review each date separately.',
         'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',
         'If the timetable or room changed while you reviewed a request, refresh and check availability again.'
@@ -439,6 +439,7 @@ const venues = {
     chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
       'Deploy supplies the published room register. Venues controls booking rules. New rooms start closed.', [
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
+        'After a rename, update Roster before you reuse an old room label. A current match takes priority. If a label is missing, Venues checks the previous eight Deploy publications and accepts only the same room in the same plan. Check the affected periods on Room dashboard.',
         'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
         'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
