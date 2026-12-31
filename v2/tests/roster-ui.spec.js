@@ -254,6 +254,8 @@ test.describe('Roster at high pixel density', () => {
       await expect.poll(async () => (await edges()).visible).toBe(true);
       await expect(formula).toBeFocused();
     }
+    // Let the final rotation resize observer run before starting an independent scroll.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     // Moving the outer sheet by hand must not trigger a scroll back.
     await formula.evaluate(node => { node.closest('.sheet-scroll').scrollLeft = 0; });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

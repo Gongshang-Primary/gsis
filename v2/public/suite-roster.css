@@ -314,6 +314,7 @@ header:has(#rosterHome) button:hover:enabled {
 }
 .roster-online .toolbar h2 {
   margin-right: auto;
+  overflow-wrap: anywhere;
 }
 .roster-online .roster-link {
   color: #0873da;
