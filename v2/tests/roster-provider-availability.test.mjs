@@ -14,7 +14,7 @@ const conflict = /absen|unavailable|report|conflict|cannot cover|not available|e
 
 // A needs P3 cover. B teaches P5 only, so B's own P3 report must block
 // cover without creating another demand, or requiring an officer to link it.
-function morning(t) {
+function morning(t, later = false) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const sql = { exec(query, ...args) {
@@ -34,7 +34,11 @@ function morning(t) {
     { id: 'math', subject: 'Math', className: '1P', teachers: ['A'], periods: '3' },
     { id: 'science', subject: 'Science', className: '2B', teachers: ['B'], periods: '5' },
   ];
-  day.absences = [{ id: 'cover', staff: 'A', periods: '3' }];
+  if (later) {
+    day.staff.push({id:'C',name:'Teacher C',group:'EO',quota:'6',available:'0-16'});
+    day.lessons.push({id:'later',subject:'Art',className:'1P',teachers:['A'],periods:'6'});
+  }
+  day.absences = [{ id: 'cover', staff: 'A', periods: later ? '3,6' : '3' }];
   writeRoster(sql, { days: { [date]: day }, archive: [], published: {}, visibility: {}, runs: [] });
   function transaction(fn) {
     db.exec('BEGIN');
@@ -59,7 +63,7 @@ function morning(t) {
     updateChoice(data.days[date], schedule(day).demands[0].id, 'B', '', 'assign');
     save(admin, data);
   }
-  const block = () => state(a).exchange[date].blocks[0];
+  const block = () => state(a).exchange[date].blocks.find(row => row.label.startsWith('P3'));
   function ask() {
     save(a, { lessonAction: { action: 'ask', date, id: block().id, recipientId: 'B' } });
     return state(b).exchange[date].requests[0].id;
@@ -187,4 +191,33 @@ test('An Admin can release a conflicting peer duty without ending the original a
   assert.deepEqual(after.days[date].absences.map(r => r.staff), ['A']);
   assert.equal(after.absenceCalendar[0].email, b.email);
   assert.equal(f.state(a).exchange[date].requests[0].status, 'replaced');
+});
+
+test('only a visible, unchanged past duty can carry forward during a later correction', t => {
+  const f = morning(t,true);
+  f.accept(f.ask());
+  f.publish();
+  const first = f.read().published[date];
+  f.report();
+  const early = f.read();
+  early.days[date].started = '3';
+  f.save(admin,early);
+  assert.throws(f.publish,conflict);
+  t.mock.method(Date,'now',()=>Date.parse(date+'T09:15:00+08:00'));
+  const clear = f.read();
+  clear.days[date].assignments = [];
+  assert.throws(()=>f.save(admin,clear), /peer|started/);
+  const data = f.read(), day = data.days[date];
+  const p6 = schedule(day).demands.find(x => x.period === 6);
+  updateChoice(day,p6.id,'C','','assign');
+  f.save(admin,data);
+  f.publish();
+  const after = f.read();
+  assert.deepEqual(after.published[date].find(r => r.period === 3), first.find(r=>r.period === 3));
+  assert.equal(f.state(b).data.published[date].find(r=>r.period === 6).cover,'Teacher C');
+  after.visibility[date] = false;
+  f.save(admin, after);
+  const reveal = f.read();
+  reveal.visibility[date] = true;
+  assert.throws(()=>f.save(admin,reveal),conflict);
 });

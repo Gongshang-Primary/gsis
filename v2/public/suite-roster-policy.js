@@ -342,6 +342,16 @@ export function reportedConflict(day, staffId, period) {
   return !!staffId && !!day.reportedAway?.some(r => r.staffId === staffId && r.periods.includes(period));
 }
 
+// An unchanged duty already visible when it started is historical. A new
+// choice, a hidden publication or a manually marked "started" period is not.
+export function sameVisibleStartedRow(date, row, visibleRows, starts, now = Date.now()) {
+  const clock = starts?.[row.period] ?? starts?.['P' + row.period];
+  if (!visibleRows || !/^\d\d:\d\d$/.test(clock) ||
+      !(Date.parse(date + 'T' + clock + ':00+08:00') <= now)) return false;
+  const prior = visibleRows.find(r => r.id === row.id);
+  return !!prior && JSON.stringify(prior) === JSON.stringify(row);
+}
+
 export function display(day, s = schedule(day)) {
   const names = new Map(day.staff.map((p) => [p.id, p.name]));
   const name = (id) => names.get(id) || '';

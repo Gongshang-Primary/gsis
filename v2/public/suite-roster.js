@@ -3,7 +3,7 @@ import { openingCap } from './roster-quota.js';
 import { updateChoice, dutyEditor, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
-import { freezeStarted, reportedConflict } from './suite-roster-policy.js';
+import { freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
 import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
@@ -318,10 +318,15 @@ export function mount(root, ctx) {
     // while it is reviewed. Do not assign or publish conflicting cover.
     const prior = old && current.reportedAway?.length &&
       new Map(schedule(old).assignments.map(a => [a.demandId, a]));
-    for (const a of schedule(current).assignments) {
+    const scheduled = schedule(current);
+    const previousRows = ctx.data.visibility?.[day.date] === true && ctx.data.published?.[day.date];
+    const releaseRows = publication && current.reportedAway?.length ? display(current, scheduled) : [];
+    for (const a of scheduled.assignments) {
       if (!reportedConflict(current, a.staffId, a.period)) continue;
       const saved = prior?.get(a.demandId);
-      requireThat(!publication && saved?.staffId === a.staffId && saved.period === a.period,
+      const carried = publication && sameVisibleStartedRow(day.date,
+        releaseRows.find(r => r.id === a.demandId), previousRows, ctx.periodStarts);
+      requireThat((!publication || carried) && saved?.staffId === a.staffId && saved.period === a.period,
         'This teacher reported an absence in P' + a.period + '. Choose another teacher before publishing.');
     }
     const next = data();

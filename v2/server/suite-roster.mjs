@@ -4,7 +4,7 @@ import { absenceOverlap } from '../public/absence-periods.js';
 import { previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict } from '../public/suite-roster-policy.js';
+import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -695,7 +695,9 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       for (const row of rows) if (row.coverStaffId && !staff.has(row.coverStaffId))
         staff.set(row.coverStaffId,{id:row.coverStaffId,name:row.cover});
       const released = project({...day,staff:[...staff.values()]});
-      requireThat(rows.every(row=>!reportedConflict(released,row.coverStaffId,row.period)),
+      const priorVisible = previous.visibility?.[date] === true && previous.published?.[date];
+      requireThat(rows.every(row=>!reportedConflict(released,row.coverStaffId,row.period) ||
+        sameVisibleStartedRow(date,row,priorVisible,periodStarts)),
         'A relief teacher reported an absence. Resolve conflicting cover before publishing.');
     }
     if (same(previous.published?.[date], rows)) continue;
