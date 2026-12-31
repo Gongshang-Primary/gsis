@@ -549,3 +549,51 @@ dialog:has(.cal-shift-config) form {
     font-size: 12px;
   }
 }
+
+.calendar-app td:has(> .cal-cell.cal-unavailable) {
+  background-image: repeating-linear-gradient(135deg, #748b9b18 0 7px, #748b9b09 7px 14px);
+}
+.calendar-app td:has(> .cal-cell > .cal-add) {
+  cursor: pointer;
+}
+dialog:has(.cal-schedule) {
+  width: min(510px, 94vw);
+}
+.cal-schedule-row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(116px, 1fr) repeat(2, minmax(0, 1fr));
+  padding: 5px 0;
+  border-bottom: 1px solid #dce6ef;
+}
+.cal-schedule-row .cal-shift-toggle {
+  min-height: 36px;
+}
+.cal-schedule-row select:disabled {
+  background: #edf2f7;
+}
+@media (max-width: 450px) {
+  dialog:has(.cal-schedule) {
+    padding: 14px;
+  }
+  .cal-schedule-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cal-schedule-row .cal-shift-toggle {
+    grid-column: 1 / -1;
+  }
+  .cal-schedule-head strong:first-child {
+    display: none;
+  }
+}
+dialog:has(.cal-schedule) .buttons {
+  position: sticky;
+  bottom: -1px;
+  background: white;
+  padding-block: 6px;
+}
+@media (max-width: 450px) {
+  .cal-schedule-row select:disabled {
+    display: none;
+  }
+}

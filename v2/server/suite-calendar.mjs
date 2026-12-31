@@ -1,3 +1,4 @@
+import { slotFor } from '../public/calendar-schedule.js';
 import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
 import { defaultTags, snapshot, systemRules } from '../public/suite-calendar-policy.js';
 import { seriesDates } from '../public/calendar-series.js';
@@ -51,6 +52,23 @@ function validRange(year, start, end) {
     date(start) <= date(end) && start.startsWith(year) && end.startsWith(year),
     'Choose a date range within the selected year.',
   );
+}
+
+function validateLaneSchedule({ lanes, laneSchedule }) {
+  if (laneSchedule === undefined) return;
+  keysOnly(laneSchedule, lanes, 'category schedule');
+  for (const days of Object.values(laneSchedule)) {
+    if (days === null) continue;
+    check(record(days) && Object.keys(days).length, 'Select at least one weekday for the category.');
+    for (const [day, slot] of Object.entries(days)) {
+      check(/^[0-6]$/.test(day), 'Invalid category weekday.');
+      keysOnly(slot, ['from', 'to'], 'category times');
+      check(
+        (slot.from === '' && slot.to === '') || time(slot.from) < time(slot.to),
+        'Category end time must follow its start.',
+      );
+    }
+  }
 }
 
 function validateShifts(lanes, shifts = []) {
@@ -184,6 +202,7 @@ function validateYear(year, entry, prior) {
     new Set(lanes.map((l) => text(l, 48).trim().toLowerCase())).size === lanes.length,
     'Use distinct categories.',
   );
+  validateLaneSchedule(entry);
   const split = validateShifts(lanes, entry.shifts);
   const checkTag = validateGlossary(entry.glossary, prior?.glossary);
   validateFormatting(year, entry, prior, checkTag);
@@ -241,6 +260,13 @@ function validateYear(year, entry, prior) {
       (e.from === '' && e.to === '') || time(e.from) < time(e.to),
       'Event end time must follow its start.',
     );
+    // As in V1, preserve existing placements after a timetable change.
+    // New occurrences and moves must start on an enabled weekday.
+    const old = existing.get(e.id);
+    if (old?.lane !== e.lane || old?.start !== e.start) {
+      check(slotFor(entry, e.lane, e.start) !== false,
+        e.lane + ' is unavailable on ' + e.start + '. Choose another date or review Year setup.');
+    }
     check(['Staff', 'Staff and parents'].includes(e.audience), 'Select a valid audience.');
     if (e.audience === 'Staff and parents') check(e.parentText.trim(), 'Enter the parent event title.');
   }
@@ -258,7 +284,7 @@ export function validate(next, previous, user) {
     if (user.role !== 'admin') {
       check(
         prior &&
-          ['terms', 'lanes', 'shifts', 'glossary', 'formatting', 'ramadan', 'dayNotes'].every((k) =>
+          ['terms', 'lanes', 'laneSchedule', 'shifts', 'glossary', 'formatting', 'ramadan', 'dayNotes'].every((k) =>
             same(entry[k], prior[k]),
           ),
         'Administrator access required for year settings.',

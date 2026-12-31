@@ -1,3 +1,5 @@
+import { slotFor } from './calendar-schedule.js';
+import { editSchedule } from './calendar-schedule-ui.js';
 import { calendarDraft } from './calendar-draft.js';
 import { importYear, eventNotes, editedNotes } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
@@ -348,6 +350,8 @@ export function mount(root, ctx) {
   function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
     // Old editor notes were private. Only an explicit description goes to Google.
     const columns = eventColumns.filter(([key]) => key !== 'notes');
+    // Leave the second slot beside Date clear. Times come next, then Until and Repeat.
+    columns.splice(3, 0, ...columns.splice(1, 1));
     columns.push(['description', 'Notes']);
     if (row && eventNotes(row)) columns.push(['notes', 'Private notes from earlier versions']);
     const fields = columns.map(([k, l]) => [
@@ -387,12 +391,34 @@ export function mount(root, ctx) {
         if (inputs.notes) v.notes = editedNotes(row, v.notes);
         else v.notes = row?.notes ?? '';
         if (!v.description && row?.description === undefined) delete v.description;
-        y.events = editOccurrences(y.events, year, row, v, repeat.read());
+        const next = editOccurrences(y.events, year, row, v, repeat.read());
+        const originals = new Map(y.events.map(event => [event.id, event]));
+        for (const event of next) {
+          const original = originals.get(event.id);
+          if (original?.start === event.start && original.lane === event.lane) continue;
+          if (slotFor(y, event.lane, event.start) === false)
+            throw Error(event.lane + ' is unavailable on ' + event.start + '. Choose an allowed weekday or check Year setup.');
+        }
+        y.events = next;
       }),
       'Apply changes',
     );
     const repeat = repeatEditor(inputs, current.events, year, row);
     bindShift(inputs, current, initial.shift, !!row);
+    inputs.from.closest('label').style.gridColumnStart = '1';
+    let manualTime = !!row;
+    for (const field of [inputs.from, inputs.to])
+      field.addEventListener('input', () => { manualTime = true; });
+    function suggestTimes() {
+      if (manualTime || (inputs.shift?.value && inputs.from.value)) return;
+      const slot = slotFor(current, inputs.lane.value, inputs.start.value);
+      inputs.from.value = slot?.from || '';
+      inputs.to.value = slot?.to || '';
+    }
+    inputs.start.addEventListener('change', suggestTimes);
+    inputs.lane.addEventListener('change', suggestTimes);
+    inputs.shift?.addEventListener('change', suggestTimes);
+    suggestTimes();
     inputs.title.closest('dialog').classList.add('cal-editor');
     inputs.title.required = true;
     inputs.title.maxLength = 200;
@@ -615,6 +641,7 @@ export function mount(root, ctx) {
       tools.append(
         button('Add term', () => term(), 'primary'),
         button('Import planning year', () => importYear(year, current, save)),
+        button('Category schedule', () => editSchedule(current, save)),
         button('Split shifts', () => editShifts(current, save)),
         button('Edit categories', () =>
           form(
@@ -627,6 +654,8 @@ export function mount(root, ctx) {
                   .split('\n')
                   .map((x) => x.trim())
                   .filter(Boolean);
+                if (y.laneSchedule)
+                  y.laneSchedule = Object.fromEntries(Object.entries(y.laneSchedule).filter(([name]) => y.lanes.includes(name)));
               }),
             'Apply changes',
           ),

@@ -76,11 +76,16 @@ const calendar = {
         'Choose New year, enter the year and select Create year. Confirm you are looking at the intended year.',
         'For an empty year with an existing planning file, choose Import planning year. Paste the Calendar JSON. Include approved parent content only if it has been checked. Preview the event, term, hidden and parent counts before Apply to draft.',
         'Use Add term to set each term and its dates. Select First week is week zero only when that matches the school calendar.',
+        'Open Category schedule and choose a category. Switch on Use fixed weekdays and periods. Select the allowed days and the first and last period for each day. Choose Apply schedule, then Save.',
+        'For an all day entry, choose All day for both periods. Clear Use fixed weekdays and periods to allow any start day. Existing events keep their dates and times.',
+        'Check the starting schedule against the timetable. Assembly uses Monday P1 to P2, 07:30 to 08:30. FTT uses Wednesday P1, 07:30 to 08:00. CCE / FTGP uses Friday P1 to P2, 07:30 to 08:30.',
         'Review Edit categories and Split shifts. Enter two distinct shift names and complete time pairs where needed. Apply changes and Save.'
       ], ['The planning import is for an empty year. To add rows to an existing year, use the Events list.']),
     chapter('events', 'Add, edit or hide an event', manager, 'Calendar › Menu › Events',
       'Use a hidden event for a date that is still tentative. Hidden events stay out of the next publication.', [
-        'Select the date and category cell or choose Add event. Enter the event title, dates, category and optional venue. Enter both times for a timed event.',
+        'Select an available cell where the date and category meet. Striped cells are unavailable. You can also choose Add event and select the date and category yourself.',
+        'Check Date and the From and To times. A scheduled category fills in both times. For other timed events, enter both times. Use Until for the last date of an event that spans several days.',
+        'Enter the event title and optional venue.',
         'Use Notes for the staff Google Calendar description. Anyone who can add or edit this event can enter the text. Keep private information out of Notes. Excel does not import or export this field.',
         'Select Staff or Staff and parents. If parents will see it, supply a Parent title and check the wording in Parent details.',
         'Use Keep hidden from publication for a tentative event. Clear it once the event is ready for review.',

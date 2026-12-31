@@ -3,6 +3,7 @@ import { dayNoteHint, planningNote, shiftLabel } from './calendar-days.js';
 import { button, el } from './ui.js';
 import { daysBetween, plusDays, today } from './suite-calendar-ui.js';
 import { dropLocation } from './calendar-move.js';
+import { slotFor } from './calendar-schedule.js';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
@@ -192,6 +193,11 @@ export function calendarGrid({
         }
       }
     }
+    if (onAdd) node.addEventListener('click', e => {
+      if (e.defaultPrevented || e.target.closest('button, input, textarea, a, select, .cal-event, .cal-note')) return;
+      const box = e.target.closest('td')?.firstElementChild;
+      if (box?.classList.contains('cal-cell')) box.querySelector('.cal-add')?.click();
+    });
     if (!editor) return;
     const byDate = new Map(rows.map((row) => [row.id, row]));
     patch = (source, target) => {
@@ -216,7 +222,12 @@ export function calendarGrid({
       return true;
     };
 
+    function allowed({event, origin}, destination) {
+      const {lane, date} = dropLocation(event, origin, destination, false);
+      return slotFor(current, lane, destination.date) !== false && slotFor(current, lane, date) !== false;
+    }
     if (weekly) weeklyTouch(node, (card, destination) => {
+      if (!allowed(touchSources.get(card), destination)) return;
       const { event, origin } = touchSources.get(card);
       onDrop(event, null, patch, dropLocation(event, origin, destination, false));
     });
@@ -224,7 +235,8 @@ export function calendarGrid({
     // Delegate to the table so the unused height below a short cell also accepts drops.
     const destination = (e) => {
       const td = e.target.closest('td');
-      return td?.firstElementChild?.classList.contains('cal-cell') ? td : null;
+      const box = td?.firstElementChild;
+      return box?.classList.contains('cal-cell') && allowed(dragged, box.dataset) ? td : null;
     };
     node.ondragover = (e) => {
       if (!dragged) return;
@@ -253,8 +265,8 @@ export function calendarGrid({
     };
   }
   function cell(day, events, lane, shift = '', label = lane) {
-    const empty = !weekly && !events.length && onAdd;
-    const add = onAdd && button('+', () => onAdd(day.id, lane, shift), 'cal-add');
+    const blocked = !weekly && slotFor(current, lane, day.id) === false;
+    const add = !blocked && onAdd && button('+', () => onAdd(day.id, lane, shift), 'cal-add');
     if (add) {
       add.title = (editor ? 'Add' : 'Propose') + ' · ' + day.id + (label ? ' · ' + label : '');
       add.setAttribute('aria-label', add.title);
@@ -266,7 +278,12 @@ export function calendarGrid({
       box.dataset.shift = shift;
     }
     if (weekly) format.day(box, day.id, day.events);
-    if (empty) add.classList.add('cal-empty');
+    if (blocked) {
+      box.classList.add('cal-unavailable');
+      box.title = lane + ' is unavailable on ' + day.day;
+      if (!events.length) box.setAttribute('aria-disabled', 'true');
+    }
+    if (add && !weekly && !events.length) add.classList.add('cal-empty');
     if (weekly) {
       if (day.id === now) box.setAttribute('aria-current', 'date');
       box.append(el('strong', displayDate(day.id)));
