@@ -386,17 +386,17 @@ test('Calendar toggles parent fields and exports parent details without editor n
 });
 
 test('Calendar day cells, weekly rows, date search and parent publishing retain the same event', async (t) => {
-  const { page, click, fill, field, errors } = await boot('calendar', t);
+  const { page, click, fill, field, errors } = await boot('calendar', t, {}, 'admin', '2027-03-01T01:00:00Z');
   await calendarView(page, 'Events');
   const year = await field('Calendar year').inputValue();
   const rows = page.locator('tbody tr');
   assert.equal(await rows.count(), new Date(Date.UTC(+year, 1, 29)).getUTCMonth() === 1 ? 366 : 365);
-  await fill('Find date', '02/03');
+  await fill('Find date', '01/03');
   assert.equal(await rows.count(), 1);
-  await click('Add · ' + year + '-03-02 · Assembly');
-  assert.equal(await field('Date').inputValue(), year + '-03-02');
+  await click('Add · ' + year + '-03-01 · Assembly');
+  assert.equal(await field('Date').inputValue(), year + '-03-01');
   assert.equal(await field('Category').inputValue(), 'Assembly');
-  await fill('Until', year + '-03-03');
+  await fill('Until', year + '-03-02');
   await fill('Event', 'Reading week');
   await fill('Notes', 'Book microphones');
   await click('Apply changes');
@@ -406,12 +406,12 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
   await page
     .getByText('Reading week', { exact: true })
     .first()
-    .dragTo(page.getByRole('button', { name: 'Add · ' + year + '-03-06 · FTT', exact: true }));
+    .dragTo(page.getByRole('button', { name: 'Add · ' + year + '-03-03 · FTT', exact: true }));
   assert.equal(await page.locator('dialog[open]').count(), 0);
-  await page.locator('[data-row="' + year + '-03-06"][data-field="lane2"]').getByText('Reading week').waitFor();
+  await page.locator('[data-row="' + year + '-03-03"][data-field="lane2"]').getByText('Reading week').waitFor();
   assert.equal(
     await page
-      .locator('[data-row="' + year + '-03-07"][data-field="lane2"]')
+      .locator('[data-row="' + year + '-03-04"][data-field="lane2"]')
       .getByText('Reading week')
       .count(),
     1,
@@ -843,4 +843,42 @@ test('Weekly keeps the entire selected day beside the pinned week on narrow phon
     assert.ok(bounds.left >= -1 && bounds.right >= -1, JSON.stringify({width,...bounds}));
   }
   assert.deepEqual(errors,[]);
+});
+
+test('Calendar cells supply the date and periods, honour weekday edits and leave manual times alone', async t => {
+  const { page, field, click, fill, saves, errors } = await boot('calendar', t, {}, 'admin', '2027-03-01T01:00:00Z');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await calendarView(page, 'Events');
+  const cell = (day, lane) => page.locator('.cal-cell[data-date="2027-03-' + day + '"][data-lane="' + lane + '"]');
+  await cell('02', 'Assembly').click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  for (const [day, category, to] of [['01', 'Assembly', '08:30'], ['03', 'FTT', '08:00'], ['05', 'CCE / FTGP', '08:30']]) {
+    await cell(day, category).click();
+    assert.equal(await field('Date').inputValue(), '2027-03-' + day);
+    assert.equal(await field('Category').inputValue(), category);
+    assert.equal(await field('From').inputValue(), '07:30');
+    assert.equal(await field('To').inputValue(), to);
+    const [date, from, end, until] = await Promise.all(['Date','From','To','Until'].map(name => field(name).boundingBox()));
+    assert.ok(date.y < from.y && from.y === end.y && until.y > from.y && date.x === from.x);
+    await click('Cancel');
+  }
+  await calendarView(page, 'Year setup');
+  await click('Category schedule');
+  await field('Monday').uncheck();
+  await field('Tuesday').check();
+  await field('Tuesday start period').selectOption('09:00');
+  await field('Tuesday end period').selectOption('10:30');
+  await click('Apply schedule');
+  await click('Save');
+  await page.getByText('No unsaved edits', { exact: true }).waitFor();
+  assert.deepEqual(saves[0].years[2027].laneSchedule.Assembly, { 2: { from: '09:00', to: '10:30' } });
+  await calendarView(page, 'Events');
+  assert.equal(await cell('01', 'Assembly').locator('.cal-add').count(), 0);
+  await cell('02', 'Assembly').click();
+  assert.equal(await field('From').inputValue(), '09:00');
+  assert.equal(await field('To').inputValue(), '10:30');
+  await fill('From', '09:15');
+  await fill('Date', '2027-03-09');
+  assert.equal(await field('From').inputValue(), '09:15');
+  assert.deepEqual(errors, []);
 });

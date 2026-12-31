@@ -42,6 +42,7 @@ export function snapshot(entry) {
   return {
     terms,
     lanes,
+    ...(entry.laneSchedule && { laneSchedule: structuredClone(entry.laneSchedule) }),
     ...(dayNotes && { dayNotes: { ...dayNotes } }),
     ...(shifts && { shifts: structuredClone(shifts) }),
     ...(ramadan && { ramadan: { start: ramadan.start, end: ramadan.end } }),

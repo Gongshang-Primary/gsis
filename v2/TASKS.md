@@ -158,3 +158,9 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
 | 230 | Calendar | Keep the current day readable beside the pinned column at 320 pixels. | Three [phone checks](RECOVERY-UAT.md#weekly-phone-view) passed. |
+
+## Calendar category schedules · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 231 | Calendar | Open Add event from a cell with the date, category and scheduled times. Allow an Admin to set weekdays and periods by category and year. Stripe unavailable cells. | 55 local Node and three targeted browser [schedule checks](RECOVERY-UAT.md#calendar-category-schedules) passed. |

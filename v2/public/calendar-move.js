@@ -1,3 +1,4 @@
+import { slotFor } from './calendar-schedule.js';
 import { shiftTimes } from './calendar-days.js';
 import { daysBetween, plusDays } from './suite-calendar-ui.js';
 
@@ -28,9 +29,14 @@ export function relocatedEvent(current, source, { action, date, lane, shift = ''
   if (!current.lanes.includes(lane)) throw Error('Choose an existing category.');
   const copy = action === 'Copy';
   if (!copy && date === source.start && lane === source.lane && shift === (source.shift || '')) return null;
+  if (slotFor(current, lane, date) === false) throw Error('Choose a permitted weekday for ' + lane + '.');
   const next = { ...source, start: date, end: plusDays(date, duration), lane, shift };
-  const oldTimes = shiftTimes(current, source.lane, source.start, source.shift);
-  const times = shiftTimes(current, lane, date, shift);
+  function defaults(name, day, period) {
+    const times = shiftTimes(current, name, day, period);
+    return times.from ? times : slotFor(current, name, day) || times;
+  }
+  const oldTimes = defaults(source.lane, source.start, source.shift);
+  const times = defaults(lane, date, shift);
   if (times.from && source.from === oldTimes.from && source.to === oldTimes.to) Object.assign(next, times);
   if (copy) {
     if (current.events.length >= 5000) throw Error('This year already has 5,000 events.');

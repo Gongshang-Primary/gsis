@@ -16,8 +16,8 @@ const create = () => ({
       events: [
         {
           id: crypto.randomUUID(),
-          start: '2027-02-02',
-          end: '2027-02-02',
+          start: '2027-02-01',
+          end: '2027-02-01',
           from: '08:00',
           to: '08:30',
           title: 'School assembly',

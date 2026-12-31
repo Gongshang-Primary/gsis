@@ -47,7 +47,7 @@ test('Calendar admin edits tags and rules, saves priority and publishes staff fo
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  let doc = { years: { 2027: { terms: [], lanes: ['Assembly'], events: [] } } };
+  let doc = { years: { 2027: { terms: [], lanes: ['Assembly'], laneSchedule: { Assembly: null }, events: [] } } };
   await page.exposeFunction('initial', (role) => view(doc, { role }));
   await page.exposeFunction('commit', (next) => {
     doc = apply(next, doc, { role: 'admin' });

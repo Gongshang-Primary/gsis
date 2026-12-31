@@ -227,3 +227,14 @@ All 35 local Venues Node checks passed. The stale assignment case was simulated.
 2. Check navigation across a week boundary, a phone orientation change and the full width desktop view.
 
 All three local phone checks passed. The current day was fully visible at 320, 360 and 390 pixels. The 1920 pixel layout remained intact. The earlier PR 349 candidate passed 807 service and 11 browser checks in a separate run.
+
+## Calendar category schedules
+
+1. SRC 231. In an isolated year, click an empty Monday Assembly cell. Check the selected date and category. Date sits alone on the first row. From and To show 07:30 and 08:30 in the second row. Check Until remains available for events that span dates.
+2. Check Wednesday FTT from 07:30 to 08:00 and Friday CCE / FTGP from 07:30 to 08:30. Check a striped cell on an unavailable day cannot add an event or accept a move or copy. Existing events must remain readable.
+3. As Admin, open Year setup and choose Category schedule. Set a different weekday and period range, apply and save. Reload and verify the allowed cells and default times. Confirm that another year is unchanged.
+4. Check a Power User can create a permitted event but cannot change the schedule. Check that a regular user cannot apply calendar settings. Test manual dates, repeat dates and an unscheduled category.
+
+All 55 local Node checks and three targeted browser checks passed. Setup, blocked cells and both guide chapters passed at 320 and 1366 pixels. Live screenshots of Year setup and Add event are pending. Do not save or publish a school test event.
+
+The earlier PR 350 build passed 809 checks locally. The hosted PR 348 run failed on an outdated Add Rule test. The corrected flow passed locally in PR 349.
