@@ -172,7 +172,7 @@ const roster = {
       ], ['A Power User can arrange duty access. The Power User role alone does not give daily publishing rights.']),
     chapter('absence', 'Report, change or cancel an absence', staff, 'Roster › Report Absence',
       'Anyone signed in with their @gsps.edu.sg account can report their own absence, even without a timetable. The duty team reviews cover separately.', [
-        'Check your school account and dates. Choose the absence type when prompted. Select each period you will be away, including free periods.',
+        'Check your school account and dates. Choose the absence type when prompted. Select each period you will be away, including free periods. When Roster can match your account, you cannot be picked to cover someone else during these periods.',
         'For example, select P1 and P3 if you are available for P2. Use Clear periods to start again. Check any warning about a report that already exists.',
         'Choose Save absence and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
@@ -183,7 +183,8 @@ const roster = {
         'Check for an active lesson in the reported periods. Roster matches the teacher to the baseline timetable or to the suspended timetable applied in STAPLER for that date.',
         'Open the row menu and choose Review timetable relief. Check the teacher, unavailable periods and affected lessons. Select Confirm relief periods.',
         'Use Relief periods for manual cover needs. If a teacher returns earlier, select Shorten or cancel and check the future periods to release.',
-        'Return to Assign Relief. Check which duties remain and whether you need to publish a correction.'
+        'Return to Assign Relief. If a cover teacher reports being away, review the flagged period. For an accepted peer arrangement, choose Release peer cover and confirm the affected period. Assign a replacement and publish the correction.',
+        'Fill gaps can replace an automatic choice when that teacher reports being away. It keeps protected duties and periods that have started.'
       ], ['Reports without a matching lesson stay in Absences by date. If a lesson is missing, check Contacts, the timetable and the applied date before trying again.', 'Editing or cancelling an absence report leaves existing cover in place.']),
     chapter('requests', 'Ask for relief for specific periods', staff, 'Roster › My requests or Requests',
       'Use a relief request to ask the duty team for cover. Report an absence separately if you will be away.', [

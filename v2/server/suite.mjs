@@ -14,7 +14,7 @@ import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-rel
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
-import { timetableName } from '../public/roster-confirm.js';
+import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
@@ -120,57 +120,6 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
-function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
-  // Only return timetable IDs an editor already sees. Other managers use
-  // names and school addresses for the absence picker.
-  const rosterIds = new Set(days.flatMap(day => day.staff.map(p => p.id)));
-  const applied = days.filter(day => day.staplerDate === day.date);
-  const matches = new Map();
-  if (applied.length) {
-    // Do not let an omitted email, or an inactive record that still owns
-    // the plan ID, turn into a misleading name match in the scoped picker.
-    const known = new Set([...sql.exec('SELECT staff FROM contact_profiles')].map(p => p.staff));
-    for (const teacher of publishedTeachers) {
-      known.add(teacher.id);
-      known.add(teacher.staffId);
-    }
-    for (const p of profiles) {
-      const name = timetableName(p.name);
-      matches.set(name, matches.has(name) ? null : {});
-    }
-    const local = new Set();
-    for (const day of applied) for (const p of day.staff) {
-      const byDate = matches.get(timetableName(p.name));
-      if (!byDate || known.has(p.id)) continue;
-      byDate[day.date] = p.id;
-      local.add(p.id);
-    }
-    // Earlier publications can own an ID after its Contacts record disappears.
-    // Check only potential local matches, including editions before staffId.
-    // Only matched IDs leave SQLite. No timetable reads on the report path.
-    if (local.size) {
-      for (const {rowId,staffId} of sql.exec(`
-        WITH candidates(id) AS (SELECT value FROM json_each(?))
-        SELECT DISTINCT json_extract(t.value,'$.id') AS rowId,
-                        json_extract(t.value,'$.staffId') AS staffId
-        FROM publications p CROSS JOIN json_each(p.data,'$.teachers') t
-        WHERE json_extract(t.value,'$.id') IN (SELECT id FROM candidates)
-           OR json_extract(t.value,'$.staffId') IN (SELECT id FROM candidates)`, JSON.stringify([...local]))) {
-        local.delete(rowId);
-        local.delete(staffId);
-      }
-      for (const byDate of matches.values()) for (const [date,id] of Object.entries(byDate || {}))
-        if (!local.has(id)) delete byDate[date];
-    }
-  }
-  return profiles
-    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
-    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
-    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}),
-      ...(applied.length ? { staplerByDate: matches.get(timetableName(name)) || {} } : {}) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
 function rosterInputs(sql, state, user, profiles, brief=false) {
   const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
@@ -246,7 +195,8 @@ function rosterProjection(sql, data, user) {
     ...allocationView(sql,data),
     timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
     waDuties: ownDuties(sql,data,user.email,profiles),
-    exchange: exchangeView(data,profiles,user,inputs.periodStarts),
+    exchange: exchangeView(data,profiles,user,inputs.periodStarts,Date.now(),
+      providerAvailability(sql,user.role === 'user' ? undefined : data.absenceCalendar || [],profiles)),
     rosterInbox: rosterInbox(sql,user.role,user.email,data),
     rosterSummary: roster.dashboard(data,user),
   };
@@ -312,7 +262,11 @@ export class Suite {
         ? reportChanges(this.sql,user,revision) : this.run(app,body.brief===true?'start':'state',user);
     }
     const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
-    const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts)
+    // Scoped state can omit other teachers’ reports. Ask for the exact date
+    // privately when computing peer choices, never widen the returned view.
+    const project = stored && providerAvailability(this.sql,
+      action === 'state' && role === 'user' ? undefined : stored.absenceCalendar || []);
+    const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts, Date.now(), project)
       : doc ? JSON.parse(doc.data) : {};
     if (action === 'save' && body) {
       if (
@@ -333,7 +287,7 @@ export class Suite {
           if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
           const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
           data = {runs:[],published:{},...effective};
-          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts);
+          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts,project);
         } else if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
           data = importBaseline(this.sql, previous, user, data);
           rememberBaseline(this.sql, user, body.data.importBaseline, data.days);
@@ -359,7 +313,7 @@ export class Suite {
             contacts(this.sql),
             user,
             data.lessonAction,
-            preferences(this.sql).timing.periodStarts,
+            preferences(this.sql).timing.periodStarts,Date.now(),project,
           );
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           const day = previous.days?.[data.confirmRelief?.date];
@@ -368,7 +322,7 @@ export class Suite {
             allowed ? absenceDirectory(this.sql, contacts(this.sql), [day]) : [],
             preferences(this.sql).timing.periodStarts);
         } else if (app === 'roster') {
-          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
+          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
@@ -394,7 +348,8 @@ export class Suite {
         }
         if (!Object.hasOwn(body.data, 'releaseAbsence')) verifyCaps(this.sql, previous, data, user);
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
-        data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
+        data = withPeerReservations(data, preferences(this.sql).timing.periodStarts, Date.now(),
+          providerAvailability(this.sql, data.absenceCalendar || []));
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));

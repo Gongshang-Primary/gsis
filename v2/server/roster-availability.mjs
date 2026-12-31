@@ -1,0 +1,84 @@
+import { reportedAway, timetableName } from '../public/roster-confirm.js';
+import { contacts } from './wa.mjs';
+import { datedReports } from './suite-roster-storage.mjs';
+
+export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
+  // Only return timetable IDs an editor already sees. Other managers use
+  // names and school addresses for the absence picker.
+  const rosterIds = new Set(days.flatMap(day => day.staff.map(p => p.id)));
+  const applied = days.filter(day => day.staplerDate === day.date);
+  const matches = new Map();
+  if (applied.length) {
+    // Do not let an omitted email, or an inactive record that still owns
+    // the plan ID, turn into a misleading name match in the scoped picker.
+    const known = new Set([...sql.exec('SELECT staff FROM contact_profiles')].map(p => p.staff));
+    for (const teacher of publishedTeachers) {
+      known.add(teacher.id);
+      known.add(teacher.staffId);
+    }
+    for (const p of profiles) {
+      const name = timetableName(p.name);
+      matches.set(name, matches.has(name) ? null : {});
+    }
+    const local = new Set();
+    for (const day of applied) for (const p of day.staff) {
+      const byDate = matches.get(timetableName(p.name));
+      if (!byDate || known.has(p.id)) continue;
+      byDate[day.date] = p.id;
+      local.add(p.id);
+    }
+    // Earlier publications can own an ID after its Contacts record disappears.
+    // Check only potential local matches, including editions before staffId.
+    // Only matched IDs leave SQLite. No timetable reads on the report path.
+    if (local.size) {
+      for (const {rowId,staffId} of sql.exec(`
+        WITH candidates(id) AS (SELECT value FROM json_each(?))
+        SELECT DISTINCT json_extract(t.value,'$.id') AS rowId,
+                        json_extract(t.value,'$.staffId') AS staffId
+        FROM publications p CROSS JOIN json_each(p.data,'$.teachers') t
+        WHERE json_extract(t.value,'$.id') IN (SELECT id FROM candidates)
+           OR json_extract(t.value,'$.staffId') IN (SELECT id FROM candidates)`, JSON.stringify([...local]))) {
+        local.delete(rowId);
+        local.delete(staffId);
+      }
+      for (const byDate of matches.values()) for (const [date,id] of Object.entries(byDate || {}))
+        if (!local.has(id)) delete byDate[date];
+    }
+  }
+  return profiles
+    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
+    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
+    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}),
+      ...(applied.length ? { staplerByDate: matches.get(timetableName(name)) || {} } : {}) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Private to one synchronous request. A scoped state or scheduled run needs
+// a date lookup, never the user's restricted view of other people's reports.
+// A full save already owns the canonical calendar in the same transaction.
+export function providerAvailability(sql, reports, profiles) {
+  const projected = new WeakMap();
+  let lookup;
+  return day => {
+    if (projected.has(day)) return projected.get(day);
+    if (!lookup && reports) {
+      const dates = new Map();
+      for (const row of reports) {
+        if (!row.periods?.length) continue;
+        if (!dates.has(row.date)) dates.set(row.date, []);
+        dates.get(row.date).push(row);
+      }
+      lookup = date => dates.get(date) || [];
+    }
+    lookup ??= datedReports(sql);
+    const rows = lookup(day.date);
+    let result = day;
+    if (rows.some(row => row.periods?.length) && day.staff?.length) {
+      const directory = absenceDirectory(sql, profiles ??= contacts(sql), [day]);
+      const away = reportedAway(day, rows, directory);
+      if (away.length) result = {...day, reportedAway:away};
+    }
+    projected.set(day,result);
+    return result;
+  };
+}

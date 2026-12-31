@@ -448,3 +448,96 @@ test('Weekly quota counts the latest visible duties once. Same totals can hide c
   assert.deepEqual(reconcileDuties(moved, current)('B'), { comparison: 'Draft differs', published: 1 });
   assert.equal(reconcileDuties(current, undefined)('B').comparison, 'Unpublished');
 });
+
+test('Indexed morning reports reopen a full draft before handover and never become timetable records', t => {
+  const day = datedDay();
+  const history = Array.from({length:512},(_,i)=>({
+    date:next,id:crypto.randomUUID(),email:'history'+i+'@gsps.edu.sg',periods:[2],
+  }));
+  const {sql,save,state} = fixture(t, {days:{[date]:day},absenceCalendar:history});
+  sql.exec("INSERT INTO suite_documents VALUES('roster',0,'{}')");
+  const reads = [];
+  const alarm = {exec(query,...params) {
+    const rows = sql.exec(query,...params);
+    if (/FROM roster_absence_rows/i.test(query))
+      for (const row of rows) if (row.content) reads.push(JSON.parse(row.content).date);
+    return rows;
+  }};
+  const wake = time => runScheduledDraft(alarm,Date.parse(date+'T'+time+':00+08:00'));
+  assert.equal(wake('05:30'),true);
+  const first = readRoster(sql).days[date].assignments[0];
+  assert.equal(first.origin,'automatic');
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)',first.staffId,
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  save(teacher,{date,alias:'teacher',periods:[2]});
+  assert.equal(wake('05:45'),true);
+  const after = readRoster(sql);
+  assert.equal(after.days[date].assignments.length,1);
+  assert.notEqual(after.days[date].assignments[0].staffId,first.staffId);
+  assert.equal(wake('06:00'),false);
+  assert.equal(wake('06:29'),true);
+  assert.deepEqual(reads,[date,date,date]);
+  const final = readRoster(sql);
+  assert.deepEqual(final.days[date].assignments,after.days[date].assignments);
+  assert.deepEqual(final.days[date].absences,day.absences);
+  assert.equal(final.absenceCalendar.length,513);
+  assert.equal(final.runs.length,3);
+  assert.equal('reportedAway' in final.days[date],false);
+  assert.equal('reportedAway' in state(duty).data.days[date],false);
+  assert.equal(state(other).data.absenceCalendar,undefined);
+  assert.deepEqual(final.published,{});
+});
+
+test('Server replay uses the latest calendar despite stale revisions and forged derived fields', t => {
+  const day = datedDay();
+  const {sql,call,command,state} = fixture(t,{days:{[date]:day},runs:[],published:{},archive:[]});
+  const base = state(duty);
+  const id = crypto.randomUUID(), at = new Date().toISOString();
+  const trial = run(day,id,'fill-only',at);
+  const chosen = trial.day.assignments[0];
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)',chosen.staffId,
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  call(teacher,'report',{requestId:crypto.randomUUID(),revision:base.revision,
+    absenceEntry:{date,alias:'teacher',periods:[2]}});
+  const send = result => command(duty,{...base.data,
+    days:{[date]:{...result.day,reportedAway:[]}},runs:[result.report],
+  },base.revision);
+  assert.throws(()=>send(trial),/Run does not match/);
+  const fresh = state(duty);
+  const forged = structuredClone(fresh.data);
+  forged.absenceCalendar = [];
+  forged.days[date].reportedAway = [];
+  forged.days[date].assignments = [{...chosen,origin:'manual'}];
+  assert.throws(()=>command(duty,forged,base.revision),/calendar entries separately/);
+  delete forged.absenceCalendar;
+  assert.throws(()=>command(duty,forged,base.revision),/reported an absence/);
+  const result = run({...day,reportedAway:[{staffId:chosen.staffId,periods:[2]}]},id,'fill-only',at);
+  const saved = send(result);
+  assert.notEqual(saved.data.days[date].assignments[0].staffId,chosen.staffId);
+  assert.equal('reportedAway' in saved.data.days[date],false);
+  const stored = readRoster(sql);
+  assert.equal('reportedAway' in stored.days[date],false);
+  assert.deepEqual(stored.days[date].absences,day.absences);
+  assert.equal(stored.absenceCalendar.length,1);
+  assert.deepEqual(stored.runs,[result.report]);
+});
+
+test('A started peer duty cannot be removed by editing the start marker or forging unavailability', t => {
+  const day = datedDay();
+  day.started = '1,2';
+  day.assignments = [{demandId:'math_2:A',staffId:'B',origin:'peer'}];
+  const {sql,save,command,state} = fixture(t,{days:{[date]:day},runs:[],published:{},archive:[]});
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','B',
+    JSON.stringify({directoryName:'Provider',email:teacher.email}));
+  const clear = () => {
+    const data = state(duty).data;
+    data.days[date].started = '';
+    data.days[date].reportedAway = [{staffId:'B',periods:[2]}];
+    data.days[date].assignments = [];
+    command(duty,data);
+  };
+  assert.throws(clear,/peer/);
+  save(teacher,{date,alias:'teacher',periods:[2]});
+  assert.throws(clear,/peer/);
+  assert.deepEqual(readRoster(sql).days[date],day);
+});

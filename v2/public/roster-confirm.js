@@ -19,6 +19,29 @@ function linkedTeacher(day, contact, directory) {
   return rows[0];
 }
 
+// A reported free period is not a lesson to cover. It still makes the
+// reporter unavailable to cover someone else's lesson. Derive only IDs and
+// periods. Never turn this projection into confirmed timetable absences.
+export function reportedAway(day, reports = [], directory = []) {
+  if (!day?.staff?.length || !reports?.length || !directory?.length) return [];
+  const byEmail = new Map(), periodsByStaff = new Map();
+  for (const contact of directory) {
+    const key = contact.email?.trim().toLowerCase();
+    if (key) byEmail.set(key, byEmail.has(key) ? null : contact);
+  }
+  for (const row of reports) {
+    if (row.date !== day.date || !row.periods?.length) continue;
+    const contact = byEmail.get(row.email?.trim().toLowerCase());
+    const teacher = contact && linkedTeacher(day, contact, directory);
+    if (!teacher) continue;
+    if (!periodsByStaff.has(teacher.id)) periodsByStaff.set(teacher.id, new Set());
+    for (const n of row.periods) periodsByStaff.get(teacher.id).add(n);
+  }
+  return Array.from(periodsByStaff, ([staffId, values]) => ({
+    staffId, periods: [...values].sort((a,b) => a-b),
+  }));
+}
+
 // A retained baseline teacher, a free period or a suspended lesson alone
 // cannot put a name in Assign Relief. Keep the original calendar report.
 export function reliefTeacher(day, staffId, selected) {

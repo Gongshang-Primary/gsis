@@ -3,8 +3,8 @@ import { openingCap } from './roster-quota.js';
 import { updateChoice, dutyEditor, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
-import { freezeStarted } from './suite-roster-policy.js';
-import { lseNotices } from './roster-confirm.js';
+import { freezeStarted, reportedConflict } from './suite-roster-policy.js';
+import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
@@ -302,8 +302,28 @@ export function mount(root, ctx) {
       }),
     ];
   }
+  function withReports(day) {
+    if (offline) return day;
+    const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts);
+    return away.length ? { ...day, reportedAway: away } : day;
+  }
   async function save(day, report, publication, defaults = false, clear, choice) {
-    schedule(day);
+    if (!offline && Object.hasOwn(day, 'reportedAway')) {
+      const { reportedAway: derived, ...clean } = day;
+      day = clean;
+    }
+    const current = withReports(day);
+    const old = ctx.data.days?.[day.date];
+    // A late report cannot erase an accepted commitment. Allow other edits
+    // while it is reviewed. Do not assign or publish conflicting cover.
+    const prior = old && current.reportedAway?.length &&
+      new Map(schedule(old).assignments.map(a => [a.demandId, a]));
+    for (const a of schedule(current).assignments) {
+      if (!reportedConflict(current, a.staffId, a.period)) continue;
+      const saved = prior?.get(a.demandId);
+      requireThat(!publication && saved?.staffId === a.staffId && saved.period === a.period,
+        'This teacher reported an absence in P' + a.period + '. Choose another teacher before publishing.');
+    }
     const next = data();
     next.days[day.date] = day;
     if (clear && !offline) next.overrideClear = clear;
@@ -1197,7 +1217,8 @@ export function mount(root, ctx) {
       ]);
       return;
     }
-    const s = schedule(day);
+    const planning = withReports(day);
+    const s = schedule(planning);
     if (tab === 'Workload') {
       const published = ctx.data.published?.[date];
       const compare = reconcileDuties(display(day, s), published);
@@ -1206,7 +1227,7 @@ export function mount(root, ctx) {
         const duties = s.assignments.filter((a) => a.staffId === person.id);
         const charged = duties.filter(a => a.charge !== 0).length;
         const absence = new Set(
-          s.absences.filter((a) => a.staffId === person.id).flatMap((a) => a.periods),
+          s.absences.filter((a) => !a.reportOnly && a.staffId === person.id).flatMap((a) => a.periods),
         );
         const baseline = staff.occupied.filter((l) => !absence.has(l.period)).length;
         return {
@@ -1276,6 +1297,37 @@ export function mount(root, ctx) {
       return availability(ui, day, cap);
     }
     const rows = display(day, s);
+    if (offline || canPublish()) {
+      const flagged = list => (list || []).filter(r => reportedConflict(planning, r.coverStaffId, r.period));
+      const overlaps = flagged(rows), published = flagged(ctx.data.published?.[date]);
+      const labels = list => list.map(r => r.cover + ' P' + r.period).join(', ');
+      if (overlaps.length || published.length) {
+        const warning = el('p', [
+          'A cover teacher has reported being away.',
+          overlaps.length && 'Review draft cover for ' + labels(overlaps) + '.',
+          published.length && 'Published cover still lists ' + labels(published) + '.',
+          offline ? 'Review assignments before exporting.' : 'Check Assign Relief before publishing.',
+        ].filter(Boolean).join(' '), 'banner');
+        warning.setAttribute('role', 'alert');
+        ui.tools.append(warning);
+      }
+      if (!offline && tab === 'Relief') {
+        const started = new Set(periods(freezeStarted(day,ctx.periodStarts).started));
+        for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
+          const label = r.cover + ' · P' + r.period + ' · ' + r.className;
+          ui.tools.append(button('Release peer cover · ' + label, () => confirmAction(
+            'Release peer cover', label + '. Only this period will reopen. The original absence stays recorded.',
+            'Confirm release', async () => {
+              const next = dayAt();
+              requireThat(next.date === day.date && reportedConflict(withReports(next), r.coverStaffId, r.period) &&
+                next.assignments.some(a => a.origin === 'peer' && a.demandId === r.id && a.staffId === r.coverStaffId),
+                'The cover changed. Refresh and check this period.');
+              next.assignments = next.assignments.filter(a => a.demandId !== r.id);
+              await save(next, null, false, false, {date, demandId:r.id, reason:'Peer cover unavailable'});
+            })));
+        }
+      }
+    }
     // The planning pane can show a single period or teacher. Always capture
     // the complete working day before loading Excel or switching dates.
     const dayUi = {...ui,render: (name,list,columns,options) =>
@@ -1378,7 +1430,8 @@ export function mount(root, ctx) {
                   'Cover',
                   [
                     ['', 'Unfilled'],
-                    ...names(day.staff).map(([id, name]) => [
+                    ...names(day.staff).filter(([id]) => id === a?.staffId ||
+                      !reportedConflict(planning, id, r.period)).map(([id, name]) => [
                       id,
                       name + (choices.includes(id) ? '' : ' · Check limits'),
                     ]),
@@ -1446,7 +1499,7 @@ export function mount(root, ctx) {
                   : 'Keep all assignments and cover open periods?',
                 title,
                 async () => {
-                  const result = run(freezeStarted(day,ctx.periodStarts), id(), mode, new Date().toISOString(),
+                  const result = run(freezeStarted(planning,ctx.periodStarts), id(), mode, new Date().toISOString(),
                     date=>ctx.quotaInputs?.weeklyGivenByDate?.[date]);
                   await save(result.day, result.report);
                 },
@@ -1523,10 +1576,10 @@ export function mount(root, ctx) {
   render();
   return {
     leaveReport,
-    showingReports: () => ['Mine','Absences'].includes(tab),
+    showingReports: () => ['Mine','Absences','Relief','Class view','Notify','Capacity'].includes(tab),
     canRefresh: () => !syncing && !ui.reportsBusy?.() && !reportDirty() &&
       !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
-      (['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab) ||
+      (['Home','Duties','Updates','Relief','Class view','Mine','Absences','Notify','Capacity'].includes(tab) ||
         (!canPublish() && ['Timetable','Capacity'].includes(tab))),
     refresh: render,
     destroy() {

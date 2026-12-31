@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const date = '2099-01-05';
-async function open(page, tab, { role = 'admin', applied = false } = {}) {
+async function open(page, tab, { role = 'admin', applied = false, conflict = false } = {}) {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://roster.test') return route.abort();
@@ -14,7 +14,7 @@ async function open(page, tab, { role = 'admin', applied = false } = {}) {
     return route.fulfill({ path: fileURLToPath(new URL('../public' + url.pathname, import.meta.url)) });
   });
   await page.goto('https://roster.test/?date=' + date + '#' + tab);
-  await page.evaluate(async ({ date, tab, role, applied }) => {
+  await page.evaluate(async ({ date, tab, role, applied, conflict }) => {
     const { mount } = await import('/suite-roster.js');
     const { emptyDay } = await import('/suite-roster-policy.js');
     const day = emptyDay(date);
@@ -40,8 +40,13 @@ async function open(page, tab, { role = 'admin', applied = false } = {}) {
           day.absences.push({ id:'a' + id, staff:id, periods:'1' }, { id:'b' + id, staff:id, periods:'3' });
         }
       }
+      if (conflict) {
+        day.absences = [{ id:'original', staff:'teacher', periods:'3' }];
+        day.assignments = [{demandId:'lteacher_3:teacher', staffId:'free', origin:'peer'}];
+        ctx.data.published = {[date]:[{id:'lteacher_3:teacher', cover:'Test free', coverStaffId:'free', period:3}]};
+      }
       // Old decisions remain available for release, never for fresh assignment.
-      if (!applied && tab === 'assignRelief') day.manualNoCover = ['lspecial_3:special'];
+      if (!conflict && !applied && tab === 'assignRelief') day.manualNoCover = ['lspecial_3:special'];
       if (tab === 'Home') day.lessons = day.lessons.filter(lesson => !lesson.suspended);
       if (tab === 'offline') {
         ctx.offline = true;
@@ -58,7 +63,7 @@ async function open(page, tab, { role = 'admin', applied = false } = {}) {
       }
     }
     mount(document.querySelector('main'), ctx);
-  }, { date, tab, role, applied });
+  }, { date, tab, role, applied, conflict });
 }
 
 test('school account without Contacts or a timetable reports its own separate periods', async ({ page }) => {
@@ -156,3 +161,22 @@ for (const applied of [false, true]) {
     }
   });
 }
+
+test('a late report flags a peer conflict and releases only the chosen draft period', async ({page}) => {
+  await open(page,'assignRelief',{conflict:true});
+  await expect(page.getByRole('alert')).toContainText('Review draft cover for Test free P3');
+  await expect(page.getByRole('alert')).toContainText('Published cover still lists Test free P3');
+  await expect(page.locator('[data-select-absence]')).toHaveCount(1);
+  const release = page.getByRole('button',{name:/Release peer cover · Test free/});
+  await release.click();
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  expect(await page.evaluate(() => window.saved)).toBeUndefined();
+  await release.click();
+  await page.getByRole('button',{name:'Confirm release',exact:true}).click();
+  const saved = await page.evaluate(() => window.saved);
+  expect(saved.days[date].assignments).toEqual([]);
+  expect(saved.days[date].absences).toHaveLength(1);
+  expect(saved.days[date]).not.toHaveProperty('reportedAway');
+  expect(saved).not.toHaveProperty('absenceCalendar');
+  expect(saved.published[date][0].cover).toBe('Test free');
+});

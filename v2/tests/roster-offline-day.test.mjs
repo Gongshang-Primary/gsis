@@ -88,3 +88,20 @@ test('A STAPLER lesson without a baseline stays eligible in the downloaded copy 
   assert.deepEqual(display(other),[]);
   assert.equal(staplerSnapshot({...day,date:next}).data.days[next].staplerDate,undefined);
 });
+
+test('offline relief preserves reported free periods without names of reporters, accounts or new lessons',()=>{
+  const day=emptyDay(date);
+  day.staff=['a','b'].map(id=>({id,name:'Teacher '+id,group:'EO',quota:'6',available:'0-16'}));
+  day.lessons=[{id:'lesson',className:'3A',subject:'Art',periods:'3',teachers:['a']},
+    {id:'other',className:'3B',subject:'Art',periods:'5',teachers:['b']}];
+  day.absences=[{id:'absence',staff:'a',periods:'3'}];
+  const email='person@gsps.edu.sg';
+  const snap=staplerSnapshot(day,{data:{absenceCalendar:[{email,date,periods:[3],by:'private'}]},
+    absenceContacts:[{id:'b',name:'Teacher b',email}]});
+  assert.doesNotMatch(JSON.stringify(snap),/person@gsps|private/);
+  const reopened=standaloneDay(JSON.parse(JSON.stringify(snap.data.days[date])));
+  const s=schedule(reopened);
+  assert.equal(s.demands.length,1);
+  assert.deepEqual(s.absences.find(a=>a.reportOnly)?.periods,[3]);
+  assert.equal(s.absences.find(a=>a.reportOnly)?.staffId,reopened.staff[1].id);
+});

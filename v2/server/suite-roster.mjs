@@ -4,7 +4,7 @@ import { absenceOverlap } from '../public/absence-periods.js';
 import { previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted } from '../public/suite-roster-policy.js';
+import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict } from '../public/suite-roster-policy.js';
 import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -329,7 +329,18 @@ function mergeDuty(next, previous, user) {
   return merged;
 }
 
-export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts) {
+// Reported periods are always derived from the saved calendar and directory.
+// Discard any client projection before comparing, replaying or persisting a day.
+function storedDay(day) {
+  if (!day || !Object.hasOwn(day,'reportedAway')) return day;
+  const {reportedAway, ...stored} = day;
+  return stored;
+}
+
+export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts, project) {
+  next = storedDay(next);
+  if (next.days && typeof next.days === 'object' && !Array.isArray(next.days))
+    next = {...next, days:Object.fromEntries(Object.entries(next.days).map(([date,day])=>[date,storedDay(day)]))};
   if (Object.keys(next).length === 1 && Object.hasOwn(next,'customInstructions')) {
     requireThat(user.role === 'admin','Only administrators can edit directions.');
     return {...previous,customInstructions:validateCustomInstructions(next.customInstructions)};
@@ -409,7 +420,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     next = mergeDuty(next, previous, user);
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
-  validate(next, previous, user, periodStarts);
+  validate(next, previous, user, periodStarts, project);
   protectLse(previous, next);
   const release = next.archive?.[previous.archive?.length || 0];
   if (release) {
@@ -495,7 +506,7 @@ function visibility(next, previous, user) {
     );
   }
 }
-export function validate(next, previous = {}, user, periodStarts) {
+export function validate(next, previous = {}, user, periodStarts, project = day => day) {
   requireThat(
     user.role === 'admin' ||
       user.role === 'power' ||
@@ -560,13 +571,13 @@ export function validate(next, previous = {}, user, periodStarts) {
         prior[added.date],
       'Invalid new run.',
     );
-    const result = run(freezeStarted(prior[added.date],periodStarts), added.id, added.mode, added.at, date=>{
+    const result = run(project(freezeStarted(prior[added.date],periodStarts)), added.id, added.mode, added.at, date=>{
       if (!Object.hasOwn(previous.published || {},date)) return;
       return canPublish(user,previous,date) || previous.visibility?.[date] === true
         ? publishedCounts(previous.published[date]) : null;
     });
     requireThat(
-      same(result.report, added) && same(result.day, days[added.date]),
+      same(result.report, added) && same(storedDay(result.day), days[added.date]),
       'Run does not match these saved inputs.',
     );
   }
@@ -619,11 +630,28 @@ export function validate(next, previous = {}, user, periodStarts) {
           );
         }
       }
-    for (const a of prior[date]?.assignments || []) if (a.origin === 'peer')
-      requireThat(day.assignments.some(next => same(a,next)),'Resolve peer cover first.');
+    const before = prior[date], state = schedule(day);
+    const saved = new Map((before?.assignments || []).map(a=>[a.demandId,a]));
+    const current = new Map(day.assignments.map(a=>[a.demandId,a]));
+    const conflict = 'The relief teacher reported an absence for this period. Choose another teacher.';
+    for (const a of state.assignments) {
+      if (same(saved.get(a.demandId),current.get(a.demandId))) continue;
+      requireThat(!reportedConflict(project(day),a.staffId,a.period) &&
+        (!before || !reportedConflict(project(before),a.staffId,a.period)), conflict);
+    }
+    // A confirmed peer decision remains fixed unless its provider reported
+    // that same period. Clear it first. Never replace it in the same save.
+    let previousState;
+    for (const a of saved.values()) if (a.origin === 'peer' && !same(a,current.get(a.demandId))) {
+      previousState ??= schedule(freezeStarted(before,periodStarts));
+      const {period} = previousState.assignments.find(row=>row.demandId === a.demandId);
+      requireThat(!current.has(a.demandId) && !skipped.includes(a.demandId) &&
+        !previousState.startedPeriods.includes(period) && reportedConflict(project(before),a.staffId,period),
+      'Resolve peer cover first.');
+    }
     // A client cannot manufacture a legacy assignment by adding its ID to
     // the list that schedule uses to preserve earlier decisions.
-    for (const d of schedule(day).demands) if (d.retainedOnly) {
+    for (const d of state.demands) if (d.retainedOnly) {
       const was = prior[date];
       const assignment = day.assignments.find(a => a.demandId === d.id);
       requireThat(assignment
@@ -659,6 +687,17 @@ export function validate(next, previous = {}, user, periodStarts) {
     'Cannot delete published records.',
   );
   for (const [date, rows] of Object.entries(published)) {
+    if (latest?.date === date || (next.visibility?.[date] === true && previous.visibility?.[date] !== true)) {
+      // Revealing a prior publication is a new release. Check its original
+      // providers even if an editor has since changed the draft staff list.
+      const day = days[date] || {date,staff:[]};
+      const staff = new Map(day.staff.map(p=>[p.id,p]));
+      for (const row of rows) if (row.coverStaffId && !staff.has(row.coverStaffId))
+        staff.set(row.coverStaffId,{id:row.coverStaffId,name:row.cover});
+      const released = project({...day,staff:[...staff.values()]});
+      requireThat(rows.every(row=>!reportedConflict(released,row.coverStaffId,row.period)),
+        'A relief teacher reported an absence. Resolve conflicting cover before publishing.');
+    }
     if (same(previous.published?.[date], rows)) continue;
     requireThat(
       latest?.date === date && days[date] && same(display(days[date]), rows),

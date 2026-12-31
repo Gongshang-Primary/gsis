@@ -31,6 +31,7 @@ export function standaloneDay(day) {
     absences: absences.map(pick(['id','staff','periods','note'])),
     assignments: assignments.map(pick(['demandId','staffId','origin','protected','charge','overrideReason'])),
     ...pick(['manualNoCover','noCoverReasons','schoolDay'])(day),
+    ...(day.reportedAway?.length ? {reportedAway:day.reportedAway.map(pick(['staffId','periods']))} : {}),
     ...(day.staplerDate === date ? {staplerDate:date} : {}),
     ...(day.recess ? {recess:{
       baseName:day.recess.baseName,

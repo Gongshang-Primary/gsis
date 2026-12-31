@@ -255,6 +255,18 @@ function manifest(sql) {
   return {index,write:writer(sql,records)};
 }
 
+// Candidate checks require every report on the selected date, even when
+// the requesting teacher can only view their own reports. Keep this private.
+export function datedReports(sql) {
+  const {index} = manifest(sql);
+  const cache = new Map();
+  return date => {
+    if (!cache.has(date)) cache.set(date, indexedCalendar(sql,index,null,date) ??
+      (index.other.absenceCalendar || []).filter(row => row.date === date));
+    return cache.get(date);
+  };
+}
+
 export function reportIndex(sql,reader=null) {
   const {index,write} = manifest(sql);
   let rows;

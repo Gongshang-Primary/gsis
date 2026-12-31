@@ -30,12 +30,13 @@ function reportRows(sql,permitted) {
   return result.sort((a,b)=>a.rowid-b.rowid);
 }
 
-export function indexedCalendar(sql, index, reader) {
+export function indexedCalendar(sql, index, reader, date) {
   if (!Object.hasOwn(index,'reportCount')) return;
   if (Object.hasOwn(index.other,'absenceCalendar')) throw Error('Conflicting Roster absence history.');
   checkCount(sql,index.reportCount);
   const permitted = scope(reader,index.other);
-  const rows=reportRows(sql,permitted);
+  const rows = date === undefined ? reportRows(sql,permitted) :
+    sql.exec('SELECT email,date,content FROM roster_absence_rows WHERE date=? ORDER BY rowid',date);
   const results = [];
   for (const item of rows) {
     if (permitted && !permitted.allows(item)) continue;

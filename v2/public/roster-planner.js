@@ -11,7 +11,8 @@ const unfilled = (row) => !row.coverStaffId && row.origin !== 'No relief';
 // identity so that the all-teachers sheet and its totals count it only once.
 function indexTeachers(day, schedule, rows) {
   const teachers = new Map();
-  for (const { staffId, periods } of schedule.absences) {
+  for (const { staffId, periods, reportOnly } of schedule.absences) {
+    if (reportOnly) continue;
     if (!teachers.has(staffId))
       teachers.set(staffId, { periods: new Set(), rows: [] });
     const entry = teachers.get(staffId);

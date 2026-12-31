@@ -324,8 +324,24 @@ export function schedule(day, runId) {
       status: 'draft',
     });
   }
+  // An absence reported after an assignment must not make the day
+  // unreadable. Keep it available for an explicit review and correction.
+  if (day.reportedAway?.length) {
+    const known = new Set(s.staff.map(p => p.staffId));
+    for (const entry of day.reportedAway) {
+      requireThat(known.has(entry.staffId) && Array.isArray(entry.periods) &&
+        entry.periods.every(p => Number.isInteger(p) && p >= 0 && p <= 16),
+      'Check reported periods for this date.');
+      s.absences.push({staffId:entry.staffId, periods:entry.periods, reportOnly:true});
+    }
+  }
   return s;
 }
+
+export function reportedConflict(day, staffId, period) {
+  return !!staffId && !!day.reportedAway?.some(r => r.staffId === staffId && r.periods.includes(period));
+}
+
 export function display(day, s = schedule(day)) {
   const names = new Map(day.staff.map((p) => [p.id, p.name]));
   const name = (id) => names.get(id) || '';
@@ -400,6 +416,11 @@ export function freezeStarted(day, starts, now = Date.now()) {
 
 export function run(day, id, mode, at, countsForDate) {
   const s = schedule(day, id);
+  // Fill gaps may replace a future automatic proposal after a late report.
+  // Never change a protected, manual, peer or already started commitment.
+  if (day.reportedAway?.length) s.assignments = s.assignments.filter(a =>
+    a.origin !== 'automatic' || a.protected || s.startedPeriods.includes(a.period) ||
+    !reportedConflict(day, a.staffId, a.period));
   // Opening R accounts for earlier publications. Reserve later duties only
   // against the hard cap, never against R or the saved opening a second time.
   if (countsForDate && s.staff.some(p=>p.employmentCapRequired)) {
