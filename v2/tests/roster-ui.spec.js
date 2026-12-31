@@ -228,6 +228,8 @@ test('Shared STAPLER comes first and weekly relief explains each variable before
   for (const width of [360,1280]) {
     await page.setViewportSize({width,height:800});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(await page.locator('.quota-worked').evaluate(box =>
+      box.getBoundingClientRect().right <= box.closest('td').getBoundingClientRect().right)).toBe(true);
   }
   expect(errors).toEqual([]);
 });
