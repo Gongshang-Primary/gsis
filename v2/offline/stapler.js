@@ -20,7 +20,8 @@ function openDocument(payload) {
     format !== 'gsis-stapler/2' ||
     !/^20\d\d-\d\d-\d\d$/.test(date) ||
     new Date(date).toISOString().slice(0, 10) !== date ||
-    !data?.days ||
+    !data?.days || typeof data.days !== 'object' || Array.isArray(data.days) ||
+    Object.keys(data.days).length === 0 ||
     !Array.isArray(data.runs)
   )
     throw Error('Choose a STAPLER JSON export.');

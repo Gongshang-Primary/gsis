@@ -584,6 +584,13 @@ export function importRoster(ctx, date, render) {
     span.textContent = '';
     try {
       const first = mondayOf(from.value);
+      // A later row can become the first row when the validity range changes.
+      if (week.value && week.value !== 'single' && week.dataset.monday !== first) {
+        const weeks = (Date.parse(first) - Date.parse(week.dataset.monday)) / (7 * 86400000);
+        const alternate = week.value === 'odd' ? 'even' : 'odd';
+        week.value = overrides.get(first) ?? (weeks % 2 ? alternate : week.value);
+      }
+      week.dataset.monday = first;
       const parity = week.value ? Object.fromEntries([...overrides].filter(([m])=>m>first && m<=through.value)) : {};
       const dates = baselineDates(from.value,through.value,week.value || 'single',12,parity);
       span.textContent = fullDate.format(new Date(from.value)) +
@@ -634,6 +641,8 @@ export function importRoster(ctx, date, render) {
   };
   through.oninput = () => chooseWeek();
   week.onchange = () => {
+    if (week.value) overrides.set(week.dataset.monday,week.value);
+    else overrides.delete(week.dataset.monday);
     chooseWeek();
     week.focus({preventScroll:true});
   };

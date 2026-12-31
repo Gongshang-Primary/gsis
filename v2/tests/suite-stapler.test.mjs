@@ -243,6 +243,19 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   const excel = await download(page, 'Export All', 'staff.xlsx');
   assert.equal((await readFile(await excel.path())).slice(0, 2).toString(), 'PK');
   await download(page, 'Export JSON', 'local.json');
+  const savedRoster = JSON.parse(await readFile(join(dir, 'local.json'), 'utf8'));
+  for (const days of [123, [], {}]) {
+    await press(page, 'Open JSON');
+    await dialog.getByLabel('Choose a local backup').setInputFiles({
+      name: 'invalid.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...savedRoster, data: { ...savedRoster.data, days } })),
+    });
+    await dialog.getByRole('button', { name: 'Open backup' }).click();
+    await dialog.getByText('Choose a STAPLER JSON export.').waitFor();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+  const retained = await download(page, 'Export JSON');
+  assert.deepEqual(JSON.parse(await readFile(await retained.path(), 'utf8')), savedRoster);
   await download(page, 'Save HTML copy', 'saved.html');
   await open('saved.html');
   assert.match(await page.locator('tbody tr').first().innerText(), /Gamma/);

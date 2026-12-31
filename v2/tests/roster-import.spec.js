@@ -526,3 +526,29 @@ test('Monday to Sunday rows retain individual holiday opt ins and week overrides
   expect(saves[0].importBaseline.days.map(d=>d.week)).toEqual(Array(7).fill('odd'));
   expect(errors).toEqual([]);
 });
+
+test('Explicit week choices stay with their Mondays when the first row changes',async ({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  const from=dialog.getByLabel('Valid from');
+  await from.fill('2027-01-04');
+  await dialog.getByLabel('Valid till').fill('2027-01-22');
+  await file.setInputFiles(teachersSummary(5,true));
+  const first=dialog.getByLabel('Timetable week');
+  const third=dialog.getByLabel('Week beginning 2027-01-18');
+  await first.selectOption('odd');
+  await third.selectOption('even');
+  await from.fill('2027-01-11');
+  await expect(first).toHaveValue('even');
+  await from.fill('2027-01-19');
+  await expect(first).toHaveValue('even');
+  await from.fill('2027-01-04');
+  await expect(first).toHaveValue('odd');
+  await expect(third).toHaveValue('even');
+  await from.fill('2027-01-18');
+  await click('Preview lessons');
+  await dialog.getByRole('checkbox',{name:/I checked/}).check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves[0].importBaseline.days.map(d=>d.week)).toEqual(Array(5).fill('even'));
+  expect(errors).toEqual([]);
+});
