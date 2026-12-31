@@ -288,3 +288,29 @@ test('A duty list alone never schedules routine reports for closed, suspended or
     assert.deepEqual(keys(plan(data, 'scheduled', '07:40')), ['relief_reminder']);
   }
 });
+
+test('Report windows expire at handover boundaries even when the next teaching date follows a weekend',()=>{
+  const data=fixture();
+  const friday='2027-01-01';
+  const [evening]=plan(data,'scheduled','16:00',{now:at('16:00',friday),nextSchoolDay:date});
+  assert.equal(evening.expiresAt,at('21:30',friday));
+  const [morning]=plan(data,'scheduled','05:45');
+  assert.equal(morning.expiresAt,at('06:30'));
+  const [handover]=plan(data,'scheduled','06:30');
+  assert.equal(handover.expiresAt,at('07:00'));
+});
+
+test('External ad hoc teachers need private delivery. No sign-in reminder is queued, but officers still see escalations.',()=>{
+  const data=fixture();
+  data.days[date].staff.find(p=>p.id==='B').group='Daily ad hoc';
+  const directory=contacts.map(p=>p.id==='B'?{...p,email:'helper@example.test'}:p);
+  const blocked=[];
+  const options={contacts:directory,onBlocked:notice=>blocked.push(notice)};
+  assert.deepEqual(plan(data,'publish','07:00',options),[]);
+  assert.deepEqual(plan(data,'scheduled','07:40',options),[]);
+  const [escalation]=plan(data,'scheduled','07:50',options);
+  assert.equal(escalation.recipient.email,contacts[3].email);
+  assert.equal(escalation.ruleKey,'relief_unacknowledged');
+  assert.ok(blocked.every(entry=>entry.privateDuty && entry.reason.includes('Private duties')));
+  assert.equal(plan(data,'scheduled','07:40')[0].recipient.id,'B');
+});

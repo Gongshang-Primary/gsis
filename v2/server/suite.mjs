@@ -202,6 +202,25 @@ function rosterProjection(sql, data, user) {
   };
 }
 
+const confirmationPrefix = date => 'Confirmed timetable absence ' + date + ' · ';
+
+// The client already has the baseline. Only skip a short, complete sequence
+// of calendar reports and confirmations whose effects fit the same date patch.
+// Any duty, publication, lesson or assignment edit requires a fresh review.
+function confirmationGap(sql,base,revision,date) {
+  if (!Number.isSafeInteger(base) || base < 0 || base >= revision || revision - base > 64) return;
+  let expected = base, reports = false;
+  for (const row of sql.exec(
+    "SELECT revision,action FROM suite_history WHERE module='roster' AND revision>? AND revision<=? ORDER BY revision",
+    base,revision,
+  )) {
+    if (row.revision !== ++expected) return;
+    if (['Report absence','Edit report','Cancel report'].includes(row.action)) reports = true;
+    else if (!row.action?.startsWith(confirmationPrefix(date))) return;
+  }
+  if (expected === revision) return {reports};
+}
+
 export class Suite {
   role(app, email) {
     if (!email) return openApps.has(app) ? 'user' : null;
@@ -285,7 +304,9 @@ export class Suite {
         app === 'starlord'
       )
         throw new Problem('Editing is restricted.', 403);
-      if (body.revision !== revision && !(app === 'roster' &&
+      const gap = confirmation && body.confirmationPatch === true && body.expectedRole === role &&
+        body.reviewed && confirmationGap(this.sql,body.revision,revision,confirmation.date);
+      if (body.revision !== revision && !gap && !(app === 'roster' &&
           body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
           reportsOnly(this.sql,body.revision,revision)))
         throw new Problem('Another user saved changes. Refresh before retrying.', 409);
@@ -332,13 +353,14 @@ export class Suite {
           if (allowed) profiles = contacts(this.sql);
           data = roster.confirmRelief(data, previous, user,
             allowed ? absenceDirectory(this.sql, profiles, [day]) : [],
-            preferences(this.sql).timing.periodStarts);
+            preferences(this.sql).timing.periodStarts,Date.now(),body.reviewed);
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
       } catch (err) {
         if (err instanceof Problem) throw err;
+        if (gap) throw new Problem('The report or timetable changed. Refresh and review before confirming.',409);
         throw new Problem(err.message);
       }
       if (app === 'roster') {
@@ -394,7 +416,7 @@ export class Suite {
             ' · ' + body.data.importBaseline.week +
             (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
         : app === 'roster' && body.data.confirmRelief
-          ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
+          ? confirmationPrefix(body.data.confirmRelief.date) +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
           : app === 'calendar' && body.data.publishYear
             ? (body.data.visible ? 'Published ' : 'Hid from staff ') + body.data.publishYear
@@ -412,6 +434,8 @@ export class Suite {
         const now = Date.now();
         return {
           revision: revision + 1, confirmedDate: date, periodStarts,
+          ...(gap ? {rebasedFrom:body.revision} : {}),
+          ...(gap?.reports ? {reportRows:reportChanges(this.sql,user,revision + 1).reportRows} : {}),
           ...(body.confirmationPatch === true ? {absences,peerReservations} : {data:{days,published}}),
           timetableAbsences: timetableAbsences(this.sql,data,user,now,profiles),
           exchange: exchangeView(data,profiles,user,periodStarts,now,

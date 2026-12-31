@@ -79,12 +79,13 @@ async function start() {
         if (ctx.brief) throw Error('Open the full timetable before saving changes.');
         const send = (revision,data) => api('save',{
           expectedActor:user.email,revision,data,
-          ...(roster && data.confirmRelief ? {confirmationPatch:true,expectedRole:user.role} : {}),
+          ...(roster && data.confirmRelief
+            ? {confirmationPatch:true,expectedRole:user.role,reviewed:choice?.reviewed} : {}),
         });
         let saved;
         try { saved = await send(ctx.revision,data); }
         catch (error) {
-          if (!roster || !choice || error.status !== 409) throw error;
+          if (!roster || !choice || data.confirmRelief || error.status !== 409) throw error;
           const fresh = await api('state');
           if (fresh.user.email!==user.email || fresh.user.role!==user.role) throw Error('Access changed. Refresh.');
           const merged = rebaseChoice(ctx.data,data,fresh.data,choice);

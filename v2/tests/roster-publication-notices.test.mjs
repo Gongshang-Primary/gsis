@@ -247,3 +247,40 @@ test('An interrupted provider call stays uncertain if the roster is hidden while
   assert.equal(pending.canSend,false);
   assert.equal((await preview('all')).messages.length,0);
 });
+
+test('Only a unique school login receives standard ad hoc duty links. A private link needs a separate review.',async t=>{
+  const {preview,publish,jobs,call,read,sql,db} = fixture(t);
+  const values = read();
+  for (const person of values.days[date].staff.slice(0,2)) person.group='Daily ad hoc';
+  writeRoster(sql,values);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','') WHERE staff='a'");
+  const review = await preview('all');
+  assert.deepEqual(review.messages.map(m=>m.name),['B']);
+  assert.match(review.skipped[0].reason,/Private duties/);
+  publish(review.release);
+  assert.deepEqual(jobs().map(j=>j.recipient.id),['b']);
+  const {messages,publication} = await call('dailyNotices');
+  const a = messages.find(m=>m.id==='a');
+  assert.match(a.problem,/Private duties/);
+  assert.equal(a.canSend,false);
+  assert.equal(a.needsPrivateLink,true);
+  assert.equal(a.review,undefined);
+  await assert.rejects(call('dailySend',{staff:a.id,publication,requestId:crypto.randomUUID()}),{status:409});
+  assert.equal(sql.exec("SELECT COUNT(*) n FROM sqlite_master WHERE name='roster_external_links'")[0].n,0);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','b@gsps.edu.sg') WHERE staff='a'");
+  const duplicate = await preview('all');
+  assert.equal(duplicate.messages.length,0);
+  assert.equal(duplicate.skipped.length,2);
+  assert.ok(duplicate.skipped.every(m=>m.reason.includes('Private duties')));
+});
+
+test('A new email collision after queueing blocks ad hoc handoff without blocking other staff',async t=>{
+  const {preview,publish,jobs,drain,read,sql,db} = fixture(t);
+  const values=read();
+  values.days[date].staff[0].group='Daily ad hoc';
+  writeRoster(sql,values);
+  publish((await preview('changed')).release);
+  assert.equal(jobs().length,2);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','a@gsps.edu.sg') WHERE staff='c'");
+  assert.deepEqual(await drain(),['6580000001']);
+});

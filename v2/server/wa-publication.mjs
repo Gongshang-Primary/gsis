@@ -48,9 +48,9 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const messages = [], skipped = [], jobs = [], templates = [];
   const options = {
     ...prefs.timing, now, date, contacts,
-    data:{published:{[date]:rows},archive:[record],visibility:{[date]:true}},
+    data:{days:previous.days,published:{[date]:rows},archive:[record],visibility:{[date]:true}},
     previous:{published:{[date]:prior.rows}},
-    onBlocked: ({id}) => skipped.push({name:names.get(id),reason:'Check contact or shared number'}),
+    onBlocked: ({id,reason,privateDuty}) => skipped.push({name:names.get(id),reason:privateDuty ? reason : 'Check contact or shared number'}),
   };
   const candidates = [
     ...rosterNotices({...options,mode:'publish',includeUnchanged}),
@@ -130,6 +130,10 @@ export function reviewedPublication(sql,previous,record,actor,now,settings) {
 export function cancelHiddenNotices(sql,previous,data) {
   for (const date of Object.keys(previous.visibility || {})) {
     if (previous.visibility[date] !== true || data.visibility?.[date] === true) continue;
+    // The private link table is created on first use. Invalidate the grant
+    // even if no one opens it during the hidden interval. Retain wa_ack.
+    if ([...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_external_links'")].length)
+      sql.exec('DELETE FROM roster_external_links WHERE date=?',date);
     sql.exec("UPDATE wa_jobs SET status='cancelled', detail='Roster hidden.', payload=NULL " +
       "WHERE status='queued' AND json_extract(payload,'$.date')=? AND json_extract(payload,'$.publication') IS NOT NULL",date);
     sql.exec("DELETE FROM wa_retry WHERE json_extract(payload,'$.date')=? AND json_extract(payload,'$.publication') IS NOT NULL",date);

@@ -17,7 +17,8 @@ import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } fr
 import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
-import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher } from './wa-roster.mjs';
+import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher,
+  reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
 import { venueNotices } from './wa-venues.mjs';
 
@@ -441,7 +442,8 @@ function valid(sql, job, now) {
   if (job.ruleKey && job.timing && job.timing !== JSON.stringify(prefs.timing)) return false;
   const { recipient, bookingId, date, publication, ackStaffId } = job;
   const directory = contacts(sql);
-  const current = noticeDirectory(directory)(recipient.id);
+  const resolver = noticeDirectory(directory);
+  const current = resolver(recipient.id);
   if (
     !current ||
     current.mobile !== recipient.mobile ||
@@ -459,9 +461,19 @@ function valid(sql, job, now) {
         (b.status === 'Pending' && managers(sql).includes(current.email)))
     );
   }
-  const summary = ['relief_morning', 'relief_evening'].includes(job.templateKey);
-  const data = noticeRoster(sql, date, date, !summary);
-  if (summary && !configuredSchoolDay(data.days?.[date])) return false;
+  const deadline = reportDeadline(job);
+  const checkExternal = privateDutyLink(job.fields) && !hasSchoolLogin(current,resolver);
+  const data = noticeRoster(sql,date,date,!deadline && !checkExternal);
+  if (checkExternal && externalDuty(data.days?.[date],current,resolver)) return false;
+  if (deadline) {
+    if (now >= deadline || !configuredSchoolDay(data.days?.[date])) return false;
+    // Compare with the same slot against the current timetable. Suppress a
+    // stale success, gap or missed-run warning even on an open school day.
+    const currentReport = rosterNotices({...prefs.timing,date,data,now:job.dueAt,
+      mode:'scheduled',nextSchoolDay:date,contacts:directory}).find(r=>r.key===job.key);
+    if (currentReport?.templateKey !== job.templateKey ||
+        JSON.stringify(currentReport.fields) !== JSON.stringify(job.fields)) return false;
+  }
   if (job.templateKey === 'lse_notice') {
     if (!data.onDuty?.[date]?.includes(current.email) || !job.lse?.staffId) return false;
     const { reportId, absenceId, staffId } = job.lse;
@@ -539,7 +551,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
       const row = first(sql, "SELECT payload FROM wa_jobs WHERE id=? AND status='queued'", id);
       if (!row) continue;
       const job = JSON.parse(row.payload);
-      if (!valid(sql, job, Date.now())) {
+      if (!valid(sql, job, Math.max(now,Date.now()))) {
         finish(sql, id, {
           status: 'cancelled',
           detail:
@@ -943,6 +955,7 @@ async function dailyNotices(school, user, body, now) {
   const prefs = preferences(sql);
   const priorRows = visiblePredecessor(sql,date,publication);
   const options = { date, now, data, contacts: contacts(sql), ...prefs.timing };
+  const resolver = noticeDirectory(options.contacts);
   const jobsByStaff = jobs => new Map(jobs.map(job => [job.recipient.id,job]));
   const jobs = jobsByStaff(rosterNotices({ ...options, mode:'resend' }));
   // For older releases without visibility evidence, keep individual review.
@@ -990,7 +1003,10 @@ async function dailyNotices(school, user, body, now) {
     const manual = first(sql,'SELECT status FROM wa_jobs WHERE id IN (?,?)',key,'manual:' + publication + ':' + row.id);
     const acknowledged = acked(sql, publication, row.id);
     let problem = '';
-    if (!job) problem = date < singapore(now) ? 'Expired' : 'Check contact or shared number';
+    const external = externalDuty(data.days?.[date],resolver(row.id),resolver);
+    if (date < singapore(now)) problem = 'Expired';
+    else if (external) problem = privateDutyReason(row.periods.length);
+    else if (!job) problem = 'Check contact or shared number';
     else if (!prefs.enabled.includes(job.templateKey)) problem = 'Category off';
     else if (!enabled) problem = 'Dispatch off';
     else if (!acknowledged && !manual) {
@@ -1017,6 +1033,7 @@ async function dailyNotices(school, user, body, now) {
     }
     messages.push({
       ...row,
+      ...(external && row.periods.length && date >= singapore(now) ? {needsPrivateLink:true} : {}),
       ...(summary ? { summary } : {}),
       ...(review ? { review } : {}),
       ...(reviewId ? {reviewId} : {}),

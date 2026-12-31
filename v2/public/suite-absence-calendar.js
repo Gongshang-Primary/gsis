@@ -2,7 +2,7 @@ import { pendingReceipt, clearReceipt } from './roster-reports.js';
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
-import { eligibleRelief, previewRelief } from './roster-confirm.js';
+import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
 
@@ -544,6 +544,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       return;
     }
     const { staff, selected, lessons } = preview;
+    const reviewed = confirmationReview(
+      ctx.data.absenceCalendar.find(item => item.id === row.id), ctx.data.days[row.date], starts, preview);
     const dialog = modal('Review timetable relief');
     dialog.add(
       el('strong', staff.name + ' · ' + dateText(row.date)),
@@ -558,7 +560,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
       await ctx.save({ confirmRelief: {
         id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
-      } });
+      } }, {reviewed});
       refresh();
       ctx.status('Timetable absence saved. Review Assign Relief for ' + row.date + '.');
     });

@@ -148,6 +148,32 @@ export function noticeDirectory(contacts) {
     return row?.name && row.mobile && byMobile.get(row.mobile) === row ? row : null;
   };
 }
+// Keep login-only Roster links away from external daily relief staff.
+// Their separate, mobile-gated links are issued manually on the duty date.
+export function hasSchoolLogin(recipient,resolver) {
+  return !!recipient && /^[-._a-z0-9]+@gsps\.edu\.sg$/.test(recipient.email) &&
+    resolver(recipient.email,true)?.id === recipient.id;
+}
+export function privateDutyLink(fields) {
+  return !!(fields?.private_timetable_url || fields?.private_published_duties_url || fields?.absent_teacher_contact);
+}
+export function externalDuty(day,recipient,resolver) {
+  return !!recipient && !hasSchoolLogin(recipient,resolver) &&
+    !!day?.staff?.some(p=>p.id===recipient.id && p.group==='Daily ad hoc');
+}
+export const privateDutyReason = assigned => assigned
+  ? 'No unique school login. Share Private duties on the duty date.'
+  : 'No unique school login. Contact the teacher privately about the cancellation.';
+
+// Keep reports inside their operating window, including jobs queued by
+// earlier releases. The final outcome is useful for the handover until 07:00.
+export function reportDeadline({date,templateKey,key,dueAt}) {
+  if (templateKey==='relief_evening' && Number.isFinite(dueAt))
+    return dayStart(local(dueAt).slice(0,10))+1290*minute;
+  if (templateKey==='relief_morning') return dayStart(date)+390*minute;
+  if (key?.startsWith('roster:') && key.split(':')[2]==='final-outcome') return dayStart(date)+420*minute;
+}
+
 function context(o) {
   const {
     date,
@@ -196,6 +222,11 @@ function context(o) {
       });
       return;
     }
+    if (privateDutyLink(detail) && externalDuty(day,recipient,resolver)) {
+      const assigned = data.published?.[date]?.some(row=>row.coverStaffId===recipient.id);
+      o.onBlocked?.({date,templateKey,id,ruleKey:options.ruleKey,privateDuty:true,reason:privateDutyReason(assigned)});
+      return;
+    }
     const key = keyFor('roster', date, identity, recipient.id);
     if (used.has(key)) return;
     const quiet = clock >= 1290 || clock < 345;
@@ -203,7 +234,7 @@ function context(o) {
       quiet && !options.urgent && !options.lse?.reportId
         ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute
         : now;
-    const expiresAt = options.expiresAt ?? start + 1440 * minute;
+    const expiresAt = options.expiresAt ?? reportDeadline({date,templateKey,key,dueAt}) ?? start + 1440 * minute;
     if (expiresAt <= dueAt) return;
     used.add(key);
     const fields = {

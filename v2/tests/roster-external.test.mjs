@@ -164,3 +164,20 @@ test('reject cross origin and oversized submissions and isolate the public page'
   assert.match(page.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
   assert.equal((await page.text()).includes(body.token),false);
 });
+
+test('Hiding and revealing a publication permanently revokes an unvisited private link without erasing acknowledgement', async t=>{
+  const {sql,state,issue,persist,call}=fixture(t);
+  const {changeNotices}=await import('../server/wa.mjs');
+  const token=await issue();
+  sql.exec('INSERT INTO wa_ack VALUES(?,?,?)',publication,staff,Date.now());
+  for (const visible of [false,true]) {
+    const before=structuredClone(state);
+    state.visibility[date]=visible;
+    persist();
+    changeNotices(sql,'roster',state,before,admin.email,1);
+  }
+  assert.equal((await call(token)).status,403);
+  const fresh=await issue();
+  assert.equal((await (await call(fresh)).json()).acknowledged,true);
+  assert.equal(sql.exec('SELECT count(*) n FROM wa_jobs')[0].n,0);
+});

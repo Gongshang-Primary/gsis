@@ -40,17 +40,21 @@ export function rebaseChoice(base, draft, fresh, {date,id}) {
   return next;
 }
 
-// Only an exact revision match lets us retain the rest of the open plan.
+// Keep the rest of the plan only when the response covers our whole revision gap.
 // An expired reservation may disappear when the teacher is marked absent.
 export function applyConfirmation(ctx,saved,date) {
   const prior = ctx.data.days?.[date];
-  if (!prior || saved.confirmedDate !== date || saved.revision !== ctx.revision + 1 ||
+  const consecutive = saved.rebasedFrom === undefined
+    ? saved.revision === ctx.revision + 1
+    : saved.rebasedFrom === ctx.revision && saved.revision > ctx.revision + 1;
+  if (!prior || saved.confirmedDate !== date || !consecutive ||
       !Array.isArray(saved.absences) || !Array.isArray(saved.timetableAbsences))
     throw Error('Refresh Roster to review this confirmation.');
   const day = {...prior,absences:saved.absences};
   if (saved.peerReservations) day.peerReservations = saved.peerReservations;
   else delete day.peerReservations;
   ctx.data = {...ctx.data,days:{...ctx.data.days,[date]:day}};
+  if (saved.reportRows) ctx.data.absenceCalendar = saved.reportRows;
   ctx.timetableAbsences = [
     ...(ctx.timetableAbsences || []).filter(row => row.date !== date),
     ...saved.timetableAbsences,

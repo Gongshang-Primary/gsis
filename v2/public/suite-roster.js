@@ -304,7 +304,7 @@ export function mount(root, ctx) {
   }
   function withReports(day) {
     if (offline) return day;
-    const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts);
+    const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
     return away.length ? { ...day, reportedAway: away } : day;
   }
   async function save(day, report, publication, defaults = false, clear, choice) {
@@ -883,8 +883,20 @@ export function mount(root, ctx) {
       } else if (knownRelease === false) {
         dialog.add(el('p', 'Earlier release history is incomplete. Review each teacher separately.', 'hint'));
       }
+      const assigned = messages.filter(item=>item.periods.length);
+      const acknowledged = assigned.filter(item=>item.acknowledged).length;
+      if (assigned.length) {
+        const totals = acknowledged + ' of ' + assigned.length + ' acknowledged · ' +
+          (assigned.length - acknowledged) + ' pending';
+        const progress = el('progress');
+        progress.max = assigned.length;
+        progress.value = acknowledged;
+        progress.setAttribute('aria-label','Teacher acknowledgements');
+        progress.setAttribute('aria-valuetext',totals);
+        dialog.add(el('strong',totals),progress);
+      }
       const list = el('div', null, 'daily-messages');
-      if (!messages.length) list.append(el('p', 'No relief teachers assigned.'));
+      const entries = [];
       for (const item of messages) {
         const row = el('div');
         const status = !item.periods.length ? 'No remaining duties'
@@ -895,6 +907,12 @@ export function mount(root, ctx) {
           el('span', detail),
           el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
         );
+        if (item.needsPrivateLink && targetDate === today()) {
+          const person = ctx.data.days?.[targetDate]?.staff.find(p=>p.id === item.id);
+          const latest = ctx.data.archive?.findLast(r=>r.date===targetDate);
+          const action = person && latest?.id === publication && dutyLink(ctx,targetDate,person);
+          row.append(action || el('small','Refresh and check Manage ad hoc relief.'));
+        }
         if (item.canSend)
           row.append(
             button('Review message', () => {
@@ -926,8 +944,22 @@ export function mount(root, ctx) {
               confirm.show();
             }),
           );
-        list.append(row);
+        entries.push({item,row});
       }
+      if (entries.length) {
+        const search = dialog.field('Find a relief teacher','','search');
+        const show = pick('Show teachers',[['all','All teachers'],['pending','Awaiting acknowledgement']]);
+        dialog.add(show,el('small','Filters change the list only. Totals and bulk review include all teachers.'));
+        const filter = () => {
+          const query = search.value.trim().toLowerCase();
+          const found = entries.filter(({item}) => String(item.name || '').toLowerCase().includes(query) &&
+            (show.value === 'all' || (item.periods.length && !item.acknowledged)));
+          list.replaceChildren(...found.map(entry=>entry.row));
+          if (!found.length) list.append(el('p','No matching teachers.'));
+        };
+        search.oninput = show.onchange = filter;
+        filter();
+      } else list.append(el('p','No relief teachers assigned.'));
       dialog.add(list);
       dialog.show();
     } catch (error) {
@@ -1607,7 +1639,7 @@ export function mount(root, ctx) {
           confirmAction(
             label,
             visible()
-              ? 'Hide this roster and cancel queued notices? Messages already in progress may arrive. Shared files remain accessible.'
+              ? 'Hide this roster, cancel queued notices and revoke private links? Messages already in progress may arrive. Shared files remain accessible.'
               : 'Show the last publication? Draft edits stay private. Cancelled notices will not restart.',
             label,
             async () => {

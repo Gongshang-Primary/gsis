@@ -1,5 +1,7 @@
 import { reportedAway, timetableName } from '../public/roster-confirm.js';
 import { contacts } from './wa.mjs';
+import { preferences } from './wa-settings.mjs';
+import { defaultPeriodStarts } from './wa-roster.mjs';
 import { datedReports } from './suite-roster-storage.mjs';
 
 export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
@@ -58,13 +60,12 @@ export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
 // A full save already owns the canonical calendar in the same transaction.
 export function providerAvailability(sql, reports, profiles) {
   const projected = new WeakMap();
-  let lookup;
+  let lookup, starts;
   return day => {
     if (projected.has(day)) return projected.get(day);
     if (!lookup && reports) {
       const dates = new Map();
       for (const row of reports) {
-        if (!row.periods?.length) continue;
         if (!dates.has(row.date)) dates.set(row.date, []);
         dates.get(row.date).push(row);
       }
@@ -73,9 +74,12 @@ export function providerAvailability(sql, reports, profiles) {
     lookup ??= datedReports(sql);
     const rows = lookup(day.date);
     let result = day;
-    if (rows.some(row => row.periods?.length) && day.staff?.length) {
+    if (rows.length && day.staff?.length) {
+      if (!starts && rows.some(row=>!row.periods && row.start))
+        starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
+          ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
       const directory = absenceDirectory(sql, profiles ??= contacts(sql), [day]);
-      const away = reportedAway(day, rows, directory);
+      const away = reportedAway(day, rows, directory, starts);
       if (away.length) result = {...day, reportedAway:away};
     }
     projected.set(day,result);

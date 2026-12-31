@@ -5,6 +5,9 @@ import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
 import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
+import { preferences } from '../server/wa-settings.mjs';
+import { reportedAway, eligibleRelief } from '../public/roster-confirm.js';
+import { staplerSnapshot } from '../public/suite-stapler.js';
 import { updateChoice } from '../public/roster-tools.js';
 
 const date = '2099-01-05';
@@ -53,6 +56,14 @@ function morning(t, later = false) {
   const report = (day = date, periods = [3]) => send(b, 'report', {
     requestId: crypto.randomUUID(), absenceEntry: { alias: 'provider', date: day, periods },
   }).rows[0];
+  const legacy = (start='',end='') => send(b, 'report', {
+    requestId:crypto.randomUUID(), absenceEntry:{alias:'provider', date, start, end},
+  }).rows[0];
+  const timetable = changes => {
+    const options=preferences(sql);
+    Object.assign(options.timing.periodStarts,changes);
+    sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify(options));
+  };
   const cancel = before => send(b, 'report', {
     requestId: crypto.randomUUID(), before, absenceEntry: { id: before.id, cancel: true },
   });
@@ -76,7 +87,7 @@ function morning(t, later = false) {
     data.visibility[date] = visible;
     save(admin, data);
   }
-  return { read, state, report, cancel, wake, manual, block, ask, accept, publish, save };
+  return { read, state, report, legacy, timetable, cancel, wake, manual, block, ask, accept, publish, save };
 }
 
 test('A free-period report blocks scheduled cover without creating another absence or demand', t => {
@@ -220,4 +231,60 @@ test('only a visible, unchanged past duty can carry forward during a later corre
   const reveal = f.read();
   reveal.visibility[date] = true;
   assert.throws(()=>f.save(admin,reveal),conflict);
+});
+
+
+for (const [kind,clock] of [['all day',[]],['one minute overlap',['08:59','09:01']]]) {
+  test('A late '+kind+' report prevents cover without creating relief demand', t => {
+    const f=morning(t);
+    f.wake('05:30');
+    assert.equal(f.read().days[date].assignments[0].staffId,'B');
+    const report=f.legacy(...clock);
+    assert.throws(f.publish, conflict);
+    f.wake('06:00');
+    const day=f.read().days[date];
+    assert.deepEqual(day.assignments,[]);
+    assert.deepEqual(day.absences.map(a=>a.staff),['A']);
+    assert.equal(Object.hasOwn(day,'reportedAway'),false);
+    const state=f.state(admin);
+    assert.equal(eligibleRelief(report,day,state.absenceContacts,state.periodStarts),false);
+    assert.throws(f.manual, conflict);
+    f.cancel(report);
+    f.wake();
+    assert.equal(f.read().days[date].assignments[0].staffId,'B');
+  });
+}
+
+test('School clock changes reach peer requests, staff preview, offline copies and the scheduler', t => {
+  const f=morning(t);
+  f.timetable({3:'08:25',4:'08:58'});
+  const id=f.ask();
+  f.legacy('08:25','08:26');
+  assert.throws(()=>f.accept(id),conflict);
+  const ctx=f.state(admin),day=ctx.data.days[date];
+  const away=reportedAway(day,ctx.data.absenceCalendar,ctx.absenceContacts,ctx.periodStarts);
+  assert.deepEqual(away,[{staffId:'B',periods:[3]}]);
+  const offline=staplerSnapshot(day,ctx);
+  assert.deepEqual(offline.data.days[date].reportedAway.map(a=>a.periods),[[3]]);
+  assert.doesNotMatch(JSON.stringify(offline),/08:25|08:26|@gsps/);
+  f.wake();
+  assert.deepEqual(f.read().days[date].assignments,[]);
+});
+
+test('A clock report touching either boundary leaves the short P3 available', t => {
+  const f=morning(t);
+  f.timetable({3:'08:25',4:'08:58'});
+  f.legacy('08:00','08:25');
+  f.legacy('08:58','09:00');
+  f.wake();
+  assert.equal(f.read().days[date].assignments[0].staffId,'B');
+});
+
+test('P16 ends thirty minutes after the configured last bell', t => {
+  const f=morning(t);
+  f.timetable({16:'15:10'});
+  const {periodStarts,absenceContacts,data}=f.state(admin);
+  const away=(start,end)=>reportedAway(data.days[date],[{email:b.email,date,start,end}],absenceContacts,periodStarts);
+  assert.deepEqual(away('15:39','15:41'),[{staffId:'B',periods:[16]}]);
+  assert.deepEqual(away('15:40','15:45'),[]);
 });
