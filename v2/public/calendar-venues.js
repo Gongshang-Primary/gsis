@@ -79,7 +79,9 @@ export function venuePicker(input, rooms = []) {
     if (open) {
       refresh();
       list.scrollTop = 0;
-      search.focus();
+      search.focus({ preventScroll: true });
+      // Leave room below the search box when the on-screen keyboard opens.
+      panel.scrollIntoView({ block: matchMedia('(max-width: 480px)').matches ? 'start' : 'nearest' });
     } else toggle.focus();
   }
   input.addEventListener('input', refresh);

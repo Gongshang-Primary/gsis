@@ -794,5 +794,5 @@ dialog:has(.cal-schedule) .buttons {
 }
 @media (max-width: 480px) {
   .cal-venue-field, .cal-venue-options > input, .cal-venue-options > button:first-of-type { grid-column: 1 / -1; }
-  .cal-editor .cal-venue-field label { grid-column: 1; }
+  .cal-editor .cal-venue-field > label:has(input) { grid-column: 1; }
 }

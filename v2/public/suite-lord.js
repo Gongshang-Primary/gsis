@@ -529,7 +529,11 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   function loadRange(entry) {
     activeRange = entry;
     start = null;
-    if (!entry) return;
+    if (!entry) {
+      requested.value = defaultCount(cart());
+      notes.value = '';
+      return;
+    }
     choice.value = entry.item;
     date.value = entry.date;
     from.value = clock(entry.startPeriod);
@@ -622,6 +626,12 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     draw(cell.dataset.slot);
   }
   let updateLine;
+  function updateInfo(current, entries) {
+    const late = entries.some(e => Date.parse(e.date + 'T' + clock(e.startPeriod) + ':00+08:00') < Date.now());
+    const message = [current.location, current.capacity + ' devices', current.buffer + ' period buffer',
+      'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
+    if (info.textContent !== message) info.textContent = message;
+  }
   function draw(focusSlot) {
     checkDate();
     const current = cart(), x = period(from.value), y = period(to.value);
@@ -646,15 +656,17 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     }
     override.closest('label').hidden = override.disabled = !(buffered && !overlap && admin);
     override.required = !override.disabled;
-    const late = entries.some(e => Date.parse(e.date + 'T' + clock(e.startPeriod) + ':00+08:00') < Date.now());
-    info.textContent = [current.location, current.capacity + ' devices', current.buffer + ' period buffer',
-      'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
+    updateInfo(current, entries);
     error.textContent = invalid ? 'Choose a date and a valid period range.'
       : overlap ? 'This cart is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
+    // A date change detaches the form from the batch. Do not submit stale
+    // rows while the visible quantity and notes belong to an unfinished range.
+    const incomplete = !untouched && !activeRange;
     progress.textContent = start !== null ? current.name + ' · Start P' + start + ' · Choose End' :
+      incomplete ? 'Choose Start and End' + (queue.length ? ' or select an existing range below.' : '.') :
       queue.length ? queue.length + (queue.length === 1 ? ' selection' : ' selections') + ' of 12' : '';
     if (!edit) submit.textContent = queue.length > 1 ? 'Confirm batch (' + queue.length + ')' : 'Confirm booking';
-    submit.disabled = !!error.textContent || start !== null || !entries.length;
+    submit.disabled = !!error.textContent || incomplete;
     const old = viewport.scrollLeft;
     schedule.replaceChildren(header);
     header.replaceChildren(el('strong', 'Cart', 'resource-name'));
@@ -739,12 +751,8 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   date.onchange = () => {
     if (edit) finish();
     else {
-      if (activeRange) {
-        notes.value = '';
-        requested.value = defaultCount(cart());
-      }
-      activeRange = null;
-      start = null;
+      if (activeRange) loadRange(null);
+      else start = null;
     }
     draw();
   };
@@ -768,5 +776,9 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   };
   if (edit) finish();
   draw();
-  return {destroy: watchClock(() => { checkDate(); updateLine(); })};
+  return {destroy: watchClock(() => {
+    checkDate();
+    updateInfo(cart(), untouched ? [values()] : queue);
+    updateLine();
+  })};
 }

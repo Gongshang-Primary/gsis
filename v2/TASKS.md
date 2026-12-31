@@ -1,5 +1,25 @@
 # GSiS V2 task register
 
+## Production checkpoint · 1 January 2027 SGT
+
+At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com/Gongshang-Primary/gsis/pull/355), revision `ba84c027`, version `7a20fae3-82cb-4175-8c39-2494393e0c1f`. The prior version for rollback is `58e48f1d-29e9-48ce-b716-b6cdd2aa4706`.
+
+[All seven GitHub checks](https://github.com/Gongshang-Primary/gsis/pull/355/checks) passed, including 825 service tests, 341 browser checks and the legacy regression groups. Local runs passed 825 service tests and 340 browser checks. Local browser policy blocked the offline file preview. That check passed on GitHub.
+
+**Dot 355A is open.** The coordinator requested live acceptance checks. The latest recorded report at release was 342A. Record the 355A findings separately before marking live checks complete.
+
+## Review after PR 355
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 210 | LORD | Preserve completed bookings across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Release pending. |
+| 216 | Venues | Reject room links or buffers that would introduce a timetable clash for an existing booking. Allow the Admin to reduce the buffer or remove the link. | All 11 [venue source checks](RECOVERY-UAT.md#room-links-and-timetable-conflicts) passed locally. Release pending. |
+| 219 | Venues | When owners change for a pending special room booking, queue approval notices only for newly assigned eligible owners. | Three regressions reproduced. All 53 initial [local checks](RECOVERY-UAT.md#pending-room-approvals-after-an-owner-change) passed. The rapid reassignment run passed 50 tests. Live delivery unverified. |
+| [237](RECOVERY-UAT.md#calendar-diagnostics) | Calendar | Preserve the only Google copy when a recreated event has the same title and start but a new ID. Exclude the match from removals. | [Managed match checks](RECOVERY-UAT.md#recreated-calendar-events) passed locally in 24 comparison and Helper tests and two browser role tests. Release pending. |
+| [239](RECOVERY-UAT.md#calendar-venue-selection) | Calendar | Keep venue search and room choices visible above the phone keyboard. | Four local Chromium [venue picker checks](RECOVERY-UAT.md#venue-picker-with-the-phone-keyboard) passed. Release pending. |
+
+## Original intake
+
 31 December 2026 SGT · SRC 193 · Coordinator owns handover. Update each row at assignment, after testing and at release. Link the commit or PR, test evidence, next action and remaining decision. Keep personal records in the school documents. A passing test does not establish a live outcome.
 
 | Source | Owner | Acceptance | State |
@@ -74,13 +94,13 @@ Cloudflare assigned 100% of traffic to version 58e48f1d at 22:36 SGT on 31 Decem
 
 ## SRC 209 · 1 January 2027 SGT
 
-The overnight review runs through 07:00. The production baseline is PR 342, build 90898d592e. Changes below stay separate from production evidence until deployed and checked.
+The overnight review runs through 07:00. The production baseline at intake was PR 342, build 90898d592e. Changes below stay separate from production evidence until deployed and checked.
 
 | Owner | Assigned work | Evidence and next action |
 | --- | --- | --- |
 | Planning | Deploy reader parity and Roster imports after a plan switch | Reproduce automatic FT display and stale preview cases with synthetic plans |
 | Equipment | LORD and OVERLORD at midnight, device images and booking controls | Reproduce the stale date. Preserve deliberate selections and drafts |
-| Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Run campus checks and verify the Deploy reader search phrase from Dot 342A |
+| Coordinator | Contacts, Venues, Calendar, Layout and the user manual | Continue campus checks. The existing “Deploy reader” alias from Dot 342A returned “Choose a Deploy role” first in local Chromium at 320 and 1366 pixels. Both links opened the correct chapter. |
 | Documentation | Reconcile school records, update the UAT record and track Dot 343A | Keep approved timetable, named SMC lineup, actual delivery and school recovery evidence open |
 
 ### Second review

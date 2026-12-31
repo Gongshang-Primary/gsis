@@ -165,6 +165,8 @@ const calendar = {
         'Select Test Google access to read the permission Google reports. Sync requires writer or owner access. This check sends no event changes.',
         'Choose Reconciliation dry run to compare the last publication with Google. Check the counts, then use Review to inspect differences. If a receipt is incomplete, reconcile before retrying. Repeat for the other destination.',
         'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
+        'Review managed match means a published event has the same title and start as an older GSiS event on Google, but a different ID. Compare both entries. Check whether someone recreated the event. Sync skips the matched row even when removals are on.',
+        'If the original has a separate Update that moves it to another date, check and apply that change first. Review again for the new event. To change a synced event, edit the original GSiS entry where possible. If you cannot identify the original, leave removals off and ask a Calendar Admin to check before you continue.',
         'For the staff destination, check the published Notes. For the parent destination, check Parent details. Day notes and older private planning notes stay out of both Google calendars.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
         'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',
@@ -435,8 +437,10 @@ const venues = {
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
         'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
+        'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
         'Removing the last owner’s Venues Power User role closes the special room. Assign a current owner and reopen the room. If an open room lists an outdated owner, an Admin can still review earlier requests.',
         'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions.',
+        'If a new link or buffer would make an existing booking clash with the Roster timetable, the change cannot be saved. Check both rooms. You can shorten the buffer or remove a link to reduce an existing clash.',
         'Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [
         'For Excel changes, match the unit number and use Yes or No for Open. Check owners and approval rules in Edit. Omitted rooms remain.',

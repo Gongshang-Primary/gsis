@@ -178,3 +178,45 @@ test('Calendar editors and proposers receive only published venue labels and ret
   sql.exec('INSERT INTO publications VALUES(?)','{}');
   assert.deepEqual(state(staff).venues,[]);
 });
+
+for (const change of ['booking room link', 'timetable room link', 'timetable buffer']) {
+  test('An existing booking cannot gain a Roster conflict through a changed ' + change, t => {
+    const {state,save,roster} = fixture(t);
+    const initial = state();
+    for (const r of initial.data.rooms) r.enabled = true;
+    if (change === 'timetable buffer') initial.data.rooms[0].link = hall.id;
+    save(admin,initial);
+    const draft = state(staff);
+    draft.data.bookings.push(request(lab.id));
+    save(staff,draft);
+    roster([{venue:'ISH-1A',periods:change === 'timetable buffer' ? '4' : '2-3'}],true);
+    const next = state();
+    const [a,b] = next.data.rooms;
+    if (change === 'booking room link') a.link = b.id;
+    else if (change === 'timetable room link') b.link = a.id;
+    else b.buffer = 30;
+    assert.throws(() => save(admin,next), /Roster timetable/);
+    const clean = state();
+    clean.data.rooms[1].notes = 'Use side door';
+    save(admin,clean);
+    assert.equal(state().data.bookings[0].status,'Confirmed');
+  });
+}
+
+test('A later timetable clash does not prevent reducing a room buffer or unlinking the room', t => {
+  const {state,save,roster} = fixture(t);
+  const setup = state();
+  Object.assign(setup.data.rooms[0], {enabled:true, buffer:60, link:hall.id});
+  save(admin,setup);
+  const draft = state(staff);
+  draft.data.bookings.push(request(lab.id));
+  save(staff,draft);
+  roster([{venue:'ISH-1A', periods:'2-3'}]);
+  const reduced = state();
+  reduced.data.rooms[0].buffer = 30;
+  save(admin,reduced);
+  const unlinked = state();
+  delete unlinked.data.rooms[0].link;
+  save(admin,unlinked);
+  assert.equal(state().data.bookings[0].status,'Confirmed');
+});

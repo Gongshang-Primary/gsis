@@ -52,9 +52,16 @@ export function reviewChanges(wanted, remote, target, year) {
   const directKey = r => JSON.stringify([norm(r.summary),stamp(r.start)]);
   const legacyKey = r => JSON.stringify([legacyTitle(r.summary),stamp(r.start),stamp(r.end)]);
   const direct = new Set(), legacy = new Set();
+  // Recreating an event changes its ID. A managed title/start match must not
+  // suppress creation while simultaneously authorising deletion of that copy.
+  const managedBySlot = new Map(), held = new Set();
   for (const r of remote) {
     if (!r.summary || !r.start) continue;
-    direct.add(directKey(r));
+    const slot = directKey(r);
+    if (managed(r, source)) {
+      // Prefer showing the copy at risk of removal over a still-published ID.
+      if (!managedBySlot.has(slot) || !planned.has(r.id)) managedBySlot.set(slot, r);
+    } else direct.add(slot);
     if (target === 'school' && r.end && !r.extendedProperties?.private?.gsisSource)
       legacy.add(legacyKey(r));
   }
@@ -78,7 +85,14 @@ export function reviewChanges(wanted, remote, target, year) {
             ? 'Unchanged'
             : 'Update';
     } else {
-      action = direct.has(directKey(desired)) ? 'Existing external event'
+      const slot = directKey(desired);
+      const match = managedBySlot.get(slot);
+      if (match) {
+        held.add(slot);
+        output.push({ action: 'Review managed match', event: desired, before: match });
+        continue;
+      }
+      action = direct.has(slot) ? 'Existing external event'
         : target === 'school' && legacy.has(legacyKey(desired)) ? 'Legacy title match' : 'Create';
     }
     output.push({ action, event: desired, before: current });
@@ -90,8 +104,11 @@ export function reviewChanges(wanted, remote, target, year) {
       managed(r, source) &&
       typeof key === 'string' &&
       r.id === 'gsis2' + target[0] + year + key.replaceAll('-', '').toLowerCase()
-    )
-      output.push({ action: unsafe(r) ? 'Protected' : 'Remove', event: r, before: r });
+    ) {
+      const slot = directKey(r);
+      if (held.has(slot) && managedBySlot.get(slot) === r) continue;
+      output.push({ action: held.has(slot) || unsafe(r) ? 'Protected' : 'Remove', event: r, before: r });
+    }
   }
   return output;
 }
