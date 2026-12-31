@@ -130,7 +130,7 @@ const lastFriday = (date,weeks) => advance(date,7 * (weeks - 1) + 4 - weekday(da
 
 // Count weeks from the Monday containing the start. Closures and skipped dates
 // never shift the alternating schedule. Reuse still covers two weeks per save.
-export function baselineDates(date, through, week, weeks = 12) {
+export function baselineDates(date, through, week, weeks = 12, weekParity = {}) {
   const limit = lastFriday(date,weeks);
   weekday(through);
   requireThat(through >= date && through <= limit, 'Choose a weekday from ' + date + ' through ' +
@@ -138,10 +138,23 @@ export function baselineDates(date, through, week, weeks = 12) {
   requireThat(['single','odd','even'].includes(week), 'Choose the timetable week.');
   const next = {single:'single',odd:'even',even:'odd'};
   const result = [];
-  for (let d = date; d <= through; d = advance(d,1)) {
-    const n = new Date(d).getUTCDay();
-    if (n === 1 && d !== date) week = next[week];
-    if (n >= 1 && n <= 5) result.push({date:d,week});
+  const firstMonday = advance(date,-weekday(date));
+  requireThat(weekParity && typeof weekParity === 'object' && !Array.isArray(weekParity),
+    'Check the week choices.');
+  for (const [monday,value] of Object.entries(weekParity)) {
+    requireThat(monday>=firstMonday && monday<=through && weekday(monday)===0,
+      'Choose only Mondays in the selected weeks.');
+    requireThat(week !== 'single' && ['odd','even'].includes(value),
+      'Choose Odd or Even for the week of ' + monday + '.');
+  }
+  // Each override applies only to its Monday, even if the previous week
+  // was skipped. The default pattern remains anchored to the first week.
+  for (let monday=firstMonday; monday<=through; monday=advance(monday,7)) {
+    for (let i=0; i<5; i++) {
+      const d=advance(monday,i);
+      if (d>=date && d<=through) result.push({date:d,week:weekParity[monday] ?? week});
+    }
+    week=next[week];
   }
   return result;
 }
@@ -154,8 +167,14 @@ export function baselineRangeCommand(selection, staffIds) {
   // Preserve the original calendar span, even when the entire first week closes.
   const {date, week} = selection[0];
   const skipped = selection.filter(day => day.skip === true).map(day => day.date);
+  const weekParity = {};
+  const base = baselineDates(date,selection.at(-1).date,week);
+  for (const [i,day] of selection.entries()) {
+    if (base[i]?.week !== day.week) weekParity[advance(day.date,-weekday(day.date))] = day.week;
+  }
   return { date, through:selection.at(-1).date, week, staffIds:[...staffIds],
     ...(skipped.length ? {skipped} : {}),
+    ...(Object.keys(weekParity).length ? {weekParity} : {}),
     days:commands.map(({date,week,lessons}) => ({date,week,lessons})) };
 }
 
@@ -164,9 +183,10 @@ export function buildBaselines(input, deployStaff, previous = {}) {
   const { date, through, week, staffIds } = input || {};
   let commands = [input];
   if (input && Object.hasOwn(input,'days')) {
-    requireThat(fields(input,['date','through','week','staffIds','days','skipped']) && Array.isArray(input.days),
+    requireThat(fields(input,['date','through','week','staffIds','days','skipped','weekParity']) && Array.isArray(input.days),
       'Check the timetable range.');
-    const span = baselineDates(date,through,week);
+    const span = baselineDates(date,through,week,12,input.weekParity);
+    requireThat(span[0].week === week, 'Check the first timetable week.');
     const {skipped = []} = input;
     requireThat(Array.isArray(skipped) && skipped.length < span.length,
       'Choose at least one weekday. Check the skipped dates.');
@@ -455,10 +475,10 @@ export function importRoster(ctx, date, render) {
   const from = dateField('Valid from'), through = dateField('Valid till');
   const week = el('select');
   week.setAttribute('aria-label','Timetable week');
-  const firstWeek = el('label','First week');
-  firstWeek.append(week);
-  firstWeek.hidden = true;
-  range.append(firstWeek);
+  const overrides = new Map();
+  const included = new Map();
+  const mondayOf = date => advance(date, -weekday(date));
+  const calendarDate = new Intl.DateTimeFormat('en-SG',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   const span = el('p',null,'asc-span'), count = el('strong');
   count.setAttribute('role','status');
   const include = el('div',null,'asc-weekdays');
@@ -466,7 +486,6 @@ export function importRoster(ctx, date, render) {
   include.setAttribute('aria-label','Weekdays to import');
   const actions = el('div',null,'toolbar');
   const recap = el('span');
-  const skipped = new Set();
   const corrections = new Map();
   let selection, modelForDates, namesForDates;
   const fixes = el('div');
@@ -479,13 +498,14 @@ export function importRoster(ctx, date, render) {
   }
   function toggleAll(checked) {
     for (const box of include.querySelectorAll('input')) {
+      if (checked && box.closest('.asc-holiday')) continue;
       if (box.checked !== checked) { box.checked = checked; box.onchange(); }
     }
   }
   actions.append(el('h3','Weekdays to import'), count,
     button('Select all',()=>toggleAll(true)),button('Clear all',()=>toggleAll(false)));
   validity.append(el('legend','Timetable validity'), range, span,
-    el('p','Choose up to 12 school weeks. Both dates count. Holidays are available for testing. Untick closures and dates in use. Weekends are skipped. Odd and even weeks switch on Monday.', 'hint'),
+    el('p','Choose up to 12 weeks. Both dates count. Select all covers regular weekdays. Tick Active on each holiday you need. Untick dates in use. The timetable has no weekend lessons.', 'hint'),
     actions, include);
   dialog.add(validity,el('p', 'Choose a Teachers Summary export up to 8 MB. The file stays on your device.', 'hint'));
   const source = dialog.field('Teachers Summary', '', 'file');
@@ -500,45 +520,104 @@ export function importRoster(ctx, date, render) {
     preview.replaceChildren();
     dialog.error.textContent = '';
   }
-  function chooseWeek() {
+  function dayChoice(day) {
+    const holiday = ctx.rosterHolidays?.[day.date];
+    day.skip = !(included.get(day.date) ?? !holiday);
+    const labels = el('div');
+    if (modelForDates && week.value) {
+      day.rows = baselineRows(modelForDates,day.date,day.week);
+      missingLabels(labels, day, namesForDates, clear, corrections);
+      labels.hidden = day.skip;
+      fixes.append(labels);
+    }
+    const choice = el('label',null,holiday ? 'asc-holiday' : ''), box = el('input');
+    box.type = 'checkbox';
+    box.checked = !day.skip;
+    const used = usedDate(ctx.data,day.date) ? ' · In use' : '';
+    const dayName = days[weekday(day.date)];
+    box.setAttribute('aria-label','Include ' + dayName + ' ' + day.date + (holiday ? ' · ' + holiday + ' · Active' : '') + used);
+    const text = calendarDate.format(new Date(day.date));
+    choice.append(el('span',text + (week.value && day.week !== 'single' ? ' · ' + day.week : '') + used));
+    if (holiday) choice.append(el('small',holiday));
+    const tick = el('span',null,'asc-tick');
+    tick.append(box);
+    if (holiday) tick.append('Active');
+    choice.append(tick);
+    box.onchange = () => {
+      clear();
+      day.skip = labels.hidden = !box.checked;
+      included.set(day.date,box.checked);
+      updateCount();
+    };
+    return choice;
+  }
+  function weekPicker(monday, day, first) {
+    const header = el('th');
+    header.scope = 'row';
+    header.append(el('small',calendarDate.format(new Date(monday))));
+    if (!modelForDates) return header;
+    if (first) header.append(week);
+    else if (modelForDates.layoutMode === 'single-week') header.append('Single');
+    else {
+      const picker = el('select');
+      picker.setAttribute('aria-label','Week beginning ' + monday);
+      picker.add(new Option('Odd','odd'));
+      picker.add(new Option('Even','even'));
+      picker.disabled = !week.value;
+      if (picker.disabled) picker.add(new Option('Choose first',''));
+      picker.value = week.value ? day.week : '';
+      picker.onchange = () => {
+        overrides.set(monday,picker.value);
+        chooseWeek(monday);
+      };
+      header.append(picker);
+    }
+    return header;
+  }
+  function chooseWeek(focusWeek) {
     clear();
     fixes.replaceChildren();
+    const top = include.scrollTop, left = include.scrollLeft;
     include.replaceChildren();
     selection = null;
     week.removeAttribute('aria-invalid');
     span.textContent = '';
     try {
-      const dates = baselineDates(from.value,through.value,week.value || 'single');
+      const first = mondayOf(from.value);
+      const parity = week.value ? Object.fromEntries([...overrides].filter(([m])=>m>first && m<=through.value)) : {};
+      const dates = baselineDates(from.value,through.value,week.value || 'single',12,parity);
       span.textContent = fullDate.format(new Date(from.value)) +
         (from.value === through.value ? ' · One day' : ' to ' + fullDate.format(new Date(through.value)));
-      for (const day of dates) {
-        day.skip = skipped.has(day.date);
-        const labels = el('div');
-        if (modelForDates && week.value) {
-          day.rows = baselineRows(modelForDates,day.date,day.week);
-          missingLabels(labels, day, namesForDates, clear, corrections);
-          labels.hidden = day.skip;
-          fixes.append(labels);
-        }
-        const choice = el('label'), box = el('input');
-        box.type = 'checkbox';
-        box.checked = !day.skip;
-        const used = usedDate(ctx.data,day.date) ? ' · In use' : '';
-        const dayName = days[weekday(day.date)];
-        box.setAttribute('aria-label','Include ' + dayName + ' ' + day.date + used);
-        const caption = el('span',dayName);
-        const text = new Date(day.date).toLocaleDateString('en-SG',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
-        caption.append(el('small',text + (week.value && day.week !== 'single' ? ' · ' + day.week : '') + used));
-        choice.append(box,caption);
-        box.onchange = () => {
-          clear();
-          day.skip = labels.hidden = !box.checked;
-          if (day.skip) skipped.add(day.date);
-          else skipped.delete(day.date);
-          updateCount();
-        };
-        include.append(choice);
+      if (modelForDates?.layoutMode === 'odd-even')
+        span.textContent += ' · Set the first week. Later weeks alternate unless you change them individually.';
+      const table = el('table');
+      table.setAttribute('aria-label','Timetable dates');
+      const head = table.createTHead().insertRow();
+      for (const name of ['Week',...days,'Saturday','Sunday']) {
+        const cell = el('th',name);
+        cell.scope = 'col';
+        head.append(cell);
       }
+      const body = table.createTBody();
+      const byDate = new Map(dates.map(d=>[d.date,d]));
+      for (let monday=first;monday<=through.value;monday=advance(monday,7)) {
+        const row = body.insertRow();
+        const header = weekPicker(monday,byDate.get(monday) || dates[0],monday===first);
+        row.append(header);
+        for (let n=0;n<7;n++) {
+          const key = advance(monday,n), cell = row.insertCell();
+          const day = byDate.get(key);
+          if (day) cell.append(dayChoice(day));
+          else {
+            cell.className = 'asc-unavailable';
+            cell.append(calendarDate.format(new Date(key)),el('small',n>=5 ? 'Unavailable' : 'Outside range'));
+          }
+        }
+      }
+      include.append(table);
+      include.scrollTop = top;
+      include.scrollLeft = left;
+      if (focusWeek) include.querySelector('[aria-label="Week beginning ' + focusWeek + '"]')?.focus();
       selection = dates;
       if (dates.some(d=>!d.skip && usedDate(ctx.data,d.date)))
         dialog.error.textContent = 'A date is in use. Choose an unused date or untick it in the range.';
@@ -553,7 +632,11 @@ export function importRoster(ctx, date, render) {
     previousStart = from.value;
     chooseWeek();
   };
-  through.oninput = week.onchange = chooseWeek;
+  through.oninput = () => chooseWeek();
+  week.onchange = () => {
+    chooseWeek();
+    week.focus({preventScroll:true});
+  };
   chooseWeek();
   function review(model) {
     const single = model.layoutMode === 'single-week';
@@ -571,11 +654,10 @@ export function importRoster(ctx, date, render) {
     week.replaceChildren();
     if (single) week.add(new Option('Single week', 'single'));
     else {
-      week.add(new Option('Choose week', ''));
-      week.add(new Option('Odd week', 'odd'));
-      week.add(new Option('Even week', 'even'));
+      week.add(new Option('Choose', ''));
+      week.add(new Option('Odd', 'odd'));
+      week.add(new Option('Even', 'even'));
     }
-    firstWeek.hidden = false;
     const links = el('details');
     links.open = true;
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
@@ -634,7 +716,7 @@ export function importRoster(ctx, date, render) {
     clear();
     modelForDates = null;
     week.replaceChildren();
-    firstWeek.hidden = true;
+    overrides.clear();
     chooseWeek();
     clashes.replaceChildren();
     form.replaceChildren();
@@ -656,7 +738,7 @@ export function importRoster(ctx, date, render) {
           modelForDates = null;
           form.replaceChildren();
           week.replaceChildren();
-          firstWeek.hidden = true;
+          overrides.clear();
           chooseWeek();
           dialog.error.textContent = error.message;
         }

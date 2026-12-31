@@ -119,6 +119,7 @@ async function start() {
           ctx.timetableAbsences = saved.timetableAbsences;
           ctx.rosterInbox = saved.rosterInbox;
           ctx.rosterSummary = saved.rosterSummary;
+          if (saved.rosterHolidays) ctx.rosterHolidays = saved.rosterHolidays;
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];

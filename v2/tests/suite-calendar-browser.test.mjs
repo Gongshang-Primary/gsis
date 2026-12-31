@@ -425,7 +425,7 @@ test('Calendar day cells, weekly rows, date search and parent publishing retain 
 });
 
 test('Weekly centres Singapore today once and keeps manual scroll on refresh', async (t) => {
-  const year = { terms: [], lanes: ['Day'], events: [], formatting: [] };
+  const year = { terms: [], lanes: ['Day'], events: [] };
   const { page, errors } = await boot('calendar', t, { years: { 2027: year } }, 'teacher', '2027-06-15T16:30:00Z');
   const marker = page.locator('.cal-cell[aria-current="date"]');
   await marker.waitFor();
@@ -438,7 +438,7 @@ test('Weekly centres Singapore today once and keeps manual scroll on refresh', a
     const header = scroll.querySelector('thead').offsetHeight + scroll.querySelector('.sheet-scroll-top').offsetHeight;
     const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
     return {
-      orange: getComputedStyle(cell).outlineColor,
+      orange: getComputedStyle(node).outlineColor,
       x: box.left + box.width / 2 - viewport.left - (scroll.clientWidth + pinned) / 2,
       y: box.top + box.height / 2 - viewport.top - (scroll.clientHeight + header) / 2,
     };
@@ -453,6 +453,15 @@ test('Weekly centres Singapore today once and keeps manual scroll on refresh', a
   });
   assert.deepEqual(offsets, [12, 120]);
   assert.deepEqual(errors, []);
+});
+
+test('Removing Today keeps the accessible date marker without a fixed orange outline', async (t) => {
+  const year = { terms: [], lanes: ['Day'], events: [], formatting: [] };
+  const { page } = await boot('calendar', t, { years: { 2027: year } }, 'teacher', '2027-06-15T16:30:00Z');
+  const marker = page.locator('.cal-cell[aria-current="date"]');
+  assert.equal(await marker.locator('strong').innerText(), '16/06');
+  assert.deepEqual(await marker.evaluate(node =>
+    [node, node.closest('td')].map(element => getComputedStyle(element).outlineStyle)), ['none', 'none']);
 });
 
 test('Weekly leaves a future year selected without marking a false today', async (t) => {

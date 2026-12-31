@@ -119,6 +119,12 @@ export function panel(root, email) {
     tabs,
     tools,
     render,
+    showContent(content) {
+      table?.destroy();
+      table = null;
+      controls.replaceChildren();
+      grid.replaceChildren(content);
+    },
     destroy() {
       table?.destroy();
     },

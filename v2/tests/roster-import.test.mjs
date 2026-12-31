@@ -333,3 +333,29 @@ test('Long imports accept 36,000 lessons, reject one more and preserve the origi
   short.days[0].lessons.push(lessons[0]);
   assert.throws(()=>buildBaselines(short,staff),/5000 lessons/);
 });
+
+test('Week choices are independent of skipped holidays, partial weeks and the year boundary',()=>{
+  const days=baselineDates('2027-12-31','2028-01-17','odd',12,{'2028-01-03':'odd','2028-01-10':'even'});
+  assert.deepEqual(days.filter(d=>d.date.endsWith('31')||new Date(d.date).getUTCDay()===1),
+    [{date:'2027-12-31',week:'odd'},{date:'2028-01-03',week:'odd'},
+     {date:'2028-01-10',week:'even'},{date:'2028-01-17',week:'even'}]);
+  assert.equal(days.length,12);
+  const model=resolve({layoutMode:'odd-even',timing,odd:week('Math'),even:week('Art')});
+  const selection=days.map(day=>({...day,skip:!['2028-01-03','2028-01-17'].includes(day.date),
+    rows:baselineRows(model,day.date,day.week)}));
+  const command=baselineRangeCommand(selection,staffIds);
+  assert.deepEqual(command.weekParity,{'2028-01-03':'odd','2028-01-10':'even'});
+  assert.deepEqual(buildBaselines(command,deploy).map(d=>[d.date,d.lessons[0].subject]),
+    [['2028-01-03','Math'],['2028-01-17','Art']]);
+  assert.throws(()=>buildBaselines({...command,weekParity:{}},deploy),/2028-01-03/);
+});
+
+test('Server rejects invalid parity keys, mixed weekdays and week choices on a single week file',()=>{
+  const input=baselineRangeCommand(selection(),staffIds);
+  assert.equal(Object.hasOwn(input,'weekParity'),false);
+  for (const weekParity of [[],null,'odd',{'2099-01-06':'odd'},{'2099-01-19':'even'},
+    {'2099-01-12':'single'},{'2099-01-12':'Odd'},{'2099-01-05':'even'},{'2099-01-12':'odd'}])
+    assert.throws(()=>buildBaselines({...input,weekParity},deploy));
+  const single=baselineRangeCommand(selection('single'),staffIds);
+  assert.throws(()=>buildBaselines({...single,weekParity:{'2099-01-12':'odd'}},deploy));
+});

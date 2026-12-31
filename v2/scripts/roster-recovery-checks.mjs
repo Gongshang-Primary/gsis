@@ -102,17 +102,17 @@ function plans(table,data) {
   const saved = table('roster_baselines');
   check(baselines.size===saved.length);
   for (const row of saved) {
-    const {staffIds,days} = baselines.get(row.id);
+    const {staffIds,days,weekParity} = baselines.get(row.id);
     check(unique(staffIds) && days.length && unique(days.map(r=>r.date)));
     check(same(JSON.parse(row.sources),days.map(r=>({date:r.date,week:r.week,count:r.lessons.length}))));
     // Saved patterns retain dates, not the original closure list. Reconstruct
     // skipped weekdays using the original first week, even if it was all skipped.
-    const span = baselineDates(row.start,row.finish,row.week);
+    const span = baselineDates(row.start,row.finish,row.week,12,weekParity);
     const included = new Set(days.map(d=>d.date));
     const skipped = span.map(d=>d.date).filter(day=>!included.has(day));
     if (span.length===1) check(days.length===1 && !skipped.length && days[0].week===row.week);
     const input = span.length===1 ? {...days[0],staffIds} :
-      {date:row.start,through:row.finish,week:row.week,staffIds,days,skipped};
+      {date:row.start,through:row.finish,week:row.week,weekParity,staffIds,days,skipped};
     // Validate the saved lessons against their historical IDs in memory.
     // No current profiles, roles or operational timetable are required.
     buildBaselines(input,staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));

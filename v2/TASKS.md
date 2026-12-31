@@ -123,3 +123,15 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | --- | --- | --- | --- |
 | 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. Meta review is pending. [Relay setup](venue-relay/README.md) and live delivery remain open. |
 | 220 | Roster | Show Valid from and Valid till when importing a timetable. Include both dates. | 17 local import tests and 21 browser tests passed. |
+
+## Roster week selection · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 221 | Roster and Calendar | Show Monday through Sunday with Odd or Even at the left. Start known school and public holidays off. Allow Active by date and preserve each choice during Select all. | 64 local [import and recovery checks](RECOVERY-UAT.md#roster-week-selection) and 22 Roster browser tests passed. The inclusive range remains independent of Calendar. |
+
+## Calendar formatting · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 222 | Calendar | Admins can edit all eight starter rules, change colours and priority, disable rules or delete them. Preserve saved choices. | 16 Calendar service checks passed. [Browser checks](RECOVERY-UAT.md#calendar-formatting) pending. |

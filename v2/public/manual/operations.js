@@ -116,8 +116,11 @@ const calendar = {
     chapter('calendar-format', 'Use tags and display rules', admin, 'Calendar › Glossary and Conditional Formatting',
       'Make important dates easier to recognise without changing the event title.', [
         'Open Glossary and use Add Tag to define a tag for the selected year. Apply it to the intended events.',
-        'Open Conditional Formatting. Use Add Rule to set the matching conditions and appearance, then choose Apply Rule.',
-        'Check the rule order and review a matching and a nonmatching date in the calendar. Save the draft.'
+        'Open Conditional Formatting. You can edit every rule, including Today, PSLE, Holiday (both School and Public), Celebrations, Home-Based Learning, Protect Time, Weekend and Ramadan.',
+        'Choose Edit on a rule or select Add Rule. Set the rule name and match type. Add notes if needed. Choose at least one colour for Fill, Text or Border and check the sample. To pause a rule, clear Active. Choose Apply Rule, then Save at the top.',
+        'When two rules set the same colour, the higher rule takes priority. Drag a rule or use the arrows. Choose Reset order to discard the move. Save Priority Order shares the new order with editors immediately. If asked to save all Calendar edits, check the listed years. Choose Save all changes only when those edits are ready.',
+        'For Ramadan, check Ramadan dates for the selected year. Review a matching date and a date outside the range.',
+        'To remove a rule, choose Delete, confirm and select Save at the top. Check the calendar before publishing. Removing a rule leaves the events in place.'
       ], ['A colour is a display aid. Always read the event title and audience before publishing.']),
     chapter('parent-calendar', 'Prepare an event for parents', 'Parent Calendar, Power User or Admin', 'Calendar › Parent publishing',
       'The Parent Calendar role can choose the parent audience and write the parent text. Main event details stay with the school calendar editors.', [
@@ -209,12 +212,14 @@ const roster = {
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
         'Choose Import aSc. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
-        'Under Weekdays to import, check the selected count. Each weekday has a checkbox, even for a single day. Weekends are skipped. Use Select all or Clear all for the range. The school calendar does not restrict this range. You can include a weekday holiday for testing. Untick dates marked In use and any closures you want to skip.',
-        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. First week appears after Roster reads the timetable. For alternating weeks, choose the week that contains the start date, even if you skipped every date in that week.',
+        'Under Weekdays to import, read each row from Monday to Sunday. Saturday and Sunday show Unavailable because the Teachers Summary covers weekdays. Leave dates marked In use unticked.',
+        'Check each School holiday and Public holiday. Roster leaves these dates off when it recognises them in the published staff Calendar. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
+        'Select all ticks ordinary weekdays and keeps your holiday choices. Clear all unticks every date. Check the selected count.',
+        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
         'Choose Review dates to return to Timetable validity. Changing a clash in the same file keeps your teacher links. Choosing a file again starts a new review.',
         'Choose Preview lessons. Check the included and skipped dates, periods, classes, venues and teachers. After any change, preview again. Tick the review box and select Save timetable.'
-      ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'If no dates are selected, Preview lessons returns focus to the first weekday checkbox. Select at least one available weekday.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'The week changes each Monday, even when a week is skipped. For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
+      ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'If no dates are selected, Preview lessons returns focus to the first weekday checkbox. Select at least one available weekday.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
       'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
         'As Admin, choose Reuse saved timetable. Select the original, Start date, Through date and First week. Reuse covers up to two weeks per save.',

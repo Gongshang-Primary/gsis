@@ -161,3 +161,21 @@ Local Calendar tests passed 79 service checks and seven move checks. At 1920 × 
 2. SRC 220. In Roster, choose Import aSc and check Valid from and Valid till. Set a single weekday for both dates. Verify one selectable weekday. Extend the range and check both boundaries before cancelling.
 
 On 1 January 2027, Meta accepted gsis_venue_approval_v1 for review with the heading “Booking request”. Status was pending. All 12 local email checks passed with test doubles, including an ambiguous requester, a changed assignment, duplicate claims and an invalid link. No message was sent. Roster import passed 17 local tests and 21 browser tests.
+
+## Roster week selection
+
+1. SRC 221. Open Import aSc. Check weekday boundaries, a partial first week and a single day. Week precedes Monday. Sunday ends the row. Weekend cells show Unavailable.
+2. Use an alternating test workbook. Set the first week to Even, skip one row entirely and change a later row. Compare preview and saved lessons with the chosen weeks.
+3. Include a school holiday and a public holiday from the published staff Calendar. Both start off. Select all leaves them off. Tick Active for just one, repeat Select all and confirm only that holiday stays active. Clear all removes every tick.
+4. Check a missing Calendar, a hidden event and a year boundary. Keep the range editable and review the dates manually. Test an occupied date in a disposable timetable and verify existing records remain unchanged.
+
+Local checks passed all 64 tests across baseline storage, timetable import, holiday detection and offline recovery. These include week selection after a skipped week. All 22 Roster browser tests passed.
+
+## Calendar formatting
+
+1. SRC 222. Use a disposable planning year. Check that Today, PSLE, Holiday, Celebrations, Home-Based Learning, Protect Time, Weekend and Ramadan each offer Edit and Delete. Test changes to name, match, colours and Active. Reload and check the results.
+2. Match two rules to the same date. Give them different fill colours and set text colour on only one. Move a rule with the arrows and reset the order. Repeat by dragging. With an unsaved Calendar edit, choose Save Priority Order. Cancel first and check the pending edits. Then confirm and reload to check both changes. Check each colour separately.
+3. Delete a starter rule and reload. Check that the rule stays deleted and the event remains. Verify previously saved custom rules and a year with former system rules. Check that a reader cannot save a change.
+4. Compare the draft and published staff views. Changing presentation alone must leave audience, Roster holiday detection and approval state intact.
+
+All 16 Calendar service checks passed locally. The Roster and Calendar guide chapters passed at 320 and 1366 pixels.

@@ -1,5 +1,5 @@
 import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
-import { snapshot, systemRules } from '../public/suite-calendar-policy.js';
+import { defaultTags, snapshot, systemRules } from '../public/suite-calendar-policy.js';
 import { seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
 
@@ -39,7 +39,8 @@ export function list(rows, max) {
 
 const record = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const system = new Map(systemRules().map((rule) => [rule.id, rule]));
+const suggestedTags = new Set(defaultTags.map(tag => tag.toLowerCase()));
+const defaultIds = new Set(systemRules().map((rule) => rule.id));
 
 function keysOnly(row, keys, label) {
   check(record(row) && Object.keys(row).every((key) => keys.includes(key)), 'Invalid ' + label + '.');
@@ -112,19 +113,12 @@ function validateFormatting(year, entry, prior, checkTag) {
   const previous = new Map((prior?.formatting || []).map((rule) => [rule.id, rule]));
   const ids = new Set();
   for (const row of formatting) {
-    keysOnly(row, ['id', 'type', 'value', 'fill', 'text', 'border', 'active', 'notes'], 'formatting rule');
+    keysOnly(row, ['id', 'name', 'type', 'value', 'fill', 'text', 'border', 'active', 'notes'], 'formatting rule');
     const { id, type, value } = row;
     check(!ids.has(id), 'Each formatting rule needs a unique identifier.');
     ids.add(id);
-    const locked = system.get(id);
-    if (locked) {
-      check(
-        Object.keys(locked).every((key) => row[key] === locked[key]),
-        'System formatting rules can only be reordered.',
-      );
-      continue;
-    }
-    check(uuid(id) && typeof row.active === 'boolean', 'Invalid formatting rule.');
+    check((uuid(id) || defaultIds.has(id)) && typeof row.active === 'boolean', 'Invalid formatting rule.');
+    if (row.name !== undefined) text(row.name, 100);
     text(row.notes, 500, true);
     const colours = [row.fill, row.text, row.border];
     check(
@@ -135,7 +129,10 @@ function validateFormatting(year, entry, prior, checkTag) {
     const old = previous.get(id);
     switch (type) {
       case 'tag':
-        checkTag(value, old?.type === 'tag' ? old.value : undefined);
+        // Suggested tags may be formatted before the year's glossary is
+        // populated. Event assignment still requires an active glossary tag.
+        if (!suggestedTags.has(text(value, 20).toLowerCase()))
+          checkTag(value, old?.type === 'tag' ? old.value : undefined);
         break;
       case 'lane':
         check(lanes.includes(value), 'Select an existing category for this formatting rule.');
@@ -149,17 +146,15 @@ function validateFormatting(year, entry, prior, checkTag) {
         validRange(year, parts[0], parts[1]);
         break;
       }
+      case 'today':
+      case 'ramadan':
       case 'weekend':
-        check(value === '', 'Weekend rules do not take a value.');
+        check(value === '', 'This rule does not take a value.');
         break;
       default:
         throw Error('Choose a supported formatting rule.');
     }
   }
-  check(
-    [...system.keys()].every((id) => ids.has(id)),
-    'System formatting rules cannot be deleted.',
-  );
 }
 
 function validateSeries(year, events) {
