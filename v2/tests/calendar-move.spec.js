@@ -192,7 +192,8 @@ test('Events and Weekly stage drops without a network save, including the keyboa
   expect(await events()).toHaveLength(2);
   await expect(page.locator(cell('06') + ' .cal-event')).toHaveCount(1);
   await expect(page.locator(cell('11') + ' .cal-event')).toHaveCount(1);
-  await page.locator(cell('11') + ' .cal-move').press('Enter');
+  await expect(page.locator('.cal-move')).toHaveCount(0);
+  await page.locator(cell('11') + ' .cal-event').press('Alt+m');
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Action').selectOption('Copy');
   await dialog.getByLabel('Date').fill('2027-01-20');

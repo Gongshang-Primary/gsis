@@ -102,3 +102,17 @@ The overnight review runs through 07:00. The production baseline is PR 342, buil
 | 214 | OVERLORD and STARLORD | Preview the selected device picture in Add asset and Edit asset. Require a thumbnail when adding a model. | Six browser and 101 targeted service checks passed locally. The original HP Acad Laptop image matches. Test bookings displayed the custom image in current and past views. |
 
 See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance evidence](RECOVERY-UAT.md#booking-and-navigation-review). These entries do not establish deployment or school approval.
+
+## Venues review · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 215 | Venues | Admins assign current Power Users to rooms. Owners decide only assigned requests. Delete unused local rooms while preserving cancelled and declined history. | Local role, privacy and deletion checks passed. Confirm account assignments before school use. |
+| 216 | Venues, Deploy and Roster | Use published rooms and applied timetable periods. Allow ordinary bookings for school staff. Require decisions for special rooms and later dates in weekly series. | [Local acceptance checks](RECOVERY-UAT.md#venues-review) passed. Email and WhatsApp delivery need separate verification. |
+
+## Calendar weekly view · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 217 | Calendar | Show more events at 1920 × 1080 with regular weight titles. Remove the weekly arrow control. Support dragging with a mouse, holding and dragging on touch, and keyboard access. | [Check the guide and gestures](RECOVERY-UAT.md#calendar-weekly-view). |
+| 218 | Calendar | Orange PG marks an event cloned to Parent Calendar. Omit PG on staff only and hidden events. | The owner clarified the meaning. Check both audience settings against Parent view. |

@@ -79,6 +79,67 @@ export function matchingDays(days, query) {
   });
 }
 
+// Keep ordinary swipes available to the scrollable year. Only a deliberate
+// stationary hold followed by movement can open a proposed touch drop.
+function weeklyTouch(node, propose) {
+  let hold, target;
+  function cancel() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold.card.draggable = true;
+    hold.card.classList.remove('cal-held');
+    if (target) {
+      target.classList.remove('cal-target');
+      delete target.dataset.dropAction;
+    }
+    hold = target = null;
+  }
+  node.ontouchstart = (e) => {
+    cancel();
+    const card = e.target.closest('button.cal-event');
+    if (!card || e.touches.length !== 1) return;
+    card.draggable = false; // Do not race the browser's own long-press drag.
+    hold = { card, start: e.touches[0] };
+    hold.timer = setTimeout(() => {
+      hold.armed = true;
+      card.classList.add('cal-held');
+    }, 500);
+  };
+  node.oncontextmenu = (e) => {
+    if (hold) e.preventDefault();
+  };
+  node.ontouchcancel = cancel;
+  node.addEventListener('touchmove', (e) => {
+    if (!hold) return;
+    if (e.touches.length !== 1 || !e.cancelable) return cancel();
+    const { clientX: x, clientY: y } = e.touches[0];
+    const moved = Math.hypot(x - hold.start.clientX, y - hold.start.clientY) > 8;
+    if (!hold.armed) {
+      if (moved) cancel();
+      return;
+    }
+    e.preventDefault();
+    if (target) {
+      target.classList.remove('cal-target');
+      delete target.dataset.dropAction;
+    }
+    const td = moved && document.elementFromPoint(x, y)?.closest('td');
+    target = td && node.contains(td) && td.firstElementChild?.dataset.date ? td : null;
+    if (target) {
+      target.dataset.dropAction = 'Move or copy';
+      target.classList.add('cal-target');
+    }
+  }, { passive: false });
+  node.ontouchend = (e) => {
+    if (!hold) return;
+    const { card, armed } = hold;
+    const destination = target?.firstElementChild;
+    if (armed) e.preventDefault();
+    cancel();
+    if (destination && !destination.contains(card)) propose(card, destination.dataset);
+  };
+}
+
 export function calendarGrid({
   board,
   year,
@@ -105,6 +166,7 @@ export function calendarGrid({
     return box;
   };
 
+  const touchSources = new WeakMap();
   let dragged, highlight, patch;
   function clearTarget() {
     if (!highlight) return;
@@ -143,6 +205,11 @@ export function calendarGrid({
       if (node.tHead.querySelector('th.sheet-filtered, th[aria-sort]')) refresh();
       return true;
     };
+
+    if (weekly) weeklyTouch(node, (card, destination) => {
+      const { event, origin } = touchSources.get(card);
+      onDrop(event, null, patch, dropLocation(event, origin, destination, false));
+    });
 
     // Delegate to the table so the unused height below a short cell also accepts drops.
     const destination = (e) => {
@@ -202,6 +269,17 @@ export function calendarGrid({
         card.setAttribute('aria-label', 'Edit');
         const edit = event.seriesId ? 'Recurring event · Edit this occurrence or the entire series' : 'Edit ' + event.title;
         card.title = edit + ' · Drag to move · Ctrl or Option + drag to copy';
+        if (weekly) {
+          touchSources.set(card, { event, origin: { date: day.id, shift } });
+          card.title += ' · Hold then drag on touch · Alt+M for move or copy';
+          card.setAttribute('aria-keyshortcuts', 'Alt+M');
+          card.onkeydown = (e) => {
+            if (e.altKey && e.code === 'KeyM' && !e.repeat) {
+              e.preventDefault();
+              onDrop(event, null, patch);
+            }
+          };
+        }
         card.setAttribute('aria-description', card.title);
         card.draggable = true;
         card.ondragstart = (e) => {
@@ -211,20 +289,29 @@ export function calendarGrid({
         };
         card.ondragend = finishDrag;
       }
-      if (weekly)
-        card.append(el('small', [event.lane, shiftLabel(current, event)].filter(Boolean).join(' · ')));
-      if (editor && event.hidden) card.append(el('small', 'Hidden from publication'));
-      card.append(el('b', format.label(event)));
-      format.event(card, event);
       const progress =
         event.start === event.end
           ? ''
           : 1 + daysBetween(event.start, day.id) + '/' + (1 + daysBetween(event.start, event.end));
       const details = [time(event), event.venue, progress].filter(Boolean);
-      if (details.length) card.append(el('small', details.join(' · ')));
+      if (weekly) {
+        const heading = el('small', [event.lane, shiftLabel(current, event), ...details].filter(Boolean).join(' · '));
+        if (!event.hidden && event.audience === 'Staff and parents') {
+          const pg = el('span', 'PG', 'cal-pg');
+          pg.title = 'Included in Parent view';
+          pg.setAttribute('aria-label', pg.title);
+          heading.prepend(pg);
+          if (editor) card.setAttribute('aria-description', card.title + ' · ' + pg.title);
+        }
+        card.append(heading);
+      }
+      if (editor && event.hidden) card.append(el('small', 'Hidden from publication'));
+      card.append(el(weekly ? 'span' : 'b', format.label(event)));
+      format.event(card, event);
+      if (!weekly && details.length) card.append(el('small', details.join(' · ')));
       const notes = editor && !weekly && eventNotes(event);
       if (notes) card.append(el('small', notes, 'cal-mobile'));
-      if (editor) {
+      if (editor && !weekly) {
         const wrap = el('div', null, 'cal-card');
         const move = button('↔', () => onDrop(event, null, patch), 'cal-move');
         move.title = 'Move or copy ' + event.title;
