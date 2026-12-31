@@ -262,6 +262,7 @@ header:has(#rosterHome) button:hover:enabled {
   background: #f0f6fc;
 }
 .roster-online .home .function-tile {
+  position: relative;
   white-space: normal;
   color: #294b65;
   font-weight: 400;
@@ -417,7 +418,24 @@ body:has(#rosterHome) button.primary:hover:enabled {
 }
 .roster-online .function-title { font-size: 18px; line-height: 1.25; }
 .roster-online .function-description { font-size: 14px; }
-.roster-online .home .function-tile:focus-visible {
+.roster-online .home button.function-title,
+.roster-online .home button.function-title:hover:enabled {
+  position: static;
+  text-align: left;
+  white-space: normal;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 400;
+}
+.roster-online .home .function-title::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.roster-online .home .function-tile:has(:focus-visible) {
   outline: 3px solid #0873da;
   outline-offset: -2px;
 }

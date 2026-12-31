@@ -82,7 +82,7 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
       await expect(dialog).toHaveCount(0);
     }
     await page.goto(origin + '/v2/lord/');
-    await click('Book Devices');
+    await click('Book Devices Reserve a cart for a class or student group');
     await label('Quantity requested').fill('4');
     await label('Class / TG or activity (public)').fill('Practice group');
     await label('Subject (public)').fill('Science');
@@ -100,13 +100,13 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
     await click('Save booking changes');
     await expect(page.locator('.sheet-grid')).toContainText('Mathematics');
     await page.goto(origin + '/v2/lord/');
-    await click('Collect Devices');
+    await click('Collect Devices Declare collection against an existing booking');
     await click('Collect', mine.filter({ hasText: 'Alpha' }));
     await photo(dialog);
     await click('Collect', dialog);
     await expect(dialog).toHaveCount(0);
     await click('Home');
-    await click('Return Devices');
+    await click('Return Devices Complete a device return declaration');
     await click('Return', mine.filter({ hasText: 'Alpha' }));
     await placement();
     await photo(dialog);
@@ -134,7 +134,7 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
     await click('Confirm return', form);
     await expect(page.getByRole('heading', { name: 'Return recorded' })).toBeVisible();
     await page.goto(origin + '/v2/lord/');
-    await click('Manage Bookings');
+    await click('Manage Bookings View or cancel your own bookings');
     await expect(mine.filter({ hasText: 'Returned' })).toHaveCount(2);
     expect(errors).toEqual([]);
   } finally {

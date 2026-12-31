@@ -60,7 +60,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   await click('Events');
   const initial = await state();
   await fill('Find date', '04/01');
-  await click('Planning note 2027-01-04');
+  await click('Add note · Planning note 2027-01-04');
   await fill('Planning note', 'School note');
   await click('Apply note');
   assert.equal((await state()).years[2027].events.length, 0);
@@ -97,7 +97,7 @@ test('Daily notes save independently and split shifts preserve one event across 
   const saved = await state();
   validate(saved, initial, { role: 'admin' });
   const staff = view(saved, { role: 'user', email: 'staff@gsps.edu.sg' });
-  await click('Planning note 2027-01-04');
+  await click('School note · Planning note 2027-01-04');
   await fill('Planning note', '');
   await click('Apply note');
   assert.equal((await state()).years[2027].dayNotes['2027-01-04'], undefined);

@@ -115,7 +115,7 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Events');
   const day = year + '-01-02';
   const note = 'Planning note ' + day;
-  await click(note);
+  await click('Add note · ' + note);
   await field(page, 'Planning note').fill('Staff reminder');
   await save(page, 'Apply note');
   await click('Add · ' + day + ' · After School · PM(ii)');
@@ -131,7 +131,7 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await page.reload();
   await click('Events');
   await selectedYear(page).selectOption(year);
-  await expect(button(page, note)).toHaveText('Staff reminder');
+  await expect(button(page, 'Staff reminder · ' + note)).toHaveText('Staff reminder');
   const cards = page.locator('.cal-event').filter({ hasText: '[CCA] Football' });
   await expect(cards.first()).toHaveCSS('background-color', 'rgb(171, 205, 239)');
   await click('Weekly view');

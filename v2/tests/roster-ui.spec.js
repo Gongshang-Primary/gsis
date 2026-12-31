@@ -85,10 +85,15 @@ test('teacher opens a direct peer request on a phone and can search permitted ta
   await expect(page.locator('tbody')).toContainText('3A P4');
   await expect(page.getByRole('button',{name:'Accept',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Home',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Report Absence',exact:true})).toBeVisible();
+  const report = page.getByRole('button',{name:'Report Absence',exact:true});
+  await expect(report).toBeVisible();
+  await expect(report).toHaveAccessibleDescription('Choose dates and periods');
   await expect(page.getByRole('button',{name:'Custom Notifications'})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Assign Relief'})).toHaveCount(0);
   const search = page.getByRole('searchbox',{name:'Find a Roster task'});
+  await search.fill('missingtaskzzz');
+  await expect(page.getByText('No matching tasks.')).toBeVisible();
+  await expect(page.locator('.function-divider')).toBeHidden();
   await search.fill('my duties');
   await expect(page.locator('.function-tile:visible')).toHaveCount(1);
   await search.press('Enter');

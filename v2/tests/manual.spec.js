@@ -208,6 +208,11 @@ test('Local Worker serves the workspace and online guide including the installed
   await expect(page.locator('main mark').first()).toBeVisible();
   await page.locator('main .directory a').first().click();
   await expect(page.locator('#contents [aria-current]')).toHaveCount(1);
+  for (const term of ['T_i', 'R_{i}', 'Wᵢ', 'SIUE']) {
+    await page.getByRole('searchbox').fill(term);
+    await expect(page.locator('main .directory a').first()).toHaveAttribute('href','#roster/relief-budget');
+    await expect(page.locator('main mark').first()).toBeVisible();
+  }
   await page.getByRole('searchbox').fill('SMC on duty');
   const duty = page.locator('main .directory a[href="#roster/duty-roster"]');
   await expect(duty).toBeVisible();

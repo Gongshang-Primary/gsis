@@ -36,6 +36,41 @@ function table(host,headers,label) {
   return grid.createTBody();
 }
 
+// A lesson with several teachers occupies its class and room once. Class / TG
+// and room are free text. Matching labels need review, not a save restriction.
+function reviewOverlaps(host,lessons) {
+  const slots = new Map();
+  for (const lesson of lessons) {
+    if (lesson.suspended) continue;
+    const numbers = periods(lesson.periods);
+    for (const [kind,value] of [['Class / TG',lesson.className],['Room',lesson.venue]]) {
+      const label = value?.trim().replace(/\s+/g,' ');
+      if (!label) continue;
+      for (const period of numbers) {
+        const key = JSON.stringify([period,kind,label.toLowerCase()]);
+        if (!slots.has(key)) slots.set(key,{period,kind,label,rows:[]});
+        slots.get(key).rows.push(lesson);
+      }
+    }
+  }
+  const overlaps = [...slots.values()].filter(item=>item.rows.length>1).sort((a,b)=>a.period-b.period);
+  if (!overlaps.length) return;
+  const review = el('details');
+  review.open = true;
+  review.append(el('summary','Possible overlaps · '+overlaps.length),
+    el('p','Check these lessons. Team teaching, split groups and combined classes can share a period. You can continue if the overlap is intended.'));
+  const body = table(review,['Period','Check','Lessons'],'Possible overlaps');
+  for (const {period,kind,label,rows} of overlaps) {
+    const line = body.insertRow();
+    line.append(el('td','P'+period),el('td',kind+' · '+label));
+    const descriptions = el('td');
+    for (const item of rows)
+      descriptions.append(el('div',[item.className,item.subject,item.venue].filter(Boolean).join(' · ')));
+    line.append(descriptions);
+  }
+  host.append(review);
+}
+
 function comparison(host,before,after,names,title) {
   const delta = differences(before,after);
   host.append(el('h3',title + ' · ' + delta.length));
@@ -405,6 +440,7 @@ export function sharedStapler(ui,ctx,date,render) {
     const d=dialog('Apply to Roster');
     const changes=el('div');
     const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+    reviewOverlaps(changes,state.lessons);
     comparison(changes,state.operational,state.lessons,labels,'Changes to Roster');
     d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
       '? Existing absences stay. Staff publication stays separate.'),
@@ -530,6 +566,7 @@ export function sharedStapler(ui,ctx,date,render) {
     host.append(tabs);
     if (view.tab === 'Changes') {
       const proposed = checked || lessons;
+      reviewOverlaps(host,proposed);
       if (changed()) comparison(host,state.lessons,proposed,names,'Changes to the saved plan');
       comparison(host,state.startLessons,proposed,names,'Changes since day start');
       if (state.canApply) {

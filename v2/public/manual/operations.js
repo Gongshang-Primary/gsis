@@ -62,7 +62,7 @@ const calendar = {
   chapters: [
     chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Weekly view',
       'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
-        'Check Calendar year. In Weekly view, set Week containing or use the week arrows. Select Today to return to the current date.',
+        'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore.',
         'Choose Print / Save PDF to print the weekly view. Check the Monday and Sunday dates in the preview.',
         'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
@@ -284,7 +284,8 @@ const roster = {
         'Select the target date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
         'Choose Start blank to use the staff list without lessons. Choose Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
         'For an existing plan choose Start editing. Use Add lesson or select an existing lesson. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
-        'Check Teachers and Classes. Use Changes to compare your draft. Choose Preview draft, then Save draft. Use Finish editing when ready to hand over.'
+        'Check Teachers and Classes. Use Changes or Preview draft to review possible overlaps. A repeated class, TG or room label in the same period may be intentional for team teaching, split groups or combined classes. Suspended lessons are excluded. Check different spellings and combined labels yourself.',
+        'Correct unintended overlaps. Choose Preview draft, then Save draft. The overlap list is advisory. Use Finish editing when ready to hand over.'
       ], ['Only one editor holds the date at a time. If access expires, refresh and compare the saved version before reapplying any local work.', 'If no staff list is available, ask the duty officer to prepare the date or check the published Deploy plan.']),
     chapter('stapler-review', 'Confirm, apply or recover a day plan', 'Approved planner and duty team', 'Roster › Shared STAPLER › Changes and History',
       'Confirmation records the agreed plan. Applying it changes the working Roster. The duty team publishes staff assignments separately.', [

@@ -11,7 +11,7 @@ const duty = {email:'sponsor@gsps.edu.sg',role:'user'};
 const admin = {email:'admin@gsps.edu.sg',role:'admin'};
 
 // Use the real planning transactions. No network requests leave the fixture.
-function school() {
+function school(extraLessons=[]) {
   const db = new DatabaseSync(':memory:');
   const sql = {exec(q,...values) {
     const rows = db.prepare(q).all(...values);
@@ -22,7 +22,7 @@ function school() {
   db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   const day = emptyDay(date);
   day.staff = ['Alex','Beta'].map(name=>({id:'private_'+name,name,group:'EO',quota:'5',available:'0-16'}));
-  day.lessons = [{id:'m',className:'4A',subject:'Math',periods:'0',venue:'Room',teachers:['private_Alex']}];
+  day.lessons = [{id:'m',className:'4A',subject:'Math',periods:'0',venue:'Room',teachers:['private_Alex']},...extraLessons];
   writeRoster(sql,{days:{[date]:day},onDuty:{[date]:[duty.email]},runs:[],published:{}});
   function request(user,action,body) {
     db.exec('BEGIN');
@@ -243,6 +243,59 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     await expect(second.locator('main')).toContainText('Coding');
     await expect(second.locator('main')).not.toContainText('Confirmed v2');
     expect(Object.keys(model.read().days)).toEqual([date]);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Shared STAPLER reviews matching class and room periods without blocking a shared lesson',async ({page})=>{
+  const model = school();
+  try {
+    const editor = await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.click('Add lesson');
+    const panel = page.getByRole('dialog');
+    await panel.getByLabel('Add teacher').selectOption({label:'Beta'});
+    await panel.getByLabel('Class / TG').fill('4a');
+    await panel.getByLabel('Subject').fill('Science');
+    await panel.getByLabel('Venue').fill('room');
+    await panel.getByLabel('Periods').fill('0-2,4');
+    await editor.accept('Update draft');
+    await editor.click('Preview draft');
+    const review = page.getByRole('table',{name:'Possible overlaps'});
+    await expect(review.getByRole('row')).toHaveCount(3);
+    await expect(review).toContainText('Class / TG · 4A');
+    await expect(review).toContainText('Room · Room');
+    await expect(review).toContainText('P0');
+    await expect(review).not.toContainText('P1');
+    await editor.click('Undo');
+    await expect(review).toHaveCount(0);
+    await editor.click('Redo');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Confirm plan');
+    await editor.accept('Confirm plan');
+    await editor.click('Apply to Roster');
+    await expect(panel.getByRole('table',{name:'Possible overlaps'})).toBeVisible();
+    await editor.accept('Apply to Roster');
+    await expect(page.locator('main')).toContainText('Applied v2');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Team teaching, suspended lessons, split groups and blank rooms do not create false overlaps',async ({page})=>{
+  const model = school([
+    {id:'team',periods:'1-2',className:'4A + 4B',subject:'PE',venue:'Hall',teachers:['private_Alex','private_Beta']},
+    {id:'paused',periods:'0',className:'4A',subject:'Art',venue:'Room',teachers:['private_Beta'],suspended:true},
+    {id:'one',periods:'3',className:'4A G1',subject:'EL',venue:'',teachers:['private_Alex']},
+    {id:'two',periods:'3',className:'4A G2',subject:'EL',venue:'',teachers:['private_Beta']},
+  ]);
+  try {
+    const editor = await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Art');
+    await editor.click('Preview draft');
+    await expect(page.getByRole('button',{name:'Save draft'})).toBeVisible();
+    await expect(page.getByRole('table',{name:'Possible overlaps'})).toHaveCount(0);
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });

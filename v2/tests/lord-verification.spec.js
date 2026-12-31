@@ -32,7 +32,7 @@ test('An unverified close stays visible until an administrator reconciles custod
     await expect(page.locator('body')).not.toContainText('Private case');
     actor=f.email;
     await page.goto('/v2/lord/');
-    await click('Manage Bookings');
+    await click('Manage Bookings View or cancel your own bookings');
     await expect(page.locator('.loan-record')).toContainText('Awaiting physical check');
     await expect(page.locator('.loan-record')).toContainText('Headphones × 2');
     actor='fixture-power@gsps.edu.sg';

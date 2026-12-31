@@ -4,16 +4,16 @@
 
 | Source | Owner | Acceptance | State |
 | --- | --- | --- | --- |
-| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot verification pending |
-| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot verification pending |
-| 196 | Equipment | Show device type under each booking row label. | Live · Dot verification pending |
-| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Dot verification pending |
-| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Dot verification pending |
-| 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Dot verification pending |
-| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Dot verification pending |
-| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Dot verification pending |
-| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot verification pending |
-| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Dot verification pending |
+| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Live · Dot blocked by prior Deploy instruction |
+| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Live · Dot blocked by prior Deploy instruction |
+| 196 | Equipment | Show device type under each booking row label. | Live · Dot passed all ten labels |
+| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Live · Inventory and iPad passed. Other thumbnails pending |
+| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Live · Period controls passed. Buffer checks local only |
+| 199 | Equipment | Inspect collection photos in an authorised dialog. | Live · Local only. No private photo opened |
+| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Live · Local only. Real booking skipped |
+| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Simulated only. Outside school hours |
+| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot passed both tile positions |
+| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Roster passed 15 definitions and 96 examples. Deploy pending |
 
 ## Recovery checks
 

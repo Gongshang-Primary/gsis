@@ -164,8 +164,9 @@ test('Uncertain submissions and acknowledged duties cannot be replayed in later 
   assert.equal(messages.find(m=>m.id==='b').acknowledged,true);
 });
 
-test('Instruction-only updates produce one notice. Uncertain delivery stays blocked for the same duties.',async t=>{
-  const {read,sql,preview,publish,drain,call} = fixture(t);
+async function publishInstructions(t,time) {
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2099-01-04T'+time+'+08:00')});
+  const {read,sql,preview,publish,drain,call,jobs} = fixture(t);
   publish((await preview('all')).release);
   assert.equal((await drain()).length,2);
   const rule = { id:'hall', levels:[2], classes:['2A'], periods:[1], enabled:true, text:'Meet in the hall' };
@@ -175,11 +176,29 @@ test('Instruction-only updates produce one notice. Uncertain delivery stays bloc
   assert.equal(next.messages[0].template,'conditional_relief_instruction');
   assert.match(next.messages[0].summary,/Meet in the hall/);
   publish(next.release);
+  return {preview,drain,call,jobs};
+}
+
+test('Instruction-only updates produce one notice. Uncertain delivery stays blocked for the same duties.',async t=>{
+  const {preview,drain,call} = await publishInstructions(t,'12:00:00');
   assert.equal((await drain(true)).length,1);
   const after = (await call('dailyNotices')).messages.find(m=>m.id==='a');
   assert.equal(after.status,'uncertain');
   assert.equal(after.canSend,false);
   assert.equal((await preview('all')).messages.length,0);
+});
+
+test('Instruction updates at 21:30 Singapore time wait until 05:45 and dispatch once',async t=>{
+  const {drain,jobs} = await publishInstructions(t,'21:30:00');
+  const morning = Date.parse(date+'T05:45:00+08:00');
+  assert.deepEqual(jobs().map(job=>job.dueAt),[morning]);
+  assert.deepEqual(await drain(),[]);
+  t.mock.timers.setTime(morning-1);
+  assert.deepEqual(await drain(),[]);
+  t.mock.timers.setTime(morning);
+  assert.deepEqual(await drain(),['6580000000']);
+  assert.deepEqual(await drain(),[]);
+  assert.equal(jobs().length,0);
 });
 
 test('Dispatch preferences, missing templates and shared mobiles are respected, including after preview.',async t=>{

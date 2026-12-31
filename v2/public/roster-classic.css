@@ -1,4 +1,4 @@
-:root{font:16px/1.45 system-ui,sans-serif;color:#304a5c;background:#f2f5f9;--blue:#087af0;--border:#d5dfe7;--muted:#5f7484}
+:root{font:16px/1.45 system-ui,sans-serif;color:#304a5c;background:#f2f5f9;--blue:#076dd6;--border:#d5dfe7;--muted:#5f7484}
 *{box-sizing:border-box}body{margin:0}
 .site-footer{padding:0 26px 18px;font-size:14px}.site-footer a{color:#17548b}
 header{display:flex;align-items:center;gap:12px;background:var(--blue);color:white;padding:12px 26px;flex-wrap:wrap}
@@ -18,7 +18,7 @@ fieldset{border:0;padding:0;margin:0;min-width:0}input,select{max-width:100%;bac
 label.check{display:inline-flex;flex-direction:row;align-items:center;min-height:40px;margin:4px 12px 4px 0}.wide{min-width:250px;flex:1}
 .hint{font-size:14px;color:var(--muted);margin:8px 0 12px}.banner{padding:10px 14px;background:#e9f2fb;border-radius:5px}
 .page-heading,.list-heading{display:flex;gap:12px;align-items:center;justify-content:space-between}.page-heading{justify-content:flex-start}.page-heading h2{margin:8px 0}
-.access-label{font-size:11px;letter-spacing:.06em;color:#657b8b;background:#f0f4f7;padding:3px 7px;border-radius:3px;width:max-content}
+.access-label{font-size:11px;letter-spacing:.06em;color:#506578;background:#f0f4f7;padding:3px 7px;border-radius:3px;width:max-content}
 .home{background:white;max-width:1420px;margin:0 auto;padding:24px 28px 40px;min-height:420px}
 .home h2{font-size:22px;margin-bottom:4px}.home-note{color:var(--muted);font-size:14px;margin:0 0 22px}
 .function-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
