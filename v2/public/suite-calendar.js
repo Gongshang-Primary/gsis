@@ -918,6 +918,7 @@ export function mount(root, ctx) {
     if (editor && !parents && !published && (admin || years[year])) {
       // Keep the original editor workbook schema for full exports and
       // imports. Export Visible follows the displayed table without notes.
+      options.exportHint = 'Export All includes any private planning notes from earlier versions. Export Visible omits those notes.';
       options.columns = columns.map(([key, label, , value]) => ({
         key, label, value: key === 'notes' ? eventNotes : value || ((row) => row[key] ?? ''),
       }));

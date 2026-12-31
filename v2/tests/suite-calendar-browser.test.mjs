@@ -142,6 +142,9 @@ test('Calendar hides legacy generator notes in the grid, list and editor', async
   for (const scope of ['Export All', 'Export Visible']) {
     const pending = page.waitForEvent('download');
     await click('Export Excel');
+    const options = page.getByRole('dialog');
+    assert.match(await options.innerText(), /Export All includes any private planning notes from earlier versions\. Export Visible omits those notes\./);
+    assert.doesNotMatch(await options.innerText(), /Bring folders/);
     await click(scope);
     const book = new Excel.Workbook();
     await book.xlsx.readFile(await (await pending).path());

@@ -172,10 +172,11 @@ function compareRows(name, cols, rows, matrix) {
   previewScroll(box, table);
 }
 
-export function excelExport({ name, rows, columns, sheet, rowIds = false, exportLabel = 'Export Excel' }) {
+export function excelExport({ name, rows, columns, sheet, rowIds = false, exportLabel = 'Export Excel', exportHint }) {
   const cols = columns.filter((c) => c.value);
   return button(exportLabel, () => {
     const m = modal(name + ' · Export Excel');
+    if (exportHint) m.add(el('p', exportHint));
     function exportChoice(label, visible, blank = false) {
       m.add(
         button(label, async () => {
@@ -206,6 +207,7 @@ export function excelButtons({
   validate,
   onImport,
   hint,
+  exportHint,
   applyLabel,
   previewText,
   previewRow,
@@ -214,7 +216,7 @@ export function excelButtons({
   allowReplace = false,
 }) {
   const cols = columns.filter((c) => c.value);
-  const exportButton = excelExport({ name, rows, columns, sheet, rowIds });
+  const exportButton = excelExport({ name, rows, columns, sheet, rowIds, exportHint });
   const importButton = button('Import Excel', () => {
     const m = modal(name + ' · Import Excel');
     if (!onImport)
