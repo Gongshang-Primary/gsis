@@ -256,7 +256,8 @@ async function checkHelper(t, role) {
     const before = { ...event, summary: 'Old title' };
     if (operation === 'preview') return {
       name: target, reviewId: 'review' + calls.length,
-      rows: [{ action: 'Create', event }, { action: 'Remove', before, event: before }],
+      rows: [{ action: 'Create', event }, { action: 'Remove', before, event: before },
+        { action:'Review managed match', before, event }],
     };
     if (target === 'school') throw Error('Review expired.');
     return { count: 1, completed: 1 };
@@ -340,6 +341,9 @@ async function checkHelper(t, role) {
   await click('Review school calendar');
   await confirmation.check();
   await page.getByLabel(/Include removal/).check();
+  assert.match(await page.locator('dialog').innerText(), /Sync leaves this match untouched/);
+  assert.equal(await page.locator('dialog tbody tr').count(), 3);
+  assert.equal(await page.getByRole('combobox', {name:/^Sync selection/}).locator('option').count(), 3);
   await confirmation.check();
   await page.getByRole('combobox', { name: /^Sync selection/ }).selectOption('1');
   assert.equal(await page.locator('dialog tbody tr').count(), 1);
@@ -1063,6 +1067,35 @@ test('Venue picker filters room codes and names and preserves custom locations a
   await box(/Science Lab/).click();
   assert.equal(await field('Venue').inputValue(), 'A'.repeat(160));
   assert.equal(await box(/Science Lab/).isChecked(), false);
+  assert.deepEqual(errors, []);
+});
+
+test('Phone venue search keeps choices visible when the keyboard reduces the viewport', async t => {
+  const rooms = Array.from({length:30}, (_,i) => ({unit:'B1-' + i, name:'Room ' + i}));
+  const {page, click, errors} = await boot('calendar', t, roleCalendar(), 'admin', undefined, true, rooms);
+  await calendarView(page, 'Events');
+  for (const [width, height] of [[390,844],[320,680]]) {
+    await page.setViewportSize({width, height});
+    await click('Add event');
+    await page.getByRole('button', {name:'Choose venues'}).tap();
+    // Simulate the keyboard before interacting with the results. A Playwright
+    // click or fill would scroll the control into view and conceal the defect.
+    await page.setViewportSize({width, height:height - 298});
+    const state = await page.locator('.cal-venue-options').evaluate(panel => {
+      const dialog = panel.closest('dialog').getBoundingClientRect();
+      const search = panel.querySelector('input').getBoundingClientRect();
+      const list = panel.querySelector('.cal-venue-list').getBoundingClientRect();
+      const field = panel.previousElementSibling;
+      return {
+        focused: document.activeElement === panel.querySelector('input'),
+        inline: field.querySelector('input').getBoundingClientRect().right <=
+          field.querySelector('button').getBoundingClientRect().left,
+        visible: search.top >= dialog.top && list.bottom <= dialog.bottom && list.height >= 44,
+      };
+    });
+    assert.deepEqual(state, {focused:true, inline:true, visible:true}, width + 'px');
+    await click('Cancel');
+  }
   assert.deepEqual(errors, []);
 });
 

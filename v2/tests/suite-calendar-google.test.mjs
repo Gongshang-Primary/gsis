@@ -225,3 +225,36 @@ test('Publishing staff descriptions keeps school and parent fields separate even
     assert.throws(()=>publish(next),/valid text/);
   }
 });
+
+for (const target of ['school', 'parent']) {
+  test(target + ' recreated event holds the old managed copy for review, even with removals enabled', () => {
+    const wanted = feed({ events: [item] }, target, 2027);
+    const old = () => ({
+      ...feed({ events: [{ ...item, id: crypto.randomUUID() }] }, target, 2027)[0], etag: 'old',
+    });
+    const prior = old();
+    prior.summary = ' ' + prior.summary.toUpperCase() + ' ';
+    prior.end = { date: '2027-03-02' };
+    const compare = remote => reviewChanges(wanted, remote, target, 2027);
+    const rows = compare([prior]);
+    assert.deepEqual(rows, [{ action: 'Review managed match', before: prior, event: wanted[0] }]);
+    assert.deepEqual(plannedChanges(rows), []);
+    assert.deepEqual(plannedChanges(rows, true), []);
+    const external = { id: 'manual', summary: wanted[0].summary, start: prior.start, etag: 'external' };
+    assert.equal(compare([external])[0].action, 'Existing external event');
+    const mixed = compare([external, prior, old()]);
+    assert.equal(mixed[0].action, 'Review managed match');
+    assert.deepEqual(plannedChanges(mixed, true), []);
+    // If another published event is moving away, review again after its update.
+    const moved = { ...prior, start: { date: '2027-03-01' } };
+    const moving = reviewChanges([...wanted, moved], [prior], target, 2027);
+    assert.deepEqual(moving.map(r => r.action), ['Review managed match', 'Update']);
+    assert.deepEqual(plannedChanges(moving, true).map(r => r.action), ['Update']);
+    assert.equal(reviewChanges([...wanted, moved], [moved], target, 2027)[0].action, 'Create');
+    const unrelated = { ...old(), start: { date: '2027-02-27' } };
+    assert.deepEqual(plannedChanges(compare([prior, unrelated]), true).map(r => r.event.id), [unrelated.id]);
+    const removed = reviewChanges([], [prior], target, 2027);
+    assert.deepEqual(plannedChanges(removed), []);
+    assert.deepEqual(plannedChanges(removed, true).map(r => r.action), ['Remove']);
+  });
+}

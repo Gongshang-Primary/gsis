@@ -165,6 +165,8 @@ const calendar = {
         'Select Test Google access to read the permission Google reports. Sync requires writer or owner access. This check sends no event changes.',
         'Choose Reconciliation dry run to compare the last publication with Google. Check the counts, then use Review to inspect differences. If a receipt is incomplete, reconcile before retrying. Repeat for the other destination.',
         'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
+        'Review managed match means a published event has the same title and start as an older GSiS event on Google, but a different ID. Compare both entries. Check whether someone recreated the event. Sync skips the matched row even when removals are on.',
+        'If the original has a separate Update that moves it to another date, check and apply that change first. Review again for the new event. To change a synced event, edit the original GSiS entry where possible. If you cannot identify the original, leave removals off and ask a Calendar Admin to check before you continue.',
         'For the staff destination, check the published Notes. For the parent destination, check Parent details. Day notes and older private planning notes stay out of both Google calendars.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
         'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',

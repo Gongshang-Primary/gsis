@@ -306,3 +306,20 @@ Local Chromium checks passed at 320, 360 and 1280 pixels. Deploy previously had 
 ## LORD header resizing
 
 Four equipment tests and eight repeats passed locally. Enlarge the header and the grid text, then immediately navigate up the booking grid with the arrow keys. Confirm the focused cell stays visible below the header. At a reduced phone height, verify the focused Subject field stays visible.
+
+## Recreated Calendar events
+
+Follow up to [SRC 237](#calendar-diagnostics). A review found that Google sync could skip creation of a newly published event while proposing removal of its only Google copy. This could happen when someone recreated the original event with a new ID and kept the title and start. Removal required the operator to enable removals.
+
+1. Use simulated School and Parent calendars. Give the previously synced event and the new publication different IDs but the same title and start.
+2. Review changes. Check that Review managed match shows the older Google entry beside the new published entry. Check the individual selection and batch with removals on and off. Neither entry should be sent or deleted.
+3. Confirm that a separate obsolete event is still eligible for deliberate removal and an unrelated new entry can still be created. Leave real Google calendars untouched.
+4. If the original event still exists and has moved, apply its separate Update. Check that a fresh preview then offers Create for the new event.
+
+Both recreated event cases failed before the fix. All 24 local comparison and Helper tests passed after it. Two browser role checks confirmed that the matched row stays out of the selection even with batch removals enabled. The simulated School and Parent destinations retained the original Google copy and description. No live sync was performed.
+
+## Venue picker with the phone keyboard
+
+Follow up to [SRC 239](#calendar-venue-selection). Tap Choose venues and reduce the viewport to represent a phone keyboard. Before scrolling or typing, check that search has focus, the arrow stays beside Venue and the room list remains visible. Repeat at 390 × 546 and 320 × 382 pixels.
+
+The original layout failed. Four local Chromium checks passed after the fix. The automated regression uses 30 rooms. A separate local test exercised the full interface with 200 simulated venues. Physical phone acceptance remains open.

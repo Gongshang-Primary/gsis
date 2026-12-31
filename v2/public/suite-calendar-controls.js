@@ -125,6 +125,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
         ' of ' +
         syncable.length +
         ' changes selected. Existing external events are preserved. All day end dates are exclusive.';
+      if (shown.some(c => c.action === 'Review managed match'))
+        state.textContent += ' A Google event has the same title and start but a different GSiS ID. Check both entries. Sync leaves this match untouched even when removals are selected.';
       const table = el('table', null, 'sheet-grid');
       const head = table.createTHead().insertRow();
       for (const title of ['Action', 'Google event now', 'Published event']) head.append(el('th', title));

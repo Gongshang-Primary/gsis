@@ -281,3 +281,27 @@ test('Diagnostics isolate local configuration, live role and reconciliation with
   for (const operation of ['configuration','access','reconcile'])
     await assert.rejects(call({operation}),/editor access/);
 });
+
+for (const target of ['school', 'parent']) {
+  test('Recreated ' + target + ' event survives review and explicit batch removal', async t => {
+    const {call, connect, writes, items, data} = example(t);
+    await connect();
+    const events = () => data().years[2025].published.events;
+    Object.assign(events()[0], {audience:'Staff and parents', parentText:'Family day'});
+    const send = reviewId => call({target, operation:'apply', reviewId, remove:true});
+    await send((await call({target})).reviewId);
+    const original = items[0].id;
+    items[0].description = 'Remote copy only';
+    events()[0].id = crypto.randomUUID();
+    const preview = await call({target});
+    assert.deepEqual(preview.rows.map(row => row.action), ['Review managed match']);
+    assert.doesNotMatch(JSON.stringify(preview), /Remote copy only/);
+    await assert.rejects(send(preview.reviewId), /review again/);
+    events().push({...events()[0], id:crypto.randomUUID(), title:'Other', parentText:'Other'});
+    const mixed = await call({target});
+    assert.equal((await send(mixed.reviewId)).completed, 1);
+    assert.deepEqual(writes, ['POST', 'POST']);
+    assert.equal(items[0].id, original);
+    assert.equal(items[0].description, 'Remote copy only');
+  });
+}
