@@ -1295,7 +1295,14 @@ export function mount(root, ctx) {
       download.title = 'All relief for '+day.date+', including teachers and classes outside this view';
       ui.tools.append(download);
     }
-    if (tab === 'Class view') return classView(dayUi, rows, row => {
+    // Keep prior commitments in Daily Notify and full day exports. They are
+    // unavailable for reassignment when the teacher no longer matches.
+    const retained = new Set(s.demands.filter(d => d.retainedOnly).map(d => d.id));
+    const assignable = retained.size ? rows.filter(row => !retained.has(row.id)) : rows;
+    if (retained.size && tab !== 'Notify')
+      ui.tools.append(el('p', 'Earlier decisions without a timetable match are still saved. Check ' +
+        (offline ? 'Absences.' : 'Relief periods to shorten or cancel them.'), 'hint'));
+    if (tab === 'Class view') return classView(dayUi, assignable, row => {
       const demand = s.demands.find(d => d.id === row.id);
       Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });
       go('Relief');
@@ -1387,12 +1394,12 @@ export function mount(root, ctx) {
       notifySummary(ui, rows, ctx.data.published?.[date]);
       dayUi.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {
-      if (offline) dayUi.render('Relief', rows, reportColumns);
+      if (offline) dayUi.render('Relief', assignable, reportColumns);
       else
         planner({
           ui:dayUi,
           day,
-          rows,
+          rows: assignable,
           reportColumns,
           schedule: s,
           state: plannerState,

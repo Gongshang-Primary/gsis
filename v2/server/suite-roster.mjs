@@ -621,7 +621,16 @@ export function validate(next, previous = {}, user, periodStarts) {
       }
     for (const a of prior[date]?.assignments || []) if (a.origin === 'peer')
       requireThat(day.assignments.some(next => same(a,next)),'Resolve peer cover first.');
-    schedule(day);
+    // A client cannot manufacture a legacy assignment by adding its ID to
+    // the list that schedule uses to preserve earlier decisions.
+    for (const d of schedule(day).demands) if (d.retainedOnly) {
+      const was = prior[date];
+      const assignment = day.assignments.find(a => a.demandId === d.id);
+      requireThat(assignment
+        ? was?.assignments.some(a => same(a,assignment))
+        : was?.manualNoCover?.includes(d.id),
+      'No matching timetable teacher for this date. Release any old cover first.');
+    }
   }
   const archive = next.archive || [],
     old = previous.archive || [];

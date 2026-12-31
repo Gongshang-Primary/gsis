@@ -59,6 +59,12 @@ const number = (v, max) =>
 const titleKey = (s) => s.trim().toLowerCase();
 const unique = (rows) =>
   new Set(rows.map((r) => r.id)).size === rows.length && rows.every((r) => code(r.id));
+// An applied STAPLER day replaces its baseline. A teacher can need cover on
+// that day without qualifying to give cover under the normal weekly rules.
+export function timetableTeacher(day, staff) {
+  return day.schoolDay !== false && staff.group !== 'Daily ad hoc' &&
+    (staff.baseline !== false || day.staplerDate === day.date);
+}
 export function snapshot(day, runId = 'preview') {
   const { staff, lessons, absences, date, policy } = day;
   requireThat(
@@ -178,7 +184,14 @@ export function snapshot(day, runId = 'preview') {
   });
   // Subject exclusions may be changed later. Existing commitments retain
   // their original scope until an editor deliberately clears them.
-  const demands = deriveDemands(timetable, unavail, policy);
+  // Keep all unavailable periods, including free periods, for candidate checks.
+  // Only teachers on this date's timetable can generate new cover. A shared
+  // group still needs cover when everyone in the room is away.
+  const eligible = new Set(staff.filter(p => timetableTeacher(day, p)).map(p => p.id));
+  const demands = deriveDemands(timetable, unavail, policy).filter(d => {
+    d.absentStaffIds = d.absentStaffIds.filter(id => eligible.has(id));
+    return d.absentStaffIds.length;
+  });
   const manualNoCover = day.manualNoCover ?? [];
   requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
   const missing = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
@@ -192,6 +205,9 @@ export function snapshot(day, runId = 'preview') {
       });
       for (const d of original)
         if (missing.delete(d.id)) {
+          // Preserve older decisions until explicitly released, but don't
+          // turn a stale teacher link into a new assignment on the next run.
+          if (!d.absentStaffIds.some(id => eligible.has(id))) d.retainedOnly = true;
           const redundant = demands.findIndex(
             (x) =>
               x.lessonId === d.lessonId &&
@@ -289,6 +305,7 @@ export function schedule(day, runId) {
     booked.add(key);
     s.assignments.push({
       ...a,
+      ...(d.retainedOnly ? { protected: true } : {}),
       id: a.demandId,
       period: d.period,
       subject: d.subject,

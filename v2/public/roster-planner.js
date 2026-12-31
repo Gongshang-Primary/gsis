@@ -3,29 +3,37 @@ import { pick } from './suite-calendar-ui.js';
 import { button, el, modal } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 import { inspectCapacity, resolveLayer, matches } from './suite-roster-engine.js';
+import { reliefTeacher } from './roster-confirm.js';
 
 const unfilled = (row) => !row.coverStaffId && row.origin !== 'No relief';
 
 // A single shared assignment can appear under several teachers. Keep its original
 // identity so that the all-teachers sheet and its totals count it only once.
 function indexTeachers(day, schedule, rows) {
-  const people = new Map(day.staff.map((person) => [person.id, person.name]));
   const teachers = new Map();
   for (const { staffId, periods } of schedule.absences) {
     if (!teachers.has(staffId))
-      teachers.set(staffId, { name: people.get(staffId), periods: new Set(), rows: [] });
+      teachers.set(staffId, { periods: new Set(), rows: [] });
     const entry = teachers.get(staffId);
     for (const p of periods) entry.periods.add(p);
   }
+  // A teacher may have separate absence entries for lessons and free periods.
+  // Keep all periods on one card when at least one matches today's timetable.
+  for (const [id, entry] of teachers) {
+    const teacher = reliefTeacher(day, id, [...entry.periods]);
+    if (teacher) entry.name = teacher.name;
+    else teachers.delete(id);
+  }
   const byId = new Map(rows.map((row) => [row.id, row]));
   for (const demand of schedule.demands) {
+    if (demand.retainedOnly) continue;
     if (!demand.absentStaffIds.length) {
       const key = 'recess:' + demand.classId;
       if (!teachers.has(key)) teachers.set(key, {name: 'Recess · ' + demand.classId, periods: new Set(), rows: []});
       teachers.get(key).periods.add(demand.period);
       teachers.get(key).rows.push(byId.get(demand.id));
     }
-    for (const id of demand.absentStaffIds) teachers.get(id).rows.push(byId.get(demand.id));
+    for (const id of demand.absentStaffIds) teachers.get(id)?.rows.push(byId.get(demand.id));
   }
   return teachers;
 }
@@ -321,7 +329,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
   if (teachers.size) heading.append(all);
   const cards = el('div', null, 'ops-absence-cards');
   bank.append(heading, cards);
-  if (!teachers.size) bank.append(el('p', 'No reported absences for this date.'));
+  if (!teachers.size) bank.append(el('p', 'No confirmed absences match this timetable. Check Absences by date for all reports.'));
   const workspace = el('div');
   area.append(bank, workspace);
   const buttons = new Map();

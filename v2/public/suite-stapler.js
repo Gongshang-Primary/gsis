@@ -74,6 +74,7 @@ export function staplerSnapshot(day, ctx = {}) {
         .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
     }} : {}),
     ...(day.schoolDay === false ? { schoolDay: false } : {}),
+    ...(day.staplerDate === date ? { staplerDate: date } : {}),
   };
   schedule(fresh);
   const data = { days: { [date]: fresh }, runs: [], policy: fresh.policy };

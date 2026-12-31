@@ -72,3 +72,19 @@ test('Offline JSON keeps combined cover, no relief, peer periods and cap evidenc
   assert.deepEqual(excel[0].rows.map(r=>[r[0],r[1],r[6],r[7],r[8]]),
     [[date,1,'B','Combined',0],[date,2,'','No relief',0]]);
 });
+
+test('A STAPLER lesson without a baseline stays eligible in the downloaded copy and JSON reopen for its own date only',()=>{
+  const day=emptyDay(date);
+  day.staplerDate=date;
+  day.staff=[{id:'local',name:'One',group:'EO',available:'1-3',quota:'',baseline:false}];
+  day.lessons=[{id:'l',subject:'Art',teachers:['local'],className:'1A',periods:'2'}];
+  day.absences=[{id:'away',staff:'local',periods:'1-2'}];
+  const copy=staplerSnapshot(day).data.days[date];
+  assert.equal(copy.staplerDate,date);
+  const reopened=standaloneDay(JSON.parse(JSON.stringify(copy)));
+  assert.deepEqual(display(reopened).map(row=>[row.absent,row.period]),[['One',2]]);
+  const other=standaloneDay({...copy,date:next});
+  assert.equal(other.staplerDate,undefined);
+  assert.deepEqual(display(other),[]);
+  assert.equal(staplerSnapshot({...day,date:next}).data.days[next].staplerDate,undefined);
+});

@@ -25,6 +25,15 @@ function stored(sql) {
   readChunks(sql, records);
   return records;
 }
+// Older applied days have no source marker. Recover it from the application
+// log only, never from draft versions, a copied date or a suspended lesson.
+function appliedDates(sql, days) {
+  if (!Object.keys(days).length ||
+    ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'")].length) return;
+  for (const {day} of sql.exec('SELECT DISTINCT day FROM stapler_applied')) {
+    if (Object.hasOwn(days, day)) days[day].staplerDate = day;
+  }
+}
 // Reuse raw chunks only in the same synchronous transaction, never across requests.
 const originals = new WeakMap();
 export function readRoster(sql, reader = null) {
@@ -85,6 +94,7 @@ export function readRoster(sql, reader = null) {
     published: Object.fromEntries(published.map((date) => [date, get('publish/' + date)])),
     runs: runs.map((id) => get('run/' + id)),
   };
+  appliedDates(sql, result.days);
   if (!scoped) originals.set(result, records);
   return result;
 }
@@ -194,6 +204,7 @@ export function noticeRoster(sql, from, until, headersOnly = false) {
     data.days[date] = part('day/' + date);
     if (index.published.includes(date)) data.published[date] = part('publish/' + date);
   }
+  appliedDates(sql, data.days);
   return data;
 }
 

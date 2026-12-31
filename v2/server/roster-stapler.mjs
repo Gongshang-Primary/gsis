@@ -351,7 +351,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   }
   for (const id of needed) check(present.get(id)?.group!=='Daily ad hoc',
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
-  const updated={...day,staff,lessons};
+  const updated={...day,staff,lessons,staplerDate:date};
   try { schedule(updated); }
   catch (e) { throw new Problem(e.message); }
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
@@ -362,6 +362,9 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
 // Ordinary save commands must never silently replace an activated timetable.
 // Do not create planning tables for schools which have not used the planner.
 export function guardStapler(sql,previous,data) {
+  for (const [date,day] of Object.entries(data.days || {}))
+    check(day.staplerDate===previous.days?.[date]?.staplerDate,
+      'Only applying a STAPLER plan can change the timetable source.',409);
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'")) return;
   for (const {day} of sql.exec('SELECT DISTINCT day FROM stapler_applied')) {
     const before=previous.days?.[day], after=data.days?.[day];

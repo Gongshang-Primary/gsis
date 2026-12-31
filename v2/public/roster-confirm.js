@@ -1,17 +1,43 @@
-import { periods, schedule, requireThat } from './suite-roster-policy.js';
+import { periods, schedule, requireThat, timetableTeacher } from './suite-roster-policy.js';
 import { el } from './ui.js';
 
-// This preview runs again on the server using its clock, Contacts and saved day.
-// Do not infer identity from a timetable name. Keep free periods unavailable too.
-export function previewRelief(report, day, directory, starts, now = Date.now()) {
+export const timetableName = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+// Only an applied independent timetable may need an older local teacher ID.
+// An exact, unique Contacts name can recover it. Never guess from an alias
+// or redirect a known ID, even when another row has the expected name.
+function linkedTeacher(day, contact, directory) {
+  const linked = day.staff.filter(p => p.id === contact.id);
+  if (linked.length) return linked.length === 1 ? linked[0] : undefined;
+  if (day.staplerDate !== day.date) return;
+  const name = timetableName(contact.name);
+  if (!name || directory.filter(p => timetableName(p.name) === name).length !== 1) return;
+  const rows = day.staff.filter(p => timetableName(p.name) === name);
+  if (rows.length !== 1 || directory.some(p => p.id === rows[0].id)) return;
+  // Never use a local ID approved for a different day.
+  if (contact.staplerByDate && contact.staplerByDate[day.date] !== rows[0].id) return;
+  return rows[0];
+}
+
+// A retained baseline teacher, a free period or a suspended lesson alone
+// cannot put a name in Assign Relief. Keep the original calendar report.
+export function reliefTeacher(day, staffId, selected) {
+  if (!day || !selected?.length) return;
+  const rows = day.staff.filter(p => p.id === staffId);
+  if (rows.length !== 1 || !timetableTeacher(day, rows[0])) return;
+  if (day.lessons.some(l => !l.suspended && l.teachers.includes(staffId) &&
+      periods(l.periods).some(p => selected.includes(p)))) return rows[0];
+}
+
+function selection(report, day, directory, starts, now) {
   requireThat(report?.periods?.length, 'Only reports with explicit periods can be confirmed.');
   requireThat(day?.date === report.date && day.schoolDay !== false && day.lessons.some((l) => !l.suspended),
     'No active timetable for this date.');
   const matches = directory.filter((p) => p.email?.trim().toLowerCase() === report.email);
   requireThat(matches.length === 1, 'Check the school account in Contacts. One active record is required.');
-  const staff = day.staff.find((row) => row.id === matches[0].id);
-  requireThat(staff && staff.group !== 'Daily ad hoc' && staff.baseline !== false,
-    'No linked timetable teacher. Check Staff and the published Deploy ID.');
+  const staff = linkedTeacher(day, matches[0], directory);
+  requireThat(staff && timetableTeacher(day, staff),
+    'No linked timetable teacher. Check Staff or the applied STAPLER plan.');
   const prior = new Set(day.absences.filter((r) => r.staff === staff.id).flatMap((r) => periods(r.periods)));
   const started = new Set(periods(day.started));
   const selected = report.periods.filter((p) => {
@@ -19,8 +45,19 @@ export function previewRelief(report, day, directory, starts, now = Date.now()) 
     return time > now && !started.has(p) && !prior.has(p);
   });
   requireThat(selected.length, 'No new unstarted periods. Check existing timetable absences and timings.');
-  requireThat(day.lessons.some((l) => !l.suspended && l.teachers.includes(staff.id) &&
-    periods(l.periods).some((p) => selected.includes(p))), 'No active lessons in the remaining periods.');
+  requireThat(reliefTeacher(day, staff.id, selected), 'No active lessons in the remaining periods.');
+  return { staff, selected };
+}
+
+// The school calendar may list many reports. Do not run a full allocation
+// snapshot for each row. Recheck the saved day at preview and on confirmation.
+export function eligibleRelief(report, day, directory, starts, now = Date.now()) {
+  try { return !!selection(report, day, directory, starts, now); }
+  catch { return false; }
+}
+
+export function previewRelief(report, day, directory, starts, now = Date.now()) {
+  const { staff, selected } = selection(report, day, directory, starts, now);
   const absence = { id: crypto.randomUUID(), staff: staff.id, periods: selected.join(',') };
   // The server takes this decision from the saved report. Never copy the
   // original reason, reporter or email into timetable data.

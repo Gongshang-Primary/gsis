@@ -14,6 +14,7 @@ import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-rel
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
+import { timetableName } from '../public/roster-confirm.js';
 import { readRoster, writeRoster, reportIndex, noticeRoster } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
@@ -119,22 +120,41 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
+function absenceDirectory(sql, profiles, days) {
+  // Only return timetable IDs an editor already sees. Other managers use
+  // names and school addresses for the absence picker.
+  const rosterIds = new Set(days.flatMap(day => day.staff.map(p => p.id)));
+  const applied = days.filter(day => day.staplerDate === day.date);
+  const matches = new Map();
+  if (applied.length) {
+    // Do not let an omitted email, or an inactive record that still owns
+    // the plan ID, turn into a misleading name match in the scoped picker.
+    const known = new Set([...sql.exec('SELECT staff FROM contact_profiles')].map(p => p.staff));
+    for (const p of profiles) {
+      const name = timetableName(p.name);
+      matches.set(name, matches.has(name) ? null : {});
+    }
+    for (const day of applied) for (const p of day.staff) {
+      const byDate = matches.get(timetableName(p.name));
+      if (byDate && !known.has(p.id)) byDate[day.date] = p.id;
+    }
+  }
+  return profiles
+    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
+    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
+    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}),
+      ...(applied.length ? { staplerByDate: matches.get(timetableName(name)) || {} } : {}) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function rosterInputs(sql, state, user, profiles, brief=false) {
   const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
   if (!authorised && user.role !== 'power') return { periodStarts };
-  // Only return timetable IDs an editor already sees. Other managers use
-  // names and school addresses for the absence picker.
-  const rosterIds = new Set(Object.values(state.days || {})
-    .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
-    .flatMap((day) => day.staff.map((p) => p.id)));
-  const absenceContacts = profiles
-    .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
-    .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
-    .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const absenceContacts = absenceDirectory(sql, profiles, Object.values(state.days || {})
+    .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)));
   if (!authorised || brief) return { absenceContacts, periodStarts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
@@ -177,7 +197,7 @@ function rosterStart(sql, user, revision) {
   const day=noticeRoster(sql,today,today);
   const profiles=contacts(sql);
   const visible=roster.view({onDuty,absenceCalendar,absenceTypes},user);
-  const {lessons=[]}=day.days?.[today] || {};
+  const {lessons=[],staplerDate}=day.days?.[today] || {};
   const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
   return {
     brief:true, user, revision, exchange:{},
@@ -186,7 +206,8 @@ function rosterStart(sql, user, revision) {
     rosterSummary:roster.dashboard(day,user),
     rosterInbox:rosterInbox(sql,user.role,user.email,day),
     waDuties:ownDuties(sql,day,user.email,profiles),
-    timetable:manager && lessons.length ? (lessons.some(l=>l.suspended) ? 'Suspended' : 'Regular') : '',
+    timetable:manager && lessons.length ?
+      (staplerDate===today || lessons.some(l=>l.suspended) ? 'Suspended' : 'Regular') : '',
   };
 }
 
@@ -316,7 +337,9 @@ export class Suite {
             preferences(this.sql).timing.periodStarts,
           );
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
-          data = roster.confirmRelief(data, previous, user, contacts(this.sql),
+          const day = previous.days?.[data.confirmRelief?.date];
+          data = roster.confirmRelief(data, previous, user,
+            absenceDirectory(this.sql, contacts(this.sql), day?.staff ? [day] : []),
             preferences(this.sql).timing.periodStarts);
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
