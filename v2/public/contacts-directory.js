@@ -200,7 +200,10 @@ function directoryRow(p, state, keys) {
   const text = normal(keys.map((k) => fields[k]).join(' | '));
   if (!state.deploymentAvailable)
     for (const key of fromPlan) fields[key] = state.deploymentPending ? 'Loading…' : 'Unavailable';
-  for (const key of keys) values[key] ??= tokens(fields[key]);
+  // A comma in a person's name is part of that name. Only lists have separate choices.
+  for (const key of keys) {
+    values[key] ??= multiValueKeys.has(key) ? tokens(fields[key]) : fields[key] ? [fields[key]] : [];
+  }
   return {
     id: p.id,
     name: p.name,
@@ -220,7 +223,7 @@ function matches(row, filters, available) {
     // every selected subject must be taught at every selected level.
     const eligible = row.teaching.filter(
       (a) =>
-        (subjects ? subjects.values.includes(a.subject) : a.subject !== 'FT') &&
+        (!subjects || subjects.values.includes(a.subject)) &&
         (!levels || levels.values.includes(a.level)),
     );
     if (!eligible.length) return false;

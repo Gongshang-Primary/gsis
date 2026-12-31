@@ -1,4 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
+import { dayMinutes, interval, venueConflict } from '../public/venue-time.js';
 import { uuid } from './classes.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -74,6 +75,7 @@ export function validate(next, previous, user) {
   const incoming = list(next.bookings, 5000);
   for (const b of before) check(incoming.has(b.id), 'Use Cancel to release an existing booking.');
   const intervals = new Map();
+  const priorRooms = new Map((previous?.rooms || []).map((r) => [r.id, r]));
   for (const b of next.bookings) {
     const prior = old.get(b.id),
       room = rooms.get(b.room);
@@ -92,7 +94,8 @@ export function validate(next, previous, user) {
     check(Number.isInteger(b.size) && b.size >= 0 && b.size <= 10000, 'Enter a valid group size.');
     check(!b.series || uuid(b.series), 'Invalid series ID.');
     text(b.purpose, 300);
-    if (!same(prior, b)) {
+    const changed = !same(prior, b);
+    if (changed) {
       check(!prior || active(prior), 'Cancelled or declined reservations cannot be changed.');
       check(!prior || prior.kind === b.kind, 'Reservation type cannot change.');
       check(b.kind === 'Booking' || admin, 'Only administrators can manage closures or timetable blocks.');
@@ -113,17 +116,26 @@ export function validate(next, previous, user) {
       }
     }
     if (!active(b)) continue;
-    const occupied = intervals.get(b.date) || [];
-    for (const existing of occupied) {
-      const other = existing.room;
-      if (room.id !== other.id && room.link !== other.id && other.link !== room.id) continue;
-      const buffer = Math.max(room.buffer, other.buffer);
-      if (start < existing.end + buffer && end + buffer > existing.start)
-        throw Error(
-          room.unit + ' is unavailable on ' + b.date + ' at ' + b.from + '. Check linked rooms and buffers.',
-        );
+    const slot = interval(room, b.date, start, end);
+    const oldRoom = priorRooms.get(room.id);
+    slot.changed = changed || oldRoom?.link !== room.link || oldRoom?.buffer !== room.buffer;
+    for (const day of [slot.day, slot.day - dayMinutes, slot.day + dayMinutes]) {
+      for (const existing of intervals.get(day) || []) {
+        // Keep unrelated edits possible if an older release allowed a
+        // midnight clash. Recheck either side on any change to the pair.
+        if (day !== slot.day && !slot.changed && !existing.changed) continue;
+        if (venueConflict(slot, existing))
+          throw Error(
+            room.unit +
+              ' is unavailable on ' +
+              b.date +
+              ' at ' +
+              b.from +
+              '. Check linked rooms and buffers.',
+          );
+      }
     }
-    occupied.push({ start, end, room });
-    intervals.set(b.date, occupied);
+    if (!intervals.has(slot.day)) intervals.set(slot.day, []);
+    intervals.get(slot.day).push(slot);
   }
 }

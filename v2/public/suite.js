@@ -54,8 +54,9 @@ window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
 window.addEventListener('offline', () => status('Offline · changes are not saved'));
 window.addEventListener('online', () => status('Connected · check for changes'));
 async function start() {
-  const brief = roster && !location.search &&
-    ['', '#Home', '#Report', '#reportAbsence', '#report'].includes(location.hash);
+  const review = roster && ['#Absences','#absencesByDate','#Duty%20roster','#smcDuty'].includes(location.hash);
+  const brief = review || (roster && (['#Report','#reportAbsence','#report'].includes(location.hash) ||
+    (!location.search && ['', '#Home'].includes(location.hash))));
   const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
@@ -76,16 +77,20 @@ async function start() {
       if (roster) ctx.rosterSaving = true;
       try {
         if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
-        if (ctx.brief) throw Error('Open the full timetable before saving changes.');
+        const reviewDate = ctx.brief ? ctx.data.reviewDate : undefined;
+        if (ctx.brief && !(reviewDate && Object.keys(data).length===1 &&
+            (data.dutyPeriod || data.onDuty || (data.confirmRelief?.date===reviewDate && choice?.reviewed))))
+          throw Error('Open the full timetable before saving changes.');
         const send = (revision,data) => api('save',{
           expectedActor:user.email,revision,data,
+          ...(roster ? {expectedRole:user.role,reviewDate} : {}),
           ...(roster && data.confirmRelief
-            ? {confirmationPatch:true,expectedRole:user.role,reviewed:choice?.reviewed} : {}),
+            ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),
         });
         let saved;
         try { saved = await send(ctx.revision,data); }
         catch (error) {
-          if (!roster || !choice || data.confirmRelief || error.status !== 409) throw error;
+          if (!roster || ctx.brief || !choice || data.confirmRelief || error.status !== 409) throw error;
           const fresh = await api('state');
           if (fresh.user.email!==user.email || fresh.user.role!==user.role) throw Error('Access changed. Refresh.');
           const merged = rebaseChoice(ctx.data,data,fresh.data,choice);
@@ -97,6 +102,9 @@ async function start() {
           status('Saved');
           return;
         }
+        if (reviewDate && (!saved.brief || saved.user?.email!==user.email ||
+            saved.user?.role!==user.role || saved.data?.reviewDate!==reviewDate))
+          throw Error('Refresh Roster to check the saved duty list.');
         ctx.data = saved.data;
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
@@ -140,32 +148,42 @@ async function start() {
   );
   let page;
   if (roster) {
-    let loading, navigation = 0;
-    // Share an in-flight read, but let only the last chosen page use it.
+    const loading = new Map();
+    let navigation = 0;
+    // Share only identical reads. A late date response cannot replace a
+    // different day or downgrade the full editor to a partial document.
     ctx.cancelRosterOpen = () => { navigation++; };
-    ctx.openRoster = async () => {
+    ctx.openRoster = async reviewDate => {
       const target = ++navigation;
-      if (!ctx.brief) return true;
+      if (!ctx.brief || (reviewDate && ctx.data.reviewDate===reviewDate)) return true;
       if (ctx.rosterSaving) { status('Wait for the current save.'); return false; }
       try {
         status('Loading timetable…');
-        const full = await (loading ??= api('state').finally(() => { loading = undefined; }));
+        if (!loading.has(reviewDate)) {
+          const read = reviewDate
+            ? api('review',{expectedActor:user.email,expectedRole:user.role,reviewDate})
+            : api('state');
+          loading.set(reviewDate, read.finally(()=>loading.delete(reviewDate)));
+        }
+        const fresh = await loading.get(reviewDate);
         if (target !== navigation) return false;
-        if (user.email!==full.user.email || user.role!==full.user.role) { clearSession(); return false; }
-        if (ctx.rosterSaving || full.revision<ctx.revision) {
+        if (user.email!==fresh.user.email || user.role!==fresh.user.role) { clearSession(); return false; }
+        if (ctx.rosterSaving || fresh.revision<ctx.revision || !!fresh.brief!==!!reviewDate ||
+            (reviewDate && fresh.data?.reviewDate!==reviewDate)) {
           status('Roster changed. Open the page again.');
           return false;
         }
-        Object.assign(ctx,{brief:false,absenceContacts:[],state:full},full);
+        Object.assign(ctx,{brief:false,absenceContacts:[],state:fresh},fresh);
         return true;
       } catch (e) {
-        if (target === navigation) status(e.message);
+        if (e.status===403) clearSession();
+        else if (target === navigation) status(e.message);
         return false;
       }
     };
     // A teacher may resume editing before the timetable finishes loading.
     const keepForm = event => {
-      if (loading && event.target.closest('[data-absence-form]')) {
+      if (loading.size && event.target.closest('[data-absence-form]')) {
         ctx.cancelRosterOpen();
         status('Report Absence');
       }
@@ -186,6 +204,13 @@ async function start() {
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
     ctx.reportReceipts = pending => api('report-receipts',{expectedActor:user.email,pending});
+    if (review) {
+      const requested = new URLSearchParams(location.search).get('date');
+      const valid = /^20\d\d-\d\d-\d\d$/.test(requested) && Number.isFinite(Date.parse(requested)) &&
+        new Date(requested).toISOString().slice(0,10)===requested;
+      const date = valid ? requested : new Date(Date.now()+28800000).toISOString().slice(0,10);
+      if (!(await ctx.openRoster(date))) return;
+    }
     const live = await import('./roster-live.js');
     rebaseChoice = live.rebaseChoice;
     applyConfirmation = live.applyConfirmation;

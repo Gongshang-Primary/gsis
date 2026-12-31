@@ -1,3 +1,4 @@
+import { publicLabel } from './lord-operations.mjs';
 import { requestReceipt } from './lord-request.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { apply } from './suite-equipment.mjs';
@@ -39,18 +40,20 @@ async function selection(b, day) {
 
 function summary(b, ref) {
   const { name, date, from, to, status, requested } = b;
-  return { ref, reference: 'Loan ' + b.id.slice(0, 8).toUpperCase(), name, date, from, to, status, requested };
+  return { ref, reference: 'Loan ' + b.id.slice(0, 8).toUpperCase(), name: publicLabel(name) || 'School equipment', date, from, to, status, requested };
 }
 
 function present(b, revision, ref) {
-  const items = b.items.map(({ id, name, capacity, out, returned }) => ({ id, name, capacity, out, returned }));
-  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items, styluses: !!b.styluses, headphones: !!b.headphones, accessories: b.accessories } };
-}
-
-// As on the public board, class and subject help identify a booking. Do not
-// include free text resembling a contact detail in the selection list.
-function label(value) {
-  return typeof value === 'string' && !/@|(?:\d[ ()-]*){8}/.test(value) ? value : '';
+  const items = b.items.map(({ id, name, capacity, out, returned },index) => ({
+    id, name:publicLabel(name) || 'Group '+(index+1), capacity, out, returned,
+  }));
+  const accessories = {};
+  for (const key of ['headphones','styluses']) {
+    const counts = b.accessories?.[key];
+    if (counts) accessories[key] = {out:counts.out,returned:counts.returned};
+  }
+  return { revision, proofEnabled: true, booking: { ...summary(b, ref), items,
+    styluses: !!b.styluses, headphones: !!b.headphones, ...(b.accessories && {accessories}) } };
 }
 
 export async function handoff(db, body, contact, commit, dutyReminders = false) {
@@ -79,7 +82,7 @@ export async function handoff(db, body, contact, commit, dutyReminders = false) 
   }));
   if (body.action === 'list') {
     const bookings = options.map(({ b, key }) => ({
-      ...summary(b, key), className: label(b.className), subject: label(b.subject),
+      ...summary(b, key), className: publicLabel(b.className), subject: publicLabel(b.subject),
     }));
     return { revision, proofEnabled: true, bookings };
   }

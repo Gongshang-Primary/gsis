@@ -1,3 +1,4 @@
+import { interval, linkedRooms, venueConflict } from './venue-time.js';
 import { button, el } from './ui.js';
 import {
   today,
@@ -10,6 +11,15 @@ import {
   panel,
 } from './suite-calendar-ui.js';
 
+// A booking date is required. Clearing the picker must not leave the old
+// day's grid and active booking controls under a blank label.
+function bookingDate(label, read, change) {
+  const field = dateControl(label, read(), change);
+  field.addEventListener('change', () => {
+    if (!field.value) field.value = read();
+  });
+  return field;
+}
 const active = (b) => b.status === 'Pending' || b.status === 'Confirmed';
 const order = (a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
 const roomLabel = (r) => r.unit + ' · ' + r.name;
@@ -72,10 +82,15 @@ export function mount(root, ctx) {
     query = '',
     repeating = false,
     count = 2;
-  const linked = (r, b) => b.room === r.id || b.room === r.link || room(b.room)?.link === r.id;
-  const overlaps = (r, b, start, end) => {
-    const buffer = Math.max(r.buffer || 0, room(b.room)?.buffer || 0);
-    return mins(start) < mins(b.to) + buffer && mins(end) + buffer > mins(b.from);
+  const linked = (r, b) => linkedRooms(r, room(b.room));
+  const overlaps = (r, b, start, end, when = date) =>
+    venueConflict(
+      interval(r, when, mins(start), mins(end)),
+      interval(room(b.room), b.date, mins(b.from), mins(b.to)),
+    );
+  const nearby = (dates, when) => {
+    const days = new Set([when, plusDays(when, -1), plusDays(when, 1)]);
+    return dates.filter((b) => active(b) && days.has(b.date));
   };
   let tab = 'Book a venue',
     date = today(),
@@ -246,18 +261,27 @@ export function mount(root, ctx) {
       el('h2', 'Book a venue'),
       el('p', setupHint(visible) || 'Select the first and last slots in one row.'),
     );
-    const changeDate = (value) => {
-      date = value;
+    // Preserve focus, filter and scroll position. Only replace the state of
+    // affected slots when changing day, not thousands of controls.
+    function changeDate(value) {
+      date = picker.value = value;
       anchor = null;
-      chosen = '';
-      draw();
-    };
+      chosen = venue.value = '';
+      setDay();
+      for (const r of visible) {
+        const row = rows.get(r.id);
+        for (const i of slots.keys()) updateCell(row.cells[i + 1].firstChild, r, i);
+      }
+      reflect();
+      updateNow();
+    }
     heading.append(intro);
     card.append(heading);
     if (!visible.length) {
       if (admin) card.append(actions(...setupButtons()));
       return card;
     }
+    const picker = bookingDate('Booking date', () => date, changeDate);
     heading.append(button('Today', () => changeDate(today())));
     const tools = el('div', null, 'toolbar');
     const venue = pick('Venue', [['', 'All rooms'], ...roomOptions()], chosen, (id) => {
@@ -281,16 +305,11 @@ export function mount(root, ctx) {
       });
       frequency.append(b);
     }
-    tools.append(
-      field('Booking date', dateControl('Booking date', date, changeDate)),
-      field('Venue', venue, 'grow'),
-      frequency,
-    );
+    tools.append(field('Booking date', picker), field('Venue', venue, 'grow'), frequency);
     const layout = el('div', null, 'book-layout');
     const left = el('div'),
       scroll = el('div', null, 'grid-scroll');
     const grid = el('table', null, 'timetable');
-    grid.setAttribute('aria-label', 'Venue availability for ' + date);
     grid.style.minWidth = 174 + slots.length * 84 + 'px';
     const top = grid.createTHead().insertRow(),
       corner = el('th', null, 'venue-col');
@@ -315,13 +334,22 @@ export function mount(root, ctx) {
       rows = new Map(),
       summary = el('div', null, 'selection-summary');
     const matches = el('p', 'No matching rooms.', 'empty');
-    const day = dates.filter((b) => active(b) && b.date === date);
-    const links = new Map(visible.map((r) => [r.id, day.filter((b) => linked(r, b))]));
+    const links = new Map();
+    function setDay() {
+      grid.setAttribute('aria-label', 'Venue availability for ' + date);
+      const day = nearby(dates, date);
+      for (const r of visible)
+        links.set(
+          r.id,
+          day.filter((b) => linked(r, b)),
+        );
+    }
+    setDay();
     const reason = (r, start, end) => {
       if (!r.enabled) return 'Closed';
       const b = links.get(r.id).find((b) => overlaps(r, b, start, end));
       if (!b) return '';
-      if (b.from >= end || b.to <= start) return 'Buffer';
+      if (b.date !== date || b.from >= end || b.to <= start) return 'Buffer';
       if (b.kind === 'Closure') return 'Closed';
       if (b.kind === 'Timetable') return 'Timetable';
       return b.status === 'Pending' ? 'Pending' : 'Booked';
@@ -350,6 +378,19 @@ export function mount(root, ctx) {
       to = end.value = slots[last].to;
       reflect();
     }
+    function updateCell(cell, r, i) {
+      const slot = slots[i];
+      const busy = reason(r, slot.from, slot.to);
+      const state = busy || 'Available';
+      if (cell.dataset.state === state) return;
+      cell.textContent = cell.dataset.state = state;
+      cell.disabled = !!busy;
+      cell.className = busy ? 'grid-cell busy ' + tone(busy) : 'grid-cell';
+      cell.setAttribute(
+        'aria-label',
+        r.unit + ' ' + (i <= 16 ? 'P' + i + ' ' : '') + slot.from + ' to ' + slot.to + ' ' + state,
+      );
+    }
     for (const r of visible) {
       const tr = body.insertRow(),
         label = el('th', r.unit, 'venue-col');
@@ -357,28 +398,12 @@ export function mount(root, ctx) {
       label.scope = 'row';
       label.append(el('span', r.name, 'venue-name'));
       tr.append(label);
-      for (const [i, slot] of slots.entries()) {
-        const busy = reason(r, slot.from, slot.to);
-        const cell = button(busy || 'Available', () => choose(r, i), 'grid-cell');
+      for (const i of slots.keys()) {
+        const cell = button('', () => choose(r, i));
         cell.dataset.venue = r.id;
         cell.dataset.periodIndex = i;
-        cell.dataset.state = busy || 'Available';
-        cell.setAttribute(
-          'aria-label',
-          r.unit +
-            ' ' +
-            (i <= 16 ? 'P' + i + ' ' : '') +
-            slot.from +
-            ' to ' +
-            slot.to +
-            ' ' +
-            cell.dataset.state,
-        );
         cell.setAttribute('aria-pressed', 'false');
-        if (busy) {
-          cell.disabled = true;
-          cell.classList.add('busy', tone(busy));
-        }
+        updateCell(cell, r, i);
         tr.insertCell().append(cell);
       }
     }
@@ -464,17 +489,11 @@ export function mount(root, ctx) {
         if (r.capacity) summary.append(el('div', 'Capacity ' + r.capacity));
         if (r.notes) summary.append(el('p', r.notes));
         if (repeating && validWeeks) {
-          const occurrences = new Set(Array.from({ length: count }, (_, i) => plusDays(date, i * 7)));
-          summary.append(el('div', count + ' dates to ' + plusDays(date, (count - 1) * 7)));
-          const clashes = [
-            ...new Set(
-              dates
-                .filter(
-                  (b) => active(b) && occurrences.has(b.date) && linked(r, b) && overlaps(r, b, from, to),
-                )
-                .map((b) => b.date),
-            ),
-          ].sort();
+          const occurrences = Array.from({ length: count }, (_, i) => plusDays(date, i * 7));
+          summary.append(el('div', count + ' dates to ' + occurrences.at(-1)));
+          const clashes = occurrences.filter((when) =>
+            nearby(dates, when).some((b) => linked(r, b) && overlaps(r, b, from, to, when)),
+          );
           if (clashes.length) {
             warning.textContent = 'Busy on ' + clashes.join(', ') + '. Change the dates or time.';
             review.disabled = true;
@@ -603,11 +622,15 @@ export function mount(root, ctx) {
       if (!found.length) select.append(el('p', 'No matching rooms.'));
     }
     if (through < date) through = date;
-    const end = dateControl('Through', through, (v) => {
-      through = v < date ? date : v;
-      end.value = through;
-      show();
-    });
+    const end = bookingDate(
+      'Through',
+      () => through,
+      (v) => {
+        through = v < date ? date : v;
+        end.value = through;
+        show();
+      },
+    );
     end.min = date;
     toolbar.append(
       field('Through', end),
@@ -751,10 +774,14 @@ export function mount(root, ctx) {
           date = plusDays(date, -1);
           draw();
         }),
-        dateControl('Date', date, (v) => {
-          date = v;
-          draw();
-        }),
+        bookingDate(
+          'Date',
+          () => date,
+          (v) => {
+            date = v;
+            draw();
+          },
+        ),
         button('›', () => {
           date = plusDays(date, 1);
           draw();
@@ -785,9 +812,11 @@ export function mount(root, ctx) {
         section.dataset.agenda = '';
         tools.after(section);
       }
-      const daySlots = dates.filter((b) => active(b) && b.date === date);
+      const daySlots = nearby(dates, date);
       const entries = visible.map((r) => {
-        const slots = daySlots.filter((b) => linked(r, b)).sort(order);
+        const slots = daySlots
+          .filter((b) => linked(r, b) && (b.date === date || overlaps(r, b, from, to)))
+          .sort(order);
         const busy = slots.some((b) => overlaps(r, b, from, to));
         return {
           ...r,
@@ -799,7 +828,14 @@ export function mount(root, ctx) {
                 ? 'Busy'
                 : 'Available',
           schedule: slots
-            .map((b) => b.from + '–' + b.to + (b.room !== r.id ? ' · ' + room(b.room).unit : ''))
+            .map(
+              (b) =>
+                (b.date === date ? '' : b.date + ' · ') +
+                b.from +
+                '–' +
+                b.to +
+                (b.room !== r.id ? ' · ' + room(b.room).unit : ''),
+            )
             .join(', '),
         };
       });

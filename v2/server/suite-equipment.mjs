@@ -52,6 +52,9 @@ export function apply(cmd, data, user, app) {
       ),
       'Resolve open reservations before changing this cart.',
     );
+    if (value.enabled && value.cart)
+      check(items.filter(i=>i.id!==id && i.enabled && i.cart===value.cart).length<20,
+        'Maximum 20 physical assets per cart. Choose another cart or disable an unused asset.');
     if (original) Object.assign(original, value);
     else items.push(value);
     detail = value.name;

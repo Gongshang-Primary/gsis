@@ -135,9 +135,13 @@ export function palReader(root, ctx) {
         status.textContent = op ? 'Saved to the draft.' : '';
         draw();
       } catch (e) {
-        status.textContent = '';
+        // An Admin may have removed this grant. Do not expose cached draft choices
+        // again or replay a write that might already have reached the school.
+        section.replaceChildren();
+        plans = [];
+        selectedCell = undefined;
+        status.textContent = 'Refresh PAL to check the latest draft and your access.';
         dialog.error.textContent = e.message;
-        draw();
       } finally {
         section.inert = refresh.disabled = busy = false;
       }

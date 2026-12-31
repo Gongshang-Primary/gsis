@@ -166,3 +166,29 @@ test('Only the school Google feed gets the glossary prefix. Neither feed gets da
   assert.doesNotMatch(JSON.stringify(parents), /\[EL\]/);
 });
 
+
+test('Calendar feeds omit hidden drafts even when given an unsanitised publication', () => {
+  for (const target of ['parent','school']) {
+    const events=[{...item,hidden:true}, {...item,id:crypto.randomUUID(),title:'Public event'}];
+    const result=feed({events},target,2027);
+    assert.deepEqual(result.map(e=>e.extendedProperties.private.gsisKey),[events[1].id]);
+  }
+});
+
+test('Indexed Calendar preview preserves source, dates, case and the two duplicate rules', () => {
+  const desired=feed({events:[{...item,from:'09:00',to:'10:30',tag:'M',title:'Talk | Part [2]'}]},'school',2027);
+  const earlier={
+    id:'outside',summary:'  talk | PART [2] ',etag:'v1',
+    start:{dateTime:'2027-02-28T01:00:00Z'},end:{dateTime:'2027-02-28T02:30:00Z'},
+  };
+  const action=(remote,target='school')=>reviewChanges(desired,remote,target,2027)[0].action;
+  assert.equal(action([earlier]),'Legacy title match');
+  assert.equal(action([earlier],'parent'),'Create');
+  assert.equal(action([{...earlier,extendedProperties:{private:{gsisSource:'other'}}}]),'Create');
+  assert.equal(action([{...earlier,end:{dateTime:'2027-02-28T02:31:00Z'}}]),'Create');
+  assert.equal(action([{...earlier,start:{date:'2027-02-28'}}]),'Create');
+  const exact={...earlier,id:'external2',summary:' [M] TALK | part [2]',end:earlier.start};
+  assert.equal(action([earlier,exact]),'Existing external event');
+  assert.equal(action([earlier,exact, {...desired[0],etag:'v1'}]),'Unchanged');
+  assert.equal(action([earlier,exact, {...desired[0],etag:'v1',locked:true}]),'Protected');
+});

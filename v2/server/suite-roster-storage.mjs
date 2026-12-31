@@ -1,3 +1,4 @@
+import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { indexedCalendar, persistCalendar } from './roster-report-store.mjs';
 // Cloudflare SQLite limits individual records. Keep each date, publication and run
 // independent so appending a day never shifts historical rows. The caller's
@@ -146,6 +147,7 @@ export function writeRoster(sql, data, source = null) {
     runs: ids,
     archive: publications,
     noticeIndex: {
+      schoolDates: Object.keys(days).filter(date => configuredSchoolDay(days[date])),
       absenceDates: Object.keys(days).filter((date) => days[date].absences?.length),
       archiveDates: (archive || []).map((r) => r.date),
       latest: Object.fromEntries((archive || []).map(({ date, id, at }) => [date, { date, id, at }])),
@@ -326,6 +328,13 @@ export function reportIndex(sql,reader=null) {
       },
     },
     publishedDates: index.published,
+    // A lineup still needs every missing duty date. Older manifests retain
+    // the original dashboard behaviour until the next complete write.
+    get schoolDates() {
+      if (Array.isArray(index.noticeIndex?.schoolDates)) return index.noticeIndex.schoolDates;
+      if (!index.days.length) return [];
+      return Object.entries(readRoster(sql).days).filter(([,day])=>configuredSchoolDay(day)).map(([date])=>date);
+    },
     save(next) {
       persistCalendar(sql,index,next,reader,rows);
       write('index',index);

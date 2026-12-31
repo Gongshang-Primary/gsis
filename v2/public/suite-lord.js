@@ -33,6 +33,10 @@ const groups = [
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
 
+// A declared or automatic close preserves balances until a physical check.
+export const awaitingCheck = b => !!(b.unverifiedClosure || b.unverifiedReturn);
+export const loanStatus = b => awaitingCheck(b) ? 'Awaiting physical check' : b.status;
+
 // A return stays open when only accessories are missing. Use the same
 // breakdown in the borrower list, the bookings sheet and the desk view.
 export function outstandingItems(booking) {
@@ -251,12 +255,12 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
           : action + ' is unavailable for the current booking status.', 'muted'));
       }
       row.append(
-        el('strong', b.name + ' · ' + b.status),
+        el('strong', b.name + ' · ' + loanStatus(b)),
         el('span', b.date + ' · ' + b.from + ' to ' + b.to),
         el('span', [loanReference(b), b.className, b.subject].filter(Boolean).join(' · ')),
       );
       if (b.owner !== ctx.user.email) row.append(el('span', b.owner));
-      if (b.status === 'Collected')
+      if (b.status === 'Collected' || awaitingCheck(b))
         row.append(el('span', 'Outstanding · ' + outstandingItems(b).join(', ')));
       else row.append(el('span', 'Requested · ' + b.requested));
       if (b.notes) row.append(el('span', b.notes, 'muted'));
@@ -271,7 +275,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
           const message = el('p', b.notice.preview);
           message.style.whiteSpace = 'pre-wrap';
           message.style.overflowWrap = 'anywhere';
-          dialog.add(el('strong', 'Current status · ' + b.status), message);
+          dialog.add(el('strong', 'Current status · ' + loanStatus(b)), message);
           dialog.show();
         }));
       }

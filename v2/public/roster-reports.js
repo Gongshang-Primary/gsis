@@ -22,6 +22,7 @@ export function reporter(ctx, api) {
       const rows = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
       request = {
         requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: ctx.user.email,
+        expectedRole: ctx.user.role,
         absenceEntry, before: absenceEntry.ids
           ? absenceEntry.ids.map(id => rows.get(id)) : rows.get(absenceEntry.id),
       };

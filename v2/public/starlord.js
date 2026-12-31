@@ -263,7 +263,9 @@
     const graceEnd = endEpoch + 30 * 60 * 1000;
 
     let displayState;
-    if (movement.open && now > graceEnd) {
+    if (row.movementState === 'Awaiting check') {
+      displayState = 'check';
+    } else if (movement.open && now > graceEnd) {
       displayState = 'late';
     } else if (movement.open) {
       displayState = 'collected';
@@ -341,6 +343,7 @@
       now: 'Now',
       collected: 'Collected',
       late: 'Late',
+      check: 'Check return',
     };
 
     elements.activeGrid.innerHTML = rows

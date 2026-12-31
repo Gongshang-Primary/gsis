@@ -1010,19 +1010,25 @@ export function mount(root, ctx) {
       return;
     }
     ctx.cancelRosterOpen?.();
-    if (ctx.brief && (!(await ctx.openRoster()) || destroyed)) return;
     const priorDate = new URLSearchParams(location.search).get('date');
-    if (priorDate && /^20\d\d-\d\d-\d\d$/.test(priorDate) && Number.isFinite(Date.parse(priorDate)))
-      date = priorDate;
+    const selected = priorDate && /^20\d\d-\d\d-\d\d$/.test(priorDate) && Number.isFinite(Date.parse(priorDate)) &&
+      new Date(priorDate).toISOString().slice(0,10)===priorDate ? priorDate : today();
+    if (ctx.brief && (!(await prepare(initialPage(location,ctx,selected,{}),selected)) || destroyed)) return;
+    date = selected;
     tab = initialPage(location, ctx, date, coverState);
     render();
+  }
+  // Only the two single-date review screens can operate without a full
+  // editor. Ranges, allocation, publication and user access require state.
+  function prepare(key, selected, until) {
+    if (key==='Report' || (key==='Home' && selected===today())) return true;
+    const dated=key==='Duty roster' || (key==='Absences' && (!until || until===selected));
+    return ctx.openRoster(dated ? selected : undefined);
   }
   async function go(key) {
     if (!leaveReport()) return;
     ctx.cancelRosterOpen?.();
-    const needsFull = key !== 'Report' && (key !== 'Home' || date !== today());
-    if (ctx.brief && needsFull &&
-        (!(await ctx.openRoster()) || destroyed)) return;
+    if (ctx.brief && (!(await prepare(key,date)) || destroyed)) return;
     if (key === 'Download') return downloadStapler(ctx, dayAt(), canPublish());
     if (key === 'Settings')
       return editSetting(
@@ -1046,7 +1052,7 @@ export function mount(root, ctx) {
       return;
     }
     ctx.cancelRosterOpen?.();
-    if (ctx.brief && tab!=='Report' && (!(await ctx.openRoster()) || destroyed)) return;
+    if (ctx.brief && (!(await prepare(tab,value,draft?.until)) || destroyed)) return;
     date = value;
     if (!offline) {
       const address = new URL(location.href);
@@ -1723,7 +1729,7 @@ export function mount(root, ctx) {
     showingReports: () => ['Mine','Absences','Relief','Class view','Notify','Capacity'].includes(tab),
     canRefresh: () => !syncing && !ui.reportsBusy?.() && !reportDirty() &&
       !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
-      (['Home','Duties','Updates','Relief','Class view','Mine','Absences','Notify','Capacity'].includes(tab) ||
+      (['Home','Duties','Updates','Relief','Class view','Mine','Absences','Notify','Capacity','Duty roster'].includes(tab) ||
         (!canPublish() && ['Timetable','Capacity'].includes(tab))),
     refresh: render,
     destroy() {

@@ -268,3 +268,19 @@ test('REIGN rechecks access, folder and revision before writing', async (t) => {
   await page.getByText(/Records, folder or access changed/).waitFor();
   assert.equal((await trace()).uploads.length, 0);
 });
+
+test('REIGN projects only in-period references for mixed date batches and counts recorded collectors',()=>{
+  const batch={id:'mixed-event',at:'2026-08-01T00:15:00Z',action:'book',actor:email,
+    bookingIds:[future.id,booking.id],detail:future.name+' · '+future.id+'\n'+booking.name+' · '+booking.id};
+  const source=[batch,{...batch,id:'future-event',bookingIds:[future.id],detail:'Future cart'}];
+  const records=archiveFiles({bookings:[{...booking,collectedBy:email},future],events:source,
+    revision:1,email,start:booking.date,end:booking.date,now:new Date('2026-10-09T00:15:00Z')});
+  const archive=JSON.parse(records.files.find(f=>f.mimeType==='application/json').text);
+  const rows=archive.sheets['Event Log'].rows;
+  assert.equal(rows.length,1);
+  assert.equal(rows[0][0],batch.id);
+  assert.equal(rows[0][4],booking.id);
+  assert.equal(archive.provenance.statistics.uniqueCollectors,1);
+  assert.ok(!records.files.some(f=>f.text.includes(future.id)||f.text.includes(future.name)));
+  assert.ok(batch.detail.includes(future.id));
+});

@@ -295,3 +295,20 @@ test('daily duty reminder reaches only the same day ad hoc collector once on an 
   assert.equal(calls[0].payload.to,'6581234567');
   assert.match(JSON.stringify(calls[0].payload),/bookingId=late&flow=adhoc-return/);
 });
+
+test('A current relief collection on an imported booking without a creation time sends one reminder only',async t=>{
+  const {school,sql,put,calls,send}=setup(t);
+  school.env.LORD_ADHOC_LINKS_READY='true';
+  sql.exec('CREATE TABLE lord_adhoc(booking TEXT,action TEXT,name TEXT,mobile TEXT)');
+  const loan={...overdue,id:'import',createdAt:undefined,collectedBy:'Ad hoc',to:'10:05',
+    notifyV2:{reliefDay:'2027-01-04'}};
+  put(loan);
+  put({...loan,id:'unknown',notifyV2:{whatsapp:true,telegram:true}});
+  sql.exec('INSERT INTO lord_adhoc VALUES(?,?,?,?)',loan.id,'collect','Relief','81234567');
+  await dispatchLord(school,send,now);
+  await dispatchLord(school,send,now+60000);
+  await dispatchLord(school,send,now+3600000);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].payload.to,'6581234567');
+  assert.match(JSON.stringify(calls[0].payload),/bookingId=import&flow=adhoc-return/);
+});

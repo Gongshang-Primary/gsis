@@ -57,9 +57,10 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
     await dialog.getByLabel('Start date',{exact:true}).fill(date(a));
     await dialog.getByLabel('End date',{exact:true}).fill(date(b));
   };
-  const add=async (tab,a,b,team)=>{
+  const add=async (tab,a,b,team,defaultStart)=>{
     await button(tab,'Add duty period').click();
     const dialog=tab.getByRole('dialog',{name:'Add duty period'});
+    await expect(dialog.getByLabel('Start date',{exact:true})).toHaveValue(date(defaultStart));
     await range(dialog,a,b);
     await dialog.getByLabel('School email addresses',{exact:false}).fill(team.join(', '));
     await fit(dialog);
@@ -70,11 +71,11 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
     await button(dialog,'Save changes').click();
     await expect(dialog).toHaveCount(0);
   };
-  const verify=async (tab,member,a,b)=>{
+  const verify=async (tab,member,a,b,days=b-a+1)=>{
     const cells=row(tab,member).locator('td');
     await expect(cells.nth(0)).toHaveText(date(a));
     await expect(cells.nth(1)).toHaveText(date(b));
-    await expect(cells.nth(3)).toHaveText(String(b-a+1));
+    await expect(cells.nth(3)).toHaveText(String(days));
     await expect(button(row(tab,member),'Edit period')).toBeVisible();
     await fit(tab.locator('body'));
   };
@@ -83,6 +84,7 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
     await button(tab,'Review coverage').click();
     const dialog=tab.getByRole('dialog',{name:'SMC duty coverage'});
     await range(dialog,1,9);
+    await expect(dialog.locator('.duty-caption')).toHaveText(/1 Sept? 2098 to 9 Sept? 2098/);
     await expect(dialog.getByRole('status')).toHaveText('9 selected · '+count+' covered · '+(9-count)+' uncovered');
     await expect(dialog.locator('tbody')).toContainText('Uncovered');
     await expect(dialog.locator('tbody')).toContainText(second[0]);
@@ -122,13 +124,18 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
   let demoted=false;
   try {
     await open(page);
-    await save(await add(page,1,5,first),5);
+    // 1 September 2098 is a Monday. Leave the Saturday and Sunday uncovered.
+    const week=await add(page,1,7,first,1);
+    await expect(week.locator('.duty-caption')).toHaveText(/1 Sept? 2098 to 7 Sept? 2098/);
+    await week.getByLabel('Weekdays only').check();
+    await save(week,5);
     await page.reload();
-    await verify(page,first[1],1,5);
+    await verify(page,first[1],1,7,5);
     await open(officer);
-    await verify(officer,first[1],1,5);
+    await verify(officer,first[1],1,7,5);
     const initialTeam=await state(officer);
-    const addSecond=await add(officer,5,9,second);
+    // Suggest the next week, even though both weekend dates are unassigned.
+    const addSecond=await add(officer,5,9,second,8);
     await expect(addSecond.getByRole('status')).toContainText('already on duty on '+date(5));
     await addSecond.getByRole('checkbox',{name:/Confirm/}).check();
     await button(addSecond,'Save changes').click();
@@ -153,7 +160,7 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
       data:{dutyPeriod:{before,after:null}}});
     expect(stale.status()).toBe(409);
     await page.reload();
-    await verify(page,first[1],1,5);
+    await verify(page,first[1],1,7,5);
     await verify(page,second[0],8,9);
     await officer.goto('about:blank');
     await changeRole('user');
@@ -166,6 +173,7 @@ test('SMC duty lineup saves short teams, rejects overlaps and updates only the s
     expect((await state(page)).revision).toBe(staff.revision);
     await button(row(page,first[1]),'Edit period').click();
     const edit=page.getByRole('dialog',{name:'Edit duty period'});
+    await expect(edit.getByLabel('Weekdays only')).toBeChecked();
     await range(edit,2,4);
     await fit(edit);
     await expect(edit.getByRole('status')).toContainText('Remove duty from 2 previous dates');

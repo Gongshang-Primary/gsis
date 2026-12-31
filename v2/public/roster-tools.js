@@ -1,4 +1,4 @@
-import { dutyDates, dutyRange, lineUpDuty, periodDates } from './roster-duty-periods.js';
+import { dutyCaption, dutyDates, dutyRange, lineUpDuty, periodDates } from './roster-duty-periods.js';
 export { dutyDates, dutyRange };
 import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, daysBetween, today } from './suite-calendar-ui.js';
@@ -49,9 +49,10 @@ export function dutyEditor(ctx, date, render, before = undefined) {
   if (grouped) start.min = today();
   if (before?.from < date) dialog.add(el('p','Earlier dates stay in the lineup with their original officers.'));
   start.required = end.required = true;
-  const period = el('div',null,'buttons');
+  const period = el('div',null,'duty-period-dates');
+  const caption = el('strong',null,'duty-caption');
   period.append(start.parentElement,end.parentElement);
-  dialog.add(period);
+  dialog.add(period,caption);
   let previousStart = date;
   function setBounds() {
     if (!start.value) { preview(); return; }
@@ -62,6 +63,7 @@ export function dutyEditor(ctx, date, render, before = undefined) {
     preview();
   }
   const weekday = dialog.field('Weekdays only', '', 'checkbox');
+  weekday.parentElement.classList.add('duty-weekdays');
   const skipLabel = el('label','Skip dates');
   const skip = el('textarea');
   weekday.checked = !!before?.weekdays;
@@ -123,6 +125,7 @@ export function dutyEditor(ctx, date, render, before = undefined) {
   const command = () => ({before,after:{id,from:start.value,to:end.value,emails:officers(),
     weekdays:options().weekdays || false,exclude:options().exclude?.trim() || ''}});
   function preview() {
+    caption.textContent = dutyCaption(start.value,end.value);
     const range = end.value !== start.value;
     const moved = start.value !== date;
     weekday.parentElement.hidden = skipLabel.hidden = !range;

@@ -369,3 +369,80 @@ test('UAT 18. A successful save closes the dialog and leaves one booking after r
   expect(read().bookings.filter((r) => r.purpose === 'One rehearsal')).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test('A previous evening booking buffers its linked room after midnight and on a weekly repeat', async ({
+  page,
+}) => {
+  const { read, other, linked } = await fixture(page);
+  const late = {
+    ...other,
+    id: randomUUID(),
+    from: '23:10',
+    to: '23:55',
+    date: '2027-01-31',
+  };
+  read().bookings.push(late, { ...late, id: randomUUID(), date: '2027-02-07' });
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Venue', exact: true }).selectOption(linked.id);
+  const start = page.getByLabel('Start time', { exact: true });
+  await start.fill('00:01');
+  await page.getByLabel('End time', { exact: true }).fill('00:45');
+  await page.getByLabel('End time', { exact: true }).blur();
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('Buffer');
+  await start.fill('00:05');
+  await start.blur();
+  await expect(button(page, 'Review booking')).toBeEnabled();
+  await page.getByLabel('Booking date').fill('2027-01-25');
+  await page.getByRole('combobox', { name: 'Venue', exact: true }).selectOption(linked.id);
+  await start.fill('00:01');
+  await button(page, 'Repeating').click();
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('2027-02-01');
+  await button(page, 'Room dashboard').click();
+  await page.getByLabel('Date', { exact: true }).fill(today);
+  const row = page.locator('tbody tr').filter({ hasText: linked.unit });
+  await expect(row).toContainText('Busy');
+});
+
+test('A cleared date leaves a visible day on the booking grid and dashboard', async ({ page }) => {
+  await fixture(page);
+  for (const [tab, label] of [
+    ['Book a venue', 'Booking date'],
+    ['Room dashboard', 'Date'],
+  ]) {
+    await button(page, tab).click();
+    const date = page.getByLabel(label, { exact: true });
+    await date.fill('2027-02-12');
+    await date.fill('');
+    await date.blur();
+    await expect(date).toHaveValue('2027-02-12');
+  }
+});
+
+test('Changing day keeps the room filter, focus and an accurate single grid', async ({ page }) => {
+  const { linked } = await fixture(page);
+  const slot = cells(page, linked).nth(4);
+  const picker = page.getByLabel('Booking date');
+  const search = page.getByLabel('Find a room');
+  await search.fill('Annex');
+  await expect(slot).toBeDisabled();
+  await picker.focus();
+  await picker.fill('2027-02-02');
+  await expect(picker).toBeFocused();
+  await expect(slot).toBeEnabled();
+  await expect(slot).toHaveAccessibleName(/Available$/);
+  await expect(search).toHaveValue('Annex');
+  await expect(page.locator('.timetable tbody tr:visible')).toHaveCount(1);
+  await slot.click();
+  await expect(button(page, 'Review booking')).toBeEnabled();
+  await button(page, 'Today').click();
+  await expect(picker).toHaveValue(today);
+  await expect(page.getByRole('table', { name: 'Venue availability for ' + today })).toHaveCount(1);
+  await expect(slot).toBeDisabled();
+  await expect(slot).toHaveAccessibleName(/Booked$/);
+  await expect(slot).toHaveAttribute('aria-pressed', 'false');
+  await expect(button(page, 'Review booking')).toBeDisabled();
+  await picker.fill('');
+  await expect(picker).toHaveValue(today);
+});

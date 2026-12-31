@@ -166,8 +166,9 @@ const roster = {
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
       'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
         'Choose Add duty period. Use a separate row for each team, even if the change falls in the middle of a term.',
-        'Set Start date and End date. Both dates count. Use the same date twice for one day. Choose Weekdays only to skip Saturdays and Sundays.',
-        'Search for each SMC member and verify the school address. Reuse a duty team copies the members of a previous team. You can change the list.',
+        'Set Start date and End date. Read the month shown below the fields. Both dates count. Use the same date twice for one day. Choose Weekdays only to skip Saturdays and Sundays.',
+        'For example, 4 to 17 January 2027 gives 14 dates, or 10 weekdays before closures. A second team can start on 18 January.',
+        'Choose Find a duty officer. Type part of each SMC member’s name and verify the school address. Reuse a duty team copies the members of a previous team. You can change the list.',
         'Enter closures under Skip dates using YYYY-MM-DD. Separate the dates with commas or new lines. Open Review dates, check the list and confirm. Then select Save changes.',
         'Use Edit period to move a handover or shorten a rotation. Remove ends the selected period. Completed dates retain their original team. If you see an overlap, check the other team before changing the dates.',
         'Choose Review coverage to check the full year for gaps and handovers. Enter closure dates before counting gaps. Use Daily dates to check specific days or older individual assignments.'
@@ -397,7 +398,7 @@ const venues = {
         'Set Open for bookings to Yes and save. Check one available time and one blocked time on Room dashboard, including the shared room.',
         'For Excel changes, match the exact unit number and use Yes or No for Open. Check the changed rooms after import. Rows omitted from the file remain in the register.'
       ], [
-        'When two bookings need different buffers, allow the longer gap between them.',
+        'Allow the longer buffer for linked rooms. This also applies across midnight. If a booking ends at 23:55 with a ten minute buffer, the next booking can start at 00:05.',
         'To retire a room with booking history, close it to new bookings. Review any existing future bookings separately.'
       ]),
     chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',
@@ -439,6 +440,7 @@ const layout = {
       ], ['Use Whole campus to clear the floor focus. Showcase moves the camera through the campus.']),
     chapter('walking-routes', 'Trace a route between rooms', staff, 'Layout › 3D › Walking routes',
       'Check the start, destination and floor changes before using a suggested route.', [
+        'The campus map marks room positions. The 3D view uses separate entrances and approach points. Some rooms have a map position but no route to the door.',
         'In Walking routes, choose From and To. You can also open a room and choose Route here to set the destination.',
         'Choose Show route. Open Route options and directions to read the steps in order.',
         'Choose a floor to inspect each part, then All to see the complete route. Check the purple links for stairs or lifts.',

@@ -2,6 +2,16 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 
+// Use one identity check for setup, custody and the delivery boundary.
+// The LORD script alone may claim private proof and borrower receipts.
+export function lordRelayReady(env) {
+  const {LORD_SCRIPT_AUDIENCE:audience, LORD_SCRIPT_EMAIL:email}=env;
+  return !!env.EQUIPMENT && typeof audience==='string' && !!audience && audience.trim()===audience &&
+    ![env.GOOGLE_CLIENT_ID,env.CALENDAR_CLIENT_ID,env.ROSTER_MAIL_AUDIENCE]
+      .some(other=>typeof other==='string' && other.trim()===audience) &&
+    typeof email==='string' && email.toLowerCase()===email && /^[^@\s]+@gsps\.edu\.sg$/.test(email);
+}
+
 // No browser sessions or end user OAuth clients may claim private deliveries.
 export async function lordRelayRequest(request, env, dispatch, keys = google) {
   const reply = (status, data = { ok: false }) =>
@@ -11,13 +21,7 @@ export async function lordRelayRequest(request, env, dispatch, keys = google) {
     });
   const audience = env.LORD_SCRIPT_AUDIENCE,
     email = env.LORD_SCRIPT_EMAIL;
-  if (
-    !audience ||
-    audience === env.GOOGLE_CLIENT_ID ||
-    !/^[^@\s]+@gsps\.edu\.sg$/.test(email) ||
-    !env.EQUIPMENT
-  )
-    return reply(404);
+  if (!lordRelayReady(env)) return reply(404);
   if (request.method !== 'POST') return reply(405);
   const token = /^Bearer ([\w.-]{1,8192})$/.exec(request.headers.get('Authorization') || '')?.[1];
   if (!token) return reply(401);

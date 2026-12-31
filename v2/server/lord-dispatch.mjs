@@ -1,5 +1,6 @@
 // A LORD alarm inspects live D1 records. It cannot book, cancel or return equipment.
 // Claims are durable before provider I/O. An interrupted claim is never replayed.
+import { lordRelayReady } from './lord-relay.mjs';
 import { contacts } from './wa.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { mergeTemplates, renderTemplate } from './wa-catalog.mjs';
@@ -110,8 +111,7 @@ export function lordReadiness(school, summary) {
   const templateStatus = (kind) => !approved(kind) ? 'Approved template unavailable'
     : kind !== 'overdue' && !links ? 'Booking links disabled' : 'Configured';
   const relay = !env.LORD_SCRIPT_AUDIENCE || !env.LORD_SCRIPT_EMAIL ? 'Not configured'
-    : env.LORD_SCRIPT_AUDIENCE === env.GOOGLE_CLIENT_ID || !/^[^@\s]+@gsps\.edu\.sg$/.test(env.LORD_SCRIPT_EMAIL)
-      ? 'Check relay identity' : 'Configured';
+    : lordRelayReady(env) ? 'Configured' : 'Check relay identity';
   const counts = (type) => {
     const totals = [0, 0, 0, 0];
     for (const row of summary) if (row.type === type) totals[row.pending]++;
@@ -299,7 +299,8 @@ export function lordHistory({ sql }) {
   return [...sql.exec('SELECT id,status,at FROM lord_sends ORDER BY rowid DESC LIMIT 100')].map(row => {
     const [, booking, channel, kind] = row.id.split(':');
     return {
-      reference: 'Loan ' + booking.slice(0, 8).toUpperCase(),
+      reference: ['forceClose','evening'].includes(kind) && /^20\d\d-\d\d-\d\d$/.test(booking)
+        ? 'Evening · ' + booking : 'Loan ' + booking.slice(0, 8).toUpperCase(),
       channel: channel === 'telegram' ? 'Telegram' : 'WhatsApp',
       kind, status: row.status, at: row.at,
     };

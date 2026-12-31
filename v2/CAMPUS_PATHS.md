@@ -1,6 +1,6 @@
 # Campus walking routes
 
-In **Venues → 3D**, open **Controls → Walking routes**. Choose a start and destination, or select a unit and press **Route here**. **All paths** shows the network. Use the level buttons to inspect each part of a route.
+Open **Layout** and select **3D**. Choose **From** and **To** beside **Walking routes** and press **Show route**. You can also select a unit and press **Route here**. In **Controls**, open **Route options and directions** for **Avoid stairs**, **All paths** or **Clear**. Use the level buttons to inspect each part of a route.
 
 Blue shows mapped passages. Dashed brown shows an inferred ground connection or a threshold to check on site. Purple marks a lift or staircase. Arrows indicate the direction of travel. **Avoid stairs** excludes mapped stair flights. It cannot establish that a route is accessible, that a lift is working or that someone may enter a space. The model is illustrative. Do not use it for evacuation.
 
