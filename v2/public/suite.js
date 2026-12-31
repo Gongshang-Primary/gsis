@@ -164,6 +164,14 @@ async function start() {
     root.addEventListener('input', keepForm);
     root.addEventListener('click', keepForm, true);
     ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
+    ctx.savedBaselines = () => api('saved-baselines',{action:'list',expectedActor:user.email});
+    const signOut = logout.onclick;
+    logout.onclick = async () => {
+      if (page?.leaveReport?.() === false) return;
+      await signOut();
+    };
+    ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
+    ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
@@ -193,7 +201,10 @@ async function start() {
       const members = document.querySelector('#users');
       members.hidden = user.role !== 'admin';
       members.textContent = access ? 'Back to Roster' : 'Users';
-      members.onclick = async () => { if (await ctx.openRoster()) draw(!access); };
+      members.onclick = async () => {
+        if (page?.leaveReport?.() === false) return;
+        if (await ctx.openRoster()) draw(!access);
+      };
       if (access) {
         document.querySelector('#nav').replaceChildren(button('Home', () => draw()));
         document.querySelector('#rosterHome').onclick = () => draw();

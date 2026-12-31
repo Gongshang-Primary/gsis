@@ -1,6 +1,6 @@
 # V2 Roster and LORD review, 31 December 2026
 
-Model: Codex. [PR 330](https://github.com/Gongshang-Primary/gsis/pull/330) adds the LORD collection entry, classic Roster navigation, timetable imports, allocator checks, live refresh and receipt handling. [Scope and rollback](docs/coordination/tasks/v2-roster-183.md) · [Workflow review and remaining checks](v2/ROSTER-UI.md). This is development evidence. The existing production routes, delivery settings and school records remain unchanged. Follow up work adds explicit holiday skips, first report Leave School Early notices, batch review of visible changes, and queued cancellation checks.
+Model: Codex. [PR 330](https://github.com/Gongshang-Primary/gsis/pull/330) adds the LORD collection entry, classic Roster navigation, timetable imports, allocator checks, live refresh and receipt handling. [Scope and rollback](docs/coordination/tasks/v2-roster-183.md) · [Workflow review and remaining checks](v2/ROSTER-UI.md). This is development evidence. The existing production routes, delivery settings and school records remain unchanged. Follow up work adds explicit holiday skips, first report Leave School Early notices, batch review of visible changes, and queued cancellation checks. Administrators can reuse saved timetable imports. Shared STAPLER adds sponsored edits and version checks. Daily Updates preserves the first visible report and prepares an unsent email draft.
 
 # Pending hotfix: local Excel export recovery, 17 November 2026
 

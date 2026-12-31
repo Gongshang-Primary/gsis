@@ -860,7 +860,24 @@ export function mount(root, ctx) {
       target.tools.append(button('Try again',()=>render()));
     }
   }
-  async function navigate() {
+  const reportDirty = () => root.querySelector('[data-report-editing]');
+  function leaveReport() {
+    const edited = reportDirty();
+    if (!edited) return true;
+    if (!confirm('Discard unsaved report settings?')) return false;
+    edited.removeAttribute('data-report-editing');
+    return true;
+  }
+  function warnReport(event) {
+    if (!reportDirty()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  async function navigate(event) {
+    if (!leaveReport()) {
+      history.replaceState(null,'',event.oldURL);
+      return;
+    }
     ctx.cancelRosterOpen?.();
     if (ctx.brief && (!(await ctx.openRoster()) || destroyed)) return;
     const priorDate = new URLSearchParams(location.search).get('date');
@@ -870,6 +887,7 @@ export function mount(root, ctx) {
     render();
   }
   async function go(key) {
+    if (!leaveReport()) return;
     ctx.cancelRosterOpen?.();
     const needsFull = key !== 'Report' && (key !== 'Home' || date !== today());
     if (ctx.brief && needsFull &&
@@ -892,6 +910,10 @@ export function mount(root, ctx) {
     window.scrollTo(0, 0);
   }
   async function changeDate(value, draft) {
+    if (!leaveReport()) {
+      ui.tools.querySelector('[aria-label="Roster date"]').value = date;
+      return;
+    }
     ctx.cancelRosterOpen?.();
     if (ctx.brief && tab!=='Report' && (!(await ctx.openRoster()) || destroyed)) return;
     date = value;
@@ -904,8 +926,10 @@ export function mount(root, ctx) {
     }
     render(draft);
   }
-  let reportView = {};
+  let reportView = {}, stopPlanning;
   function render(draft = {}) {
+    stopPlanning?.();
+    stopPlanning = null;
     ctx.checkRoster?.();
     const viewer = !canPublish();
     const day = dayAt();
@@ -955,6 +979,15 @@ export function mount(root, ctx) {
       if (tab === 'Absences' && draft.until) reportView.until = draft.until;
       absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
       if (tab === 'Mine') myReleases(ctx, ui, render);
+      return;
+    }
+    if (!offline && tab === 'Stapler') {
+      const host = ui;
+      ctx.status('Loading shared plan…');
+      import('./roster-stapler.js').then(({sharedStapler}) => {
+        if (destroyed || ui !== host) return;
+        stopPlanning = sharedStapler(ui,ctx,date,render);
+      }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
       return;
     }
     if (!offline && viewer && ['Timetable','Capacity'].includes(tab)) return staffTimetable(ui,date,tab);
@@ -1015,6 +1048,18 @@ export function mount(root, ctx) {
           trigger.disabled = false;
         }
       }, 'primary'));
+      if (admin && !offline && ctx.savedBaselines) ui.tools.append(button('Reuse saved timetable', async event => {
+        const trigger = event.currentTarget;
+        trigger.disabled = true;
+        try {
+          const { reuseDialog } = await import('./roster-baselines.js');
+          if (trigger.isConnected) await reuseDialog(ctx, day.date, render, trigger);
+        } catch (error) {
+          if (trigger.isConnected) ctx.status(error.message);
+        } finally {
+          trigger.disabled = false;
+        }
+      }));
       return baseline(ui, ctx.data, saved => {
         changeDate(saved);
         go('Timetable');
@@ -1063,6 +1108,12 @@ export function mount(root, ctx) {
           : reportColumns,
       );
       ctx.status(rows.length + ' published periods · ' + date);
+      if (!mine && !offline && !viewer && ctx.dailyReport) {
+        const host = ui;
+        import('./roster-daily-report.js').then(({dailyReportPanel}) => {
+          if (!destroyed && ui === host) return dailyReportPanel(ui,ctx,date,render);
+        }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
+      }
       return;
     }
     if (tab === 'Relief periods') {
@@ -1404,19 +1455,26 @@ export function mount(root, ctx) {
       rows.filter((r) => !r.cover && r.origin !== 'No relief').length + ' of ' + rows.length + ' periods unfilled · ' + date,
     );
   }
-  if (!offline) window.addEventListener('hashchange', navigate);
+  if (!offline) {
+    window.addEventListener('hashchange', navigate);
+    window.addEventListener('beforeunload', warnReport);
+  }
   render();
   return {
+    leaveReport,
     showingReports: () => ['Mine','Absences'].includes(tab),
-    canRefresh: () => !syncing && !ui.reportsBusy?.() &&
+    canRefresh: () => !syncing && !ui.reportsBusy?.() && !reportDirty() &&
       !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
       (['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab) ||
         (!canPublish() && ['Timetable','Capacity'].includes(tab))),
     refresh: render,
     destroy() {
+      stopPlanning?.();
+      stopPlanning = null;
       ctx.cancelRosterOpen?.();
       root.classList.remove('roster-online');
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('beforeunload', warnReport);
       destroyed = true;
       clearTimeout(warningTimer);
       clearTimeout(retry);

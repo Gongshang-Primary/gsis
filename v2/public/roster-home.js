@@ -11,6 +11,7 @@ const tasks = [
   ['Manage ad hoc relief', 'Manage ad hoc relief', 'relief-adhoc', 'Relief', 'duty'],
   ['Download', 'Download STAPLER', 'stapler', 'Timetable'],
   ['WhatsApp Inbox', 'WhatsApp Inbox', 'whatsapp-inbox', 'WhatsApp', 'inbox'],
+  ['Stapler', 'Shared STAPLER', 'stapler', 'Timetable'],
   ['Capacity', 'Check availability', 'availability', 'Relief'],
   ['Timetable', 'Timetable', 'timetable', 'Timetable'],
   ['Updates', 'Daily Updates', 'daily-employment', 'Relief'],
@@ -80,6 +81,7 @@ export function initialPage(location, ctx, date, coverState) {
   if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
     return 'Lesson cover';
   const legacy = {
+    stapler: 'Stapler',
     systemHealth: 'Health',
     reportAbsence: 'Report',
     report: 'Report',
@@ -115,7 +117,8 @@ const descriptions = {
   Notify: 'Publish and check messages',
   Absences: 'Review school absences',
   'Manage ad hoc relief': 'Set available periods',
-  Download: 'Plan a suspended timetable',
+  Download: 'Work offline',
+  Stapler: 'Plan a suspended timetable together',
   'WhatsApp Inbox': 'Read, assign or reply',
   'WhatsApp settings': 'Set rules and links',
   'WhatsApp dispatch': 'Check message delivery',
@@ -311,7 +314,8 @@ export function breadcrumb(ui, items, tab, go) {
     Timetable: ['Baseline', 'Staff', 'Relief periods'],
     'Class view': ['Relief', 'Notify', 'Workload'],
     Learn: ['Relief calculations', 'Settings', 'Runs'],
-    Baseline: ['Staff', 'Timetable', 'Lessons'],
+    Stapler: ['Download','Timetable','Baseline'],
+    Baseline: ['Staff', 'Timetable', 'Lessons', 'Stapler'],
     Staff: ['Baseline', 'Timetable', 'Opening balances', 'Relief calculations'],
     'Opening balances': ['Staff', 'Workload', 'Relief calculations'],
     Workload: ['Statistics', 'Opening balances', 'Relief'],

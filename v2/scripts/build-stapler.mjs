@@ -39,6 +39,9 @@ export async function staplerTemplate() {
           api.onLoad({ filter: /\/roster-import\.js$/ }, () => ({
             contents: 'export const importRoster=()=>false;',
           }));
+          api.onLoad({ filter: /\/roster-(daily-report|stapler|baselines)\.js$/ }, () => ({
+            contents: 'export const dailyReportPanel=()=>{}, sharedStapler=()=>{}, reuseDialog=()=>{};',
+          }));
           // Keep network implementations out of the offline bundle.
           api.onLoad({ filter: /suite-(drive|whatsapp|stapler)\.js$/ }, () => ({
             contents:

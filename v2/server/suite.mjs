@@ -1,3 +1,6 @@
+import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
+import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
+import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
@@ -246,6 +249,12 @@ export class Suite {
       return rosterStart(this.sql,user,revision);
     if (app === 'roster' && action === 'timetable' && body)
       return publishedTimetable(this.sql,body.date);
+    if (app === 'roster' && action === 'stapler' && body)
+      return stapler(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'daily-report' && body)
+      return dailyReport(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'saved-baselines' && body)
+      return listBaselines(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
     if (app === 'roster' && action === 'report' && body)
@@ -274,8 +283,16 @@ export class Suite {
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
       try {
-        if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
+        if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
+          if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
+          const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
+          data = {runs:[],published:{},...effective};
+          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts);
+        } else if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
           data = importBaseline(this.sql, previous, user, data);
+          rememberBaseline(this.sql, user, body.data.importBaseline, data.days);
+        } else if (app === 'roster' && Object.hasOwn(data, 'reuseBaseline')) {
+          data = reuseBaseline(this.sql, previous, user, data);
         } else if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
           data = releaseAbsence(this.sql, data, previous, user);
         } else if (
@@ -330,6 +347,8 @@ export class Suite {
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
+        if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
+        captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
         writeRoster(this.sql, data, stored);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);
@@ -348,7 +367,11 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'roster' && body.data.importBaseline
+        app === 'roster' && body.data.applyStapler
+          ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
+        : app === 'roster' && body.data.reuseBaseline
+          ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ')
+        : app === 'roster' && body.data.importBaseline
           ? 'Imported aSc timetable ' + body.data.importBaseline.date +
             (body.data.importBaseline.through ? ' to ' + body.data.importBaseline.through : '') +
             ' · ' + body.data.importBaseline.week +

@@ -40,6 +40,7 @@ async function baseline(page) {
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('store', command => {
     saves.push(command);
+    if (command.reuseBaseline) return data;
     const batch = buildBaselines(command.importBaseline, staff, data);
     for (const day of batch) data.days[day.date] = day;
     return data;
@@ -58,6 +59,9 @@ async function baseline(page) {
         'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:7,staff:' +
         JSON.stringify(staff) + '},status:msg=>{document.title=msg},save:async command=>{' +
         'ctx.data=await window.store(command);ctx.revision++}};' +
+        'ctx.savedBaselines=async()=>({items:[{id:"pattern",name:"January",start:"2098-12-22",finish:"2098-12-29",' +
+        'week:"odd",sources:[{date:"2098-12-22",week:"odd",count:8},{date:"2098-12-29",week:"even",count:5}]}]});' +
+        'ctx.dailyReport=async({date})=>({date,revision:1,settings:{subject:"Cover",time:"08:00",version:"initial",recipients:[]},contacts:[]});' +
         'mount(document.querySelector("main"),ctx);</script>',
     });
     if (pathname === '/favicon.ico') return route.fulfill({status:204});
@@ -177,5 +181,57 @@ test('aSc range can skip a used start and a whole week. Changing a closure requi
   expect(command.date).toBe(date);
   expect(command.week).toBe('odd');
   expect(command.days.map(d=>[d.date,d.week,d.lessons[0].subject])).toEqual([['2099-01-12','even','Art']]);
+  expect(errors).toEqual([]);
+});
+
+test('Reuse suggests matching weekday and week, and requires review after a date change',async ({page})=>{
+  const {dialog,click,saves,errors}=await baseline(page);
+  await dialog.getByRole('button',{name:/Close|Cancel/}).click();
+  await click('Reuse saved timetable');
+  const review=page.getByRole('dialog',{name:'Reuse saved timetable'});
+  await expect(review.getByLabel('First week')).toHaveValue('odd');
+  await expect(review.getByLabel(/Mon 2099-01-05/)).toHaveValue('2098-12-22');
+  await review.getByRole('checkbox').check();
+  await review.getByLabel('Through date').fill('2099-01-12');
+  await review.getByLabel('Through date').blur();
+  await expect(review.getByRole('checkbox')).not.toBeChecked();
+  await expect(review.getByLabel(/Tue 2099-01-06/)).toBeDisabled();
+  await expect(review.getByLabel(/Mon 2099-01-12/)).toHaveValue('2098-12-29');
+  await review.getByLabel(/Mon 2099-01-05/).selectOption('');
+  await review.getByLabel('Through date').fill('2099-01-13');
+  await review.getByLabel('Through date').blur();
+  await expect(review.getByLabel(/Mon 2099-01-05/)).toHaveValue('');
+  await review.getByLabel('Through date').fill('2099-01-12');
+  await review.getByLabel('Through date').blur();
+  await review.getByLabel(/Mon 2099-01-05/).selectOption('2098-12-22');
+  await click('Add timetable days');
+  await expect(review.getByRole('alert')).toContainText('Review');
+  expect(saves).toEqual([]);
+  await review.getByRole('checkbox').check();
+  await click('Add timetable days');
+  await expect(review).toHaveCount(0);
+  expect(saves).toEqual([{deployRevision:7,reuseBaseline:{id:'pattern',week:'odd',date,through:'2099-01-12',
+    links:[{date,source:'2098-12-22'},{date:'2099-01-12',source:'2098-12-29'}]}}]);
+  expect(errors).toEqual([]);
+});
+
+test('Roster navigation and date changes preserve an unsaved Daily Updates form when discard is declined',async ({page})=>{
+  const {dialog,click,saves,errors}=await baseline(page);
+  await dialog.getByRole('button',{name:/Close|Cancel/}).click();
+  await page.evaluate(()=>{ location.hash='dailyUpdates'; });
+  await click('Recipients and report settings');
+  const field=page.getByLabel('Email subject');
+  await field.fill('Edited locally');
+  page.once('dialog',d=>d.dismiss());
+  await page.getByLabel('Roster date',{exact:true}).fill('2099-01-12');
+  await page.getByLabel('Roster date',{exact:true}).blur();
+  await expect(page.getByLabel('Roster date',{exact:true})).toHaveValue(date);
+  page.once('dialog',d=>d.dismiss());
+  await click('Home');
+  await expect(field).toHaveValue('Edited locally');
+  page.once('dialog',d=>d.accept());
+  await click('Home');
+  await expect(field).toHaveCount(0);
+  expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });
