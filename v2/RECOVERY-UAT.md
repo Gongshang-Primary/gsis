@@ -499,3 +499,9 @@ Dot 361A found no status message in the empty Approvals table. Two local browser
 
 1. With no bookings, verify that My bookings, Approvals and All bookings each explain why the table is empty. An owner with no requests should see “No bookings await your approval.”
 2. Hide all rows with a column filter. Verify the message directs you to the column headings. Clear the filter and check that the rows return and the message disappears. In My bookings, a date or status filter should instead point to Clear filters.
+
+## Timetable changes after booking
+
+SRC 216. Confirm a test booking in a free room. Apply a STAPLER timetable that adds a lesson in the same room and period. The original local case showed that the reservation stayed confirmed. Verify that the overlap is visible to the appropriate people, the reservation stays intact and new conflicting reservations remain blocked. Move the lesson and check that the warning clears after refresh.
+
+Two new tests failed before the fix. All 29 local browser cases and 38 service cases passed afterwards. The booking stayed confirmed with no writes. Independent synthetic Chrome 161 checks passed at 320 and 1280 pixels. Verify the Timetable conflict badge beside the date in My bookings and All bookings, in the dashboard agenda and in Occupied times. The person who booked, the assigned Power User and an Admin can see it. Staff with no role in the booking and former room owners cannot. Use a former owner who is not the person who booked.
