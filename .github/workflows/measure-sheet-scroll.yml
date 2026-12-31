@@ -1,0 +1,85 @@
+name: Measure long V2 sheets
+on:
+  push:
+    branches: [codex/v2-scroll-perf-192]
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+          ref: a15b70b404506e9fa26ea454dd4f3cca50b9a821
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Measure the same report with and without upper scrolling
+        working-directory: v2
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir ../prior
+          git -C .. archive d2a027c4fb73683746b52e441b3092dba083c344 v2/public | tar -xf - -C ../prior
+          node --input-type=module <<'CHECK'
+          import {chromium} from '@playwright/test';
+          import {resolve} from 'node:path';
+          import {strict as assert} from 'node:assert';
+          const browser=await chromium.launch({channel:'chrome'});
+          try {
+          for (const [width,tag] of [[1280,191],[1280,192],[390,192],[390,191],[390,191],[390,192],[1280,192],[1280,191]]) {
+            const page=await browser.newPage({viewport:{width,height:740}});
+            const errors=[];page.on('pageerror',e=>errors.push(e.name));
+            await page.route('**/*', route => {
+              const url=new URL(route.request().url()); if(url.origin!=='https://sheet.test')return route.abort();
+              const name=url.pathname.split('/').pop()||'index.html';if(name==='app.js')return route.fulfill({contentType:'text/javascript',body:''});
+              if(!/^[\w.-]+\.(css|js|html)$/.test(name))return route.abort();
+              return route.fulfill({path:resolve(tag===191?'../prior/v2/public':'./public',name)});
+            });
+            await page.goto('https://sheet.test/deploy/');
+            await page.evaluate(async () => {
+              const { teacherLoad } = await import('./teacher-load.js');
+              const plan = {
+                id: 'scroll', revision: 1, classes: [], groups: [], appointments: [], safety: [],
+                subjects: Array.from({ length: 38 }, (_, i) => ({ id: 's' + i, short: 'Subject ' + i })),
+                teachers: Array.from({ length: 185 }, (_, i) => ({ id: 't' + i, ttbName: 'Teacher ' + i, status: 'Deploy' })),
+              };
+              const root = document.getElementById('page');
+              root.replaceChildren();
+              const start=performance.now();const report = teacherLoad(root, { plan, user: { email: 'reader@example.test' } });
+              root.getBoundingClientRect();window.mountMS=performance.now()-start;window.redraw = () => { plan.revision++; report.update(); };
+            });
+          
+            const result=await page.evaluate(async()=>{
+              const box=document.querySelector('.teacher-load .sheet-scroll'),rows=box.querySelectorAll('tbody tr'),head=box.querySelector('thead'),bar=box.querySelector('.sheet-scroll-top');
+              const wait=()=>new Promise(r=>requestAnimationFrame(r));
+              await wait();await wait();
+              window.scrollBy(0,box.getBoundingClientRect().top+1200);await wait();await wait();
+              const x0=rows[47].cells[0].getBoundingClientRect().left,y=scrollY,max=box.scrollWidth-box.clientWidth;
+              const intervals=[];let time=performance.now(),maxGap=0,drift=0,maxMismatch=0;
+              for(let i=0;i<96;i++){
+                 const source=box;
+                 source.scrollLeft=Math.round((1-Math.cos(i*Math.PI/12))*max/2);
+                 await wait();
+                 const now=performance.now();intervals.push(Math.round(now-time));time=now;
+                 maxGap=Math.max(maxGap,Math.abs(head.getBoundingClientRect().top-(bar?.getBoundingClientRect().bottom||0)));
+                 drift=Math.max(drift,Math.abs(x0-rows[47].cells[0].getBoundingClientRect().left),Math.abs(y-scrollY));
+                 if(bar)maxMismatch=Math.max(maxMismatch,Math.abs(box.scrollLeft-bar.scrollLeft));
+              }
+              intervals.sort((a,b)=>a-b);
+              const vertical=[];await wait();time=performance.now();
+              for(let i=0;i<96;i++){
+                window.scrollTo(0,y+Math.round((1-Math.cos(i*Math.PI/24))*460));
+                await wait();const now=performance.now();vertical.push(Math.round(now-time));time=now;
+                maxGap=Math.max(maxGap,Math.abs(head.getBoundingClientRect().top-(bar?.getBoundingClientRect().bottom||0)));
+              }
+              vertical.sort((a,b)=>a-b);
+              return {teachers:rows.length,cols:rows[0].cells.length,bar:!!bar,mount:Math.round(window.mountMS),range:max,moveFrames:intervals.length,p50:intervals[48],p95:intervals[91],vert50:vertical[48],vert95:vertical[91],maxGap,drift,maxMismatch};
+            });
+            console.log(JSON.stringify({width,tag,...result,errors}));await page.close();
+            assert.deepEqual(errors,[]);assert.equal(result.teachers,185);assert.equal(result.bar,tag===192);
+          }
+          }finally{await browser.close()}
+          CHECK
