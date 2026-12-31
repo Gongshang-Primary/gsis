@@ -211,6 +211,7 @@ test('OVERLORD preserves a keyboard editing session on rollover and resumes Toda
   const subject = dialog.getByLabel('Subject (public)');
   await subject.fill('Draft title');
   await page.clock.fastForward(60000);
+  await expect(subject).toBeFocused();
   await expect(subject).toHaveValue('Draft title');
   await expect(dateField(dialog)).toHaveValue(day);
   await expect(dialog.locator('[role="status"]')).toContainText(next);
@@ -219,6 +220,23 @@ test('OVERLORD preserves a keyboard editing session on rollover and resumes Toda
   await expect(page.locator('.movement.booking')).toBeFocused();
   await page.clock.fastForward(16000);
   await expect(dateField(page)).toHaveValue(next);
+  await expect(page.getByRole('button',{name:'Today',exact:true})).toBeFocused();
+});
+
+test('OVERLORD keeps a keyboard edit opener while an overdue loan extends the timeline',async ({page}) => {
+  await open(page,'overlord','18:59:30',[booking(0,'Collected'),booking(1)]);
+  const opener = page.locator('.movement.booking').nth(1);
+  await opener.press('Enter');
+  const subject = page.getByRole('dialog').getByLabel('Subject (public)');
+  await subject.fill('Hold this draft');
+  await page.clock.fastForward(60000);
+  await expect(subject).toBeFocused();
+  await expect(subject).toHaveValue('Hold this draft');
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+  await page.clock.fastForward(16000);
+  await expect(page.locator('.period-head')).toHaveCount(26);
+  await expect(opener).toBeFocused();
 });
 
 test('OVERLORD booking records honour the same grace period as the dashboard',async ({page}) => {
@@ -228,8 +246,11 @@ test('OVERLORD booking records honour the same grace period as the dashboard',as
   await page.getByRole('button',{name:'Bookings',exact:true}).click();
   const record = page.getByRole('row').filter({hasText:'Unit 0'});
   await expect(record).toContainText('Grace period');
+  const header = page.getByRole('button',{name:'Filter Status',exact:true});
+  await header.focus();
   await page.clock.fastForward(16*60000);
   await expect(record).toContainText('Overdue');
+  await expect(header).toBeFocused();
 });
 
 test('OVERLORD excludes loans returned exactly at the start of another day',async ({page}) => {
@@ -307,4 +328,35 @@ test('LORD warns about staged entries when the form date advances after midnight
   await expect(page.locator('.booking-card [role="status"]')).toContainText(next);
   await page.getByRole('button',{name:'Remove',exact:true}).click();
   await expect(page.locator('.booking-card [role="status"]')).toBeEmpty();
+});
+
+test('LORD updates ad hoc links on the new Singapore day without replacing the list',async ({page}) => {
+  const before = {...booking(0),id:'00000000-0000-4000-a000-000000000001'};
+  const after = {...booking(1),id:'00000000-0000-4000-a000-000000000002',date:next};
+  await open(page,'lord','23:59:30',[before,after],'user');
+  await page.getByRole('button',{name:/^Manage Bookings /}).press('Enter');
+  const copy = cart => page.locator('.loan-record').filter({hasText:cart})
+    .getByRole('button',{name:'Copy ad hoc link'});
+  const search = page.getByRole('searchbox');
+  await search.fill('Unit');
+  await expect(copy('Unit 0')).toBeVisible();
+  await expect(copy('Unit 1')).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  await expect(search).toHaveValue('Unit');
+  await expect(search).toBeFocused();
+  await expect(copy('Unit 0')).toHaveCount(0);
+  await expect(copy('Unit 1')).toBeVisible();
+});
+
+test('LORD opens reporting for the eligible borrower alone',async ({page}) => {
+  const other = {...booking(1),owner:'other@example.test'};
+  await open(page,'lord','08:29:30',[booking(0),other],'user');
+  await page.getByRole('button',{name:/^Collect Devices /}).press('Enter');
+  const report = page.getByRole('button',{name:'Report collection status'});
+  await expect(report).toHaveCount(0);
+  await page.clock.fastForward(60000);
+  await expect(report).toHaveCount(1);
+  await expect(page.locator('.loan-record').filter({hasText:'Unit 0'})).toContainText('Report collection status');
+  await page.clock.fastForward(60000);
+  await expect(report).toHaveCount(1);
 });

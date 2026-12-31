@@ -45,7 +45,7 @@ function fixture(t, count=2, modify=()=>{}) {
     }));
     let data={days:{[date]:day,[other]:emptyDay(other)},runs:[],published:{},archive:[],
       visibility:{},absenceCalendar:reports,onDuty:{[date]:[admin.email]}};
-    rememberBaseline(sql,admin,{date,week:'A',staffIds:['t0','t1']},data.days);
+    rememberBaseline(sql,admin,{date,week:'odd',staffIds:['t0','t1']},data.days);
     writeRoster(sql,data);
     const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
     const opened=action('acquire',{version:0,copyLessons:true});
@@ -190,6 +190,11 @@ for (const [name,query,step] of [
   ['unknown predecessor',"UPDATE roster_visible_prior SET prior='other'",'publications'],
   ['orphan timetable',"UPDATE roster_public_timetables SET date='2099-01-04'",'publications'],
   ['missing acknowledgement target',"UPDATE wa_ack SET publication='missing'",'publications'],
+  ['baseline with a different first week',"UPDATE roster_baselines SET week='even'",'baseline and STAPLER'],
+  ['baseline outside its dates',"UPDATE roster_baselines SET start='2099-01-12',finish='2099-01-16'",'baseline and STAPLER'],
+  ['baseline without a lesson teacher',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days[0].lessons[0].teachers',json('[]'))",'baseline and STAPLER'],
+  ['invalid baseline period',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days[0].lessons[0].periods','999')",'baseline and STAPLER'],
+  ['empty baseline',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days',json('[]')); UPDATE roster_baselines SET sources='[]'",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
@@ -266,4 +271,23 @@ for (const [name,periods,valid] of [
   const restore=runRecovery(['rehearse',f.copy,f.witness]);
   if (valid) assert.equal((await restore).restore.currentRoundTrip,true);
   else await assert.rejects(restore,/stopped at duty periods/);
+});
+
+
+test('Saved templates support a single week, skipped opening week and full terms without current Deploy staff', async t=>{
+  const f=fixture(t,2,(_db,sql)=>{
+    const day={lessons:[{id:'l1',className:'4A',subject:'Math',teachers:['prior'],periods:'1-2'}]};
+    const add=(date,through,week,days)=>rememberBaseline(sql,admin,
+      {date,through,week,days,staffIds:['prior']},Object.fromEntries(days.map(d=>[d.date,day])));
+    add('2026-12-31','2027-01-01','single',[
+      {date:'2026-12-31',week:'single'},{date:'2027-01-01',week:'single'}]);
+    add('2027-01-04','2027-01-15','even',[{date:'2027-01-11',week:'odd'}]);
+    add('2027-01-04','2027-03-26','odd',[
+      {date:'2027-01-04',week:'odd'},{date:'2027-03-26',week:'even'}]);
+  });
+  f.seal();
+  const before=readFileSync(f.copy);
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(readFileSync(f.copy),before);
 });
