@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  venueTemplate,
+  venueTemplate, venueApprovalTemplate,
   fallbackTemplates,
   snapshotTemplates,
   mergeTemplates,
@@ -205,4 +205,21 @@ test('Venues only activates after a refresh with the exact approved six field co
       /No approved/,
     );
   }
+});
+
+test('Venue approvals bind the five body fields and put only the booking ID in the review button', () => {
+  const values = {requester:'Alex Tan', venue:'B1-01 · Science Lab', day:'6 Jan 2027 (Wed)',
+    start:'P4 09:00',end:'P6 10:30',booking_suffix:crypto.randomUUID()};
+  const render = contract => templateFor('venue_approval', values, mergeTemplates([contract]));
+  const approved = {...venueApprovalTemplate,status:'APPROVED'};
+  const payload = render(approved);
+  assert.equal(payload.name,'gsis_venue_approval_v1');
+  const [body,button] = payload.components;
+  assert.deepEqual(body.parameters.map(p=>p.text), Object.values(values).slice(0,5));
+  assert.equal(button.sub_type,'url');
+  assert.equal(button.parameters[0].text,values.booking_suffix);
+  assert.throws(()=>render({...approved,status:'PENDING'}), /No approved/);
+  const changed = structuredClone(approved);
+  changed.components[1].buttons[0].url = 'https://example.org/{{1}}';
+  assert.throws(()=>render(changed), /No approved/);
 });

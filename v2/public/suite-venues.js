@@ -157,6 +157,7 @@ export function mount(root, ctx) {
     next.bookings ??= [];
     edit(next);
     await ctx.save(next);
+    leaveReview();
     onSaved?.();
     draw();
     ctx.status(notice);
@@ -885,6 +886,61 @@ export function mount(root, ctx) {
   let mine = 'All',
     mineFrom = '',
     mineTo = '';
+  // A notice identifies a record. Only the signed in user's current projection
+  // and room assignment determine whether this view can offer a decision.
+  const links = new URLSearchParams(location.search).getAll('booking');
+  let reviewing = links.length > 0;
+  function leaveReview() {
+    if (!reviewing) return;
+    reviewing = false;
+    const url = new URL(location.href);
+    url.searchParams.delete('booking');
+    window.history.replaceState(window.history.state, '', url);
+  }
+  function review(dates) {
+    const id = links[0];
+    const valid = links.length === 1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+    const b = valid && dates.find((entry) => entry.id === id && entry.kind === 'Booking');
+    const r = b && room(b.room);
+    const pending =
+      r?.enabled &&
+      b.status === 'Pending' &&
+      canApprove(r) &&
+      Date.parse(b.date + 'T' + b.to + ':00+08:00') > Date.now();
+    const own = b && b.owner === ctx.user.email;
+    const card = el('section', null, 'card');
+    if (!pending && !own) {
+      tab = 'Book a venue';
+      card.append(
+        el('h2', 'Booking unavailable'),
+        el(
+          'p',
+          'This link may be out of date or unavailable to your account. Check the account you signed in with.',
+        ),
+      );
+      return card;
+    }
+    tab = pending ? 'Approvals' : 'My bookings';
+    const heading = el('h2', pending ? 'Review booking' : 'Your booking');
+    const details = el('div', null, 'booking-content');
+    details.style.overflowWrap = 'anywhere';
+    details.append(
+      el('strong', r ? roomLabel(r) : b.roomLabel || 'Deleted venue'),
+      el('p', b.date + ' · ' + periodRange(b) + ' · ' + b.status),
+      el('p', 'Booked for ' + b.owner),
+    );
+    if (b.size) details.append(el('p', 'Group size ' + b.size));
+    if (b.purpose) details.append(el('p', b.purpose));
+    card.append(heading, details);
+    if (pending)
+      card.append(
+        actions(
+          button('Approve', () => decide(b, 'Confirmed'), 'primary'),
+          button('Decline', () => decide(b, 'Declined')),
+        ),
+      );
+    return card;
+  }
   function draw() {
     cleanup();
     cleanup = () => {};
@@ -895,6 +951,7 @@ export function mount(root, ctx) {
     const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
     register = new Map(allRooms.map((r) => [r.id, r]));
     const schedule = dates.filter((b) => room(b.room));
+    const linkedView = reviewing ? review(dates) : null;
     const tabs = [
       'Book a venue',
       'My bookings',
@@ -908,7 +965,8 @@ export function mount(root, ctx) {
     nav.replaceChildren(
       ...tabs.map((name) => {
         const item = button(name, () => {
-          if (tab === name) return;
+          if (tab === name && !reviewing) return;
+          leaveReview();
           anchor = null;
           tab = name;
           draw();
@@ -918,6 +976,10 @@ export function mount(root, ctx) {
         return item;
       }),
     );
+    if (linkedView) {
+      root.replaceChildren(nav, linkedView);
+      return;
+    }
     if (tab === 'Book a venue') {
       board.destroy();
       root.replaceChildren(nav, bookPage(visible, schedule));

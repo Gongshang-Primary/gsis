@@ -9,9 +9,17 @@ const url = 'https://gsis.gsps.edu.sg/v2/venue-mail';
 const audience = 'fixture.apps.googleusercontent.com';
 const owner = 'owner@gsps.edu.sg';
 
+const message = `Alex wishes to book a venue requiring your approval:
+Venue: Lab
+Date (Day): 6 Jan 2027 (Wed)
+Time: From P4 09:00 to P6 10:30
+
+Sign into GSiS Venue to review this booking.
+https://gsis.gsps.edu.sg/v2/venues/?booking=venue_1`;
+
 function fixture(override={}, fail=false) {
   const props = new Map([['VENUE_MAIL_TRIGGER_ID','42'],['VENUE_MAIL_PROJECT_AUDIENCE',audience]]);
-  const sent=[], posts=[], job={id:crypto.randomUUID(),to:owner,text:'A venue booking needs your approval.\nLab',
+  const sent=[], posts=[], job={id:crypto.randomUUID(),to:owner,text:message,
     expiresAt:Date.now()+60000,...override};
   const identity={email:'relay@gsps.edu.sg',aud:audience,email_verified:true};
   const token = 'test.'+Buffer.from(JSON.stringify(identity)).toString('base64url')+'.fixture';
@@ -43,12 +51,13 @@ test('Dedicated Venues script delivers a single owner notice once, even for dupl
   assert.deepEqual(manifest.urlFetchWhitelist,[url]);
   const {sent,acks}=fixture();
   assert.equal(sent.length,1);
-  assert.deepEqual(sent[0],{to:owner,subject:'GSiS Venues approval needed',body:'A venue booking needs your approval.\nLab'});
+  assert.deepEqual(sent[0],{to:owner,subject:'GSiS Venues approval needed',body:message});
   assert.deepEqual(acks,['accepted','accepted']);
 });
 
 test('Isolated script rejects invalid recipients and stale claims and never retries an uncertain delivery',()=>{
-  for(const input of [{to:'external@example.com'},{to:'x@gsps.edu.sg,y@gsps.edu.sg'},{expiresAt:0},{text:'unexpected'}]){
+  for(const input of [{to:'external@example.com'},{to:'x@gsps.edu.sg,y@gsps.edu.sg'},{expiresAt:0},{text:'unexpected'},
+    {text:message.replace('gsis.gsps.edu.sg','example.com')},{text:message.replace('Lab','Lab\nextra')}]){
     assert.deepEqual(fixture(input),{sent:[],acks:['blocked','blocked']});
   }
   const {sent,acks}=fixture({},true);

@@ -85,7 +85,7 @@ function venuePost_(token,body) {
 function validNotice_(job) {
   const now = Date.now();
   return schoolAddress_(job.to) && typeof job.text === 'string' && job.text.length <= 1200 &&
-    job.text.startsWith('A venue booking needs your approval.\n') &&
+    /^[^\r\n]+ wishes to book a venue requiring your approval:\nVenue: [^\r\n]+\nDate \(Day\): [^\r\n]+\nTime: From [^\r\n]+ to [^\r\n]+\n\nSign into GSiS Venue to review this booking\.\nhttps:\/\/gsis\.gsps\.edu\.sg\/v2\/venues\/\?booking=[\w.%~-]+$/.test(job.text) &&
     Number.isSafeInteger(job.expiresAt) && job.expiresAt > now && job.expiresAt <= now + 120000;
 }
 

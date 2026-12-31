@@ -34,7 +34,7 @@ try {
   const owned=async()=>(await suite.request(admin,'layout','/owned-data?year=2026')).body.data;
   const workbook=async()=>(await suite.request(admin,'layout','/export?year=2026')).body.data;
   const upload=async(book)=>panel.locator('[data-import]').setInputFiles({name:'layout.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await encodeWorkbook(book,{Zip:JSZip}))});
-  await page.goto(origin+'/layout/');await openOwned();
+  await page.goto(origin+'/layout/?year='+source.year);await openOwned();
   assert.equal(await panel.locator('.gsis-core-tools').count(),1);
   assert.equal(await panel.getByRole('button',{name:'Export All',exact:true}).count(),0);
   await panel.locator('[aria-label="Excel export scope"]').selectOption('all');

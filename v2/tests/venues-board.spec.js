@@ -1,3 +1,4 @@
+import { signIn } from '../server/auth.mjs';
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -722,4 +723,100 @@ test('Roster occupancy follows date changes, weekly requests and the dashboard d
   await date.fill(today);
   await expect(slot).toBeDisabled();
   expect(read().bookings).toHaveLength(1);
+});
+
+const reviewUrl = (id) => origin + '/v2/venues/?booking=' + id;
+test('A review link survives sign in and opens only the assigned approval on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  const { studio, read, other } = await fixture(page, 'power', [], {
+    studio: { special: true, restricted: true },
+  });
+  const target = {
+    ...other,
+    id: randomUUID(),
+    room: studio.id,
+    status: 'Pending',
+    owner: 'synthetic.education.staff.with.a.long.name@gsps.edu.sg',
+    purpose: 'Music practice',
+  };
+  read().bookings.push(target, {
+    ...target,
+    id: randomUUID(),
+    from: '12:00',
+    to: '13:00',
+    purpose: 'Different request',
+  });
+  let writes = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/save')) writes++;
+  });
+  const link = reviewUrl(target.id);
+  const screen = await signIn({ GOOGLE_CLIENT_ID: 'synthetic' }, 'venues', new Request(link));
+  const body = await screen.text();
+  await page.route(link, (route) => route.fulfill({ contentType: 'text/html', body }), { times: 1 });
+  await page.route(origin + '/v2/venues/api/login', (route) => route.fulfill({ json: { ok: true } }), {
+    times: 1,
+  });
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: 'Sign in to Venues' })).toBeVisible();
+  // Only the identity provider and exchange are simulated. Exercise the real redirect.
+  await page.evaluate(() => window.finish({ credential: 'synthetic' }));
+  await expect(page.getByRole('heading', { name: 'Review booking' })).toBeVisible();
+  await expect(page).toHaveURL(link);
+  await expect(button(page, 'Approvals')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('body')).toContainText('Music practice');
+  await expect(page.locator('body')).not.toContainText('Different request');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await button(page, 'Approve').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'Cancel').click();
+  expect(writes).toBe(0);
+  await button(page, 'Approve').click();
+  await button(dialog, 'Approve').click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(
+    read()
+      .bookings.slice(1)
+      .map((b) => b.status),
+  ).toEqual(['Confirmed', 'Pending']);
+  await expect(page).toHaveURL(origin + '/v2/venues/');
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: 'Booking unavailable' })).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('Music practice');
+});
+test('Review links never disclose other rooms or act on invalid, expired or duplicate links', async ({
+  page,
+}) => {
+  const { studio, read, other, as } = await fixture(page, 'power');
+  const target = {
+    ...other,
+    id: randomUUID(),
+    owner: person('user').email,
+    status: 'Pending',
+    from: '12:00',
+    to: '12:30',
+  };
+  const expired = { ...target, id: randomUUID(), room: studio.id, date: '2027-01-01' };
+  read().bookings.push(target, expired);
+  let writes = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/save')) writes++;
+  });
+  for (const id of ['', randomUUID(), 'bad', expired.id, target.id, target.id + '&booking=' + expired.id]) {
+    await page.goto(reviewUrl(id));
+    await expect(page.getByRole('heading', { name: 'Booking unavailable' })).toBeVisible();
+    await expect(button(page, 'Approve')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('Private meeting');
+  }
+  await page.goto(reviewUrl(target.id));
+  await as('user');
+  await expect(button(page, 'My bookings')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('body')).toContainText('Private meeting');
+  await expect(button(page, 'Approve')).toHaveCount(0);
+  await as('admin');
+  await expect(button(page, 'Approve')).toBeVisible();
+  await button(page, 'Approvals').click();
+  await expect(page).toHaveURL(origin + '/v2/venues/');
+  expect(writes).toBe(0);
 });

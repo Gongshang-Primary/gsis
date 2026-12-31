@@ -452,7 +452,7 @@ export function importRoster(ctx, date, render) {
     range.append(label);
     return input;
   }
-  const from = dateField('Valid from'), through = dateField('Valid through');
+  const from = dateField('Valid from'), through = dateField('Valid till');
   const week = el('select');
   week.setAttribute('aria-label','Timetable week');
   const firstWeek = el('label','First week');

@@ -5,7 +5,7 @@ An approval request goes only to current Venues Power Users assigned to that spe
 ## Before activation
 
 1. Confirm the school sender, approved owners and permitted delivery channels. In a private Venues session check the room, the special room setting and the owner assignments.
-2. For WhatsApp, confirm that the school connection, automatic dispatch and Venue bookings category are enabled. Verify the approved **gsis_venue_booking_v1** template against the six fields in [wa-catalog.mjs](../server/wa-catalog.mjs). Each recipient needs a unique active contact with a usable mobile number. A missing approval blocks delivery.
+2. For WhatsApp, confirm that the school connection, automatic dispatch and Venue bookings category are enabled. Verify both templates against [wa-catalog.mjs](../server/wa-catalog.mjs). **gsis_venue_approval_v1** is for assigned owners. The heading “Booking request” precedes the first placeholder. Its five body fields are requester, venue, date with weekday, first period with start time and last period with end time. The sixth field supplies the booking reference to the review button. **gsis_venue_booking_v1** remains the separate six field status notice for the person who booked. Each recipient needs a unique active contact with a usable mobile number. A missing approval blocks delivery.
 3. For email, use a separate standalone Google Apps Script project owned by the authorised school sender. Use [Code.gs](Code.gs) and [appsscript.json](appsscript.json). This project needs no web app, Drive access, spreadsheet or inbox. Leave the Roster and LORD projects unchanged.
 4. Run `setupVenueMailRelay` as the sender. Check the public client identifier in the script property `VENUE_MAIL_PROJECT_AUDIENCE`. Never copy an identity token. The audience must differ from school login, Calendar, LORD and Roster.
 5. Configure the Worker with that client identifier as `VENUE_MAIL_AUDIENCE` and the sender’s lowercase school address as `VENUE_MAIL_EMAIL`. Only when authorised to start delivery set `VENUE_MAIL_ENABLED` to `true` and run `startVenueMailRelay` once. The timer polls once a minute for up to six individual jobs. Email has no dependency on WhatsApp or a mobile number.
@@ -14,7 +14,9 @@ An approval request goes only to current Venues Power Users assigned to that spe
 
 Use synthetic data for local testing. Run `node --test tests/venue-mail*.test.mjs tests/wa-venues.test.mjs tests/wa-dispatch.test.mjs` from V2. These checks use test doubles.
 
-For an authorised live check, confirm the test booking and recipients first. Check the recipient, room and delivery in both channels separately. An email receipt marked accepted records MailApp acceptance only. Check the inbox independently. The message excludes the booking purpose and holder’s name.
+For an authorised live check, confirm the test booking and recipients first. Check the recipient, room and delivery in both channels separately. An email receipt marked accepted records MailApp acceptance only. Check the inbox independently. Check that both approval notices show the same room, date, day and times. For example, a booking from P4 to P6 shows “From P4 09:00 to P6 10:30”. The requester appears by display name when a single active school contact matches. Otherwise the notice says “A staff member”. Keep the purpose and contact details out of the message.
+
+WhatsApp places the review link on a button so the long address stays out of the body. Email includes the full school link on its own line. In either case, sign in and check the latest booking before deciding. Opening a link cannot grant approval rights or confirm a booking.
 
 Each email claim checks the current booking, room assignment, Venues role and expiry. Each booking revision has at most one email job per recipient. A claim never becomes available for a second send. Review uncertain or blocked receipts against the school sender before acting. A notice already claimed may be in transit.
 

@@ -208,7 +208,7 @@ const roster = {
       'If Timetable validity and the weekday boxes are missing, check that Deploy has a published plan with staff. Reopen Roster after publication.', [
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
-        'Choose Import aSc. Under Timetable validity, set Valid from and Valid through. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
+        'Choose Import aSc. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
         'Under Weekdays to import, check the selected count. Each weekday has a checkbox, even for a single day. Weekends are skipped. Use Select all or Clear all for the range. The school calendar does not restrict this range. You can include a weekday holiday for testing. Untick dates marked In use and any closures you want to skip.',
         'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. First week appears after Roster reads the timetable. For alternating weeks, choose the week that contains the start date, even if you skipped every date in that week.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
@@ -396,6 +396,7 @@ const venues = {
       ], ['Older bookings may show exact times. You can cancel them without changing those times.']),
     chapter('venue-approval', 'Approve or decline a request', 'Admin or assigned room owner', 'Venues › Approvals',
       'An Admin can decide any request. A Power User can decide requests only for their assigned rooms. Check Approvals even if no message arrives.', [
+        'When delivery is enabled, use the WhatsApp review button or email link for a special room. Sign in with your school account. Opening the request leaves it pending.',
         'Open Approvals. Check the requester, room, period, purpose and group size.',
         'Use Room dashboard to check lessons, setup time and nearby bookings. Review each date separately.',
         'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',

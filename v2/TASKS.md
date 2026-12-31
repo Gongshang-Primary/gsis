@@ -114,5 +114,12 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 217 | Calendar | Show more events at 1920 × 1080 with regular weight titles. Remove the weekly arrow control. Support dragging with a mouse, holding and dragging on touch, and keyboard access. | [Check the guide and gestures](RECOVERY-UAT.md#calendar-weekly-view). |
+| 217 | Calendar | Show more events at 1920 × 1080 with regular weight titles. Remove the weekly arrow control. Support dragging with a mouse, holding and dragging on touch, and keyboard access. | [Local guide and gesture checks](RECOVERY-UAT.md#calendar-weekly-view) passed. |
 | 218 | Calendar | Orange PG marks an event cloned to Parent Calendar. Omit PG on staff only and hidden events. | The owner clarified the meaning. Check both audience settings against Parent view. |
+
+## Venue notices and Roster dates · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. Meta review is pending. [Relay setup](venue-relay/README.md) and live delivery remain open. |
+| 220 | Roster | Show Valid from and Valid till when importing a timetable. Include both dates. | 17 local import tests and 21 browser tests passed. |

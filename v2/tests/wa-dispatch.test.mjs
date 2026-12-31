@@ -74,7 +74,7 @@ test('Queued venue notices recheck the room assignment and module role before di
   const data = {rooms:[room], bookings:[{ id:'one', room:room.id, kind:'Booking', status:'Pending',
     date:publication().date, from:'09:00', to:'10:00', owner:viewer.email }]};
   changeNotices(sql, 'venues', data, {}, viewer.email, 1);
-  const jobs = () => sql.exec("SELECT id,status FROM wa_jobs WHERE name='venue_booking' ORDER BY rowid");
+  const jobs = () => sql.exec("SELECT id,status FROM wa_jobs WHERE name IN ('venue_approval','venue_booking') ORDER BY rowid");
   assert.equal(jobs().length, 3);
   assert.ok(jobs().every(j => j.status === 'queued' && !j.id.includes('other')));
   room.owners = [owner];

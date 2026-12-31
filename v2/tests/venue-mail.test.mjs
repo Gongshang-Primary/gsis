@@ -15,6 +15,8 @@ function fixture(t) {
   t.after(()=>db.close());
   const sql = {exec:(query,...args)=>db.prepare(query).all(...args)};
   setupDispatch(sql);
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT,data TEXT)');
+  sql.exec('CREATE TABLE publications(data TEXT)');
   sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
   sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
   const data = {
@@ -63,7 +65,13 @@ test('Pending special room email requires no WhatsApp number and has one claim a
   save();save();
   const job=await claim();
   assert.equal(job.to,owner);
-  assert.match(job.text,/Lab/);
+  assert.equal(job.text,`A staff member wishes to book a venue requiring your approval:
+Venue: Lab
+Date (Day): 1 Jan 2099 (Thu)
+Time: From P2 08:00 to P2 08:30
+
+Sign into GSiS Venue to review this booking.
+https://gsis.gsps.edu.sg/v2/venues/?booking=first`);
   assert.doesNotMatch(JSON.stringify(job),/private|holder@|revoked@|other@|admin@/);
   assert.equal(await claim(),null);
   const receipt={op:'ack',id:job.id,status:'accepted'};
@@ -98,3 +106,14 @@ for(const change of ['assignment','membership','ordinary','approved','expired','
     assert.equal(await claim(),null);
   });
 }
+
+test('Venue mail resolves a unique current requester without a mobile and drops ambiguous names',async t=>{
+  const {save,claim,sql}=fixture(t);
+  save();
+  const profile=JSON.stringify({email:'holder@gsps.edu.sg',directoryName:'Alex'});
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','one',profile);
+  assert.match((await claim()).text,/^Alex wishes to book/);
+  save(2);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','two',profile);
+  assert.match((await claim()).text,/^A staff member wishes to book/);
+});

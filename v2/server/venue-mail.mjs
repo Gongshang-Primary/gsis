@@ -1,6 +1,8 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { uuid } from './classes.mjs';
-import { approvalOwners, venueMembers } from './wa-venues.mjs';
+import { lseTeacher } from './wa-roster.mjs';
+import { contacts } from './wa-directory.mjs';
+import { approvalFields, approvalOwners, venueMembers } from './wa-venues.mjs';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const endpoint = 'https://gsis.gsps.edu.sg/v2/venue-mail';
@@ -120,11 +122,19 @@ function claimVenueMail(sql,now,sender) {
     sql.exec("UPDATE venue_mail SET status=?,at=?,snapshot=NULL WHERE id=? AND status='queued'",
       valid ? 'claimed' : 'cancelled', now, row.id);
     if (!valid) continue;
+    // Resolve the current display name at claim time. Email requires no mobile number.
+    const fields=approvalFields(b,room,lseTeacher(contacts(sql),b.owner)?.name);
     return {
       id:row.id, to:row.recipient, expiresAt:Math.min(row.expires,now+120000),
-      text:'A venue booking needs your approval.\n' + room.unit + ' · ' + b.date + ' · ' +
-        b.from + ' to ' + b.to + ' Singapore time\n' +
-        'Review the booking in GSiS Venues.\nhttps://gsis.gsps.edu.sg/v2/venues/?booking=' + encodeURIComponent(b.id),
+      text:[
+        fields.requester + ' wishes to book a venue requiring your approval:',
+        'Venue: ' + fields.venue,
+        'Date (Day): ' + fields.day,
+        'Time: From ' + fields.start + ' to ' + fields.end,
+        '',
+        'Sign into GSiS Venue to review this booking.',
+        'https://gsis.gsps.edu.sg/v2/venues/?booking=' + fields.booking_suffix,
+      ].join('\n'),
     };
   }
   return null;

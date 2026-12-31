@@ -1,6 +1,7 @@
 // V1 six-field notice plan. Approval of a matching Meta template and
 // checking the latest booking are the dispatcher's responsibility.
-import { noticeDirectory } from './wa-roster.mjs';
+import { period, periodCount } from '../public/lord-schedule.js';
+import { lseTeacher, noticeDirectory } from './wa-roster.mjs';
 const email = (v) =>
   String(v || '')
     .trim()
@@ -21,6 +22,23 @@ export function venueMembers(sql) {
 export function approvalOwners(booking, room, members) {
   if (booking.kind !== 'Booking' || booking.status !== 'Pending' || !room?.special) return [];
   return members.filter(m => m.role === 'power' && room.owners?.includes(m.email)).map(m => m.email);
+}
+
+export function approvalFields(booking, room, requesterName) {
+  const date = new Date(booking.date + 'T00:00:00Z');
+  const month = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[date.getUTCMonth()];
+  const weekday = 'Sun Mon Tue Wed Thu Fri Sat'.split(' ')[date.getUTCDay()];
+  const boundary = (value, adjustment) => {
+    const p = period(value) + adjustment;
+    return Number.isInteger(p) && p >= 0 && p < periodCount ? 'P' + p + ' ' + value : value;
+  };
+  return {
+    requester: requesterName || 'A staff member',
+    venue: [room.unit, room.name].filter(Boolean).join(' · '),
+    day: date.getUTCDate() + ' ' + month + ' ' + date.getUTCFullYear() + ' (' + weekday + ')',
+    start: boundary(booking.from,0), end: boundary(booking.to,-1),
+    booking_suffix: encodeURIComponent(booking.id),
+  };
 }
 
 export function venueNotices({
@@ -64,9 +82,10 @@ export function venueNotices({
         missing('Missing, inactive or ambiguous contact or mobile.', address);
         continue;
       }
-      const fields = {
+      const approval = reviewers.has(address);
+      const fields = approval ? approvalFields(b, room, lseTeacher(contacts,b.owner)?.name) : {
         recipient_name: recipient.name,
-        event: reviewers.has(address) ? 'submitted for your approval' : event,
+        event,
         venue: room.unit || room.name,
         date: b.date,
         status: b.status,
@@ -74,7 +93,8 @@ export function venueNotices({
       };
       jobs.push({
         key: ['venues', b.id, revision, event, recipient.id].map((x) => encodeURIComponent(x)).join(':'),
-        templateKey: 'venue_booking',
+        templateKey: approval ? 'venue_approval' : 'venue_booking',
+        ...(approval && {ruleKey:'venue_booking'}),
         date: b.date,
         recipient,
         fields,
