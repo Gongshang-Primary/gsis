@@ -101,3 +101,48 @@ test('Inventory cannot create a cart with more device groups than a booking supp
   apply({...command(),item:'0'},d,teacher,'lord');
   assert.equal(d.bookings[0].items.length,20);
 });
+
+test('Inventory provides the public device type. Periods work without clock fields and include the last slot.', () => {
+  const d = data();
+  const set = {action:'item', ...d.items[0], deviceType:'iPad', bufferPeriods:1};
+  apply(set, d, admin, 'overlord');
+  assert.throws(() => apply({...set, id:'B', name:'Tray B', deviceType:'Samsung Tablet'}, d, admin, 'overlord'), /same device/);
+  const create = command({from:undefined, to:undefined, startPeriod:21, endPeriod:21, deviceType:'Untrusted'});
+  apply(create, d, teacher, 'lord');
+  assert.equal(d.bookings[0].deviceType,'iPad');
+  assert.equal(d.bookings[0].from,'17:30');
+  assert.equal(d.bookings[0].to,'18:00');
+  for (const props of [{startPeriod:22,endPeriod:22},{from:'17:31'},{endPeriod:undefined}])
+    assert.throws(()=>apply({...create,...props},data(),teacher,'lord'),/period/);
+  assert.throws(()=>apply(command({startPeriod:undefined,endPeriod:undefined,from:'07:35'}),data(),teacher,'lord'),/period/);
+});
+
+test('Admin may shorten the period buffer editing from OVERLORD but cannot double book', () => {
+  const d = data();
+  apply(command(),d,teacher,'lord');
+  apply(command({item:'C'}),d,teacher,'lord');
+  const edit = command({...next, action:'editBooking', id:d.bookings[1].id, overrideReason:'Hand over directly'});
+  apply(edit,d,admin,'overlord');
+  assert.ok(d.bookings[1].bufferOverrideUsed);
+  assert.match(d.events.at(-1).detail,/Hand over directly/);
+  assert.throws(()=>apply({...edit,...row},d,admin,'overlord'),/Overlap/);
+});
+
+test('Legacy device labels recognise exact school trolley ranges only', async () => {
+  const { legacyDevice, deviceLabel } = await import('../public/lord-devices.js');
+  for (const [cart, asset, type] of [
+    ['Cart E', 'Tablet E01 - E14', 'iPad'],
+    ['Cart T', 'Tablet T15 - T28', 'Samsung Tablet'],
+    ['Cart X', 'Tablet X29 - X42', 'Samsung Tablet'],
+    ['Laptops A', 'Laptop A01 - A14', 'MacBook Neo'],
+    ['Laptops B', 'Laptop B29 - B42', 'MacBook Neo'],
+    ['Cart B', 'Laptop B29 - B41', 'MacBook Neo'],
+    ['Cart Y', 'Tablet T01 - T14', ''],
+    ['Laptops B', 'Laptop B15 - B42', ''],
+    ['Cart E', 'Unknown 1', ''],
+  ]) assert.equal(legacyDevice(cart, asset), type);
+  assert.equal(deviceLabel('Laptop A01 - A14', 'Laptops A', 'Laptop A01 - A14'), 'MacBook Neo');
+  assert.equal(deviceLabel('HP Acad Laptop', 'Laptops A', 'Laptop A01 - A14'), 'HP Acad Laptop');
+  assert.equal(deviceLabel('Unspecified', 'Laptops A', 'Laptop A01 - A14'), 'Unspecified');
+  assert.equal(deviceLabel('Private details @gsps.edu.sg'), '');
+});

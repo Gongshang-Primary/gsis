@@ -43,26 +43,13 @@ function editorList(section, ctx, change) {
     line.append(el('strong', alias(email)), el('span', email, 'muted'), remove);
     section.append(line);
   }
-  for (const entry of access.pending) {
-    const line = el('div', null, 'toolbar');
-    line.append(el('strong', 'Pending · ' + entry.name), el('span', entry.email + ' ' + entry.reason, 'muted'));
-    if (entry.email && !entry.reason)
-      line.append(button('Grant PAL access', () => apply({ email: entry.email, enabled: true, pending: entry.staffId })));
-    section.append(line);
-  }
-  const heads = ctx.state.palYearHeads;
-  if (!access.seeded && heads?.length === 3) {
-    const line = el('div', null, 'toolbar');
-    line.append(button('Add Year Heads', () => apply({ yearHeads: heads })),
-      el('span', heads.map(h => h.name + ' (' + (h.email || h.reason) + ')').join(', '), 'muted'));
-    section.append(line);
-  }
   section.append(el('p', 'This list applies only to this plan. To add someone missing from the search, first give them access in Users.', 'muted'));
 }
 
 export function pal(root, ctx) {
   const { label, toggle, hint } = setting();
-  const section = el('section');
+  const section = el('section', null, 'pal-editors');
+  section.setAttribute('aria-label', 'PAL editors');
   const admin = ctx.user.role === 'admin';
   const rule = el('p', admin
     ? 'Only Admins and the users listed below can change this switch and edit PAL teachers in Deploy › IP.'
@@ -76,8 +63,8 @@ export function pal(root, ctx) {
     if (!busy) toggle.checked = ctx.plan.palFormTeachers;
     toggle.disabled = busy || !ctx.online || !allowed;
     label.title = allowed ? '' : 'Ask an Admin for PAL access to this plan.';
-    const next = JSON.stringify([ctx.plan.id, ctx.plan.revision, access?.revision, access?.seeded, access?.blocked, access?.pending,
-      ctx.state?.access?.revision, ctx.state?.palYearHeads, allowed]);
+    const next = JSON.stringify([ctx.plan.id, ctx.plan.revision, access?.revision, access?.editors, access?.blocked,
+      ctx.state?.access?.revision, allowed]);
     if (next !== rendered) {
       rendered = next;
       section.replaceChildren();

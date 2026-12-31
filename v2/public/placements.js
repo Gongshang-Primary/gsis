@@ -1,3 +1,4 @@
+import { developmentGroups } from './development.js';
 import { button, el, alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
@@ -207,6 +208,7 @@ export const placements = (kind) => (root, ctx) => {
     }
   }
   function renderPool() {
+    const development = kind === 'plts' && developmentGroups(plan, draft);
     const offsets = [...lists.querySelectorAll('section')].map((node) => node.scrollTop);
     lists.replaceChildren();
     for (const assigned of [false, true]) {
@@ -222,7 +224,7 @@ export const placements = (kind) => (root, ctx) => {
           ctx.status(selected ? 'Choose a role for ' + name : 'Selection cleared');
         });
         if (kind === 'plts' && assigned) {
-          const total = index.get(x).size * plan.pdPeriods;
+          const total = development.get(x)?.periods ?? 0;
           const load = el('small', '+' + total + ' PD');
           load.title = 'PD periods per week';
           b.append(load);

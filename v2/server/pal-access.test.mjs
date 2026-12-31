@@ -212,7 +212,7 @@ test('A PAL override, including an empty cell, survives FT changes, switches, pu
   assert.throws(()=>save(planner,'undoSave'),{status:403});
 });
 
-import { seedPal, yearHeads } from './pal.mjs';
+import { setupPal } from './pal.mjs';
 
 function appointments(t, edit = () => {}) {
   const f=fixture(t);
@@ -233,112 +233,43 @@ function appointments(t, edit = () => {}) {
   return {...f,source,info:()=>f.store.read(admin).palAccess[source.id]};
 }
 
-test('One time seed matches only published Year Heads and keeps the missing account pending',t=>{
-  const {sql,store,access,info,source,members}=appointments(t);
-  seedPal(sql);
+test('Published appointments never grant access or propose names. Admins can grant zero or many editors',t=>{
+  const {sql,info,save,store,access,members}=appointments(t);
+  setupPal(sql);
+  assert.deepEqual(info().editors,[]);
+  assert.equal(store.read(admin).palYearHeads,undefined);
+  assert.equal(info().pending,undefined);
+  const revisions={membersRevision:members.read().revision,accessRevision:0};
+  assert.throws(()=>save(admin,'pal-access',{...revisions,yearHeads:[]}),{status:409});
+  assert.throws(()=>access(admin,true,peer.email,{pending:'old'}),{status:409});
+  for (const who of [reader,peer,planner]) access(admin,true,who.email);
+  setupPal(sql);
+  assert.equal(info().editors.length,3);
+  for (const who of [reader,peer,planner]) access(admin,false,who.email);
+  setupPal(sql);
+  assert.deepEqual(info().editors,[]);
+});
+
+test('Upgrade revokes only system grants once, keeps history and permits later manual additions',t=>{
+  const {sql,store,access,info,source}=appointments(t);
+  const grant=(who,actor,i)=>sql.exec(`INSERT INTO deploy_pal_history(plan,at,actor,email,enabled,membership,staff)
+    SELECT ?,0,?,?,1,max(rowid),? FROM membership_history WHERE module='deploy' AND email=?`,
+    source.id,actor,who.email,source.teachers[i].staffId,who.email);
+  grant(planner,'System',0);
+  grant(reader,admin.email,1);
+  setupPal(sql);
+  setupPal(sql);
+  assert.equal(info().history.length,3);
+  assert.deepEqual(info().editors,[reader.email]);
+  assert.equal(store.read(planner).palAccess[source.id],undefined);
+  access(admin,true,planner.email);
+  setupPal(sql);
   assert.deepEqual(info().editors,[planner.email,reader.email]);
-  assert.equal(info().seeded,true);
-  assert.deepEqual(info().pending.map(p=>p.name),['Head 2']);
-  assert.equal(store.read(reader).palPlans.length,1);
-  assert.equal(store.read(peer).palAccess[source.id],undefined);
-  assert.doesNotMatch(JSON.stringify(store.read(reader)),/@gsps.edu.sg.*@gsps.edu.sg/);
-  sql.exec('UPDATE contact_profiles SET data=? WHERE staff=?',JSON.stringify({email:peer.email}),source.teachers[2].staffId);
-  access(admin,false,planner.email);
-  seedPal(sql);
-  assert.deepEqual(info().editors,[reader.email]);
-  assert.equal(info().pending[0].email,peer.email);
-  access(admin,true,peer.email);
-  assert.deepEqual(info().editors,[peer.email,reader.email]);
-  assert.deepEqual(info().pending,[]);
-  access(admin,false,peer.email);
-  seedPal(sql);
-  assert.deepEqual(info().editors,[reader.email]);
-  assert.deepEqual(info().pending,[]);
-});
-
-test('Wrong publication, ambiguous links, duplicate accounts and inactive appointments fail closed',t=>{
-  for (const change of [
-    p=>{p.name='Copy of 2027 T1';},
-    p=>{p.teachers[0].acting=true;},
-    p=>{p.teachers[1].staffId=p.teachers[0].staffId;p.teachers[0].staffId='';},
-    p=>{p.teachers[0].status='Inactive';},
-    p=>{p.teachers[3].appointmentId='yh';},
-    (p,profiles)=>{profiles[1].email=profiles[0].email;},
-    (p,profiles)=>{profiles[0].contactsOverride={edition:1,status:'Inactive'};},
-  ]) {
-    const {sql,info,members}=appointments(t,change);
-    seedPal(sql);
-    assert.deepEqual(info().editors,[]);
-  }
-});
-
-test('Year Head preview for other plans needs an Admin, fresh identities and an unused seed', t=>{
-  const {sql,members,save,store}=appointments(t,(_,profiles)=>{profiles[2].email=peer.email;});
-  seedPal(sql);
-  const other=save(admin,'duplicate',{name:'Another'}).plans[1];
-  const request={id:other.id,revision:other.revision,membersRevision:members.read().revision,accessRevision:0,
-    yearHeads:yearHeads(sql)};
-  const add=(user,body=request)=>save(user,'pal-access',body);
-  assert.deepEqual(store.read(admin).palAccess[other.id].editors,[]);
-  assert.throws(()=>add(planner),{status:403});
-  assert.throws(()=>add(admin,{...request,yearHeads:[]}),{status:409});
-  const result=add(admin).palAccess[other.id];
-  assert.equal(result.editors.length,3);
-  assert.throws(()=>add(admin,{...request,accessRevision:result.revision}),{status:409});
-});
-
-test('Seeding two existing Power Users leaves the published revision, plan, roles and IP unchanged',t=>{
-  const {sql,source,store,info,members}=appointments(t,(p,profiles)=>{
-    p.revision=101;
-    p.palFormTeachers=true;
-    profiles[1].email=peer.email;
-  });
-  const before = () => [
-    ...sql.exec('SELECT data FROM publications'),
-    ...sql.exec('SELECT data FROM plans'),
-    ...sql.exec('SELECT * FROM module_members'),
-    ...sql.exec('SELECT * FROM membership_history'),
-  ];
-  const original=before();
-  seedPal(sql);
-  seedPal(sql);
-  assert.deepEqual(before(),original);
-  assert.deepEqual(info().editors,[peer.email,planner.email]);
-  assert.equal(info().history.length,2);
-  assert.equal(members.role(peer.email),'power');
-  assert.equal(members.role(planner.email),'power');
-  assert.equal(store.read(planner).palAccess[source.id].canEdit,true);
-  assert.equal(store.read(peer).palAccess[source.id].canEdit,true);
-});
-
-test('Changed or inactive Contacts links block seeded rights and an Admin can revoke while paused',t=>{
-  const {sql,source,store,access,info}=appointments(t);
-  seedPal(sql);
-  const set=(data)=>sql.exec('UPDATE contact_profiles SET data=? WHERE staff=?',JSON.stringify(data),source.teachers[0].staffId);
-  set({email:peer.email});
-  assert.equal(store.read(peer).palAccess[source.id],undefined);
-  assert.equal(store.read(planner).palAccess[source.id],undefined);
-  set({email:planner.email,contactsOverride:{edition:1,status:'Inactive'}});
-  assert.deepEqual(info().blocked,[planner.email]);
-  assert.throws(()=>access(admin,true,planner.email),{status:409});
-  access(admin,false,planner.email);
-  set({email:planner.email});
-  assert.equal(store.read(planner).palAccess[source.id],undefined);
+  sql.exec('UPDATE contact_profiles SET data=? WHERE staff=?',JSON.stringify({email:peer.email}),source.teachers[1].staffId);
+  assert.deepEqual(info().blocked,[reader.email]);
+  assert.equal(store.read(reader).palPlans,undefined);
+  access(admin,false,reader.email);
   assert.deepEqual(info().blocked,[]);
-  assert.deepEqual(info().editors,[reader.email]);
-});
-
-test('A missing Deploy membership can never be created by the seed or inherited on first sign in',t=>{
-  const other=person('other','user');
-  const {sql,source,members,member,info,store}=appointments(t,(_,profiles)=>{profiles[2].email=other.email;});
-  seedPal(sql);
-  assert.equal(members.role(other.email),null);
-  assert.equal(info().pending[0].reason,'No Deploy account.');
-  member(other);
-  seedPal(sql);
-  assert.equal(store.read(other).palPlans,undefined);
-  assert.equal(info().pending[0].staffId,source.teachers[2].staffId);
-  assert.equal(info().pending[0].email,other.email);
 });
 
 test('Aliasing PAL as FT or FT as PAL cannot expose other subjects through delegation',t=>{

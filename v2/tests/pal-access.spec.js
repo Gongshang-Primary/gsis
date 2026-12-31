@@ -39,7 +39,8 @@ test('Only Admins manage the searchable plan list. Power Users follow live acces
     };
   });
   await expect(page.getByText(/Only Admins and the users listed below/)).toBeVisible();
-  await expect(page.getByText('Pending · Third')).toBeVisible();
+  await expect(page.getByText('Pending · Third')).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'PAL editors'})).toContainText('Only Admins have access.');
   await page.getByLabel('Select a Deploy user').click();
   await page.getByRole('combobox', {name:'Search staff'}).fill('rea');
   await page.getByRole('listbox', {name:'Staff matches'}).getByRole('option', { name: /Test Reader/ }).click();

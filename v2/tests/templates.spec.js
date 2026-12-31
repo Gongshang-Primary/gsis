@@ -133,14 +133,18 @@ test('Fortnight Split template supports partial rows, a blank pattern and zero',
   await expect(p.getByLabel('Weekly Triple for P4 Math', { exact: true })).toHaveValue('');
 });
 
-test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, percentage or weekly cap', async ({
+test('Subject Specifics defaults PD to Staff Devt and stores suffix, percentage or weekly cap', async ({
   page: p,
 }) => {
   await create(p);
   await open(p, 'Subject Specifics');
   await expect(p.locator('tbody tr')).toHaveCount(30);
   await expect(p.locator('tbody input:checked')).toHaveCount(30);
-  await expect(p.locator('tbody input[aria-label^="Teaching Subj?"]:checked')).toHaveCount(30);
+  await expect(p.locator('tbody input[aria-label^="Teaching Subj?"]:checked')).toHaveCount(29);
+  const pd = p.getByLabel('Staff Devt for PD', { exact: true });
+  await expect(pd).toBeChecked();
+  await expect(p.getByLabel('Teaching Subj? for PD', { exact: true })).toBeDisabled();
+  await pd.uncheck();
   const field = (name) => p.getByLabel(name + ' for Art', { exact: true });
   await expect(field('Staff Devt')).not.toBeChecked();
   await field('Staff Devt').check();
@@ -160,6 +164,8 @@ test('Subject Specifics defaults only Teaching Subj to Yes and stores suffix, pe
   await open(p, 'Subject Specifics');
   await expect(field('Teaching Subj?')).not.toBeChecked();
   await expect(field('Staff Devt')).toBeChecked();
+  await expect(pd).not.toBeChecked();
+  await pd.check();
   await expect(field('Teaching Subj?')).toBeDisabled();
   await expect(field('Suffix')).toHaveValue('Art');
   await expect(field('Offload value')).toHaveValue('20');

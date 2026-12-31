@@ -410,3 +410,14 @@ nav button:disabled:after {
     display: none;
   }
 }
+
+.school-equation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .8rem;
+  padding-block: .24rem;
+  min-width: 0;
+}
+.school-equation > span { font-weight: 600; min-width: 10rem; }
+.school-equation math { max-width: 100%; overflow-x: auto; padding-block: .2em; font-size: 1.1em; }

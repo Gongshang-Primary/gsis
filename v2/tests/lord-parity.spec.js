@@ -76,7 +76,7 @@ test('LORD period batch, edit, signed and relief custody survive reload', async 
       await label('Asset name').fill(cart + ' tray');
       await label('Cart name (optional)').fill(cart);
       await label('Quantity').fill('10');
-      await label('Turnaround minutes').fill('30');
+      await label('Turnaround periods').fill('1');
       await label('Collection point').fill('Store');
       await click('Save changes', dialog);
       await expect(dialog).toHaveCount(0);

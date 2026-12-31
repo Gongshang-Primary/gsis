@@ -550,3 +550,15 @@ dialog:has(.duty-period-dates) .teacher-chip { white-space:normal; overflow-wrap
   .duty-period-dates { grid-template-columns:1fr; }
   .duty-period-dates label { grid-template-columns:1fr 150px; align-items:center; }
 }
+
+.quota-guide { margin-block: .5rem 1rem; min-width: 0; }
+.quota-guide summary { font-weight: 600; cursor: pointer; }
+.quota-guide dl { display: grid; grid-template-columns: auto 1fr; gap: .35rem .8rem; }
+.quota-guide dt { font-weight: 600; }
+.quota-guide dd { margin: 0; }
+.sheet-grid td:not(.sheet-folded):has(> .quota-worked) { min-width: min(37rem, 80vw); max-width: none; }
+.quota-worked { width: min(35rem, 74vw); max-width: 100%; white-space: normal; }
+.quota-worked .school-equation { font-size: .92em; }
+@media (min-width: 900px) {
+  .quota-guide dl { grid-template-columns: repeat(3, auto 1fr); }
+}

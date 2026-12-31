@@ -1,3 +1,4 @@
+import { pd as isPD, isDevelopment, developmentGroups, placedGroup } from './development.js';
 // Roster owns these preferences. Never read a saved relief calculation from Deploy.
 import { ftSubject, tgLoad } from './ip-policy.js';
 import { normalLoad } from './load-policy.js';
@@ -12,7 +13,6 @@ const code = (item) =>
     .trim()
     .toUpperCase();
 const record = (x) => x && typeof x === 'object' && !Array.isArray(x);
-const isPD = (subject) => code(subject) === 'PD' || subject.id === 'da7a0002-0000-4000-8000-000000000030';
 const budgetMatch = /^(4\/5|PTES|FAJT|CAJT)$/;
 
 // A Deploy cap is separate from weekly R. The baseline alone cannot prove
@@ -166,13 +166,14 @@ export function quotaInputs(plan) {
   if (!plan)
     return { staff: [], demand: 0, headcount: 0, average: null, reason: 'No published Deploy plan.' };
   const source = { appointments: [], groups: [], subjects: [], teachers: [], loads: [], ...plan };
+  const development = developmentGroups(source);
   const subjects = new Map(source.subjects.map((s) => [s.id, s]));
   const rows = new Map((source.ip?.rows || []).map((row) => [row.id, row]));
   const duties = dutyTotals(source.safety || []);
   const ledger = new Map(
     source.teachers
       .filter(canDeploy)
-      .map((t) => [t.id, { t, periods: new Map(), teaching: 0, form: 0, other: 0, missing: new Set() }]),
+      .map((t) => [t.id, { t, periods: new Map(), teaching: 0, form: 0, other: 0, pd: 0, missing: new Set() }]),
   );
   let teachingMissing = false;
   for (const a of source.ip?.assignments || []) {
@@ -182,12 +183,12 @@ export function quotaInputs(plan) {
       teachingMissing = true;
       continue;
     }
-    if (isPD(subject)) continue;
     const row = rows.get(a.rowId) || a;
-    const category =
+    if (placedGroup(development.get(a.teacherId)?.groups, subject, row)) continue;
+    const category = isDevelopment(source, subject) ? 'pd' :
       ftSubject(subject) || code(subject) === 'FORM'
         ? 'form'
-        : source.specifics?.[subject.id]?.teaching === false
+        : (source.specifics?.[subject.id]?.teaching ?? !isPD(subject)) === false
           ? 'other'
           : 'teaching';
     const raw =
@@ -220,16 +221,14 @@ export function quotaInputs(plan) {
     headcount = 0,
     employmentMissing = false;
   const staff = [];
-  for (const { t, periods, teaching, form, other, missing } of ledger.values()) {
+  for (const { t, periods, teaching, form, other, pd: assignedPD, missing } of ledger.values()) {
     const { employment, employmentTags, ambiguous, full } = employmentFor(source, t);
     if (ambiguous) employmentMissing = true;
     if (full) headcount++;
     total += teaching;
     const { percent, cap } = effectiveOffload(rules, t, periods);
-    const count = (source.plts || []).filter((g) =>
-      Object.values(source.placements?.plts?.[g.id] || {}).some((team) => team.includes(t.id)),
-    ).length;
-    const pd = count * (source.pdPeriods ?? 2);
+    const groups = development.get(t.id);
+    const pd = assignedPD + (groups?.periods ?? 0);
     const reason = missing.size ? 'Missing weekly load for ' + [...missing].join(', ') + '.' : '';
     staff.push({
       id: t.staffId || t.id,
@@ -238,7 +237,7 @@ export function quotaInputs(plan) {
       form,
       pd,
       duties: duties.get(t.id) || 0,
-      other,
+      other: other + (groups?.other ?? 0),
       offload: percent / 100,
       cap,
       employment,
@@ -371,6 +370,8 @@ export function calculateQuotas(inputs, settings = defaultQuotaSettings()) {
       capWorkload,
       capHeadroom,
       capApplied: quota < normalQuota,
+      offloadDescription: t.details || '',
+      missingUtCap: tags.has('UT') && cap == null,
       quota,
       details,
     };

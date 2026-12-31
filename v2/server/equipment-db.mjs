@@ -1,3 +1,4 @@
+import { deviceLabel, inventoryDevice } from '../public/lord-devices.js';
 import { lordRelayReady } from './lord-relay.mjs';
 import { periodSchema, closePeriod, periodWrites } from './lord-period.mjs';
 import { requestReceipt, receiptSchema, receiptWrites } from './lord-request.mjs';
@@ -100,7 +101,9 @@ async function read(db, app, user, owner, writing) {
     summary: summary?.results,
     revision: version.results[0].revision,
     data: {
-      items: records(items),
+      items: records(items).map(item => ({
+        ...item, deviceType: inventoryDevice(item.cart, item.name, item.deviceType),
+      })),
       bookings: records(bookings),
       events: records(events),
     },
@@ -176,7 +179,8 @@ export async function board(db, now = Date.now()) {
     json_extract(record,'$.requested') AS requestedQuantity,
     json_extract(record,'$.headphones') AS headphones, json_extract(record,'$.styluses') AS styluses,
     CASE WHEN json_extract(record,'$.unverifiedClosure') OR json_extract(record,'$.unverifiedReturn') THEN 1 ELSE 0 END AS awaitingCheck,
-    json_extract(record,'$.items[0].name') AS asset
+    json_extract(record,'$.items[0].name') AS asset,
+    json_extract(record,'$.deviceType') AS deviceType
     FROM equipment_bookings WHERE day=? AND status IN ('Booked','Collected','Returned') ORDER BY start,rowid`,
     )
     .bind(date)
@@ -192,7 +196,7 @@ export async function board(db, now = Date.now()) {
         classOrActivity,
         subject,
         resource,
-        asset,
+        asset, deviceType,
         start,
         finish,
         status, headphones, styluses, awaitingCheck,
@@ -205,8 +209,7 @@ export async function board(db, now = Date.now()) {
         requestedQuantity,
         movementState: awaitingCheck ? 'Awaiting check' : status,
         ...((headphones || styluses) && {accessories:[headphones && 'Headphones',styluses && 'Styluses'].filter(Boolean).join(', ')}),
-        deviceType:
-          [resource, asset].join(' ').match(/MacBook|iPad|Laptop|Notebook|Android|Windows/i)?.[0] || 'Device',
+        deviceType: deviceLabel(deviceType, resource, asset) || 'Device',
         epochStart: epoch(start),
         epochEnd: epoch(finish),
         startTime: time(start),

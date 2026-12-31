@@ -1,3 +1,4 @@
+import { bufferPeriods, clock, firstMinute, period, periodCount, periodMinutes, periodRange, updateNowLine } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { reliefEntry } from './lord-relief-entry.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
@@ -257,7 +258,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
       }
       row.append(
         el('strong', b.name + ' · ' + loanStatus(b)),
-        el('span', b.date + ' · ' + b.from + ' to ' + b.to),
+        el('span', b.date + ' · ' + periodRange(b)),
         el('span', [loanReference(b), b.className, b.subject].filter(Boolean).join(' · ')),
       );
       if (b.owner !== ctx.user.email) row.append(el('span', b.owner));
@@ -330,13 +331,12 @@ function availableCarts(items) {
       });
     const cart = map.get(key);
     cart.capacity += item.capacity;
-    cart.buffer = Math.max(cart.buffer, item.buffer);
+    cart.buffer = Math.max(cart.buffer, bufferPeriods(item));
+    if (item.deviceType) cart.deviceType = item.deviceType;
     cart.ids.add(item.id);
   }
   return [...map.values()];
 }
-const minute = (value) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
-const time = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 function input(form, label, type, value) {
   const field = el('input'),
     wrapper = el('label', label);
@@ -399,7 +399,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   schedule.append(header);
   viewport.append(schedule);
   installTableScroll(viewport, schedule, header);
-  card.append(el('p', 'Select the first and last period on one row, or enter exact times. Grey cells are unavailable.', 'muted'), viewport);
+  card.append(el('p', 'Select the first and last period on one row. Grey cells are unavailable. The green line shows the current time in Singapore.', 'muted'), viewport);
   const details = el('div', null, 'booking-context-grid');
   card.append(details);
   const choice = pick('Equipment', carts.map(c => [c.id, c.name + ' · ' + c.capacity]), initial.id);
@@ -408,8 +408,19 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   details.append(label);
   const requested = input(details, 'Quantity requested', 'number', edit?.requested || '1');
   requested.min = 1;
-  const from = input(details, 'Start', 'time', edit?.from || '08:00');
-  const to = input(details, 'End', 'time', edit?.to || '09:00');
+  const periodInput = (title, value, offset) => {
+    const options = Array.from({length: periodCount}, (_, i) => [
+      clock(i + offset), 'P' + i + ' · ' + clock(i) + ' to ' + clock(i + 1),
+    ]);
+    const field = pick(title, options, value);
+    field.required = true;
+    const label = el('label', title + ' period');
+    label.append(field);
+    details.append(label);
+    return field;
+  };
+  const from = periodInput('Start', edit?.from || '08:00', 0);
+  const to = periodInput('End', edit?.to || '09:00', 1);
   const className = input(details, 'Class / TG or activity (public)', 'text', edit?.className || '');
   suggestGroups(className, ctx.data.groupChoices, card);
   const subject = input(details, 'Subject (public)', 'text', edit?.subject || '');
@@ -446,15 +457,12 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   card.append(info, error, toolbar, staged);
   const cart = () => carts.find(c => c.id === choice.value);
   function values() {
-    const first = (minute(from.value) - 420) / 30, last = (minute(to.value) - 450) / 30;
-    const item = items.find(i => i.id === choice.value);
     return {
-      item: choice.value, requested: requested.valueAsNumber, date: date.value, from: from.value, to: to.value,
-      ...(Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last <= 16
-        && { startPeriod: first, endPeriod: last }),
+      item: choice.value, requested: requested.valueAsNumber, date: date.value,
+      startPeriod: period(from.value), endPeriod: period(to.value) - 1,
       owner: borrower?.value.trim().toLowerCase() || ctx.user.email,
       className: className.value.trim(), subject: subject.value.trim(), notes: notes.value.trim(),
-      deviceType: item.deviceType || item.name, headphones: headphones.checked, styluses: styluses.checked,
+      headphones: headphones.checked, styluses: styluses.checked,
       overrideReason: override.disabled ? '' : override.value.trim(),
     };
   }
@@ -472,7 +480,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     queue.forEach((entry, i) => {
       const row = el('article', null, 'loan-record');
       const name = carts.find(c => c.id === entry.item).name;
-      row.append(el('strong', name + ' · ' + entry.date + ' · ' + entry.from + ' to ' + entry.to),
+      row.append(el('strong', name + ' · ' + entry.date + ' · ' + periodRange({from:clock(entry.startPeriod), to:clock(entry.endPeriod + 1)})),
         el('span', [entry.owner, entry.className, entry.subject, entry.requested + ' devices',
           entry.headphones && 'Headphones', entry.styluses && 'Styluses', entry.overrideReason].filter(Boolean).join(' · ')),
         button('Remove', () => { queue.splice(i, 1); requestId = crypto.randomUUID(); draw(); }));
@@ -481,15 +489,17 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     staged.append(button('Confirm batch (' + queue.length + ')', () =>
       send({ date: queue[0].date, owner: queue[0].owner, bookings: queue.slice() }), 'primary'));
   }
+  let updateLine;
   function draw() {
-    const current = cart(), x = minute(from.value), y = minute(to.value);
+    const current = cart(), x = period(from.value), y = period(to.value);
     requested.max = Math.min(200, current.capacity);
     const active = bookings.filter(b => b.id !== edit?.id && b.date === date.value && ['Booked','Collected'].includes(b.status));
     for (const row of queue) if (row.date === date.value)
       active.push({ ...row, name: carts.find(c => c.id === row.item).name });
     const clashes = (c, a, z, buffer = 0) => active.some(b =>
       (b.items ? b.items.some(i => c.ids.has(i.id)) : c.name === b.name) &&
-        a < minute(b.to) + buffer && z + buffer > minute(b.from));
+        a < (b.endPeriod !== undefined ? b.endPeriod + 1 : period(b.to)) + buffer &&
+        z + buffer > (b.startPeriod ?? period(b.from)));
     const invalid = !date.value || !from.value || !to.value || x >= y;
     const overlap = !invalid && clashes(current, x, y);
     const buffered = !invalid && !overlap && clashes(current, x, y, current.buffer);
@@ -497,9 +507,9 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     override.closest('label').hidden = override.disabled = !(buffered && admin);
     override.required = !override.disabled;
     const late = Date.parse(date.value + 'T' + from.value + ':00+08:00') < Date.now();
-    info.textContent = [current.location, current.capacity + ' devices', current.buffer + ' min buffer',
+    info.textContent = [current.location, current.capacity + ' devices', current.buffer + ' period buffer',
       'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
-    error.textContent = invalid ? 'Choose a date and a valid time range.'
+    error.textContent = invalid ? 'Choose a date and a valid period range.'
       : overlap ? 'This cart is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
     submit.hidden = !!queue.length;
     submit.disabled = invalid || overlap || (buffered && !admin);
@@ -507,37 +517,39 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     const old = viewport.scrollLeft;
     schedule.replaceChildren(header);
     header.replaceChildren(el('strong', 'Cart', 'resource-name'));
-    for (let t = 420; t < 1080; t += 30) {
-      const period = (t - 420) / 30;
-      const stamp = el('span', (period <= 16 ? 'P' + period + '\n' : '') + time(t), 'slot-time');
+    for (let t = 0; t < periodCount; t++) {
+      const stamp = el('span', 'P' + t + '\n' + clock(t), 'slot-time');
       stamp.style.whiteSpace = 'pre-line';
       header.append(stamp);
     }
     for (const c of carts) {
-      schedule.append(el('strong', c.name, 'resource-name'));
-      for (let t = 420; t < 1080; t += 30) {
-        const selected = c === current && t < y && t + 30 > x;
+      const name = el('strong', c.name, 'resource-name');
+      name.append(el('small', c.deviceType || 'Type unspecified'));
+      schedule.append(name);
+      for (let t = 0; t < periodCount; t++) {
+        const selected = c === current && t < y && t + 1 > x;
         const cell = button('', () => {
           if (start !== null && c === current) {
-            from.value = time(Math.min(t, start));
-            to.value = time(Math.max(t, start) + 30);
+            from.value = clock(Math.min(t, start));
+            to.value = clock(Math.max(t, start) + 1);
             start = null;
           } else {
             choice.value = c.id;
-            from.value = time(t);
-            to.value = time(t + 30);
+            from.value = clock(t);
+            to.value = clock(t + 1);
             start = t;
           }
           draw();
           schedule.querySelector('[data-slot="' + c.id + ':' + t + '"]')?.focus({ preventScroll: true });
         }, 'timetable-cell' + (selected ? ' selected' : '') + (selected && start === t ? ' start-selected' : ''));
         cell.dataset.slot = c.id + ':' + t;
-        cell.setAttribute('aria-label', c.name + ' · ' + time(t));
+        cell.setAttribute('aria-label', c.name + ' · ' + clock(t));
         cell.setAttribute('aria-pressed', String(selected));
-        cell.disabled = clashes(c, t, t + 30, admin ? 0 : c.buffer);
+        cell.disabled = clashes(c, t, t + 1, admin ? 0 : c.buffer);
         schedule.append(cell);
       }
     }
+    updateLine = updateNowLine(schedule, date.value, firstMinute, firstMinute + periodCount * periodMinutes);
     viewport.scrollLeft = old;
     renderQueue();
   }
@@ -549,4 +561,6 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     await send({ ...values(), ...(edit && { id: edit.id }) });
   };
   draw();
+  const timer = setInterval(() => updateLine(), 15000);
+  return { destroy: () => clearInterval(timer) };
 }

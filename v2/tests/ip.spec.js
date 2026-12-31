@@ -674,7 +674,7 @@ test('Teacher Ttb Load rounds out, stacks factors and counts unique PLTs', async
   plan.specifics.EL = { teaching: false, staffDevt: true };
   const devt = schoolReport(plan);
   const [updated] = teacherReport(plan).rows;
-  expect([updated.actual, updated.teaching, updated.pd]).toEqual([16.5, 4, 4]);
+  expect([updated.actual, updated.teaching, updated.pd]).toEqual([16.5, 4, 6.5]);
   expect(devt.planned).toBe(baseline.planned - 2.5);
   expect(devt.actual).toBe(baseline.actual - 2.5);
   plan.ip.assignments = plan.ip.assignments.filter((a) => a.subjectId !== 'EL');
@@ -743,9 +743,9 @@ test('Teacher Ttb Load sorts and filters status separately from names and export
   await button(grid, 'Show calculation for Alex').click();
   const details = page.getByRole('dialog', { name: 'Load calculation · Alex' });
   const metric = (label) => details.getByText(label, { exact: true }).locator('xpath=following-sibling::dd[1]');
-  await expect(metric('Demand')).toHaveText('8 ÷ 4 eligible teachers = 2');
-  await expect(metric('Target')).toHaveText('2 × 100% = 2');
-  await expect(metric('Compared periods')).toHaveText('0 − 0 PD − 0 Staff Devt = 0');
+  await expect(metric('Demand').locator('math')).toHaveAttribute('aria-label','8 ÷ 4 = 2');
+  await expect(metric('Target').locator('math')).toHaveAttribute('aria-label','2 × 100% = 2');
+  await expect(metric('Compared periods').locator('math')).toHaveAttribute('aria-label','0 − 0 = 0');
   await expect(metric('Offloaded Range')).toContainText('1 – 3 inclusive');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();

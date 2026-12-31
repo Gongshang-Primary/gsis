@@ -10,7 +10,7 @@ async function open(page, role, suffix) {
     if (url.origin !== 'https://roster.test') return route.abort();
     if (url.pathname === '/') return route.fulfill({
       contentType: 'text/html',
-      body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-classic.css"><nav id="nav"></nav><main></main><output></output>',
+      body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/suite-roster.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-classic.css"><nav id="nav"></nav><main></main><output></output>',
     });
     if (!/^\/[\w.-]+\.(?:js|css|svg)$/.test(url.pathname)) return route.abort();
     return route.fulfill({path:fileURLToPath(new URL('../public' + url.pathname, import.meta.url))});
@@ -68,6 +68,11 @@ async function open(page, role, suffix) {
         window.writes.push({op,body});
         return {queued:1};
       };
+    }
+    if (role === 'admin' && location.hash === '#home') {
+      ctx.quotaInputs = { average: 30, demand: 30, headcount: 1, staff: [
+        {id:'a',name:'Example A',teaching:10,form:2,pd:2,other:0,duties:0,offload:0,cap:14},
+      ]};
     }
     mount(document.querySelector('main'),ctx);
   },{date,role});
@@ -208,5 +213,23 @@ test('Acknowledgement totals exclude cancellations and do not change under searc
   expect(await page.evaluate(()=>window.writes)).toEqual([
     {op:'private',body:{action:'issue',date,staff:'d',publication:'release'}},
   ]);
+  expect(errors).toEqual([]);
+});
+
+test('Shared STAPLER comes first and weekly relief explains each variable before use', async ({page}) => {
+  const errors = await open(page,'admin','#home');
+  await expect(page.locator('.priority-functions')).toContainText('Shared STAPLER');
+  await expect(page.locator('.priority-functions')).not.toContainText('Download STAPLER');
+  await page.getByRole('button',{name:'Relief calculations',exact:true}).click();
+  const guide = page.locator('.quota-guide');
+  await expect(guide.locator('dl')).toContainText('Teaching periods for teacher i');
+  await expect(guide.locator('dl ~ .school-equation math')).toHaveCount(4);
+  await expect(page.locator('.quota-worked math').last()).toHaveAttribute('aria-label',/ = 2$/);
+  for (const width of [360,1280]) {
+    await page.setViewportSize({width,height:800});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(await page.locator('.quota-worked').evaluate(box =>
+      box.getBoundingClientRect().right <= box.closest('td').getBoundingClientRect().right)).toBe(true);
+  }
   expect(errors).toEqual([]);
 });

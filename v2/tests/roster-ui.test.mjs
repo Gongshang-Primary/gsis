@@ -288,7 +288,7 @@ test('home routes respect dated access, WhatsApp and administrator settings', ()
     assert.ok(!editor.includes(key) && !manager.includes(key) && !staff.includes(key));
   }
   assert.equal(new Set(admin).size, admin.length);
-  assert.deepEqual(admin.slice(0,8), ['Report','Mine','Relief','Notify','Absences','Manage ad hoc relief','Download','WhatsApp Inbox']);
+  assert.deepEqual(admin.slice(0,8), ['Report','Mine','Relief','Notify','Absences','Manage ad hoc relief','Stapler','WhatsApp Inbox']);
 });
 
 test('manual decisions preserve peer work and zero-charge combined lessons offline', () => {

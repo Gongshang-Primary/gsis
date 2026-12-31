@@ -107,8 +107,8 @@ export const pictures = {
   'lord/book': [
     pic('lord-home','Book Devices and Manage Bookings on the LORD page','Choose Book Devices for a new request. Manage Bookings shows your existing requests.'),
     pic('lord-book','First and last selected periods on one cart row','The dark cells show a selection on one cart.',
-      [18,20,10,13,'Here P2 and P3 are selected. Check the exact start and end below.']),
-    pic('lord-details','Equipment, quantity, time, public class and subject fields','Check what will appear on the equipment display. Keep personal information out of public fields.',
+      [18,20,10,13,'Here P2 and P3 are selected. Check the first and last periods below.']),
+    pic('lord-details','Equipment, quantity, period, public class and subject fields','Check what will appear on the equipment display. Keep personal information out of public fields.',
       [1,46,97,22,'Select a class or teaching group, or type an activity. Enter the subject beside it.'])
   ],
   'lord/adhoc': [

@@ -911,3 +911,52 @@ body.overlord {
 .equipment .custody-photo [hidden] {
   display: none;
 }
+
+/* The line moves with the underlying slots. The pinned labels stay above it. */
+.lord .resource-timetable {
+  --pinned: 118px;
+  position: relative;
+}
+.lord .resource-name {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  z-index: 5;
+}
+.lord .resource-name small {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.25;
+}
+.overlord .timeline {
+  position: relative;
+  --pinned: calc(var(--label) + var(--rowlabel));
+}
+.overlord .period-head {
+  white-space: pre-line;
+}
+.equipment-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--pinned) + (100% - var(--pinned)) * var(--fraction));
+  width: 3px;
+  transform: translateX(-50%);
+  background: #008744;
+  box-shadow: 0 0 0 1px #fffa;
+  z-index: 4;
+  pointer-events: none;
+}
+.equipment dialog.equipment-editor {
+  width: min(94vw, 1000px);
+  max-width: 94vw;
+  max-height: 92dvh;
+  padding: 0;
+}
+.equipment .collection-photo {
+  width: 100%;
+  height: 50dvh;
+  border: 0;
+}

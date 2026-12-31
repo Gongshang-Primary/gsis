@@ -1,3 +1,7 @@
+# V2 recovery · 31 December 2026
+
+Model: Codex. [SRC 193 to 203](v2/TASKS.md) covers PAL, staff development totals, device types, period bookings, custody previews, STAPLER and displayed formulas. See [acceptance cases](v2/RECOVERY-UAT.md). Keep existing Roster authority and production routes. Restore the preceding Worker and matching assets together if required. Review explicit PAL grants separately.
+
 # V2 staff guide and workflow checks, 31 December 2026
 
 Model: Codex. [SRC 187](docs/coordination/tasks/v2-staff-187.md) combines PAL permissions and Roster updates with the school manual. Fixes cover concurrent Calendar changes, staff room labels, offline combined duties, editable exceptions, class suggestions and accessory balances. See [manual release checks](v2/MANUAL.md).

@@ -1,3 +1,6 @@
+import { math } from './math.js';
+import { pd, isDevelopment, developmentGroups, placedGroup } from './development.js';
+export { pd };
 import { effectiveOffload } from "./offloads.js";
 import { allowed, classRows, ftSubject, tgLoad } from "./ip-policy.js";
 import { canDeploy, groupIds, ids, shortName } from "./teacher-policy.js";
@@ -15,8 +18,6 @@ const decimal = new Intl.NumberFormat("en", {
 });
 const round = (n) => (n == null ? "" : Number(decimal.format(n)));
 const code = (item) => shortName(item).trim().toUpperCase();
-export const pd = (s) =>
-  code(s) === "PD" || s.id === "da7a0002-0000-4000-8000-000000000030";
 const partTime = /^(4\/5|PTES|PART.TIME)/;
 const supplementary = /^(UT|FAJT|CAJT|SRE)$/;
 function profile(t, plan) {
@@ -48,7 +49,7 @@ function profile(t, plan) {
       titles.some((title) => /^(SH|LH|AYH)\b/.test(title)),
     specialists: [],
     actual: 0,
-    staffDevt: 0,
+    pd: 0,
     form: 0,
     periods: new Map(),
   };
@@ -87,7 +88,8 @@ function occupancy(staff, demand) {
 }
 
 export function schoolReport(plan) {
-  const subjects = plan.subjects.filter((s) => !pd(s));
+  const development = developmentGroups(plan);
+  const subjects = plan.subjects.filter((s) => !pd(s) || !isDevelopment(plan, s));
   const staff = plan.teachers.filter(canDeploy).map((t) => profile(t, plan));
   const people = new Map(staff.map((p) => [p.t.id, p]));
   const duties = dutyTotals(plan.safety);
@@ -113,8 +115,11 @@ export function schoolReport(plan) {
   for (const row of rows) {
     const scope = row.levels ?? [row.level];
     const level = scope.length > 1 ? multiple : scope[0];
-    for (const s of subjects) {
-      const assigned = allocations.get(key(row.id, s.id)) || [];
+    for (const s of plan.subjects) {
+      const ids = allocations.get(key(row.id, s.id)) || [];
+      if (!ids.length && pd(s)) continue;
+      const assigned = ids.length ? ids.filter(id => !placedGroup(development.get(id)?.groups, s, row)) : ids;
+      if (ids.length && !assigned.length) continue;
       if (
         !assigned.length &&
         (row.classId ? !allowed(plan, row, s) : row.subjectId !== s.id)
@@ -125,7 +130,7 @@ export function schoolReport(plan) {
         : (!row.classId && row.weeklyPeriods) || tgLoad(plan, scope, s.id);
       const periods = Number(raw) || 0;
       if (!periods) continue;
-      const devt = plan.specifics?.[s.id]?.staffDevt;
+      const devt = isDevelopment(plan, s);
       if (!devt) {
         const teacherPeriods = periods * Math.max(1, assigned.length);
         planned += teacherPeriods;
@@ -134,15 +139,24 @@ export function schoolReport(plan) {
       for (const id of assigned) {
         const p = people.get(id);
         if (!p) continue;
-        if (devt) p.staffDevt += periods;
+        if (devt) p.pd += periods;
         else {
           matrix.get(s.id)[level] += periods;
           p.actual += periods;
         }
-        if (ftSubject(s) || code(s) === "FORM") p.form += periods;
+        if (!devt && (ftSubject(s) || code(s) === "FORM")) p.form += periods;
         p.periods.set(s.id, (p.periods.get(s.id) || 0) + periods);
       }
     }
+  }
+  for (const p of staff) {
+    const groups = development.get(p.t.id);
+    p.teams = groups?.groups || [];
+    p.groupPeriods = groups?.periods ?? 0;
+    p.pd += p.groupPeriods;
+    p.actual += groups?.other ?? 0;
+    planned += groups?.other ?? 0;
+    p.occupancy = p.actual + p.pd;
   }
   const actual = sum(staff.map((p) => p.actual)),
     full = staff.filter((p) => p.full).length;
@@ -153,20 +167,11 @@ export function schoolReport(plan) {
     p.customOffload = rule.custom;
     p.retainedPercent = 100 - rule.percent;
     p.cap = rule.cap ?? Infinity;
-    p.teams = (plan.plts || [])
-      .filter((g) =>
-        Object.values(plan.placements?.plts?.[g.id] || {}).some((m) =>
-          m.includes(p.t.id),
-        ),
-      )
-      .map((g) => g.name);
-    p.pd = p.teams.length * (plan.pdPeriods ?? 2);
-    p.occupancy = p.actual + p.pd + p.staffDevt;
   }
   const category = (s) => plan.specifics?.[s.id]?.staffDevt ? "Staff Devt" :
     ftSubject(s) || code(s) === "FORM"
       ? "Form"
-      : plan.specifics?.[s.id]?.teaching === false
+      : (plan.specifics?.[s.id]?.teaching ?? !pd(s)) === false
         ? "Non teaching"
         : "Teaching";
   const shared = [...cells.values()].some((list) =>
@@ -321,6 +326,20 @@ export function schoolReport(plan) {
   };
 }
 
+export function demandExplanation(planned, full, demand) {
+  const summary = el('span');
+  if (demand == null) {
+    summary.textContent = 'Demand unavailable because there are no eligible teachers.';
+    return summary;
+  }
+  summary.append('Demand (planned periods per eligible teacher) ');
+  const formula = el('span');
+  formula.title = 'Planned weekly periods divided by the number of eligible teachers.';
+  formula.innerHTML = math(planned + ' ÷ ' + full + ' = ' + Number(demand.toFixed(4)));
+  summary.append(formula);
+  return summary;
+}
+
 export function schoolStats(root, ctx) {
   const board = el("div", null, "school-stats");
   root.append(board);
@@ -352,20 +371,22 @@ export function schoolStats(root, ctx) {
       summary.append(item);
     }
     summary.children[0].title =
-      "Weekly periods per assigned teacher, counting one teacher for unfilled classes or groups, plus all safety slots. Excludes PD and Staff Devt.";
+      "Weekly periods per assigned teacher, counting one teacher for unfilled classes or groups, plus all safety slots. Excludes PD.";
     summary.children[1].title =
-      "Assigned IP periods including Form, plus filled safety slots. Excludes PD and Staff Devt.";
+      "Assigned IP periods including Form, plus filled safety slots. Excludes PD.";
     summary.children[2].title =
       "Planned man periods less actual assignments, minimum zero. This total does not locate individual vacancies.";
     summary.children[3].title =
       "Each eligible Deploy teacher including 4/5 counts once, even with no assignments. Excludes school leaders, SENOs, counsellors, UT, FAJT, CAJT and SRE.";
-    summary.lastChild.title =
-      planned + " planned periods ÷ " + full + " full-time teachers";
-    board.append(summary, el("p", demand == null
-      ? "Demand unavailable because there are no eligible teachers."
-      : "Demand = " + planned + " planned periods ÷ " + full + " eligible teachers = " + round(demand) +
-        ". Each target uses demand × retained percentage, limited by the weekly cap. Occupancy includes PD and Staff Devt."
-    ));
+    summary.lastChild.title = 'Divide planned weekly periods by the number of eligible teachers.';
+    board.append(summary, demandExplanation(planned, full, demand));
+    if (demand != null) {
+      const target = el('p', 'The retained percentage is the share left after offload. The target is the expected weekly load, limited by any cap. Occupancy includes professional development (PD). ');
+      const formula = el('span');
+      formula.innerHTML = math('Target = min(Cap, Demand × Retained %)');
+      target.append(formula);
+      board.append(target);
+    }
     for (const [name, headers, data] of reports) {
       const panel = el("section"),
         bar = el("div", null, "toolbar"),
@@ -374,6 +395,8 @@ export function schoolStats(root, ctx) {
       bar.append(el("h2", name));
       panel.append(bar, grid);
       board.append(panel);
+      if (name === 'Subject specific load')
+        panel.append(el('p', 'Each product gives the number of classes or groups times their weekly periods.'));
       if (name === "Individual specialist allocation") {
         for (const group of included) {
           const details = el("details");
@@ -400,6 +423,15 @@ export function schoolStats(root, ctx) {
         tooltip: Object.hasOwn(help, label) ? help[label] : undefined,
         value: (r) => r.values[i],
         excel: (r) => r.values[i],
+        ...(name === 'Subject specific load' && i > 0 && i < headers.length - 4 && {
+          render(r) {
+            const value = r.values[i];
+            if (!value) return '';
+            const display = el('span');
+            display.innerHTML = math(value);
+            return display;
+          },
+        }),
       }));
       const table = sheet(grid, {
         key: [

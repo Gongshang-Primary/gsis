@@ -1,0 +1,3 @@
+# SRC 193 to 203 · GSiS V2 recovery
+
+Codex claimed this work on 31 December 2026 SGT on codex/v2-recovery-math from PR 340 at 3e8f38f51ca8. Owner authorised parallel implementation, GitHub and Drive documentation and production software promotion. Use the PR head for review. [Task register](../../../v2/TASKS.md) records ownership and acceptance evidence. No transfer of the Roster writer, school mail activation, imports or changes to school routing. Preserve production bindings and private assets. Roll back with the prior Worker and matching assets. Review stored editor changes separately before restoring permissions.

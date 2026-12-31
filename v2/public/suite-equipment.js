@@ -1,3 +1,5 @@
+import { deviceTypes } from './lord-devices.js';
+import { bufferPeriods, periodRange } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
@@ -50,8 +52,7 @@ function when(b) {
 const commonFields = [
   ['name', 'Equipment'],
   ['date', 'Date'],
-  ['from', 'From'],
-  ['to', 'To'],
+  ['periods', 'Periods', null, periodRange],
   ['status', 'Status', null, when],
 ];
 function bookings(data, day, all) {
@@ -199,12 +200,13 @@ export function mount(root, ctx) {
       [
         ['name', 'Asset name'],
         ['cart', 'Cart name (optional)'],
+        ['deviceType', 'Device type', [['', 'Unspecified'], ...deviceTypes]],
         ['location', 'Collection point'],
         ['capacity', 'Quantity', 'number', { min: 1, max: 200 }],
-        ['buffer', 'Turnaround minutes', 'number', { min: 0, max: 120 }],
+        ['bufferPeriods', 'Turnaround periods', 'number', { min: 0, max: 4, required: true }],
         ['enabled', 'Available', 'checkbox'],
       ],
-      { capacity: 1, buffer: 0, enabled: true, ...row },
+      { capacity: 1, enabled: true, ...row, bufferPeriods: row.id ? bufferPeriods(row) : 1 },
       (v) => save('item', { ...v, id: row.id }),
     );
   }
@@ -213,7 +215,7 @@ export function mount(root, ctx) {
     const label = collect ? 'Collect' : 'Return';
     const dialog = modal(label + ' · ' + b.name + ' · ' + loanReference(b));
     const fields = el('fieldset');
-    dialog.add(el('p', b.date + ' · ' + b.from + ' to ' + b.to + ' · Requested ' + b.requested), fields);
+    dialog.add(el('p', b.date + ' · ' + periodRange(b) + ' · Requested ' + b.requested), fields);
     try {
       const form = await custodyFields(fields, b, ctx.user.email, ctx.proofEnabled === true);
       if (closed) return;
@@ -228,18 +230,44 @@ export function mount(root, ctx) {
       dialog.show();
     } catch (error) { status.textContent = error.message; }
   }
+  function editBooking(b) {
+    if (lord) return go('Book Devices', b);
+    if (ctx.user.role !== 'admin' || b.status !== 'Booked' || b.issue || b.notifyV2?.uat) return;
+    const dialog = el('dialog', null, 'lord equipment-editor');
+    dialog.setAttribute('aria-label', 'Edit booking');
+    document.body.append(dialog);
+    const form = bookingForm(dialog, ctx, {
+      day, manager, edit: b, go: () => dialog.close(),
+      save: async (action, values) => {
+        await ctx.save({ ...values, action });
+        dialog.close();
+        if (closed) return;
+        day = values.date;
+        draw();
+        status.textContent = 'Booking updated.';
+      },
+    });
+    dialog.onclose = () => {
+      form?.destroy();
+      dialog.remove();
+    };
+    dialog.oncancel = event => {
+      if (dialog.querySelector('form')?.inert) event.preventDefault();
+    };
+    dialog.showModal();
+  }
   function controls(b) {
     if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
     return actions(
       button(b.status === 'Booked' ? 'Collect' : 'Return', () => custody(b)),
-      ctx.user.role === 'admin' && b.status === 'Booked' && !b.issue && button('Edit booking', () => go('Book Devices', b)),
+      ctx.user.role === 'admin' && b.status === 'Booked' && !b.issue && !b.notifyV2?.uat && button('Edit booking', () => editBooking(b)),
       b.status === 'Booked' &&
         button(
           'Cancel',
           () =>
             confirmAction(
               'Cancel booking',
-              b.name + ' · ' + b.date + ' · ' + b.from + ' · ' + b.owner,
+              b.name + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.owner,
               'Cancel booking',
               () => save('cancel', { id: b.id }),
             ),
@@ -275,12 +303,15 @@ export function mount(root, ctx) {
     );
     const { items = [], events = [] } = ctx.data;
     if (home) return landing(area, ctx, go);
-    if (tab === 'Book Devices' && (lord || editing)) return bookingForm(area, ctx, { day, manager, save, go, edit: editing });
+    if (tab === 'Book Devices' && lord) {
+      current = bookingForm(area, ctx, { day, manager, save, go, edit: editing });
+      return;
+    }
     if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go, save });
     if (!lord && tab === 'Dashboard') {
       current = dashboard(area, ctx, {
         day,
-        controls,
+        controls, editBooking,
         change: (v) => {
           day = v;
           draw();
@@ -303,7 +334,8 @@ export function mount(root, ctx) {
         ['cart', 'Cart'],
         ['location', 'Collection point'],
         ['capacity', 'Quantity'],
-        ['buffer', 'Buffer (min)'],
+        ['deviceType', 'Device type', null, i => i.deviceType || 'Unspecified'],
+        ['bufferPeriods', 'Buffer (periods)', null, bufferPeriods],
         ['enabled', 'Available', null, (r) => (r.enabled ? 'Yes' : 'No')],
         ...(!lord && manager ? [['actions', '', (r) => button('Edit', () => edit(r))]] : []),
       ]);

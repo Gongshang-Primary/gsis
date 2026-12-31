@@ -1,0 +1,31 @@
+// LORD's 07:00 to 18:00 booking grid. End periods are inclusive.
+export const periodMinutes = 30;
+export const firstMinute = 420;
+export const periodCount = 22;
+export const minute = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+export const time = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+export const clock = index => time(firstMinute + index * periodMinutes);
+export const period = value => (minute(value) - firstMinute) / periodMinutes;
+export const bufferPeriods = item => Math.ceil((item.buffer ?? 0) / periodMinutes);
+export function periodRange({from, to}) {
+  const a = period(from), b = period(to) - 1;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b >= periodCount || b < a) return from + ' to ' + to;
+  return 'P' + a + (b > a ? ' to P' + b : '') + ' (' + from + ' to ' + to + ')';
+}
+
+export function updateNowLine(table, day, start, finish) {
+  let line = table.querySelector('.equipment-now');
+  if (!line) {
+    line = document.createElement('div');
+    line.className = 'equipment-now';
+    line.setAttribute('aria-hidden', 'true');
+    table.append(line);
+  }
+  const update = () => {
+    const offset = (Date.now() - Date.parse(day + 'T00:00:00+08:00')) / 60000;
+    line.hidden = !(offset >= start && offset < finish);
+    if (!line.hidden) line.style.setProperty('--fraction', (offset - start) / (finish - start));
+  };
+  update();
+  return update;
+}

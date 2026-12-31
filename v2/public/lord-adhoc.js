@@ -1,3 +1,4 @@
+import { periodRange } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { button, el } from './ui.js';
 
@@ -83,7 +84,7 @@ function showList(bookings, contact) {
     for (const booking of rows) {
       const card = el('article');
       const title = [booking.className, booking.subject].filter(Boolean).join(' · ');
-      const time = booking.date + ' · ' + booking.from + ' to ' + booking.to;
+      const time = booking.date + ' · ' + periodRange(booking);
       const choose = button(collecting ? 'Select booking' : 'Return Devices', () => {
         submit(details, { ...contact, action: 'lookup', ref: booking.ref });
       }, 'primary ' + (collecting ? 'collect' : 'return'));
@@ -164,7 +165,7 @@ async function showBooking({ booking, revision, proofEnabled }, contact) {
   const form = el('form'), fields = el('fieldset');
   heading((collect ? 'Collect' : 'Return') + ' · ' + booking.name);
   details.append(el('strong', [booking.className, booking.subject, booking.reference].filter(Boolean).join(' · ')),
-    el('p', booking.date + ' · ' + booking.from + ' to ' + booking.to + ' · Singapore time'),
+    el('p', booking.date + ' · ' + periodRange(booking) + ' · Singapore time'),
     el('p', (collect ? 'Requested quantity: ' + booking.requested + '. ' : '') + 'Enter the number of devices you are ' + (collect ? 'collecting' : 'returning') + ' now.'), form);
   form.append(fields);
   const draft = await custodyFields(fields, booking, [contact.name, contact.mobile], proofEnabled);
