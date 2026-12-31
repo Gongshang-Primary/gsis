@@ -8,14 +8,15 @@ const button = (root, name) => root.getByRole('button', { name, exact: true });
 const slot = (root, cart, period) => root.locator(`[data-slot="${cart}:${period}"]`);
 const clearCart = (page, name) => page.getByRole('button', { name: new RegExp('Clear selection.*' + name) });
 
-async function open(page, role = 'user') {
+async function open(page, role = 'user', time) {
   const items = [
     ['a', 'Atlas', 21], ['a2', 'Atlas', 21], ['b', 'Birch', 14], ['c', 'Cedar', 60],
   ].map(([id, cart, capacity]) => ({
     id, cart, capacity, name: 'Set ' + id, enabled: true, buffer: 30, deviceType: 'iPad',
   }));
   const state = { user: {...user, role}, revision: 1, data: { items, bookings: [], events: [] } };
-  await page.clock.setFixedTime(new Date(day + 'T07:30:00+08:00'));
+  if (time) await page.clock.install({time: new Date(day + 'T' + time + '+08:00')});
+  else await page.clock.setFixedTime(new Date(day + 'T07:30:00+08:00'));
   await page.route('**/api/state', route => route.fulfill({ json: state }));
   await page.route('**/api/save', route => {
     const { data } = route.request().postDataJSON();
@@ -144,6 +145,66 @@ test('LORD hover and keyboard clear only the intended range', async ({page}) => 
 
 test.describe('LORD on a phone', () => {
   test.use({ hasTouch:true, viewport:{width:360,height:760} });
+  test('Changing date after midnight requires a new range or returning to a staged selection', async ({page}) => {
+    const data = await open(page, 'user', '23:59:30');
+    await details(page);
+    await slot(page,'a',1).tap();
+    await slot(page,'a',3).tap();
+    await field(page,'Number of devices').fill('15');
+    await page.clock.fastForward(61000);
+    await field(page,'Date').fill('2027-01-09');
+    await field(page,'Number of devices').fill('11');
+    await field(page,'Notes').fill('Second day');
+    await expect(button(page,'Confirm booking')).toBeDisabled();
+    await expect(page.locator('.booking-progress')).toContainText('Choose Start');
+    await field(page,'Notes').evaluate(el => el.form.requestSubmit());
+    expect(data.bookings).toHaveLength(0);
+    await page.locator('.selection-row button[aria-pressed]').tap();
+    await expect(field(page,'Date')).toHaveValue(day);
+    await expect(field(page,'Number of devices')).toHaveValue('15');
+    await expect(button(page,'Confirm booking')).toBeEnabled();
+    await field(page,'Date').fill('2027-01-09');
+    await field(page,'Number of devices').fill('11');
+    await field(page,'Notes').fill('Second day');
+    await slot(page,'a',1).tap();
+    await slot(page,'a',3).tap();
+    await button(page,'Confirm batch (2)').tap();
+    await expect(page.locator('.loan-record')).toHaveCount(2);
+    expect(data.bookings[0]).toMatchObject({date:day, requested:15, notes:'Collect from the desk'});
+    expect(data.bookings[1]).toMatchObject({date:'2027-01-09', requested:11, notes:'Second day'});
+  });
+
+  test('Clearing the last range resets its notes and count before a different cart', async ({page}) => {
+    const data = await open(page);
+    await details(page);
+    await slot(page,'a',1).tap();
+    await slot(page,'a',3).tap();
+    await field(page,'Number of devices').fill('8');
+    await slot(page,'a',2).tap();
+    await button(page,'Clear selection').tap();
+    await expect(button(page,'Confirm booking')).toBeDisabled();
+    await slot(page,'b',2).tap();
+    await slot(page,'b',3).tap();
+    await expect(field(page,'Notes')).toHaveValue('');
+    await expect(field(page,'Number of devices')).toHaveValue('14');
+    await button(page,'Confirm booking').tap();
+    await expect(page.locator('.loan-record')).toHaveCount(1);
+    expect(data.bookings[0]).toMatchObject({name:'Birch', requested:14, notes:''});
+  });
+
+  test('Passing the start time updates the back timed warning without replacing focused inputs', async ({page}) => {
+    await open(page, 'user', '07:59:30');
+    await slot(page,'a',2).tap();
+    await slot(page,'a',3).tap();
+    const notes = field(page,'Notes');
+    await notes.fill('Keep this text');
+    await expect(page.locator('.booking-card')).not.toContainText('marked as back timed');
+    await page.clock.fastForward(62000);
+    await expect(page.locator('.booking-card')).toContainText('marked as back timed');
+    await expect(notes).toBeFocused();
+    await expect(notes).toHaveValue('Keep this text');
+  });
+
   test('Tapping a completed period clears its range without losing the other cart', async ({page}) => {
     const data = await open(page);
     await details(page);
