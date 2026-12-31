@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { el, modal } from './ui.js';
 import { pick, plusDays } from './suite-calendar-ui.js';
 import { publishedCounts, requireThat, schedule } from './suite-roster-policy.js';
@@ -162,6 +163,7 @@ export function copyDialog(data, day, save, completeHistory = true) {
         tr.append(el('td', value));
     }
     preview.replaceChildren(table);
+    installTableScroll(preview, table);
   }
   m.add(select, summary, options, info, preview);
   refresh();

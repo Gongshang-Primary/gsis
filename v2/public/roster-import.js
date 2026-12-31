@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { ascGuide } from './roster-asc-guide.js';
 import { openingCap, rosterGroup } from './roster-quota.js';
 import { emptyDay, groups, requireThat, schedule } from './suite-roster-policy.js';
@@ -216,6 +217,7 @@ function table(host, columns) {
   const head = grid.createTHead().insertRow();
   for (const label of columns) head.append(el('th', label));
   wrap.append(grid);
+  installTableScroll(wrap, grid);
   host.append(wrap);
   return grid.createTBody();
 }

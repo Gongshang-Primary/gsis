@@ -366,10 +366,15 @@ body.lord {
   background: white;
   overscroll-behavior-inline: contain;
 }
-.lord .resource-timetable {
+.lord .resource-timetable,
+.lord .resource-head {
   display: grid;
   grid-template-columns: 118px repeat(22, 58px);
   min-width: max-content;
+}
+.lord .resource-head {
+  grid-column: 1 / -1;
+  background: #eef2f5;
 }
 .lord .resource-name,
 .lord .slot-time {
@@ -581,7 +586,7 @@ body.overlord {
   display: grid;
   grid-template-columns: var(--label) var(--rowlabel) repeat(var(--hours), minmax(0, 1fr));
 }
-.overlord .timeline-header {
+.overlord .timeline .timeline-header {
   position: sticky;
   top: 0;
   z-index: 6;

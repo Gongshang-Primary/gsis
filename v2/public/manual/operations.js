@@ -43,8 +43,10 @@ const home = {
         'Select Import Excel and choose the workbook. Check Review additions, then confirm Add users.',
         'Compare the new entries with your list. Use Change role to correct an existing account.'
       ], ['If another Admin has edited the list, refresh and check the new state before retrying.']),
-    chapter('table-tools', 'Filter a table and export the right rows', staff, 'Tables › Columns and Excel',
+    chapter('table-tools', 'Scroll, filter and export a table', staff, 'Tables › Columns and Excel',
       'A screen may show only part of a record set. Check the filters and date before handing a file to someone else.', [
+        'If the table is wider than your screen, drag the scrollbar above the headings. You can move across the columns without leaving your row. The bottom scrollbar works too.',
+        'With a keyboard, press Tab until the top scrollbar has focus. Use the left and right arrows to move across, or Home and End to jump to either side.',
         'Open a column header to filter its values. Use Columns to choose the fields you need. Use Compact or Fit where available to reduce the space between rows.',
         'In a searchable staff field, type part of the name. Check the full matching entry before choosing it.',
         'Choose Export Excel. Where offered, Export Visible uses the current view and Export All includes the full table. Export Blank gives you the structure for an import.',

@@ -139,7 +139,12 @@ export function mount(root, ctx) {
       { once: true },
     );
   }
-  shell.append(brand(ctx), status, main);
+  const header = brand(ctx);
+  shell.append(header, status, main);
+  const headerSize = lord && new ResizeObserver(() => {
+    shell.style.setProperty('--sheet-top', header.offsetHeight + 'px');
+  });
+  if (headerSize) headerSize.observe(header);
   root.replaceChildren(shell);
   const first = lord ? 'Home' : 'Dashboard';
   let tab = first,
@@ -364,6 +369,7 @@ export function mount(root, ctx) {
     destroy() {
       closed = true;
       listener.disconnect();
+      if (headerSize) headerSize.disconnect();
       current?.destroy?.();
       document.body.classList.remove('equipment', ctx.module);
     },

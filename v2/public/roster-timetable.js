@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 import { excelExport } from './excel.js';
@@ -36,7 +37,7 @@ function indexDay(day) {
   return { teacher: teachers, class: labels, tg: labels, last };
 }
 
-function grid(row, columns) {
+function grid(row, columns, printOnly = false) {
   const sheet = el('section', null, 'week-sheet');
   const title = row.label + ' · ' + row.name + ' · ' + row.date;
   sheet.append(el('h3', title), el('p', row.fields, 'sheet-subtitle'));
@@ -74,6 +75,7 @@ function grid(row, columns) {
     }
   }
   box.append(table);
+  if (!printOnly) installTableScroll(box, table);
   sheet.append(box);
   return sheet;
 }
@@ -81,7 +83,7 @@ function grid(row, columns) {
 function printRows(rows, columns) {
   const output = el('div');
   output.id = 'rosterPrint';
-  for (const row of rows) output.append(grid(row, columns));
+  for (const row of rows) output.append(grid(row, columns, true));
   document.body.append(output);
   document.body.classList.add('printing-roster');
   try {

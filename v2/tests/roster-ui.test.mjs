@@ -79,20 +79,33 @@ function fixture() {
 // without the spreadsheet, printing or a browser session.
 function controls(t) {
   const nodes = [];
+  // These controls are detached. The browser suite measures the rendered scrollbar.
   function createElement(tag) {
     const node = {
-      tag, children:[], attrs:{}, classList:{add(){}},
+      tag, children:[], attrs:{}, classList:{add(){},remove(){}}, style:{removeProperty(){}},
+      prepend(child){
+        this.children.unshift(child);
+        Object.defineProperty(child,'parentElement',{value:this,configurable:true});
+      },
+      contains(child){return this.children.includes(child);},
+      remove(){delete this.parentElement;},
       setAttribute(k,v){this.attrs[k]=v;}, hasAttribute(k){return k in this.attrs;},
       append(...children){this.children.push(...children);}, add(child){this.append(child);},
       replaceChildren(...children){this.children=children;},
-      addEventListener(){}, before(){}, after(){}, querySelector(){return null;},
+      addEventListener(){}, removeEventListener(){}, before(){}, after(){}, querySelector(){return null;},
     };
     nodes.push(node);
     return node;
   }
   globalThis.document = {createElement};
+  globalThis.window = new EventTarget();
+  globalThis.ResizeObserver = class { observe(){} disconnect(){} };
+  globalThis.cancelAnimationFrame = () => {};
   globalThis.Option = class { constructor(text,value){this.text=text;this.value=value;} };
-  t.after(()=>{ delete globalThis.document; delete globalThis.Option; });
+  t.after(()=>{
+    delete globalThis.document; delete globalThis.Option;
+    delete globalThis.window; delete globalThis.ResizeObserver; delete globalThis.cancelAnimationFrame;
+  });
   return {ui:{tools:createElement('div')},nodes};
 }
 
@@ -118,7 +131,8 @@ test('Meeting times show common gaps, co-teaching and suspended periods without 
   choose('teacherC');
   assert.equal(chips.children.length,2);
   assert.match(status.textContent,/P1, P5$/);
-  const rows = box.children[0].children[1].children;
+  assert.equal(box.children.filter(n=>n.attrs.role==='scrollbar').length,1);
+  const rows = box.children.find(n=>n.tag==='table').children[1].children;
   assert.deepEqual(rows.filter(r=>r.className==='common-free').map(r=>r.children[0].textContent),['P1','P5']);
   assert.deepEqual(rows[2].children[1].children,['None']);
   assert.doesNotMatch(JSON.stringify(box),/Private|quota|teacherA|teacherB|teacherC/);

@@ -1,6 +1,6 @@
 import { classRows, rowName } from './ip-policy.js';
 import { button, el, formClassLabel } from './ui.js';
-import { sheet } from './table.js';
+import { installTableScroll, sheet } from './table.js';
 import { excelExport } from './excel.js';
 
 export function levelRows(plan) {
@@ -65,13 +65,17 @@ const columns = [
 
 export function classInfo(root, ctx) {
   const board = el('div', null, 'level-sheets');
+  const levels = el('div', null, 'level-track');
+  board.append(levels);
   root.append(board);
+  // All six levels pan together. Keep a single control above the level toolbars.
+  const scroll = installTableScroll(board, levels);
   let revision,
     tables = [];
-  function destroy() {
+  function clearLevels() {
     for (const table of tables) table.destroy();
     tables = [];
-    board.replaceChildren();
+    levels.replaceChildren();
   }
   function update() {
     const plan = ctx.plan;
@@ -79,7 +83,7 @@ export function classInfo(root, ctx) {
     revision = plan.revision;
     const left = board.scrollLeft,
       top = board.scrollTop;
-    destroy();
+    clearLevels();
     for (const [level, rows] of levelRows(plan)) {
       const panel = el('section'),
         toolbar = el('div', null, 'toolbar'),
@@ -87,7 +91,7 @@ export function classInfo(root, ctx) {
       panel.setAttribute('aria-label', level);
       toolbar.append(el('h2', level));
       panel.append(toolbar, grid);
-      board.append(panel);
+      levels.append(panel);
       const table = sheet(grid, {
         key: ['classInfo', ctx.user.email, plan.id, level].join(':'),
         columns,
@@ -106,7 +110,8 @@ export function classInfo(root, ctx) {
     }
     board.scrollLeft = left;
     board.scrollTop = top;
+    scroll.refresh();
   }
   update();
-  return { update, destroy };
+  return { update, destroy() { scroll.destroy(); clearLevels(); } };
 }

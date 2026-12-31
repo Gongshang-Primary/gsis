@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { button, el, modal } from './ui.js';
 import { actions } from './suite-calendar-ui.js';
 import { plannedChanges } from './suite-calendar-google.js';
@@ -142,6 +143,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
           tr.append(el('td', text));
       }
       wrap.replaceChildren(table);
+      installTableScroll(wrap, table);
       check.checked = false;
       confirm.hidden = !planned.length;
       check.onchange();

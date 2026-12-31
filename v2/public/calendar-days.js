@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { button, el, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 
@@ -121,8 +122,13 @@ export function editShifts(year, save) {
       name.append(field);
       labels.append(name);
     }
+    const viewport = el('div', null, 'cal-shift-scroll');
     const grid = el('div', null, 'cal-shift-times');
-    grid.append(...['Day', 'A start', 'A end', 'B start', 'B end'].map((t) => el('strong', t)));
+    const header = el('div', null, 'cal-shift-head');
+    header.append(...['Day', 'A start', 'A end', 'B start', 'B end'].map((t) => el('strong', t)));
+    grid.append(header);
+    viewport.append(grid);
+    installTableScroll(viewport, grid, header);
     config.schedule ??= {};
     for (const [i, day] of weekdays.entries()) {
       const key = i + 1;
@@ -147,7 +153,7 @@ export function editShifts(year, save) {
     panel.append(
       labels,
       el('p', 'Optional default times for new events. Leave each pair blank or enter both times.'),
-      grid,
+      viewport,
     );
   }
   draw();

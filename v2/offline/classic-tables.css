@@ -1,0 +1,19 @@
+.scroll.sheet-scroll-host { scrollbar-gutter: auto; }
+/* The source planner pins names and classes at stacking levels up to 8. */
+.scroll > table > .sheet-scroll-header {
+  z-index: 9;
+}
+.summaryDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.summaryDialog .sheet-scroll-host,
+.classic-comparison {
+  overflow: auto;
+}
+.summaryDialog .summaryTable th {
+  position: static;
+}
+.classic-comparison th {
+  background: #f1f5f9;
+}

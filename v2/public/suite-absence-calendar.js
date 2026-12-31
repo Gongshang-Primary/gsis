@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { pendingReceipt, clearReceipt } from './roster-reports.js';
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
@@ -274,6 +275,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
   nav.append(prev, number, next);
   pagination.append(count, nav);
   scroll.append(table);
+  installTableScroll(scroll, table);
   panel.append(tools);
   if (remove) panel.append(selection);
   panel.append(scroll, pagination);

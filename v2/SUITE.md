@@ -22,6 +22,18 @@ User is the ordinary role. Power User manages operations. Admin manages configur
 
 The nine rounded icons use the same links on mobile and desktop. Calendar retains the original school artwork. Public pages work without a login. The shared session lasts eight hours. Sign out before changing users on a shared device.
 
+## Wide sheet tables
+
+SRC 192, 31 December 2026. This applies to read only reports, editable grids and table previews throughout GSiS V2.
+
+* Give each horizontal viewport one scrollbar immediately above its frozen headings. It stays visible when the page, a panel or a dialog moves down a long table. Multirow headers stay together. Keep pinned names aligned with their cells.
+* Keep the native lower scrollbar. Dragging either bar, using the keyboard or panning the body moves the same columns without changing the current row. Vertical scrolling remains available over the table.
+* Show the upper bar only when the columns overflow. Update it after a resize, compact view, column change, filter, data refresh or reopening a panel. Never add the bar to a workbook, printed page or PDF.
+* For a shared view such as Classes & TGs, move the six level panels together. Independent tables each control their own columns. Leave single column lists, cards without a column grid, maps and other canvases alone.
+* Use `sheet()` for standard tables. For a custom grid, give `installTableScroll` its overflow container, sized contents and any heading to freeze. Release the returned controller when replacing the view. Do not put it inside a data row or duplicate the headings.
+
+To check the behaviour, open Teacher TTb Load and scroll several screens down. Use the upper bar to reach the last subject, then return to TTb Name. Try the lower bar and keyboard as well. Check that the same teacher stays in view and that Load status still sorts. Check the equivalent actions on a phone, inside a dialog and in a grid with grouped headings.
+
 ## Calendar collaboration and parent details
 
 Open **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date** to filter the year. Drag an event to a new cell to move or copy it, then confirm. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. **Stats** groups events by title. Planning notes belong to events.

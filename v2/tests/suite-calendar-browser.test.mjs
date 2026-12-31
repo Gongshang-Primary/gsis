@@ -435,7 +435,7 @@ test('Weekly centres Singapore today once and keeps manual scroll on refresh', a
     const box = cell.getBoundingClientRect();
     const scroll = cell.closest('.sheet-scroll');
     const viewport = scroll.getBoundingClientRect();
-    const header = scroll.querySelector('thead').offsetHeight;
+    const header = scroll.querySelector('thead').offsetHeight + scroll.querySelector('.sheet-scroll-top').offsetHeight;
     const pinned = cell.parentElement.querySelector('.sheet-pin')?.offsetWidth || 0;
     return {
       orange: getComputedStyle(cell).outlineColor,

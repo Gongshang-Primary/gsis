@@ -430,13 +430,24 @@ dialog .cal-shift-toggle input {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
 }
-.cal-shift-times {
-  grid-template-columns: 52px repeat(4, minmax(118px, 1fr));
+.cal-shift-scroll {
   overflow-x: auto;
+  min-width: 0;
+}
+.cal-shift-times,
+.cal-shift-head {
+  display: grid;
+  grid-template-columns: 52px repeat(4, minmax(118px, 1fr));
+  gap: 8px;
+  min-width: 556px;
   font-size: 14px;
 }
-.cal-shift-times strong:first-child,
-.cal-shift-times strong:nth-child(5n + 1) {
+.cal-shift-head {
+  grid-column: 1 / -1;
+  background: white;
+}
+.cal-shift-head strong:first-child,
+.cal-shift-times > strong:nth-child(5n + 2) {
   position: sticky;
   left: 0;
   padding: 6px;

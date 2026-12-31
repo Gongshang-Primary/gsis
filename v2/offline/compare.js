@@ -1,3 +1,4 @@
+import { installTableScroll } from '../public/table.js';
 import { readWorkbook } from '../public/excel.js';
 import { periods, requireThat } from '../public/suite-roster-policy.js';
 import { el, modal, button } from '../public/ui.js';
@@ -95,6 +96,7 @@ function display(box, current, baseline) {
   }
   append();
   viewport.append(table);
+  installTableScroll(viewport, table);
   box.append(viewport, more);
 }
 

@@ -1,3 +1,4 @@
+import { installTableScroll } from './table.js';
 import { interval, linkedRooms, venueConflict } from './venue-time.js';
 import { button, el } from './ui.js';
 import {
@@ -412,6 +413,7 @@ export function mount(root, ctx) {
     now.hidden = true;
     now.setAttribute('aria-hidden', 'true');
     scroll.append(grid, now);
+    const scrollbar = installTableScroll(scroll, grid);
     const legend = el('div', null, 'legend');
     for (const state of ['Available', 'Booked', 'Pending', 'Timetable', 'Buffer', 'Closed'])
       legend.append(el('span', state, state === 'Available' ? '' : 'busy ' + tone(state)));
@@ -524,7 +526,7 @@ export function mount(root, ctx) {
       if (now.hidden) return;
       const th = top.cells[1 + Math.floor(offset)];
       now.style.left = th.offsetLeft + th.offsetWidth * (offset % 1) + 'px';
-      now.style.top = top.offsetHeight + 'px';
+      now.style.top = 'calc(' + top.offsetHeight + 'px + var(--sheet-scroll-height, 0px))';
       now.style.height = grid.offsetHeight - top.offsetHeight + 'px';
     }
     const resize = new ResizeObserver(updateNow);
@@ -533,6 +535,7 @@ export function mount(root, ctx) {
     cleanup = () => {
       clearInterval(tick);
       resize.disconnect();
+      scrollbar.destroy();
     };
     return card;
   }

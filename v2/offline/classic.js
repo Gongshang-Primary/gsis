@@ -1,5 +1,20 @@
+import { installTableScroll } from '../public/table.js';
 // Extension of the supplied offline v4.3 planner. All data stays in this tab.
 (() => {
+  // The supplied planner replaces these tables on edits, filters and view changes.
+  // Observe only direct replacements. Never change the planner's workbook or tiles.
+  for (const id of ['teacherGrid', 'classGrid', 'absenceSummaryTable', 'reliefLoadTable']) {
+    const pane = document.getElementById(id);
+    let view;
+    const refresh = () => {
+      const table = pane.querySelector(':scope > table');
+      if (view?.content === table) return;
+      view?.destroy();
+      view = table ? installTableScroll(pane, table) : undefined;
+    };
+    new MutationObserver(refresh).observe(pane, { childList: true });
+    refresh();
+  }
   $('#fileInput')
     .closest('label')
     .insertAdjacentHTML(
@@ -123,10 +138,11 @@
       <label>Baseline workbook <input type="file" accept=".xls,.xlsx,.htm,.html"></label>
       <label hidden>Week <select></select></label>
       <p role="status"></p>
-      <table style="width:100%;table-layout:auto;overflow-wrap:anywhere">
+      <div class="classic-comparison"><table style="width:100%;table-layout:auto;overflow-wrap:anywhere">
         <thead><tr><th>Teacher</th><th>Period</th><th>Baseline</th><th>Plan</th></tr></thead><tbody></tbody>
-      </table>`;
+      </table></div>`;
     document.body.append(dialog);
+    installTableScroll(dialog.querySelector('.classic-comparison'));
     $('b', dialog).textContent = state.selectedDay + ', ' + state.selectedDate;
     const file = $('input', dialog);
     const week = $('select', dialog);
