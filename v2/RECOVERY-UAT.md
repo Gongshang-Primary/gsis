@@ -79,3 +79,13 @@ SRC 206 and 207 use generated timetables. Two consecutive terms of 60 weekdays e
 SRC 208 checks used synthetic accounts. All 47 targeted server checks and 11 browser checks passed. A listed User opened every Deploy menu page without sending a write request or opening a live editing connection. Power Users could inspect access history. Admin controls stayed restricted. PAL editing still requires a separate grant. Unlisted accounts failed entry and state checks. Role changes invalidated old sessions. No live role changed.
 
 One local offline STAPLER run observed the closed preview table before its close event removed it. The test now waits for the closed element to leave the document. Both offline checks passed three consecutive runs with the original content assertions.
+
+## Release of SRC 205 to 208
+
+At 22:36:43 SGT on 31 December 2026 Cloudflare confirmed deployment e7a6cbbb-43cf-4e72-b6ec-935527c187ba at 100% on version 58e48f1d-29e9-48ce-b716-b6cdd2aa4706. Rollback version ef3abbaa-713a-48ca-933a-ca6d001ee3c7. All 24 bindings and runtime settings matched. The release retained 34 private guide images and their index.
+
+Deploy build 90898d592e passed local account checks, including revoked administrator access and prior session invalidation. The manual and single row labels were corrected after the populated menu review. The first GitHub browser run passed 282 cases and failed the last December date check when only future years existed. The test now chooses Today on the fixed Singapore clock. All three Calendar cases passed together. [Final verification](https://github.com/Gongshang-Primary/gsis/actions/runs/52980560555) passed all seven jobs on dd538723.
+
+Public entry checks returned HTTP 200 for the workspace, Deploy, Roster, Calendar, LORD and manual. The anonymous Deploy state request returned 401. No live role change, production upload or booking was made.
+
+Dot 342A requested after rollout. Check seven weekdays across New Year including the holiday, clear and select counts, Deploy build and role guidance, Calendar navigation, LORD keyboard movement and guide search. Keep authenticated acceptance open until the results arrive. Never change roles or import live data for this check.

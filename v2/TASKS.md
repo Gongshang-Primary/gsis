@@ -14,9 +14,9 @@
 | 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Live · Simulated only. Outside school hours |
 | 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Live · Dot passed both tile positions |
 | 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Live · Roster passed 15 definitions and 96 examples. Deploy passed five formulas |
-| 206 | Roster | Show weekday selection and focus missing dates. Link unique identical names and outline exceptions. | PR 342 · Synthetic checks |
-| 207 | Roster | Accept an independent inclusive validity range up to 12 weeks, including holiday weekdays. | PR 342 · Two full terms saved and reloaded locally |
-| 208 | Deploy | Active Users can view all Deploy screens. Require a separate grant for edits. Deny unlisted school accounts. | PR 342 · 47 local service and 11 browser checks passed |
+| 206 | Roster | Show weekday selection and focus missing dates. Link unique identical names and outline exceptions. | Live · Synthetic checks |
+| 207 | Roster | Accept an independent inclusive validity range up to 12 weeks, including holiday weekdays. | Live · Two full terms saved and reloaded locally |
+| 208 | Deploy | Active Users can view all Deploy screens. Require a separate grant for edits. Deny unlisted school accounts. | Live · 47 local service and 11 browser checks passed |
 
 ## Recovery checks
 
@@ -41,7 +41,7 @@ The isolated morning rehearsal used 200 simulated staff, 187 dates and 600 lesso
 
 | Area | Release check | Remaining evidence |
 | --- | --- | --- |
-| Deploy | PAL scope and workload reconciliation | Inspect current plan without publishing a draft |
+| Deploy | PAL scope and workload reconciliation | Dot 341E checked the current plan. Separate reader and denial checks used synthetic roles |
 | Roster | Recovery tests and simulated morning | Approved source timetable, dated duty teams, verified snapshot, recovery and school approval |
 | LORD, OVERLORD and STARLORD | Period, custody and display checks | Inspect a permitted real collection and first eligible evening receipts |
 | Contacts and Calendar | Run access and calendar regression checks | Preserve current published identity and event links |
@@ -61,9 +61,13 @@ See [UAT evidence](RECOVERY-UAT.md) for Dot baseline 341A. SRC 204 assigns authe
 | Area | Acceptance | Status |
 | --- | --- | --- |
 | Calendar | Move from 28 December through 1 January to 4 January and back without losing local edits. Keep the selected date visible on a phone. | Local checks passed |
-| Roster | Warn about an older tab after midnight without changing the selected date or losing work. | In progress |
+| Roster | Warn about an older tab after midnight without changing the selected date or losing work. | Automated checks passed |
 | Shared STAPLER | Flag room or class overlaps without blocking team teaching. | Synthetic checks passed |
-| Equipment | Reach the form in one Tab from the grid. Keep focus visible while moving by period. | Keyboard checks in progress |
+| Equipment | Reach the form in one Tab from the grid. Keep focus visible while moving by period. | Automated keyboard checks passed |
 | Manual | Search for SIUE and indexed letters. Keep numbering readable and links usable on a small phone. | Local checks passed |
 | Delivery | Respect quiet hours and avoid duplicate submissions. | Simulated delivery passed. Provider evidence pending |
 | Recovery | Restore a disposable snapshot and reject damaged inputs. | 43 synthetic checks passed. A verified school snapshot is still required |
+
+## PR 342 release
+
+Cloudflare assigned 100% of traffic to version 58e48f1d at 22:36 SGT on 31 December 2026. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/52980560555) passed on dd538723. This includes 747 service tests and 283 browser tests. Application files match 4ef88286. The final change selected Today in the Calendar test after a previous test created future years. No school data was imported and no roles changed. Production verification is tracked in [the evidence log](RECOVERY-UAT.md).
