@@ -195,7 +195,8 @@ const lord = {
         'Check Number of devices. It starts at 42 or the cart capacity if lower. Adjust it as needed. The booking reserves the whole cart. Select Headphones or Styluses if needed. Notes are optional.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'For another cart, select its first and last periods in the grid. Your earlier selection stays in the booking. You can select up to 12 bookings.',
-        'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range.',
+        'If you change the date, select both periods for the new day before confirming. To return to an earlier selection, choose its entry in the list. Check the device count and Notes for each range.',
+        'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range. Clearing the last range resets Number of devices and clears Notes.',
         'Review each cart, date, device count and period range. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
       ], [
         'If you leave the form open past midnight, check the booking date before you save. Your draft keeps its original date.',

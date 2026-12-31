@@ -8,10 +8,13 @@ At 02:44:50 SGT Cloudflare routed 100% of traffic to [PR 355](https://github.com
 
 **Dot 355A is open.** The coordinator requested live acceptance checks. The latest recorded report at release was 342A. Record the 355A findings separately before marking live checks complete.
 
-## Calendar sync review after PR 355
+## Review after PR 355
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
+| 210 | LORD | Preserve completed bookings across date changes. Prevent accidental confirmation of an earlier date. Reset quantity and Notes when the last range is cleared. | Three [date and clear checks](RECOVERY-UAT.md#lord-date-changes-and-clearing-the-last-range) passed after failing locally. Release pending. |
+| 216 | Venues | Reject room links or buffers that would introduce a timetable clash for an existing booking. Allow the Admin to reduce the buffer or remove the link. | All 11 [venue source checks](RECOVERY-UAT.md#room-links-and-timetable-conflicts) passed locally. Release pending. |
+| 219 | Venues | When owners change for a pending special room booking, queue approval notices only for newly assigned eligible owners. | Three regressions reproduced. All 53 initial [local checks](RECOVERY-UAT.md#pending-room-approvals-after-an-owner-change) passed. The rapid reassignment run passed 50 tests. Live delivery unverified. |
 | [237](RECOVERY-UAT.md#calendar-diagnostics) | Calendar | Preserve the only Google copy when a recreated event has the same title and start but a new ID. Exclude the match from removals. | [Managed match checks](RECOVERY-UAT.md#recreated-calendar-events) passed locally in 24 comparison and Helper tests and two browser role tests. Release pending. |
 | [239](RECOVERY-UAT.md#calendar-venue-selection) | Calendar | Keep venue search and room choices visible above the phone keyboard. | Four local Chromium [venue picker checks](RECOVERY-UAT.md#venue-picker-with-the-phone-keyboard) passed. Release pending. |
 

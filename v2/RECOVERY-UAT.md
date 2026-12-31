@@ -323,3 +323,28 @@ Both recreated event cases failed before the fix. All 24 local comparison and He
 Follow up to [SRC 239](#calendar-venue-selection). Tap Choose venues and reduce the viewport to represent a phone keyboard. Before scrolling or typing, check that search has focus, the arrow stays beside Venue and the room list remains visible. Repeat at 390 × 546 and 320 × 382 pixels.
 
 The original layout failed. Four local Chromium checks passed after the fix. The automated regression uses 30 rooms. A separate local test exercised the full interface with 200 simulated venues. Physical phone acceptance remains open.
+
+## Pending room approvals after an owner change
+
+SRC 219. A pending special room booking could lack a notice for a newly assigned owner. In a local test, keep one owner, replace another and check the pending request.
+
+1. Check that only the newly assigned Power User gets a new approval notice on each enabled channel. Do not repeat the booking holder’s notice.
+2. Keep the retained owner’s outstanding email available. Confirm the removed owner cannot claim it. Check that an unchanged assignment, a resolved request and an expired booking produce no new approval notice.
+
+Three regression tests failed before the fix. All 53 related local tests passed afterwards with synthetic data. No WhatsApp or email was sent. Live delivery remains unverified.
+
+An additional run passed 50 tests after correcting a duplicate notice when responsibility moved from one owner to another and back before dispatch. Check that only the latest valid approval notice can go to the returning owner.
+
+## LORD date changes and clearing the last range
+
+1. SRC 210. Stage a cart just before Singapore midnight in a simulated phone session. After midnight, choose a new date, change the device count and enter different Notes. Check that submitting without selecting periods saves nothing.
+2. Select the new range and confirm both bookings in a test account. Check the date, device count and Notes on each record. In a separate run, choose the original list entry to return to that selection.
+3. Clear the last range. Check that Notes are empty and Number of devices returns to 42 or the lower cart capacity. Verify that choosing Keep leaves the range and its details intact.
+
+Verify that the warning about a past start time updates as the clock advances without disturbing the Notes field. All three new phone tests failed before the fix and passed afterwards.
+
+## Room links and timetable conflicts
+
+SRC 216. In test data, confirm a booking in one room and schedule a Roster lesson in another. Try linking the rooms from each side. Separately, increase a linked room’s buffer until the booking conflicts with a lesson. Each change must fail and leave the booking confirmed.
+
+Add a later timetable conflict to an existing link. Check that shortening the buffer and removing the link still work. All 11 local venue source tests passed after the fix. The three new conflict tests failed before it.
