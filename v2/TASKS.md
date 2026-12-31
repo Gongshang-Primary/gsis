@@ -2,7 +2,9 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 05:37:12 SGT Cloudflare routed 100% of traffic to [PR 362](https://github.com/Gongshang-Primary/gsis/pull/362), revision `e19f4c9e`, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. Rollback is PR 361, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53040212047), including 857 service tests and 359 browser checks. Dot 362A was requested.
+At 05:54:49 SGT Cloudflare routed 100% of traffic to [PR 363](https://github.com/Gongshang-Primary/gsis/pull/363), revision `94fd2f7f`, version `cb5b3408-1f62-4c0d-9348-f7e4c0c302b8`. Rollback is PR 362, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53042432922), including 867 service tests and 361 browser checks. Live authenticated checks remain open.
+
+At 05:37:12 SGT Cloudflare routed 100% of traffic to [PR 362](https://github.com/Gongshang-Primary/gsis/pull/362), revision `e19f4c9e`, version `cb5f5597-bb5a-4bca-9b9a-9f009879d7ac`. Its predecessor was PR 361, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53040212047), including 857 service tests and 359 browser checks. [Dot 362A](RECOVERY-DOCS.md#production-and-acceptance) checked five public or signed out home links. The school session had expired. The five signed in views were not tested.
 
 At 05:19:49 SGT Cloudflare routed 100% of traffic to [PR 361](https://github.com/Gongshang-Primary/gsis/pull/361), revision `fda8799b`, version `fdf3bbcf-fbb7-4018-a2ab-d50a10874816`. Its predecessor was PR 360, version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53037921029), including 856 service tests and 357 browser checks. [Dot 361A](RECOVERY-DOCS.md#production-and-acceptance) verified the Roster holiday default and inventory form. No return or approval was waiting, so neither warning was tested live.
 
@@ -10,7 +12,13 @@ At 05:02:07 SGT Cloudflare routed 100% of traffic to [PR 360](https://github.com
 
 At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Its predecessor was PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) verified the LORD Clear start dialog and Calendar room selection by keyboard. The Administrator cancelled both forms.
 
-### Venues local followup
+### Local checks for timetable changes after a reservation
+
+SRC 216. A later STAPLER change placed a lesson over a confirmed booking in a local test. After the fix, 29 browser cases and 38 service checks passed. [Timetable conflict warnings](RECOVERY-UAT.md#timetable-changes-after-booking) left the reservation confirmed and made no writes.
+
+### PR 363 local checks
+
+[PR 363](https://github.com/Gongshang-Primary/gsis/pull/363) revision `94fd2f7f` passed 867 local service tests.
 
 SRC 216. [Local room history checks](RECOVERY-UAT.md#roster-labels-after-a-room-rename) passed 53 tests, including 24 venue source checks. A current room label takes priority. When there is no match, Venues checks only the preceding eight Deploy publications overall and requires the same plan and room ID. Update Roster promptly after a rename, especially before reusing a label.
 

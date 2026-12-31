@@ -420,6 +420,7 @@ const venues = {
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
       'Decide whether to change one date or cancel the rest of a series.', [
         'Use Show to select the status. Set From date and To date, or choose Clear filters if the entry is missing.',
+        'After a timetable change, refresh My bookings. Timetable conflict beside the date means a lesson now clashes with your booking. Check linked rooms and buffers too. Check with the organiser before you amend the booking. The warning does not cancel it or send a message.',
         'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving.',
         'To release one date, choose Cancel and confirm with Cancel booking.',
         'To release this and later active bookings in the same series, choose Cancel remaining. Check the start date before selecting Cancel series.',
@@ -463,6 +464,7 @@ const venues = {
       'Use the dashboard to distinguish an occupied room from a buffer, a timetable lesson or a closure.', [
         'Choose Today or select a date. Set From and To to cover the full time you need.',
         'Check Availability in the rooms table. If a room is Busy, compare Occupied times and the buffer. A different unit beside a time means a linked space is in use.',
+        'Refresh after a timetable change. Look for Timetable conflict in Occupied times or Room bookings. In All bookings, check beside the date. The person who booked, the assigned room owner and an Admin can see this warning on a confirmed booking.',
         'Under Room bookings, set Through for the last date to check. Use Find rooms, then select rooms individually or choose Select filtered. Clear rooms removes all selections.',
         'Use Show more for further entries. The list covers the selected dates. From and To control availability for the first date only.',
         'Open Book a venue for the grid and its key. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.'
