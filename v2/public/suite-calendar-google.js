@@ -5,7 +5,7 @@ export function feed(publication, target, year) {
     throw Error('Select a published year and calendar.');
   const parent = target === 'parent';
   return publication.events
-    .filter((e) => !parent || e.audience === 'Staff and parents')
+    .filter((e) => !e.hidden && (!parent || e.audience === 'Staff and parents'))
     .map((e) => {
       const title = parent ? e.parentText : e.title;
       if (!title?.trim()) throw Error('A published event is missing its display title.');
@@ -45,6 +45,18 @@ export function reviewChanges(wanted, remote, target, year) {
   const actual = new Map(remote.map((e) => [e.id, e])),
     planned = new Set(wanted.map((e) => e.id));
   const source = 'gsis-v2-' + target + '-' + year;
+  // Index external events once. Match exact titles at the same start, or
+  // unowned school entries at the same start AND end under the old naming rule.
+  // Tuple keys preserve all-day strings, timed instants and punctuation in titles.
+  const directKey = r => JSON.stringify([norm(r.summary),stamp(r.start)]);
+  const legacyKey = r => JSON.stringify([legacyTitle(r.summary),stamp(r.start),stamp(r.end)]);
+  const direct = new Set(), legacy = new Set();
+  for (const r of remote) {
+    if (!r.summary || !r.start) continue;
+    direct.add(directKey(r));
+    if (target === 'school' && r.end && !r.extendedProperties?.private?.gsisSource)
+      legacy.add(legacyKey(r));
+  }
   const output = [];
   for (const desired of wanted) {
     const current = actual.get(desired.id);
@@ -65,13 +77,8 @@ export function reviewChanges(wanted, remote, target, year) {
             ? 'Unchanged'
             : 'Update';
     } else {
-      const existing = remote.find(
-        (r) => norm(r.summary) === norm(desired.summary) && stamp(r.start) === stamp(desired.start),
-      );
-      const legacy = !existing && target === 'school' && remote.some((r) =>
-        !r.extendedProperties?.private?.gsisSource && sameTime(r, desired) &&
-        legacyTitle(r.summary) === legacyTitle(desired.summary));
-      action = existing ? 'Existing external event' : legacy ? 'Legacy title match' : 'Create';
+      action = direct.has(directKey(desired)) ? 'Existing external event'
+        : target === 'school' && legacy.has(legacyKey(desired)) ? 'Legacy title match' : 'Create';
     }
     output.push({ action, event: desired, before: current });
   }

@@ -683,6 +683,9 @@ body.overlord {
 .overlord .movement.overdue {
   background: var(--red);
 }
+.overlord .movement.check {
+  background: repeating-linear-gradient(125deg, #7e4800 0 7px, #995800 7px 14px);
+}
 .overlord .movement.returned {
   background: var(--green);
 }

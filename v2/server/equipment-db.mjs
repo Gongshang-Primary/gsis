@@ -1,3 +1,4 @@
+import { lordRelayReady } from './lord-relay.mjs';
 import { periodSchema, closePeriod, periodWrites } from './lord-period.mjs';
 import { requestReceipt, receiptSchema, receiptWrites } from './lord-request.mjs';
 import { declaration } from './lord-declaration.mjs';
@@ -13,6 +14,13 @@ import { Problem } from './classes.mjs';
 import { outboxSchema, outboxWrites, photoJobs, summaries, decorate } from './lord-outbox.mjs';
 import { apply, view } from './suite-equipment.mjs';
 
+// Other borrowers' completed loans are irrelevant to a new reservation.
+// Keep open claims, unresolved physical returns and isolated test markers
+// available for the same conflict checks as the full manager view.
+const requiredLoans = `status IN ('Booked','Collected')
+  OR json_extract(record,'$.unverifiedClosure') NOT IN (0,'')
+  OR json_extract(record,'$.unverifiedReturn') NOT IN (0,'')
+  OR json_extract(record,'$.notifyV2.uat') NOT IN (0,'')`;
 const schema = [
   ...periodSchema,
   receiptSchema,
@@ -22,8 +30,11 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS equipment_inventory (id TEXT PRIMARY KEY, record TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS equipment_bookings (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL)',
   "CREATE INDEX IF NOT EXISTS equipment_notices ON equipment_bookings(json_extract(record,'$.createdAt')) WHERE status IN ('Booked','Collected') AND json_extract(record,'$.notifyV2') IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS equipment_owner ON equipment_bookings(json_extract(record,'$.owner'))",
+  `CREATE INDEX IF NOT EXISTS equipment_required ON equipment_bookings(day) WHERE ${requiredLoans}`,
   'CREATE INDEX IF NOT EXISTS equipment_daily ON equipment_bookings(day,status)',
   'CREATE TABLE IF NOT EXISTS equipment_events (id TEXT PRIMARY KEY, module TEXT, revision INTEGER, record TEXT NOT NULL)',
+  "CREATE INDEX IF NOT EXISTS equipment_closures ON equipment_events(id) WHERE json_extract(record,'$.action')='closePeriod'",
   'CREATE INDEX IF NOT EXISTS equipment_audit ON equipment_events(module,revision)',
 ];
 const records = (result) => result.results.map((row) => JSON.parse(row.record));
@@ -66,17 +77,27 @@ function ensureReady(school) {
     throw new Problem('Unable to initialise equipment storage.', 503);
   }));
 }
-async function read(db, app, user) {
+async function read(db, app, user, owner, writing) {
   const manager = user.role !== 'user' && app !== 'starlord';
+  // Preserve the original row order and the single snapshot. This is an
+  // I/O optimisation only. view() still filters all fields and access.
+  // Use the sparse indexes even before SQLite has table statistics.
+  const loans = owner ? db.prepare(`SELECT record FROM equipment_bookings
+    WHERE rowid IN (
+      SELECT rowid FROM equipment_bookings WHERE json_extract(record,'$.owner')=?
+      UNION SELECT rowid FROM equipment_bookings INDEXED BY equipment_required WHERE ${requiredLoans}
+    ) ORDER BY rowid`).bind(owner) : db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid');
   const [version, items, bookings, events, summary] = await db.batch([
     db.prepare('SELECT revision FROM equipment_version WHERE id=1'),
     db.prepare('SELECT record FROM equipment_inventory ORDER BY rowid'),
-    db.prepare('SELECT record FROM equipment_bookings ORDER BY rowid'),
-    db.prepare("SELECT record FROM equipment_events WHERE ?=1 OR json_extract(record,'$.action')='closePeriod' ORDER BY rowid").bind(Number(manager)),
-    summaries(db),
+    loans,
+    manager ? db.prepare('SELECT record FROM equipment_events ORDER BY rowid')
+      : db.prepare("SELECT record FROM equipment_events INDEXED BY equipment_closures WHERE json_extract(record,'$.action')='closePeriod' ORDER BY rowid DESC LIMIT 1"),
+    // A successful write returns fresh summaries from its commit instead.
+    ...(!writing ? [summaries(db,owner)] : []),
   ]);
   return {
-    summary: summary.results,
+    summary: summary?.results,
     revision: version.results[0].revision,
     data: {
       items: records(items),
@@ -88,7 +109,7 @@ async function read(db, app, user) {
 
 // D1 batch is atomic. All row changes depend on winning the same compare and
 // swap, including the append-only audit event. A concurrent writer gets 409.
-export async function commit(db, app, revision, command, data, jobs = [], contact) {
+export async function commit(db, app, revision, command, data, jobs = [], contact, owner) {
   const event = data.events.at(-1);
   const operation = crypto.randomUUID();
   const version = command.action==='closePeriod' ? db.prepare(
@@ -132,11 +153,14 @@ export async function commit(db, app, revision, command, data, jobs = [], contac
     );
   }
   statements.push(...outboxWrites(db,jobs,operation));
-  const resultSet = await db.batch([...statements, summaries(db)]);
+  // Neither the guest receipt nor the automatic close needs the outbox.
+  const present = !contact && command.action !== 'forceClose';
+  if (present) statements.push(summaries(db,owner));
+  const resultSet = await db.batch(statements);
   const result = resultSet[0];
   if (result.meta.changes !== 1)
     throw new Problem('Another user saved changes. Refresh before retrying.', 409);
-  return resultSet.at(-1).results;
+  return present ? resultSet.at(-1).results : [];
 }
 
 // STARLORD reads only today's public fields. No account, free text notes,
@@ -150,6 +174,8 @@ export async function board(db, now = Date.now()) {
     json_extract(record,'$.subject') AS subject,
     json_extract(record,'$.from') AS start,json_extract(record,'$.to') AS finish,
     json_extract(record,'$.requested') AS requestedQuantity,
+    json_extract(record,'$.headphones') AS headphones, json_extract(record,'$.styluses') AS styluses,
+    CASE WHEN json_extract(record,'$.unverifiedClosure') OR json_extract(record,'$.unverifiedReturn') THEN 1 ELSE 0 END AS awaitingCheck,
     json_extract(record,'$.items[0].name') AS asset
     FROM equipment_bookings WHERE day=? AND status IN ('Booked','Collected','Returned') ORDER BY start,rowid`,
     )
@@ -169,15 +195,16 @@ export async function board(db, now = Date.now()) {
         asset,
         start,
         finish,
-        status,
+        status, headphones, styluses, awaitingCheck,
         requestedQuantity,
       }) => ({
         reference,
         classOrActivity: publicLabel(classOrActivity),
         subject: publicLabel(subject),
-        resource,
+        resource: publicLabel(resource) || 'School equipment',
         requestedQuantity,
-        movementState: status,
+        movementState: awaitingCheck ? 'Awaiting check' : status,
+        ...((headphones || styluses) && {accessories:[headphones && 'Headphones',styluses && 'Styluses'].filter(Boolean).join(', ')}),
         deviceType:
           [resource, asset].join(' ').match(/MacBook|iPad|Laptop|Notebook|Android|Windows/i)?.[0] || 'Device',
         epochStart: epoch(start),
@@ -213,7 +240,8 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     return { user, data: { items: [], bookings, events: [] } };
   }
   const receipt = body ? await requestReceipt(db,body.data,app+':'+email) : null;
-  const { revision, data, summary } = await read(db, app, user);
+  const owner = app === 'lord' && role === 'user' ? email : null;
+  const { revision, data, summary } = await read(db, app, user, owner, body && !receipt?.replay);
   function present(rows) {
     const result = view(decorate(data, rows), user, app);
     const check = receiptCheck(school), now = Date.now();
@@ -240,8 +268,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     }
     return result;
   }
-  const proofEnabled =
-    !!(school.env.LORD_SCRIPT_AUDIENCE && school.env.LORD_SCRIPT_EMAIL) && app !== 'starlord';
+  const proofEnabled = app !== 'starlord' && lordRelayReady(school.env);
   checkAccess();
   if (receipt?.replay) {
     const visible = await operationViews(db,present(summary),user,app);
@@ -324,7 +351,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     }
     }
     checkAccess();
-    const updated = await commit(db, app, revision, body.data, data, jobs);
+    const updated = await commit(db, app, revision, body.data, data, jobs, undefined, owner);
     const visible = await operationViews(db,present(updated),user,app);
     checkAccess();
     return { revision: revision + 1, proofEnabled, data: visible };
@@ -369,7 +396,7 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
 }
 
 export async function adhocRequest(school, body) {
-  if (!school.v2Workspace || !school.env.LORD_SCRIPT_AUDIENCE || !school.env.LORD_SCRIPT_EMAIL)
+  if (!school.v2Workspace || !lordRelayReady(school.env))
     throw new Problem('Photo evidence is unavailable. Contact the equipment administrator.', 503);
   const contact = handoffInput(body);
   await ensureReady(school);

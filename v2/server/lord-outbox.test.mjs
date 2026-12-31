@@ -33,7 +33,7 @@ async function fixture(t, enabled = true) {
       }),
     );
   const school = {
-    env: { EQUIPMENT: db, LORD_SCRIPT_AUDIENCE: 'test', LORD_SCRIPT_EMAIL: enabled ? 'example' : '' },
+    env: { EQUIPMENT: db, LORD_SCRIPT_AUDIENCE: 'test', LORD_SCRIPT_EMAIL: enabled ? 'fixture-relay@gsps.edu.sg' : '' },
     suite: { role: (_, email) => (email === admin.email ? 'admin' : 'user') },
     sql: { exec: (q, ...args) => local.prepare(q).all(...args) },
   };

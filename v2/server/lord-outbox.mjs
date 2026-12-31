@@ -31,15 +31,16 @@ export function outboxWrites(db, jobs, operation) {
 
 // Only aggregate status crosses the private payload boundary. A single ambiguous
 // operation takes precedence over outstanding work for the same booking.
-export function summaries(db) {
+export function summaries(db,owner) {
+  const scope = owner ? "booking IN (SELECT id FROM equipment_bookings WHERE json_extract(record,'$.owner')=?) AND " : '';
   return db
     .prepare(
       `SELECT booking,type,MAX(CASE
     WHEN status='review' OR (status='claimed' AND claimed<=?) THEN 3 WHEN status='cancelled' THEN 2
     WHEN status='done' THEN 0 ELSE 1 END) AS pending
-    FROM lord_outbox o WHERE status!='cancelled' OR NOT EXISTS (SELECT 1 FROM lord_outbox newer WHERE newer.booking=o.booking AND newer.type=o.type AND newer.rowid>o.rowid) GROUP BY booking,type`,
+    FROM lord_outbox o WHERE ${scope}(status!='cancelled' OR NOT EXISTS (SELECT 1 FROM lord_outbox newer WHERE newer.booking=o.booking AND newer.type=o.type AND newer.rowid>o.rowid)) GROUP BY booking,type`,
     )
-    .bind(Date.now() - lease);
+    .bind(Date.now() - lease,...(owner ? [owner] : []));
 }
 export function decorate(data, rows) {
   const map = new Map(data.bookings.map((b) => [b.id, b]));

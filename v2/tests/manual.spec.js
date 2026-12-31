@@ -208,5 +208,11 @@ test('Local Worker serves the workspace and online guide including the installed
   await expect(page.locator('main mark').first()).toBeVisible();
   await page.locator('main .directory a').first().click();
   await expect(page.locator('#contents [aria-current]')).toHaveCount(1);
+  await page.getByRole('searchbox').fill('SMC on duty');
+  const duty = page.locator('main .directory a[href="#roster/duty-roster"]');
+  await expect(duty).toBeVisible();
+  await duty.click();
+  await expect(page.locator('main h1')).toHaveText('Schedule the duty team');
+  await expect(page.locator('main')).toContainText('10 weekdays before closures');
   expect(failures).toEqual([]);
 });

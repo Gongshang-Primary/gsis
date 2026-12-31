@@ -2,7 +2,7 @@ import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
-import { loanReference, outstandingItems } from './suite-lord.js';
+import { loanReference, outstandingItems, awaitingCheck, loanStatus } from './suite-lord.js';
 import { reign } from './suite-reign.js';
 
 const utc = (day, time = '00:00') => Date.parse(day + 'T' + time + ':00+08:00');
@@ -15,6 +15,7 @@ const stamp = (at) =>
   });
 const due = (b) => utc(b.date, b.to);
 const overdue = (b, now) => b.status === 'Collected' && now > due(b) + 1800000;
+const physicalReturn = b => awaitingCheck(b) ? null : b.verifiedAt || b.returnedAt;
 const balance = (b) => (b.items || []).reduce((n, item) => n + item.out - item.returned, 0);
 
 // Older bookings only have timestamps in the transaction log.
@@ -47,16 +48,17 @@ function panel(title, help, cls) {
 
 function metrics(rows, now) {
   const out = rows.filter((b) => b.status === 'Collected'),
+    outstanding = rows.filter(b=>b.status === 'Collected' || awaitingCheck(b)),
     current = today();
   const values = [
     ['Open loans', out.length],
     ['Overdue >30 mins', out.filter((b) => overdue(b, now)).length],
     [
-      'Trolleys out',
-      new Set(out.flatMap((b) => (b.items || []).filter((i) => i.out > i.returned).map((i) => i.id))).size,
+      'Trolleys outstanding',
+      new Set(outstanding.flatMap((b) => (b.items || []).filter((i) => i.out > i.returned).map((i) => i.id))).size,
     ],
-    ['Devices out', out.reduce((n, b) => n + balance(b), 0)],
-    ['Returned today', rows.filter((b) => dayOf(b.returnedAt) === current).length],
+    ['Devices outstanding', outstanding.reduce((n, b) => n + balance(b), 0)],
+    ['Returned today', rows.filter((b) => dayOf(physicalReturn(b)) === current).length],
     ['Bookings today', rows.filter((b) => b.date === current && b.status !== 'Cancelled').length],
   ];
   const grid = el('section', null, 'metric-grid');
@@ -79,15 +81,15 @@ function selected(body, b, controls) {
     ['Booking', b.date + ' · ' + b.from + ' to ' + b.to],
     ['Late entry', b.backTimed && 'Yes'],
     ['Buffer override', b.overrideReason],
-    ['Closure', b.unverifiedClosure || b.unverifiedReturn ? 'Awaiting physical check' :
-      b.verifiedAt && 'Verified ' + stamp(b.verifiedAt)],
-    ['Status', b.status],
+    ['Status', loanStatus(b)],
+    ['Closed', (b.closure || awaitingCheck(b)) && b.returnedAt && stamp(b.returnedAt)],
+    ['Verified', b.verifiedAt && stamp(b.verifiedAt)],
     ['Photos', proofLabel(b.proofStatus)],
     ['Booking email', b.notice && bookingEmail(b.notice)],
     ['Requested', b.requested],
     ['Collected', b.collectedAt && stamp(b.collectedAt)],
-    ['Returned', b.returnedAt && stamp(b.returnedAt)],
-    ['Outstanding', b.status === 'Collected' && outstandingItems(b).join(', ')],
+    ['Returned', !b.closure && !awaitingCheck(b) && b.returnedAt && stamp(b.returnedAt)],
+    ['Outstanding', (b.status === 'Collected' || awaitingCheck(b)) && outstandingItems(b).join(', ')],
     ['Notes', b.notes],
   ];
   for (const [label, v] of values) if (v) list.append(el('dt', label), el('dd', v));
@@ -121,8 +123,8 @@ function timeline(view, day, items, rows, now, select, inventory) {
         b,
         'actual',
         Date.parse(b.collectedAt),
-        b.returnedAt ? Date.parse(b.returnedAt) : now,
-        b.status === 'Returned'
+        physicalReturn(b) ? Date.parse(physicalReturn(b)) : now,
+        awaitingCheck(b) ? 'check' : b.status === 'Returned'
           ? 'returned'
           : overdue(b, now)
             ? 'overdue'
@@ -161,7 +163,8 @@ function timeline(view, day, items, rows, now, select, inventory) {
         const desc =
           type === 'Booked'
             ? b.from + ' to ' + b.to
-            : stamp(b.collectedAt) + ' to ' + (b.returnedAt ? stamp(b.returnedAt) : 'now');
+            : stamp(b.collectedAt) + ' to ' + (physicalReturn(b) ? stamp(physicalReturn(b)) :
+              awaitingCheck(b) ? 'now · Awaiting physical check' : 'now');
         bar.title = [loanReference(b), b.name, b.owner, type, desc].join(' · ');
         bar.setAttribute('aria-label', bar.title);
         lane.append(bar);
@@ -183,7 +186,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
     const workspace = el('section', null, 'workspace-grid');
     const schedule = panel(
       'Intended and actual cart movement',
-      'Blue is booked. Orange is active. Amber is within the 30 minute grace period. Red is overdue. Green is returned.',
+      'Blue is booked. Orange is active. Amber is within the 30 minute grace period. Red is overdue. Stripes need a physical check. Green is returned.',
       'timeline-panel',
     );
     const field = el('label', 'Date ');
@@ -244,7 +247,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
         el('strong', [b.name,b.status === 'Collected' && outstandingItems(b).join(', '),
           b.issue && 'Open issue', reviews.has(b.id) && 'Job review'].filter(Boolean).join(' · ')),
         el('span', b.owner || loanReference(b)),
-        el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : b.status) + ' · ' + b.date + ' ' + b.to),
+        el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : loanStatus(b)) + ' · ' + b.date + ' ' + b.to),
       );
       alerts.body.append(alert);
     }
@@ -254,7 +257,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
       selectBooking.style.maxWidth = '100%';
       selectBooking.append(new Option('Inspect any booking…',''));
       for (const row of rows.slice().reverse()) selectBooking.append(
-        new Option([row.date,row.from,row.name,row.status,loanReference(row)].join(' · '),row.id));
+        new Option([row.date,row.from,row.name,loanStatus(row),loanReference(row)].join(' · '),row.id));
       selectBooking.onchange = () => {
         const row = rows.find(b => b.id === selectBooking.value);
         if (row) select(row);

@@ -1,4 +1,4 @@
-import { dutyDates } from './roster-duty-periods.js';
+import { dutyCaption, dutyDates } from './roster-duty-periods.js';
 import { el, modal } from './ui.js';
 
 // Form runs over the selected dates. A skipped date neither contributes
@@ -45,6 +45,7 @@ export function reviewDutyCoverage(ctx, date) {
   skip.rows = 2;
   skip.placeholder = 'YYYY-MM-DD, separated by commas or lines';
   label.append(skip);
+  const caption=el('strong',null,'duty-caption');
   const totals = el('strong');
   totals.setAttribute('role','status');
   const list = el('div',null,'duty-coverage-list');
@@ -63,6 +64,7 @@ export function reviewDutyCoverage(ctx, date) {
   list.append(table);
   function update() {
     if (!allowed()) return dialog.close();
+    caption.textContent = dutyCaption(start.value,end.value);
     totals.textContent = dialog.error.textContent = '';
     body.replaceChildren();
     list.hidden = true;
@@ -91,7 +93,7 @@ export function reviewDutyCoverage(ctx, date) {
   }
   for (const field of [start,end,weekdays,skip]) field.addEventListener('input',update);
   dialog.add(el('p','Read only. Includes both dates. Enter holidays or closures to skip.'),
-    filters,label,totals,list);
+    filters,caption,label,totals,list);
   update();
   dialog.show();
 }

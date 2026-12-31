@@ -7,7 +7,7 @@ const actions = new Set(['raiseIssue','resolveIssue','manualClose','forceClose',
 const filePattern = /^[a-zA-Z0-9_-]{1,200}$/;
 
 export function publicLabel(value) {
-  return typeof value === 'string' && /@|(?:\d[ ()-]*){8}/.test(value) ? '' : value;
+  return typeof value === 'string' && !/@|(?:\d[ ().-]*){8}/.test(value) ? value : '';
 }
 
 // Only administrators see private Drive references and job metadata.

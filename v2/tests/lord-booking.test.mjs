@@ -88,3 +88,16 @@ test('only the borrower sees the missing photo response after thirty Singapore m
   b.status = 'Returned';
   assert.equal(responseKind(b, teacher, at('09:01')), '');
 });
+
+test('Inventory cannot create a cart with more device groups than a booking supports',()=>{
+  const d={items:Array.from({length:20},(_,i)=>item(String(i),'Class set')),bookings:[],events:[]};
+  const add={action:'item',name:'Extra tray',cart:'Class set',capacity:1,buffer:0,enabled:true};
+  assert.throws(()=>apply(add,d,admin,'overlord'),/20/);
+  assert.equal(d.items.length,20);
+  assert.equal(d.events.length,0);
+  apply({...add,enabled:false},d,admin,'overlord');
+  assert.throws(()=>apply({...add,id:d.items.at(-1).id},d,admin,'overlord'),/20/);
+  apply({...add,id:d.items.at(-1).id,cart:'Another set'},d,admin,'overlord');
+  apply({...command(),item:'0'},d,teacher,'lord');
+  assert.equal(d.bookings[0].items.length,20);
+});

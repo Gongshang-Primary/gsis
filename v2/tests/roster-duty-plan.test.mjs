@@ -2,12 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { dutyCaption } from '../public/roster-duty-periods.js';
 import { dutyDates, dutyRange } from '../public/roster-tools.js';
 import { apply,view } from '../server/suite-roster.mjs';
 
 const a='one@gsps.edu.sg',b='two@gsps.edu.sg',admin={role:'admin',email:a};
 const from='2030-01-04',to='2030-01-09',skip='2030-01-08',current='2030-01-01';
 const dates={weekdays:true,exclude:skip};
+test('Duty dates spell out the month regardless of browser date order',()=>{
+  assert.equal(dutyCaption('2027-01-04','2027-01-17'),'4 Jan 2027 to 17 Jan 2027');
+  assert.equal(dutyCaption(from,from),'4 Jan 2030');
+  assert.equal(dutyCaption(from,''),'');
+  assert.equal(dutyCaption(to,from),'');
+});
 test('School duty includes only the reviewed weekdays and never replaces an excluded officer',()=>{
   assert.deepEqual(dutyDates(from,to,dates,current),[from,'2030-01-07',to]);
   const before={ [skip]:[b], '2030-01-06':[b] };
@@ -54,6 +61,8 @@ test('Officer reviews exact dates, reuses a saved team and reconfirms changes be
   await start.fill(from);
   assert.equal(await end.inputValue(),from);
   await end.fill(to);
+  const caption=page.locator('.duty-caption');
+  assert.equal(await caption.innerText(),'4 Jan 2030 to 9 Jan 2030');
   await page.getByLabel('Reuse a duty team').selectOption({index:1});
   await page.getByLabel('Weekdays only').check();
   const confirm=page.getByRole('checkbox',{name:/Confirm/});
@@ -69,6 +78,7 @@ test('Officer reviews exact dates, reuses a saved team and reconfirms changes be
   await start.fill('2030-01-07');
   assert.equal(await confirm.isChecked(),false);
   assert.match(await page.locator('dialog').innerText(),/2 dates/);
+  assert.equal(await caption.innerText(),'7 Jan 2030 to 9 Jan 2030');
   await start.fill(from);
   await confirm.check();
   await page.getByRole('button',{name:'Save changes'}).click();

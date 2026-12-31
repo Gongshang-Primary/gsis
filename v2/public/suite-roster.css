@@ -523,3 +523,30 @@ dialog .duty-coverage-filters input[type=checkbox] { width: 18px; height: 18px; 
   .duty-coverage-filters { grid-template-columns: 1fr; }
   .duty-coverage-filters label:not(:last-child) { grid-template-columns: 1fr 162px; align-items: center; }
 }
+
+/* Show a written month even when the browser puts the month first. */
+dialog:has(.duty-period-dates) { width:min(560px,94vw); }
+dialog:has(.duty-period-dates) form { gap:10px; grid-template-columns:minmax(0,1fr); }
+dialog:has(.duty-period-dates) :is(p,h2) { margin:0; }
+dialog:has(.duty-period-dates) :is(.error,.duty-caption):empty { display:none; }
+.duty-period-dates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.duty-period-dates label { min-width:0; }
+.duty-caption { font-size:14px; color:#225172; }
+dialog:has(.duty-period-dates) :is(.check,.duty-weekdays):not([hidden]) {
+  display:flex; align-items:center; gap:9px; justify-content:flex-start; min-height:32px;
+}
+dialog:has(.duty-period-dates) input[type=checkbox] {
+  flex:none; width:18px; height:18px; margin:0; order:-1;
+}
+dialog:has(.duty-period-dates) textarea { width:100%; resize:vertical; }
+dialog:has(.duty-period-dates) .teacher-chip { white-space:normal; overflow-wrap:anywhere; text-align:left; max-width:100%; }
+@media(max-width:480px){
+  dialog:has(.duty-period-dates) { padding:14px; }
+  dialog:has(.duty-period-dates) form { gap:8px; }
+  dialog:has(.duty-period-dates) h2 { font-size:20px; }
+  .duty-period-dates input { padding:5px; min-height:40px; }
+}
+@media(max-width:370px){
+  .duty-period-dates { grid-template-columns:1fr; }
+  .duty-period-dates label { grid-template-columns:1fr 150px; align-items:center; }
+}

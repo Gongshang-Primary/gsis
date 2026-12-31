@@ -164,21 +164,47 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   };
 }
 
-// Home and Report Absence do not need the historical plans, audit logs,
-// staff directory IDs, publications or notification credentials.
-function rosterStart(sql, user, revision) {
+// Home and Report Absence do not need timetable IDs or historical plans.
+// Single date review adds just the authorised draft, publication and lineup.
+// A partial projection is never a source document for a write.
+function rosterStart(sql, user, revision, reviewDate) {
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
-  const {onDuty,absenceCalendar,absenceTypes}=reportIndex(sql,user).data;
+  const index=reportIndex(sql,user);
+  const {onDuty,absenceCalendar,absenceTypes,dutyPeriods}=index.data;
   const day=noticeRoster(sql,today,today);
   const profiles=contacts(sql);
-  const visible=roster.view({onDuty,absenceCalendar,absenceTypes},user);
   const {lessons=[],staplerDate}=day.days?.[today] || {};
   const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
+  const summary=roster.dashboard(day,user);
+  const source={onDuty,absenceCalendar,absenceTypes,dutyPeriods};
+  if (reviewDate) {
+    const selected=reviewDate===today ? day : noticeRoster(sql,reviewDate,reviewDate);
+    // Never return raw notice records. Legacy readers can load more dates.
+    const justDate=map=>map?.[reviewDate] ? {[reviewDate]:map[reviewDate]} : {};
+    const dated={...source,days:justDate(selected.days),published:justDate(selected.published),
+      visibility:selected.visibility,exchange:selected.exchange};
+    if (user.role==='admin' || onDuty?.[reviewDate]?.includes(user.email))
+      source.days=withPeerReservations(dated,preferences(sql).timing.periodStarts,Date.now(),
+        providerAvailability(sql,absenceCalendar || [],profiles)).days;
+    source.published=dated.published;
+    source.visibility=dated.visibility;
+    const status=roster.dashboard(dated,user)[reviewDate];
+    if (status) summary[reviewDate]=status;
+    if (user.role==='admin' || user.role==='power') {
+      for (const date of index.schoolDates) if (!onDuty?.[date]?.length)
+        summary[date]={published:source.visibility?.[date]===true && index.publishedDates.includes(date),
+          officers:[],missingDuty:true};
+    }
+  }
+  const visible=roster.view(source,user);
   return {
     brief:true, user, revision, exchange:{},
-    data:{onDuty:visible.onDuty, absenceCalendar:visible.absenceCalendar, absenceTypes:visible.absenceTypes},
-    ...rosterInputs(sql,{onDuty},user,profiles,true),
-    rosterSummary:roster.dashboard(day,user),
+    data:{onDuty:visible.onDuty, absenceCalendar:visible.absenceCalendar, absenceTypes:visible.absenceTypes,
+      // Keep a marker inside the projection in case it is accidentally posted as a full plan.
+      ...(reviewDate ? {reviewDate,days:visible.days || {},published:visible.published || {},
+        dutyPeriods:visible.dutyPeriods} : {})},
+    ...rosterInputs(sql,{onDuty,days:visible.days},user,profiles,true),
+    rosterSummary:summary,
     rosterInbox:rosterInbox(sql,user.role,user.email,day),
     waDuties:ownDuties(sql,day,user.email,profiles),
     timetable:manager && lessons.length ?
@@ -253,8 +279,25 @@ export class Suite {
       { role, email } = user;
     if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
     if (body && body.expectedActor !== email) throw new Problem('Account changed.', 403);
-    if (app === 'roster' && body?.confirmationPatch && body.expectedRole && body.expectedRole !== role)
-      throw new Problem('Access changed. Refresh Roster.', 403);
+    const reviewDate = app === 'roster' ? body?.reviewDate : undefined;
+    if (app === 'roster' && (body?.expectedRole !== undefined || reviewDate !== undefined) &&
+        body.expectedRole !== role) throw new Problem('Access changed. Refresh Roster.', 403);
+    if (app === 'roster' && action==='save' && body?.data && Object.hasOwn(body.data,'reviewDate'))
+      throw new Problem('Open the full timetable before saving changes.',409);
+    if (app==='roster' && action==='review' && reviewDate===undefined)
+      throw new Problem('Select a valid date.');
+    if (reviewDate !== undefined) {
+      if (typeof reviewDate!=='string' || !/^20\d\d-\d\d-\d\d$/.test(reviewDate) ||
+          !Number.isFinite(Date.parse(reviewDate)) || new Date(reviewDate).toISOString().slice(0,10)!==reviewDate)
+        throw new Problem('Select a valid date.');
+      if (action==='save') {
+        const keys=Object.keys(body.data || {});
+        const confirmation=keys[0]==='confirmRelief' && body.confirmationPatch===true &&
+          body.data.confirmRelief?.date===reviewDate && body.reviewed;
+        if (keys.length!==1 || !(confirmation || ['onDuty','dutyPeriod'].includes(keys[0])))
+          throw new Problem('Open the full timetable before saving changes.',409);
+      } else if (!['review','updates'].includes(action)) throw new Problem('Check the Roster action.');
+    }
     if (action === 'members' && body) {
       directory.apply(email, body);
       return directory.read();
@@ -264,6 +307,7 @@ export class Suite {
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
+    if (reviewDate && action==='review') return rosterStart(this.sql,user,revision,reviewDate);
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
     if (app === 'roster' && action === 'timetable' && body)
@@ -284,7 +328,9 @@ export class Suite {
       // Only a consecutive sequence of report receipts permits a partial
       // refresh. A changed timetable, publication or duty list requires state.
       return reportsOnly(this.sql,body.revision,revision)
-        ? reportChanges(this.sql,user,revision) : this.run(app,body.brief===true?'start':'state',user);
+        ? reportChanges(this.sql,user,revision)
+        : reviewDate ? rosterStart(this.sql,user,revision,reviewDate)
+        : this.run(app,body.brief===true?'start':'state',user);
     }
     // Only this single command is allowed to work from a partial draft.
     // Older browser tabs still need a complete replacement after every save.
@@ -448,6 +494,9 @@ export class Suite {
             providerAvailability(this.sql,data.absenceCalendar,profiles)),
         };
       }
+      // Only the response is scoped. Duty commands still validate and persist
+      // the canonical plan, with the same revision, audit and notice steps.
+      if (reviewDate) return rosterStart(this.sql,user,revision+1,reviewDate);
       return {
         revision: revision + 1,
         ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),

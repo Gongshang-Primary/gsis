@@ -43,7 +43,8 @@ test('LORD only accepts the designated Apps Script and verified school mailbox',
     );
   const valid = await sign();
   assert.equal((await invoke(valid, undefined, {})).status, 404);
-  assert.equal((await invoke(valid, undefined, { ...env, GOOGLE_CLIENT_ID: 'relay' })).status, 404);
+  for (const key of ['GOOGLE_CLIENT_ID','CALENDAR_CLIENT_ID','ROSTER_MAIL_AUDIENCE'])
+    assert.equal((await invoke(valid, undefined, { ...env, [key]: 'relay' })).status, 404);
   assert.equal((await invoke('invalid')).status, 401);
   assert.equal((await invoke(await sign({ aud: 'web' }))).status, 401);
   assert.equal((await invoke(await sign({ email_verified: false }))).status, 403);

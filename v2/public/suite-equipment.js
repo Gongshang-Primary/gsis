@@ -2,7 +2,7 @@ import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems } from './suite-lord.js';
+import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus } from './suite-lord.js';
 import { dashboard, records } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -45,7 +45,7 @@ function brand(ctx) {
 function when(b) {
   return b.status === 'Collected' && Date.parse(b.date + 'T' + b.to + ':00+08:00') < Date.now()
     ? 'Overdue'
-    : b.status;
+    : loanStatus(b);
 }
 const commonFields = [
   ['name', 'Equipment'],
@@ -165,7 +165,8 @@ export function mount(root, ctx) {
     }
     if (action === 'book') {
       day = values.date;
-      tab = values.owner === ctx.user.email ? 'Manage Bookings' : 'Bookings';
+      const own = (values.bookings || [values]).every(row => row.owner === ctx.user.email);
+      tab = own ? 'Manage Bookings' : 'Bookings';
       all = true;
     }
     draw();
@@ -226,7 +227,7 @@ export function mount(root, ctx) {
     if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
     return actions(
       button(b.status === 'Booked' ? 'Collect' : 'Return', () => custody(b)),
-      ctx.user.role === 'admin' && b.status === 'Booked' && button('Edit booking', () => go('Book Devices', b)),
+      ctx.user.role === 'admin' && b.status === 'Booked' && !b.issue && button('Edit booking', () => go('Book Devices', b)),
       b.status === 'Booked' &&
         button(
           'Cancel',

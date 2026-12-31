@@ -82,13 +82,15 @@ function mailStatus(data) {
 
 function reviewAutomatic(scope,date,settings,save) {
   const dialog = modal('Review automatic mail',true);
+  const heading = el('p',settings.time+' SGT · '+settings.subject.trim()+' | '+(scope==='school' ? 'report date' : date));
+  heading.style.overflowWrap='anywhere';
   const recipients = el('ul');
   recipients.style.cssText='max-height:32dvh;overflow:auto;overflow-wrap:anywhere';
   for (const person of settings.recipients)
     recipients.append(el('li',person.name+' · '+person.email));
   dialog.add(
     el('strong',scope==='school' ? 'School defaults · all dates without an override' : date+' only'),
-    el('p',settings.time+' SGT · '+settings.subject.trim()+' | '+(scope==='school' ? 'report date' : date)),
+    heading,
     el('p','The relay can claim the first visible report for one hour from this time, until midnight at the latest. The roster must still be visible.'),
     el('strong',settings.recipients.length+' selected'),
     recipients,
@@ -239,7 +241,7 @@ function settings(area,data,mark,submit) {
 
 export async function dailyReportPanel(ui,ctx,date,render) {
   const root=el('section',null,'ops-page');
-  root.style.cssText='width:100%;min-width:0';
+  root.style.cssText='width:100%;min-width:0;overflow-wrap:anywhere';
   root.setAttribute('aria-label','Daily Updates report');
   const status=el('p','Loading Daily Updates…','hint');
   status.setAttribute('role','status');

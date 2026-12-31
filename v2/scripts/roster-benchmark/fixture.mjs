@@ -160,8 +160,8 @@ export default {
         'Retry created or replaced a report.',
       );
     }
-    const views = await burst('Officer state', range(officers.length), (i) =>
-      request(env, officers[i], 'state'),
+    const views = await burst('Officer date review', range(officers.length), (i) =>
+      request(env, officers[i], 'review', { expectedRole:'user', reviewDate:date }),
     );
     const commands = reporters.map((i) => {
       const state = views[i % officers.length];
@@ -185,6 +185,7 @@ export default {
       return {
         revision: state.revision,
         confirmationPatch: true,
+        reviewDate: date,
         expectedRole: state.user.role,
         reviewed: confirmationReview(row, day, state.periodStarts, preview),
         data: {
@@ -237,6 +238,32 @@ export default {
         assignments.every((row) => !absent.has(row.staffId)) &&
         new Set(assignments.map((row) => row.staffId + ':' + row.period)).size === assignments.length,
       'Missing, absent or double booked cover.',
+    );
+    // Compare both response sizes and elapsed time on the very same revision.
+    const manager = email('benchadmin1');
+    const review = { expectedRole: 'admin', reviewDate: date };
+    const [focused] = await burst('Admin date review', [0], () => request(env,manager,'review',review));
+    const [full] = await burst('Admin full editor', [0], () => request(env,manager,'state'));
+    check(
+      focused.revision === draft.revision && focused.revision === full.revision &&
+        focused.brief && Object.keys(focused.data.days).length === 1 &&
+        Object.keys(full.data.days).length === schoolDays &&
+        JSON.stringify(focused.data.days[date]) === JSON.stringify(full.data.days[date]) &&
+        Object.values(focused.rosterSummary).filter(r => r.missingDuty).length === schoolDays - 1,
+      'Wrong date, incomplete timetable or missing duty warnings.',
+    );
+    const after = {
+      id: crypto.randomUUID(), from: '2099-01-06', to: '2099-01-10',
+      emails: officers, weekdays: false, exclude: '',
+    };
+    const [lineup] = await burst('Admin duty period save', [0], () =>
+      request(env,manager,'save',{...review,revision:focused.revision,data:{dutyPeriod:{before:null,after}}}),
+    );
+    check(
+      lineup.brief && lineup.revision === focused.revision + 1 && lineup.data.dutyPeriods[0].id === after.id &&
+        Object.keys(lineup.data.days).length === 1 && Object.keys(lineup.data.onDuty).length === 6 &&
+        Object.values(lineup.rosterSummary).filter(r => r.missingDuty).length === schoolDays - 6,
+      'Duty list save went outside the expected period or scope.',
     );
     console.log(
       'Verified',

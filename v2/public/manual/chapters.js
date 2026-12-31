@@ -7,6 +7,7 @@ const byId = new Map([...school,...operations].map(item => [item.id,item]));
 const terms = {
   'deploy/live-edit': ['concurrent editing', 'live update', 'live editing', 'collaboration', 'orange cell'],
   'deploy/pal': ['FT', 'form teacher', 'Year Head', 'YH', 'PAL editor'],
+  'roster/duty-roster': ['SMC on duty','duty group','lineup','duty schedule','rotation','handover','date range','relief team'],
   'lord/adhoc': ['adhoc', 'ad hoc', 'relief teacher', 'mobile number'],
   'contacts/filters': ['specialist', 'specialism', 'individual group', 'committees', 'CCAs', 'PLTs']
 };

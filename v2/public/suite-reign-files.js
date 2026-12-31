@@ -101,11 +101,22 @@ export function archiveFiles({
   const rows = bookings.filter((b) => inRange(b.date));
   const kept = new Set(rows.map((b) => b.id));
   const byId = new Map(bookings.map((b) => [b.id, b]));
-  const eventBooking = (e) => e.bookingIds?.find(id=>kept.has(id)) || e.detail.split(/ · |\n/).find(part=>byId.has(part));
-  const log = events.filter((e) => {
-    const ref = eventBooking(e);
-    return ref ? kept.has(ref) && singaporeDay(e.at) <= end : inRange(singaporeDay(e.at));
-  });
+  const eventBooking = e => e.bookingIds?.[0] || e.detail.split(/ · |\n/).find(part=>byId.has(part));
+  const log = [];
+  for (const event of events) {
+    const day = singaporeDay(event.at);
+    if (event.bookingIds?.length) {
+      const bookingIds = event.bookingIds.filter(id=>kept.has(id));
+      if (!bookingIds.length || day>end) continue;
+      // A batch can span multiple dates. Its free text includes every
+      // booking, so project only in-range IDs for a partial export.
+      log.push(bookingIds.length === event.bookingIds.length ? event :
+        {...event, bookingIds, detail:'Batch booking · '+bookingIds.join(' · ')});
+    } else {
+      const ref = eventBooking(event);
+      if (ref ? kept.has(ref) && day<=end : inRange(day)) log.push(event);
+    }
+  }
   const collectors = new Map(
     log.filter((e) => e.action === 'collect').map((e) => [eventBooking(e), e.actor]),
   );
@@ -204,7 +215,7 @@ export function archiveFiles({
       movementSessions: sessions.length,
       trolleyRecords: trolleys.length,
       events: log.length,
-      uniqueCollectors: new Set(collectors.values()).size,
+      uniqueCollectors: new Set(sessions.map(b=>b.collectedBy || collectors.get(b.id)).filter(Boolean)).size,
       totalRequestedDevices: sum(rows, 'requested'),
       totalDevicesCollected,
       totalDevicesReturned: sum(trolleys, 'returned'),

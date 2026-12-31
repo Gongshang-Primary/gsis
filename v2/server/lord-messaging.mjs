@@ -43,16 +43,19 @@ export function lordMessages({
   const created = Date.parse(b.updatedAt || b.createdAt);
   const start = Date.parse(b.date + 'T' + b.from + ':00+08:00');
   const end = Date.parse(b.date + 'T' + b.to + ':00+08:00');
-  if (!(Number.isFinite(now) && now >= created && start < end)) return [];
+  if (!(Number.isFinite(now) && start < end) || created > now) return [];
+  // A new same-day relief collection proves its own time, including on
+  // imported bookings without a creation date. Never infer older notices.
+  const dated = Number.isFinite(created);
   const collected = b.status === 'Collected';
   const collectedAt = Date.parse(b.collectedAt);
   const out = (b.items || []).reduce((sum, item) => sum + item.out - item.returned, 0);
   const extras=Object.values(b.accessories || {}).reduce((sum,item)=>sum+item.out-item.returned,0);
   if (collected && !(now >= collectedAt && (out > 0 || extras > 0))) return [];
 
-  const whatsapp = b.notifyV2.whatsapp === true && schoolAgreement === true;
+  const whatsapp = dated && b.notifyV2.whatsapp === true && schoolAgreement === true;
   const overdue = collected && now > end + 30 * minute;
-  const telegram = overdue && b.notifyV2.telegram === true;
+  const telegram = dated && overdue && b.notifyV2.telegram === true;
   const duty = collected && collectorDay() && schoolAgreement === true && teacherEnabled === true &&
     email(b.collectedBy) === 'ad hoc' && /^[89]\d{7}$/.test(relief?.mobile);
   function collectorDay() {

@@ -35,6 +35,7 @@ async function open(page, editable = true) {
           if (action !== 'save-data') throw Error(action);
           window.saves.push(body.changes);
           for (const change of body.changes) rows.find((row) => row.id === change.id).status = change.value;
+          return { saved: true };
         },
       });
     }

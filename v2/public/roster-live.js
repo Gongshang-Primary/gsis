@@ -83,10 +83,15 @@ export function liveRoster(ctx,api,current) {
     const requested=latest;
     let queueAfterLoad=false;
     try {
-      const state=await api('updates',{expectedActor:ctx.user.email,revision:ctx.revision,brief:!!ctx.brief});
+      const reviewDate=ctx.brief ? ctx.data.reviewDate : undefined;
+      const state=await api('updates',{expectedActor:ctx.user.email,expectedRole:ctx.user.role,
+        revision:ctx.revision,brief:!!ctx.brief,reviewDate});
       if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
       if (state.revision<=ctx.revision || !ready()) return;
-      if (state.brief && !ctx.brief) { queueAfterLoad=true; return; }
+      if (state.brief && (!ctx.brief || state.data?.reviewDate!==ctx.data.reviewDate)) {
+        queueAfterLoad=true;
+        return;
+      }
       if (Array.isArray(state.reportRows)) {
         ctx.data.absenceCalendar=state.reportRows;
         ctx.revision=state.revision;
@@ -99,7 +104,10 @@ export function liveRoster(ctx,api,current) {
       },state);
       ctx.state=state;
       current().refresh();
-    } catch { ctx.status('Check your connection and refresh.'); }
+    } catch (error) {
+      if (error.status===403) return clearSession();
+      ctx.status('Check your connection and refresh.');
+    }
     finally { refreshing=false; if ((queueAfterLoad || latest>requested) && latest>ctx.revision) queue(); }
   };
   function queue() {

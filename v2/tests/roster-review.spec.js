@@ -1,0 +1,137 @@
+import { test, expect } from '@playwright/test';
+import { DatabaseSync } from 'node:sqlite';
+import { readFile } from 'node:fs/promises';
+import { Suite } from '../server/suite.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
+import { emptyDay } from '../public/suite-roster-policy.js';
+
+const first='2099-01-05', second='2099-01-06';
+const origin='https://roster.test';
+const opener=origin+'/v2/roster/?date='+first;
+const admin={email:'admin@gsps.edu.sg',role:'admin'};
+
+// Real page, API handlers and SQLite. No external resources or messages.
+async function harness(page) {
+  const db=new DatabaseSync(':memory:');
+  const sql={exec(q,...params){
+    const rows=db.prepare(q).all(...params);
+    rows.toArray=()=>rows.slice();
+    return rows;
+  }};
+  const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','teacher',
+    JSON.stringify({directoryName:'Example',email:'teacher@gsps.edu.sg'}));
+  const day=emptyDay(first);
+  day.staff=[{id:'teacher',name:'Example',group:'EO',quota:'5',available:'0-16'}];
+  day.lessons=[{id:'one',teachers:['teacher'],periods:'2-3',subject:'Math',className:'2A'}];
+  const days={[first]:day,[second]:{...day,date:second}};
+  const absenceCalendar=[first,second].map(date=>({id:crypto.randomUUID(),date,periods:[2,3],
+    email:'teacher@gsps.edu.sg',by:admin.email,at:'2098-01-01T00:00:00.000Z'}));
+  writeRoster(sql,{days,absenceCalendar,runs:[],published:{},onDuty:{},archive:[],visibility:{}});
+  const traffic=[],errors=[];
+  await page.addInitScript(()=>{ delete window.WebSocket; });
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',async route=>{
+    const {pathname,origin:host}=new URL(route.request().url());
+    if (host!==origin) return route.abort();
+    if (pathname==='/v2/api/session') return route.fulfill({json:{...admin,enabled:true}});
+    if (pathname.startsWith('/v2/roster/api/')) {
+      const action=pathname.split('/').at(-1);
+      if(action==='whatsapp') return route.fulfill({json:{pending:[]}});
+      const body=route.request().postDataJSON();
+      traffic.push({action,body});
+      db.exec('BEGIN');
+      try {
+        const result=suite.run('roster',action,admin,body);
+        db.exec('COMMIT');
+        return route.fulfill({json:result});
+      } catch(e) {
+        db.exec('ROLLBACK');
+        errors.push(e.message);
+        return route.fulfill({status:e.status||400,json:{error:e.message}});
+      }
+    }
+    const name=pathname.split('/').at(-1)||'roster.html';
+    if(!/^[a-z0-9.-]+$/.test(name)) return route.abort();
+    const body=await readFile(new URL('../public/'+name,import.meta.url));
+    return route.fulfill({body,contentType:name.endsWith('.html')?'text/html':
+      name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'image/png'});
+  });
+  return {traffic,errors,read:()=>readRoster(sql),close:()=>db.close()};
+}
+
+test('Dated Absences deep link confirms from one date, then loads the full editor before a date range',async({page})=>{
+  const f=await harness(page);
+  try {
+    await page.goto(opener+'#absencesByDate');
+    await expect(page.getByRole('heading',{name:'Manage school-wide absences'})).toBeVisible();
+    await page.getByRole('button',{name:'Actions for '+first+' teacher@gsps.edu.sg'}).or(page.locator('summary')).first().click();
+    await page.getByRole('button',{name:'Review timetable relief'}).click();
+    await page.getByRole('button',{name:'Confirm relief periods'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(f.read().days[first].absences).toHaveLength(1);
+    expect(f.read().days[second].absences).toHaveLength(0);
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save']);
+    expect(f.traffic[2].body).toMatchObject({expectedRole:'admin',reviewDate:first,confirmationPatch:true});
+    await page.getByLabel('End date',{exact:true}).fill(second);
+    await page.getByRole('button',{name:'Apply dates'}).click();
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    expect(f.traffic.at(-1).action).toBe('state');
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('SMC lineup can save an isolated period before opening the full relief editor',async({page})=>{
+  const f=await harness(page);
+  try {
+    await page.goto(opener+'#smcDuty');
+    await page.getByRole('button',{name:'Add duty period'}).click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByLabel(/School email addresses/).fill('officer@gsps.edu.sg');
+    await dialog.getByRole('button',{name:'Save changes'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('tbody')).toContainText('officer@gsps.edu.sg');
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save']);
+    expect(Object.keys(f.traffic[2].body.data)).toEqual(['dutyPeriod']);
+    expect(f.read().days[second].lessons).toHaveLength(1);
+    await page.goto(opener+'#Absences');
+    await expect(page.getByRole('heading',{name:'Manage school-wide absences'})).toBeVisible();
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save']);
+    await page.goto(opener+'#assignRelief');
+    await expect(page.getByRole('button',{name:'Publish',exact:true})).toBeVisible();
+    expect(f.traffic.at(-1).action).toBe('state');
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('A late single date response cannot replace an editor opened while the date was loading',async({page})=>{
+  const f=await harness(page);
+  const pending=Promise.withResolvers();
+  const released=Promise.withResolvers();
+  try {
+    await page.goto(opener+'#Absences');
+    await expect(page.getByRole('heading',{name:'Manage school-wide absences'})).toBeVisible();
+    await page.route('**/v2/roster/api/review',async route=>{
+      pending.resolve();
+      await released.promise;
+      return route.fallback();
+    });
+    const start=page.getByLabel('Start date',{exact:true});
+    await start.fill(second);
+    await start.blur();
+    await page.getByLabel('End date',{exact:true}).fill(second);
+    await page.getByRole('button',{name:'Apply dates'}).click();
+    await pending.promise;
+    await page.goto(opener+'#assignRelief');
+    const publish=page.getByRole('button',{name:'Publish',exact:true});
+    await expect(publish).toBeVisible();
+    const late=page.waitForResponse(response=>response.url().endsWith('/api/review'));
+    released.resolve();
+    await (await late).finished();
+    await expect(publish).toBeVisible();
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','state','review']);
+    expect(f.traffic.at(-1).body.reviewDate).toBe(second);
+    expect(f.errors).toEqual([]);
+  } finally { released.resolve(); f.close(); }
+});

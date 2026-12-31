@@ -119,3 +119,43 @@ test('Staff see timetable and closure labels without private booking data', () =
   }
   assert.equal(Object.hasOwn(view(create(), user).bookings[0], 'kind'), false);
 });
+
+test('Turnaround applies across midnight in either direction for a room and shared space', () => {
+  for (const [from, to] of [
+    ['2027-12-31', '2028-01-01'],
+    ['2028-02-29', '2028-03-01'],
+  ]) {
+    for (const room of [hall.id, linked.id]) {
+      const late = {
+        ...create().bookings[0],
+        date: from,
+        from: '23:10',
+        to: '23:55',
+      };
+      const early = {
+        ...late,
+        id: id(),
+        room,
+        date: to,
+        from: '00:01',
+        to: '00:45',
+      };
+      const document = { rooms: [hall, linked], bookings: [late, early] };
+      assert.throws(() => validate(structuredClone(document), {}, admin), /unavailable/);
+      assert.throws(() => validate({ ...document, bookings: [early, late] }, {}, admin), /unavailable/);
+      validate({ ...document, bookings: [late, { ...early, from: '00:05' }] }, {}, admin);
+      validate(
+        {
+          ...document,
+          bookings: [late, { ...early, from: '00:05', room: hall.id }],
+        },
+        {},
+        admin,
+      );
+      // Earlier releases allowed both. Keep unrelated saves and cancellation possible.
+      const later = { ...early, id: id(), from: '10:00', to: '11:00' };
+      validate({ ...document, bookings: [late, early, later] }, document, admin);
+      validate({ ...document, bookings: [late, { ...early, status: 'Cancelled' }] }, document, admin);
+    }
+  }
+});

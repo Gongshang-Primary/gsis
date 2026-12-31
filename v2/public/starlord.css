@@ -319,10 +319,11 @@ img { display: block; max-width: 100%; }
 
 
 /* v1 movement-aware student states */
-.tile.collected { border-color: #f0b429; }
-.tile.collected .tile-media {
+.tile.check, .tile.collected { border-color: #f0b429; }
+.tile.check .tile-media, .tile.collected .tile-media {
   background: linear-gradient(180deg, #ffffff 0%, var(--amber-soft) 100%);
 }
+.badge.check { background:#805000; color:#fff; }
 .badge.collected { background: var(--amber); color: #fff; }
 
 .tile.late {

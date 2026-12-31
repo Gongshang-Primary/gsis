@@ -341,3 +341,58 @@ test('all multi-value sheet columns offer distinct choices, preserving punctuati
     await button(page, 'Clear filters').click();
   }
 });
+
+test('A level includes its form teachers and still pairs with the chosen subject', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await page.evaluate(async () => {
+    const { renderDirectory } = await import('./contacts-directory.js');
+    renderDirectory(document.querySelector('#page'), {
+      user: { role: 'user' },
+      deploymentAvailable: true,
+      people: [
+        { id: 'ft', name: 'Form teacher', active: 'Y', teachingAssignments: [
+          { subject: 'FT', level: 1, groupName: '1A' },
+          { subject: 'EL', level: 2, groupName: '2B' },
+        ] },
+        { id: 'el', name: 'English teacher', active: 'Y', teachingAssignments: [
+          { subject: 'EL', level: 1, groupName: '1B' },
+        ] },
+      ],
+    }, { status() {} });
+  });
+  const dialog = page.getByRole('dialog', { name: 'Filters' });
+  await button(page, '+ Add filter').click();
+  await button(dialog, 'Levels').click();
+  await dialog.getByLabel('P1', { exact: true }).check();
+  await expect(button(dialog, 'Show 2 contacts')).toBeVisible();
+  await button(dialog, '+ Add filter').click();
+  await button(dialog, 'Subjects').click();
+  await dialog.getByLabel('EL', { exact: true }).check();
+  await button(dialog, 'Show 1 contact').click();
+  await expect(page.locator('tbody tr:visible')).toContainText('English teacher');
+});
+
+test('Name filters keep commas within one person’s name', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 1220);
+  await page.evaluate(async () => {
+    const { renderDirectory } = await import('./contacts-directory.js');
+    renderDirectory(document.querySelector('#page'), {
+      user: { role: 'user' },
+      deploymentAvailable: true,
+      people: [
+        { id: 'a', name: 'Test, A', statutoryName: 'Example, Alex', active: 'Y' },
+        { id: 'b', name: 'Test, B', statutoryName: 'Example, Bo', active: 'Y' },
+      ],
+    }, { status() {} });
+  });
+  const dialog = page.getByRole('dialog', { name: 'Filters' });
+  for (const [field, value] of [['TTb Name', 'Test, A'], ['Statutory Name', 'Example, Alex']]) {
+    await button(page, '+ Add filter').click();
+    await button(dialog, field).click();
+    await expect(dialog.locator('.directory-values label')).toHaveCount(2);
+    await dialog.getByLabel(value, { exact: true }).check();
+    await button(dialog, 'Show 1 contact').click();
+    await expect(page.locator('tbody tr:visible')).toContainText('Test, A');
+    await button(page, 'Clear filters').click();
+  }
+});

@@ -101,3 +101,42 @@ test('A listed User can leave a PAL class empty, assign manually, and restore au
   expect(calls[2].changes[0].override).toBe(false);
   expect(calls[3]).toEqual({op:'pal',id:'draft',revision:4,enabled:false});
 });
+
+test('A failed PAL save or refresh clears the old draft until a successful fresh read', async ({page}) => {
+  await page.evaluate(async () => {
+    const {palReader} = await import('./pal.js');
+    const {publishedView} = await import('./published-view.js');
+    const root = document.querySelector('main');
+    publishedView(root);
+    const user = {role:'user', email:'reader@gsps.edu.sg'};
+    const state = {user, palPlans:[{ id:'draft', revision:1, name:'Draft', palFormTeachers:true,
+      staff:[{id:'one',name:'Example teacher'}], cells:[{rowId:'P1:a',subjectId:'pal',label:'1A',
+        manual:[],automatic:['one'],canOverride:true,override:false}] }]};
+    window.changes = 0;
+    window.canRead = true;
+    palReader(root, {user, state, async request(op) {
+      if (op !== 'state') {
+        window.changes++;
+        throw Error('Access withdrawn.');
+      }
+      if (!window.canRead) throw Error('Failed to read.');
+      return state;
+    }});
+  });
+  await button(page, 'Edit PAL').click();
+  const dialog = page.getByRole('dialog');
+  const staff = dialog.getByText('Example teacher (FT)', {exact:true});
+  await expect(staff).toBeVisible();
+  await dialog.getByRole('switch').click();
+  await expect(dialog.getByRole('alert')).toContainText('Access withdrawn.');
+  await expect(staff).toHaveCount(0);
+  await expect(dialog.getByRole('switch')).toHaveCount(0);
+  await button(dialog, 'Refresh PAL').click();
+  await expect(staff).toBeVisible();
+  await page.evaluate(() => { window.canRead = false; });
+  await button(dialog, 'Refresh PAL').click();
+  await expect(dialog.getByRole('alert')).toContainText('Failed to read.');
+  await expect(staff).toHaveCount(0);
+  await expect(dialog.locator('select')).toHaveCount(0);
+  expect(await page.evaluate(() => window.changes)).toBe(1);
+});

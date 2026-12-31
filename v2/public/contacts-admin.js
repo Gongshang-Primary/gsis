@@ -62,6 +62,21 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
     saving = false,
     table;
   const changed = new Map();
+  // A dropped response can follow a committed save. Resolve by receipt before
+  // allowing a retry, and keep that retry tied to the original request.
+  async function confirmed(action, request) {
+    try {
+      if ((await api(action, request))?.saved === true) return true;
+    } catch (error) {
+      if ([400, 401, 403, 409, 413, 422].includes(error.status)) throw error;
+    }
+    if (disposed) return false;
+    try {
+      return (await api('save-receipt', { requestId: request.requestId }))?.saved === true;
+    } catch {
+      return false;
+    }
+  }
   async function start() {
     const { rows, fields, editable, directoryFields = [] } = await api('data');
     if (disposed) return;
@@ -71,10 +86,10 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
       row.inactive = row.status === 'Inactive';
       if (included(row)) workbookRows.push(row);
     }
+    const controls = el('div', null, 'toolbar');
     if (editable) {
       const toggle = el('label', null, 'contacts-check'),
-        check = el('input'),
-        controls = el('div', null, 'toolbar');
+        check = el('input');
       check.type = 'checkbox';
       check.checked = showInactive;
       check.onchange = () => {
@@ -104,22 +119,34 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
           const name = dialog.field('Display name'),
             email = dialog.field('GSPS email (optional)', '', 'email'),
             label = el('label', 'Status'),
-            choice = statusChoice('Active'),
-            requestId = crypto.randomUUID();
+            choice = statusChoice('Active');
+          let pending;
           name.required = true;
           email.autocomplete = 'off';
           label.append(choice);
           dialog.add(label);
           dialog.submit('Add contact', async () => {
-            const selected = choice.value;
-            await api('add-contact', {
-              name: name.value.trim(),
-              email: email.value.trim(),
-              status: selected,
-              requestId,
-            });
-            if (selected === 'Inactive') onVisibilityChange(true);
-            await refresh();
+            pending ??= {
+              name: name.value.trim(), email: email.value.trim(), status: choice.value,
+              requestId: crypto.randomUUID(),
+            };
+            name.disabled = email.disabled = choice.disabled = true;
+            let saved;
+            try {
+              saved = await confirmed('add-contact', pending);
+            } catch (error) {
+              pending = null;
+              name.disabled = email.disabled = choice.disabled = false;
+              throw error;
+            }
+            if (disposed) return;
+            if (!saved) throw Error('Save unconfirmed. Select Add contact to retry the same request.');
+            if (pending.status === 'Inactive') onVisibilityChange(true);
+            try {
+              await refresh();
+            } catch {
+              if (!disposed) status('Contact saved. Refresh to see the latest directory.');
+            }
           });
           dialog.show();
         }),
@@ -153,26 +180,40 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
     const bar = el('div', null, 'toolbar'),
       grid = el('div', null, 'contact-form');
     root.append(bar, grid);
-    const save = button(
-      'Save changes',
-      async () => {
-        saving = true;
-        root.inert = true;
-        try {
-          await api('save-data', { requestId: crypto.randomUUID(), changes: [...changed.values()] });
-          changed.clear();
-          save.disabled = true;
-          await refresh();
-        } catch (e) {
-          status(e.message);
-        } finally {
-          saving = false;
-          root.inert = false;
-        }
-      },
-      'primary push',
-    );
+    let pending, stale = false;
+    const save = button('Save changes', submit, 'primary push');
     save.disabled = true;
+    function updateSave() {
+      const locked = saving || !!pending || stale;
+      for (const node of [controls, grid, ...bar.children]) if (node !== save) node.inert = locked;
+      save.disabled = saving || !changed.size;
+      save.textContent = saving ? 'Saving…' : pending ? 'Retry save' : stale ? 'Saved' : 'Save changes';
+    }
+    async function submit() {
+      if (saving || stale || disposed || !changed.size) return;
+      pending ??= { requestId: crypto.randomUUID(), changes: [...changed.values()] };
+      saving = true;
+      updateSave();
+      try {
+        const saved = await confirmed('save-data', pending);
+        if (disposed) return;
+        if (!saved) return status('Save unconfirmed. Retry save or refresh to check.');
+        changed.clear();
+        pending = null;
+        stale = true;
+        try {
+          await refresh();
+        } catch {
+          if (!disposed) status('Changes saved. Refresh to load the latest profiles.');
+        }
+      } catch (error) {
+        pending = null;
+        if (!disposed) status(error.message);
+      } finally {
+        saving = false;
+        if (!disposed) updateSave();
+      }
+    }
     function update(row, i, raw) {
       const key = row.id + ':' + i;
       const expected = row.original[i],
@@ -303,6 +344,7 @@ export function renderProfiles(root, state, { api, status, refresh, showInactive
           ? {
               validate,
               onImport,
+              previewRow: ([name]) => workbookRows.find((row) => row.name === name),
               hint: 'Match TTb Names. Blank fields clear saved values. Status and directory details stay unchanged.',
             }
           : {}),

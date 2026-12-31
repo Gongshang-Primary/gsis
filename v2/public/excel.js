@@ -193,6 +193,7 @@ export function excelButtons({
   hint,
   applyLabel,
   previewText,
+  previewRow,
   maxRows = 500,
   rowIds = false,
   allowReplace = false,
@@ -239,9 +240,11 @@ export function excelButtons({
             table = el('table');
           for (const [i, row] of [headers, ...previewRows].entries()) {
             const tr = el('tr');
+            // A keyed import can reorder rows or include only a subset.
+            const current = i && previewRow ? previewRow(row) : rows[i - 1];
             row.forEach((v, j) => {
               const td = el(i ? 'td' : 'th', v);
-              if (i && (!rows[i - 1] || String(cols[j].value(rows[i - 1])) !== v))
+              if (i && (!current || String(cols[j].value(current)) !== v))
                 td.style.background = '#d4f5e9';
               tr.append(td);
             });

@@ -185,3 +185,23 @@ for (const [status,message] of [['accepted','Verify inbox delivery separately'],
       expect(claimDailyMail(model.sql,()=> 'admin',now+2)).toBeNull();
     } finally {model.db.close();}
   });
+
+test('Long subjects fit the phone review. A changed school address invalidates approval',async ({page})=>{
+  const model=fixture();
+  try {
+    const click=await open(page,model);
+    const subject='S'.repeat(180);
+    await page.getByLabel('Email subject').fill(subject);
+    await page.getByRole('checkbox',{name:'Send automatically'}).check();
+    await page.getByRole('checkbox',{name:/Example north/}).check();
+    await click('Save report settings');
+    const review=page.getByRole('dialog',{name:'Review automatic mail'});
+    await expect(review).toContainText(subject);
+    expect(await review.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+    model.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='north'");
+    await click('Confirm automatic mail');
+    await expect(page.getByRole('status')).toContainText('Check changed addresses');
+    expect(model.read().settings.automatic).toBeUndefined();
+    expect(claimDailyMail(model.sql,()=> 'admin',now)).toBeNull();
+  } finally {model.db.close();}
+});

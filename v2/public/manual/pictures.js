@@ -42,7 +42,13 @@ export const pictures = {
       [66,15,32,41,'Open Assign Relief to review cover.'],
       [1,59,32,38,'Daily Notify lets you review what staff will see.'])
   ],
-  'roster/duty-roster': [pic('roster-duty','SMC Duty Roster with date selector and On duty SMC','Check the duty date before opening On duty SMC.')],
+  'roster/duty-roster': [
+    pic('roster-duty','SMC Duty Roster with Add duty period, Review coverage and Daily dates above the lineup',
+      'One row per team and period. The date field uses your browser’s date format.',
+      [23,21,11.5,14,'Choose Add duty period to set a start date, end date and team.'],
+      [34.5,21,11,14,'Review coverage shows dates without a team.'],
+      [45.6,21,9,14,'Daily dates shows individual assignments.'])
+  ],
   'roster/absence': [
     pic('roster-absence','Absence periods from P0 to P16 and the Save absence button','Include free periods when you will be away. An absence report does not assign a relief teacher.',
       [1,16,76,30,'Select the affected periods. Check the start times.'],

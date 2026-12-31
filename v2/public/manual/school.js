@@ -36,6 +36,7 @@ const contacts = {
         'Search for the existing TTb name. Check the staff member’s identity and school email to avoid creating a duplicate.',
         'Enter the verified GSPS email. Keep the CES and iCON addresses in their own fields. Select Save changes.',
         'For someone outside Deploy, choose Add contact. Enter the display name, add the school email if known and check the status. Confirm with Add contact.',
+        'If a save is unconfirmed, keep the same screen open. Choose Retry save in Edit Info or Add contact in the new record form. The same request is checked again to avoid a duplicate.',
         'Return to Directory, refresh and check the record. Use Show inactive staff if needed.'
       ], [
         'For staff from Deploy, a Contacts status change lasts until the next publication. Correct lasting changes in Deploy. Select the published status to clear the override.',
@@ -116,6 +117,7 @@ const deploy = {
         'Choose Reset to auto to follow the plan switch again. Check any manual teachers that remain. Save the draft and review the class before publication.'
       ], [
         'A listed User opens Edit PAL from the published view. Other draft pages stay read only. A Power User also needs a place on the plan’s PAL list.',
+        'If staff choices disappear after a failed edit, select Refresh PAL. Check the saved value and whether you still have access before making another edit.',
         'Check access for every new plan. If someone is missing from the picker, check Audit › Users first.'
       ]),
     chapter('placements', 'Assign teams and duties', manager, 'Deploy › Menu › Deploy › Department, Committees, CCAs, PLTs, Events or Duties',
@@ -263,6 +265,7 @@ const overlord = {
         'Find the loan and open Custody and issue history. Compare the booking, actual collection, returns, photos and reports.',
         'Count the physical items and accessories. Ask the borrower to complete the normal return with photos if the equipment is still with them.',
         'If all items are physically back and the normal return cannot be completed, choose Close manually. Record the reason and check the resulting issue.',
+        'Stripes indicate a loan awaiting a physical check. Count the items before marking the equipment as returned.',
         'For an unverified closure, check the items and record the outcome with Resolve issue. Keep missing or damaged equipment under review.'
       ], ['When the scheduled close is enabled, it runs at 18:00 Singapore time. It can close outstanding loans as unverified. A closure notice alone cannot confirm the physical return.']),
     chapter('incidents', 'Investigate an issue or missing evidence', admin, 'OVERLORD › Dashboard › Selected',
@@ -298,7 +301,7 @@ const starlord = {
     chapter('board', 'Read today’s public equipment board', 'Public view', 'STARLORD › Today',
       'The public board shows today’s bookings in Singapore time. Staff names and private notes stay off this screen.', [
         'Check the date and last update. Find the class or activity, subject, equipment and booking reference.',
-        'Read the time and status. Check the Past strip for earlier slots.',
+        'Read the time and status. Check return means the equipment desk still needs to verify the items. Check the Past strip for earlier slots.',
         'Use LORD for collection or return. Ask the equipment desk to check the reference if the booking is missing.'
       ], ['The board refreshes about once a minute. If it shows Offline, a delay or the wrong date, verify the current booking with the desk before handing over devices.']),
     chapter('display', 'Prepare a filtered display', 'Authorised display manager', 'STARLORD › Sign in',

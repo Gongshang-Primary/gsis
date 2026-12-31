@@ -7,6 +7,15 @@ const plusDays = (date,n) => new Date(Date.parse(date)+n*86400000).toISOString()
 const daysBetween = (from,to) => (Date.parse(to)-Date.parse(from))/86400000;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 
+const dateLabel = new Intl.DateTimeFormat('en-GB', {
+  day:'numeric',month:'short',year:'numeric',timeZone:'UTC',
+});
+export function dutyCaption(from,to) {
+  if (!from || !to || from>to || !Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to))) return '';
+  const first=dateLabel.format(new Date(from));
+  return from===to ? first : first+' to '+dateLabel.format(new Date(to));
+}
+
 export function dutyDates(from, to, { weekdays = false, exclude = '' } = {}, current = today()) {
   const iso = date => /^20\d\d-\d\d-\d\d$/.test(date) &&
     Number.isFinite(Date.parse(date)) && plusDays(date,0) === date;
