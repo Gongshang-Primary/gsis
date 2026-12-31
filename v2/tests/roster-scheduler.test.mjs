@@ -42,11 +42,10 @@ function fixture(t) {
   writeRoster(sql, saved);
   return { sql, day, saved, db };
 }
-test('06:29 SGT alarm is independent of WhatsApp and does not backfill late', (t) => {
+test('06:29 SGT handover is independent of WhatsApp and the next window starts at 16:00', (t) => {
   const { sql } = fixture(t);
   assert.equal(nextDraftAlarm(sql, slot - 1), slot);
-  assert.equal(nextDraftAlarm(sql, slot), slot + 86400000);
-  assert.equal(runScheduledDraft(sql, slot - 1), false);
+  assert.equal(nextDraftAlarm(sql, slot), Date.parse(date + 'T16:00:00+08:00'));
   assert.equal(runScheduledDraft(sql, slot + 60000), false);
   assert.equal(readRoster(sql).runs.length, 0);
 });

@@ -1,14 +1,10 @@
 import { button, el, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
-import { defaultPolicy, matches } from './suite-roster-engine.js';
+import { defaultPolicy, matches, validatePolicy } from './suite-roster-engine.js';
 import { groups, periods, PREFERENCES } from './suite-roster-policy.js';
 
 const describe = {
-  annualUtilisation: [
-    'Lower annual R utilisation',
-    'Prefer staff who have used a smaller share of their relief entitlement.',
-  ],
-  dailyCapacity: ['Daily capacity', 'Prefer a lighter day and more capacity within limits.'],
+  dailyCapacity: ['Daily capacity', 'Choose the lighter day, then the most room for cover.'],
   alternatives: [
     'Fewer alternative relief periods',
     'Keep staff with more eligible periods available for other lessons.',
@@ -97,7 +93,7 @@ function choices(subjects, picked, label, save) {
 
 export function editSetting(day, save, defaultsOnly = false) {
   const readonly = !save;
-  const policy = structuredClone(day.policy);
+  const policy = validatePolicy(day.policy);
   day = { ...day, policy };
   function lockFields() {
     if (!readonly) return;
@@ -174,13 +170,20 @@ export function editSetting(day, save, defaultsOnly = false) {
         board.append(area);
       }
     }
+    const ranking = pick('Ranking within each layer', [
+      ['gap', 'Largest R gap, then rotation'],
+      ['capacity', 'Daily capacity and layer rules'],
+    ], policy.ranking, (value) => {
+      policy.ranking = value;
+      showLayers();
+    });
     body.replaceChildren(
       el('h3', 'Allocate in priority order'),
-      el(
-        'p',
-        'Drag a group to a layer, or select a group and tap the destination layer. Lowering the count moves remaining groups into the last layer and removes their old rules.',
-      ),
-      join('label', '', 'Number of layers', scale),
+      row(join('label', '', 'Number of layers', scale), join('label', '', 'Ranking within each layer', ranking)),
+      el('p', policy.ranking === 'gap'
+        ? 'Use the most weekly R left. Rotate ties. Give daily ad hoc staff the fewest duties first.'
+        : 'Use the saved priorities below. Spiral rounds give each available teacher a turn before a second duty.'),
+      el('p', 'Drag a group or tap it, then tap its new layer. Removing a layer moves its groups and drops its rules.'),
       board,
       el(
         'p',
@@ -214,17 +217,20 @@ export function editSetting(day, save, defaultsOnly = false) {
     const prefs = el('div');
     const enable = new Set(layer.preferences);
     let order = unique([...(layer.preferenceOrder || layer.preferences), ...PREFERENCES]).filter(
-      (k) => PREFERENCES.includes(k) && k !== 'rotation',
+      (k) => PREFERENCES.includes(k),
     );
     function refresh() {
-      layer.preferenceOrder = [...order, ...PREFERENCES.filter((k) => k === 'rotation')];
+      layer.preferenceOrder = [...order];
       layer.preferences = order.filter((key) => enable.has(key));
+      const visible = order.filter((k) =>
+        policy.ranking === 'capacity' || !['weeklyRemaining', 'rotation'].includes(k));
       prefs.replaceChildren(
-        ...order.map((key, i) => {
+        ...visible.map((key, i) => {
           const [name, hint] = describe[key] || [key, ''];
           const move = (from, to) => {
-            if (from < 0 || to < 0 || to >= order.length) return;
-            order.splice(to, 0, ...order.splice(from, 1));
+            if (from < 0 || to < 0 || to >= visible.length) return;
+            const target = order.indexOf(visible[to]);
+            order.splice(target, 0, ...order.splice(order.indexOf(visible[from]), 1));
             refresh();
           };
           const mark = check(name, enable.has(key), (yes) => {
@@ -239,7 +245,7 @@ export function editSetting(day, save, defaultsOnly = false) {
               prefs.children[j]?.querySelectorAll('button')[n]?.focus();
             });
             b.setAttribute('aria-label', 'Move ' + name + (n ? ' down' : ' up'));
-            b.disabled = j < 0 || j >= order.length;
+            b.disabled = j < 0 || j >= visible.length;
             return b;
           });
           const item = join(
@@ -250,7 +256,7 @@ export function editSetting(day, save, defaultsOnly = false) {
             ...arrows,
           );
           drag(item, 'application/x-roster-pref', key);
-          dropTarget(item, 'application/x-roster-pref', (k) => move(order.indexOf(k), i));
+          dropTarget(item, 'application/x-roster-pref', (k) => move(visible.indexOf(k), i));
           return item;
         }),
       );
@@ -310,17 +316,19 @@ export function editSetting(day, save, defaultsOnly = false) {
       el('h3', 'Maximum periods'),
       limits,
       el('p', 'Leave a maximum blank to remove that limit.'),
-      el('p', 'Apply the R gap and rotation before the enabled preferences.'),
+      policy.ranking === 'capacity'
+        ? check('Spiral rounds by duties already assigned', layer.spiral, (v) => (layer.spiral = v))
+        : el('p', 'Use the R gap and rotation first. The preferences below break remaining ties.'),
       el('h3', 'Same relief teacher for consecutive periods'),
       rules,
-      el('h3', 'Business preferences'),
+      el('h3', 'Preferences'),
       el(
         'p',
-        'Drag or use the arrows to change priority. Untick a preference to skip it without losing its position.',
+        'Drag or use arrows to reorder. Untick to skip. All limits still apply.',
       ),
       prefs,
       button('Restore default order', () => {
-        order = PREFERENCES.filter((k) => k !== 'rotation');
+        order = [...PREFERENCES];
         refresh();
       }),
     );
@@ -500,7 +508,6 @@ export function editSetting(day, save, defaultsOnly = false) {
   if (!readonly)
     dialog.submit('Save changes', async () => {
       periods(day.started);
-      for (const l of lines()) l.spiral = true;
       await save(day, useAsDefault);
     });
   dialog.show();

@@ -399,3 +399,70 @@ body:has(#rosterHome) button.primary:hover:enabled {
   font: inherit;
   line-height: 1.55;
 }
+
+/* Keep the familiar icon grid. The eight morning actions fit in two rows. */
+.roster-online .home .function-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.roster-online .home .function-tile {
+  padding: 16px;
+  min-height: 150px;
+  gap: 6px;
+}
+.roster-online .function-tile svg {
+  width: 48px;
+  height: 48px;
+  margin: 0 0 6px;
+}
+.roster-online .function-title { font-size: 18px; line-height: 1.25; }
+.roster-online .function-description { font-size: 14px; }
+.roster-online .home .function-tile:focus-visible {
+  outline: 3px solid #0873da;
+  outline-offset: -2px;
+}
+.roster-online .home [hidden] { display: none; }
+.roster-online .home-heading { align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.roster-online .home-heading .home-timetable { flex: 1 1 235px; }
+.roster-online .roster-find { width: min(230px, 100%); min-height: 40px; }
+.roster-online .home .home-note,
+.roster-online .home .home-duty { margin: 6px 0; font-size: 14px; }
+.roster-online .home .priority-functions { margin-top: 14px; }
+.roster-online .home .function-divider { margin: 14px 0; }
+.roster-online .teacher-chips { margin: 0; }
+.roster-online .teacher-chip { min-height: 36px; }
+.roster-online .toolbar label { display: inline-flex; gap: 6px; align-items: center; }
+@media (max-width: 980px) {
+  .roster-online .home .function-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .roster-online .home .function-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .roster-online .home .function-tile { min-height: 138px; padding: 12px 8px; }
+  .roster-online .function-tile svg { width: 38px; height: 38px; }
+  .roster-online .function-tile .access-label { top: 8px; right: 4px; font-size: 10px; letter-spacing: 0; }
+  .roster-online .function-title { font-size: 16px; }
+  .roster-online .function-description { font-size: 13px; }
+  .roster-online .roster-find { width: 100%; }
+}
+.roster-online .roster-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  background: #e6f1fa;
+  color: #164a65;
+}
+.roster-online .roster-summary .needs-cover { color: #9b2d23; }
+.roster-online .roster-summary strong { font-size: 18px; }
+.roster-online .roster-class-slot { display: grid; gap: 4px; }
+.roster-online .roster-class-slot button { text-align: left; min-width: 160px; }
+.roster-online .roster-class-slot button.needs-cover {
+  border-color: #e8a496;
+  background: #fff1ed;
+  color: #8b2e20;
+}
+.roster-online .roster-guide { max-width: 760px; }
+.roster-online .roster-guide h3 { margin-bottom: 6px; }
+.roster-online .roster-guide p { margin: 0 0 16px; }

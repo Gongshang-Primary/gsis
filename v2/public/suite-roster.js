@@ -1,8 +1,16 @@
+import { dutyLink } from './roster-link.js';
+import { openingCap } from './roster-quota.js';
+import { updateChoice, dutyEditor, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
+import { customNotices } from './roster-notices.js';
+import { health } from './roster-health.js';
+import { freezeStarted } from './suite-roster-policy.js';
+import { lseNotices } from './roster-confirm.js';
+import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
 import { lessonCover, instructionNote } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
-import { pages, home, breadcrumb } from './roster-home.js';
+import { pages, home, breadcrumb, initialPage } from './roster-home.js';
 import { planner } from './roster-planner.js';
 import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
@@ -94,11 +102,12 @@ export function mount(root, ctx) {
     Number.isFinite(Date.parse(requestedDate)) &&
     new Date(requestedDate).toISOString().slice(0, 10) === requestedDate;
   const offline = ctx.offline === true;
-  let date = offline ? ctx.offlineDate : validDate ? requestedDate : today(),
-    tab = offline ? 'Relief' : initialPage(),
-    version = '';
   const admin = ctx.user.role === 'admin',
     power = ctx.user.role === 'power';
+  const coverState = {};
+  let date = offline ? ctx.offlineDate : validDate ? requestedDate : today(),
+    tab = offline ? 'Relief' : initialPage(location, ctx, date, coverState),
+    version = '';
   if (!offline && !document.querySelector('link[data-roster]')) {
     const css = el('link');
     css.rel = 'stylesheet';
@@ -109,7 +118,8 @@ export function mount(root, ctx) {
     document.head.append(css, plannerStyle);
   }
   const plannerState = {};
-  const coverState = {};
+  const statisticsState = {};
+  let meetingMode=false;
   let ui = panel(root, ctx.user.email);
   const data = () => {
     const { absenceCalendar: ignored, ...roster } = ctx.data;
@@ -119,6 +129,7 @@ export function mount(root, ctx) {
     structuredClone(
       ctx.data.days?.[date] || {
         ...emptyDay(date),
+        ...(ctx.data.recess ? { recess: ctx.data.recess } : {}),
         ...(ctx.data.policy ? { policy: ctx.data.policy } : {}),
       },
     );
@@ -291,7 +302,7 @@ export function mount(root, ctx) {
       }),
     ];
   }
-  async function save(day, report, publication, defaults = false, clear) {
+  async function save(day, report, publication, defaults = false, clear, choice) {
     schedule(day);
     const next = data();
     next.days[day.date] = day;
@@ -309,7 +320,7 @@ export function mount(root, ctx) {
         rows,
       });
     }
-    await ctx.save(next);
+    await ctx.save(next,choice);
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
@@ -322,6 +333,7 @@ export function mount(root, ctx) {
     const people = [['', 'Choose teacher…'], ...names(day.staff)];
     const asName = (id) => day.staff.find((s) => s.id === id)?.name || '';
     const selected = fields[kind]
+      .filter(([k]) => admin || offline || !['given', 'entitlement', 'annual'].includes(k))
       .filter(([k]) => !adhoc || ['name', 'available'].includes(k))
       .map((f) => (f[0] === 'staff' ? [f[0], f[1], people] : f));
     const projection = (r) => ({
@@ -410,7 +422,7 @@ export function mount(root, ctx) {
           const hide = inputs.group.value === 'Daily ad hoc';
           if (hide) inputs.baseline.checked = false;
           for (const k of ['quota', 'baseline', 'given', 'entitlement', 'annual'])
-            inputs[k].disabled = hide;
+            if (inputs[k]) inputs[k].disabled = hide;
         };
         inputs.group.onchange();
       }
@@ -434,6 +446,7 @@ export function mount(root, ctx) {
       (r) =>
         actions(
           button('Edit', () => open(day[kind].find((x) => x.id === r.id))),
+          !offline && adhoc && canPublish() && dutyLink(ctx,date,r),
           !offline && kind === 'absences'
             ? releaseButton(ctx, date, r.id, render)
             : button('Delete', () =>
@@ -539,6 +552,7 @@ export function mount(root, ctx) {
                     id: t.id,
                     name: t.ttbName,
                     group: groups.includes(t.group) ? t.group : 'EO',
+                    ...openingCap(t),
                     available: '',
                     quota: '',
                     annual: '',
@@ -622,14 +636,17 @@ export function mount(root, ctx) {
         (viewer ? '' : ' · Enter cover under Relief periods.'),
     );
   }
-  let warningTimer;
+  let warningTimer, warningCache;
   function rosterWarnings() {
     clearTimeout(warningTimer);
-    if (offline || !(admin || power || canPublish(today()))) return;
+    if (offline || !(admin || power || canPublish(today()))) {
+      warningCache = undefined;
+      return;
+    }
     if (ctx.rosterSummary?.[date]?.missingDuty) {
       const missing = el('div', null, 'ops-warning');
       missing.append(el('strong', 'No SMC scheduled for ' + date + '. '));
-      if (tab !== 'Duty roster') missing.append(button('Assign SMC', () => go('Duty roster')));
+      if ((admin || power) && tab !== 'Duty roster') missing.append(button('Assign SMC', () => go('Duty roster')));
       ui.tools.before(missing);
     }
     if (!ctx.rosterSummary?.[today()] || !ctx.whatsapp) return;
@@ -637,6 +654,12 @@ export function mount(root, ctx) {
     alert.setAttribute('role', 'status');
     alert.hidden = true;
     ui.tools.before(alert);
+    const published = ctx.rosterSummary[today()].published;
+    // A report burst can redraw this screen many times per minute. Share the
+    // in-flight read and keep the poll deadline independent of those redraws.
+    if (warningCache?.date !== today() || warningCache.published !== published)
+      warningCache = {date:today(),published,next:published ? 0 : Date.now()+60000};
+    const cache = warningCache;
     async function refreshWarnings() {
       if (!alert.isConnected || destroyed) return;
       try {
@@ -644,9 +667,16 @@ export function mount(root, ctx) {
           warningTimer = setTimeout(refreshWarnings, 60000);
           return;
         }
-        const result = await ctx.whatsapp('rosterWarnings');
+        if (!cache.loading && Date.now() >= cache.next) {
+          cache.next = Date.now() + 60000;
+          cache.result = null;
+          cache.loading = Promise.resolve(ctx.whatsapp('rosterWarnings'))
+            .then(result => { cache.result = result; })
+            .finally(() => { cache.loading = null; });
+        }
+        if (cache.loading) await cache.loading;
         if (!alert.isConnected || destroyed) return;
-        const pending = result.date === today() ? result.pending : [];
+        const pending = cache.result?.date === today() ? cache.result.pending : [];
         alert.hidden = !pending.length;
         alert.replaceChildren();
         if (pending.length) {
@@ -661,12 +691,10 @@ export function mount(root, ctx) {
         alert.hidden = true;
         if ([401, 403].includes(error.status)) return;
       }
-      if (alert.isConnected && !destroyed) warningTimer = setTimeout(refreshWarnings, 60000);
+      if (alert.isConnected && !destroyed)
+        warningTimer = setTimeout(refreshWarnings, Math.max(1000, cache.next - Date.now()));
     }
-    // Avoid a network request on every page change when no roster is visible.
-    // Still pick up publication by another officer while this screen stays open.
-    if (ctx.rosterSummary[today()].published) refreshWarnings();
-    else warningTimer = setTimeout(refreshWarnings, 60000);
+    refreshWarnings();
   }
   function personalDuties(day) {
     const duty = ctx.waDuties?.[day];
@@ -725,7 +753,7 @@ export function mount(root, ctx) {
   }
   async function reviewMessages(targetDate) {
     try {
-      const { messages, publication, enabled } = await ctx.whatsapp('dailyNotices', {
+      const { messages, publication, enabled, knownRelease } = await ctx.whatsapp('dailyNotices', {
         date: targetDate,
       });
       if (tab !== 'Notify' || date !== targetDate || destroyed) return;
@@ -738,14 +766,38 @@ export function mount(root, ctx) {
             : 'Dispatch is off. Published duties only.',
         ),
       );
+      const reviews = messages.flatMap(item => item.review ? [item.review] : []);
+      if (reviews.length) {
+        dialog.add(button('Review unsent changes (' + reviews.length + ')', () => {
+          const confirm = modal('Review WhatsApp changes', true);
+          const requestId = id();
+          const details = el('div', null, 'daily-messages');
+          for (const row of reviews) {
+            const item = el('div');
+            item.append(el('strong', row.name + ' · ' + row.recipient), el('span', row.summary));
+            details.append(item);
+          }
+          confirm.add(el('p', targetDate + ' · Only unsent changes. Check each recipient and cancellation.'), details);
+          confirm.submit('Queue ' + reviews.length + ' WhatsApp ' + (reviews.length === 1 ? 'message' : 'messages'), async () => {
+            const result = await ctx.whatsapp('dailyBatch', { date:targetDate, publication, reviews, requestId });
+            dialog.close();
+            ctx.status('Queued ' + result.queued + '. Check WhatsApp status for delivery.');
+          });
+          confirm.show();
+        }, 'primary'));
+      } else if (knownRelease === false) {
+        dialog.add(el('p', 'Earlier release history is incomplete. Review each teacher separately.', 'hint'));
+      }
       const list = el('div', null, 'daily-messages');
       if (!messages.length) list.append(el('p', 'No relief teachers assigned.'));
       for (const item of messages) {
         const row = el('div');
-        const status = item.acknowledged ? 'Acknowledged' : 'Awaiting acknowledgement';
+        const status = !item.periods.length ? 'No remaining duties'
+          : item.acknowledged ? 'Acknowledged' : 'Awaiting acknowledgement';
+        const detail = item.summary || item.periods.join(', ');
         row.append(
           el('strong', item.name + ' ' + item.recipient),
-          el('span', item.periods.join(', ')),
+          el('span', detail),
           el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
         );
         if (item.canSend)
@@ -755,7 +807,7 @@ export function mount(root, ctx) {
               const requestId = id();
               confirm.add(
                 el('p', item.name + ' · ' + item.recipient),
-                el('p', targetDate + ' · ' + item.periods.join(', ')),
+                el('p', targetDate + ' · ' + detail),
                 el(
                   'p',
                   'Previous status · ' +
@@ -770,6 +822,7 @@ export function mount(root, ctx) {
                   staff: item.id,
                   status: item.status,
                   recipient: item.recipient,
+                  reviewId: item.reviewId,
                   requestId,
                 });
                 dialog.close();
@@ -786,34 +839,59 @@ export function mount(root, ctx) {
       ctx.status(error.message);
     }
   }
-  function initialPage() {
-    const key = location.hash.slice(1);
-    if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
-      return 'Lesson cover';
-    const legacy = {
-      reportAbsence: 'Report',
-      report: 'Report',
-      inbox: 'WhatsApp Inbox',
-      myReliefDuties: 'Duties',
-      dailyNotify: 'Notify',
-      assignRelief: 'Relief',
-      myAbsences: 'Mine',
-    };
-    return (
-      legacy[key] ||
-      pages(true, true, true, !!ctx.exchange).find((item) => encodeURIComponent(item.key) === key)
-        ?.key ||
-      (!key && params.has('publication') ? 'Duties' : 'Home')
-    );
+  async function staffTimetable(target,requested,screen) {
+    const status=el('p','Loading published timetable…');
+    status.setAttribute('role','status');
+    target.tools.append(status);
+    ctx.status('Published timetable · '+requested);
+    try {
+      const result=await ctx.readTimetable(requested);
+      if (destroyed || target!==ui || date!==requested || tab!==screen || !status.isConnected) return;
+      if (!result.day?.lessons?.length) {
+        status.textContent='No published timetable for this date.';
+        return;
+      }
+      status.textContent='Published lessons · '+requested;
+      if (screen==='Capacity') meetingAvailability(target,result.day);
+      else timetable({ui:target,day:result.day,ctx,go,readOnly:true});
+    } catch (e) {
+      if (!status.isConnected) return;
+      status.textContent=e.message;
+      target.tools.append(button('Try again',()=>render()));
+    }
   }
-  function navigate() {
+  const reportDirty = () => root.querySelector('[data-report-editing]');
+  function leaveReport() {
+    const edited = reportDirty();
+    if (!edited) return true;
+    if (!confirm('Discard unsaved report settings?')) return false;
+    edited.removeAttribute('data-report-editing');
+    return true;
+  }
+  function warnReport(event) {
+    if (!reportDirty()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  async function navigate(event) {
+    if (!leaveReport()) {
+      history.replaceState(null,'',event.oldURL);
+      return;
+    }
+    ctx.cancelRosterOpen?.();
+    if (ctx.brief && (!(await ctx.openRoster()) || destroyed)) return;
     const priorDate = new URLSearchParams(location.search).get('date');
     if (priorDate && /^20\d\d-\d\d-\d\d$/.test(priorDate) && Number.isFinite(Date.parse(priorDate)))
       date = priorDate;
-    tab = initialPage();
+    tab = initialPage(location, ctx, date, coverState);
     render();
   }
-  function go(key) {
+  async function go(key) {
+    if (!leaveReport()) return;
+    ctx.cancelRosterOpen?.();
+    const needsFull = key !== 'Report' && (key !== 'Home' || date !== today());
+    if (ctx.brief && needsFull &&
+        (!(await ctx.openRoster()) || destroyed)) return;
     if (key === 'Download') return downloadStapler(ctx, dayAt(), canPublish());
     if (key === 'Settings')
       return editSetting(
@@ -822,21 +900,37 @@ export function mount(root, ctx) {
         !canPublish(),
       );
     tab = key;
-    if (!offline) history.pushState(null, '', '#' + encodeURIComponent(key));
+    if (!offline) {
+      const url = new URL(location.href);
+      url.hash = encodeURIComponent(key);
+      if (key !== 'Lesson cover') url.searchParams.delete('peerRequest');
+      history.pushState(null, '', url);
+    }
     render();
     window.scrollTo(0, 0);
   }
-  function changeDate(value, draft) {
+  async function changeDate(value, draft) {
+    if (!leaveReport()) {
+      ui.tools.querySelector('[aria-label="Roster date"]').value = date;
+      return;
+    }
+    ctx.cancelRosterOpen?.();
+    if (ctx.brief && tab!=='Report' && (!(await ctx.openRoster()) || destroyed)) return;
     date = value;
     if (!offline) {
       const address = new URL(location.href);
       address.searchParams.set('date', date);
       if (date !== requestedDate) address.searchParams.delete('publication');
+      address.searchParams.delete('peerRequest');
       history.replaceState(null, '', address);
     }
     render(draft);
   }
+  let reportView = {}, stopPlanning;
   function render(draft = {}) {
+    stopPlanning?.();
+    stopPlanning = null;
+    ctx.checkRoster?.();
     const viewer = !canPublish();
     const day = dayAt();
     const items = pages(
@@ -844,6 +938,7 @@ export function mount(root, ctx) {
       admin || power,
       ctx.rosterInbox ?? (admin || power),
       !!ctx.exchange,
+      admin,
     );
     if (offline) {
       ctx.offlineDate = date;
@@ -873,15 +968,29 @@ export function mount(root, ctx) {
     }
     ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, draft)));
     rosterWarnings();
+    if (ctx.rosterWarning) ui.tools.before(el('p','Saved. ' + ctx.rosterWarning,'ops-warning'));
+    if (reportView.tab !== tab || reportView.date !== date)
+      reportView = {tab,date,until:date};
     if (tab === 'Home') {
       personalDuties(date);
       return home(ui, ctx, items, go, date, day, !viewer);
     }
     if (!offline && ['Report', 'Mine', 'Absences'].includes(tab)) {
-      absenceCalendar(ctx, ui, date, changeDate, tab, date, draft);
+      if (tab === 'Absences' && draft.until) reportView.until = draft.until;
+      absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
       if (tab === 'Mine') myReleases(ctx, ui, render);
       return;
     }
+    if (!offline && tab === 'Stapler') {
+      const host = ui;
+      ctx.status('Loading shared plan…');
+      import('./roster-stapler.js').then(({sharedStapler}) => {
+        if (destroyed || ui !== host) return;
+        stopPlanning = sharedStapler(ui,ctx,date,render);
+      }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
+      return;
+    }
+    if (!offline && viewer && ['Timetable','Capacity'].includes(tab)) return staffTimetable(ui,date,tab);
     if (!offline && tab === 'Timetable') return timetable({ ui, day, ctx, go });
     if (tab === 'Lessons') return editRows('lessons');
     if (!offline && tab === 'Lesson cover')
@@ -914,40 +1023,52 @@ export function mount(root, ctx) {
       }
       return quotaView({ ctx, ui, day, admin, visible: !viewer, save, render });
     }
-    if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power)) {
-      ui.tools.append(
-        button('On duty SMC', () => {
-          const m = modal('On duty SMC · ' + date);
-          m.add(el('p', 'Officers can edit proposals and control visibility for this date.'));
-          const emails = m.field(
-            'School email addresses, separated by commas',
-            (ctx.data.onDuty?.[date] || []).join(', '),
-          );
-          const chosen = el('div', null, 'toolbar');
-          function refresh() {
-            const selected = [...new Set(asList(emails.value.toLowerCase()))];
-            chosen.replaceChildren(
-              ...selected.map((email) =>
-                button(email + ' ×', () => {
-                  emails.value = selected.filter((x) => x !== email).join(', ');
-                  refresh();
-                }),
-              ),
-            );
-          }
-          emails.oninput = refresh;
-          refresh();
-          m.add(chosen);
-          m.submit('Save changes', async () => {
-            const onDuty = structuredClone(ctx.data.onDuty || {});
-            onDuty[date] = [...new Set(asList(emails.value.toLowerCase()))];
-            await ctx.save({ onDuty });
-            render();
-          });
-          m.show();
-        }),
-      );
+    if (!offline && ['Recess Regression', 'Manage Absence Type'].includes(tab)) {
+      const target = el('section', null, 'roster-rules');
+      ui.tools.after(target);
+      return rosterRules({
+        ui: target, tab, day, starts: ctx.periodStarts,
+        absenceTypes: ctx.data.absenceTypes, recess: ctx.data.recess, admin,
+        save: async command => { await ctx.save(command); render(); },
+      });
     }
+    if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);
+    if (tab === 'Learn') return learn(ui, day, go);
+    if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
+    if (tab === 'Baseline') {
+      if (admin && !offline) ui.tools.append(button('Import aSc', async event => {
+        const trigger = event.currentTarget;
+        trigger.disabled = true;
+        try {
+          const { importRoster } = await import('./roster-import.js');
+          if (trigger.isConnected) await importRoster(ctx, day.date, render);
+        } catch (error) {
+          if (trigger.isConnected) ctx.status(error.message);
+        } finally {
+          trigger.disabled = false;
+        }
+      }, 'primary'));
+      if (admin && !offline && ctx.savedBaselines) ui.tools.append(button('Reuse saved timetable', async event => {
+        const trigger = event.currentTarget;
+        trigger.disabled = true;
+        try {
+          const { reuseDialog } = await import('./roster-baselines.js');
+          if (trigger.isConnected) await reuseDialog(ctx, day.date, render, trigger);
+        } catch (error) {
+          if (trigger.isConnected) ctx.status(error.message);
+        } finally {
+          trigger.disabled = false;
+        }
+      }));
+      return baseline(ui, ctx.data, saved => {
+        changeDate(saved);
+        go('Timetable');
+      }, () => copyDialog(ctx.data, day, save, admin));
+    }
+    if (tab === 'Statistics') return statistics(ui, ctx, date, statisticsState);
+    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null);
+    if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power))
+      ui.tools.append(button('On duty SMC', () => dutyEditor(ctx, date, render)));
     if (tab === 'Duty roster') {
       const roster = ctx.data.onDuty || {};
       const missing = Object.keys(ctx.rosterSummary || {}).filter(
@@ -966,6 +1087,7 @@ export function mount(root, ctx) {
         [
           ['date', 'Date', (r) => button(r.date, () => changeDate(r.date), 'roster-link')],
           ['officers', 'SMC on duty'],
+          ['actions', '', (r) => button('Edit dates', () => dutyEditor(ctx, r.date, render))],
         ],
       );
     }
@@ -986,6 +1108,12 @@ export function mount(root, ctx) {
           : reportColumns,
       );
       ctx.status(rows.length + ' published periods · ' + date);
+      if (!mine && !offline && !viewer && ctx.dailyReport) {
+        const host = ui;
+        import('./roster-daily-report.js').then(({dailyReportPanel}) => {
+          if (!destroyed && ui === host) return dailyReportPanel(ui,ctx,date,render);
+        }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
+      }
       return;
     }
     if (tab === 'Relief periods') {
@@ -1076,6 +1204,7 @@ export function mount(root, ctx) {
       const rows = day.staff.map((person) => {
         const staff = s.staff.find((p) => p.staffId === person.id);
         const duties = s.assignments.filter((a) => a.staffId === person.id);
+        const charged = duties.filter(a => a.charge !== 0).length;
         const absence = new Set(
           s.absences.filter((a) => a.staffId === person.id).flatMap((a) => a.periods),
         );
@@ -1091,11 +1220,12 @@ export function mount(root, ctx) {
           relief: duties.length,
           ...compare(person.id),
           manual: duties.filter((a) => a.origin !== 'automatic').length,
-          total: baseline + duties.length,
-          remaining: person.quota === '' ? '' : Number(person.quota) - duties.length,
+          charged,
+          total: baseline + charged,
+          remaining: person.quota === '' ? '' : Number(person.quota) - charged,
           annual: staff.annualEntitlement
             ? Number(
-                ((100 * (staff.annualGiven + duties.length)) / staff.annualEntitlement).toFixed(2),
+                ((100 * (staff.annualGiven + charged)) / staff.annualEntitlement).toFixed(2),
               )
             : person.annual,
         };
@@ -1116,6 +1246,7 @@ export function mount(root, ctx) {
         ['relief', offline ? 'Relief' : 'Draft relief'],
         ...(offline ? [] : [['published', 'Published relief'], ['comparison', 'Duty comparison']]),
         ['manual', 'Manual / SMC / peer'],
+        ['charged', 'R used'],
         ['total', 'Daily total'],
         ['remaining', 'Weekly R left'],
         ['hasBaseline', 'Has baseline timetable'],
@@ -1127,6 +1258,11 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'Capacity') {
+      ui.tools.append(button(meetingMode?'Check relief eligibility':'Find meeting time',()=>{
+        meetingMode=!meetingMode;
+        render();
+      }));
+      if (meetingMode) return meetingAvailability(ui,day);
       const cap = inspectCapacity(
         s,
         day.policy,
@@ -1137,34 +1273,43 @@ export function mount(root, ctx) {
           ]),
         ].sort((a, b) => a - b),
       );
-      ui.render(
-        'Capacity',
-        cap.periods.map((p) => ({
-          id: p.period,
-          period: p.period,
-          count: p.green.length,
-          names: p.green.map((x) => day.staff.find((t) => t.id === x).name).join(', '),
-          blocked: Object.entries(p.exclusions)
-            .map(([k, n]) => k + ' × ' + n)
-            .join(', '),
-        })),
-        [
-          ['period', 'Period'],
-          ['count', 'Available'],
-          ['names', 'Eligible teachers'],
-          ['blocked', 'Exclusions'],
-        ],
-      );
-      return;
+      return availability(ui, day, cap);
     }
     const rows = display(day, s);
+    // The planning pane can show a single period or teacher. Always capture
+    // the complete working day before loading Excel or switching dates.
+    const dayUi = {...ui,render: (name,list,columns,options) =>
+      ui.render(name+' '+day.date,list,columns,{...options,exportLabel:'Export table'})};
+    if (offline || canPublish()) {
+      const download = button('Export day to Excel', async () => {
+        download.disabled = true;
+        try {
+          const {exportReliefDay} = await import('./roster-day-excel.js');
+          await exportReliefDay({date:day.date,rows,offline});
+        } catch (error) {
+          ctx.status('Excel download failed. '+error.message);
+        } finally {
+          download.disabled = false;
+        }
+      });
+      download.title = 'All relief for '+day.date+', including teachers and classes outside this view';
+      ui.tools.append(download);
+    }
+    if (tab === 'Class view') return classView(dayUi, rows, row => {
+      const demand = s.demands.find(d => d.id === row.id);
+      Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });
+      go('Relief');
+    });
     reportColumns.splice(4, 0, ['absent', 'Absent teacher']);
     reportColumns.push(
       [
         'origin',
         'Source',
         (r) => {
-          if (['automatic', 'Unfilled'].includes(r.origin)) return r.origin;
+          if (r.origin === 'No relief') return r.origin;
+          if (r.charge === 0) return el('span', 'Combined · 0 R', 'roster-protected');
+          if (['automatic', 'Unfilled'].includes(r.origin) &&
+            !day.assignments.find(a => a.demandId === r.id)?.protected) return r.origin;
           const badge = el('span', r.origin + ' · protected', 'roster-protected');
           badge.title =
             'Both automatic actions preserve this assignment. Use Assign to change or clear it.';
@@ -1175,6 +1320,7 @@ export function mount(root, ctx) {
         'actions',
         'Assignment',
         (r) =>
+          r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ? 'No relief' :
           button('Assign', () => {
             const a = day.assignments.find((a) => a.demandId === r.id);
             const choices = inspectCapacity(
@@ -1199,7 +1345,7 @@ export function mount(root, ctx) {
                     ]),
                   ],
                 ],
-                ['origin', 'Source', ['manual', 'smc', 'peer']],
+                ['origin', 'Source', ['manual', 'smc']],
                 ['overrideReason', 'Reason visible to staff (optional)', 'text',
                   { maxLength: 250, placeholder: 'No personal or absence details' }],
               ],
@@ -1213,7 +1359,7 @@ export function mount(root, ctx) {
                 next.assignments = next.assignments.filter((a) => a.demandId !== r.id);
                 if (value.staffId) next.assignments.push({ ...value, demandId: r.id });
                 await save(next, null, false, false, a && !value.staffId && value.overrideReason
-                  ? { date, demandId: r.id, reason: value.overrideReason } : null);
+                  ? { date, demandId: r.id, reason: value.overrideReason } : null, {date,id:r.id});
               },
             );
             enhanceStaffSelect(inputs.staffId);
@@ -1223,23 +1369,24 @@ export function mount(root, ctx) {
     if (tab === 'Notify') {
       if (!offline && visible() && canPublish())
         ui.tools.append(button('WhatsApp status', () => reviewMessages(date)));
-      ui.render('Daily Notify', rows, reportColumns.slice(0, 6));
+      const notice = lseNotices(ctx, day);
+      if (notice) ui.tools.append(notice);
+      notifySummary(ui, rows, ctx.data.published?.[date]);
+      dayUi.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {
-      if (offline) ui.render('Relief', rows, reportColumns);
+      if (offline) dayUi.render('Relief', rows, reportColumns);
       else
         planner({
-          ui,
+          ui:dayUi,
           day,
           rows,
           reportColumns,
           schedule: s,
           state: plannerState,
-          assign: async (row, staffId, overrideReason) => {
+          assign: async (row, staffId, reason, operation) => {
             const next = dayAt();
-            next.assignments = next.assignments.filter((a) => a.demandId !== row.id);
-            if (staffId) next.assignments.push({ staffId, origin: 'manual', demandId: row.id, overrideReason });
-            await save(next, null, false, false, !staffId && overrideReason
-              ? { date, demandId: row.id, reason: overrideReason } : null);
+            const clear = updateChoice(next, row.id, staffId, reason, operation);
+            await save(next, null, false, false, clear, {date,id:row.id});
           },
         });
       for (const [title, mode] of [
@@ -1257,7 +1404,8 @@ export function mount(root, ctx) {
                   : 'Keep all assignments and cover open periods?',
                 title,
                 async () => {
-                  const result = run(day, id(), mode, new Date().toISOString());
+                  const result = run(freezeStarted(day,ctx.periodStarts), id(), mode, new Date().toISOString(),
+                    date=>ctx.quotaInputs?.weeklyGivenByDate?.[date]);
                   await save(result.day, result.report);
                 },
               ),
@@ -1287,9 +1435,9 @@ export function mount(root, ctx) {
             button('Publish', () =>
               confirmAction(
                 'Publish relief',
-                'Show the current assignments for ' +
+                'Show the timetable and relief assignments for ' +
                   date +
-                  ' and its allocation log, including editor names and reasons, to school staff? Shared files remain accessible after hiding the roster.',
+                  ' and its allocation log, including editor names and reasons, to school staff? Enabled WhatsApp alerts may be queued. Shared files remain accessible after hiding the roster.',
                 'Publish',
                 () => save(day, null, true),
               ),
@@ -1323,15 +1471,29 @@ export function mount(root, ctx) {
         el('strong', visible() ? 'Published · school visible' : 'Published · hidden'),
       );
     ctx.status(
-      rows.filter((r) => !r.cover).length + ' of ' + rows.length + ' periods unfilled · ' + date,
+      rows.filter((r) => !r.cover && r.origin !== 'No relief').length + ' of ' + rows.length + ' periods unfilled · ' + date,
     );
   }
-  if (!offline) window.addEventListener('hashchange', navigate);
+  if (!offline) {
+    window.addEventListener('hashchange', navigate);
+    window.addEventListener('beforeunload', warnReport);
+  }
   render();
   return {
+    leaveReport,
+    showingReports: () => ['Mine','Absences'].includes(tab),
+    canRefresh: () => !syncing && !ui.reportsBusy?.() && !reportDirty() &&
+      !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
+      (['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab) ||
+        (!canPublish() && ['Timetable','Capacity'].includes(tab))),
+    refresh: render,
     destroy() {
+      stopPlanning?.();
+      stopPlanning = null;
+      ctx.cancelRosterOpen?.();
       root.classList.remove('roster-online');
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('beforeunload', warnReport);
       destroyed = true;
       clearTimeout(warningTimer);
       clearTimeout(retry);

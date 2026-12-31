@@ -1,0 +1,350 @@
+// Shared by the editor and the server. No user-provided labels become markup.
+import { el, button } from './ui.js';
+
+const periods = Array.from({ length: 17 }, (_, i) => i);
+const levels = [1, 2, 3, 4, 5, 6];
+const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id);
+const named = (s, n) => typeof s === 'string' && s === s.trim() && s && s.length <= n && !/[\x00-\x1f]/.test(s);
+const fields = (row, keys) => row && typeof row === 'object' && !Array.isArray(row) &&
+  Object.keys(row).every(k => keys.includes(k));
+const picks = (v, choices) => Array.isArray(v) && v.length && v.length <= choices.length &&
+  v.every(x => choices.includes(x)) && new Set(v).size === v.length;
+const minute = (t) => t == null || (Number.isInteger(t) && t >= 0 && t < 1440);
+const minutes = (time) => time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null;
+const clock = (n) => n == null ? '' : String(Math.floor(n / 60)).padStart(2, '0') +
+  ':' + String(n % 60).padStart(2, '0');
+const date = (s) => typeof s === 'string' && /^20\d\d-\d\d-\d\d$/.test(s) &&
+  Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
+
+export function validateAbsenceTypes(types) {
+  if (!Array.isArray(types) || types.length > 80) throw Error('Use up to 80 absence types.');
+  const ids = new Set(), names = new Set();
+  for (const t of types) {
+    if (!fields(t, ['id','label','allowSelectAll','todayOnly','allowedPeriods','afterMinutes','minStartMinutes','leaveSchoolEarly']) ||
+      !validId(t.id) || ids.has(t.id) || !named(t.label, 100) || names.has(t.label.toLowerCase()))
+      throw Error('Give each absence type a unique name.');
+    if (typeof t.todayOnly !== 'boolean' || typeof t.allowSelectAll !== 'boolean' ||
+      (Object.hasOwn(t,'leaveSchoolEarly') && typeof t.leaveSchoolEarly !== 'boolean') ||
+      !minute(t.afterMinutes) || !minute(t.minStartMinutes) ||
+      !(t.allowedPeriods === null || picks(t.allowedPeriods, periods)))
+      throw Error('Check times and allowed periods for ' + t.label + '.');
+    ids.add(t.id);
+    names.add(t.label.toLowerCase());
+  }
+  return types;
+}
+
+export function typePeriods(type, starts) {
+  return periods.filter(p => starts?.[p] && (!type?.allowedPeriods || type.allowedPeriods.includes(p)) &&
+    (type?.minStartMinutes == null || minutes(starts[p]) >= type.minStartMinutes));
+}
+
+export function validateAbsenceType(types = [], input, starts, now = Date.now()) {
+  if (!types.length && input.typeId == null) return {};
+  const type = types.find(t => t.id === input.typeId);
+  if (!type) throw Error('Choose a current absence type.');
+  const sgt = new Date(now + 8 * 3600000);
+  if (type.todayOnly && (input.date !== sgt.toISOString().slice(0, 10) ||
+    (input.until ?? input.date) !== input.date)) throw Error('This absence type is for today only.');
+  if (type.afterMinutes != null && sgt.getUTCHours() * 60 + sgt.getUTCMinutes() < type.afterMinutes)
+    throw Error('Submit from ' + clock(type.afterMinutes) + ' Singapore time.');
+  if (type.allowedPeriods || type.minStartMinutes != null || !type.allowSelectAll) {
+    const allowed = typePeriods(type, starts);
+    if (!Array.isArray(input.periods) || !input.periods.length || !input.periods.every(p => allowed.includes(p)))
+      throw Error('Select permitted periods for ' + type.label + '.');
+  }
+  // Snapshot the administrator's choice at submission. Labels and IDs are editable.
+  return { typeId: type.id, typeLabel: type.label,
+    ...(type.leaveSchoolEarly === true ? { leaveSchoolEarly:true } : {}) };
+}
+
+export function validateRecess(recess) {
+  if (!fields(recess, ['baseName','activations']) || !named(recess.baseName,80) ||
+    !Array.isArray(recess.activations) || recess.activations.length > 366)
+    throw Error('Enter a group name and up to 366 recess plans.');
+  const ids = new Set();
+  for (const a of recess.activations) {
+    if (!fields(a, ['id','from','to','levels','periodsByLevel']) || !validId(a.id) ||
+      ids.has(a.id) || !date(a.from) || !date(a.to) || a.from > a.to)
+      throw Error('Check the recess dates.');
+    if (!picks(a.levels, levels) || !fields(a.periodsByLevel, a.levels.map(String)) ||
+      !a.levels.every(l => picks(a.periodsByLevel[l], periods)))
+      throw Error('Choose a level and at least one recess period per selected level.');
+    ids.add(a.id);
+  }
+  return recess;
+}
+
+// Stable class key, independent of activation order and displayed group name.
+// Explicit form classes take precedence over unambiguous single-class lessons.
+function formClasses(day) {
+  const names = new Map();
+  const rows = day.formClasses ?? (day.lessons || []).filter(l => !l.suspended && !l.tg && !l.teachingGroup);
+  for (const r of rows) {
+    const name = (r.className || r.name || '').trim();
+    const match = /^(?:P(?:rimary)?\s*)?([1-6])[ _-]*([a-z]+(?: [a-z]+)*)$/i.exec(name);
+    const level = r.level || Number(match?.[1]);
+    if (!levels.includes(level) || !name || (!day.formClasses && (!match || /\bTG\b/i.test(name)))) continue;
+    const key = name.toLowerCase().replace(/[ _-]/g, '');
+    const short = match?.[2] || name;
+    names.set(key, {name,level,key,suffix:short[0].toUpperCase()});
+  }
+  return [...names.values()];
+}
+
+export function recessSlots(recess, day) {
+  if (!recess?.activations?.length || !day || day.schoolDay === false) return [];
+  const enabled = new Map();
+  for (const a of recess.activations) {
+    if (day.date < a.from || day.date > a.to) continue;
+    for (const l of a.levels)
+      enabled.set(l, new Set([...(enabled.get(l) || []), ...a.periodsByLevel[l]]));
+  }
+  if (!enabled.size) return [];
+  const slots = [];
+  for (const c of formClasses(day)) {
+    if (!enabled.has(c.level)) continue;
+    if (!/^[a-z0-9]{1,60}$/.test(c.key)) throw Error('Check the recess class name for ' + c.name + '.');
+    for (const period of [...enabled.get(c.level)].sort((a,b) => a-b))
+      slots.push({id:'recess:' + c.key + ':' + period, className:c.name, subject:'Recess',
+        period, group:recess.baseName + ' ' + c.suffix});
+  }
+  return slots;
+}
+
+function control(host, label, type, value, onInput) {
+  const wrapper = el('label');
+  const input = el('input');
+  input.type = type;
+  if (type === 'checkbox') {
+    wrapper.className = 'check';
+    input.checked = value;
+    wrapper.append(input, label);
+  } else {
+    input.value = value;
+    wrapper.append(label, input);
+  }
+  input.oninput = () => onInput(type === 'checkbox' ? input.checked : input.value);
+  host.append(wrapper);
+  return input;
+}
+
+function periodGrid(starts, value, update) {
+  const grid = el('div', null, 'ops-periods');
+  const selected = new Set(value);
+  for (const p of periods) {
+    const tile = button(null, () => {
+      if (selected.has(p)) selected.delete(p);
+      else selected.add(p);
+      draw();
+      update(periods.filter(n => selected.has(n)));
+    }, 'ops-period');
+    function draw() {
+      const active = selected.has(p);
+      tile.classList.toggle('selected', active);
+      tile.setAttribute('aria-pressed', String(active));
+      tile.replaceChildren(el('span', 'P' + p));
+      if (starts?.[p]) tile.append(el('small', starts[p]));
+    }
+    draw();
+    grid.append(tile);
+  }
+  return grid;
+}
+
+function typeEditor(host, types, starts, submit) {
+  const list = el('div',null,'ops-type-list');
+  let dragged = null;
+  function move(i, j) {
+    if (j < 0 || j >= types.length || i === j) return;
+    types.splice(j, 0, ...types.splice(i, 1));
+    draw();
+    list.children[j].querySelector('input').focus();
+  }
+  function draw() {
+    list.replaceChildren();
+    if (!types.length) list.append(el('p', 'No types set. Staff can report an absence without a type.', 'hint'));
+    types.forEach((t, i) => {
+      const card = el('section', null, 'ops-type-card');
+      const row = el('div',null,'ops-toolbar');
+      const handle = el('span', '⠿', 'ops-drag-handle');
+      handle.setAttribute('aria-hidden','true');
+      handle.draggable = true;
+      handle.ondragstart = e => {
+        dragged = i;
+        e.dataTransfer.setData('text/plain', String(i));
+      };
+      handle.ondragend = () => { dragged = null; };
+      card.ondragover = e => { if (dragged != null) e.preventDefault(); };
+      card.ondrop = e => {
+        e.preventDefault();
+        if (dragged != null) move(dragged, i);
+        dragged = null;
+      };
+      row.append(handle);
+      const label = control(row,'Absence type','text',t.label,v => { t.label = v; });
+      label.maxLength = 100;
+      label.parentElement.className = 'wide';
+      const actions = el('div',null,'ops-actions');
+      const up = button('Move up', () => move(i,i-1));
+      const down = button('Move down', () => move(i,i+1));
+      up.disabled = !i;
+      down.disabled = i === types.length-1;
+      actions.append(up, down, button('Remove', () => {
+        if (!confirm('Remove this type from new reports? Past reports keep their label.')) return;
+        types.splice(i,1);
+        draw();
+      }, 'ops-danger-text'));
+      row.append(actions);
+      const details = el('details');
+      const inputs = el('div',null,'fields');
+      control(inputs,'Allow Select All','checkbox',t.allowSelectAll,v => { t.allowSelectAll = v; });
+      control(inputs,'Today only','checkbox',t.todayOnly,v => { t.todayOnly = v; });
+      control(inputs,'Submit from','time',clock(t.afterMinutes),v => { t.afterMinutes = minutes(v); });
+      control(inputs,'Earliest period start','time',clock(t.minStartMinutes),v => { t.minStartMinutes = minutes(v); });
+      details.append(el('summary','Timing and selection rules'), inputs,
+        el('p','Select allowed periods. Times are in Singapore time.', 'hint'),
+        periodGrid(starts,t.allowedPeriods ?? periods,v => { t.allowedPeriods = v.length === 17 ? null : v; }));
+      card.append(row);
+      control(card,'Leave School Early (LSE) · inform duty SMC on first report','checkbox',
+        t.leaveSchoolEarly === true,v => { t.leaveSchoolEarly = v; });
+      card.append(details);
+      list.append(card);
+    });
+  }
+  const actions = el('div',null,'ops-actions');
+  actions.append(button('Add absence type', () => {
+    types.push({id:'type-'+crypto.randomUUID(),label:'',todayOnly:false,allowSelectAll:true,
+      allowedPeriods:null,minStartMinutes:null,afterMinutes:null});
+    draw();
+    list.lastElementChild.querySelector('input').focus();
+  }), button('Save absence types', () => submit(() => {
+    const rows = validateAbsenceTypes(types.map(t => ({...t,label:t.label.trim()})));
+    if (starts && rows.some(t => !typePeriods(t, starts).length))
+      throw Error('Check the earliest start time. Each type needs at least one period.');
+    return {absenceTypes:rows};
+  }), 'primary'));
+  host.append(list, actions);
+  draw();
+}
+
+function recessEditor(host, recess, day, starts, submit) {
+  const draft = el('div', null, 'ops-recess-form');
+  const list = el('div');
+  const top = el('div', null, 'ops-actions');
+  const base = control(top, 'Group name', 'text', recess.baseName, v => { recess.baseName = v; });
+  base.maxLength = 80;
+  const persist = rows => submit(() => ({recess: validateRecess({
+    baseName:recess.baseName.trim(),activations:rows,
+  })}));
+  top.append(button('Save name', () => persist(recess.activations)));
+  host.append(el('p','For indoor recess, add supervision by class. Assign and publish separately.', 'hint'),
+    top, draft, list);
+  function edit(existing) {
+    draft.replaceChildren();
+    const row = structuredClone(existing || {
+      id:crypto.randomUUID(),from:day.date,to:day.date,levels:[],periodsByLevel:{},
+    });
+    const range = el('div',null,'ops-actions');
+    control(range,'From','date',row.from,v => {
+      row.from = v;
+      end.min = v;
+      if (v > row.to) row.to = end.value = v;
+    });
+    const end = control(range,'To','date',row.to,v => { row.to = v; });
+    end.min = row.from;
+    const fields = el('fieldset');
+    fields.append(el('legend','Levels and recess periods'));
+    const preview = el('div', null, 'ops-recess-groups');
+    preview.setAttribute('aria-live','polite');
+    const classes = formClasses(day);
+    function show() {
+      preview.replaceChildren();
+      for (const level of row.levels) {
+        const names = classes.filter(c => c.level === level).map(c => c.name);
+        const card = el('article');
+        card.append(el('strong','Primary ' + level),el('span',names.join(', ') || 'No classes on ' + day.date));
+        preview.append(card);
+      }
+    }
+    for (const l of levels) {
+      const line = el('div',null,'ops-recess-level');
+      const holder = el('div');
+      const previewTimes = el('span');
+      const times = () => {
+        previewTimes.textContent = row.levels.includes(l)
+          ? row.periodsByLevel[l].map(p => 'P'+p).join(', ') || 'Select periods'
+          : '';
+      };
+      const toggle = on => {
+        if (on) {
+          row.levels = levels.filter(n => n === l || row.levels.includes(n));
+          row.periodsByLevel[l] ??= [];
+          holder.replaceChildren(periodGrid(starts,row.periodsByLevel[l],v => {
+            row.periodsByLevel[l] = v;
+            times();
+          }));
+        } else {
+          row.levels = row.levels.filter(n => n !== l);
+          delete row.periodsByLevel[l];
+          holder.replaceChildren();
+        }
+        times();
+        show();
+      };
+      control(line,'Primary '+l, 'checkbox', row.levels.includes(l), toggle);
+      line.append(previewTimes);
+      fields.append(line,holder);
+      if (row.levels.includes(l)) toggle(true);
+    }
+    const actions = el('div',null,'ops-actions');
+    actions.append(button(existing ? 'Save changes' : 'Activate', () => persist(existing
+      ? recess.activations.map(a => a.id === row.id ? row : a)
+      : [...recess.activations,row]), 'primary'), button('Clear', () => edit()));
+    draft.append(range,fields,el('small','Class preview for ' + day.date, 'hint'), preview,actions);
+  }
+  edit();
+  list.append(el('h3','Recess plans'));
+  if (!recess.activations.length) list.append(el('p','No recess plans yet.', 'hint'));
+  for (const row of recess.activations) {
+    const panel = el('div', null, 'ops-toolbar');
+    const labels = row.levels.map(l => 'Primary '+ l + ' · ' + row.periodsByLevel[l].map(p=>'P'+p).join(', '));
+    panel.append(el('strong', row.from === row.to ? row.from : row.from+' to '+row.to),
+      el('span', labels.join(' / ')),
+      button('Edit', () => { edit(row); draft.querySelector('input').focus(); }),
+      button('Deactivate', () => {
+        if (confirm('Deactivate this plan? Check existing duties in Assign Relief.'))
+          persist(recess.activations.filter(a => a.id !== row.id));
+      },'ops-danger-text'));
+    list.append(panel);
+  }
+}
+
+export function rosterRules({ui, tab, day, starts, absenceTypes = [], recess, save, admin}) {
+  const root = ui.tools || ui;
+  root.classList.add('ops-page');
+  root.replaceChildren(el('h2',tab));
+  if (!admin) {
+    root.append(el('p','Only administrators can edit these rules.'));
+    return;
+  }
+  const host = el('div');
+  const status = el('p',null,'error');
+  status.setAttribute('role','alert');
+  root.append(host,status);
+  async function submit(prepare) {
+    if (host.inert) return;
+    host.inert = true;
+    try {
+      const changes = prepare();
+      status.textContent = '';
+      await save(changes);
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      host.inert = false;
+    }
+  }
+  if (tab === 'Manage Absence Type') typeEditor(host, structuredClone(absenceTypes), starts, submit);
+  else recessEditor(host, structuredClone(recess || {baseName:'Haze Recess',activations:[]}), day, starts, submit);
+}

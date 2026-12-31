@@ -38,7 +38,7 @@ async function api(action, body) {
   );
   if (res.status === 401) {
     clearSession();
-    throw Error('Sign in again.');
+    throw Object.assign(Error('Sign in again.'),{status:401});
   }
   if (res.ok && action==='whatsapp' && body?.operation==='inboxMedia') return res.blob();
   const result = await res.json();
@@ -54,9 +54,12 @@ window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
 window.addEventListener('offline', () => status('Offline · changes are not saved'));
 window.addEventListener('online', () => status('Connected · check for changes'));
 async function start() {
-  const state = await api('state'),
+  const brief = roster && !location.search &&
+    ['', '#Home', '#Report', '#reportAbsence', '#report'].includes(location.hash);
+  const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
+  let report, rebaseChoice;
   const ctx = {
     ...state,
     state,
@@ -68,16 +71,27 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data) => {
+    save: async (data, choice) => {
+      if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
+      if (roster) ctx.rosterSaving = true;
       try {
-        const saved = await api('save', {
-          expectedActor: user.email,
-          revision: ctx.revision,
-          data,
-        });
+        if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
+        if (ctx.brief) throw Error('Open the full timetable before saving changes.');
+        const send = (revision,data) => api('save',{expectedActor:user.email,revision,data});
+        let saved;
+        try { saved = await send(ctx.revision,data); }
+        catch (error) {
+          if (!roster || !choice || error.status !== 409) throw error;
+          const fresh = await api('state');
+          if (fresh.user.email!==user.email || fresh.user.role!==user.role) throw Error('Access changed. Refresh.');
+          const merged = rebaseChoice(ctx.data,data,fresh.data,choice);
+          if (!merged) throw Error('This duty or timetable changed. Refresh and compare before assigning.');
+          saved = await send(fresh.revision,merged);
+        }
         ctx.data = saved.data;
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
+          ctx.rosterWarning = saved.warning || '';
           ctx.waDuties = saved.waDuties;
           ctx.exchange = saved.exchange;
           ctx.timetableAbsences = saved.timetableAbsences;
@@ -96,10 +110,12 @@ async function start() {
       } catch (e) {
         status(e.message);
         throw e;
+      } finally {
+        if (roster) { ctx.rosterSaving = false; ctx.checkRoster?.(); }
       }
     },
     mutate: async (_, change) => {
-      state.access = await api('members', {
+      ctx.state.access = await api('members', {
         ...change,
         expectedActor: user.email,
       });
@@ -114,6 +130,56 @@ async function start() {
     './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
   );
   let page;
+  if (roster) {
+    let loading, navigation = 0;
+    // Share an in-flight read, but let only the last chosen page use it.
+    ctx.cancelRosterOpen = () => { navigation++; };
+    ctx.openRoster = async () => {
+      const target = ++navigation;
+      if (!ctx.brief) return true;
+      if (ctx.rosterSaving) { status('Wait for the current save.'); return false; }
+      try {
+        status('Loading timetable…');
+        const full = await (loading ??= api('state').finally(() => { loading = undefined; }));
+        if (target !== navigation) return false;
+        if (user.email!==full.user.email || user.role!==full.user.role) { clearSession(); return false; }
+        if (ctx.rosterSaving || full.revision<ctx.revision) {
+          status('Roster changed. Open the page again.');
+          return false;
+        }
+        Object.assign(ctx,{brief:false,absenceContacts:[],state:full},full);
+        return true;
+      } catch (e) {
+        if (target === navigation) status(e.message);
+        return false;
+      }
+    };
+    // A teacher may resume editing before the timetable finishes loading.
+    const keepForm = event => {
+      if (loading && event.target.closest('[data-absence-form]')) {
+        ctx.cancelRosterOpen();
+        status('Report Absence');
+      }
+    };
+    root.addEventListener('input', keepForm);
+    root.addEventListener('click', keepForm, true);
+    ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
+    ctx.savedBaselines = () => api('saved-baselines',{action:'list',expectedActor:user.email});
+    const signOut = logout.onclick;
+    logout.onclick = async () => {
+      if (page?.leaveReport?.() === false) return;
+      await signOut();
+    };
+    ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
+    ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
+    ctx.rosterHealth = () => api('health');
+    ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
+    const { reporter } = await import('./roster-reports.js');
+    report = reporter(ctx, api);
+    const live = await import('./roster-live.js');
+    rebaseChoice = live.rebaseChoice;
+    if ('WebSocket' in window) live.liveRoster(ctx, api, () => page);
+  }
   if (app === 'calendar') {
     if (state.helperSetup && location.hash === '#helper') {
       const { helperSetup } = await import('./calendar-helper-setup.js');
@@ -135,7 +201,10 @@ async function start() {
       const members = document.querySelector('#users');
       members.hidden = user.role !== 'admin';
       members.textContent = access ? 'Back to Roster' : 'Users';
-      members.onclick = () => draw(!access);
+      members.onclick = async () => {
+        if (page?.leaveReport?.() === false) return;
+        if (await ctx.openRoster()) draw(!access);
+      };
       if (access) {
         document.querySelector('#nav').replaceChildren(button('Home', () => draw()));
         document.querySelector('#rosterHome').onclick = () => draw();

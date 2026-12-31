@@ -9,10 +9,26 @@ export function instructionNote(row) {
   return note;
 }
 
+// Land on the linked row once. An action still requires an explicit choice
+// and confirmation. Never move focus to an Accept or Decline button.
+export function focusIncomingRequest(records, state, date) {
+  const id = state.focusRequestId;
+  delete state.focusRequestId;
+  if (!id || date !== state.date) return;
+  for (const [request, row] of records) {
+    if (request.id !== id || !request.incoming) continue;
+    row.tabIndex = -1;
+    row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    row.focus({ preventScroll: true });
+    return;
+  }
+}
+
 export function lessonCover({ ui, ctx, date, state, render }) {
   const { blocks = [], requests = [] } = ctx.exchange[date] || {};
   const waiting = requests.filter((r) => r.incoming && r.status === 'pending').length;
   if (state.date !== date) {
+    delete state.focusRequestId;
     state.date = date;
     state.requests = waiting > 0 || (!blocks.length && requests.length > 0);
   }
@@ -117,7 +133,7 @@ export function lessonCover({ ui, ctx, date, state, render }) {
   }
   if (state.requests) {
     if (!requests.length) ui.tools.append(el('p', 'No cover requests for this date.'));
-    return ui.render('Cover requests', requests, [
+    const table = ui.render('Cover requests', requests, [
       ['label', 'Lesson'],
       ['from', 'From'],
       ['to', 'To'],
@@ -141,6 +157,8 @@ export function lessonCover({ ui, ctx, date, state, render }) {
         },
       ],
     ]);
+    focusIncomingRequest(table.records, state, date);
+    return table;
   }
   if (!blocks.length) ui.tools.append(el('p', 'No lessons available for this date.'));
   ui.render('My lessons', blocks, [

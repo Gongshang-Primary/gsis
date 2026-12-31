@@ -1,5 +1,6 @@
 // The latest visible revision for each date anchors acknowledgement and reminder identity.
 // Hidden edits cannot invalidate an acknowledgement for an unchanged set of duties.
+import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
@@ -7,7 +8,13 @@ import { Problem } from './classes.mjs';
 
 export function setupAcknowledgements(sql) {
   sql.exec(
+    'CREATE TABLE IF NOT EXISTS roster_directions(publication TEXT PRIMARY KEY, rules TEXT NOT NULL)',
+  );
+  sql.exec(
     'CREATE TABLE IF NOT EXISTS roster_duty_basis(day TEXT PRIMARY KEY, publication TEXT, origins TEXT)',
+  );
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS roster_visible_prior(publication TEXT PRIMARY KEY, day TEXT, prior TEXT)',
   );
 }
 
@@ -15,12 +22,20 @@ function published(data) {
   return new Map((data.archive || []).map((record) => [record.date, record]));
 }
 
-function duties(rows) {
+// Snapshot rules once at publication. Draft edits, show/hide and retries cannot
+// change the instructions already seen by a relief teacher.
+export function publishedRules(sql, publication) {
+  if (!publication) return [];
+  const [saved] = sql.exec('SELECT rules FROM roster_directions WHERE publication=?', publication);
+  return saved ? JSON.parse(saved.rules) : [];
+}
+
+function duties(rows, rules) {
   const grouped = new Map();
   for (const row of rows || []) {
     if (!row.coverStaffId) continue;
     if (!grouped.has(row.coverStaffId)) grouped.set(row.coverStaffId, []);
-    grouped.get(row.coverStaffId).push(rowKey(row));
+    grouped.get(row.coverStaffId).push(JSON.stringify([rowKey(row), directions(rules, row)]));
   }
   return new Map([...grouped].map(([id, keys]) => [id, JSON.stringify(keys.sort())]));
 }
@@ -33,19 +48,30 @@ function basis(sql, date) {
   };
 }
 
-export function dutyOrigins(sql, date, publication) {
+export function noticeOrigins(sql, date, publication) {
   const saved = basis(sql, date);
   return saved.publication === publication ? saved.origins : new Map();
+}
+
+export function dutyOrigins(sql, date, publication) {
+  const current = noticeOrigins(sql,date,publication);
+  for (const [staff, origin] of current) if (origin.cancelled) current.delete(staff);
+  return current;
 }
 
 // Runs in the Roster save transaction, including while WhatsApp is switched off.
 export function carryAcknowledgements(sql, previous, next) {
   const old = published(previous);
+  const changed = new Map();
   for (const [date, record] of published(next)) {
     const before = old.get(date);
+    const isNew = before?.id !== record.id;
+    const snapshot = isNew ? (next.customInstructions || []).filter(r => r.enabled) : null;
+    if (snapshot?.length)
+      sql.exec('INSERT OR IGNORE INTO roster_directions(publication,rules) VALUES(?,?)', record.id, JSON.stringify(snapshot));
     if (
       next.visibility?.[date] !== true ||
-      (previous.visibility?.[date] === true && before?.id === record.id)
+      (previous.visibility?.[date] === true && !isNew)
     )
       continue;
     const saved = basis(sql, date);
@@ -55,9 +81,16 @@ export function carryAcknowledgements(sql, previous, next) {
       : previous.visibility?.[date]
         ? before
         : null;
-    const prior = duties(last?.rows);
+    // A hidden snapshot must never be used to tell a teacher about a cancellation.
+    // Record this edge even if automatic dispatch was disabled at publication.
+    if (saved.publication && !last) throw new Problem('Missing prior visible roster. Check publication history.', 409);
+    sql.exec('INSERT OR IGNORE INTO roster_visible_prior VALUES(?,?,?)',record.id,date,last?.id ?? null);
+    changed.set(date,last);
+    const rules = snapshot ?? publishedRules(sql, record.id);
+    const prior = duties(last?.rows, publishedRules(sql, last?.id));
     const origins = [];
-    for (const [staff, signature] of duties(next.published?.[date])) {
+    const current = duties(next.published?.[date], rules);
+    for (const [staff, signature] of current) {
       const same = prior.get(staff) === signature;
       if (same)
         sql.exec(
@@ -69,6 +102,12 @@ export function carryAcknowledgements(sql, previous, next) {
       const origin = same ? saved.origins.get(staff) || last : record;
       origins.push([staff, { id: origin.id, at: origin.at }]);
     }
+    // Carry a cancellation while the teacher still has no duties. A later
+    // reassignment ends it, even if their cover is removed again afterwards.
+    for (const staff of prior.keys()) if (!current.has(staff))
+      origins.push([staff,{id:record.id,at:record.at,cancelled:true}]);
+    for (const [staff,origin] of saved.origins) if (origin.cancelled && !current.has(staff) && !prior.has(staff))
+      origins.push([staff,origin]);
     sql.exec(
       'INSERT OR REPLACE INTO roster_duty_basis VALUES(?,?,?)',
       date,
@@ -76,6 +115,7 @@ export function carryAcknowledgements(sql, previous, next) {
       JSON.stringify(origins),
     );
   }
+  return changed;
 }
 
 // Only today's visible, imminent, unacknowledged relief. Never inspect draft assignments.
@@ -100,3 +140,4 @@ export function rosterWarnings(sql, user, now = Date.now()) {
   }
   return { date, pending };
 }
+

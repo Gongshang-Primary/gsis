@@ -80,8 +80,10 @@ test('Classic STAPLER creates a standalone plan and discards comparisons before 
   const plan = new ExcelJS.Workbook();
   await plan.xlsx.load(excel);
   assert.equal(plan.worksheets.length, 1);
-  assert.equal(plan.getWorksheet('Week').getCell('C5').text, 'Math');
-  assert.equal(plan.getWorksheet('Week').getCell('A5').text, 'Teacher 1');
+  assert.equal(plan.getWorksheet('2027-01-04').getCell('C5').text, 'Math');
+  assert.equal(plan.getWorksheet('2027-01-04').getCell('A5').text, 'Teacher 1');
+  assert.ok(plan.worksheets[0].getCell('A1').text.includes('2027-01-04'));
+  assert.doesNotMatch(JSON.stringify(plan.worksheets[0].getSheetValues()), /Baseline only|Odd Week|Even Week|Private\.xlsx/);
   const json = await download('#saveBtn');
   await page.reload();
   await page.setContent(html);

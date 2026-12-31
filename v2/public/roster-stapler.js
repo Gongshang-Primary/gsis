@@ -1,0 +1,576 @@
+import { el, button, modal } from './ui.js';
+import { pick } from './suite-calendar-ui.js';
+import { enhanceStaffSelect } from './staff-picker.js';
+import { periods } from './suite-roster-policy.js';
+
+// Drafts survive in-app navigation only. Never persist staff data or leases
+// to web storage or reuse an editor token in another tab.
+const drafts = new WeakMap();
+const time = ms => new Date(ms).toLocaleString('en-SG',{
+  timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
+});
+const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,
+  row.venue || '',row.teachers,!!row.suspended]);
+function differences(before,after) {
+  const previous = new Map(before.map(row=>[row.id,row]));
+  const result = [];
+  for (const row of after) {
+    const old = previous.get(row.id);
+    if (lessonKey(old) !== lessonKey(row)) result.push([old,row]);
+    previous.delete(row.id);
+  }
+  for (const old of previous.values()) result.push([old,null]);
+  return result;
+}
+
+function table(host,headers,label) {
+  const box = el('div', null, 'table-scroll');
+  const grid = el('table');
+  grid.setAttribute('aria-label', label);
+  const top = grid.createTHead().insertRow();
+  for (const name of headers) top.append(el('th',name));
+  box.append(grid);
+  host.append(box);
+  return grid.createTBody();
+}
+
+function comparison(host,before,after,names,title) {
+  const delta = differences(before,after);
+  host.append(el('h3',title + ' · ' + delta.length));
+  if (!delta.length) return;
+  const body = table(host,['Before','After'],title);
+  for (const pair of delta) {
+    const row = body.insertRow();
+    for (const item of pair) {
+      const text = item ? ['P'+item.periods,item.className,item.subject,item.venue,
+        item.teachers.map(id=>names.get(id) || 'Unknown teacher').join(', '),
+        item.suspended && 'Suspended'].filter(Boolean).join(' · ') : '—';
+      row.append(el('td',text));
+    }
+  }
+}
+
+function editLesson(dialog,lessons,names,original,apply) {
+  const d = dialog(original ? 'Edit lesson' : 'Add lesson');
+  const selected = new Set(original?.teachers || []);
+  const chips = el('div',null,'teacher-chips');
+  function show() {
+    chips.replaceChildren(...[...selected].map(id=>button((names.get(id) || 'Unknown teacher')+' ×',
+      ()=>{ selected.delete(id); show(); },'teacher-chip')));
+  }
+  const teacher = pick('Add teacher',[['','Add teacher…'],...names],'',id=>{
+    if (id) selected.add(id);
+    teacher.value = '';
+    show();
+  });
+  d.add(enhanceStaffSelect(teacher),chips);
+  show();
+  const fields = {};
+  for (const [key,label] of [['className','Class / TG'],['subject','Subject'],['venue','Venue'],['periods','Periods']]) {
+    const field = fields[key] = d.field(label, original?.[key] || '');
+    field.maxLength = 120;
+    field.required = key !== 'venue';
+  }
+  fields.periods.placeholder = '1-3,6';
+  const suspended = el('input'), label = el('label',null,'check');
+  suspended.type = 'checkbox';
+  suspended.checked = !!original?.suspended;
+  label.append(suspended,'Suspend lesson');
+  d.add(label);
+  if (original) d.add(button('Remove lesson',()=>{
+    if (apply(lessons.filter(row=>row !== original))) d.close();
+  }));
+  d.submit('Update draft',()=>{
+    if (!selected.size) throw Error('Choose a teacher.');
+    const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
+    if (!values.className || !values.subject) throw Error('Enter the class and subject.');
+    const slots = new Set(periods(values.periods,false));
+    if (!suspended.checked) for (const row of lessons) {
+      if (row === original || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
+      const clash = periods(row.periods).find(p=>slots.has(p));
+      if (clash !== undefined) throw Error('Teacher already has '+row.subject+' in P'+clash+'.');
+    }
+    const next = {...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
+    apply(original ? lessons.map(row=>row === original ? next : row) : [...lessons,next]);
+  });
+  d.show();
+}
+
+// One teacher or class per row. Only draw a page of timetable cards.
+function grid(host,lessons,names,view,edit) {
+  const teacher = view.tab === 'Teachers';
+  const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{name,cells:new Map()}]) : []);
+  let last = 0;
+  for (const item of lessons) {
+    const slots = periods(item.periods);
+    for (const key of teacher ? item.teachers : [item.className]) {
+      if (!groups.has(key)) groups.set(key,{name:teacher ? 'Unknown teacher' : key,cells:new Map()});
+      const {cells} = groups.get(key);
+      for (const n of slots) {
+        if (!cells.has(n)) cells.set(n,[]);
+        cells.get(n).push(item);
+        last = Math.max(last,n);
+      }
+    }
+  }
+  const rows = [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  const tools = el('div',null,'toolbar'), output = el('div',null,'roster-timetable');
+  const find = el('input'), label = el('span');
+  find.type = 'search';
+  find.placeholder = teacher ? 'Find a teacher' : 'Find a class';
+  find.setAttribute('aria-label',find.placeholder);
+  find.value = view.query;
+  find.oninput = ()=>{ view.offset = 0; view.query = find.value; draw(); };
+  const back = button('Previous',()=>{ view.offset -= 15; draw(); });
+  const next = button('Next',()=>{ view.offset += 15; draw(); });
+  tools.append(find,back,label,next);
+  host.append(tools,output);
+  function draw() {
+    const matches = rows.filter(row=>row.name.toLowerCase().includes(view.query.trim().toLowerCase()));
+    if (view.offset >= matches.length) view.offset = 0;
+    const limit = Math.min(matches.length,view.offset+15);
+    label.textContent = matches.length ? (view.offset+1)+' to '+limit+' of '+matches.length : 'No matches';
+    back.disabled = !view.offset;
+    next.disabled = limit === matches.length;
+    output.replaceChildren();
+    const body = table(output,[teacher ? 'Teacher' : 'Class / TG',
+      ...Array.from({length:last+1},(_,n)=>'P'+n)],view.tab+' timetable');
+    const sheet = body.closest('table');
+    sheet.className = 'timetable timetable-grid';
+    sheet.style.minWidth = Math.max(680,140+(last+1)*110)+'px';
+    for (const row of matches.slice(view.offset,limit)) {
+      const line = body.insertRow();
+      line.append(el('th',row.name));
+      for (let n=0; n<=last; n++) {
+        const cell = line.insertCell();
+        if (!row.cells.has(n)) cell.className = 'blank';
+        for (const item of row.cells.get(n) || []) {
+          const who = teacher ? item.className : item.teachers.map(id=>names.get(id)).join(', ');
+          const text = [item.subject,who,item.venue,item.suspended && 'Suspended'].filter(Boolean).join(' · ');
+          const card = edit ? button(text,()=>edit(item),'roster-link') : el('span',text);
+          card.style.whiteSpace = 'normal';
+          if (item.suspended) card.classList.add('ops-warning-text');
+          cell.append(card);
+        }
+      }
+    }
+  }
+  draw();
+}
+
+function access(host,state,user,call,ask) {
+  const pending = state.requests || [];
+  if (!state.canRequest && !pending.length) return;
+  const group = el('details');
+  group.open = !state.canEdit || pending.some(r=>r.status === 'pending');
+  group.append(el('summary','Planning access · ' + state.date));
+  if (state.canRequest) {
+    if (!state.sponsors.length) group.append(el('p','Ask SMC to assign a sponsor for this date.'));
+    else {
+      const sponsor = enhanceStaffSelect(pick('SMC sponsor',
+        [['','Choose SMC sponsor…'],...state.sponsors.map(email=>[email,email])],''));
+      const request = button('Request planning access',()=>call('request',{sponsor:sponsor.value}),'primary');
+      request.disabled = true;
+      sponsor.onchange = ()=>{ request.disabled = !sponsor.value; };
+      const actions = el('div',null,'toolbar');
+      actions.append(sponsor,request);
+      group.append(actions);
+    }
+  }
+  for (const row of pending) {
+    const item = el('div',null,'toolbar');
+    item.append(el('strong',row.email),el('span',row.status + ' · Sponsor ' + row.sponsor));
+    if (state.canSponsor && row.email !== user.email && (user.role === 'admin' || row.sponsor === user.email)) {
+      const actions = row.status === 'pending' ? ['Approve','Reject'] : row.status === 'approved' ? ['Revoke'] : [];
+      for (const label of actions) item.append(button(label,()=>{
+        const detail = label === 'Approve' ? 'This allows editing and confirmation for this date only.' :
+          'This changes planning access for this date only.';
+        ask(label+' access', row.email+' · '+state.date+'. '+detail,()=>
+          call('decide',{id:row.id,decision:label.toLowerCase()}));
+      }));
+    }
+    group.append(item);
+  }
+  host.append(group);
+}
+
+export function sharedStapler(ui,ctx,date,render) {
+  const page = el('section'), notice = el('p'), host = el('div');
+  page.dataset.staplerApp = '';
+  page.append(notice,host);
+  ui.tools.after(page);
+  const view = {tab:'Teachers',query:'',offset:0};
+  const actor = ctx.user.email;
+  const key = actor+'|'+date;
+  if (!drafts.has(ctx)) drafts.set(ctx,new Map());
+  const cache = drafts.get(ctx);
+  let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
+  let undo = [], redo = [];
+  const live = ()=>active && page.isConnected && ctx.user.email === actor;
+  const mine = ()=>!!token && state?.canEdit && state.lock?.owner === actor && state.lock.expiresAt > Date.now();
+  const changed = ()=>cache.has(key);
+  const current = ()=>cache.get(key)?.lessons ?? state.lessons;
+  const guarded = ()=>({version:state.version,revision:state.revision,token});
+  const tell = (text,error=false)=>{
+    notice.setAttribute('role',error ? 'alert' : 'status');
+    notice.className = error ? 'ops-warning' : 'hint';
+    notice.textContent = text;
+    notice.hidden = !text;
+  };
+  function dialog(title) {
+    currentDialog = modal(title);
+    return currentDialog;
+  }
+  function ask(title,detail,fn) {
+    const d = dialog(title);
+    d.add(el('p',detail));
+    d.submit(title,()=>{
+      if (busy) throw Error('Wait for the current check.');
+      if (live()) fn();
+    });
+    d.show();
+  }
+  function resetReview() {
+    checked = restore = null;
+  }
+  function put(lessons) {
+    resetReview();
+    cache.set(key,{lessons,version:state.version});
+    tell('Unsaved changes. Preview before saving.');
+    draw();
+  }
+  function edit(lessons) {
+    if (!live() || !mine()) return false;
+    undo.push(current());
+    if (undo.length > 30) undo.shift();
+    redo = [];
+    put(lessons);
+    return true;
+  }
+  function clearDraft() {
+    cache.delete(key);
+    undo = [];
+    redo = [];
+    resetReview();
+  }
+  function stopLock() {
+    clearTimeout(timer);
+    clearTimeout(expires);
+    token = null;
+    resetReview();
+  }
+  function release(value) {
+    if (value) ctx.stapler({action:'release',date,token:value}).catch(()=>{ /* expires automatically */ });
+  }
+  function lostLock() {
+    if (!live()) return;
+    stopLock();
+    currentDialog?.close();
+    tell('Editing expired. Refresh the plan and start editing again.',true);
+    draw();
+  }
+  function lease() {
+    clearTimeout(timer);
+    clearTimeout(expires);
+    const remaining = (state.lock?.expiresAt || 0) - Date.now();
+    if (remaining <= 0) { stopLock(); return; }
+    expires = setTimeout(()=>token ? lostLock() : draw(),remaining + 10);
+    if (!token) return;
+    timer = setTimeout(function renew() {
+      if (!live() || !token) return;
+      if (busy) timer = setTimeout(renew,1000);
+      else call('renew',{token});
+    },45000);
+  }
+  function accept(result,action) {
+    if (result?.date !== date || !Number.isSafeInteger(result.version) || !Number.isSafeInteger(result.revision))
+      throw Error('Unexpected plan response.');
+    if (action === 'acquire') {
+      if (!result.token || !result.lock) throw Error('Editing lock was not verified.');
+      token = result.token;
+    }
+    if (action === 'release' || !result.canEdit || result.lock?.owner !== actor) stopLock();
+    if (['save','revert','confirm'].includes(action)) {
+      const receipt = result.history?.[0];
+      if (result.version !== state.version + 1 || receipt?.version !== result.version ||
+        receipt.kind !== action || receipt.by !== actor ||
+        (action === 'confirm' && result.confirmedVersion !== result.version))
+        throw Error('The saved version could not be verified.');
+    }
+    if (!result.canEdit || ['save','revert','confirm'].includes(action)) clearDraft();
+    if (result.version !== state?.version) resetReview();
+    state = result;
+    lease();
+  }
+
+  // A lock belongs to this tab only. Renewals never replace the local draft.
+  // Every saved or confirmed version must be acknowledged by the server.
+  async function call(action,extra={}) {
+    if (!live() || busy) return;
+    const locked = ['save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
+    if (locked && !mine()) return lostLock();
+    busy = true;
+    host.inert = true;
+    const quiet = action === 'renew';
+    if (!quiet) tell(action === 'read' ? 'Loading plan…' : 'Checking plan…');
+    try {
+      if (action === 'apply') {
+        await ctx.save({applyStapler:{date,...guarded()}});
+        stopLock();
+        if (live()) render();
+        return;
+      }
+      const result = await ctx.stapler({date,action,...extra});
+      if (!live()) {
+        if (action === 'acquire') release(result.token);
+        return;
+      }
+      if (quiet) {
+        if (!token || !result.canEdit || !result.lock) return lostLock();
+        state.lock = result.lock;
+        lease();
+        return;
+      }
+      if (action === 'validate' && (result.validated !== true || !Array.isArray(result.preview)))
+        throw Error('Preview unavailable.');
+      if (action === 'preview' && !Array.isArray(result.preview)) throw Error('Version unavailable.');
+      if (action === 'request' && !result.requests?.some(r=>r.email === actor &&
+          r.sponsor === extra.sponsor && r.status === 'pending'))
+        throw Error('Request not verified.');
+      if (action === 'decide' && !result.requests?.some(r=>r.id === extra.id &&
+          r.status === ({approve:'approved',reject:'rejected',revoke:'revoked'})[extra.decision]))
+        throw Error('Decision not verified.');
+      accept(result,action);
+      if (action === 'validate') {
+        checked = result.preview;
+        view.tab = 'Changes';
+      } else if (action === 'preview') {
+        restore = {version:extra.targetVersion,lessons:result.preview};
+      } else resetReview();
+      const messages = {
+        save:'Saved draft · Version '+state.version, confirm:'Confirmed · Version '+state.version,
+        revert:'Restored as draft · Version '+state.version,
+        validate:'Preview checked. Review the changes before saving.',
+        request:'Request submitted. Refresh to check the decision.',
+        decide:'Access updated.',release:'Editing finished.',
+      };
+      tell(messages[action] || '');
+      draw();
+    } catch (error) {
+      if (!live()) return;
+      const denied = error.status === 403 || error.status === 401;
+      const conflict = error.status === 409;
+      if (denied || conflict || quiet || !error.status || error.status >= 500) {
+        const old = token;
+        stopLock();
+        currentDialog?.close();
+        state = null;
+        host.replaceChildren();
+        if (denied) clearDraft();
+        if (old && !denied) {
+          try { await ctx.stapler({date,action:'release',token:old}); } catch { /* lease expires */ }
+        }
+        if (conflict && live()) {
+          try {
+            const fresh = await ctx.stapler({date,action:'read'});
+            if (live()) accept(fresh,'read');
+          } catch (e) { if (e.status === 403 || e.status === 401) clearDraft(); }
+        }
+      }
+      if (!live()) return;
+      const unclear = !error.status || error.status >= 500;
+      tell((unclear ? 'Could not verify the result. Refresh before retrying. ' : '') + error.message,true);
+      draw();
+    } finally {
+      busy = false;
+      host.inert = false;
+    }
+  }
+
+  function startCopy() {
+    const d=dialog('Copy a confirmed day');
+    const choices=state.copies;
+    const from=pick('Confirmed day',choices.map((row,i)=>[String(i),row.date+' · v'+row.version]),'0');
+    const check=guarded();
+    d.add(el('p','Copy lessons and teachers to '+date+'. Later edits stay on their own date.'),from);
+    d.submit('Start with copy',()=>{
+      if (!live() || busy) throw Error('Wait for the current check.');
+      call('acquire',{...check,copy:choices[Number(from.value)]});
+    });
+    d.show();
+  }
+  function applyPlan(names) {
+    const d=dialog('Apply to Roster');
+    const changes=el('div');
+    const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+    comparison(changes,state.operational,state.lessons,labels,'Changes to Roster');
+    d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
+      '? Existing absences stay. Staff publication stays separate.'),
+      el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
+    d.submit('Apply to Roster',()=>{
+      if (busy || !mine()) throw Error('Refresh the plan and check this date again.');
+      if (live()) call('apply');
+    });
+    d.show();
+  }
+  function exportButton(lessons,dirty) {
+    const input={date,lessons,dirty,staff:state.staff,version:state.version};
+    const download=button('Export day to Excel',async()=>{
+      download.disabled=true;
+      try {
+        const {exportStaplerDay}=await import('./roster-day-excel.js');
+        if (live() && download.isConnected) await exportStaplerDay(input);
+      } catch(error) {
+        if (live() && download.isConnected) tell(error.message,true);
+      } finally { download.disabled=false; }
+    });
+    return download;
+  }
+
+  function draw() {
+    if (!live()) return;
+    const tools = el('div',null,'toolbar');
+    tools.append(button('Refresh plan',()=>call('read')));
+    host.replaceChildren(tools);
+    ctx.status('Shared STAPLER · '+date);
+    if (!state) return;
+    const {version,revision,confirmedVersion,appliedVersion,lock} = state;
+    const meta = [date, version ? 'Version '+version : state.initialised ? 'Day plan' : 'New plan'];
+    if (confirmedVersion) meta.push('Confirmed v'+confirmedVersion);
+    if (appliedVersion) meta.push('Applied v'+appliedVersion);
+    if (changed()) meta.push('Unsaved edits');
+    tools.prepend(el('strong',meta.join(' · ')));
+    access(host,state,ctx.user,call,ask);
+    if (state.blocked && state.canApply) host.append(el('p',state.blocked,'ops-warning'));
+    if (!state.canEdit) {
+      if (!state.lessons?.length || state.confirmedVersion !== version) {
+        if (state.requests.some(r=>r.status==='approved' && r.email===actor))
+          host.append(el('p','Ask the duty officer to start this date, then refresh the plan.'));
+        else if (!state.canRequest && !state.requests.length)
+          host.append(el('p','Planning is unavailable for this date. Ask the duty officer.'));
+        return;
+      }
+      tools.prepend(el('span','View only'));
+    }
+    const names = new Map(state.staff.map(p=>[p.id,p.name]));
+    const pending = cache.get(key);
+    const conflict = pending && pending.version !== version;
+    if (state.canEdit) {
+      if (mine()) {
+        tools.append(button('Finish editing',()=>call('release',{token})));
+      } else if (lock?.expiresAt > Date.now()) {
+        tools.append(el('span',(lock.owner || 'Another editor')+' is editing · '+time(lock.expiresAt)));
+      } else if (state.initialised) {
+        tools.append(button('Start editing',()=>call('acquire',{version,revision}),'primary'));
+      } else {
+        if (state.staff.length) tools.append(button('Start blank',()=>
+          call('acquire',{version,revision,blank:true}),'primary'));
+        if (state.lessons.length) tools.append(button('Copy these lessons once',()=>
+          call('acquire',{version,revision,copyLessons:true})));
+        if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
+        if (!state.staff.length && !state.copies?.length)
+          host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
+      }
+      host.append(el('p',state.initialised ?
+        'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
+        'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint'));
+      if (conflict) {
+        host.append(el('p','The online plan changed. Compare it with your unsaved edits.','ops-warning'));
+        comparison(host,state.lessons,pending.lessons,names,'Online versus your draft');
+        if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
+          'Replace the local view with your draft. Check every difference before saving over version '+version+'.',
+          ()=>{ undo=[]; redo=[]; put(pending.lessons); })));
+      }
+      if (pending) tools.append(button('Discard edits',()=>ask('Discard edits',
+        'Remove the unsaved changes for '+date+' from this tab?',()=>{clearDraft();tell('');draw();})));
+    }
+    const editing = mine() && !conflict;
+    const lessons = conflict ? state.lessons : current();
+    if (state.initialised && lessons.length)
+      tools.append(exportButton(lessons,changed() && !conflict));
+    const editCard = item=>editLesson(dialog,lessons,names,item,edit);
+    if (editing) {
+      const actions = el('div',null,'toolbar');
+      const step = (name,from,to)=>{
+        const control = button(name,()=>{to.push(current());put(from.pop());});
+        control.disabled = !from.length;
+        return control;
+      };
+      actions.append(button('Add lesson',()=>editCard()),step('Undo',undo,redo),step('Redo',redo,undo));
+      if (changed() || !version) {
+        if (checked) actions.append(button('Save draft',
+          ()=>call('save',{...guarded(),lessons:checked}),'primary'));
+        else actions.append(button('Preview draft',()=>call('validate',{...guarded(),lessons}),'primary'));
+      } else if (state.canConfirm && confirmedVersion !== version) {
+        actions.append(button('Confirm plan',()=>ask('Confirm plan',
+          'Confirm saved version '+version+' for '+date+'? The duty team applies it separately.',
+          ()=>call('confirm',guarded())),'primary'));
+      } else if (state.canApply && !state.blocked && confirmedVersion === version && appliedVersion !== version) {
+        if (revision !== ctx.revision)
+          actions.append(el('span','Refresh Roster before applying this version.'));
+        else actions.append(button('Apply to Roster',()=>applyPlan(names),'primary'));
+      }
+      host.append(actions);
+    }
+    const tabs = el('div',null,'subnav');
+    const choices = ['Teachers','Classes'];
+    if (state.canEdit && state.initialised) choices.push('Changes','History');
+    if (!choices.includes(view.tab)) view.tab = 'Teachers';
+    for (const tab of choices) {
+      const b = button(tab,()=>{
+        Object.assign(view,{tab,query:'',offset:0});
+        restore = null;
+        draw();
+      });
+      if (tab === view.tab) b.setAttribute('aria-current','page');
+      tabs.append(b);
+    }
+    host.append(tabs);
+    if (view.tab === 'Changes') {
+      const proposed = checked || lessons;
+      if (changed()) comparison(host,state.lessons,proposed,names,'Changes to the saved plan');
+      comparison(host,state.startLessons,proposed,names,'Changes since day start');
+      if (state.canApply) {
+        const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+        comparison(host,state.operational,proposed,labels,'Changes to Roster');
+      }
+    } else if (view.tab === 'History') {
+      if (!state.history.length) host.append(el('p','No versions saved.'));
+      else {
+        if (restore) {
+          const targetVersion = restore.version;
+          comparison(host,state.lessons,restore.lessons,names,'Restore version '+targetVersion);
+          host.append(button('Restore as draft',()=>ask('Restore as draft',
+            'Copy version '+targetVersion+' to a new draft? The current Roster stays in place.',
+            ()=>call('revert',{...guarded(),targetVersion})),'primary'));
+        }
+        const body = table(host,['Version','Change','Saved by','Singapore time','Review'],'Plan history');
+        const history=state.history.some(item=>item.version===0) ? state.history :
+          [...state.history,{version:0,kind:'Day start'}];
+        for (const entry of history) {
+          const row = body.insertRow();
+          for (const value of [entry.version,entry.kind,entry.by,entry.at ? time(entry.at) : '']) row.append(el('td',value));
+          const cell = row.insertCell();
+          if (entry.version === version) cell.textContent = 'Current';
+          else if (editing && !changed()) cell.append(button('Review v'+entry.version,()=>
+            call('preview',{...guarded(),targetVersion:entry.version})));
+        }
+      }
+    } else grid(host,lessons,names,view,editing ? editCard : null);
+  }
+  const warn = event=>{
+    if (!cache.size) return;
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  window.addEventListener('beforeunload',warn);
+  call('read');
+  return ()=>{
+    active = false;
+    window.removeEventListener('beforeunload',warn);
+    const old = token;
+    stopLock();
+    currentDialog?.close();
+    release(old);
+  };
+}

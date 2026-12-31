@@ -28,10 +28,18 @@ export function staplerSnapshot(day, ctx = {}) {
       'given',
       'entitlement',
       'annual',
+      'employmentCapRequired',
+      'actualWeeklyCap',
+      'actualWeeklyOccupied',
       'baseline',
       'rotation',
     ]),
   }));
+  function demandKey(demandId) {
+    if (/^recess:[a-z0-9]{1,60}:\d+$/.test(demandId)) return demandId;
+    const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
+    return lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher));
+  }
   const fresh = {
     date,
     started: day.started,
@@ -48,15 +56,24 @@ export function staplerSnapshot(day, ctx = {}) {
       periods: a.periods,
       note: '',
     })),
-    assignments: day.assignments.map(({ demandId, staffId, origin }) => {
-      const [, lesson, n, teacher] = demandId.match(/^(.*)_(\d+):(.+)$/);
-      return {
-        demandId:
-          lessons.get(lesson) + '_' + n + ':' + (teacher === 'shared' ? 'shared' : ids.get(teacher)),
-        staffId: ids.get(staffId),
-        origin,
-      };
-    }),
+    assignments: day.assignments.map(({ demandId, staffId, origin, protected: fixed, charge }) => ({
+      demandId: demandKey(demandId),
+      staffId: ids.get(staffId),
+      origin,
+      ...(fixed ? { protected: true } : {}),
+      ...(charge === 0 ? { charge: 0, overrideReason: 'Combined' } : {}),
+    })),
+    ...(day.manualNoCover?.length ? { manualNoCover: day.manualNoCover.map(demandKey) } : {}),
+    ...(day.peerReservations?.length ? { peerReservations: day.peerReservations.map(r => ({
+      staffId: ids.get(r.staffId), periods: r.periods, status: 'pending',
+    })) } : {}),
+    ...(day.formClasses ? { formClasses: day.formClasses.map(c => fields(c, ['name','className','level'])) } : {}),
+    ...(day.recess ? { recess: {
+      baseName: day.recess.baseName,
+      activations: day.recess.activations.filter(a => a.from <= date && date <= a.to)
+        .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
+    }} : {}),
+    ...(day.schoolDay === false ? { schoolDay: false } : {}),
   };
   schedule(fresh);
   const data = { days: { [date]: fresh }, runs: [], policy: fresh.policy };
@@ -69,7 +86,8 @@ export function staplerSnapshot(day, ctx = {}) {
     const monday = new Date(date);
     monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
     for (const [key, counts] of Object.entries(source.weeklyGivenByDate || {})) {
-      if (key < monday.toISOString().slice(0, 10) || key >= date) continue;
+      if (key < monday.toISOString().slice(0, 10) || key === date ||
+          Date.parse(key) >= monday.getTime()+7*86400000) continue;
       weeklyGivenByDate[key] =
         counts &&
         Object.fromEntries(
@@ -95,6 +113,7 @@ export function staplerSnapshot(day, ctx = {}) {
             'other',
             'offload',
             'cap',
+            'capWorkload',
             'employment',
             'employmentTags',
             'specialists',
@@ -123,8 +142,8 @@ export function downloadStapler(ctx, day, canInclude) {
   selection.onchange = () => {
     const original = selection.value === 'original';
     info.textContent = original
-      ? 'Start a blank plan, import an Excel timetable or open a STAPLER JSON file. Compare baseline shows differences without saving a link.'
-      : 'Use V2 allocation and manual overrides offline. Compare a V2 Excel timetable or JSON backup without saving a link. Save an HTML copy to keep your plan.';
+      ? 'Plan one date. Start blank, copy a day from aSc or open saved STAPLER JSON. Save each date separately. Compare baseline leaves the plan unchanged.'
+      : 'Use V2 allocation and manual overrides offline. Import aSc into an empty date. Excel exports one day. Save an HTML copy to keep your work.';
     if (include) include.parentElement.hidden = original;
     privacy.hidden = original || !include;
   };

@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { Suite } from '../server/suite.mjs';
+import { readRoster } from '../server/suite-roster-storage.mjs';
+import { startWeek } from '../public/roster-baselines.js';
+
+function fixture(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql={exec(query,...args){
+    const result=db.prepare(query).all(...args);
+    result.toArray=()=>result.slice();
+    return result;
+  }};
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  const staff={role:'user',email:'staff@gsps.edu.sg'};
+  const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  function publish(revision,ttbName,staffId='teacher') {
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({
+      revision,teachers:[{id:'T',staffId,ttbName,status:'Deploy'}],
+    }));
+  }
+  publish(3,'School name');
+  const list=(user=admin)=>suite.run('roster','saved-baselines',user,{action:'list',expectedActor:user.email}).items;
+  const save=(data,revision=1,user=admin)=>{
+    db.exec('BEGIN');
+    try {
+      const r=suite.run('roster','save',user,{expectedActor:user.email,revision,data});
+      db.exec('COMMIT');
+      return r;
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  };
+  const date='2027-01-08', through='2027-01-11';
+  const days=[date,through].map((date,i)=>({date,week:i?'even':'odd',lessons:[
+    {id:'asc_0_1',subject:i?'EL':'Math',periods:'1',className:'1A',teachers:['teacher']},
+  ]}));
+  const original={deployRevision:3,importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
+  const reuse=id=>({deployRevision:3,reuseBaseline:{id,date:'2027-01-22',through:'2027-01-25',week:'odd',
+    links:[{date:'2027-01-22',source:date},{date:'2027-01-25',source:through}]}});
+  return {staff,list,save,sql,publish,original,reuse,db};
+}
+
+test('An administrator reuses the original timetable with current Deploy names and no operational edits',t=>{
+  const {staff,list,save,sql,publish,original,reuse}=fixture(t);
+  assert.deepEqual(list(),[]);
+  save(original,0);
+  const [pattern]=list();
+  assert.deepEqual(pattern.sources.map(r=>r.week),['odd','even']);
+  assert.equal(startWeek(pattern,'2027-01-15'),'even');
+  assert.equal(startWeek(pattern,'2027-01-22'),'odd');
+  assert.equal(startWeek({...pattern,week:'single'},'2027-01-15'),'single');
+  assert(!JSON.stringify(pattern).includes('School name'));
+  const command=reuse(pattern.id);
+  assert.throws(()=>list(staff),{status:403});
+  assert.throws(()=>save(command,1,staff),{status:403});
+  assert.throws(()=>save(command,0),{status:409});
+  publish(4,'Updated name');
+  assert.throws(()=>save(command),/Deploy changed/);
+  command.deployRevision=4;
+  const before=readRoster(sql);
+  assert.equal(save(command).revision,2);
+  const after=readRoster(sql);
+  assert.deepEqual(after.days['2027-01-08'],before.days['2027-01-08']);
+  assert.equal(after.days['2027-01-22'].staff[0].name,'Updated name');
+  assert.equal(after.days['2027-01-22'].lessons[0].subject,'Math');
+  assert.equal(after.days['2027-01-25'].lessons[0].subject,'EL');
+  assert.deepEqual(after.days['2027-01-25'].assignments,[]);
+  assert.equal(list().length,1);
+  assert.throws(()=>save(command,2),/unused date/);
+  assert.match(sql.exec('SELECT action FROM suite_history WHERE revision=2')[0].action,/Reused timetable.*2027-01-22, 2027-01-25/);
+});
+
+test('Reuse rejects unmatched weekdays, wrong weeks, extra operations, a removed teacher and duplicate dates',t=>{
+  const {list,save,sql,publish,original,reuse}=fixture(t);
+  save(original,0);
+  const [pattern]=list();
+  const command=reuse(pattern.id);
+  const submit=patch=>save({...command,reuseBaseline:{...command.reuseBaseline,...patch}});
+  const [first,second]=command.reuseBaseline.links;
+  assert.throws(()=>submit({links:[]}),/Review/);
+  assert.throws(()=>submit({week:'even'}),/matching/);
+  assert.throws(()=>submit({links:[first,first]}),/duplicate/);
+  assert.throws(()=>submit({links:[{...first,source:second.source}]}),/matching/);
+  assert.throws(()=>submit({date:'2027-01-21',links:[{...first,date:'2027-01-21'}]}),/matching/);
+  assert.throws(()=>submit({date:'2027-02-31'}));
+  assert.throws(()=>save({...command,days:{}}),/Review/);
+  publish(4,'Replacement','new-teacher');
+  assert.throws(()=>save({...command,deployRevision:4}),/published Deploy/);
+  assert.equal(Object.keys(readRoster(sql).days).length,2);
+});
+
+test('Failed imports leave no template. An omitted first week still alternates for single day reuse',t=>{
+  const {list,save,sql,original,reuse,db}=fixture(t);
+  list();
+  db.exec("CREATE TRIGGER stop BEFORE INSERT ON roster_baseline_parts BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  assert.throws(()=>save(original,0),/interrupted/);
+  db.exec('DROP TRIGGER stop');
+  assert.deepEqual(list(),[]);
+  assert.deepEqual(readRoster(sql),{});
+  save(original,0);
+  const command=reuse(list()[0].id);
+  command.reuseBaseline.links.shift();
+  save(command);
+  assert.equal(readRoster(sql).days['2027-01-22'],undefined);
+  assert.equal(readRoster(sql).days['2027-01-25'].lessons[0].subject,'EL');
+  const next=reuse(list()[0].id);
+  next.reuseBaseline.through=next.reuseBaseline.date;
+  next.reuseBaseline.links.pop();
+  assert.equal(save(next,2).revision,3);
+});

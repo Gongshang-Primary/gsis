@@ -157,9 +157,9 @@ function compareRows(name, cols, rows, matrix) {
   preview.show();
 }
 
-export function excelExport({ name, rows, columns, sheet, rowIds = false }) {
+export function excelExport({ name, rows, columns, sheet, rowIds = false, exportLabel = 'Export Excel' }) {
   const cols = columns.filter((c) => c.value);
-  return button('Export Excel', () => {
+  return button(exportLabel, () => {
     const m = modal(name + ' · Export Excel');
     function exportChoice(label, visible, blank = false) {
       m.add(
@@ -308,4 +308,4 @@ export function excelButtons({
   return controls;
 }
 
-export { read as readWorkbook };
+export { read as readWorkbook, excel as excelLibrary };

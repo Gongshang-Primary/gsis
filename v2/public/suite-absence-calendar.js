@@ -2,6 +2,7 @@ import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap, periodEnd } from './absence-periods.js';
 import { previewRelief } from './roster-confirm.js';
+import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
 
 const dateText = (date) =>
@@ -103,21 +104,82 @@ function dateField(date, label, min = '2000-01-01') {
   return input;
 }
 
+const timeLabel = row => row.periods?.length
+  ? row.periods.map(p => 'P' + p).join(', ')
+  : row.start ? row.start + ' to ' + row.end : 'All day';
+
+// A merge is one reviewed edit to one authorised record. Never split a range
+// or turn a mixture of clock times and periods into an all-day absence.
+export function reviewAbsence(entries, input, starts) {
+  const alias = input.alias.trim().toLowerCase();
+  const target = alias.includes('@') ? alias : alias + '@gsps.edu.sg';
+  const until = input.until || input.date;
+  const conflicts = entries.filter(row => row.date >= input.date && row.date <= until &&
+    row.email === target && row.id !== input.id &&
+    (starts || !row.periods) && absenceOverlap(row, input, starts));
+  const old = conflicts[0];
+  if (conflicts.length !== 1 || input.id || until !== input.date || old.typeId !== input.typeId ||
+    !!old.periods !== !!input.periods) return { conflicts };
+  let duplicate, merge;
+  if (old.periods) {
+    duplicate = old.periods.length === input.periods.length && input.periods.every(p => old.periods.includes(p));
+    if (input.periods.some(p => !old.periods.includes(p)))
+      merge = { ...input, id:old.id, periods:[...new Set([...old.periods,...input.periods])].sort((a,b)=>a-b) };
+  } else {
+    duplicate = (old.start || '') === input.start && (old.end || '') === input.end;
+    if (old.start && (!input.start || input.start < old.start || input.end > old.end))
+      merge = { ...input, id:old.id, start:input.start < old.start ? input.start : old.start,
+        end:!input.end || input.end > old.end ? input.end : old.end };
+  }
+  return {conflicts,duplicate,merge};
+}
+
+// Keep the original command only in memory. reporter() owns the request ID.
+// Changing a form must never silently replace a save of unknown outcome.
+export function reportSubmitter(ctx) {
+  let original;
+  async function send() {
+    try {
+      await ctx.save({ absenceEntry: original });
+      original = undefined;
+    } catch (err) {
+      if (err.status && err.status < 500) {
+        original = undefined;
+        throw err;
+      }
+      throw Error('Save unconfirmed. Retry the same report to check its receipt.');
+    }
+  }
+  return {
+    pending: () => !!original,
+    async save(input) {
+      if (original) throw Error('Retry the same report before changing it.');
+      original = structuredClone(input);
+      await send();
+    },
+    async retry() {
+      if (!original) throw Error('No pending report.');
+      await send();
+    },
+  };
+}
+
 // v0.9's record table, with V2's existing Excel writer and scoped data.
-function records(container, name, rows, columns, { school, actions, remove }) {
+function records(container, name, rows, columns, { school, actions, remove, view = {} }) {
   const panel = el('section', null, 'ops-table-panel');
   const tools = el('div', null, 'ops-toolbar'),
     search = el('input');
   search.type = 'search';
   search.placeholder = 'Search entries';
+  search.value = view.search || '';
   const searchField = field('Search', search);
   searchField.className = 'ops-search';
-  const filters = {},
+  const filters = view.filters || {},
     selected = new Set();
-  let page = 0,
-    size = school ? 50 : 15,
-    sort = columns[0],
-    direction = 1,
+  let page = view.page || 0,
+    size = view.size || (school ? 50 : 15),
+    sort = columns.find(c => c.label === view.sort) || columns[0],
+    direction = view.direction || 1,
     found = [];
   const exportButton = excelExport({
     name,
@@ -129,7 +191,7 @@ function records(container, name, rows, columns, { school, actions, remove }) {
   exportButton.className = 'primary';
   tools.append(exportButton);
   if (school && actions) {
-    const sizes = pick('Entries per page', ['50', '100', '150', '200'], '50', (value) => {
+    const sizes = pick('Entries per page', ['50', '100', '150', '200'], String(size), (value) => {
       size = Number(value);
       page = 0;
       draw();
@@ -180,12 +242,13 @@ function records(container, name, rows, columns, { school, actions, remove }) {
       const input = el('input');
       input.type = 'search';
       input.placeholder = 'Filter';
+      input.value = filters[column.label] || '';
       input.setAttribute('aria-label', 'Filter ' + column.label);
       const cell = el('th');
       cell.append(input);
       filterRow.append(cell);
       input.oninput = () => {
-        filters[column.label] = input.value.toLowerCase();
+        filters[column.label] = input.value;
         reset();
       };
     }
@@ -237,12 +300,15 @@ function records(container, name, rows, columns, { school, actions, remove }) {
           c
             .value(row)
             .toLowerCase()
-            .includes(filters[c.label] || ''),
+            .includes((filters[c.label] || '').toLowerCase()),
         ) &&
         (!query || columns.some((c) => c.value(row).toLowerCase().includes(query))),
     );
     const key = (row) => sort.sortValue?.(row) ?? sort.value(row);
     found.sort((a, b) => direction * key(a).localeCompare(key(b), 'en', { numeric: true }));
+    page = Math.min(page, Math.max(0, Math.ceil(found.length / size) - 1));
+    // Keep view preferences only. Never keep old report rows or selected IDs.
+    Object.assign(view, { page, size, sort: sort.label, direction, search: search.value, filters });
     const start = page * size;
     body.replaceChildren();
     for (const [i, row] of found.slice(start, start + size).entries()) {
@@ -284,9 +350,10 @@ function records(container, name, rows, columns, { school, actions, remove }) {
     update();
   }
   draw();
+  return () => selected.size > 0 || !!panel.querySelector('details[open]');
 }
 
-function periodPicker(starts, draft, changed) {
+function periodPicker(starts, draft, changed, type) {
   const node = el('div'),
     actions = el('div', null, 'ops-actions'),
     tiles = el('div', null, 'ops-periods'),
@@ -295,6 +362,7 @@ function periodPicker(starts, draft, changed) {
   tiles.setAttribute('aria-label', 'Periods');
   status.setAttribute('aria-live', 'polite');
   const periods = Object.keys(starts).map(Number).sort((a, b) => a - b);
+  const allowed = typePeriods(type, starts);
   const buttons = periods.map((p) => {
     const start = starts[p],
       end = periodEnd(p, starts);
@@ -305,6 +373,7 @@ function periodPicker(starts, draft, changed) {
       update(periods.filter((n) => selected.has(n)));
     }, 'ops-period');
     tile.dataset.period = p;
+    tile.disabled = !allowed.includes(p);
     tile.setAttribute('aria-label', 'Period ' + p + ', ' + start + ' to ' + end);
     const times = el('small', start);
     times.append(el('br'), end);
@@ -319,17 +388,43 @@ function periodPicker(starts, draft, changed) {
       tile.classList.toggle('selected', pressed);
       tile.setAttribute('aria-pressed', String(pressed));
     });
-    status.textContent = selection.length + ' of ' + periods.length + ' selected';
+    status.textContent = selection.length + ' of ' + allowed.length + ' selected';
     changed?.();
   }
   actions.append(
-    button('Select All', () => update(periods), 'primary'),
+    ...(type?.allowSelectAll === false ? [] : [button('Select All', () => update(allowed), 'primary')]),
     button('Clear periods', () => update([])),
     status,
   );
-  update(draft.periods || []);
+  update((draft.periods || []).filter(p => allowed.includes(p)));
   node.append(el('h3', 'Periods and timings'), actions, tiles,
     el('p', 'Select every period you are unavailable, including free periods. Times are Singapore time.', 'hint'));
+  return node;
+}
+
+function typePicker(types, starts, draft, changed) {
+  const node = el('div');
+  const info = el('p', null, 'hint');
+  const picker = el('div');
+  const choices = [['', 'Choose a type'], ...types.map(t => [t.id,t.label])];
+  const input = pick('Absence type', choices, draft.typeId || '', refresh);
+  input.required = true;
+  function refresh(id) {
+    draft.typeId = id;
+    const type = types.find(t => t.id === id);
+    const notes = [];
+    if (type?.todayOnly) notes.push('Today only');
+    if (type?.afterMinutes != null) {
+      const n = type.afterMinutes;
+      notes.push('Submit from ' + String(Math.floor(n / 60)).padStart(2,'0') + ':' +
+        String(n % 60).padStart(2,'0') + ' Singapore time');
+    }
+    info.textContent = notes.join(' · ');
+    info.hidden = !notes.length;
+    if (starts) picker.replaceChildren(periodPicker(starts, draft, changed, type));
+  }
+  refresh(input.value);
+  node.append(field('Absence type',input),info,picker);
   return node;
 }
 
@@ -368,7 +463,7 @@ function clockPicker(draft) {
   return times;
 }
 
-export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}) {
+export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}, view = {}) {
   const mine = tab === 'Mine',
     report = tab === 'Report';
   const school = !mine && !report;
@@ -382,9 +477,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     .filter((r) => mine || (r.date >= date && r.date <= until))
     .map((r) => ({
       ...r,
-      time: r.periods?.length
-        ? r.periods.map((p) => 'P' + p).join(', ')
-        : r.start ? r.start + ' to ' + r.end : 'All day',
+      time: timeLabel(r),
     }))
     .sort(
       (a, b) =>
@@ -407,6 +500,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   ctx.status(title);
   const refresh = () => select(date, school ? { until } : {});
   const starts = ctx.periodStarts;
+  const types = ctx.data.absenceTypes || [];
   const missingPeriods = 'Select at least one period.';
   const calendarOnly = 'Timetable cover stays separate. Use Shorten or cancel to release confirmed periods.';
   function review(row) {
@@ -445,8 +539,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
     const selection = starts && (!row || row.periods) ? { periods: row?.periods } : null;
+    const choice = selection || {};
+    if (types.length && row?.typeId) choice.typeId = row.typeId;
     const dateManager = row ? canManage(row.date) : manage;
     const initial = row || { email: manage ? '' : email, date };
+    const command = reportSubmitter(ctx);
     const inputs = form(
       row ? 'Edit absence' : 'Record absence',
       [
@@ -465,13 +562,27 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       { ...initial, alias: initial.email.split('@')[0] },
       async (values) => {
         if (selection && !selection.periods.length) throw Error(missingPeriods);
-        await ctx.save({ absenceEntry: { ...values, ...selection, ...(row ? { id: row.id } : {}) } });
+        const input = { ...values, ...choice, ...(row ? { id: row.id } : {}) };
+        if (!command.pending()) validateAbsenceType(types, input, starts);
+        const modalForm = inputs.date.form;
+        try {
+          if (command.pending()) await command.retry();
+          else await command.save(input);
+        } finally {
+          for (const child of modalForm.children)
+            if (!child.classList.contains('buttons') && !child.classList.contains('error'))
+              child.inert = command.pending();
+          const send = modalForm.querySelector('.buttons button:last-child');
+          if (send) send.textContent = command.pending() ? 'Retry same report' : 'Save absence';
+        }
         select(values.date);
         ctx.status('Absence saved in Roster · ' + values.date);
       },
       'Save absence',
     );
-    if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
+    if (types.length)
+      inputs.date.closest('label').after(typePicker(types, selection ? starts : null, choice));
+    else if (selection) inputs.date.closest('label').after(periodPicker(starts, selection));
     if (row) inputs.alias.closest('label').after(el('p', calendarOnly, 'hint'));
     inputs.alias.autocapitalize = 'none';
     inputs.alias.spellcheck = false;
@@ -484,17 +595,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
     confirmAction(label, detail + ' ' + calendarOnly, label, async () => {
-      const count = targets.length;
-      try {
-        while (targets.length) {
-          await ctx.save({ absenceEntry: { id: targets[0].id, cancel: true } });
-          targets.shift();
-        }
-      } catch (err) {
-        if (targets.length === count) throw err;
-        refresh();
-        throw Error(count - targets.length + ' deleted. ' + targets.length + ' remaining. ' + err.message);
-      }
+      const saved = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
+      for (const {time,...row} of targets)
+        if (JSON.stringify(saved.get(row.id)) !== JSON.stringify(row))
+          throw Error('A selected absence changed. Refresh and review the selection.');
+      const absenceEntry = targets.length === 1
+        ? {id:targets[0].id,cancel:true}
+        : {ids:targets.map(row=>row.id),cancel:true};
+      await ctx.save({absenceEntry});
       refresh();
       ctx.status('Absence cancelled');
     });
@@ -503,6 +611,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const columns = [
     dateColumn,
     ...(mine ? [] : [{ label: 'Absentee', value: (r) => r.email }]),
+    ...(types.length || rows.some(r => r.typeLabel) ? [{ label: 'Type', value: (r) => r.typeLabel || '' }] : []),
     { label: 'Absent for', value: (r) => r.time },
     { label: 'Reported by', value: (r) => r.by },
     {
@@ -538,7 +647,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     menu.append(summary, choices);
     return menu;
   }
-  if (mine) return records(body, 'My reported absences', rows, columns, { actions, remove: cancel });
+  if (mine) {
+    ui.reportsBusy = records(body, 'My reported absences', rows, columns, { actions, remove: cancel, view });
+    return;
+  }
   if (school) {
     labels.append(el('p', 'Gongshang Primary School', 'ops-school-name'));
     head.append(el('span', 'SMC', 'access-label'));
@@ -567,9 +679,12 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     body.append(card);
     const teachers = button('Absent Teachers', () => show(false)),
       relief = button('Relief Assignments', () => show(true));
+    let busy;
+    ui.reportsBusy = () => view.assignments || start.value !== date || end.value !== until || busy?.();
     for (const tabButton of [teachers, relief]) tabButton.setAttribute('role', 'tab');
     tabs.append(teachers, relief);
     function show(assignments) {
+      view.assignments = assignments;
       const active = assignments ? relief : teachers;
       for (const b of [teachers, relief]) {
         b.setAttribute('aria-selected', String(b === active));
@@ -598,14 +713,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
               ['venue', 'Venue'],
             ].map(([key, label]) => ({ label, value: (r) => String(r[key] ?? '') })),
           ],
-          { school },
+          { school, view: view.relief ??= {} },
         );
       } else {
-        records(area, title, rows, columns, { school, actions, remove: cancel });
+        busy = records(area, title, rows, columns, { school, actions, remove: cancel, view });
         area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
     }
-    show(false);
+    show(!!view.assignments);
     return;
   }
   const entry = el('form');
@@ -641,14 +756,18 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const hint = el('p', 'Times are Singapore time.', 'hint');
   const notice = el('p', 'Roster only. Arrange relief separately.', 'banner');
   entry.append(top, el('hr'));
-  if (starts) entry.append(periodPicker(starts, draft, () => { error.textContent = ''; }));
-  else entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
-  entry.append(notice, error, submitRow);
+  const choices = el('div', null, 'ops-actions');
+  const clearError = () => { error.textContent = ''; choices.replaceChildren(); };
+  if (types.length) entry.append(typePicker(types, starts, draft, clearError));
+  else if (starts) entry.append(periodPicker(starts, draft, clearError));
+  if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
+  entry.append(notice, error, choices, submitRow);
   body.append(entry);
   if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
     error.textContent = 'You can only report your own absence on this date.';
   }
   entry.oninput = () => {
+    clearError();
     Object.assign(draft, { alias: alias.value, to: to.value });
   };
   function selectStart(value) {
@@ -661,9 +780,65 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   to.onchange = () => {
     endHint.textContent = to.value ? dateText(to.value) : '';
   };
+  const command = reportSubmitter(ctx);
+  async function commit(input) {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    entry.inert = true;
+    try {
+      if (command.pending()) await command.retry();
+      else await command.save(input);
+      if (entry.isConnected) select(date);
+      ctx.status('Absence saved · ' + date + (to.value > date ? ' to ' + to.value : ''));
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      for (const node of entry.children)
+        if (node !== error && node !== submitRow) node.inert = command.pending();
+      entry.inert = false;
+      submit.disabled = false;
+      submit.textContent = command.pending() ? 'Retry same report' : 'Save absence';
+    }
+  }
+  function resolveOverlap(plan) {
+    const { conflicts, merge, duplicate } = plan;
+    const saved = conflicts[0];
+    error.textContent = 'An absence already covers this time on ' + dateText(saved.date) + '. ' +
+      (duplicate ? 'This report is already saved.' : 'No changes saved.');
+    choices.replaceChildren();
+    for (const row of conflicts) {
+      const line = el('div', null, 'ops-actions');
+      line.append(el('strong', row.date + ' · ' + timeLabel(row)),
+        button('Edit existing', () => edit(row)));
+      choices.append(line);
+    }
+    choices.append(button('Keep existing', () => {
+      select(date);
+      ctx.status('Existing report kept. No changes saved.');
+    }), button('Edit new report', () => { clearError(); from.focus(); }));
+    if (!merge) return;
+    const preview = el('div', null, 'ops-actions');
+    preview.append(el('span', 'Merged report · ' + timeLabel(merge)), button('Merge into existing', () => {
+      const current = ctx.data.absenceCalendar?.find(r => r.id === saved.id);
+      if (JSON.stringify(current) !== JSON.stringify(saved)) {
+        error.textContent = 'This absence changed. Refresh before merging.';
+        return;
+      }
+      try {
+        validateAbsenceType(types,merge,starts);
+      } catch (err) {
+        error.textContent = err.message;
+        return;
+      }
+      commit(merge);
+    }, 'primary'));
+    choices.append(preview);
+  }
   entry.onsubmit = async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
+    if (command.pending()) return commit();
+    clearError();
     const who = alias.value.trim().toLowerCase(),
       target = who.includes('@') ? who : who + '@gsps.edu.sg';
     if (starts && !draft.periods.length) {
@@ -672,6 +847,15 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const values = starts ? { periods: draft.periods }
       : draft.mode === 'Time range' ? { start: draft.start, end: draft.end } : { start: '', end: '' };
+    if (types.length) {
+      values.typeId = draft.typeId;
+      try {
+        validateAbsenceType(types, { ...values, date, until: to.value }, starts);
+      } catch (err) {
+        error.textContent = err.message;
+        return;
+      }
+    }
     if (to.value > plusDays(date, 365)) {
       error.textContent = 'Report up to 366 calendar days at a time.';
       return;
@@ -684,35 +868,16 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       }
       dates.push(d);
     }
-    const days = new Set(dates);
-    const overlap = entries.find(
-      (r) =>
-        days.has(r.date) &&
-        r.email === target &&
-        (starts || !r.periods) && absenceOverlap(r, values, starts),
-    );
-    if (overlap) {
-      error.textContent = 'An absence already covers this time on ' + dateText(overlap.date) + '.';
-      return;
-    }
+    const range = dates.length > 1 ? { until: to.value } : {};
+    const input = { alias: who, date, ...values, ...range };
+    const plan = reviewAbsence(entries, input, starts);
+    if (plan.conflicts.length) return resolveOverlap(plan);
     if (
       dates.length > 1 &&
       !window.confirm('Save ' + dates.length + ' calendar days, including weekends, for ' + target + '?')
     )
       return;
-    entry.inert = true;
-    submit.disabled = true;
-    try {
-      const range = dates.length > 1 ? { until: to.value } : {};
-      await ctx.save({ absenceEntry: { alias: who, date, ...values, ...range } });
-      if (entry.isConnected) select(date);
-      ctx.status('Absence saved · ' + date + (dates.length > 1 ? ' to ' + to.value : ''));
-    } catch (err) {
-      error.textContent = err.message;
-    } finally {
-      entry.inert = false;
-      submit.disabled = false;
-    }
+    return commit(input);
   };
   const month = date.slice(0, 7);
   const first = month + '-01';

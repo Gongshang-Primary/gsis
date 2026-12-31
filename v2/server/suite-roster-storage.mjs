@@ -1,3 +1,4 @@
+import { indexedCalendar, persistCalendar } from './roster-report-store.mjs';
 // Cloudflare SQLite limits individual records. Keep each date, publication and run
 // independent so appending a day never shifts historical rows. The caller's
 // storage.transactionSync covers revision checks, chunks, manifest and audit.
@@ -7,35 +8,85 @@ function setup(sql) {
     'CREATE TABLE IF NOT EXISTS suite_roster_data (part TEXT NOT NULL, seq INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(part,seq))',
   );
 }
-function stored(sql) {
-  setup(sql);
-  const records = new Map();
+function readChunks(sql, records, names) {
+  const where = names ? ' WHERE part IN (' + names.map(() => '?').join(',') + ')' : '';
   for (const { part, seq, content } of sql.exec(
-    'SELECT part,seq,content FROM suite_roster_data ORDER BY part,seq',
+    'SELECT part,seq,content FROM suite_roster_data' + where + ' ORDER BY part,seq', ...(names || []),
   )) {
     if (!records.has(part)) records.set(part, []);
     const row = records.get(part);
     if (row.length !== seq) throw Error('Missing Roster chunk.');
     row.push(content);
   }
+}
+function stored(sql) {
+  setup(sql);
+  const records = new Map();
+  readChunks(sql, records);
   return records;
 }
-export function readRoster(sql) {
-  const records = stored(sql);
+// Reuse raw chunks only in the same synchronous transaction, never across requests.
+const originals = new WeakMap();
+export function readRoster(sql, reader = null) {
+  const scoped = reader && reader.role !== 'admin';
+  const records = scoped ? new Map() : stored(sql);
+  if (scoped) {
+    setup(sql);
+    readChunks(sql, records, ['index']);
+  }
   if (!records.size) return {};
   function get(key) {
     const row = records.get(key);
     if (!row) throw Error('Incomplete Roster storage.');
     return JSON.parse(row.join(''));
   }
-  const { days, published, runs, archive, other } = get('index');
-  return {
+  const index = get('index');
+  const { noticeIndex, other } = index;
+  let { days, published, runs, archive } = index;
+  if (scoped) {
+    // This is an I/O projection, not a grant. The normal permission checks
+    // still apply to every result. Older manifests must not hide any evidence.
+    const duty = (date) => other.onDuty?.[date]?.includes(reader.email);
+    const visible = (date) => other.visibility?.[date] === true;
+    const officer = Object.keys(other.onDuty || {}).some(duty);
+    if (reader.role === 'user' && Array.isArray(noticeIndex?.absenceDates)) {
+      // Staff need their timetable releases, peer requests and instructions
+      // even when those dates are not assigned to them as duty officers.
+      const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+      const dates = new Set(noticeIndex.absenceDates.filter((date) => date >= today));
+      for (const r of other.exchange?.requests || []) if (r.date >= today) dates.add(r.date);
+      // Published instructions can still refer to past lessons.
+      for (const n of other.exchange?.notes || []) if (visible(n.date)) dates.add(n.date);
+      days = days.filter((date) => dates.has(date) || duty(date));
+    }
+    // Managers need all timetable dates for missing duty warnings. Any duty
+    // officer also needs hidden publication dates as "unknown" in weekly R.
+    if (!officer && reader.role === 'user') published = published.filter(visible);
+    if (archive && noticeIndex?.archiveDates?.length === archive.length)
+      archive = archive.filter((id, i) => visible(noticeIndex.archiveDates[i]) || duty(noticeIndex.archiveDates[i]));
+    if (!officer) runs = [];
+    else if (noticeIndex?.runs?.length === runs.length)
+      runs = runs.filter((id, i) => duty(noticeIndex.runs[i].date));
+    const parts = [
+      ...days.map((date) => 'day/' + date),
+      ...published.map((date) => 'publish/' + date),
+      ...runs.map((id) => 'run/' + id),
+      ...(archive || []).map((id) => 'snapshot/' + id),
+    ];
+    // Keep each indexed lookup within the Worker SQL bind limit.
+    for (let i = 0; i < parts.length; i += 80) readChunks(sql, records, parts.slice(i, i + 80));
+  }
+  const reports = indexedCalendar(sql,index,reader);
+  const result = {
     ...other,
+    ...(reports ? {absenceCalendar:reports} : {}),
     ...(archive ? { archive: archive.map((id) => get('snapshot/' + id)) } : {}),
     days: Object.fromEntries(days.map((date) => [date, get('day/' + date)])),
     published: Object.fromEntries(published.map((date) => [date, get('publish/' + date)])),
     runs: runs.map((id) => get('run/' + id)),
   };
+  if (!scoped) originals.set(result, records);
+  return result;
 }
 function writer(sql, records) {
   return (part, value) => {
@@ -62,8 +113,9 @@ function writer(sql, records) {
   };
 }
 
-export function writeRoster(sql, data) {
-  const records = stored(sql);
+export function writeRoster(sql, data, source = null) {
+  const records = originals.get(source) || stored(sql);
+  if (source) originals.delete(source);
   const write = writer(sql, records);
   const { days = {}, published = {}, runs = [], archive, ...other } = data;
   const ids = runs.map((r) => r.id);
@@ -75,22 +127,43 @@ export function writeRoster(sql, data) {
   for (const [date, value] of Object.entries(published)) write('publish/' + date, value);
   for (const r of runs) write('run/' + r.id, r);
   for (const row of archive || []) write('snapshot/' + row.id, row);
-  write('index', {
+  const prior = records.has('index') ? JSON.parse(records.get('index').join('')) : {};
+  const { absenceCalendar, ...metadata } = other;
+  const index = {
+    ...(Object.hasOwn(prior,'reportCount') ? {reportCount:prior.reportCount} : {}),
     days: Object.keys(days),
     published: Object.keys(published),
     runs: ids,
     archive: publications,
     noticeIndex: {
+      absenceDates: Object.keys(days).filter((date) => days[date].absences?.length),
+      archiveDates: (archive || []).map((r) => r.date),
       latest: Object.fromEntries((archive || []).map(({ date, id, at }) => [date, { date, id, at }])),
       runs: runs.map(({ date, at }) => ({ date, at })),
     },
-    other,
-  });
+    other:metadata,
+  };
+  persistCalendar(sql,index,absenceCalendar);
+  write('index',index);
   for (const part of records.keys()) {
     if (part.startsWith('snapshot/')) throw Error('Cannot remove publication history.');
     if (part.startsWith('run/')) throw Error('Cannot remove saved auto relief reports.');
     sql.exec('DELETE FROM suite_roster_data WHERE part=?', part);
   }
+}
+
+// Read exactly one immutable publication for Daily Notify. Never assume that
+// the preceding archive entry was visible to teachers.
+export function visiblePredecessor(sql,date,publication) {
+  const [edge] = sql.exec('SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?', publication, date);
+  if (!edge) return undefined;
+  if (!edge.prior) return [];
+  const rows = new Map(), key = 'snapshot/' + edge.prior;
+  readChunks(sql, rows, [key]);
+  const prior = JSON.parse(rows.get(key)?.join('') || 'null');
+  if (prior?.id !== edge.prior || prior.date !== date || !Array.isArray(prior.rows))
+    throw Error('Check the previous visible publication before messaging.');
+  return prior.rows;
 }
 
 // Alarms only need the current day, the next configured day and publication identity.
@@ -107,6 +180,7 @@ export function noticeRoster(sql, from, until, headersOnly = false) {
   const { latest, runs } = index.noticeIndex;
   const data = {
     visibility: index.other.visibility,
+    ...(index.other.exchange ? {exchange: index.other.exchange} : {}),
     onDuty: index.other.onDuty,
     archive: Object.values(latest),
     runs,
@@ -146,8 +220,59 @@ export function appendDraft(sql, day, report) {
   }
   index.runs.push(report.id);
   index.noticeIndex.runs.push({ date: report.date, at: report.at });
+  if (index.noticeIndex.absenceDates) {
+    const dates = new Set(index.noticeIndex.absenceDates);
+    if (day.absences?.length) dates.add(day.date);
+    else dates.delete(day.date);
+    index.noticeIndex.absenceDates = [...dates];
+  }
   const write = writer(sql, parts);
   write(key, day);
   write('run/' + report.id, report);
   write('index', index);
+}
+
+// The manifest describes the report format. Reading it alone does not scan
+// old reports. A scoped reader can only commit its own reviewed rows.
+function manifest(sql) {
+  setup(sql);
+  const records = new Map();
+  readChunks(sql,records,['index']);
+  const index = records.has('index') ? JSON.parse(records.get('index').join('')) : {
+    days: [], published: [], runs: [], noticeIndex: {latest:{},runs:[]}, other: {},
+  };
+  return {index,write:writer(sql,records)};
+}
+
+export function reportIndex(sql,reader=null) {
+  const {index,write} = manifest(sql);
+  let rows;
+  return {
+    data:{
+      ...index.other,
+      get absenceCalendar() {
+        return rows ??= indexedCalendar(sql,index,reader) ?? index.other.absenceCalendar ?? [];
+      },
+    },
+    publishedDates: index.published,
+    save(next) {
+      persistCalendar(sql,index,next,reader,rows);
+      write('index',index);
+    },
+  };
+}
+
+// Maintenance only. Freeze writes, back up and run in transactionSync before
+// returning to a Worker that only understands the old inline manifest.
+export function restoreInlineReports(sql) {
+  const {index,write} = manifest(sql);
+  const rows = indexedCalendar(sql,index);
+  if (!rows) return;
+  index.other.absenceCalendar = rows;
+  delete index.reportCount;
+  write('index',index);
+  const restored = manifest(sql).index.other.absenceCalendar;
+  if (JSON.stringify(restored) !== JSON.stringify(rows)) throw Error('Absence restore verification failed.');
+  sql.exec('DELETE FROM roster_absence_rows');
+  return rows.length;
 }

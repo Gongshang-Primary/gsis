@@ -58,6 +58,8 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await click('Settings');
   const count = field('Number of layers');
   assert.equal(await count.inputValue(), '3');
+  assert.equal(await field('Ranking within each layer').inputValue(), 'gap');
+  await field('Ranking within each layer').selectOption('capacity');
   await count.selectOption('4');
   await dialog.getByText('HOD', { exact: true }).dragTo(dialog.locator('[data-layer="4"]'));
   assert.match(await dialog.locator('[data-layer="4"]').innerText(), /HOD/);
@@ -65,8 +67,11 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await click('Move UT to layer 2');
   await click('Layer rules');
   await field('Daily total periods').fill('9');
-  await field('Lower annual R utilisation').uncheck();
-  await click('Move Lower annual R utilisation down');
+  assert.equal(await field('Lower annual R utilisation').count(), 0);
+  assert.equal(await field('Spiral rounds by duties already assigned').isChecked(), true);
+  await field('Spiral rounds by duties already assigned').uncheck();
+  await field('Daily capacity').uncheck();
+  await click('Move Daily capacity down');
   await click('System rules');
   await field('Combine cover with a present co-teacher').uncheck();
   await field('Wildcard pattern').fill('CSV*');
@@ -78,7 +83,11 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   assert.deepEqual(policy.layers[3].groups, ['HOD']);
   assert.ok(policy.layers[1].groups.includes('UT'));
   assert.equal(policy.layers[0].maxTotal, 9);
-  assert.equal(policy.layers[0].preferenceOrder[1], 'annualUtilisation');
+  assert.equal(policy.ranking, 'capacity');
+  assert.equal(policy.layers[0].spiral, false);
+  assert.equal(policy.layers[0].preferenceOrder[1], 'dailyCapacity');
+  assert.ok(!policy.layers[0].preferences.includes('dailyCapacity'));
+  assert.ok(!policy.layers[0].preferenceOrder.includes('annualUtilisation'));
   assert.ok(!policy.layers[0].preferences.includes('annualUtilisation'));
   assert.ok(policy.sharedCoverOff.includes('FORM'));
   assert.ok(policy.noReliefSubjects.includes('CSV*'));
@@ -86,6 +95,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await page.getByLabel('Roster date').fill('2099-09-09');
   await click('Settings');
   assert.equal(await count.inputValue(), '4');
+  assert.equal(await field('Ranking within each layer').inputValue(), 'capacity');
   await count.selectOption('1');
   await confirm();
   assert.equal(doc.days['2099-09-09'].staff.length, 0);

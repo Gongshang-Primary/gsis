@@ -1,12 +1,20 @@
+import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
+import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
+import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
+import { saveTimetable, publishedTimetable } from './roster-public-timetable.mjs';
+import { manageExternal } from './roster-external.mjs';
+import { verifyCaps } from './roster-caps.mjs';
+import { reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
+import { rosterHealth, importBaseline } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
-import { exchangeAction, exchangeView } from './roster-exchange.mjs';
+import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
-import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
+import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
-import { readRoster, writeRoster } from './suite-roster-storage.mjs';
+import { readRoster, writeRoster, reportIndex, noticeRoster } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
@@ -96,7 +104,7 @@ export async function suiteFetch(request, env, app) {
       "frame-src 'self' https://accounts.google.com" +
         (picker ? ' https://docs.google.com https://*.googleusercontent.com' : ''),
       "connect-src 'self' https://accounts.google.com https://www.googleapis.com" +
-        (app === 'calendar'
+        (['calendar','roster'].includes(app)
           ? ' ' + (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host
           : '') +
         (picker ? ' https://content.googleapis.com https://docs.google.com' : ''),
@@ -111,7 +119,7 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
-function rosterInputs(sql, state, user) {
+function rosterInputs(sql, state, user, profiles, brief=false) {
   const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
     user.role === 'admin' ||
@@ -122,13 +130,12 @@ function rosterInputs(sql, state, user) {
   const rosterIds = new Set(Object.values(state.days || {})
     .filter((day) => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email))
     .flatMap((day) => day.staff.map((p) => p.id)));
-  const profiles = contacts(sql);
   const absenceContacts = profiles
     .map((p) => ({ ...p, email: p.email?.trim().toLowerCase() }))
     .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
     .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (!authorised) return { absenceContacts, periodStarts };
+  if (!authorised || brief) return { absenceContacts, periodStarts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
   const inputs = quotaInputs(plan);
@@ -151,11 +158,51 @@ function rosterInputs(sql, state, user) {
       planName: plan?.name || '',
       revision: plan?.revision,
     },
-    staff: inputs.staff.map(({ id, name }) => ({ id, ttbName: name })),
+    staff: inputs.staff.map(row => ({
+      id:row.id, ttbName:row.name, group:row.employment === 'Full time' ? 'EO' : row.employment,
+      ...openingCap(row),
+    })),
     adHocContacts: profiles
       .filter(({ id }) => verified(id))
       .map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+// Home and Report Absence do not need the historical plans, audit logs,
+// staff directory IDs, publications or notification credentials.
+function rosterStart(sql, user, revision) {
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const {onDuty,absenceCalendar,absenceTypes}=reportIndex(sql,user).data;
+  const day=noticeRoster(sql,today,today);
+  const profiles=contacts(sql);
+  const visible=roster.view({onDuty,absenceCalendar,absenceTypes},user);
+  const {lessons=[]}=day.days?.[today] || {};
+  const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
+  return {
+    brief:true, user, revision, exchange:{},
+    data:{onDuty:visible.onDuty, absenceCalendar:visible.absenceCalendar, absenceTypes:visible.absenceTypes},
+    ...rosterInputs(sql,{onDuty},user,profiles,true),
+    rosterSummary:roster.dashboard(day,user),
+    rosterInbox:rosterInbox(sql,user.role,user.email,day),
+    waDuties:ownDuties(sql,day,user.email,profiles),
+    timetable:manager && lessons.length ? (lessons.some(l=>l.suspended) ? 'Suspended' : 'Regular') : '',
+  };
+}
+
+// Resolve the same school directory once, within the current transaction.
+// Never retain a previous identity or an old publication across requests.
+function rosterProjection(sql, data, user) {
+  const profiles = contacts(sql);
+  const inputs = rosterInputs(sql,data,user,profiles);
+  return {
+    ...inputs,
+    ...allocationView(sql,data),
+    timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
+    waDuties: ownDuties(sql,data,user.email,profiles),
+    exchange: exchangeView(data,profiles,user,inputs.periodStarts),
+    rosterInbox: rosterInbox(sql,user.role,user.email,data),
+    rosterSummary: roster.dashboard(data,user),
   };
 }
 
@@ -182,6 +229,7 @@ export class Suite {
     sql.exec(
       'CREATE TABLE IF NOT EXISTS suite_history(module TEXT,revision INTEGER,actor TEXT,at INTEGER,action TEXT)',
     );
+    sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
   run(app, action, user, body) {
     const directory = this.members.get(app),
@@ -196,8 +244,30 @@ export class Suite {
       key = app;
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
-    const revision = doc?.revision || 0,
-      previous = app === 'roster' ? readRoster(this.sql) : doc ? JSON.parse(doc.data) : {};
+    const revision = doc?.revision || 0;
+    if (app === 'roster' && action === 'start' && !body)
+      return rosterStart(this.sql,user,revision);
+    if (app === 'roster' && action === 'timetable' && body)
+      return publishedTimetable(this.sql,body.date);
+    if (app === 'roster' && action === 'stapler' && body)
+      return stapler(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'daily-report' && body)
+      return dailyReport(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'saved-baselines' && body)
+      return listBaselines(this.sql,user,body);
+    if (app === 'roster' && action === 'health' && !body)
+      return rosterHealth(this.sql,user,revision);
+    if (app === 'roster' && action === 'report' && body)
+      return reportAbsence(this.sql, user, body, revision);
+    if (app === 'roster' && action === 'updates' && body) {
+      // Only a consecutive sequence of report receipts permits a partial
+      // refresh. A changed timetable, publication or duty list requires state.
+      return reportsOnly(this.sql,body.revision,revision)
+        ? reportChanges(this.sql,user,revision) : this.run(app,body.brief===true?'start':'state',user);
+    }
+    const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
+    const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts)
+      : doc ? JSON.parse(doc.data) : {};
     if (action === 'save' && body) {
       if (
         (!handler.validate && !handler.apply) ||
@@ -205,13 +275,25 @@ export class Suite {
         app === 'starlord'
       )
         throw new Problem('Editing is restricted.', 403);
-      if (body.revision !== revision)
+      if (body.revision !== revision && !(app === 'roster' &&
+          body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
+          reportsOnly(this.sql,body.revision,revision)))
         throw new Problem('Another user saved changes. Refresh before retrying.', 409);
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
       try {
-        if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
+        if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
+          if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
+          const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
+          data = {runs:[],published:{},...effective};
+          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts);
+        } else if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
+          data = importBaseline(this.sql, previous, user, data);
+          rememberBaseline(this.sql, user, body.data.importBaseline, data.days);
+        } else if (app === 'roster' && Object.hasOwn(data, 'reuseBaseline')) {
+          data = reuseBaseline(this.sql, previous, user, data);
+        } else if (app === 'roster' && Object.hasOwn(data, 'releaseAbsence')) {
           data = releaseAbsence(this.sql, data, previous, user);
         } else if (
           app === 'roster' &&
@@ -236,7 +318,7 @@ export class Suite {
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           data = roster.confirmRelief(data, previous, user, contacts(this.sql),
             preferences(this.sql).timing.periodStarts);
-        } else if (app === 'roster' && Object.hasOwn(data, 'absenceEntry')) {
+        } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else handler.validate(data, previous, user, app);
@@ -261,8 +343,13 @@ export class Suite {
             if (!previous.allocationDrive?.[id] && !available.has(id))
               throw new Problem('Only staff visible allocation logs can be shared.');
         }
+        if (!Object.hasOwn(body.data, 'releaseAbsence')) verifyCaps(this.sql, previous, data, user);
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
-        writeRoster(this.sql, data);
+        data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
+        saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
+        if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
+        captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
+        writeRoster(this.sql, data, stored);
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
@@ -280,7 +367,16 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'roster' && body.data.confirmRelief
+        app === 'roster' && body.data.applyStapler
+          ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
+        : app === 'roster' && body.data.reuseBaseline
+          ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ')
+        : app === 'roster' && body.data.importBaseline
+          ? 'Imported aSc timetable ' + body.data.importBaseline.date +
+            (body.data.importBaseline.through ? ' to ' + body.data.importBaseline.through : '') +
+            ' · ' + body.data.importBaseline.week +
+            (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
+        : app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
           : app === 'calendar' && body.data.publishYear
@@ -293,22 +389,7 @@ export class Suite {
       );
       return {
         revision: revision + 1,
-        ...(app === 'roster'
-          ? {
-              ...rosterInputs(this.sql, data, user),
-              ...allocationView(this.sql, data),
-              timetableAbsences: timetableAbsences(this.sql, data, user),
-              waDuties: ownDuties(this.sql, data, email),
-              exchange: exchangeView(
-                data,
-                contacts(this.sql),
-                user,
-                preferences(this.sql).timing.periodStarts,
-              ),
-              rosterInbox: rosterInbox(this.sql, role, email, data),
-              rosterSummary: roster.dashboard(data, user),
-            }
-          : {}),
+        ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),
         data: handler.view ? handler.view(data, user, app) : data,
       };
     }
@@ -334,19 +415,7 @@ export class Suite {
         .toArray();
     }
     if (app === 'roster')
-      Object.assign(result, rosterInputs(this.sql, previous, user), {
-        ...allocationView(this.sql, previous),
-        timetableAbsences: timetableAbsences(this.sql, previous, user),
-        waDuties: ownDuties(this.sql, previous, email),
-        exchange: exchangeView(
-          previous,
-          contacts(this.sql),
-          user,
-          preferences(this.sql).timing.periodStarts,
-        ),
-        rosterInbox: rosterInbox(this.sql, role, email, previous),
-        rosterSummary: roster.dashboard(previous, user),
-      });
+      Object.assign(result,rosterProjection(this.sql,previous,user));
     if (['layout', 'venues', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
@@ -398,6 +467,8 @@ export async function suiteRequest(school, request, identity, app, action) {
       return fail('Reload Calendar to use Helper sync.', 409);
     if (apps[app] === equipment && action !== 'members')
       return json(await equipmentRequest(school, app, action, user, body, sessionId));
+    if (app === 'roster' && action === 'duty-link' && body)
+      return json(await manageExternal(school,user,body,sessionId));
     if (app === 'roster' && action === 'whatsapp' && body) {
       const result = await whatsapp(school, user, body);
       return result instanceof Response ? result : json(result);
@@ -409,8 +480,23 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);
     }
+    if (app === 'roster' && (action === 'save' || (action === 'report' && result[reportAudience]))) {
+      // The commit has already succeeded. Background work cannot undo it.
+      const warnings=[];
+      try { school.rosterChanged?.(result.revision,result[reportAudience]); }
+      catch { warnings.push('Refresh to check live changes.'); }
+      if (action==='save' || result.revision===1) {
+        try { await school.scheduleExpiry(); }
+        catch {
+          warnings.push('Alarm setup pending. Check System Health.');
+          school.ctx.waitUntil?.(Promise.resolve().then(()=>school.scheduleExpiry())
+            .catch(()=>console.error('Roster alarm retry failed.')));
+        }
+      }
+      if (warnings.length) result.warning=warnings.join(' ');
+    }
     if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
-    if (action === 'save' && ['venues', 'roster'].includes(app)) await school.scheduleExpiry();
+    if (action === 'save' && app === 'venues') await school.scheduleExpiry();
     return json(result);
   } catch (e) {
     return e instanceof Problem

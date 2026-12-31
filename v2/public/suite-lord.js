@@ -1,3 +1,4 @@
+import { reliefEntry } from './lord-relief-entry.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { alias, button, el, modal } from './ui.js';
 import { actions, pick, today } from './suite-calendar-ui.js';
@@ -97,9 +98,7 @@ export function landing(area, ctx, go) {
     if (i) card.append(el('div', null, 'menu-divider'));
     card.append(group);
   });
-  const relief = el('a', 'Ad hoc relief teacher · Collect or return devices', 'text-button');
-  relief.href = '/v2/lord/adhoc';
-  card.append(el('div', null, 'menu-divider'), relief);
+  identity.insertAdjacentHTML('afterend', reliefEntry);
   area.append(card);
 }
 

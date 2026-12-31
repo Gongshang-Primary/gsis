@@ -23,6 +23,8 @@ const teacher = (id, attrs = {}) => ({
   available: '0-16',
   quota: '6',
   annual: '50',
+  // These layer tests include an eligible UT with six weekly periods left.
+  ...(attrs.group==='UT' ? {employmentCapRequired:true,actualWeeklyCap:24,actualWeeklyOccupied:18} : {}),
   ...attrs,
 });
 const lesson = (id, person, n, subject = 'EL') => ({
@@ -92,10 +94,14 @@ test('Ad hoc prioritised, restricted employment periods, blank R and unavailable
   d.staff[3].available = '4';
   assert.equal(auto(d).day.assignments.length, 0);
 });
-test('Annual usage and explicit daily limits', () => {
+test('Annual usage is for reporting. Weekly R gap ranks eligible staff and started periods are fixed', () => {
   const d = baseline();
-  d.staff[2].annual = '1';
   d.lessons[0].periods = '1';
+  const first=auto(d).day.assignments[0].staffId;
+  d.staff[2].annual = '1';
+  assert.equal(auto(d).day.assignments[0].staffId,first);
+  d.staff[2].annual = '99';
+  d.staff[2].quota = '7';
   assert.equal(auto(d).day.assignments[0].staffId, 'C');
   d.started = '1';
   assert.equal(auto(d).day.assignments.length, 0);

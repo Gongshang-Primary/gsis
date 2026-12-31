@@ -5,6 +5,7 @@ node_modules
 test-results
 playwright-report
 public/exceljs.min.js
+public/roster-asc-*.js
 
 public/stapler-offline.json
 public/stapler-4.3.json

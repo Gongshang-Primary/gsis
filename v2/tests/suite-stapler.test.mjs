@@ -11,6 +11,20 @@ import { staplerTemplate, stapler43 } from '../scripts/build-stapler.mjs';
 import { defaultQuotaSettings } from '../public/roster-quota.js';
 
 const date = '2027-01-06';
+function teachersSummary(fiveRows) {
+  const row = cells => '<tr>' + cells.map(c => '<td>'+c+'</td>').join('') + '</tr>';
+  const lesson = 'Math<br>4A<br>Lab<br>G1' + (fiveRows ? '<br>07:00 - 07:30' : '');
+  const html = '<table>' + row(['','Monday','Tuesday','Wednesday','Thursday','Friday']) +
+    row(['',0,0,0,0,0]) + row(['One','','Other date secret<br>3X<br>A<br>G',lesson,'','']) +
+    '</table>';
+  return { name:'summary.xls', mimeType:'application/vnd.ms-excel', buffer:Buffer.from(html) };
+}
+async function workbookFrom(dl) {
+  const result = new ExcelJS.Workbook();
+  await result.xlsx.readFile(await dl.path());
+  assert.doesNotMatch(JSON.stringify(result.worksheets.map(sheet => sheet.getSheetValues())), /Other date secret/);
+  return result;
+}
 function fixture() {
   const day = emptyDay(date);
   day.staff = ['Alpha', 'Beta', 'Gamma'].map((name, i) => ({
@@ -188,6 +202,18 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   await open('blank.html');
   await press(page, 'Staff');
   assert.doesNotMatch(await page.locator('main').innerText(), /Alpha|Add from Deploy/);
+  for (const five of [false,true]) {
+    if (five) await open('blank.html');
+    assert.match(await page.locator('.asc-guide').textContent(), /Older four row/);
+    await press(page,'Import aSc');
+    await dialog.getByLabel('Teachers Summary').setInputFiles(teachersSummary(five));
+    await dialog.getByText('1 teacher · 1 lesson · '+date).waitFor();
+    await confirm('Use this day');
+    const plan = await workbookFrom(await download(page,'Export plan Excel'));
+    assert.equal(plan.getWorksheet('Plan').getCell('A3').text, date);
+    assert.equal(plan.getWorksheet('Plan').getCell('C3').text, '4A · G1');
+    assert.equal(plan.getWorksheet('Plan').getCell('D3').text, 'Math');
+  }
   await open('selected.html');
   await press(page, 'Relief calculations');
   assert.match(await page.locator('tbody').innerText(), /Alpha/);
@@ -200,6 +226,12 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   await dialog.getByLabel('Cover').selectOption({ label: 'Gamma' });
   await confirm('Save changes');
   assert.match(await page.locator('tbody tr').first().innerText(), /Gamma/);
+  const relief = await workbookFrom(await download(page,'Export day to Excel'));
+  assert.equal(relief.getWorksheet('Relief').getCell('G3').text, 'Gamma');
+  for (const sheet of relief.worksheets) {
+    assert.ok(sheet.getCell('A1').text.includes(date));
+    sheet.eachRow((row,n) => { if (n > 2) assert.equal(row.getCell(1).text, date); });
+  }
   await press(page, 'Runs');
   assert.doesNotMatch(await page.locator('main').innerText(), /Drive/);
   const report = await download(page, 'Download text');
@@ -235,6 +267,8 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   for (const [i, name] of ['Teacher One', 'Teacher Two'].entries()) {
     const row = 5 + i * 4;
     sheet.getCell(row, 1).value = name;
+    sheet.getCell(row, 6).value = 'Other date secret';
+    sheet.getCell(row+1, 6).value = '3X';
     for (const [n, part] of ['Science', '5C', 'D1', 'Group 5'].entries())
       sheet.getCell(row + n, 2 + i).value = part;
   }
@@ -257,6 +291,7 @@ test('Download through Roster then edit, allocate, export and reopen without a n
     return screen;
   };
   const editor = await loadOriginal();
+  assert.match(await editor.locator('.asc-guide').textContent(), /Older four row/);
   await editor.locator('#eventName').fill('Sample exercise');
   await editor.locator('#fileInput').setInputFiles(join(dir, 'week.xlsx'));
   await editor
@@ -271,13 +306,53 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   assert.equal(parsed.selectedDay, 'Monday');
   assert.equal(parsed.tiles.length, 2);
   assert.equal(parsed.version, '4.3');
+  assert.equal(parsed.dayFormat, 1);
+  assert.doesNotMatch(JSON.stringify(parsed), /Other date secret|workbookBase64/);
   const loaded = await loadOriginal();
   await loaded.locator('#setupLoadInput').setInputFiles(join(dir, 'legacy.json'));
   await loaded.locator('#exportBtn').waitFor({ state: 'visible' });
-  const exported = await download(loaded, 'Export Plan Excel');
-  const result = new ExcelJS.Workbook();
-  await result.xlsx.readFile(await exported.path());
-  assert.equal(result.getWorksheet('Week').getCell('B5').text, 'Science');
+  for (const type of ['Plan','Relief']) {
+    if (type === 'Relief') await loaded.locator('#navRelief').click();
+    const exported = await download(loaded, 'Export '+type+' Excel');
+    const result = await workbookFrom(exported);
+    assert.deepEqual(result.worksheets.map(s=>s.name), ['2027-01-04']);
+    const monday = result.getWorksheet('2027-01-04');
+    assert.equal(monday.columnCount, 5);
+    assert.equal(monday.getCell('B5').text, 'Science');
+    assert.ok(monday.getCell('A1').text.includes(type+' · 2027-01-04'));
+  }
+  // Backups from the supplied v4.3 contained the entire workbook, even
+  // for a relief decision on Monday. Opening one must discard Tuesday.
+  const prior = structuredClone(parsed);
+  delete prior.dayFormat;
+  delete prior.periodsPerDay;
+  delete prior.teachers;
+  prior.workbookBase64=(await readFile(join(dir,'week.xlsx'))).toString('base64');
+  prior.tiles.push({...prior.tiles[0], id:'t_other', day:'Tuesday', subject:'Other date secret'});
+  prior.reliefAbsences=[{id:'absent',teacher:'Teacher One',periods:[0],reason:'Others',
+    reasonOther:'Private reason',assignments:{0:'Teacher Two'}}];
+  const migrated = await loadOriginal();
+  await migrated.locator('#setupLoadInput').setInputFiles({
+    name:'previous.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(prior)),
+  });
+  await migrated.locator('#exportBtn').waitFor({ state:'visible' });
+  const saved = await download(migrated,'Save Plan State');
+  assert.doesNotMatch(await readFile(await saved.path(),'utf8'),/Other date secret|workbookBase64/);
+  await migrated.locator('#navRelief').click();
+  const covered = await workbookFrom(await download(migrated,'Export Relief Excel'));
+  const reliefDay=covered.getWorksheet('2027-01-04');
+  assert.equal(reliefDay.getCell('B5').text,'Science (absent)');
+  assert.equal(reliefDay.getCell('B9').text,'Science (for Teacher One)');
+  assert.doesNotMatch(JSON.stringify(reliefDay.getSheetValues()),/Private reason/);
+  const five = await loadOriginal();
+  await five.locator('#eventName').fill('One day');
+  await five.locator('#fileInput').setInputFiles(teachersSummary(true));
+  await five.locator('#planSheetSelect').selectOption('Week');
+  await five.locator('#planDaySelect').selectOption('Wednesday');
+  await five.locator('#affectedDate').fill(date);
+  await five.locator('#applyAffectedDay').click();
+  const wednesday = await workbookFrom(await download(five, 'Export Plan Excel'));
+  assert.equal(wednesday.getWorksheet(date).getCell('B5').text, 'Math');
   assert.deepEqual(connections, []);
   assert.deepEqual(errors, []);
 });

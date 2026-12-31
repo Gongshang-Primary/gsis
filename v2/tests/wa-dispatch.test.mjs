@@ -367,6 +367,7 @@ test('Daily Notify permits a single reviewed manual send to the current visible 
     requestId: crypto.randomUUID(),
     staff: teacher.id,
     recipient: teacher.recipient,
+    reviewId: teacher.reviewId,
     status: teacher.status,
   };
   await assert.rejects(call(admin, 'dailySend', { ...req, recipient: 'somebody else' }), /changed/);

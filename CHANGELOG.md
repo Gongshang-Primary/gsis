@@ -1,3 +1,11 @@
+# V2 Roster daily plans and exports, 31 December 2026
+
+Model: Codex. [PR 330](https://github.com/Gongshang-Primary/gsis/pull/330) adds complete dated STAPLER plans, a shared aSc guide, four and five row import checks and daily Excel workbooks online and offline. [Operator checks](v2/SUITE.md) · [Offline instructions](v2/offline/README.md) · [Recovery](docs/coordination/tasks/v2-roster-183.md). Development only. No change to live data, routing, delivery, credentials or scheduler settings.
+
+# V2 Roster and LORD review, 31 December 2026
+
+Model: Codex. [PR 330](https://github.com/Gongshang-Primary/gsis/pull/330) adds the LORD collection entry, classic Roster navigation, timetable imports, allocator checks, live refresh and receipt handling. [Scope and rollback](docs/coordination/tasks/v2-roster-183.md) · [Workflow review and remaining checks](v2/ROSTER-UI.md). This is development evidence. The existing production routes, delivery settings and school records remain unchanged. Follow up work adds explicit holiday skips, first report Leave School Early notices, batch review of visible changes, and queued cancellation checks. Administrators can reuse saved timetable imports. Shared STAPLER adds sponsored edits and version checks. Daily Updates preserves the first visible report and prepares an unsent email draft.
+
 # Pending hotfix: local Excel export recovery, 17 November 2026
 
 Model: Codex. Export the loaded local timetable and current local assignments even when D1 response revisions differ or exportContext is missing. All three exports make no online read, retain snapshot labels and privacy, and refuse incomplete timetable data. Owner/date-scoped complete views survive cache invalidation for offline export recovery; online writes remain gated on current verification. See `docs/coordination/tasks/roster-local-export-recovery.md`. Frontend-only extension; no deployment or live settings/data changes by Codex.

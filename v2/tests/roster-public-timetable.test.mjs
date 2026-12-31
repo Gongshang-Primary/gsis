@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { display, emptyDay } from '../public/suite-roster-policy.js';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
+
+const date = '2099-01-05', other = '2099-01-06';
+function school(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const reads = [];
+  const sql = {exec(query,...values) {
+    if (query.startsWith('SELECT') && query.includes('FROM suite_roster_data')) reads.push(values);
+    return db.prepare(query).all(...values);
+  }};
+  function save(before,data,release = false) {
+    db.exec('BEGIN');
+    try {
+      saveTimetable(sql,before,data,release);
+      writeRoster(sql,data);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  return {sql,reads,save,read:(d=date)=>publishedTimetable(sql,d)};
+}
+function draft(d = date) {
+  const day = emptyDay(d);
+  day.staff = ['A','B','C','D'].map(letter=>({
+    id:'private_'+letter,name:'Name '+letter,available:'0-16',group:'EO',quota:'6',
+    email:'private@gsps.edu.sg',mobile:'90000000',annual:17,
+  }));
+  day.lessons = [
+    {id:'private_l1',className:'4A',subject:'Math',venue:'Room',periods:'0-1',
+      teachers:['private_A','private_B'],note:'Private note'},
+    {id:'private_l2',className:'TG 1',subject:'Art',periods:'3,5',teachers:['private_B'],suspended:true},
+  ];
+  day.absences = [{id:'private_a',staff:'private_A',periods:'1',note:'Private reason'}];
+  day.assignments = [{demandId:display(day)[0].id,staffId:'private_C',origin:'manual',overrideReason:'Private'}];
+  return day;
+}
+function publish(before,day,visible = true) {
+  const rows = display(day), date = day.date;
+  return {...before,
+    days:{...before.days,[date]:day},
+    archive:[...(before.archive || []),{date,id:crypto.randomUUID(),at:new Date().toISOString(),rows}],
+    published:{...before.published,[date]:rows},
+    visibility:{...before.visibility,[date]:visible},
+  };
+}
+
+test('teacher and class views receive only dated timetable aliases and lesson fields', t => {
+  const {sql,save,read,reads} = school(t);
+  const first = publish({},draft());
+  const data = publish(first,draft(other));
+  save({},first);
+  save(first,data);
+  reads.length = 0;
+  const {day} = read();
+  const [a,b] = day.staff.map(p=>p.id);
+  assert.notEqual(a,b);
+  assert.deepEqual(day,{date,staff:[{id:a,name:'Name A'},{id:b,name:'Name B'}],lessons:[
+    {className:'4A',subject:'Math',venue:'Room',periods:'0-1',teachers:[a,b],suspended:false},
+    {className:'TG 1',subject:'Art',venue:'',periods:'3,5',teachers:[b],suspended:true},
+  ]});
+  assert.deepEqual(reads,[['index']]);
+  assert.deepEqual(read().day,day);
+  assert.ok(read(other).day.staff.every(p=>![a,b].includes(p.id)));
+  const stored = sql.exec('SELECT content FROM roster_public_timetables').map(row=>row.content).join('');
+  assert.doesNotMatch(stored,/private|Name [CD]|quota|available|email|absence|override|manual|90000000|annual/i);
+  day.staff[0].name = 'Changed locally';
+  assert.equal(read().day.staff[0].name,'Name A');
+});
+
+test('visibility and the latest publication are rechecked. No snapshot can be inferred from a draft', t => {
+  const {sql,save,read} = school(t);
+  assert.deepEqual(read(),{day:null});
+  const old = publish({},draft());
+  writeRoster(sql,old);
+  assert.deepEqual(read(),{day:null});
+  const hidden = publish(old,draft(),false);
+  save(old,hidden);
+  assert.deepEqual(read(),{day:null});
+  const reveal = structuredClone(hidden);
+  reveal.visibility[date] = true;
+  reveal.days[date].staff[0].name = 'Draft name';
+  reveal.days[date].lessons[0].venue = 'Draft room';
+  save(hidden,reveal);
+  assert.equal(read().day.lessons[0].venue,'Room');
+  assert.equal(read().day.staff[0].name,'Name A');
+  const again = publish(reveal,reveal.days[date]);
+  save(reveal,again);
+  assert.equal(read().day.lessons[0].venue,'Draft room');
+  const hide = {...again,visibility:{[date]:false}};
+  save(again,hide);
+  assert.deepEqual(read(),{day:null});
+  writeRoster(sql,publish(hide,draft()));
+  assert.deepEqual(read(),{day:null});
+});
+
+test('release reuses the correct dated snapshot even when hidden. Legacy releases stay unavailable', t => {
+  for (const legacy of [false,true]) {
+    const {sql,save,read} = school(t);
+    const first = publish({},draft(),false);
+    if (legacy) writeRoster(sql,first);
+    else save({},first);
+    const prior = publish(first,draft(other));
+    save(first,prior);
+    const changed = structuredClone(prior.days[date]);
+    changed.absences = changed.assignments = [];
+    changed.lessons[0].subject = 'New draft subject';
+    changed.staff[0].name = 'New draft name';
+    const release = publish(prior,changed,false);
+    save(prior,release,true);
+    assert.deepEqual(read(),{day:null});
+    const reveal = {...release,visibility:{[date]:true}};
+    save(release,reveal);
+    if (legacy) assert.deepEqual(read(),{day:null});
+    else {
+      assert.equal(read().day.date,date);
+      assert.equal(read().day.staff[0].name,'Name A');
+      assert.equal(read().day.lessons[0].subject,'Math');
+    }
+  }
+});
+
+test('reject invalid requests before storage access and mismatched publications before snapshotting', t => {
+  const {save,read,reads} = school(t);
+  for (const d of ['2099-02-29','2099-00-07','2099-01-05T00:00:00Z','1/5/99',null,{},[date]])
+    assert.throws(()=>read(d),{status:400});
+  assert.deepEqual(reads,[]);
+  const first = publish({},draft());
+  save({},first);
+  const bad = publish(first,draft());
+  bad.archive.at(-1).rows = [];
+  assert.throws(()=>save(first,bad),{status:409});
+  bad.published[date] = [];
+  assert.throws(()=>save(first,bad),{status:409});
+  assert.equal(read().day.staff.length,2);
+  assert.throws(()=>save(first,publish(bad,draft())),{status:409});
+});
+
+test('large Unicode snapshots are chunked, missing chunks fail closed and storage failures roll back', t => {
+  const {sql,save,read} = school(t);
+  const original = publish({},draft());
+  save({},original);
+  const day = draft();
+  const venue = '🌿'.repeat(59);
+  for (let n=0;n<1800;n++) day.lessons.push({...day.lessons[1],id:'extra'+n,venue});
+  const next = publish(original,day);
+  sql.exec("CREATE TRIGGER fail_write BEFORE INSERT ON roster_public_timetables WHEN NEW.seq=1 BEGIN SELECT RAISE(ABORT,'storage unavailable'); END");
+  assert.throws(()=>save(original,next),/storage unavailable/);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_public_timetables')[0].n,1);
+  assert.equal(read().day.lessons.length,2);
+  sql.exec('DROP TRIGGER fail_write');
+  save(original,next);
+  const {lessons} = read().day;
+  assert.equal(lessons.length,1802);
+  assert.ok(lessons.slice(2).every(l=>l.venue===venue));
+  sql.exec('DELETE FROM roster_public_timetables WHERE publication=? AND seq=1',next.archive.at(-1).id);
+  assert.deepEqual(read(),{day:null});
+});
+
+test('Suite.run checks the actor and preserves the published timetable through a private draft and release', async t => {
+  const { Suite } = await import('../server/suite.mjs');
+  const {sql:storage} = school(t);
+  const sql = {exec(query,...params) {
+    const rows = storage.exec(query,...params);
+    rows.toArray = () => rows.slice();
+    return rows;
+  }};
+  const admin = {role:'admin',email:'admin@gsps.edu.sg'};
+  const reader = {role:'user',email:'reader@gsps.edu.sg'};
+  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  sql.exec('CREATE TABLE publications(data TEXT)');
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  writeRoster(sql,{days:{[date]:draft()},archive:[],published:{},runs:[],visibility:{}});
+  const read = (expectedActor = reader.email) => suite.run('roster','timetable',reader,{expectedActor,date});
+  const save = (data,revision) => suite.run('roster','save',admin,{expectedActor:admin.email,revision,data});
+  assert.deepEqual(read(),{day:null});
+  assert.throws(()=>read(admin.email),{status:403});
+  const state = suite.run('roster','state',admin);
+  const first = save(publish(state.data,state.data.days[date]),state.revision);
+  const published = read();
+  assert.deepEqual(published.day.staff.map(p=>p.name),['Name A','Name B']);
+  assert.equal(published.day.lessons[0].venue,'Room');
+  first.data.days[date].lessons[0].venue = 'Private draft room';
+  const edited = save(first.data,first.revision);
+  assert.deepEqual(read(),published);
+  const released = save({releaseAbsence:{date,id:'private_a',periods:[1],confirmed:true}},edited.revision);
+  assert.deepEqual(released.data.published[date],[]);
+  assert.deepEqual(read(),published);
+});

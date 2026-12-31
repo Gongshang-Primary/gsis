@@ -15,9 +15,9 @@ function directory(rows) {
   for (const [id, r] of people) if (emails.get(r.email) !== id) people.delete(id);
   return { people, emails };
 }
-function blocks(day, staffId, starts) {
+function blocks(day, staffId, starts, scheduled) {
   if (!day?.absences?.some((a) => a.staff === staffId)) return [];
-  const state = schedule(day),
+  const state = scheduled || schedule(day),
     result = [];
   for (const d of state.demands
     .filter((d) => d.absentStaffIds.includes(staffId))
@@ -55,11 +55,12 @@ function blocks(day, staffId, starts) {
   return result;
 }
 function open(data, date, block, now) {
-  if (!block || now >= block.at || data.visibility?.[date]) return false;
+  if (!block || !Number.isFinite(block.at) || now >= block.at || data.visibility?.[date]) return false;
   return block.rows.every(
     (d) =>
       !block.state.startedPeriods.includes(d.period) &&
-      !block.state.assignments.some((a) => a.demandId === d.id && a.origin !== 'automatic'),
+      !block.state.manualNoCover.includes(d.id) &&
+      !block.state.assignments.some((a) => a.demandId === d.id && (a.origin !== 'automatic' || a.protected)),
   );
 }
 function eligible(block, id) {
@@ -78,7 +79,7 @@ function eligible(block, id) {
     )
   );
 }
-function status(data, r, now, starts) {
+function status(data, r, now, starts, available) {
   const day = data.days?.[r.date];
   if (r.status === 'accepted')
     return r.rows.every((id) =>
@@ -87,8 +88,50 @@ function status(data, r, now, starts) {
       ? 'accepted'
       : 'replaced';
   if (r.status !== 'pending') return r.status;
-  const b = blocks(day, r.from, starts).find((x) => x.id === r.block);
+  if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
+  const b = (available || blocks(day, r.from, starts)).find((x) => x.id === r.block);
   return open(data, r.date, b, now) && eligible(b, r.to) ? 'pending' : 'expired';
+}
+
+// A dated request reserves the recipient's time while a response is possible.
+// Rebuild from live rows and the server clock. Never trust a prior projection.
+export function withPeerReservations(data, starts, now = Date.now()) {
+  const days = { ...data.days };
+  let changed = false;
+  for (const [date, day] of Object.entries(days)) {
+    if (!Object.hasOwn(day, 'peerReservations')) continue;
+    const { peerReservations, ...clean } = day;
+    days[date] = clean;
+    changed = true;
+  }
+  const today = currentDate(now), cache = new Map();
+  for (const r of data.exchange?.requests || []) {
+    const day = days[r.date];
+    if (!day || r.status !== 'pending' || r.date < today || data.visibility?.[r.date] ||
+        (r.expiresAt != null && now >= r.expiresAt)) continue;
+    if (!cache.has(r.date)) cache.set(r.date, { state: schedule(day), blocks: new Map(), claims: new Map() });
+    const entry = cache.get(r.date);
+    if (!entry.blocks.has(r.from)) entry.blocks.set(r.from, blocks(day, r.from, starts, entry.state));
+    const available = entry.blocks.get(r.from);
+    if (status(data, r, now, starts, available) !== 'pending') continue;
+    const block = available.find((b) => b.id === r.block);
+    if (!entry.claims.has(r.to)) entry.claims.set(r.to, new Set());
+    for (const row of block.rows) entry.claims.get(r.to).add(row.period);
+  }
+  for (const [date, { claims }] of cache) {
+    if (!claims.size) continue;
+    const peerReservations = [...claims].map(([staffId, periods]) => ({
+      staffId, periods: [...periods].sort((a,b) => a-b), status: 'pending',
+    }));
+    days[date] = { ...days[date], peerReservations };
+    changed = true;
+  }
+  return changed ? { ...data, days } : data;
+}
+
+function reserved(day, block, recipient) {
+  return day.peerReservations?.some((r) =>
+    r.staffId === recipient && block.rows.some((row) => r.periods.includes(row.period)));
 }
 export function exchangeView(data, contacts, user, starts, now = Date.now()) {
   const { people, emails } = directory(contacts),
@@ -119,7 +162,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now()) {
           const choices =
             open(data, date, b, now) && !pending
               ? day.staff
-                  .filter((p) => p.id !== me && people.has(p.id) && eligible(b, p.id))
+                  .filter((p) => p.id !== me && people.has(p.id) && eligible(b, p.id) && !reserved(day, b, p.id))
                   .map(({ id, name }) => ({ id, name }))
               : [];
           return {
@@ -169,7 +212,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       open(data, date, b, now) &&
         recipientId !== me &&
         people.has(recipientId) &&
-        eligible(b, recipientId),
+        eligible(b, recipientId) && !reserved(day, b, recipientId),
       'This colleague or lesson is unavailable.',
     );
     requireThat(
@@ -178,7 +221,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       ),
       'Withdraw the existing request first.',
     );
-    return {
+    return withPeerReservations({
       ...data,
       exchange: {
         notes,
@@ -193,7 +236,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
           },
         ],
       },
-    };
+    }, starts, now);
   }
   const r = requests.find((r) => r.date === date && r.id === id);
   requireThat(
@@ -222,7 +265,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     schedule(updated);
     next.days = { ...data.days, [date]: updated };
   }
-  return next;
+  return withPeerReservations(next, starts, now);
 }
 // Check the live block as well as its saved row IDs. Reused IDs after a timetable
 // change must never forward instructions to another class.

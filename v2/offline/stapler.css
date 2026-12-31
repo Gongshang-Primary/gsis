@@ -88,3 +88,12 @@ header.bar {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+.asc-guide {
+  padding: 8px 20px 0;
+}
+.asc-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media print { .asc-guide { display:none } }

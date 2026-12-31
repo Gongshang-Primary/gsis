@@ -1,0 +1,65 @@
+import { test, expect } from '@playwright/test';
+
+// Exercise the built application and local Worker together. This fixture is
+// never run against a school hostname. Outbound provider requests are blocked.
+test('Two real Roster tabs receive a private update and keep an open form intact',async ({browser,baseURL})=>{
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local Worker only');
+  const contexts=await Promise.all([browser.newContext({baseURL}),browser.newContext({baseURL})]);
+  const date='2099-08-11';
+  const errors=[];
+  try {
+    const [reader,writer]=await Promise.all(contexts.map(async c=>{
+      await c.route('https://**/*',route=>route.abort());
+      const page=await c.newPage();
+      page.on('pageerror',e=>errors.push(e.message));
+      return page;
+    }));
+    const url='/v2/roster/?date='+date;
+    const started=reader.waitForResponse(r=>r.url().endsWith('/roster/api/start'));
+    await Promise.all([reader.goto('/v2/roster/'),writer.goto(url+'#Report')]);
+    expect((await (await started).json()).brief).toBe(true);
+    await reader.getByRole('button',{name:'Manage my absences',exact:true}).click();
+    await expect(reader.getByRole('heading',{name:'Manage my absences'})).toBeVisible();
+    const tile=(page,n)=>page.locator('[data-period="'+n+'"]');
+    await tile(writer,2).click();
+    const update=reader.waitForResponse(r=>r.url().endsWith('/roster/api/updates'),{timeout:12000});
+    await writer.getByRole('button',{name:'Save absence',exact:true}).click();
+    const response=await update;
+    expect(response.ok()).toBeTruthy();
+    const state=await response.json();
+    expect(state.reportRows.some(r=>r.date===date && r.periods.includes(2))).toBe(true);
+    expect(state.data).toBeUndefined();
+    await expect(reader.locator('tbody').first()).toContainText('P2');
+    await reader.goto(url+'#Report');
+    await tile(reader,5).click();
+    await tile(writer,4).click();
+    await writer.getByRole('button',{name:'Save absence',exact:true}).click();
+    await expect(reader.locator('#status')).toContainText('Refresh after editing',{timeout:10000});
+    await expect(tile(reader,5)).toHaveAttribute('aria-pressed','true');
+    await expect(tile(reader,4)).toHaveAttribute('aria-pressed','false');
+    await reader.goto(url+'#systemHealth');
+    await expect(reader.getByText(/Checked .*SGT .*Revision/)).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await Promise.all(contexts.map(c=>c.close())); }
+});
+
+test('A private link has no staff navigation, clears the fragment and rejects an unknown link',async ({page,baseURL})=>{
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local Worker only');
+  await page.route('https://**/*',route=>route.abort());
+  const path='/v2/roster/external';
+  const token='t'.repeat(43);
+  const traffic=[];
+  page.on('request',r=>traffic.push(r.url()));
+  const response=await page.goto(path+'#'+token);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['cache-control']).toContain('no-store');
+  await expect(page.getByLabel('Mobile number')).toBeVisible();
+  expect(page.url()).toBe(baseURL+path);
+  await page.getByLabel('Mobile number').fill('80000000');
+  const result=page.waitForResponse(r=>r.url().endsWith('/roster/api/external'));
+  await page.getByRole('button',{name:'View my duties'}).click();
+  expect((await result).status()).toBe(403);
+  await expect(page.getByRole('status')).toContainText('ask the duty officer');
+  await expect(page.locator('li,nav,#users')).toHaveCount(0);
+  expect(traffic.some(u=>u.includes(token)||u.includes('80000000')||/api\/(state|start)/.test(u))).toBe(false);
+});

@@ -1,10 +1,11 @@
+import { externalAsset, rejectExternal, externalApi } from './roster-external.mjs';
 import { eveningAlarm, eveningSweep } from './lord-evening.mjs';
 import { assetPaths, reliefAsset, rejectInvalid, reliefApi } from './lord-entry.mjs';
 import { nextLordAlarm, dispatchLord, notifyEvening } from './lord-dispatch.mjs';
 import { lordRelayRequest } from './lord-relay.mjs';
 import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
-import { nextDraftAlarm, runScheduledDraft } from './suite-roster-scheduler.mjs';
+import { nextDraftAlarm, scheduledWake } from './suite-roster-scheduler.mjs';
 import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
@@ -43,6 +44,10 @@ const workspaceAssets = new Map([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (['/v2/roster/external','/v2/roster/roster-external.js'].includes(url.pathname))
+      return externalAsset(env,request);
+    if (url.pathname === '/v2/roster/api/external')
+      return rejectExternal(request) || schoolStore(env).fetch(request);
     if (url.pathname === '/v2/lord/api/adhoc')
       return rejectInvalid(request) || schoolStore(env).fetch(request);
     const reliefPath = assetPaths.get(url.pathname);
@@ -257,6 +262,7 @@ export class School extends DurableObject {
     return inboxAlert(this, event);
   }
   async fetch(request) {
+    if (new URL(request.url).pathname === '/v2/roster/api/external') return externalApi(this,request);
     if (new URL(request.url).pathname === '/v2/lord/api/adhoc') return reliefApi(this,request);
     if (new URL(request.url).pathname === '/v2/roster/api/whatsapp/webhook') {
       const response = await webhook(this, request);
@@ -266,28 +272,28 @@ export class School extends DurableObject {
     const { user, exp, sessionId } = JSON.parse(request.headers.get('X-Verified-User'));
     const url = new URL(request.url);
     const [, app, api, op] = url.pathname.split('/');
-    if (app === 'calendar' && api === 'api' && op === 'live') {
+    if (['calendar','roster'].includes(app) && api === 'api' && op === 'live') {
       if (
         request.method !== 'GET' ||
         request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
         request.headers.get('Origin') !== url.origin
       )
-        return fail('Invalid calendar connection.', 403);
+        return fail('Invalid live connection.', 403);
       if (
         this.entryRole(user.email, app) !== user.role ||
         (sessionId && this.lookupSession(sessionId, app)?.email !== user.email)
       )
         return fail('Session expired.', 401);
       const [client, server] = Object.values(new WebSocketPair());
-      this.ctx.acceptWebSocket(server, ['calendar']);
+      this.ctx.acceptWebSocket(server, [app]);
       server.serializeAttachment({
         module: app,
         sessionId,
         email: user.email,
         expires: exp * 1000,
       });
-      const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='calendar'");
-      server.send(JSON.stringify({ type: 'calendar', revision: row?.revision || 0 }));
+      const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module=?",app);
+      server.send(JSON.stringify({ type: app, revision: row?.revision || 0 }));
       return new Response(null, { status: 101, webSocket: client });
     }
     if (isApp(app) && api === 'api')
@@ -427,19 +433,36 @@ export class School extends DurableObject {
     return active;
   }
 
-  // Calendar receives revision numbers only. The normal authenticated
+  // One short burst produces one fanout even when every report has
+  // a separate receipt. Reconnecting clients read the committed revision.
+  rosterChanged(revision, audience) {
+    const pending = this.rosterRevision;
+    if (pending === undefined || !audience) this.rosterAudience = audience;
+    else if (this.rosterAudience) for (const email of audience) this.rosterAudience.add(email);
+    this.rosterRevision = Math.max(revision, pending ?? 0);
+    if (pending !== undefined) return;
+    this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve,250)).then(() => {
+      const latest = this.rosterRevision;
+      this.rosterRevision = undefined;
+      const targets=this.rosterAudience;
+      this.rosterAudience=undefined;
+      this.suiteChanged('roster',latest,targets);
+    }));
+  }
+  // Calendar and Roster receive revision numbers only. The normal authenticated
   // state request applies each reader's publication and role restrictions.
-  calendarChanged(revision) {
-    for (const ws of this.ctx.getWebSockets('calendar')) {
+  calendarChanged(revision) { this.suiteChanged('calendar', revision); }
+  suiteChanged(app, revision, audience) {
+    for (const ws of this.ctx.getWebSockets(app)) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
         const session = ws.deserializeAttachment();
-        if (
-          !this.activeSocket(session) ||
-          (session.sessionId && !this.lookupSession(session.sessionId, 'calendar'))
-        )
+        const current = session.sessionId ? this.lookupSession(session.sessionId,app) : session;
+        if (!this.activeSocket(session) || current?.email !== session.email)
           ws.close(1008, 'Session expired');
-        else ws.send(JSON.stringify({ type: 'calendar', revision }));
+        else if (audience && !audience.has(session.email) &&
+          !['admin','power'].includes(current.role || this.entryRole(session.email,app))) continue;
+        else ws.send(JSON.stringify({ type: app, revision }));
       } catch {
         ws.close(1011, 'Connection lost');
       }
@@ -451,7 +474,7 @@ export class School extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
-        if (ws.deserializeAttachment()?.module === 'calendar') continue;
+        if (['calendar','roster'].includes(ws.deserializeAttachment()?.module)) continue;
         if (!this.activeSocket(ws.deserializeAttachment())) ws.close(1008, 'Session expired');
         else ws.send(data);
       } catch {
@@ -466,7 +489,7 @@ export class School extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    if (ws.deserializeAttachment()?.module === 'calendar') return ws.close(1008, 'Read only');
+    if (['calendar','roster'].includes(ws.deserializeAttachment()?.module)) return ws.close(1008, 'Read only');
     const session = ws.deserializeAttachment();
     if (
       !this.activeSocket(session) ||
@@ -546,7 +569,10 @@ export class School extends DurableObject {
   async alarm() {
     this.sendLocks();
     try {
-      if (this.v2Workspace) this.ctx.storage.transactionSync(() => runScheduledDraft(this.sql));
+      if (this.v2Workspace && scheduledWake(this.ctx.storage)) {
+        const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
+        this.suiteChanged('roster', row.revision);
+      }
       await dispatch(this);
       if (this.v2Workspace) {
         await dispatchLord(this);
@@ -559,8 +585,9 @@ export class School extends DurableObject {
   }
 
   webSocketClose(ws, code, reason) {
+    const locked = ws.deserializeAttachment()?.lock;
     if (ws.readyState === WebSocket.OPEN) ws.close(code, reason);
-    this.sendLocks();
+    if (locked) this.sendLocks();
   }
 
   webSocketError(ws) {

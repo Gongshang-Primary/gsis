@@ -11,27 +11,37 @@ const tasks = [
   ['Manage ad hoc relief', 'Manage ad hoc relief', 'relief-adhoc', 'Relief', 'duty'],
   ['Download', 'Download STAPLER', 'stapler', 'Timetable'],
   ['WhatsApp Inbox', 'WhatsApp Inbox', 'whatsapp-inbox', 'WhatsApp', 'inbox'],
-  ['WhatsApp settings', 'WhatsApp settings', 'system-config', 'WhatsApp', 'power'],
-  ['WhatsApp dispatch', 'WhatsApp dispatch', 'whatsapp-inbox', 'WhatsApp', 'power'],
-  ['Capacity', 'Check availability', 'availability', 'Relief', 'duty'],
-  ['Timetable', 'Timetable', 'timetable', 'Timetable', 'duty'],
+  ['Stapler', 'Shared STAPLER', 'stapler', 'Timetable'],
+  ['Capacity', 'Check availability', 'availability', 'Relief'],
+  ['Timetable', 'Timetable', 'timetable', 'Timetable'],
   ['Updates', 'Daily Updates', 'daily-employment', 'Relief'],
+  ['Statistics', 'Statistics', 'statistics', 'Relief', 'duty'],
   ['Workload', 'Workload', 'statistics', 'Relief', 'duty'],
+  ['Baseline', 'Baseline Timetable', 'baseline', 'Timetable', 'duty'],
   ['Staff', 'Staff', 'baseline', 'Timetable', 'duty'],
   ['Duties', 'My Relief Duties', 'relief-duties', 'Relief'],
   ['Lesson cover', 'Lesson cover', 'custom-notifications', 'Relief'],
+  ['Learn', 'How relief works', 'allocation-learning', 'Relief'],
   ['Relief calculations', 'Relief calculations', 'allocation-learning', 'Relief'],
+  ['Recess Regression', 'Recess Regression', 'recess-regression', 'Relief', 'admin'],
   ['Duty roster', 'SMC Duty Roster', 'smc-duty', 'Relief', 'power'],
+  ['Custom Notifications', 'Custom Notifications', 'custom-notifications', 'Relief', 'admin'],
+  ['Manage Absence Type', 'Absence types', 'absence-types', 'Absences', 'admin'],
   ['Settings', 'System config', 'system-config', 'Settings'],
   ['Relief periods', 'Relief periods', 'absence-types', 'Relief', 'duty'],
   ['Requests', 'Requests', 'custom-notifications', 'Relief'],
   ['Runs', 'Allocation log', 'records-prune', 'Relief'],
+  ['Opening balances', 'Opening balances', 'baseline', 'Relief', 'duty'],
   ['Archive', 'Archive', 'daily-notify', 'Relief', 'duty'],
+  ['Health', 'System Health', 'records-prune', 'Settings', 'admin'],
+  ['Class view', 'Class view', 'assign-relief', 'Relief', 'duty'],
   ['Lessons', 'Edit lessons', 'timetable', 'Timetable', 'duty'],
+  ['WhatsApp settings', 'WhatsApp settings', 'system-config', 'WhatsApp', 'power'],
+  ['WhatsApp dispatch', 'WhatsApp dispatch', 'whatsapp-inbox', 'WhatsApp', 'power'],
   ['WhatsApp testing', 'WhatsApp testing', 'whatsapp-readiness', 'WhatsApp', 'power'],
 ];
 
-export function pages(editor, manager, inbox = manager, exchange = false) {
+export function pages(editor, manager, inbox = manager, exchange = false, admin = false) {
   return tasks
     .map(([key, label, icon, section, access], index) => ({
       key,
@@ -41,6 +51,7 @@ export function pages(editor, manager, inbox = manager, exchange = false) {
       access,
       primary: index < 8,
     }))
+    .filter(({ access }) => access !== 'admin' || admin)
     .filter(({ key }) => key !== 'Lesson cover' || exchange)
     .filter(
       ({ access }) =>
@@ -55,32 +66,85 @@ export function pages(editor, manager, inbox = manager, exchange = false) {
     );
 }
 
+export function initialPage(location, ctx, date, coverState) {
+  const key = location.hash.slice(1);
+  const params = new URLSearchParams(location.search);
+  const peer = params.get('peerRequest');
+  delete coverState.focusRequestId;
+  if (key === 'myReliefDuties' && peer && params.get('date') === date &&
+    ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer)) {
+    coverState.date = date;
+    coverState.requests = true;
+    coverState.focusRequestId = peer;
+    return 'Lesson cover';
+  }
+  if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
+    return 'Lesson cover';
+  const legacy = {
+    stapler: 'Stapler',
+    systemHealth: 'Health',
+    reportAbsence: 'Report',
+    report: 'Report',
+    inbox: 'WhatsApp Inbox',
+    whatsappInbox: 'WhatsApp Inbox',
+    myReliefDuties: 'Duties',
+    dailyNotify: 'Notify',
+    assignRelief: 'Relief',
+    myAbsences: 'Mine',
+    absencesByDate: 'Absences',
+    checkAvailability: 'Capacity',
+    timetable: 'Timetable',
+    statistics: 'Statistics',
+    smcDuty: 'Duty roster',
+    openingBalances: 'Opening balances',
+    dailyUpdates: 'Updates',
+    allocationLearning: 'Learn',
+    classView: 'Class view',
+    baseline: 'Baseline',
+  };
+  return (
+    (Object.hasOwn(legacy, key) && legacy[key]) ||
+    pages(true, true, true, !!ctx.exchange, ctx.user.role === 'admin').find((item) => encodeURIComponent(item.key) === key)
+      ?.key ||
+    (!key && params.has('publication') ? 'Duties' : 'Home')
+  );
+}
+
 const descriptions = {
-  Report: 'Report an absence for a full day or selected periods',
-  Mine: 'View and manage your submitted entries',
-  Relief: 'Allocate classroom relief',
-  Notify: 'Review and publish the day’s timetable changes',
-  Absences: 'Review school absences by date range',
-  'Manage ad hoc relief': 'Select external relief teachers for a date',
-  Download: 'Suspended Timetable Advance PLannER',
-  'WhatsApp Inbox': 'Read, assign and reply to messages',
-  'WhatsApp settings': 'Set message rules and school links',
-  'WhatsApp dispatch': 'Review school messages and delivery status',
-  Capacity: 'Find available relief teachers by period',
-  Timetable: 'View and export teacher, class or TG timetables',
-  Updates: 'View published relief for a school day',
-  Workload: 'Explore and export relief statistics',
-  Staff: 'Manage your teachers, availability and opening balances',
-  Duties: 'Your published relief and lesson instructions',
-  'Lesson cover': 'Ask a colleague, reply to requests or leave instructions',
-  'Relief calculations': 'Your calculations and current business rules',
-  'Duty roster': 'Choose duty members and duty dates',
-  Settings: 'View subject rules and automatic allocation settings',
-  'Relief periods': 'Select periods that need cover',
-  Requests: 'View and manage relief requests',
-  Runs: 'See why duties were assigned and who changed them',
-  Archive: 'Review previous publications',
-  'WhatsApp testing': 'Check templates and send a test message',
+  Report: 'Choose dates and periods',
+  Mine: 'Check or change a report',
+  Relief: 'Assign, combine or fill gaps',
+  Notify: 'Publish and check messages',
+  Absences: 'Review school absences',
+  'Manage ad hoc relief': 'Set available periods',
+  Download: 'Work offline',
+  Stapler: 'Plan a suspended timetable together',
+  'WhatsApp Inbox': 'Read, assign or reply',
+  'WhatsApp settings': 'Set rules and links',
+  'WhatsApp dispatch': 'Check message delivery',
+  Capacity: 'Find teachers free together',
+  Timetable: 'Teacher, class or TG',
+  Updates: 'See published cover',
+  Workload: 'Compare draft and published duties',
+  Statistics: 'Absences and relief by date or teacher',
+  Baseline: 'Open or copy a saved date',
+  Learn: 'Rules, timing and logs',
+  Staff: 'Manage teachers and weekly R',
+  Duties: 'Check duties and instructions',
+  'Lesson cover': 'Ask a colleague or leave instructions',
+  'Relief calculations': 'Check your R and the rules',
+  'Duty roster': 'Set who can publish',
+  Settings: 'View allocation rules',
+  'Relief periods': 'Set when cover is needed',
+  Requests: 'Track relief requests',
+  Runs: 'See how duties were assigned',
+  Archive: 'Review earlier publications',
+  Health: 'Check draft runs and storage',
+  'Opening balances': 'Set R before the day starts',
+  'Recess Regression': 'Plan classroom supervision',
+  'Custom Notifications': 'Set relief directions',
+  'Manage Absence Type': 'Set reasons and time limits',
+  'WhatsApp testing': 'Check templates and test delivery',
 };
 function crumbs(labels, go) {
   const nav = document.querySelector('#nav') || el('nav');
@@ -111,18 +175,23 @@ export function home(ui, ctx, items, go, date, day, editor) {
   const note = el('p', null, 'home-note home-timetable');
   const state = ctx.rosterSummary?.[date];
   let info = '';
-  if (editor && !day.lessons.length) info = 'No timetable active ';
+  if (editor && ctx.brief) info = ctx.timetable ? ctx.timetable + ' timetable · ' : 'No timetable · ';
+  else if (editor && !day.lessons.length) info = 'No timetable · ';
   else if (editor)
     info = day.lessons.some((l) => l.suspended)
-      ? 'Suspended timetable in effect '
-      : 'No suspended timetable ';
-  else if (state?.published) info = 'Roster published ';
-  note.append(info + (current && info ? 'today ' : ''));
+      ? 'Suspended timetable · '
+      : 'Regular timetable · ';
+  else if (state?.published) info = 'Published · ';
+  note.append(info);
   const datePicker = ui.tools.querySelector('input[type=date]');
   const label = el('label', title, 'roster-date');
   label.append(datePicker);
   note.append(label);
-  heading.append(el('h2', 'Roster'), note);
+  const search = el('input', null, 'roster-find');
+  search.type = 'search';
+  search.placeholder = 'Find a task';
+  search.setAttribute('aria-label', 'Find a Roster task');
+  heading.append(el('h2', 'Roster'), note, search);
   const mine = el('p', null, 'home-note');
   const periods = [...new Set((ctx.waDuties?.[date]?.periods || []).map((p) => p.period))].sort(
     (a, b) => a - b,
@@ -131,19 +200,19 @@ export function home(ui, ctx, items, go, date, day, editor) {
   if (periods.length) {
     const link = el(
       'a',
-      'Your relief duty ' + when + ': ' + periods.map((n) => 'P' + n).join(', ') + '.',
+      'Your relief ' + when + ' · ' + periods.map((n) => 'P' + n).join(', ') + '.',
     );
     link.href = '#myReliefDuties';
     mine.append(link);
-  } else mine.textContent = 'You have no relief duty ' + when + '.';
+  } else mine.textContent = 'No relief duties ' + when + '.';
   const duty = el('p', null, 'home-duty');
   const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
-  duty.append('SMC doing Relief Allocation: ' + officers.join(', ') + '. ');
+  duty.append('SMC on duty · ' + officers.join(', ') + ' · ');
   const contacts = el('a', 'Contacts');
-  contacts.href = '/contacts/';
+  contacts.href = '/v2/contacts/';
   contacts.target = '_blank';
   contacts.rel = 'noopener';
-  duty.append('Visit ', contacts, ' for their contact numbers.');
+  duty.append(contacts);
   page.append(heading, mine);
   if (officers.length) page.append(duty);
   page.append(...ui.tools.children);
@@ -157,7 +226,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
       'aria-label',
       primary ? 'Primary Roster functions' : 'Other Roster functions',
     );
-    for (const item of items.filter((i) => i.primary === primary && i.key !== 'Lessons')) {
+    for (const item of items.filter((i) => i.primary === primary && !['Lessons', 'Class view'].includes(i.key))) {
       const tile = button(
         '',
         () => go(item.key),
@@ -181,7 +250,7 @@ export function home(ui, ctx, items, go, date, day, editor) {
         tile.append(
           el(
             'span',
-            item.access === 'duty'
+            item.access === 'admin' ? 'Admin' : item.access === 'duty'
               ? 'SMC'
               : item.access === 'power'
                 ? 'Power / Admin'
@@ -194,6 +263,28 @@ export function home(ui, ctx, items, go, date, day, editor) {
     if (grid.childElementCount) page.append(grid);
     if (primary) page.append(el('hr', null, 'function-divider'));
   }
+  const noMatches = el('p', 'No matching tasks.', 'home-note');
+  noMatches.setAttribute('role', 'status');
+  noMatches.hidden = true;
+  page.append(noMatches);
+  search.oninput = () => {
+    const terms = search.value.trim().toLowerCase().split(/\s+/);
+    const grids = [...page.querySelectorAll('.function-grid')];
+    for (const grid of grids) {
+      for (const tile of grid.children) {
+        const task = (tile.dataset.task + ' ' + tile.dataset.page + ' ' + tile.textContent).toLowerCase();
+        tile.hidden = !terms.every(term => task.includes(term));
+      }
+      grid.hidden = !grid.querySelector('button:not([hidden])');
+    }
+    page.querySelector('hr').hidden = grids.length < 2 || grids.some(grid => grid.hidden);
+    noMatches.hidden = grids.some(grid => !grid.hidden);
+  };
+  search.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    const matches = page.querySelectorAll('.function-tile:not([hidden])');
+    if (matches.length === 1) matches[0].click();
+  };
   ui.tools.replaceChildren();
   ui.tools.after(page);
   ctx.status('Ready');
@@ -203,24 +294,39 @@ export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
   const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
   if (!nav.isConnected) ui.tabs.append(nav);
-  if (!['Report', 'Mine', 'Absences', 'Timetable'].includes(tab))
+  if (!['Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression'].includes(tab))
     ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],
     Mine: ['Report', 'Absences'],
-    Absences: ['Report', 'Mine'],
-    Relief: ['Relief periods', 'Manage ad hoc relief', 'Notify'],
-    Notify: ['Relief', 'Archive'],
+    Absences: ['Report', 'Mine', 'Relief periods', 'Manage Absence Type'],
+    Relief: ['Class view', 'Relief periods', 'Manage ad hoc relief', 'Capacity', 'Notify'],
+    Notify: ['Relief', 'Class view', 'Custom Notifications', 'Archive'],
+    'Custom Notifications': ['Notify', 'WhatsApp settings'],
     Updates: ['Duties', 'Requests', 'Runs'],
     Duties: ['Lesson cover', 'Updates', 'Requests', 'Runs'],
-    Runs: ['Duties', 'Updates'],
+    Runs: ['Duties', 'Updates', 'Learn'],
     Requests: ['Lesson cover'],
     'Lesson cover': ['Duties', 'Requests'],
     ...(tab.startsWith('WhatsApp ')
       ? { [tab]: items.filter((i) => i.section === 'WhatsApp' && i.key !== tab).map((i) => i.key) }
       : {}),
-    Timetable: ['Staff', 'Relief periods'],
-    Staff: ['Timetable'],
+    Timetable: ['Baseline', 'Staff', 'Relief periods'],
+    'Class view': ['Relief', 'Notify', 'Workload'],
+    Learn: ['Relief calculations', 'Settings', 'Runs'],
+    Stapler: ['Download','Timetable','Baseline'],
+    Baseline: ['Staff', 'Timetable', 'Lessons', 'Stapler'],
+    Staff: ['Baseline', 'Timetable', 'Opening balances', 'Relief calculations'],
+    'Opening balances': ['Staff', 'Workload', 'Relief calculations'],
+    Workload: ['Statistics', 'Opening balances', 'Relief'],
+    Statistics: ['Workload', 'Absences', 'Opening balances'],
+    Capacity: ['Relief', 'Timetable', 'Manage ad hoc relief'],
+    'Manage ad hoc relief': ['Relief', 'Capacity'],
+    'Recess Regression': ['Relief', 'Timetable'],
+    'Duty roster': ['Relief', 'Notify'],
+    'Relief calculations': ['Learn', 'Settings', 'Runs', 'Workload'],
+    'Manage Absence Type': ['Report', 'Absences'],
+    Archive: ['Notify', 'Runs'],
     Lessons: ['Timetable', 'Staff', 'Relief periods'],
     'Relief periods': ['Relief', 'Timetable'],
   };

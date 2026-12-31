@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ascDay, standaloneDay } from '../offline/day.js';
+import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
+import { staplerSnapshot } from '../public/suite-stapler.js';
+import { staplerSheets, reliefSheets } from '../public/roster-day-excel.js';
+
+const date='2027-01-04';
+const next='2027-01-05';
+function week(subject) {
+  const cells=Array.from({length:15},()=>['','','','']);
+  cells[0]=[subject,'1A','Lab','G1'];
+  cells[1]=cells[0].slice();
+  cells[4]=['Different day','','','2A'];
+  return {perDay:3,blocks:[{name:'One',cells}]};
+}
+test('Offline aSc copies one day with local staff and lessons, independent of later edits or imports',()=>{
+  const model={layoutMode:'odd-even',odd:week('Math'),even:week('History')};
+  const policy=emptyDay(date).policy;
+  const first=ascDay(model,date,'odd',policy);
+  const second=ascDay(model,next,'odd',policy);
+  assert.equal(first.lessons.length,1);
+  assert.equal(first.lessons[0].periods,'0-1');
+  assert.equal(first.lessons[0].className,'1A · G1');
+  assert.equal(first.lessons[0].venue,'Lab');
+  assert.notEqual(first.staff[0].id,second.staff[0].id);
+  assert.deepEqual(schedule(first).staff[0].available,[]);
+  assert.equal(second.lessons[0].subject,'Different day');
+  assert.equal(second.lessons[0].className,'2A');
+  assert.equal(ascDay(model,date,'even').lessons[0].subject,'History');
+  assert.throws(()=>ascDay(model,date,'single'),/week/);
+  assert.throws(()=>ascDay(model,'2027-01-03','even'),/Monday/);
+  model.odd.blocks[0].name='Changed';
+  model.odd.blocks[0].cells[0][0]='Changed';
+  policy.layers[0].maxTotal=1;
+  assert.notDeepEqual(first.policy,policy);
+  assert.equal(first.staff[0].name,'One');
+  assert.equal(first.lessons[0].subject,'Math');
+  first.lessons[0].suspended=true;
+  const reopened=standaloneDay(first);
+  assert.equal(reopened.lessons[0].suspended,true);
+  assert.equal(schedule(reopened).staff[0].occupied.length,0);
+  assert.equal(schedule(second).staff[0].occupied.length,1);
+  const excel=staplerSheets(reopened);
+  assert.doesNotMatch(JSON.stringify(excel),/Different day|History|Changed/);
+  assert.deepEqual(excel[0].rows.map(r=>[r[0],r[1],r[6]]),[[date,0,'Suspended'],[date,1,'Suspended']]);
+});
+test('Offline JSON keeps combined cover, no relief, peer periods and cap evidence on reopening',()=>{
+  const day=emptyDay(date);
+  day.staff=['A','B'].map(id=>({id,name:id,group:'EO',available:'1-5',quota:'5'}));
+  Object.assign(day.staff[1],{employmentCapRequired:true,actualWeeklyCap:20,actualWeeklyOccupied:18});
+  day.lessons=[
+    {id:'a',subject:'English',teachers:['A'],className:'1A',periods:'1-2'},
+    {id:'b',subject:'English',teachers:['B'],className:'1B',periods:'1'},
+  ];
+  day.absences=[{id:'out',staff:'A',periods:'1-2',note:'private note'}];
+  day.assignments=[{demandId:'a_1:A',staffId:'B',origin:'manual',protected:true,
+    charge:0,overrideReason:'Combine 1A with 1B'}];
+  day.manualNoCover=['a_2:A'];
+  day.peerReservations=[{staffId:'B',periods:[3],status:'pending'}];
+  const saved=standaloneDay(JSON.parse(JSON.stringify(day)));
+  assert.deepEqual(saved.assignments,day.assignments);
+  assert.deepEqual(saved.manualNoCover,day.manualNoCover);
+  assert.deepEqual(saved.peerReservations,day.peerReservations);
+  assert.equal(schedule(saved).staff[1].actualWeeklyOccupied,18);
+  day.assignments.length=0;
+  assert.equal(saved.assignments.length,1);
+  const copy=staplerSnapshot(saved);
+  assert.doesNotMatch(JSON.stringify(copy),/private note|Combine 1A/);
+  const rows=display(standaloneDay(copy.data.days[date]));
+  const excel=reliefSheets({date,rows});
+  assert.deepEqual(excel[0].rows.map(r=>[r[0],r[1],r[6],r[7],r[8]]),
+    [[date,1,'B','Combined',0],[date,2,'','No relief',0]]);
+});
