@@ -307,7 +307,7 @@
       /\bhp\b/.test(text)
     )
       return 'device-laptop.jpg';
-    return 'device-android.webp';
+    return /samsung|android|tab s9/.test(text) ? 'device-android.webp' : 'device-unspecified.svg';
   }
 
   function renderPastStrip(rows) {

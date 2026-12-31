@@ -1,3 +1,4 @@
+import { math, equation } from './math.js';
 import { installTableScroll } from './table.js';
 import { button, el, modal } from './ui.js';
 import { plusDays } from './suite-calendar-ui.js';
@@ -164,12 +165,67 @@ function preview(rows, day, inputs, save) {
   m.show();
 }
 
+function formulaGuide() {
+  const guide = el('details', null, 'quota-guide');
+  guide.open = true;
+  guide.append(el('summary', 'Calculation formulas'),
+    el('p', 'The index i identifies one teacher. All period counts are weekly. Rates are percentages.'),
+  );
+  const terms = el('dl');
+  for (const [symbol, meaning] of [
+    ['Tᵢ', 'Teaching periods for teacher i'],
+    ['M', 'Total teaching periods divided by eligible full time headcount'],
+    ['OFᵢ', 'Offload rate'],
+    ['Aᵢ', 'Offload allowance in periods'],
+    ['sᵢ', 'Preparation and marking rate (SIUE)'],
+    ['Sᵢ', 'Preparation and marking periods'],
+    ['FTT', 'Form teacher time'],
+    ['PD', 'Staff development periods'],
+    ['Dᵢ', 'Duty periods'],
+    ['Oᵢ', 'Other non teaching periods'],
+    ['Wᵢ', 'Total weighted workload'],
+    ['Bᵢ', 'Budget for this teacher’s employment group'],
+    ['fᵢ', 'Timetable window divided by full time budget, or 1 for the FAJT budget'],
+    ['Hᵢ', 'Remaining capacity under the weekly cap, unlimited if no cap applies'],
+    ['Rᵢ', 'Weekly relief periods'],
+  ]) {
+    const term = el('dt');
+    term.innerHTML = math(symbol);
+    terms.append(term, el('dd', meaning));
+  }
+  guide.append(terms, el('p', 'Use rates as fractions of 100. Take the smaller of the budget result and remaining capacity. Keep at least zero, then round down (⌊ ⌋). Worked examples show rounded figures. Calculations use full precision.'));
+  guide.insertAdjacentHTML('beforeend', [
+    equation('Allowance', 'Aᵢ = OFᵢ × M'),
+    equation('Preparation', 'Sᵢ = (Tᵢ + Aᵢ) × sᵢ'),
+    equation('Workload', 'Wᵢ = Tᵢ + Aᵢ + Sᵢ + FTT + PD + Dᵢ + Oᵢ'),
+    equation('Weekly relief', 'Rᵢ = ⌊max(0, min(Hᵢ, fᵢ × (Bᵢ − Wᵢ)))⌋'),
+  ].join(''));
+  return guide;
+}
+
+function workedQuota(row, average) {
+  if (row.reason) return el('span', row.reason);
+  const box = el('div', null, 'quota-worked');
+  const n = value => Number(value.toFixed(5));
+  const { teaching, allowance, form, pd, duties, other, weight, siuePeriods, capHeadroom } = row;
+  box.append(el('span', [row.offloadDescription, 'SIUE ' + row.siuePercent + '% (' + row.siueBasis + ')'].join(' ')));
+  const raw = n(row.factor) + ' × (' + n(row.budget) + ' − ' + n(weight) + ')';
+  box.insertAdjacentHTML('beforeend', [
+    equation('Allowance', `Aᵢ = ${n(row.offload * 100)}% × ${n(average)} ≈ ${n(allowance)}`),
+    equation('Preparation', `Sᵢ = (${teaching} + ${n(allowance)}) × ${row.siuePercent}% ≈ ${n(siuePeriods)}`),
+    equation('Workload', `Wᵢ ≈ ${teaching} + ${n(allowance)} + ${n(siuePeriods)} + ${form} + ${pd} + ${duties} + ${other} ≈ ${n(weight)}`),
+    capHeadroom == null ? '' : equation('Remaining capacity', `Hᵢ = max(0, ${row.cap} − ${row.capWorkload}) = ${n(capHeadroom)}`),
+    equation('Weekly relief', `Rᵢ = ⌊max(0, ${capHeadroom == null ? raw : 'min(' + n(capHeadroom) + ', ' + raw + ')'})⌋ = ${row.quota}`),
+  ].join(''));
+  if (row.missingUtCap) box.append(el('strong', 'Missing UT cap in Deploy. Auto relief is unavailable.'));
+  return box;
+}
+
 export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
   const inputs = visible ? ctx.quotaInputs : null;
   const settings = ctx.data.quotaSettings || defaultQuotaSettings();
   const wrap = el('div');
   wrap.style.width = '100%';
-  const heading = el('h2', 'Relief calculations');
   const form = el('form');
   const fields = el('div', null, 'toolbar');
   const actions = el('div', null, 'toolbar');
@@ -243,18 +299,7 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
     actions,
     feedback,
   );
-  const formula = el('details');
-  formula.open = true;
-  formula.append(
-    el('summary', 'Calculation formulas'),
-    el('p', 'Allowance = OFᵢ × average teaching periods. SIUE periods = (Tᵢ + allowance) × SIUE %.'),
-    el('p', 'Wᵢ = Tᵢ + allowance + SIUE periods + FTT + PD + duties + other non teaching periods.'),
-    el(
-      'p',
-      'Rᵢ = floor of (weekly budget − Wᵢ) × timetable factor, limited by remaining weekly capacity and never below zero. The timetable factor is the weekly window divided by the full time budget, or 1 for the FAJT budget.',
-    ),
-  );
-  wrap.append(heading, formula, form);
+  wrap.append(formulaGuide(), form);
   ui.tools.append(wrap);
   if (!inputs?.staff?.length) {
     wrap.append(
@@ -287,6 +332,6 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
     ['duties', 'Duties'],
     ['other', 'Other non teaching'],
     ['quota', 'Rᵢ', (r) => el('strong', r.quota ?? 'Unavailable'), (r) => r.quota ?? 'Unavailable'],
-    ['details', 'Details', null, (r) => r.reason || r.details],
+    ['details', 'Details', (r) => workedQuota(r, inputs.average), (r) => r.reason || r.details],
   ]);
 }

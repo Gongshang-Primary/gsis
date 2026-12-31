@@ -1,3 +1,20 @@
+.pal-editors {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #bdceda;
+  border-radius: 6px;
+  max-width: 54rem;
+  margin-top: 16px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.pal-editors > .toolbar {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pal-editors select {
+  max-width: 100%;
+}
 .pal-setting {
   display: inline-flex;
   align-items: center;

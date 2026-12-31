@@ -21,7 +21,7 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await field('Asset name').fill(cart + ' A');
   await field('Cart name (optional)').fill(cart);
   await field('Quantity').fill('10');
-  await field('Turnaround minutes').fill('10');
+  await field('Turnaround periods').fill('1');
   await field('Collection point').fill('Store');
   await click('Save changes', dialog);
   await expect(dialog).toHaveCount(0);
@@ -138,4 +138,63 @@ test('The dashboard waits for its stylesheet on a narrow phone', async ({ page, 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await style.evaluate((node) => node.remove());
   }
+});
+
+test('Singapore clock, period editing and private collection previews on both grids', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 804 });
+  await page.clock.install({ time: new Date('2027-01-08T01:00:00Z') });
+  const email = 'admin@gsps.edu.sg';
+  const asset = {id:'trolley', name:'Group', cart:'Cart', enabled:true, capacity:14, buffer:30, deviceType:'Samsung Tablet'};
+  const base = {
+    name:'Cart', date:'2027-01-08', owner:email, requested:5, className:'Test group', subject:'Math',
+    items:[{...asset, out:0, returned:0}],
+  };
+  const booking = {...base, id:'00000001', status:'Booked', from:'09:30', to:'10:30'};
+  const loan = {...base, id:'00000002', status:'Collected', from:'07:00', to:'08:00', collectedAt:'2027-01-08T07:00:00+08:00'};
+  const data = { items:[asset], bookings:[booking, loan], events:[],
+    jobs:['first','second','../bad'].map(fileId=>({type:'photo',booking:loan.id,status:'done',fileId,filename:fileId + '.jpg'})) };
+  const state = { user:{email,role:'admin'}, revision:1, data };
+  await page.route('**/api/state', route=>route.fulfill({json:state}));
+  await page.route('https://drive.google.com/**', route=>route.fulfill({contentType:'text/html',body:'Private preview'}));
+  let edit;
+  await page.route('**/api/save', route=>{
+    edit = route.request().postDataJSON().data;
+    booking.subject = edit.subject;
+    state.revision++;
+    return route.fulfill({json:state});
+  });
+  const clock = async () => {
+    const line = page.locator('.equipment-now');
+    await expect(line).toBeVisible();
+    const x = () => line.evaluate(n=>n.getBoundingClientRect().left);
+    const before = await x();
+    await page.clock.fastForward(5 * 60000);
+    expect(await x()).toBeGreaterThan(before + 6);
+  };
+  await page.goto('/v2/lord/');
+  await page.getByRole('button',{name:'Book Devices',exact:true}).click();
+  await expect(page.locator('.resource-name small')).toHaveText('Samsung Tablet');
+  await clock();
+  await page.getByLabel('Date',{exact:true}).fill('2027-01-09');
+  await expect(page.locator('.equipment-now')).toBeHidden();
+  await page.goto('/v2/overlord/');
+  await clock();
+  await page.locator('.movement.booking').filter({hasText:email}).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Edit booking');
+  await expect(dialog.getByLabel('Start',{exact:true})).toHaveValue('09:30');
+  await dialog.getByLabel('Subject (public)').fill('Science');
+  await dialog.getByRole('button',{name:'Save booking changes'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(edit).toMatchObject({action:'editBooking',id:booking.id,subject:'Science',startPeriod:5,endPeriod:6});
+  await page.locator('.movement:not(.booking)').first().click();
+  await expect(dialog).toContainText('1 of 2');
+  await expect(dialog.locator('iframe')).toHaveAttribute('src','https://drive.google.com/file/d/first/preview');
+  await dialog.getByText('Next photo').click();
+  await expect(dialog.locator('iframe')).toHaveAttribute('src','https://drive.google.com/file/d/second/preview');
+  await dialog.getByText('Close',{exact:true}).click();
+  state.user.role = 'power';
+  await page.reload();
+  await page.locator('.movement:not(.booking)').first().click();
+  await expect(page.locator('dialog, iframe')).toHaveCount(0);
 });

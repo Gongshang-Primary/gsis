@@ -17,7 +17,7 @@ import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
 import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
-import { ambiguousPal, setupPal, yearHeads, palAccess, changePalAccess, canEditPal, requirePalAdmin, permittedPlans, palPlan, palRows } from './pal.mjs';
+import { ambiguousPal, setupPal, palAccess, changePalAccess, canEditPal, requirePalAdmin, permittedPlans, palPlan, palRows } from './pal.mjs';
 import { manualPal, canOverridePal, overridesPal } from '../public/ip-policy.js';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
@@ -199,13 +199,11 @@ export class Store {
             e.detail = e.detail.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, '[record]');
       }
     }
-    const heads = !internal && user.role === 'admin' && published ? yearHeads(this.sql) : undefined;
     return {
       user,
       plans,
       published,
-      ...(heads && {palYearHeads:heads}),
-      ...(!internal && {palAccess:palAccess(this.sql,user,plans,heads || [])}),
+      ...(!internal && {palAccess:palAccess(this.sql,user,plans)}),
     };
   }
 

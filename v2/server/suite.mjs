@@ -104,6 +104,7 @@ export async function suiteFetch(request, env, app) {
       "script-src 'self' https://accounts.google.com/gsi/client" +
         (picker ? ' https://apis.google.com https://www.gstatic.com' : ''),
       "frame-src 'self' https://accounts.google.com" +
+        (app === 'overlord' ? ' https://drive.google.com' : '') +
         (picker ? ' https://docs.google.com https://*.googleusercontent.com' : ''),
       "connect-src 'self' https://accounts.google.com https://www.googleapis.com" +
         (['calendar','roster'].includes(app)

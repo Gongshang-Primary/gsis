@@ -230,7 +230,7 @@ const roster = {
       ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
     chapter('relief-budget', 'Check and apply relief balances', duty, 'Roster › Relief calculations',
       'R is the number of relief periods available. Roster uses workload from the published Deploy plan and the school’s saved calculation settings.', [
-        'Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
+        'Open Calculation formulas for the symbol key. Tᵢ means weekly teaching periods for teacher i. Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
         'As Admin, review the budget and preparation allowance before changing the formula. Choose Apply settings to use a change, or Reset fields to return to the saved figures.',
         'Choose Apply R. Review who will change. Retain existing values unless replacement is intended. Select Confirm apply R only after checking the preview.',
         'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date before Save opening balances. Compare the result with Workload.'
@@ -280,7 +280,7 @@ const roster = {
         'Use Save PDF / Print or the Excel option. Check the date in the output before circulating it.'
       ], ['If the date has no visible timetable, ask the duty team whether a release is available.']),
     chapter('stapler', 'Start an independent suspended timetable', 'Admin, duty officer or approved planner', 'Roster › Shared STAPLER',
-      'A STAPLER plan holds the full timetable for one date. Later baseline changes cannot edit it.', [
+      'Choose Shared STAPLER in the upper section of Roster Home to plan online. Download STAPLER in the lower section is for offline use. A STAPLER plan holds the full timetable for one date. Later baseline changes cannot edit it.', [
         'Select the target date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
         'Choose Start blank to use the staff list without lessons. Choose Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
         'For an existing plan choose Start editing. Use Add lesson or select an existing lesson. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',

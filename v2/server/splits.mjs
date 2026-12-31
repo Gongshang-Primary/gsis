@@ -1,4 +1,4 @@
-import { specificFields, emptySpecific, specificError, specificRows } from '../public/specific-policy.js';
+import { specificFields, specificDefaults, specificError, specificRows } from '../public/specific-policy.js';
 import { Problem } from './classes.mjs';
 import { splitFields, emptySplit, splitError, splitRows } from '../public/split-policy.js';
 
@@ -12,10 +12,10 @@ export function mergeSpecifics(plan, edits, checkLock) {
     checkLock,
     specificRows(plan),
     specificFields,
-    emptySpecific,
+    row => specificDefaults(plan.subjects[row.order - 1]),
     specificError,
   );
-  if (Object.values(result.rows).some((row) => row.staffDevt && row.teaching !== false))
+  if (specificRows({ ...plan, specifics: result.rows }).some((row) => row.staffDevt && row.teaching !== false))
     throw new Problem('Staff Devt requires Teaching Subj to be No.');
   return result;
 }
@@ -30,6 +30,7 @@ function mergeSettings(savedRows, edits, checkLock, source, fields, defaults, va
       throw new Problem('Use each existing subject row only once.');
     known.delete(row.id);
     const saved = { ...rows[row.id] };
+    const initial = typeof defaults === 'function' ? defaults(row) : defaults;
     for (const [field, value] of Object.entries(edit.values)) {
       if (!Object.hasOwn(fields, field)) throw new Problem('Unknown setting.');
       const error = validate(field, value);
@@ -39,7 +40,7 @@ function mergeSettings(savedRows, edits, checkLock, source, fields, defaults, va
       changes.push(
         row.label + ' · ' + fields[field] + ' ' + JSON.stringify(row[field]) + ' → ' + JSON.stringify(value),
       );
-      if (value === defaults[field]) delete saved[field];
+      if (value === initial[field]) delete saved[field];
       else saved[field] = value;
     }
     if (Object.keys(saved).length) rows[row.id] = saved;

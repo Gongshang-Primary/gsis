@@ -112,7 +112,7 @@ const deploy = {
       'The form teacher switch applies to P1 and P2. Only an Admin or a listed PAL editor can change the switch or override an assignment. The list is specific to the selected plan.', [
         'Check the plan name. Check the PAL switch before editing a class. Turning it on includes each class’s form teachers automatically. Turning it off keeps current form teachers as manual assignments.',
         'Under PAL editors, an Admin can search Select a Deploy user and choose Add editor. This one list controls the switch and manual PAL assignments for this plan.',
-        'Choose Add Year Heads and check the proposed records. Leave any unverified account pending. Verify its GSPS email in Contacts before choosing Grant PAL access.',
+        'Start with no editors or add as many as needed. Choose Remove beside an editor to withdraw access. With an empty list, only Admins can edit PAL.',
         'For a class exception in Deploy › IP, choose Override FTs and assign the intended teachers. An empty override leaves that class with no PAL teachers.',
         'Choose Reset to auto to follow the plan switch again. Check any manual teachers that remain. Save the draft and review the class before publication.'
       ], [
@@ -139,10 +139,10 @@ const deploy = {
         'Check Demand against School Stats. Demand equals planned periods divided by eligible teachers.',
         'Review the teacher’s offload factors and any manual override. Multiply demand by the retained percentage, then apply any weekly cap to get the target.',
         'Read the Offloaded Range. The lower limit rounds 90% of the target down. The upper limit rounds 110% up, subject to the cap. Both endpoints count as At load.',
-        'Add Form, other IP, safety duties, PD and Staff Devt to get TTb Occupancy. Subtract only PD and Staff Devt to get Compared periods.',
+        'In Subject Specifics, switch on Staff Devt for the subjects that count as professional development (PD). The PD total includes their assigned periods and eligible groups. A teacher with two roles in one group counts once.',
         'Compare that result with the range. Check total occupancy against the weekly cap separately. Over cap takes priority.'
       ], [
-        'For example, 5 Form + 19 other IP + 1 safety + 2 PD + 1 Staff Devt gives 28 occupied periods and 25 compared periods. Form counts once.',
+        'At two periods per group, one group adds two PD periods and two groups add four. For a teacher with 25 other periods and two groups, TTb Occupancy is 29. Subtract the four PD periods once to get 25 compared periods.',
         'A Head of Department has no fixed target here. Check the retained percentage and current demand. Full offload shows At load unless the cap is exceeded.'
       ]),
     chapter('workbooks', 'Check an Excel import before saving', manager, 'Deploy › Data table › Import Excel or Export Excel',
@@ -182,17 +182,18 @@ const lord = {
   summary: 'Book equipment, collect it, record a return or hand a booking to a relief teacher.',
   chapters: [
     chapter('book', 'Reserve devices for a class', staff, 'LORD › Home › Book Devices',
-      'Any staff member signed in with a school account can book. Have the date, lesson times and device count ready.', [
+      'Any staff member signed in with a school account can book. Have the date, lesson periods and device count ready.', [
         'If you see the sign in page, choose Gongshang teachers. Use the Google button that appears and select your @gsps.edu.sg account.',
         'Check the borrower. To book for a colleague, an Admin or Power User can choose their active contact with a linked school email.',
-        'Choose the date and equipment. Select the first and last periods in the same cart row, or set the exact Start and End times. Grey slots are unavailable.',
+        'Choose the date and check the device type below the cart name. The green line tracks Singapore time on today’s grid. Grey slots are unavailable.',
+        'Select the first and last periods on one row or use Start period and End period. Both periods count. For a single period, select the same period for both.',
         'Enter the quantity. The reservation holds the whole cart, even if you need fewer devices. Check whether the lesson needs styluses or headphones.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
-        'Review the date, cart, quantity and time. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'
+        'Review the date, cart, quantity and periods. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'
       ], [
         'Class, activity and subject can appear on the public display. Keep personal details and private notes out of those fields.',
         'For multiple bookings, use Add to batch for each entry. Check the list of up to 12 entries before Confirm batch. Only listed entries are included.',
-        'Only an Admin can override a turnaround buffer with a reason. An overlapping booking still prevents the reservation.'
+        'Leave the stated number of periods free between bookings. For a one period buffer after P3, start at P5. An Admin can book P4 with a reason. Nobody can overlap a reservation.'
       ]),
     chapter('amend', 'Change or cancel a booking', 'Borrower or Admin', 'LORD › Home › Manage Bookings',
       'Use the current booking status to decide what you can change.', [
@@ -250,15 +251,18 @@ const overlord = {
       'Use the timeline to locate a loan and Action required to find work awaiting attention.', [
         'Choose Today, Previous day or Next day. Check the selected date before reading the timeline. Today’s totals still refer to today.',
         'Filter by cart, borrower or loan. Use Expand or Compact to adjust the view.',
-        'Select a booking and read Selected. Match the reference, borrower and due time with the equipment in front of you.',
-        'Review Action required and the Activity log. Amber marks the 30 minute return grace period. Red means the return is overdue.',
+        'The green line shows Singapore time on today’s grid. Select a booking and match its reference, borrower and due period.',
+        'As an Admin, select a blue bar to edit a booking before collection. Check the new periods and choose Save booking changes. Resolve an open issue before editing.',
+        'Select a bar in the Actual row as an Admin to inspect collection and return photos. Use Previous photo or Next photo. Open full photo in Drive if the preview does not load.',
+        'Review Action required and the Activity log. Amber marks the one period return grace period. Red means the return is overdue.',
         'As an Admin, use Inspect any booking to review a reference outside the current view.'
       ], ['Open the current record before acting on an earlier alert. A colleague may already have completed the handover.']),
     chapter('inventory', 'Add equipment or update a cart', manager, 'OVERLORD › Inventory',
       'Inventory controls what staff can reserve and how much time staff have between uses.', [
         'Check existing assets and open reservations. Choose Add asset or Edit on the correct row.',
         'Enter a unique Asset name and a Collection point. Use the same cart name for assets that belong together.',
-        'Set Quantity from 1 to 200. Enter Turnaround minutes from 0 to 120 to allow time for handover.',
+        'Choose Device type for each asset. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
+        'Set Quantity from 1 to 200. Enter Turnaround periods from 0 to 4. New assets default to one period. The longest buffer in the cart applies.',
         'Check Available, choose Save changes and verify the asset in the LORD booking view.'
       ], ['Resolve affected reservations before reducing stock or taking an asset out of service.']),
     chapter('reconcile', 'Check outstanding and unverified loans', admin, 'OVERLORD › Dashboard › Inspect any booking',
@@ -302,6 +306,7 @@ const starlord = {
     chapter('board', 'Read today’s public equipment board', 'Public view', 'STARLORD › Today',
       'The public board shows today’s bookings in Singapore time. Staff names and private notes stay off this screen.', [
         'Check the date and last update. Find the class or activity, subject, equipment and booking reference.',
+        'Match the device label and picture to the cart. The board distinguishes iPads, Samsung tablets, HP Acad laptops and MacBook Neo laptops. Ask the desk to confirm an unspecified device.',
         'Read the time and status. Check return means the equipment desk still needs to verify the items. Check the Past strip for earlier slots.',
         'Use LORD for collection or return. Ask the equipment desk to check the reference if the booking is missing.'
       ], ['The board refreshes about once a minute. If it shows Offline, a delay or the wrong date, verify the current booking with the desk before handing over devices.']),

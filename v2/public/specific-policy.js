@@ -1,3 +1,4 @@
+import { pd } from './development.js';
 export const specificFields = {
   teaching: 'Teaching Subj?',
   specialist: 'Specialist',
@@ -7,6 +8,7 @@ export const specificFields = {
   staffDevt: 'Staff Devt',
 };
 export const emptySpecific = { teaching: true, specialist: false, suffix: null, offload: null, family: null, staffDevt: false };
+export const specificDefaults = subject => pd(subject) ? { ...emptySpecific, staffDevt: true, teaching: false } : emptySpecific;
 export const isSpecificFlag = (key) => typeof emptySpecific[key] === 'boolean';
 export function specificRows(plan) {
   return plan.subjects.map((s, i) => ({
@@ -14,7 +16,7 @@ export function specificRows(plan) {
     order: String(i + 1),
     label: s.short || s.name || 'Subject ' + (i + 1),
     name: s.name,
-    ...emptySpecific,
+    ...specificDefaults(s),
     ...plan.specifics?.[s.id],
   }));
 }

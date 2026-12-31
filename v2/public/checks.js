@@ -127,7 +127,7 @@ export function issues(plan) {
       openClasses + openGroups + openSafety === uncovered
         ? ' · classes ' + openClasses + ' · TGs ' + openGroups + ' · safety ' + openSafety
         : ' · Review IP and Safety Duties';
-    add('School Stats', uncovered + ' uncovered weekly periods' + detail + '. PD and Staff Devt excluded.');
+    add('School Stats', uncovered + ' uncovered weekly periods' + detail + '. PD excluded.');
   }
   for (const [id, list] of shared)
     if (list.length > 1)
@@ -149,16 +149,16 @@ export function issues(plan) {
       report.demand,
       p.occupancy,
       p.retainedPercent,
-      p.pd + p.staffDevt,
+      p.pd,
       p.cap,
     );
     if (!status || status === 'At load') continue;
     const comparison =
       status === 'Over cap'
         ? p.occupancy + ' periods, cap ' + p.cap
-        : p.occupancy - (p.pd + p.staffDevt) + ' excluding PD and Staff Devt, range ' + range +
-          ' · Demand ' + +report.demand.toFixed(4) + ' × ' + +p.retainedPercent.toFixed(4) +
-          '% retained, target ' + benchmark(report.demand, p.retainedPercent, p.cap).toFixed(2) +
+        : p.occupancy - p.pd + ' excluding PD, range ' + range +
+          ' · Demand ' + +report.demand.toFixed(4) + ', retained ' + +p.retainedPercent.toFixed(4) +
+          '%, target ' + benchmark(report.demand, p.retainedPercent, p.cap).toFixed(2) +
           (Number.isFinite(p.cap) ? ' (cap ' + p.cap + ')' : '');
     add('Teacher Ttb Load', p.t.ttbName + ' · ' + status + ' · ' + comparison);
   }

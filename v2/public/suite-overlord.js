@@ -1,7 +1,8 @@
+import { periodRange, updateNowLine, time, periodCount, firstMinute, periodMinutes } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
 import { loanReference, outstandingItems, awaitingCheck, loanStatus } from './suite-lord.js';
 import { reign } from './suite-reign.js';
@@ -79,7 +80,7 @@ function selected(body, b, controls) {
     ['Class / TG', b.className],
     ['Subject', b.subject],
     ['Borrower', b.owner],
-    ['Booking', b.date + ' · ' + b.from + ' to ' + b.to],
+    ['Booking', b.date + ' · ' + periodRange(b)],
     ['Late entry', b.backTimed && 'Yes'],
     ['Buffer override', b.overrideReason],
     ['Status', loanStatus(b)],
@@ -96,6 +97,43 @@ function selected(body, b, controls) {
   for (const [label, v] of values) if (v) list.append(el('dt', label), el('dd', v));
   body.replaceChildren(list, controls(b));
 }
+function photoViewer(ctx, b) {
+  const photos = (ctx.data.jobs || []).filter(j => j.type === 'photo' && j.booking === b.id);
+  const dialog = modal('Collection and return photos', true);
+  dialog.add(el('p', [b.name, b.date, loanReference(b)].join(' · ')));
+  const ready = photos.filter(j => j.status === 'done' && /^[a-zA-Z0-9_-]{1,200}$/.test(j.fileId || ''));
+  if (ready.length) {
+    const frame = el('iframe', null, 'collection-photo');
+    frame.title = 'Private Drive photo';
+    frame.referrerPolicy = 'no-referrer';
+    const link = el('a', 'Open full photo in Drive');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const label = el('p');
+    label.setAttribute('aria-live', 'polite');
+    let index = 0;
+    function display(n) {
+      index = (n + ready.length) % ready.length;
+      const photo = ready[index];
+      const base = 'https://drive.google.com/file/d/' + photo.fileId;
+      frame.src = base + '/preview';
+      link.href = base + '/view';
+      label.textContent = (index + 1) + ' of ' + ready.length + ' · ' + photo.filename;
+    }
+    const controls = el('div', null, 'buttons');
+    if (ready.length > 1) controls.append(
+      button('Previous photo', () => display(index - 1)),
+      button('Next photo', () => display(index + 1)),
+    );
+    controls.append(link);
+    dialog.add(label, frame, controls, el('small', 'Use your authorised Drive account if the preview does not load.'));
+    display(0);
+  } else dialog.add(el('p', 'No stored photos available for this loan.'));
+  for (const photo of photos) if (!ready.includes(photo))
+    dialog.add(el('p', photo.filename + ' · ' + photo.status));
+  dialog.show();
+}
+
 function timeline(view, day, items, rows, now, select, inventory) {
   const start = utc(day),
     finish = start + 86400000;
@@ -139,12 +177,15 @@ function timeline(view, day, items, rows, now, select, inventory) {
     return;
   }
   const table = el('div', null, 'timeline');
-  const n = right - left;
+  const n = (right - left) * 2;
   table.style.setProperty('--hours', n);
   const header = el('div', null, 'timeline-header');
   header.append(el('strong', 'Cart', 'corner'), el('span', 'Type', 'row-name'));
-  for (let h = left; h < right; h++)
-    header.append(el('strong', String(h).padStart(2, '0') + ':00', 'period-head'));
+  for (let i = 0; i < n; i++) {
+    const at = left * 60 + i * periodMinutes;
+    const p = (at - firstMinute) / periodMinutes;
+    header.append(el('strong', (p >= 0 && p < periodCount ? 'P' + p + '\n' : '') + time(at), 'period-head'));
+  }
   table.append(header);
   for (const { name, location, book, actual } of resources.values()) {
     const block = el('div', null, 'resource-block');
@@ -158,12 +199,12 @@ function timeline(view, day, items, rows, now, select, inventory) {
       const lane = el('div', null, 'op-lane');
       lane.style.gridColumn = '3 / -1';
       for (const { b, a, z, color } of entries) {
-        const bar = button(b.owner || loanReference(b), () => select(b), 'movement ' + color);
-        bar.style.left = ((a - left) * 100) / n + '%';
-        bar.style.width = ((z - a) * 100) / n + '%';
+        const bar = button(b.owner || loanReference(b), () => select(b, type), 'movement ' + color);
+        bar.style.left = ((a - left) * 100) / (right - left) + '%';
+        bar.style.width = ((z - a) * 100) / (right - left) + '%';
         const desc =
           type === 'Booked'
-            ? b.from + ' to ' + b.to
+            ? periodRange(b)
             : stamp(b.collectedAt) + ' to ' + (physicalReturn(b) ? stamp(physicalReturn(b)) :
               awaitingCheck(b) ? 'now · Awaiting physical check' : 'now');
         bar.title = [loanReference(b), b.name, b.owner, type, desc].join(' · ');
@@ -176,11 +217,12 @@ function timeline(view, day, items, rows, now, select, inventory) {
   }
   view.append(table);
   installTableScroll(view, table, header);
+  return updateNowLine(table, day, left * 60, right * 60);
 }
 
-export function dashboard(area, ctx, { day, controls, change, inventory }) {
+export function dashboard(area, ctx, { day, controls, change, inventory, editBooking }) {
   const admin = ctx.module === 'overlord' && ctx.user.role === 'admin';
-  let filter = '', zoom = 62;
+  let filter = '', zoom = 62, updateLine;
   function draw(selectedId) {
     const rows = withTimes(ctx.data);
     const reviews = new Set((ctx.data.jobs || []).filter(j => j.status === 'review').map(j => j.booking));
@@ -188,7 +230,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
     const workspace = el('section', null, 'workspace-grid');
     const schedule = panel(
       'Intended and actual cart movement',
-      'Blue is booked. Orange is active. Amber is within the 30 minute grace period. Red is overdue. Stripes need a physical check. Green is returned.',
+      'The green line marks Singapore time. Blue is booked. Orange is active. Amber is within the one period grace period. Red is overdue. Stripes need a physical check. Green is returned.',
       'timeline-panel',
     );
     const field = el('label', 'Date ');
@@ -220,11 +262,16 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
     details.body.append(el('p', 'Nothing selected.', 'empty-state'));
     const alerts = panel('Action required', 'Open loans, unresolved issues and jobs under review.', 'alert-panel');
     let selectBooking;
-    const select = (b) => {
+    const select = (b, type) => {
       if (selectBooking) selectBooking.value = b.id;
       selected(details.body, b, controls);
       if (admin) details.body.append(inspection(ctx,b,draw,stamp));
+      if (admin && b.collectedAt)
+        details.body.append(button('View photos', () => photoViewer(ctx, b)));
       details.body.scrollTop = 0;
+      if (admin && type === 'Actual') return photoViewer(ctx, b);
+      if (admin && type === 'Booked' && b.status === 'Booked' && !b.issue && !b.notifyV2?.uat)
+        return editBooking(b);
       if (matchMedia('(max-width: 850px)').matches) details.node.scrollIntoView({ block: 'nearest' });
     };
     function refreshTimeline() {
@@ -235,7 +282,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
       const assets = (ctx.data.items || []).filter(i => (i.cart || i.name).toLowerCase().includes(q));
       schedule.body.replaceChildren();
       schedule.body.style.setProperty('--period',zoom + 'px');
-      timeline(schedule.body,day,assets,matches,now,select,inventory);
+      updateLine = timeline(schedule.body,day,assets,matches,now,select,inventory);
     }
     search.oninput = refreshTimeline;
     refreshTimeline();
@@ -274,6 +321,8 @@ export function dashboard(area, ctx, { day, controls, change, inventory }) {
     if (focus) select(focus);
   }
   draw();
+  const timer = setInterval(() => updateLine?.(), 15000);
+  return { destroy: () => clearInterval(timer) };
 }
 
 export function records(area, ctx) {

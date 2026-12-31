@@ -4,16 +4,16 @@
 
 | Source | Owner | Acceptance | State |
 | --- | --- | --- | --- |
-| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | Building |
-| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | Building |
-| 196 | Equipment | Show device type under each booking row label. | Building |
-| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | Building |
-| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | Building |
-| 199 | Equipment | Inspect collection photos in an authorised dialog. | Building |
-| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | Building |
-| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | Building |
-| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | Building |
-| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | Building |
+| 194 | Deploy | PAL editor list accepts zero or more entries per plan. Admin access persists. No preset names. | In review |
+| 195 | Deploy | Remove redundant Staff Devt column. Verify enabled subject totals for one and two PD groups in exports and Roster. | In review |
+| 196 | Equipment | Show device type under each booking row label. | In review |
+| 197 | Equipment | Edit device type in Inventory. Match STARLORD images to saved types. | In review |
+| 198 | Equipment | Book and edit by period. Admin can bypass buffer only. | In review |
+| 199 | Equipment | Inspect collection photos in an authorised dialog. | In review |
+| 200 | Equipment | Compare old booking bars and restore confirmed edit dialog. | In review |
+| 201 | Equipment | Check green time line in LORD and OVERLORD at simulated school times. | In review |
+| 202 | Roster | Shared STAPLER is primary. Offline download remains available. | In review |
+| 203 | Deploy and Roster | Define symbols first. Typeset equations and worked results. Preserve calculations. | In review |
 
 ## Recovery checks
 
@@ -23,3 +23,9 @@
 4. Roster team must verify migration counts, recovery, peak load and provider receipts before changing the official route. Existing Roster remains authoritative.
 5. Offline users need the latest STAPLER download. Distribution remains unconfirmed.
 6. Coordinator must reconcile the migration chat if it becomes readable. Preserve pending imports and avoid duplicate messages.
+
+## Verification log
+
+[PR 341](https://github.com/Gongshang-Primary/gsis/pull/341) · [UAT cases](RECOVERY-UAT.md). Local tests checked the home order and capped relief calculation at 360 and 1280 pixels. The previous test expected the offline download first. The revised test now asserts the requested order. A lock timeout passed on isolated rerun without changing its limit. An offline manual check encountered a managed browser file restriction. Check the clean repository run before promotion.
+
+The school Drive search found no confirmed timetable or named lineup. Verify the source file, date coverage, SMC membership, exclusions, notification readiness and recovery separately. Keep existing permissions and delivery settings unless a specific change is approved. The PAL upgrade retires system assignments and preserves deliberate editor choices.

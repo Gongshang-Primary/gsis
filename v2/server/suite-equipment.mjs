@@ -1,3 +1,4 @@
+import { deviceTypes, periodMinutes } from '../public/lord-schedule.js';
 import { applyBooking } from './lord-booking.mjs';
 import { applyCustody } from './lord-custody.mjs';
 import { check, text } from './suite-calendar.mjs';
@@ -42,8 +43,14 @@ export function apply(cmd, data, user, app) {
       capacity: count(cmd.capacity),
       location: text(cmd.location ?? '', 100, true),
       enabled: cmd.enabled === true,
-      buffer: count(cmd.buffer, 120, 0),
+      deviceType: cmd.deviceType ?? original?.deviceType ?? '',
+      buffer: cmd.bufferPeriods === undefined ? count(cmd.buffer, 120, 0)
+        : count(cmd.bufferPeriods, 4, 0) * periodMinutes,
     };
+    check(value.deviceType === '' || deviceTypes.includes(value.deviceType), 'Choose a device type.');
+    if (value.cart && value.deviceType && value.enabled)
+      check(!items.some(i => i.id !== id && i.cart === value.cart && i.enabled && i.deviceType &&
+        i.deviceType !== value.deviceType), 'Use the same device type throughout a cart.');
     const lower = (s) => s.trim().toLowerCase();
     check(!items.some((i) => i.id !== id && lower(i.name) === lower(value.name)), 'Use a unique asset name.');
     check(

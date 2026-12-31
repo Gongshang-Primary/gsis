@@ -26,7 +26,6 @@ import { manualFetch } from './manual.mjs';
 import { Contacts, contactsFetch } from './contacts.mjs';
 import { reportingChoices } from './span-contacts.mjs';
 import { Store, operations } from './store.mjs';
-import { seedPal } from './pal.mjs';
 
 const json = (body, status = 200) =>
   Response.json(body, {
@@ -180,8 +179,6 @@ export class School extends DurableObject {
     this.v2Workspace = ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
     this.uat = !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') && this.v2Workspace;
     if (this.uat) ctx.storage.transactionSync(() => prepareWorkspace(this.store));
-    if (this.v2Workspace && env.GOOGLE_CLIENT_ID)
-      ctx.storage.transactionSync(() => seedPal(this.sql));
     // Existing V2 workspaces also need a first wake after the upgrade. Preserve
     // an earlier alarm for editing locks or the dispatch queue.
     if (this.v2Workspace)

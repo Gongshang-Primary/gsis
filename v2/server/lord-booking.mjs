@@ -1,3 +1,4 @@
+import { periodMinutes, firstMinute, periodCount, clock, bufferPeriods, deviceLabel } from '../public/lord-schedule.js';
 import { check, date, text, time } from './suite-calendar.mjs';
 import { uuid } from './classes.mjs';
 
@@ -7,16 +8,17 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
   check(first, 'Choose available equipment.');
   const group = first.cart ? items.filter(i => i.enabled && i.cart === first.cart) : [first];
   check(group.length <= 20, 'Maximum 20 physical assets per cart.');
-  const from = time(cmd.from), to = time(cmd.to), day = date(cmd.date);
-  check(from < to, 'End must follow start.');
-  const periods = {};
-  if (cmd.startPeriod !== undefined || cmd.endPeriod !== undefined) {
-    const { startPeriod, endPeriod } = cmd;
-    check(Number.isInteger(startPeriod) && Number.isInteger(endPeriod) &&
-      startPeriod >= 0 && endPeriod <= 16 && endPeriod >= startPeriod &&
-      from === 420 + startPeriod * 30 && to === 450 + endPeriod * 30, 'Check the selected periods.');
-    Object.assign(periods, { startPeriod, endPeriod });
-  }
+  const day = date(cmd.date);
+  // Accept aligned clock fields from older clients. Store derived clock values
+  // for receipts, custody, imported bookings and notification deadlines.
+  const explicit = cmd.startPeriod !== undefined || cmd.endPeriod !== undefined;
+  const startPeriod = explicit ? cmd.startPeriod : (time(cmd.from) - firstMinute) / periodMinutes;
+  const endPeriod = explicit ? cmd.endPeriod : (time(cmd.to) - firstMinute) / periodMinutes - 1;
+  check(Number.isInteger(startPeriod) && Number.isInteger(endPeriod) &&
+    startPeriod >= 0 && endPeriod < periodCount && endPeriod >= startPeriod &&
+    (cmd.from === undefined || cmd.from === clock(startPeriod)) &&
+    (cmd.to === undefined || cmd.to === clock(endPeriod + 1)), 'Check the selected periods.');
+  const from = clock(startPeriod), to = clock(endPeriod + 1);
   const max = Math.min(200, group.reduce((sum, i) => sum + i.capacity, 0));
   const requested = Number(cmd.requested);
   check(['number', 'string'].includes(typeof cmd.requested) && Number.isInteger(requested) &&
@@ -24,13 +26,14 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
 
   let bufferOverrideUsed = false;
   const ids = new Set(group.map(i => i.id));
-  const buffer = Math.max(...group.map(i => i.buffer ?? 0));
+  const buffer = Math.max(...group.map(bufferPeriods));
   for (const b of candidates) {
     if (b.id === original?.id || day !== b.date || !['Booked', 'Collected'].includes(b.status) ||
         !b.items.some(item => ids.has(item.id))) continue;
-    const start = time(b.from), end = time(b.to);
-    check(from >= end || to <= start, 'Equipment is reserved during that time. Overlap cannot be overridden.');
-    if (from < end + buffer && to + buffer > start) bufferOverrideUsed = true;
+    const start = (time(b.from) - firstMinute) / periodMinutes;
+    const end = (time(b.to) - firstMinute) / periodMinutes;
+    check(startPeriod >= end || endPeriod + 1 <= start, 'Equipment is reserved during that time. Overlap cannot be overridden.');
+    if (startPeriod < end + buffer && endPeriod + 1 + buffer > start) bufferOverrideUsed = true;
   }
   if (bufferOverrideUsed) {
     check(user.role === 'admin', 'Equipment is reserved during the turnaround buffer.');
@@ -45,13 +48,13 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
   const className = text(cmd.className ?? '', 100, true).trim();
   const subject = text(cmd.subject ?? '', 100, true).trim();
   check(!strict || (className && subject), 'Enter a class or activity and subject.');
-  const deviceType = text(cmd.deviceType || first.name, 100).trim();
+  const deviceType = deviceLabel(group.find(i => i.deviceType)?.deviceType, first.name);
   const b = {
-    id: original?.id || crypto.randomUUID(), owner, date: day, from: cmd.from, to: cmd.to,
-    ...periods, requested, name: first.cart || first.name, className, subject, deviceType,
+    id: original?.id || crypto.randomUUID(), owner, date: day, from, to,
+    startPeriod, endPeriod, requested, name: first.cart || first.name, className, subject, deviceType,
     headphones: cmd.headphones === true, styluses: cmd.styluses === true,
     notes: text(cmd.notes ?? '', 300, true), status: 'Booked',
-    backTimed: Date.parse(day + 'T' + cmd.from + ':00+08:00') < Date.parse(now),
+    backTimed: Date.parse(day + 'T' + from + ':00+08:00') < Date.parse(now),
     bufferOverrideUsed, overrideReason, createdAt: original?.createdAt || now,
     createdBy: original ? original.createdBy : user.email,
     items: group.map(({ name, id, capacity }) => ({ name, id, capacity, out: 0, returned: 0 })),

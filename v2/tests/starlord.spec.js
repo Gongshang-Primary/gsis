@@ -77,3 +77,23 @@ test('School equipment is displayed on collection, late and return, without borr
   await update('lord', { action: 'return', id, [item]: 7, correctTrolleyDeclaration: true, sameOrientationDeclaration: true });
   await show('09:35', '.past-card');
 });
+
+test('Device thumbnails distinguish all four types and unknown equipment', async ({ page }) => {
+  const epochStart = Date.parse('2027-01-08T09:00:00+08:00');
+  await page.clock.setFixedTime(new Date(epochStart + 60000));
+  const cases = [
+    ['Samsung Tablet','device-android.webp'], ['iPad','device-ipad.webp'],
+    ['MacBook Neo','device-mbn.webp'], ['HP Acad Laptop','device-laptop.jpg'], ['Device','device-unspecified.svg'],
+  ];
+  const bookings = cases.map(([deviceType],i)=>({
+    deviceType, resource:'Cart '+i, reference:'Loan '+i, epochStart, epochEnd:epochStart+3600000,
+    startTime:'9:00 AM', endTime:'10:00 AM', movementState:'Booked', requestedQuantity:1,
+  }));
+  await page.route('**/api/board', route=>route.fulfill({json:{ok:true,date:'2027-01-08',bookings}}));
+  await page.goto('/v2/starlord/');
+  for (const [type, file] of cases) {
+    const img = page.getByAltText(type,{exact:true});
+    await expect(img).toHaveAttribute('src',file);
+    await expect.poll(()=>img.evaluate(el=>el.naturalWidth)).toBeGreaterThan(0);
+  }
+});
