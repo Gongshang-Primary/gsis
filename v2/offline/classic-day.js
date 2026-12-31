@@ -117,7 +117,36 @@ window.classicDay = (()=>{
         'selectedSuspTeachers','adHocTeachers','addedTeachers','reliefAbsences']) {
       check(p[field]==null || Array.isArray(p[field]),'Check the saved plan details.');
     }
+    for (const a of p.reliefAbsences || []) {
+      check(a && Array.isArray(a.periods) && (!a.noRelief || Array.isArray(a.noRelief)),
+        'Check the saved absence periods.');
+    }
     return {p,meta};
+  }
+
+  // The Classic loader mutates the shared plan during ingestion. Take the
+  // snapshot after the file read, then apply synchronously or roll back.
+  async function restore(file,apply) {
+    if (!file || reading) return false;
+    reading=true;
+    try {
+      const {p,meta}=await readState(file);
+      if (state.selectedDate && !confirm('Replace the plan for '+state.selectedDate+'? Save a copy first to keep your changes.'))
+        return false;
+      const before=structuredClone(state);
+      try {
+        return apply(p,meta);
+      } catch (error) {
+        for (const key of Object.keys(state)) if (!Object.hasOwn(before,key)) delete state[key];
+        Object.assign(state,before);
+        $('#eventName').value=state.eventName;
+        $('#blankDate').value=state.selectedDate;
+        showView(state.currentView);
+        throw error;
+      }
+    } finally {
+      reading=false;
+    }
   }
 
   // Start from a new workbook. Editing the source workbook in place could
@@ -229,5 +258,5 @@ window.classicDay = (()=>{
       alert(error.message);
     } finally { closeExportProgress(); }
   }
-  return {blank,detach,readState,convert,importFile,exportDay};
+  return {blank,detach,readState,restore,convert,importFile,exportDay};
 })();

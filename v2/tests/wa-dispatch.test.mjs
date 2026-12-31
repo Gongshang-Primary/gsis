@@ -1,3 +1,4 @@
+import { rosterNotices } from '../server/wa-roster.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -528,5 +529,37 @@ test('Read the pinned phone directly and reject a different number or disconnect
     );
     assert.match(state.connection.problem, expected);
     assert.equal(state.enabled, false);
+  }
+});
+
+test('Queued morning and evening reports recheck the saved timetable before sending', async t => {
+  for (const status of ['closed', 'suspended', 'empty', 'open']) {
+    const { school, sql, call } = fixture(t);
+    school.env.WHATSAPP_ACCESS_TOKEN = 'test-only';
+    await call(admin, 'configure', {enabled:true});
+    const {date, data} = publication();
+    const lesson = {id:'lesson', teachers:['staff'], subject:'Math', periods:'3', className:'1A'};
+    const day = data.days[date];
+    day.staff = [{id:'staff', name:'Sample', group:'EO', quota:'3', available:'0-16'}];
+    day.lessons = [lesson];
+    data.onDuty = {[date]:[viewer.email]};
+    const morning = Date.parse(date + 'T05:45:00+08:00');
+    const evening = Date.parse(date + 'T16:00:00+08:00') - 86400000;
+    for (const now of [evening, morning]) {
+      const [job] = rosterNotices({date, now, mode:'scheduled', data,
+        contacts:[{id:'staff', name:'Sample', email:viewer.email, mobile:'80000000'}]});
+      assert.equal(job.templateKey, now === morning ? 'relief_morning' : 'relief_evening');
+      sql.exec("INSERT INTO wa_jobs (id, name, status, due, payload) VALUES (?, ?, 'queued', ?, ?)",
+        job.key, job.templateKey, job.dueAt, JSON.stringify(job));
+    }
+    if (status === 'closed') day.schoolDay = false;
+    if (status === 'suspended') lesson.suspended = true;
+    if (status === 'empty') day.lessons = [];
+    writeRoster(sql, data);
+    let count = 0;
+    await dispatch(school, async () => { count++; return ok(); }, morning + 60000);
+    assert.equal(count, status === 'open' ? 2 : 0, status);
+    assert.equal(sql.exec("SELECT COUNT(*) n FROM wa_jobs WHERE status='cancelled'")[0].n,
+      status === 'open' ? 0 : 2, status);
   }
 });

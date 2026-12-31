@@ -223,7 +223,7 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   assert.match(await page.locator('tbody').innerText(), /automatic/);
   assert.match(await page.locator('tbody').innerText(), /peer/);
   await press(page, 'Assign');
-  await dialog.getByLabel('Cover').selectOption({ label: 'Gamma' });
+  await dialog.getByLabel('Cover', { exact: true }).selectOption({ label: 'Gamma' });
   await confirm('Save changes');
   assert.match(await page.locator('tbody tr').first().innerText(), /Gamma/);
   const relief = await workbookFrom(await download(page,'Export day to Excel'));

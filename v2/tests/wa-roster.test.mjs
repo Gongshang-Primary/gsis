@@ -272,3 +272,19 @@ test('Custom period times and thresholds use dynamic approved text and the corre
     ['relief_reminder', 'relief_unacknowledged'],
   );
 });
+
+test('A duty list alone never schedules routine reports for closed, suspended or empty days', () => {
+  for (const update of [
+    day => { day.schoolDay = false; },
+    day => { day.lessons[0].suspended = true; },
+    day => { day.lessons = []; },
+  ]) {
+    const data = fixture();
+    update(data.days[date]);
+    assert.deepEqual(plan(data, 'scheduled', '05:45'), []);
+    assert.deepEqual(plan(data, 'scheduled', '06:30'), []);
+    assert.deepEqual(plan(data, 'scheduled', '16:00', {now: at('16:00', '2027-01-03')}), []);
+    // A visible publication still carries its own acknowledgement obligation.
+    assert.deepEqual(keys(plan(data, 'scheduled', '07:40')), ['relief_reminder']);
+  }
+});
