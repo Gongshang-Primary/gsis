@@ -117,3 +117,19 @@ test('Venue mail resolves a unique current requester without a mobile and drops 
   sql.exec('INSERT INTO contact_profiles VALUES(?,?)','two',profile);
   assert.match((await claim()).text,/^A staff member wishes to book/);
 });
+
+for (const retain of [true,false]) {
+  test('Pending room owner changes preserve only current approval claims, retain original = '+retain, async t=>{
+    const {save,claim,sql,data}=fixture(t);
+    save();
+    const previous=structuredClone(data);
+    const replacement='other@gsps.edu.sg';
+    data.rooms[0].owners=retain ? [owner,replacement] : [replacement];
+    changeNotices(sql,'venues',data,previous,owner,2,Date.now(),env);
+    sql.exec('UPDATE suite_documents SET data=?',JSON.stringify(data));
+    assert.deepEqual(sql.exec('SELECT recipient FROM venue_mail WHERE revision=2').map(r=>r.recipient),[replacement]);
+    const recipients=[];
+    for(let job=await claim();job;job=await claim()) recipients.push(job.to);
+    assert.deepEqual(recipients.sort(),data.rooms[0].owners.slice().sort());
+  });
+}

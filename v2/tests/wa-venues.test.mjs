@@ -100,3 +100,32 @@ test('Decisions and cancellations go only to the current owner. No timetable, cl
   assert.equal(venueNotices({ ...details, contacts: [...contacts, contacts[0]] }).length, 0);
   assert.equal(missing.length, 2);
 });
+
+test('Only new current owners get approval notices when a pending special room changes hands', () => {
+  const next = { id:'New', name:'New', email:'new@gsps.edu.sg', mobile:'80000003' };
+  const previous = data(booking);
+  const updated = structuredClone(previous);
+  updated.rooms[0].owners.push(next.email, 'revoked@gsps.edu.sg');
+  const approvals = [];
+  const run = (options = {}) => venueNotices({
+    ...opts, revision:2, contacts:[...contacts,next], members:[...opts.members,{email:next.email,role:'power'}],
+    previous, data:updated, onApproval:(b,address)=>approvals.push(address), ...options,
+  });
+  assert.deepEqual(run().map(job=>[job.templateKey,job.recipient.email]), [['venue_approval',next.email]]);
+  assert.deepEqual(approvals,[next.email]);
+  assert.deepEqual(run({previous:updated}),[]);
+  assert.deepEqual(run({now:Date.parse('2027-01-07')}),[]);
+  updated.rooms[0].owners = [next.email];
+  assert.deepEqual(run().map(job=>job.recipient.email),[next.email]);
+  updated.rooms[0].owners = [];
+  assert.deepEqual(run(),[]);
+  updated.rooms[0].owners = [next.email];
+  updated.rooms[0].special = false;
+  assert.deepEqual(run(),[]);
+  updated.rooms[0].special = true;
+  for (const status of ['Confirmed','Cancelled','Declined']) {
+    const approved={...booking,status};
+    assert.deepEqual(run({previous:data(approved),data:{...updated,bookings:[approved]}}),[]);
+  }
+  assert.deepEqual(approvals,[next.email,next.email]);
+});

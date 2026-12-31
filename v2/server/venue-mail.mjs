@@ -102,8 +102,9 @@ function setup(sql) {
 const slot = b => JSON.stringify([b.room,b.date,b.from,b.to,b.kind,b.status]);
 export function queueVenueMail(sql, booking, recipient, expires, revision, now, sender) {
   setup(sql);
-  sql.exec("UPDATE venue_mail SET status='cancelled',snapshot=NULL WHERE booking=? AND revision<? AND status='queued'",
-    booking.id,revision);
+  // A new co-owner must not cancel another current owner's pending notice.
+  sql.exec("UPDATE venue_mail SET status='cancelled',snapshot=NULL WHERE booking=? AND recipient=? AND revision<? AND status='queued'",
+    booking.id,recipient,revision);
   sql.exec("INSERT OR IGNORE INTO venue_mail VALUES(?,?,?,?,?,'queued',?,?,?)",
     crypto.randomUUID(),booking.id,revision,recipient,sender,now,expires,slot(booking));
 }

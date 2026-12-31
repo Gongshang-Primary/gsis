@@ -54,6 +54,7 @@ export function venueNotices({
   if (!Number.isSafeInteger(revision) || revision < 0 || !Number.isFinite(now))
     throw Error('Use a valid venue revision and time.');
   const prior = new Map((previous.bookings || []).map((b) => [b.id, b]));
+  const priorRooms = new Map((previous.rooms || []).map(r => [r.id, r]));
   const units = new Map((data.rooms || []).map((r) => [r.id, r]));
   const resolve = noticeDirectory(contacts),
     jobs = [];
@@ -61,17 +62,24 @@ export function venueNotices({
     if (b.kind !== 'Booking') continue;
     const old = prior.get(b.id),
       event = eventFor(b, old);
-    if (!event) continue;
-    const until = Date.parse(b.date + 'T' + b.to + ':00+08:00');
     const room = units.get(b.room);
+    const reviewers = new Set(approvalOwners(b, room, members));
+    if (!event) {
+      // An owner change leaves the booking itself untouched. Only alert
+      // newly responsible reviewers, never repeat the requester's notice.
+      const priorRoom = priorRooms.get(b.room);
+      if (!priorRoom) continue;
+      if (priorRoom.special) for (const owner of priorRoom.owners || []) reviewers.delete(owner);
+      if (!reviewers.size) continue;
+    }
+    const until = Date.parse(b.date + 'T' + b.to + ':00+08:00');
     const missing = (reason, id) =>
       onBlocked?.({ templateKey: 'venue_booking', date: b.date, id, bookingId: b.id, reason });
     if (!room || !Number.isFinite(until) || until <= now) {
       missing('Expired booking or unavailable venue.', b.owner);
       continue;
     }
-    const recipients = new Set([email(b.owner)]);
-    const reviewers = new Set(approvalOwners(b, room, members));
+    const recipients = new Set(event ? [email(b.owner)] : []);
     for (const address of reviewers) {
       recipients.add(address);
       onApproval?.(b, address, until);
@@ -92,7 +100,7 @@ export function venueNotices({
         manage_url: 'https://gsis.gsps.edu.sg/v2/venues/?booking=' + encodeURIComponent(b.id),
       };
       jobs.push({
-        key: ['venues', b.id, revision, event, recipient.id].map((x) => encodeURIComponent(x)).join(':'),
+        key: ['venues', b.id, revision, event || 'assigned', recipient.id].map((x) => encodeURIComponent(x)).join(':'),
         templateKey: approval ? 'venue_approval' : 'venue_booking',
         ...(approval && {ruleKey:'venue_booking'}),
         date: b.date,

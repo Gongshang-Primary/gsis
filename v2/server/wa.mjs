@@ -287,8 +287,16 @@ function enqueue(sql, jobs, data, actor) {
     if (!enabled.includes(job.ruleKey || job.templateKey)) continue;
     const { key, date, templateKey, recipient, bookingId } = job;
     if (job.ruleKey) job.timing = JSON.stringify(timing);
-    if (bookingId) job.booking = data.bookings.find((b) => b.id === bookingId);
-    else if (forTeacher.has(templateKey) || job.ackStaffId) {
+    if (bookingId) {
+      job.booking = data.bookings.find((b) => b.id === bookingId);
+      // A room can return to its original owner before dispatch. The older
+      // approval would then pass the current membership and booking checks.
+      if (templateKey === 'venue_approval')
+        sql.exec(`UPDATE wa_jobs SET status='cancelled',detail='Superseded approval.',payload=NULL
+          WHERE status='queued' AND name='venue_approval' AND id<>?
+          AND json_extract(payload,'$.bookingId')=? AND json_extract(payload,'$.recipient.email')=?`,
+          key, bookingId, recipient.email);
+    } else if (forTeacher.has(templateKey) || job.ackStaffId) {
       job.publication = latest(data, date);
       if (!job.ackStaffId && forTeacher.has(templateKey)) {
         if (!byDate.has(date)) byDate.set(date,noticeOrigins(sql,date,job.publication));

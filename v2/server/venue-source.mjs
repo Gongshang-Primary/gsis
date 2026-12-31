@@ -104,14 +104,32 @@ export function occupancy(sql, rooms, source, starts) {
 export function checkOccupancy(data, previous, slots) {
   const rooms = new Map(data.rooms.map(r => [r.id,r]));
   const previousRows = new Map(previous.bookings.map(b => [b.id,b]));
+  const priorRooms = new Map(previous.rooms.map(r => [r.id,r]));
+  // Either side of a shared space can introduce a new conflict.
+  const affected = new Set();
+  for (const room of data.rooms) {
+    const prior = priorRooms.get(room.id);
+    if (room.link !== prior?.link || room.buffer !== prior?.buffer) {
+      affected.add(room.id);
+      if (room.link) affected.add(room.link);
+    }
+  }
+  for (const room of data.rooms) if (affected.has(room.link)) affected.add(room.id);
   const span = b => interval(rooms.get(b.room),b.date,minute(b.from),minute(b.to));
   const days = new Map();
   for (const b of data.bookings) {
-    if (b.kind !== 'Booking' || !['Confirmed','Pending'].includes(b.status) ||
-        JSON.stringify(previousRows.get(b.id)) === JSON.stringify(b)) continue;
+    if (b.kind !== 'Booking' || !['Confirmed','Pending'].includes(b.status)) continue;
+    const unchanged = JSON.stringify(previousRows.get(b.id)) === JSON.stringify(b);
+    if (unchanged && !affected.has(b.room)) continue;
     const request = span(b);
     if (!days.has(b.date)) days.set(b.date,timetableRows(slots,b.date).filter(b=>rooms.has(b.room)).map(span));
-    if (days.get(b.date).some(other => venueConflict(request,other)))
+    if (days.get(b.date).some(other => {
+      if (!venueConflict(request,other)) return false;
+      if (!unchanged) return true;
+      // An unrelated settings edit must not be blocked by a preexisting clash.
+      const before = priorRooms.get(b.room), prior = priorRooms.get(other.room.id);
+      return !before || !prior || !venueConflict({...request,room:before},{...other,room:prior});
+    }))
       throw new Problem('The Roster timetable uses this room or a linked space on ' + b.date + '. Refresh and choose another period.',409);
   }
 }

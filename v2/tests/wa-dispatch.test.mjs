@@ -627,3 +627,35 @@ test('Queued final and missed allocation summaries stop on closure, correction o
     assert.equal(count,state==='fresh'?1:0,outcome+' '+state);
   }
 });
+
+test('Reassigning a pending room back before dispatch leaves one approval and one requester notice', async t=>{
+  const {school,sql,call}=fixture(t);
+  school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+  await call(admin,'configure',{enabled:true});
+  sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+  sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
+  const owners=[power.email,'alternate@gsps.edu.sg'];
+  for(const [index,email] of owners.entries()){
+    sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",email);
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',email,
+      JSON.stringify({directoryName:'Owner '+index,mobile:'8000002'+index,email}));
+  }
+  const booking={id:'one',room:'lab',kind:'Booking',status:'Pending',date:publication().date,
+    from:'09:00',to:'10:00',owner:viewer.email};
+  let previous={};
+  for(const [index,owner] of [owners[0],owners[1],owners[0]].entries()){
+    const data={rooms:[{id:'lab',unit:'Lab',special:true,owners:[owner]}],bookings:[booking]};
+    changeNotices(sql,'venues',data,previous,admin.email,index+1);
+    previous=data;
+  }
+  sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(previous));
+  const jobs=()=>sql.exec("SELECT id,name,status,payload FROM wa_jobs WHERE name IN ('venue_approval','venue_booking') ORDER BY rowid");
+  assert.equal(jobs().filter(j=>j.name==='venue_booking').length,1);
+  assert.equal(jobs()[0].status,'queued');
+  assert.equal(jobs()[1].status,'cancelled');
+  assert.equal(jobs()[1].payload,null);
+  assert.equal(jobs()[3].status,'queued');
+  await dispatch(school,async()=>assert.fail('No outbound calls expected.'));
+  // With no approved template only the current owner and requester reach template checks.
+  assert.deepEqual(jobs().map(j=>j.status),['blocked','cancelled','cancelled','blocked']);
+});
