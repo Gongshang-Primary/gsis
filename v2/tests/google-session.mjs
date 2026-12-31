@@ -177,6 +177,21 @@ try {
   assert.equal(await (await get('/v2/gsps-calendar-logo.png')).text(), '/gsps-calendar-logo.png');
   assert.deepEqual(await state(home), { enabled: true, email: '' });
   assert.equal((await state(route('layout'))).user.email, '');
+  // A sign-in started at LORD still creates the same school-wide V2 session.
+  const lordPath = '/v2/lord/';
+  const lordLogin = await challenge(lordPath, staff);
+  assert.equal(lordLogin.endpoint, lordPath + 'api/login');
+  assert.match(lordLogin.html, /Gongshang teachers/);
+  assert.doesNotMatch(lordLogin.html, /<a href="\/v2\/">Staff workspace<\/a>/);
+  assert.equal(await (await get(lordPath + 'adhoc')).text(), '/lord-adhoc');
+  const lordUser = await signIn(lordPath, staff);
+  assert.equal(await (await get(lordPath, lordUser)).text(), '/suite');
+  assert.equal((await state(home, lordUser)).email, staff);
+  assert.equal((await state(contacts, lordUser)).user.email, staff);
+  assert.equal((await state(route('lord'), lordUser)).user.role, 'user');
+  await state(route('overlord'), lordUser, 401);
+  assert.equal((await post('/v2/api/logout', lordUser, {})).status, 200);
+  await state(route('lord'), lordUser, 401);
   const manual = '/v2/manual/';
   const guideFiles = ['guide.js', 'guide.css', 'chapters.js', 'image-set.js', 'pictures.js',
     'operations.js', 'school.js', 'images/example.webp'];
