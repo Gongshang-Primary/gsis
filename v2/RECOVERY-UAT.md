@@ -361,3 +361,9 @@ SRC 195. Four synthetic teachers had one PD group, two PD groups, one PD plus IM
 | Neither | 0 | 0 | 0 | 0 |
 
 Disabled groups moved to other workload. The total periods stayed the same. A matching PD lesson in a simulated Roster import counted once. All 26 focused checks passed. No school records were exported.
+
+## Keyboard focus and phone links
+
+SRC 211 and 237. At a width of 320 pixels the Deploy and Calendar home links now offer a 44 by 44 pixel target. Tapping the corner reached GSiS. Desktop alignment at 1280 pixels was unchanged. Keyboard navigation and the existing warning about unsaved Deploy changes passed.
+
+On Google calendars, start Test Google access by keyboard. Repeated Enter must not start a second check. Move focus away before the reply. The result must leave focus on the chosen control. Both roles passed in local Chromium. The diagnostics buttons wrapped at 200% text size without overflowing the panel at widths of 320, 390 and 1280 pixels.

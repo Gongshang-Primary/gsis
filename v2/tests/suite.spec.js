@@ -114,3 +114,36 @@ test('equipment inventory, request, collection and return with restricted signag
   r = await post('overlord', { action: 'return', id, [a]: 0, [c]: 1, ...placement }, r.revision);
   expect(r.data.bookings.find((b) => b.name === 'Lab').status).toBe('Returned');
 });
+
+test('Deploy and Calendar home links have independent phone touch targets and keep desktop alignment', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({baseURL, hasTouch:true});
+  try {
+    for (const path of ['/deploy/', '/v2/calendar/']) {
+      await page.goto(path);
+      await page.locator('#menu').waitFor();
+      await expect(page.locator('#account')).toBeEnabled();
+      const home = page.locator('header').getByRole('link', {name:'GSiS',exact:true});
+      for (const width of [1280,320]) {
+        await page.setViewportSize({width,height:720});
+        const size = await home.evaluate(link => {
+          const rect = link.getBoundingClientRect();
+          const crumbs = link.closest('.crumbs').getBoundingClientRect();
+          const left = document.querySelector('#menu').getBoundingClientRect().right;
+          const right = document.querySelector('#account').getBoundingClientRect().left;
+          return {
+            width:rect.width, height:rect.height,
+            offset:Math.abs((rect.top + rect.bottom - crumbs.top - crumbs.bottom) / 2),
+            clear:rect.left >= left && rect.right <= right && crumbs.right <= innerWidth,
+          };
+        });
+        expect(size.clear).toBe(true);
+        expect(size.offset).toBeLessThan(2);
+        if (width === 320) expect(Math.min(size.width,size.height)).toBeGreaterThanOrEqual(44);
+      }
+      await home.tap({position:{x:3,y:3}});
+      await expect(page).toHaveURL(new URL('/',baseURL).href);
+    }
+  } finally {
+    await page.close();
+  }
+});

@@ -103,6 +103,18 @@ textarea:focus-visible {
   font-weight: 700;
   text-underline-offset: 3px;
 }
+@media (max-width: 680px) {
+  /* Deploy wraps the home link in the clipped path. Calendar puts it beside the menu. */
+  header:has(#drafts) #path > a,
+  .crumbs > .cal-menu-button + a {
+    display: inline-grid;
+    place-items: center;
+    vertical-align: middle;
+    min-width: 44px;
+    min-height: 44px;
+    outline-offset: -3px;
+  }
+}
 #path,
 #account,
 #plan,
