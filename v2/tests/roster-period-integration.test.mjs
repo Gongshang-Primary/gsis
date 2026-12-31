@@ -256,6 +256,38 @@ test('A local suspended timetable ID cannot be borrowed from another date in the
   }}),/No linked/);
 });
 
+test('A name match cannot claim a current or historic Deploy identity missing from Contacts', t => {
+  const day = {...datedDay(), started:'', absences:[]};
+  day.staff[0].baseline = false;
+  const {sql,state,command,save} = fixture(t, {days:{[date]:day}});
+  sql.exec('CREATE TABLE stapler_applied(day TEXT PRIMARY KEY)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?)',date);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','new',
+    JSON.stringify({directoryName:'Teacher A',email:teacher.email}));
+  const [row] = save(teacher,{date,alias:'teacher',periods:[4]}).data.absenceCalendar;
+  const review = () => {
+    const s = state(duty);
+    return eligibleRelief(row,s.data.days[date],s.absenceContacts,s.periodStarts);
+  };
+  assert.equal(review(),true);
+  for (const edition of [
+    {teachers:[{id:'T1',staffId:'A',ttbName:'Teacher A',status:'Inactive'}]},
+    {teachers:[{id:'T1',staffId:'A',ttbName:'Teacher A',status:'Deploy'}]},
+    {teachers:[{id:'A',ttbName:'Teacher A',status:'Deploy'}]},
+  ]) {
+    sql.exec('DELETE FROM publications');
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(edition));
+    for (const current of [true,false]) {
+      if (!current) sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers:[]}));
+      assert.equal(review(),false);
+      assert.throws(()=>command(duty,{confirmRelief:{
+        id:row.id,date,staffId:'A',periods:[4],confirmed:true,
+      }}),/No linked/);
+    }
+  }
+  assert.deepEqual(readRoster(sql).days[date].absences,[]);
+});
+
 test('A retained or nonbaseline teacher cannot create ordinary cover by manual save or auto relief', t => {
   const day = datedDay();
   day.staff[0].baseline = false;

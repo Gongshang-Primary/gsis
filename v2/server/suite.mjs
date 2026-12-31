@@ -120,7 +120,7 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
-function absenceDirectory(sql, profiles, days) {
+function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
   // Only return timetable IDs an editor already sees. Other managers use
   // names and school addresses for the absence picker.
   const rosterIds = new Set(days.flatMap(day => day.staff.map(p => p.id)));
@@ -130,13 +130,37 @@ function absenceDirectory(sql, profiles, days) {
     // Do not let an omitted email, or an inactive record that still owns
     // the plan ID, turn into a misleading name match in the scoped picker.
     const known = new Set([...sql.exec('SELECT staff FROM contact_profiles')].map(p => p.staff));
+    for (const teacher of publishedTeachers) {
+      known.add(teacher.id);
+      known.add(teacher.staffId);
+    }
     for (const p of profiles) {
       const name = timetableName(p.name);
       matches.set(name, matches.has(name) ? null : {});
     }
+    const local = new Set();
     for (const day of applied) for (const p of day.staff) {
       const byDate = matches.get(timetableName(p.name));
-      if (byDate && !known.has(p.id)) byDate[day.date] = p.id;
+      if (!byDate || known.has(p.id)) continue;
+      byDate[day.date] = p.id;
+      local.add(p.id);
+    }
+    // Earlier publications can own an ID after its Contacts record disappears.
+    // Check only potential local matches, including editions before staffId.
+    // Only matched IDs leave SQLite. No timetable reads on the report path.
+    if (local.size) {
+      for (const {rowId,staffId} of sql.exec(`
+        WITH candidates(id) AS (SELECT value FROM json_each(?))
+        SELECT DISTINCT json_extract(t.value,'$.id') AS rowId,
+                        json_extract(t.value,'$.staffId') AS staffId
+        FROM publications p CROSS JOIN json_each(p.data,'$.teachers') t
+        WHERE json_extract(t.value,'$.id') IN (SELECT id FROM candidates)
+           OR json_extract(t.value,'$.staffId') IN (SELECT id FROM candidates)`, JSON.stringify([...local]))) {
+        local.delete(rowId);
+        local.delete(staffId);
+      }
+      for (const byDate of matches.values()) for (const [date,id] of Object.entries(byDate || {}))
+        if (!local.has(id)) delete byDate[date];
     }
   }
   return profiles
@@ -153,11 +177,12 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
   if (!authorised && user.role !== 'power') return { periodStarts };
-  const absenceContacts = absenceDirectory(sql, profiles, Object.values(state.days || {})
-    .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)));
-  if (!authorised || brief) return { absenceContacts, periodStarts };
-  const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+  const [publication] = authorised && !brief
+    ? sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1') : [];
   const plan = publication && JSON.parse(publication.data);
+  const absenceContacts = absenceDirectory(sql, profiles, Object.values(state.days || {})
+    .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)), plan?.teachers);
+  if (!authorised || brief) return { absenceContacts, periodStarts };
   const inputs = quotaInputs(plan);
   const verified = noticeDirectory(profiles);
   // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
@@ -338,8 +363,9 @@ export class Suite {
           );
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           const day = previous.days?.[data.confirmRelief?.date];
+          const allowed = day?.staff && (role === 'admin' || previous.onDuty?.[day.date]?.includes(email));
           data = roster.confirmRelief(data, previous, user,
-            absenceDirectory(this.sql, contacts(this.sql), day?.staff ? [day] : []),
+            allowed ? absenceDirectory(this.sql, contacts(this.sql), [day]) : [],
             preferences(this.sql).timing.periodStarts);
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts);
