@@ -134,7 +134,7 @@ test('LORD hover and keyboard clear only the intended range', async ({page}) => 
   await expect(slot(page, 'b', 2)).toHaveAttribute('aria-pressed','true');
   await expect(button(page, 'Confirm booking')).toBeVisible();
   await clearCart(page, 'Birch').press('Enter');
-  await expect(page.getByText('Clear this selection?', {exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog', {name:'Clear this selection?'})).toBeVisible();
   await button(page, 'Keep').press('Enter');
   await expect(slot(page, 'b', 2)).toHaveAttribute('aria-pressed','true');
   await clearCart(page, 'Birch').press('Enter');
@@ -263,7 +263,7 @@ test.describe('LORD on a phone', () => {
     }
     await expect(button(page, 'Confirm batch (2)')).toBeVisible();
     await slot(page,'b',3).tap();
-    await expect(page.getByText('Clear this selection?', {exact:true})).toBeVisible();
+    await expect(page.getByRole('dialog', {name:'Clear this selection?'})).toBeVisible();
     await button(page,'Keep').tap();
     await expect(button(page,'Confirm batch (2)')).toBeVisible();
     await slot(page,'b',3).tap();

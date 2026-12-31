@@ -246,7 +246,18 @@ test.describe('Roster at high pixel density', () => {
     // Extra arrow presses at either edge must not scroll the teacher table.
     for (const [key, position] of [['ArrowRight', initial.max], ['ArrowLeft', 0]]) {
       for (let count = 0; count < 30; count++) await page.keyboard.press(key);
-      await expect.poll(edges).toEqual({...initial, position});
+      // The two integer widths round independently at fractional CSS pixels.
+      // Check the actual end glyph, the pinned sheet and the scroll position.
+      await expect.poll(async () => {
+        const edge = await edges();
+        const exposed = await formula.evaluate((node, right) => {
+          const tokens = node.querySelectorAll('mi,mn,mo,mtext');
+          const glyph = tokens[right ? tokens.length - 1 : 0].getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          return glyph.left >= box.left - 1 && glyph.right <= box.right + 1;
+        }, key === 'ArrowRight');
+        return { ...edge, position: Math.abs(edge.position - position) <= 1, exposed };
+      }).toEqual({...initial, position: true, exposed: true});
     }
     // Keep the existing focus through rotation. No new Tab should be needed.
     for (const [width,height] of [[700,320],[320,640]]) {
