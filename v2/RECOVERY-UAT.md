@@ -144,7 +144,7 @@ Local synthetic verification passed 20 service checks across suite-venues, venue
 
 All 64 targeted local tests passed across the Venues and Roster mail relays, WhatsApp notices, catalogue and dispatch. Local tests checked active room assignments, changed roles, stale requests, duplicate claims and uncertain delivery. The Venues browser run passed 23 cases. A synthetic published register with 143 rooms was checked at 320 pixels, including approval and cancellation.
 
-A read only search for the exact venue template and the venue keyword in Gongshang Primary returned no matches. Template submission and live messaging remain unverified. The separate email relay requires explicit setup. These results do not establish school delivery.
+Meta received the Gongshang Primary approval template `gsis_venue_approval_v1`. A status check at 02:07 SGT on 1 January 2027 confirmed review was still pending. The booking holder’s separate status notice needs its own verification. The email relay requires explicit setup. No live delivery was tested.
 
 ## Calendar weekly view
 
@@ -212,3 +212,18 @@ The local run for SRC 224 passed 30 tests. SRC 227 passed eight movement checks 
 3. Compare a simulated staff sync and parent sync with the last publication. The staff description uses Notes and the parent description uses Parent details. Both must exclude the private value and Day notes. Check the effect of clearing Notes. Do not write to Google Calendar.
 
 SRC 228 passed 36 server and Helper checks and five browser checks. The new description is for the staff destination only. Existing Excel files keep the same layout. The new Notes field is excluded from Excel import and export. No Google Calendar was changed.
+
+## Owner availability
+
+1. SRC 229. Normal revocation already closes a special room when it loses its last owner. In an isolated test, simulate an open special room whose assigned owner is no longer a Power User. Try a new request and an amendment. Both must pause without creating notices.
+2. Check that an existing booking can still be cancelled and an Admin can decide an earlier pending request. Verify an ordinary room and another room with one remaining eligible owner still work.
+3. Assign a current Power User through Room settings. If closed, reopen the room. Reopen the booking form and test again. Use simulated delivery only.
+
+All 35 local Venues Node checks passed. The stale assignment case was simulated. No school role or booking changed.
+
+## Weekly phone view
+
+1. SRC 230. At 320 pixels, use Today in Weekly view. Check that the pinned column leaves enough room to read the current day, including the date and event text. Scroll to another day and check the pinned column remains visible.
+2. Check navigation across a week boundary, a phone orientation change and the full width desktop view.
+
+All three local phone checks passed. The current day was fully visible at 320, 360 and 390 pixels. The 1920 pixel layout remained intact. The earlier PR 349 candidate passed 807 service and 11 browser checks in a separate run.

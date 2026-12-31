@@ -146,3 +146,15 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | 226 | Calendar | Edit Day notes directly in the grid. Keep draft changes on Enter or focus loss. Support Shift+Enter and Escape. | 33 local Node and three Worker [inline editing checks](RECOVERY-UAT.md#weekend-fill-and-inline-day-notes) passed on retest. |
 | 227 | Calendar | Show PG for parent clones in Events. Click to edit. Move or copy by dragging without an arrow control. | Eight [movement checks](RECOVERY-UAT.md#events-grid) and the PG, click and drag regressions passed. |
 | 228 | Calendar | Event creators and editors can enter Notes for the staff Google Calendar description. Keep Parent details, Day notes and legacy private text separate. | 36 server and Helper checks and five browser [audience checks](RECOVERY-UAT.md#event-notes) passed. |
+
+## Venues owner availability · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 229 | Venues | Reject new and amended bookings for an open special room with stale owner assignments. Preserve cancellation and decision rules. Routine revocation already closes a room that loses its last owner. | 35 local [role and venue checks](RECOVERY-UAT.md#owner-availability) passed. |
+
+## Weekly phone view · 1 January 2027 SGT
+
+| Source | Owner | Acceptance | Status |
+| --- | --- | --- | --- |
+| 230 | Calendar | Keep the current day readable beside the pinned column at 320 pixels. | Three [phone checks](RECOVERY-UAT.md#weekly-phone-view) passed. |

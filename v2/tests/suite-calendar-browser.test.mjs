@@ -811,3 +811,36 @@ test('Events marks only visible parent clones and a normal click edits the event
   assert.deepEqual(saves, []);
   assert.deepEqual(errors, []);
 });
+
+test('Weekly keeps the entire selected day beside the pinned week on narrow phones', async t => {
+  const data = weeklyFixture();
+  const year = data.years[2027];
+  const source = year.events[0];
+  year.terms = [{name:'Term 1', start:'2027-01-04', end:'2027-03-12'}];
+  year.dayNotes = {'2027-01-13':'Check weather before departure'};
+  // Enough content in every column to reproduce the full width of a school timetable.
+  year.events = Array.from({length:21}, (_,i)=>{
+    const date = '2027-01-' + (11 + Math.floor(i/3));
+    return {...source,id:'example'+i,start:date,end:date,title:'Exhibition preparation and technical checks'};
+  });
+  const {page,errors} = await boot('calendar', t, data, 'admin', '2027-01-13T02:00:00Z', true);
+  for (const width of [320,360,390,1920]) {
+    await page.setViewportSize({width,height:width === 1920 ? 1080 : 720});
+    // The sheet measures columns once on first layout.
+    await page.reload();
+    const bounds = await page.locator('.cal-cell[aria-current="date"]').evaluate(node => {
+      const td = node.closest('td');
+      const day = td.getBoundingClientRect();
+      const scroller = td.closest('.sheet-scroll');
+      const frozen = td.parentElement.querySelector('.sheet-pin').getBoundingClientRect();
+      return {
+        left: day.left - frozen.right,
+        right: scroller.getBoundingClientRect().left + scroller.clientWidth - day.right,
+        cards: td.querySelectorAll('.cal-event').length,
+      };
+    });
+    assert.equal(bounds.cards,3);
+    assert.ok(bounds.left >= -1 && bounds.right >= -1, JSON.stringify({width,...bounds}));
+  }
+  assert.deepEqual(errors,[]);
+});
