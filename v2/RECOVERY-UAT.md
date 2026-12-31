@@ -255,3 +255,10 @@ The first publication check timed out. The retest passed with tag changes, a cus
 3. Try an unknown term and a hidden draft title as a regular staff user. Confirm neither reveals draft information. Check pending editor changes survive filtering.
 
 The local search test matched nine dates across two full weeks. It covered mixed case event text, a bracketed tag, full date, month and year, a missing term and Clear. Search screens passed at 320, 360, 390 and 1920 pixels. All six local manual checks passed at 320 and 1366 pixels. Live search screenshots remain pending.
+
+## Search on a busy day
+
+1. SRC 235 follows SRC 233 and 234. On a 320 × 680 screen, put 12 synthetic events on a Sunday. Search for the title of the last event.
+2. Verify the matching card comes into view without manual scrolling. Type another character without selecting the search field again. Repeat in Events and Weekly view.
+
+The test failed before the correction and passed in both views after it. The earlier PR 352 build passed all 816 local checks after correcting the malformed glossary fixture. Live phone verification remains pending.

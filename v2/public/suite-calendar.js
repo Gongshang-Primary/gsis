@@ -829,6 +829,22 @@ export function mount(root, ctx) {
           scroller.scrollTop += rect.top - viewport.top - header - Math.max(0, (scroller.clientHeight - header - rect.height) / 2);
           scroller.scrollLeft += rect.left - viewport.left - (scroller.clientWidth + pinned - rect.width) / 2;
         }
+        // Keep the search input focused. Scroll only the sheet, including
+        // when a later card sits below the visible part of a long day.
+        const hit = query && top === undefined && scroller.querySelector('.cal-found-event');
+        if (hit) {
+          const rect = hit.getBoundingClientRect();
+          const viewport = scroller.getBoundingClientRect();
+          const pinned = hit.closest('tr').querySelector('.sheet-pin')?.offsetWidth || 0;
+          const leftEdge = viewport.left + pinned;
+          const topEdge = viewport.top + barHeight + scroller.querySelector('thead').offsetHeight;
+          const rightEdge = viewport.left + scroller.clientWidth;
+          const bottomEdge = viewport.top + scroller.clientHeight;
+          if (rect.left < leftEdge || rect.right > rightEdge)
+            scroller.scrollLeft += rect.left - leftEdge - Math.max(0, (rightEdge - leftEdge - rect.width) / 2);
+          if (rect.top < topEdge || rect.bottom > bottomEdge)
+            scroller.scrollTop += rect.top - topEdge - Math.max(0, (bottomEdge - topEdge - rect.height) / 2);
+        }
       };
       if (weekly) {
         tools.append(

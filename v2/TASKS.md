@@ -167,3 +167,4 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | 232 | Calendar | Put Until beside Date. Show the selected tag before Event name and Repeat below. Retain custom Venue. Make the visibility control easy to tap. Start new events hidden until first publication of that year. | Local [event form checks](RECOVERY-UAT.md#event-form-and-visibility) passed on retest. |
 | 233 | Calendar | In Events, find a date, event name or bracketed tag without matching case. | Local [Events search checks](RECOVERY-UAT.md#calendar-search) passed. |
 | 234 | Calendar | Offer the same search in Weekly view and keep each matching week intact. | Local [Weekly search checks](RECOVERY-UAT.md#calendar-search) passed. |
+| 235 | Calendar | Bring the first matching event into view in both grids and keep the search field focused. | Local [phone retest](RECOVERY-UAT.md#search-on-a-busy-day) passed. |
