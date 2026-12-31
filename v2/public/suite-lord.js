@@ -1,4 +1,4 @@
-import { bufferPeriods, clock, firstMinute, period, periodCount, periodMinutes, periodRange, updateNowLine } from './lord-schedule.js';
+import { bufferPeriods, clock, firstMinute, period, periodCount, periodMinutes, periodRange, updateNowLine, watchClock } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { reliefEntry } from './lord-relief-entry.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
@@ -389,6 +389,18 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   const group = el('div', null, 'booking-context-grid');
   card.append(group);
   const date = input(group, 'Date', 'date', edit?.date || day);
+  const openedOn = today();
+  const queue = [];
+  const dateNotice = el('div', null, 'error');
+  dateNotice.setAttribute('role', 'status');
+  card.append(dateNotice);
+  function checkDate() {
+    const current = today();
+    const earlier = (date.value && date.value < current) || queue.some(entry => entry.date < current);
+    const warning = current !== openedOn && earlier
+      ? 'Today is now ' + current + ' in Singapore. Check the earlier booking date before saving.' : '';
+    if (dateNotice.textContent !== warning) dateNotice.textContent = warning;
+  }
   const borrower = manager ? input(group, 'Borrower', 'email', edit?.owner || ctx.user.email) : null;
   if (!borrower) group.append(el('strong', ctx.user.email));
   else suggestGroups(borrower,ctx.data.borrowerChoices,card,true);
@@ -442,7 +454,6 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   const info = el('p'), error = el('p', null, 'error'), staged = el('section', null, 'loan-list');
   error.setAttribute('role', 'alert');
   const submit = el('button', edit ? 'Save booking changes' : 'Confirm booking', 'primary');
-  const queue = [];
   let start = null, requestId = crypto.randomUUID();
   const queueButton = button('Add to batch', () => {
     draw();
@@ -490,6 +501,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
   }
   let updateLine;
   function draw(focusSlot) {
+    checkDate();
     const current = cart(), x = period(from.value), y = period(to.value);
     requested.max = Math.min(200, current.capacity);
     const active = bookings.filter(b => b.id !== edit?.id && b.date === date.value && ['Booked','Collected'].includes(b.status));
@@ -593,6 +605,5 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit }) {
     await send({ ...values(), ...(edit && { id: edit.id }) });
   };
   draw();
-  const timer = setInterval(() => updateLine(), 15000);
-  return { destroy: () => clearInterval(timer) };
+  return {destroy: watchClock(() => { checkDate(); updateLine(); })};
 }

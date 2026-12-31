@@ -97,3 +97,9 @@ Dot 342A passed all five live checks from 22:43 to 22:45 SGT on 31 December 2026
 5. SIUE and T_i each returned the correct Roster chapter. Deploy access and read only found Choose a Deploy role. The optional search phrase “Deploy reader” returned no matches.
 
 No live uploads, edits, messages, bookings, access changes or publication occurred during these checks.
+
+## SRC 209 · Overnight review
+
+The Deploy reader search phrase failed before the alias was added and found Choose a Deploy role afterward. Six manual browser cases passed locally. The managed browser blocked the local file URL for the offline chapter, which remains a GitHub check. Of 75 campus checks, 74 passed on the first run. Creating a plan for the simultaneous planner test timed out while files were changing. Three isolated reruns passed without changing the test. Check the clean full run before release.
+
+[Planning checks](OVERNIGHT-PLANNING.md) cover Deploy roles and timetable publication changes. [Equipment tests](OVERNIGHT-EQUIPMENT.md) use synthetic images and bookings. Neither suite changes school records.

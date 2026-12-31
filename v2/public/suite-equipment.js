@@ -1,11 +1,11 @@
 import { deviceTypes } from './lord-devices.js';
-import { bufferPeriods, periodRange } from './lord-schedule.js';
+import { bufferPeriods, periodRange, watchClock } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
 import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus } from './suite-lord.js';
-import { dashboard, records } from './suite-overlord.js';
+import { dashboard, records, movementState } from './suite-overlord.js';
 
 function brand(ctx) {
   const lord = ctx.module === 'lord';
@@ -45,9 +45,12 @@ function brand(ctx) {
 }
 
 function when(b) {
-  return b.status === 'Collected' && Date.parse(b.date + 'T' + b.to + ':00+08:00') < Date.now()
-    ? 'Overdue'
-    : loanStatus(b);
+  if (b.status === 'Collected') {
+    const state = movementState(b, Date.now());
+    if (state === 'overdue') return 'Overdue';
+    if (state === 'grace') return 'Grace period';
+  }
+  return loanStatus(b);
 }
 const commonFields = [
   ['name', 'Equipment'],
@@ -150,6 +153,7 @@ export function mount(root, ctx) {
   const first = lord ? 'Home' : 'Dashboard';
   let tab = first,
     day = today(),
+    followToday = true,
     all = !lord,
     current,
     closed = false;
@@ -171,6 +175,7 @@ export function mount(root, ctx) {
     }
     if (action === 'book') {
       day = values.date;
+      followToday = day === today();
       const own = (values.bookings || [values]).every(row => row.owner === ctx.user.email);
       tab = own ? 'Manage Bookings' : 'Bookings';
       all = true;
@@ -243,6 +248,7 @@ export function mount(root, ctx) {
         dialog.close();
         if (closed) return;
         day = values.date;
+        followToday = day === today();
         draw();
         status.textContent = 'Booking updated.';
       },
@@ -278,6 +284,7 @@ export function mount(root, ctx) {
   function draw() {
     current?.destroy?.();
     current = undefined;
+    if (followToday) day = today();
     const area = el('div', null, 'equipment-area');
     const options = [
       first,
@@ -310,10 +317,11 @@ export function mount(root, ctx) {
     if (lord && !options.includes(tab)) return loanList(area, ctx, { tab, controls, go, save });
     if (!lord && tab === 'Dashboard') {
       current = dashboard(area, ctx, {
-        day,
+        day, followToday,
         controls, editBooking,
-        change: (v) => {
+        change: (v, follow = false) => {
           day = v;
+          followToday = follow;
           draw();
         },
         inventory: () => go('Inventory'),
@@ -368,6 +376,7 @@ export function mount(root, ctx) {
     ui.tools.append(
       dateControl('Day', day, (v) => {
         day = v;
+        followToday = false;
         all = false;
         draw();
       }),
@@ -377,7 +386,8 @@ export function mount(root, ctx) {
       }),
     );
     if (lord) ui.tools.append(button('Book equipment', () => go('Book Devices'), 'primary'));
-    ui.render('Equipment bookings', bookings(ctx.data, day, all), [
+    const rows = bookings(ctx.data, day, all);
+    const {records: byBooking, refresh} = ui.render('Equipment bookings', rows, [
       ...commonFields,
       ['reference', 'Reference', null, loanReference],
       ['className', 'Class / TG or activity'],
@@ -395,6 +405,25 @@ export function mount(root, ctx) {
       ] : []),
       ['actions', '', controls],
     ]);
+    const active = rows.filter(b => b.status === 'Collected');
+    if (active.length) {
+      const stop = watchClock(() => {
+        let changed = false;
+        for (const b of active) {
+          const cell = byBooking.get(b).querySelector('[data-field="status"]');
+          const status = when(b);
+          if (cell.textContent === status) continue;
+          cell.textContent = status;
+          changed = true;
+        }
+        if (changed) {
+          const control = document.activeElement;
+          refresh();
+          if (area.contains(control)) control.focus({preventScroll: true});
+        }
+      });
+      current = {destroy() { stop(); ui.destroy(); }};
+    }
   }
   draw();
   return {

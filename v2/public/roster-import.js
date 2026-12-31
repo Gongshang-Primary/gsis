@@ -427,7 +427,7 @@ export function importRoster(ctx, date, render) {
   const staff = ctx.quotaInputs?.staff;
   const revision = ctx.revision;
   const deployRevision = ctx.quotaInputs?.revision ?? null;
-  if (!staff?.length) {
+  if (!staff?.length || deployRevision == null) {
     dialog.error.textContent = 'Publish a Deploy plan with staff before importing.';
     return dialog.show();
   }
@@ -547,9 +547,18 @@ export function importRoster(ctx, date, render) {
   through.oninput = week.onchange = chooseWeek;
   chooseWeek();
   function review(model) {
-    clear();
-    form.replaceChildren();
     const single = model.layoutMode === 'single-week';
+    const names = (single ? model.single : model.odd).blocks.map(b => b.name);
+    // Revising a clash in the same upload changes lessons, not reviewed teacher links.
+    // Never carry choices across uploads or a different teacher order.
+    if (modelForDates?.layoutMode === model.layoutMode && names.length === namesForDates.length &&
+        names.every((name,i) => name === namesForDates[i])) {
+      modelForDates = model;
+      form.querySelector('details').open = true;
+      chooseWeek();
+      return;
+    }
+    form.replaceChildren();
     week.replaceChildren();
     if (single) week.add(new Option('Single week', 'single'));
     else {
@@ -558,7 +567,6 @@ export function importRoster(ctx, date, render) {
       week.add(new Option('Even week', 'even'));
     }
     firstWeek.hidden = false;
-    const names = (single ? model.single : model.odd).blocks.map(b => b.name);
     const links = el('details');
     links.open = true;
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
@@ -632,10 +640,14 @@ export function importRoster(ctx, date, render) {
       status.textContent = parsed.teacherCount + ' teachers · P0 to P' + parsed.maxPeriod + fields;
       resolveSlots(clashes, parsed.importClashes || [], choices => {
         clear();
-        form.replaceChildren();
         try {
           review(resolveTimetable(parsed, choices, converter, validator));
         } catch (error) {
+          modelForDates = null;
+          form.replaceChildren();
+          week.replaceChildren();
+          firstWeek.hidden = true;
+          chooseWeek();
           dialog.error.textContent = error.message;
         }
       });

@@ -1,4 +1,4 @@
-import { periodRange, updateNowLine, time, periodCount, firstMinute, periodMinutes } from './lord-schedule.js';
+import { periodRange, updateNowLine, watchClock, time, periodCount, firstMinute, periodMinutes } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
@@ -16,7 +16,13 @@ const stamp = (at) =>
     timeZone: 'Asia/Singapore',
   });
 const due = (b) => utc(b.date, b.to);
-const overdue = (b, now) => b.status === 'Collected' && now > due(b) + 1800000;
+const overdue = (b, now) => b.status === 'Collected' && now > due(b) + periodMinutes * 60000;
+export function movementState(b, now) {
+  if (awaitingCheck(b)) return 'check';
+  if (b.status === 'Returned') return 'returned';
+  if (overdue(b, now)) return 'overdue';
+  return now > due(b) ? 'grace' : 'active';
+}
 const physicalReturn = b => awaitingCheck(b) ? null : b.verifiedAt || b.returnedAt;
 const balance = (b) => (b.items || []).reduce((n, item) => n + item.out - item.returned, 0);
 
@@ -148,6 +154,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
   function span(b, type, begin, end, color) {
     if (!Number.isFinite(begin) || !Number.isFinite(end) || begin >= finish || end < start || end < begin)
       return;
+    if (end === start && physicalReturn(b)) return;
     const a = Math.max(0, (begin - start) / 3600000),
       z = Math.min(24, (end - start) / 3600000);
     left = Math.min(left, Math.floor(a));
@@ -163,19 +170,14 @@ function timeline(view, day, items, rows, now, select, inventory) {
         'actual',
         Date.parse(b.collectedAt),
         physicalReturn(b) ? Date.parse(physicalReturn(b)) : now,
-        awaitingCheck(b) ? 'check' : b.status === 'Returned'
-          ? 'returned'
-          : overdue(b, now)
-            ? 'overdue'
-            : now > due(b)
-              ? 'grace'
-              : 'active',
+        movementState(b, now),
       );
   }
   if (!resources.size) {
     view.append(el('p', 'No equipment is available.', 'empty'), button('Open inventory', inventory));
     return;
   }
+  const running = [];
   const table = el('div', null, 'timeline');
   const n = (right - left) * 2;
   table.style.setProperty('--hours', n);
@@ -209,6 +211,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
               awaitingCheck(b) ? 'now · Awaiting physical check' : 'now');
         bar.title = [loanReference(b), b.name, b.owner, type, desc].join(' · ');
         bar.setAttribute('aria-label', bar.title);
+        if (type === 'Actual' && !physicalReturn(b)) running.push({bar, b, a});
         lane.append(bar);
       }
       block.append(el('span', type, 'row-name'), lane);
@@ -217,16 +220,27 @@ function timeline(view, day, items, rows, now, select, inventory) {
   }
   view.append(table);
   installTableScroll(view, table, header);
-  return updateNowLine(table, day, left * 60, right * 60);
+  const updateLine = updateNowLine(table, day, left * 60, right * 60);
+  return now => {
+    updateLine();
+    const end = Math.min(24, (now - start) / 3600000);
+    // Only rebuild the axis when a loan extends beyond its final column.
+    if (running.length && end > right) return true;
+    for (const {bar, b, a} of running) {
+      bar.style.width = (Math.max(0, end - a) * 100) / (right - left) + '%';
+      bar.className = 'movement ' + movementState(b, now);
+    }
+  };
 }
 
-export function dashboard(area, ctx, { day, controls, change, inventory, editBooking }) {
+export function dashboard(area, ctx, { day, followToday, controls, change, inventory, editBooking }) {
   const admin = ctx.module === 'overlord' && ctx.user.role === 'admin';
-  let filter = '', zoom = 62, updateLine;
+  let filter = '', zoom = 62, tick;
   function draw(selectedId) {
     const rows = withTimes(ctx.data);
     const reviews = new Set((ctx.data.jobs || []).filter(j => j.status === 'review').map(j => j.booking));
     const now = Date.now();
+    let clockDay = today(), updateTimeline;
     const workspace = el('section', null, 'workspace-grid');
     const schedule = panel(
       'Intended and actual cart movement',
@@ -234,7 +248,8 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
       'timeline-panel',
     );
     const field = el('label', 'Date ');
-    field.append(dateControl('Date', day, change));
+    const date = dateControl('Date', day, change);
+    field.append(date);
     const advance = n => change(new Date(Date.parse(day) + n * 86400000).toISOString().slice(0,10));
     const tools = el('div',null,'toolbar');
     const search = el('input');
@@ -248,7 +263,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
       schedule.body.style.setProperty('--period',zoom + 'px');
     });
     tools.append(button('Previous day',()=>advance(-1)),field,button('Next day',()=>advance(1)),
-      button('Today',()=>change(today())),search,zoomButton);
+      button('Today',()=>change(today(),true)),search,zoomButton);
     if (admin) {
       const book = el('a','Book in LORD');
       book.href = '/v2/lord/';
@@ -280,15 +295,20 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
       const matches = rows.filter(b => [b.name,b.owner,loanReference(b),b.className]
         .some(v => v?.toLowerCase().includes(q)));
       const assets = (ctx.data.items || []).filter(i => (i.cart || i.name).toLowerCase().includes(q));
+      const focused = schedule.body.contains(document.activeElement) ? document.activeElement.title : '';
+      const { scrollLeft, scrollTop } = schedule.body;
       schedule.body.replaceChildren();
       schedule.body.style.setProperty('--period',zoom + 'px');
-      updateLine = timeline(schedule.body,day,assets,matches,now,select,inventory);
+      updateTimeline = timeline(schedule.body,day,assets,matches,Date.now(),select,inventory);
+      schedule.body.scrollTo(scrollLeft, scrollTop);
+      if (focused) [...schedule.body.querySelectorAll('.movement')].find(bar => bar.title === focused)?.focus();
     }
     search.oninput = refreshTimeline;
     refreshTimeline();
     const out = rows.filter(b => b.status === 'Collected' || b.issue || reviews.has(b.id))
       .sort((a,b)=>due(a)-due(b));
     if (!out.length) alerts.body.append(el('p', 'No outstanding actions.', 'empty-state'));
+    const pending = [];
     for (const b of out) {
       const late = overdue(b, now);
       const alert = button('', () => select(b), 'exception' + (late ? ' late' : ''));
@@ -298,6 +318,7 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
         el('span', b.owner || loanReference(b)),
         el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : loanStatus(b)) + ' · ' + b.date + ' ' + b.to),
       );
+      if (b.status === 'Collected' && !late) pending.push({alert, b});
       alerts.body.append(alert);
     }
     if (admin) {
@@ -316,13 +337,36 @@ export function dashboard(area, ctx, { day, controls, change, inventory, editBoo
     }
     side.append(details.node, alerts.node);
     workspace.append(schedule.node, side);
-    area.replaceChildren(metrics(rows, now), workspace);
+    let totals = metrics(rows, now);
+    area.replaceChildren(totals, workspace);
+    tick = () => {
+      const now = Date.now();
+      let recount = false;
+      if (today() !== clockDay && document.activeElement !== date && !document.querySelector('dialog[open]')) {
+        clockDay = today();
+        recount = true;
+        if (followToday) day = date.value = clockDay;
+        if (day === clockDay) refreshTimeline();
+      }
+      if (updateTimeline?.(now)) refreshTimeline();
+      for (const {alert, b} of pending) {
+        if (!alert.classList.contains('late') && overdue(b, now)) {
+          alert.classList.add('late');
+          alert.lastChild.textContent = 'Overdue · ' + b.date + ' ' + b.to;
+          recount = true;
+        }
+      }
+      if (recount) {
+        const next = metrics(rows, now);
+        totals.replaceWith(next);
+        totals = next;
+      }
+    };
     const focus = rows.find(b=>b.id === selectedId);
     if (focus) select(focus);
   }
   draw();
-  const timer = setInterval(() => updateLine?.(), 15000);
-  return { destroy: () => clearInterval(timer) };
+  return {destroy: watchClock(() => tick())};
 }
 
 export function records(area, ctx) {

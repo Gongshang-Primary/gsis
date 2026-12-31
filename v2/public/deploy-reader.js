@@ -4,7 +4,8 @@ import { palReader } from './pal.js';
 import { versions } from './plan-history.js';
 import { officers } from './span-policy.js';
 import { savedRows } from './ip.js';
-import { rowName, canOverridePal, overridesPal, allowed } from './ip-policy.js';
+import { rowName, inheritedPalTeachers, overridesPal } from './ip-policy.js';
+import { tgSummary } from './tg.js';
 import { days, timeRange } from './safety-policy.js';
 import { listKeys, placementRoles } from './program-lists.js';
 
@@ -55,12 +56,21 @@ function ip(root, ctx) {
   const plan = ctx.plan;
   const staff = new Map(plan.teachers.map(t => [t.id,t.ttbName]));
   const venues = new Map(plan.venues.map(v => [v.id,v.unit]));
-  const table = readerSheet(root, 'ip:' + plan.id, savedRows(plan), [
+  const exclusions = new Map(plan.exclusions.map(e => [e.teacherId, e]));
+  const rows = savedRows(plan);
+  function teacher(row, id, suffix = '') {
+    const excluded = (row.levels ?? [row.level]).filter(level => exclusions.get(id)?.[level]);
+    return (staff.get(id) || 'Unavailable') + suffix +
+      (excluded.length ? ' · Excluded ' + excluded.join('/') : '');
+  }
+  const table = readerSheet(root, 'ip:' + plan.id, rows, [
     column('venue','Venue', r => venues.get(r.venueId) || ''),
-    {...column('name','Class / TG', r => rowName(plan,r)),pin:true},
+    {...column('name','Class / TG', r => r.classId ? rowName(plan,r) :
+      [rowName(plan,r), tgSummary(plan,rows,r)].filter(Boolean).join('\n')),pin:true},
     ...plan.subjects.map(s => column(s.id, s.short || s.name, r => [
-      ...(canOverridePal(r,s) && allowed(plan,r,s) ? [overridesPal(r,s.id) ? '[Manual only]' : '[Auto FT]'] : []),
-      ...(r.teachers[s.id] || []).map(id => staff.get(id) || 'Unavailable'),
+      ...(overridesPal(r,s.id) ? ['[Manual only]'] : []),
+      ...(r.teachers[s.id] || []).map(id => teacher(r,id)),
+      ...inheritedPalTeachers(plan,r,s).map(id => teacher(r,id,' (FT)')),
     ].join('\n'))),
   ]);
   palReader(root, ctx, plan.id);

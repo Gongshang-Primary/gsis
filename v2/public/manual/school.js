@@ -193,6 +193,7 @@ const lord = {
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'Review the date, cart, quantity and periods. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'
       ], [
+        'If you leave the form open past midnight, check the booking date before you save. Your draft keeps its original date.',
         'Class, activity and subject can appear on the public display. Keep personal details and private notes out of those fields.',
         'For multiple bookings, use Add to batch for each entry. Check the list of up to 12 entries before Confirm batch. Only listed entries are included.',
         'Leave the stated number of periods free between bookings. For a one period buffer after P3, start at P5. An Admin can book P4 with a reason. Nobody can overlap a reservation.'

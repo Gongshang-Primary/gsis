@@ -7,13 +7,20 @@ function administrator(user) {
   if (user.role !== 'admin') throw new Problem('Administrator access required.', 403);
 }
 
+// Draft revisions restart in each plan. Bind both review and save to the
+// append-only publication, including a reissue of a previous plan.
+export function rosterPublication(sql) {
+  const [publication] = sql.exec('SELECT rowid AS edition, data FROM publications ORDER BY rowid DESC LIMIT 1');
+  if (!publication) return {};
+  return { plan: JSON.parse(publication.data), revision: 'edition:' + publication.edition };
+}
+
 export function importBaseline(sql, previous, user, command) {
   administrator(user);
   if (Object.keys(command).length !== 2 || !Object.hasOwn(command,'deployRevision'))
     throw new Problem('Review the published plan first.');
-  const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
-  const plan = publication && JSON.parse(publication.data);
-  if (!plan || (plan.revision ?? null) !== command.deployRevision)
+  const { plan, revision } = rosterPublication(sql);
+  if (!plan || revision !== command.deployRevision)
     throw new Problem('Deploy changed. Reload the timetable and check the staff links.',409);
   const batch = buildBaselines(command.importBaseline, quotaInputs(plan).staff, previous);
   const days = {...previous.days};

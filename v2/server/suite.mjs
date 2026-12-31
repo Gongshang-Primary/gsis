@@ -6,7 +6,7 @@ import { saveTimetable, publishedTimetable } from './roster-public-timetable.mjs
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
 import { reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
-import { rosterHealth, importBaseline } from './roster-operations.mjs';
+import { rosterHealth, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -128,9 +128,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     user.role === 'admin' ||
     Object.values(state.onDuty || {}).some((list) => list.includes(user.email));
   if (!authorised && user.role !== 'power') return { periodStarts };
-  const [publication] = authorised && !brief
-    ? sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1') : [];
-  const plan = publication && JSON.parse(publication.data);
+  const { plan, revision } = authorised && !brief ? rosterPublication(sql) : {};
   const absenceContacts = absenceDirectory(sql, profiles, Object.values(state.days || {})
     .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)), plan?.teachers);
   if (!authorised || brief) return { absenceContacts, periodStarts };
@@ -152,7 +150,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
       ...inputs,
       weeklyGivenByDate,
       planName: plan?.name || '',
-      revision: plan?.revision,
+      revision,
     },
     staff: inputs.staff.map(row => ({
       id:row.id, ttbName:row.name, group:rosterGroup(row),

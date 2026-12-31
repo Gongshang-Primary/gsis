@@ -54,7 +54,7 @@ async function workbook(rows) {
   return zip.generateAsync({type:'nodebuffer'});
 }
 
-async function baseline(page) {
+async function baseline(page, publication = 'edition:7') {
   const errors = [];
   const saves = [];
   const data = {days:{}};
@@ -77,7 +77,7 @@ async function baseline(page) {
       contentType:'text/html; charset=utf-8',
       body:'<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-classic.css"><link rel="stylesheet" href="/roster-operations.css"><link rel="stylesheet" href="/suite-roster.css"><main></main>' +
         '<script type="module">import {mount} from "./suite-roster.js";' +
-        'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:7,staff:' +
+        'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:' + JSON.stringify(publication) + ',staff:' +
         JSON.stringify(staff) + '},status:msg=>{document.title=msg},save:async command=>{' +
         'ctx.data=await window.store(command);ctx.revision++}};' +
         'ctx.savedBaselines=async()=>({items:[{id:"pattern",name:"January",start:"2098-12-22",finish:"2098-12-29",' +
@@ -198,7 +198,7 @@ test('aSc HTML export requires clash selection, explicit identity and dated conf
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(1);
-  expect(saves[0].deployRevision).toBe(7);
+  expect(saves[0].deployRevision).toBe('edition:7');
   expect(saves[0].importBaseline.lessons.map(row => [row.subject,row.className,row.teachers[0]])).toEqual([
     ['Music','4A','id1'], ['Math','5A · G1','id2'],
   ]);
@@ -308,7 +308,7 @@ test('Reuse suggests matching weekday and week, and requires review after a date
   await review.getByRole('checkbox').check();
   await click('Add timetable days');
   await expect(review).toHaveCount(0);
-  expect(saves).toEqual([{deployRevision:7,reuseBaseline:{id:'pattern',week:'odd',date,through:'2099-01-12',
+  expect(saves).toEqual([{deployRevision:'edition:7',reuseBaseline:{id:'pattern',week:'odd',date,through:'2099-01-12',
     links:[{date,source:'2098-12-22'},{date:'2099-01-12',source:'2098-12-29'}]}}]);
   expect(errors).toEqual([]);
 });
@@ -387,5 +387,46 @@ test('A full term fits a phone and saves all sixty selected weekdays',async ({pa
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.days).toHaveLength(60);
   expect(saves[0].importBaseline.days.at(-1)).toMatchObject({date:'2027-03-26',week:'even'});
+  expect(errors).toEqual([]);
+});
+
+
+test('Missing publication blocks import and reuse even with a cached staff list', async ({page}) => {
+  const {dialog,click,saves,errors} = await baseline(page,null);
+  await expect(dialog.getByRole('alert')).toContainText('Publish a Deploy plan');
+  await expect(dialog.getByRole('button',{name:'Save timetable'})).toHaveCount(0);
+  await click('Close');
+  await click('Reuse saved timetable');
+  const review=page.getByRole('dialog',{name:'Reuse saved timetable'});
+  await expect(review.getByRole('alert')).toContainText('Publish a Deploy plan');
+  await expect(review.getByRole('button',{name:'Add timetable days'})).toHaveCount(0);
+  expect(saves).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Revisiting a clash retains manual staff choices and invalidates the old lesson review', async ({page}) => {
+  const {dialog,click,saves,errors,file} = await baseline(page);
+  const upload={name:'summary.xls',mimeType:'application/vnd.ms-excel',buffer:html};
+  await file.setInputFiles(upload);
+  const clash=dialog.getByLabel(/Keep lesson for One/);
+  await clash.selectOption('1');
+  const link=dialog.getByLabel('Link Old Name');
+  await link.focus();
+  await link.selectOption('id2');
+  await click('Preview lessons');
+  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
+  await confirm.check();
+  await clash.selectOption('0');
+  await expect(confirm).toHaveCount(0);
+  await expect(link).toHaveValue('id2');
+  await expect(dialog.getByText('Names differ. Check this link.')).toBeVisible();
+  await click('Preview lessons');
+  await expect(dialog.getByRole('cell',{name:'Art',exact:true})).toBeVisible();
+  await expect(confirm).not.toBeChecked();
+  await file.setInputFiles(upload);
+  await expect(dialog.getByText('1 choice left')).toBeVisible();
+  await clash.selectOption('1');
+  await expect(link).toHaveValue('');
+  expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });

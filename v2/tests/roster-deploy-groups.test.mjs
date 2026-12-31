@@ -94,8 +94,9 @@ test('Add from Deploy, saved aSc import and a new independent STAPLER date agree
   sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(source()));
   const call = (action,data)=>suite.run('roster',action,user,data && {expectedActor:user.email,...data});
-  assert.deepEqual(call('state').staff.map(p=>p.group),groups);
-  const imported = call('save',{revision:0,data:{importBaseline:baseline,deployRevision:7}});
+  const {staff, quotaInputs}=call('state');
+  assert.deepEqual(staff.map(p=>p.group),groups);
+  const imported = call('save',{revision:0,data:{importBaseline:baseline,deployRevision:quotaInputs.revision}});
   assert.deepEqual(imported.data.days[date].staff.map(p=>p.group),groups);
   const next = '2099-01-06';
   const start = call('stapler',{action:'acquire',date:next,revision:1,version:0,blank:true});
