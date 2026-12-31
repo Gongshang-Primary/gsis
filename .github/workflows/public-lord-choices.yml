@@ -1,0 +1,90 @@
+name: Check public LORD entrances
+on:
+  push:
+    branches: [codex/lord-smoke-191]
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: d2a027c4fb73683746b52e441b3092dba083c344
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify the public signed out page in clean guest browsers
+        working-directory: v2
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node <<'CHECK'
+          const {chromium}=require('@playwright/test');
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome',headless:true});
+            const dir=process.env.RUNNER_TEMP+'/evidence';
+            const main='https://gsis.gsps.edu.sg/v2/lord/';
+            fs.mkdirSync(dir,{recursive:true});
+            try{
+              for (const width of [784,320]) {
+                const context=await browser.newContext({viewport:{width,height:810},locale:'en-SG',timezoneId:'Asia/Singapore',serviceWorkers:'block'});
+                const page=await context.newPage();
+                page.setDefaultTimeout(12000);
+                let writes=0;
+                await page.route('**/*',route=>{
+                  const req=route.request(),u=new URL(req.url());
+                  if(u.hostname.endsWith('.gsps.edu.sg')&&!['GET','HEAD'].includes(req.method())){writes++;return route.abort()}
+                  if(req.isNavigationRequest()&&req.frame()===page.mainFrame()&& !['https://lord.gsps.edu.sg/',main,main+'adhoc'].includes(u.href))return route.abort();
+                  return route.continue();
+                });
+                const resp=await page.goto(width===784?'https://lord.gsps.edu.sg/':main,{waitUntil:'domcontentloaded',timeout:20000});
+                assert.equal(resp.status(),200);
+                assert.equal(page.url(),main);
+                const teachers=page.getByRole('button',{name:/^Gongshang teachers/}), relief=page.getByRole('link',{name:/^Ad hoc relief teachers/});
+                await teachers.waitFor();
+                assert.equal((await teachers.locator('strong').innerText()).trim(),'Gongshang teachers');
+                assert.equal((await teachers.locator('small').innerText()).trim(),'Login using your @gsps.edu.sg accounts here');
+                assert.equal(await page.getByRole('link',{name:/staff workspace/i}).count(),0);
+                const box=await teachers.boundingBox(),other=await relief.boundingBox();
+                assert.ok(box.width===other.width && box.height===other.height && box.x===other.x);
+                assert.equal(await relief.getAttribute('href'),'/v2/lord/adhoc');
+                assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+                const target=page.locator('main');
+                assert.ok(!/[\w.+-]+@[a-z0-9.-]+\.[a-z]+/i.test(await target.innerText()));
+                await target.screenshot({path:dir+'/LORD-'+(width===784?'entry':'phone')+'.jpg',type:'jpeg',quality:97});
+                console.log('Verified public choices',width,box.width,box.height);
+                if(width===784)await teachers.click();else await teachers.press('Enter');
+                assert.equal(await teachers.getAttribute('aria-expanded'),'true');
+                const slot=page.locator('#googleButton');
+                const ready=await slot.locator('iframe,[role=button]').first().waitFor({timeout:11000}).then(()=>true,()=>false);
+                console.log('Official Google control appeared',ready);
+                assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+                await relief.click();
+                await page.getByLabel('Singapore mobile number').waitFor();
+                assert.equal(page.url(),main+'adhoc');
+                assert.equal(await page.getByLabel('Singapore mobile number').inputValue(),'');
+                assert.equal(await page.getByLabel('Your name').inputValue(),'');
+                assert.equal(writes,0);
+                console.log('Ad hoc form ready before submission. School writes',writes);
+                await context.close();
+                if(!ready)process.exitCode=1;
+              }
+            } finally {await browser.close()}
+          })().catch(error=>{console.error(error.name,String(error.message).slice(0,160));process.exitCode=1});
+          CHECK
+      - name: Verify anonymous crops
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/evidence"
+          sha256sum LORD-*.jpg > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: lord-public-choices
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 1
