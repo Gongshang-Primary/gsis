@@ -270,7 +270,8 @@ const overlord = {
       ], ['The clock updates automatically. Choose Refresh schedule to see changes made by colleagues before acting on an alert.']),
     chapter('inventory', 'Add equipment or update a cart', manager, 'OVERLORD › Inventory',
       'Inventory controls what staff can reserve and how much time staff have between uses.', [
-        'Check existing assets and open reservations. Choose Add asset or Edit on the correct row.',
+        'Check for open reservations and outstanding returns. Choose Add asset or Edit.',
+        'If you see Awaiting physical check, you cannot save changes to the affected stock or add it to that cart. A Power User should contact an OVERLORD Admin. As Admin, open Dashboard, then Action required. Check the items in person before choosing Resolve issue.',
         'Enter a unique Asset name and a Collection point. Use the same cart name for assets that belong together.',
         'Choose Device type and check the thumbnail. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
         'If the model is missing, choose Add new… under Device type. Enter the model name in New device type. Choose Upload thumbnail and select a JPEG, PNG or WebP image up to 5 MB.',
@@ -288,7 +289,7 @@ const overlord = {
         'Count the physical items and accessories. Ask the borrower to complete the normal return with photos if the equipment is still with them.',
         'If all items are physically back and the normal return cannot be completed, choose Close manually. Record the reason and check the resulting issue.',
         'Stripes indicate a loan awaiting a physical check. Count the items before marking the equipment as returned.',
-        'For an unverified closure, check the items and record the outcome with Resolve issue. Keep missing or damaged equipment under review.'
+        'In Action required, select the loan marked Awaiting physical check. Once you have counted the items, choose Resolve issue, confirm the physical check and record the reason. Check the history. Keep missing or damaged equipment under review.'
       ], ['When the scheduled close is enabled, it runs at 18:00 Singapore time. It can close outstanding loans as unverified. A closure notice alone cannot confirm the physical return.']),
     chapter('incidents', 'Investigate an issue or missing evidence', admin, 'OVERLORD › Dashboard › Selected',
       'Use the loan history to keep the report, evidence and decision together.', [

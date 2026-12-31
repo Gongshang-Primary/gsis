@@ -344,3 +344,39 @@ test('Existing equipment databases add the catalogue without reseeding, and a fa
   assert.equal(JSON.stringify(lord).includes('base64'), false);
   assert.equal(lord.data.items[0].deviceType, data.deviceType);
 });
+
+for (const flag of ['unverifiedClosure', 'unverifiedReturn']) {
+  test('OVERLORD protects inventory until physical verification of ' + flag, async t => {
+    const { school, db, put, count } = await setup(t);
+    const email = 'test@gsps.edu.sg';
+    const item = { id: slot, name: 'Tray', cart: 'Cart X', enabled: true,
+      capacity: 3, location: 'Lab', deviceType: 'iPad', buffer: 30 };
+    db.prepare('INSERT INTO equipment_inventory VALUES(?,?)').run(slot, JSON.stringify(item));
+    put({ ...booking, [flag]: true, status: 'Returned', issue: true,
+      items: [{ ...booking.items[0], out: 2, returned: 0 }] });
+    const save = (data, role = 'admin', revision = 0) => {
+      school.suite.role = () => role;
+      return equipmentRequest(school,'overlord','save',{ email, role },{ expectedActor: email, revision, data });
+    };
+    const edit = { ...item, action: 'item', name: 'Renamed', cart: 'Cart A',
+      capacity: 1, location: 'Library', deviceType: 'HP Acad Laptop' };
+    const add = { action: 'item', name: 'New tray', cart: item.cart, enabled: true,
+      capacity: 3, deviceType: 'iPad', buffer: 30 };
+    for (const role of ['admin', 'power']) {
+      await assert.rejects(save(edit, role), /outstanding returns/);
+      await assert.rejects(save(add, role), /outstanding returns/);
+    }
+    const resolve = { action: 'resolveIssue', id: booking.id, reason: 'Counted all devices' };
+    await assert.rejects(save(resolve), /physical custody/);
+    assert.equal(count('equipment_events'), 0);
+    assert.deepEqual(JSON.parse(db.prepare('SELECT record FROM equipment_inventory').get().record), item);
+    const checked = await save({ ...resolve, checked: true });
+    const loan = checked.data.bookings[0];
+    assert.equal(loan[flag], false);
+    assert.equal(loan.items[0].returned, 2);
+    const result = await save(edit, 'power', checked.revision);
+    assert.equal(result.data.items[0].capacity, 1);
+    assert.equal(result.data.bookings[0].items[0].capacity, 3);
+    assert.equal(result.data.bookings[0].name, item.cart);
+  });
+}

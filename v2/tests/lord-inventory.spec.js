@@ -239,3 +239,52 @@ test('Inventory converts PNG, JPEG and WebP locally and refuses a duplicate type
     f.db.close();
   }
 });
+
+for (const admin of [true, false]) {
+  test((admin ? 'Administrator' : 'Power User') + ' sees what to do before editing unverified stock', async ({page,baseURL}) => {
+    test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+    const f = await fixture({live:1,spare:1});
+    try {
+      const b = f.existing[0];
+      f.put({...b,status:'Returned',[admin ? 'unverifiedReturn' : 'unverifiedClosure']:true});
+      await page.setViewportSize({width:320,height:568});
+      const writes = await inventory(page,baseURL,f,admin ? f.admin : 'fixture-power@gsps.edu.sg');
+      await button(tray(page,0),'Edit').click();
+      const dialog = page.getByRole('dialog');
+      const guidance = dialog.getByRole('status');
+      await expect(guidance).toContainText(admin ? 'Action required' : 'Contact an OVERLORD administrator');
+      await expect(guidance).toBeInViewport({ratio:1});
+      await expect(button(dialog,'Save changes')).toBeDisabled();
+      await dialog.getByLabel('Cart name').fill('Other');
+      await expect(button(dialog,'Save changes')).toBeDisabled();
+      if (admin) await expect(button(dialog,'Delete asset')).toBeDisabled();
+      await button(dialog,'Cancel').click();
+      await button(page,'Add asset').click();
+      await dialog.getByLabel('Cart name').fill(b.name);
+      await expect(guidance).toContainText('physical check');
+      await expect(button(dialog,'Save changes')).toBeDisabled();
+      await dialog.getByLabel('Cart name').fill('Other');
+      await expect(guidance).toBeHidden();
+      await expect(button(dialog,'Save changes')).toBeEnabled();
+      expect(writes).toEqual([]);
+    } finally { f.db.close(); }
+  });
+}
+
+test('Inventory scrolls to a rejected save on a phone even when submitted from the first field', async ({page,baseURL}) => {
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+  const f = await fixture({spare:2});
+  try {
+    await page.setViewportSize({width:320,height:568});
+    const writes = await inventory(page,baseURL,f,f.admin);
+    await button(tray(page,0),'Edit').click();
+    const dialog = page.getByRole('dialog');
+    const name = dialog.getByLabel('Asset name');
+    await name.fill('Tray 1');
+    await name.press('Enter');
+    const alert = dialog.getByRole('alert').filter({hasText:'unique asset name'});
+    await expect(alert).toBeInViewport({ratio:1});
+    expect(writes).toHaveLength(1);
+    await expect(name).toHaveValue('Tray 1');
+  } finally { f.db.close(); }
+});

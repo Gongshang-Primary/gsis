@@ -4,7 +4,7 @@ import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus } from './suite-lord.js';
+import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck } from './suite-lord.js';
 import { dashboard, records, movementState } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -42,6 +42,34 @@ function brand(ctx) {
   controls.append(refresh);
   header.append(identity, controls);
   return header;
+}
+
+function inventoryChecks(fields, row, ctx) {
+  const editor = fields.name.form;
+  const error = editor.querySelector(':scope > [role="alert"]');
+  // Enter in an early field can leave the rejection below the phone viewport.
+  new MutationObserver(() => {
+    if (error.textContent) error.scrollIntoView({block:'center'});
+  }).observe(error, {childList:true});
+  const pending = (ctx.data.bookings || []).filter(awaitingCheck);
+  if (!pending.length) return;
+  const guidance = el('p', null, 'error');
+  guidance.setAttribute('role','status');
+  fields.cart.closest('label').after(guidance);
+  const message = ctx.user.role === 'admin'
+    ? 'Open Dashboard › Action required. Check all items in person, then choose Resolve issue.'
+    : 'Contact an OVERLORD administrator to verify the return.';
+  const locked = cart => pending.some(b => (row.id && b.items.some(item => item.id === row.id)) ||
+    (cart && b.name === cart));
+  const remove = editor.querySelector('button.danger');
+  if (remove) remove.disabled = locked(row.cart);
+  function checkCart() {
+    const blocked = locked(fields.cart.value.trim());
+    guidance.textContent = blocked ? 'Awaiting physical check. ' + message : '';
+    editor.querySelector('button.primary').disabled = blocked;
+  }
+  fields.cart.addEventListener('input', checkCart);
+  checkCart();
 }
 
 function when(b) {
@@ -244,6 +272,7 @@ export function mount(root, ctx) {
         prompt.show();
       }, 'danger')),
     );
+    inventoryChecks(fields, row, ctx);
     const preview = el('img', null, 'inventory-thumbnail');
     const nameLabel = el('label', 'New device type'), name = el('input');
     name.maxLength = 40;

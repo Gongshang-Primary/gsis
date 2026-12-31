@@ -1,13 +1,16 @@
 import {test,expect} from '@playwright/test';
 import {fixture} from './lord-fixture.mjs';
 
-test('An unverified close stays visible until an administrator reconciles custody',async ({page,baseURL})=>{
+for (const [label,flags] of [
+  ['An unverified close',{unverifiedClosure:true,issue:true,issueNotes:'Private case',closure:'forceClose'}],
+  ['A legacy return without an issue',{unverifiedReturn:true}],
+]) test(label+' stays visible until an administrator reconciles custody',async ({page,baseURL})=>{
   test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local worker only');
   const f=await fixture({live:1,spare:0});
   try {
     const b=f.existing[0];
-    Object.assign(b,{owner:f.email,status:'Returned',unverifiedClosure:true,issue:true,issueNotes:'Private case',
-      headphones:true,accessories:{headphones:{out:2,returned:0}},closure:'forceClose',
+    Object.assign(b,{owner:f.email,status:'Returned',...flags,
+      headphones:true,accessories:{headphones:{out:2,returned:0}},
       collectedAt:f.date+'T08:00:00+08:00',returnedAt:f.date+'T18:00:00+08:00'});
     b.items[0].out=3;
     f.put(b);
@@ -37,6 +40,7 @@ test('An unverified close stays visible until an administrator reconciles custod
     await expect(page.locator('.loan-record')).toContainText('Headphones × 2');
     actor='fixture-power@gsps.edu.sg';
     await page.goto('/v2/overlord/');
+    await expect(page.locator('.exception')).toContainText('Awaiting physical check');
     await page.locator('.exception').click();
     await expect(page.getByRole('button',{name:'Resolve issue'})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'REIGN'})).toHaveCount(0);

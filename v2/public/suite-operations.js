@@ -1,3 +1,4 @@
+import { awaitingCheck } from './suite-lord.js';
 import { periodRange } from './lord-schedule.js';
 import { button, el, modal } from './ui.js';
 import { archiveFiles } from './suite-reign-files.js';
@@ -23,7 +24,7 @@ function decision(ctx,b,redraw,label,action,job,outcome) {
       ? 'I checked the destination and confirmed the previous job failed. Retry once.'
       : outcome === 'done' ? 'I verified the original delivery or stored file.'
         : 'I verified this email should be retired without another send.', '', 'checkbox');
-  } else if (action === 'manualClose' || (action === 'resolveIssue' && (b.unverifiedClosure || b.unverifiedReturn))) {
+  } else if (action === 'manualClose' || (action === 'resolveIssue' && awaitingCheck(b))) {
     m.add(el('p',quantity(b)));
     if (action === 'manualClose')
       m.add(el('p','Use the normal return with photos where possible. Manual closure opens an issue for review.'));
@@ -46,7 +47,8 @@ export function inspection(ctx,b,redraw,stamp) {
   const section = el('div');
   const decide = (label,action,job,outcome) =>
     button(label,()=>decision(ctx,b,redraw,label,action,job,outcome));
-  if (b.issue) section.append(el('p','Open issue · ' + b.issueNotes),decide('Resolve issue','resolveIssue'));
+  if (b.issue) section.append(el('p','Open issue · ' + b.issueNotes));
+  if (b.issue || (b.status === 'Returned' && awaitingCheck(b))) section.append(decide('Resolve issue','resolveIssue'));
   else section.append(decide('Report issue','raiseIssue'));
   if (b.status === 'Collected') section.append(decide('Close manually','manualClose'));
   if (b.collectedAt) section.append(el('p',quantity(b)));

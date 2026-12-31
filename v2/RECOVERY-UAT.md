@@ -171,6 +171,8 @@ On 1 January 2027, Meta accepted gsis_venue_approval_v1 for review with the head
 
 Local checks passed all 64 tests across baseline storage, timetable import, holiday detection and offline recovery. These include week selection after a skipped week. All 22 Roster browser tests passed.
 
+SRC 221 followup. Match a public holiday tag even when the published event and active glossary use different capitalisation. Ignore damaged entries, inactive definitions and hidden events. An unreadable publication gives no suggestions. Database failures must still surface. An explicitly tagged holiday starts off for the whole day even if the event has a time. Gaps between terms alone do not mark holidays. All 27 local checks passed. A separate check across years confirmed that hidden and unpublished events stayed private.
+
 ## Calendar formatting
 
 1. SRC 222. Use a disposable planning year. Check that Today, PSLE, Holiday, Celebrations, Home-Based Learning, Protect Time, Weekend and Ramadan each offer Edit and Delete. Test changes to name, match, colours and Active. Reload and check the results.
@@ -441,6 +443,37 @@ SRC 240. Earlier spacing checks used normal text. At 200% text size, calculation
 1. Use a device scale factor of two and separately double the text size. In Deploy, open Teacher Ttb Load and check a calculation with fractional demand. In Roster, open the formula guide and a worked example.
 2. Check widths of 320, 360 and 960 pixels. Verify labels wrap and neither the page nor the panel needs horizontal scrolling. Scroll inside a long equation to check its first and last symbols. Check subscripts and brackets for clipping and vertical scroll.
 
-Both new tests failed before correction. All four equation tests passed after the fix, including 200% text at double pixel density.
+Both new tests failed before correction. All four equation tests passed locally after the initial fix, including 200% text at double pixel density. The first [PR 360 browser job](https://github.com/Gongshang-Primary/gsis/actions/runs/53031926816/job/164210274395) passed 352 checks and failed one. The Roster equation panel passed its width check, but the full document measured 353 pixels in a 320 pixel viewport. With DejaVu Sans the Relief calculations heading reproduced the 353 pixel width locally. After the CSS correction the document measured 320 pixels. Revision `d4f22785` passed all four local equation tests on Chrome 161, matching the hosted browser version. [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53034057991) exposed rounding by one pixel and a test selecting a hidden dialog. Revision `ce626fa3` checks the final visible character of the expression and targets the open dialog. Ten local runs and twelve more with DejaVu Sans passed. The [final hosted run](https://github.com/Gongshang-Primary/gsis/actions/runs/53035532675) passed all 353 browser checks and 846 service tests.
 
 Eleven local Roster browser tests passed. At 320 pixels, Tab brought a long worked equation into view. Left and right arrows scrolled the expression. Extra key presses at either end left the surrounding teacher table in place.
+
+## Calendar workbook validation and Roster rotation
+
+PR 360 revision `7286b7be` passed 846 local service tests. The following browser checks used isolated data. Dot 359A covered the previous build only.
+
+1. Calendar. Reject a start or end outside the selected year. Reject identical new rows before preview and check that nothing was saved. Retain separate new events that differ only by venue. Verify each new record stays hidden.
+2. Roster. Focus a worked equation at 320 × 640 pixels. Switch to 700 × 320 and back. Both ends must remain accessible without pressing Tab again. Scroll the table manually and verify it stays in place. Move focus to the guide before switching to 390 × 740. The table must not move back to the old equation.
+
+Both cases passed locally. The rotation check used browser resizing. Live checks on a physical phone remain open.
+
+## OVERLORD inventory during return checks
+
+The initial tests reproduced an inventory change while a physical return was unverified. Both failed before correction. All 92 LORD tests passed on the first local retest. Six synthetic D1 cases checked the role and return restrictions.
+
+1. Try changing an affected asset or adding another asset to its cart as Admin and Power User. Check that open bookings, collections and returns awaiting verification prevent changes. Confirm unrelated carts remain editable.
+2. As Admin, verify physical custody and resolve the issue. Check that both roles can now edit the asset and historical booking details remain unchanged. Power Users cannot resolve the issue.
+3. Check an older booking with an unverified flag but no recorded issue. Initially the Admin had to report a separate issue. Verify that Action required now lists the loan as Awaiting physical check and offers Resolve issue directly to an Admin. Require a physical count and reason. Verify the resulting history entry before editing inventory.
+
+The direct resolution change passed 29 local Node tests and three browser tests. Cases included normal closure, an older unverified return without a recorded issue and private ad hoc handoff. The Admin had to confirm the physical count and give a reason. Resolution created one audit entry.
+
+In Inventory, check the warning before saving. Selecting a cart awaiting verification must disable Save changes. An affected original asset must also have Delete asset disabled. Check that Admins see the path to Action required and Power Users see the instruction to contact an Admin. On a phone, submit an invalid change from an early field and verify the error scrolls into view.
+
+All nine local inventory browser checks passed. At 320 × 568 pixels both roles saw the appropriate guidance and the full rejection message was visible. Blocked attempts sent no writes.
+
+## Renamed rooms in queued notices
+
+SRC 219. Rename the unit and room after assigning a new owner to a pending booking. Check the current unit in the requester notice and the current unit and room name in the approval notice. Cancellation or changed requester identity must suppress both. Revoking the new owner’s role must suppress the approval while preserving the eligible requester notice.
+
+All four scenarios passed within a run of 52 local checks covering WhatsApp dispatch, Venues email and booking logic. Providers were simulated. No real notice was sent.
+
+The expanded run passed 53 checks. Four date reversals followed by a replay retained only the latest pending notice for each booking, recipient and notice type. The other booking and earlier accepted, uncertain and sending records stayed unchanged. Independent checks also passed when the owner and requester each changed from A to B and back to A. No provider traffic occurred.

@@ -2,9 +2,23 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Rollback is PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) was requested.
+At 05:02:07 SGT Cloudflare routed 100% of traffic to [PR 360](https://github.com/Gongshang-Primary/gsis/pull/360), version `dc944ca2-46a5-4fcb-a487-92c447b15cc4`. Rollback is PR 359, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Revision `ce626fa3` changed only two test files after the application build at `d4f22785`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53035532675), including 846 service tests and 353 browser checks.
 
-### Local followups to SRC 228 and 240
+At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Its predecessor was PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) verified the LORD Clear start dialog and Calendar room selection by keyboard. The Administrator cancelled both forms.
+
+### OVERLORD inventory followup
+
+A cart awaiting physical return verification could still be edited. Both initial [inventory tests](RECOVERY-UAT.md#overlord-inventory-during-return-checks) failed before correction. All 92 local LORD checks and six synthetic D1 cases passed after it. Direct resolution for older returns passed 29 Node and three browser tests. Nine inventory browser checks confirmed role guidance and readable phone errors. No production change confirmed.
+
+### Venue notice followup
+
+SRC 219. [Queued room notices](RECOVERY-UAT.md#renamed-rooms-in-queued-notices) now use the current room label in local tests. The expanded run passed 53 checks with simulated providers, including repeated date changes. Actual delivery remains unverified.
+
+### PR 360 verification
+
+[PR 360](https://github.com/Gongshang-Primary/gsis/pull/360) revision `7286b7be` passed 846 local service tests. The first [hosted browser job](https://github.com/Gongshang-Primary/gsis/actions/runs/53031926816/job/164210274395) passed 352 checks. One Roster page exceeded 320 pixels at 200% text size. Revision `d4f22785` passed four local equation tests using Chrome 161, the version used in CI. [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53034057991) exposed two test issues after the width fix. Revision `ce626fa3` passed 10 local runs and 12 more with DejaVu Sans. [Calendar import and Roster rotation checks](RECOVERY-UAT.md#calendar-workbook-validation-and-roster-rotation) used synthetic records. Live acceptance remains open.
+
+### PR 360 checks for SRC 228 and 240
 
 1. [Calendar exports](RECOVERY-UAT.md#calendar-export-privacy). All 76 local Calendar checks passed. Both workbooks were verified. Matching row IDs preserve event identity through a rename. Unmatched rows become hidden drafts with venues restricted to staff. At 360 pixels Admin and Power User saw the warning. Ordinary staff did not.
 2. [Enlarged equations](RECOVERY-UAT.md#double-text-size-in-deploy-and-roster). At 200% text size, calculations overflowed on 320 and 360 pixel screens. Keep the panels within the viewport and allow long equations to scroll individually. Both new tests failed before the fix. All four equation tests passed after it. Eleven Roster browser checks passed, including keyboard access to long expressions.
@@ -13,7 +27,7 @@ At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com
 
 The [staff development check](RECOVERY-UAT.md#two-pd-groups-plus-imp) now includes two PD groups plus IMP. [LORD Clear start](RECOVERY-UAT.md#clearing-an-unfinished-start) passed 38 local browser checks and nine booking service checks. Changing the date clears an unfinished Start without prompting. The [edit retest](RECOVERY-UAT.md#changing-date-or-equipment-during-an-edit) confirmed that the last complete range is retained. Switching to available equipment still requires End. All 12 selection tests passed on rerun.
 
-Local [late timetable occupancy](RECOVERY-UAT.md#venue-buffers-beyond-the-booking-window) checks passed across 46 service tests, 252 boundary cases and four browser checks. Calendar passed 38 tests across two runs, including [venue keyboard selection](RECOVERY-UAT.md#calendar-venue-keyboard-selection). Neither change has live acceptance yet.
+Local [late timetable occupancy](RECOVERY-UAT.md#venue-buffers-beyond-the-booking-window) checks passed across 46 service tests, 252 boundary cases and four browser checks. Calendar passed 38 tests across two runs, including [venue keyboard selection](RECOVERY-UAT.md#calendar-venue-keyboard-selection). Dot 359A verified Enter selected and deselected a room without submitting the form. The late occupancy checks remain local.
 
 ### Previous release and Dot 358A
 
@@ -182,14 +196,14 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. At 03:09 SGT Meta still showed Pending review for the approval template. No separate booking holder template was visible. No test messages were sent. [Relay setup](venue-relay/README.md) and live delivery remain open. |
+| 219 | Venues | Show assigned owners the requester, room, weekday, date and both period boundaries. Use a WhatsApp review button and an email link. Keep the booking holder’s separate status notice. | 12 local email checks passed. At 03:09 SGT Meta still showed Pending review for the approval template. No separate booking holder template was visible. Approval was still pending at 04:48 SGT. No test messages were sent. [Relay setup](venue-relay/README.md) and live delivery remain open. |
 | 220 | Roster | Show Valid from and Valid till when importing a timetable. Include both dates. | 17 local import tests and 21 browser tests passed. |
 
 ## Roster week selection · 1 January 2027 SGT
 
 | Source | Owner | Acceptance | Status |
 | --- | --- | --- | --- |
-| 221 | Roster and Calendar | Show Monday through Sunday with Odd or Even at the left. Start known school and public holidays off. Allow Active by date and preserve each choice during Select all. | 64 local [import and recovery checks](RECOVERY-UAT.md#roster-week-selection) and 22 Roster browser tests passed. The inclusive range remains independent of Calendar. Two Chromium checks and 38 service tests confirmed that only Admins may import and duplicate names require a choice. Live role checks remain open. |
+| 221 | Roster and Calendar | Show Monday through Sunday with Odd or Even at the left. Start known school and public holidays off. Allow Active by date and preserve each choice during Select all. | 64 local [import and recovery checks](RECOVERY-UAT.md#roster-week-selection) and 22 Roster browser tests passed. A further 27 local checks covered holiday tag matching and invalid Calendar data. The inclusive range remains independent of Calendar. Two Chromium checks and 38 service tests confirmed that only Admins may import and duplicate names require a choice. Live role checks remain open. |
 
 ## Calendar formatting · 1 January 2027 SGT
 

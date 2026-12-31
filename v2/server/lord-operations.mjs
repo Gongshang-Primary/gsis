@@ -58,14 +58,15 @@ export function operations(cmd,data,user,app,scheduled=false) {
       issue();
       break;
     case 'resolveIssue':
-      check(b.issue, 'No open issue.');
+      // Older returns can have a pending custody check without an issue record.
       if (b.unverifiedClosure || b.unverifiedReturn) {
+        check(b.issue || b.status === 'Returned', 'No open issue.');
         check(cmd.checked === true, 'Confirm physical custody of every outstanding item first.');
         reconcile(b,details);
         b.unverifiedClosure = false;
         b.unverifiedReturn = false;
         b.verifiedAt = at;
-      }
+      } else check(b.issue, 'No open issue.');
       if (b.issueNotes) details.push('Original issue: ' + b.issueNotes);
       b.issue = false;
       break;

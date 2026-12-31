@@ -289,13 +289,13 @@ function enqueue(sql, jobs, data, actor) {
     if (job.ruleKey) job.timing = JSON.stringify(timing);
     if (bookingId) {
       job.booking = data.bookings.find((b) => b.id === bookingId);
-      // A room can return to its original owner before dispatch. The older
-      // approval would then pass the current membership and booking checks.
-      if (templateKey === 'venue_approval')
-        sql.exec(`UPDATE wa_jobs SET status='cancelled',detail='Superseded approval.',payload=NULL
-          WHERE status='queued' AND name='venue_approval' AND id<>?
+      // A date or owner can revert before dispatch, making old snapshots
+      // valid again. Only a new notice can replace a queued one of its kind.
+      if (templateKey === 'venue_approval' || templateKey === 'venue_booking')
+        sql.exec(`UPDATE wa_jobs SET status='cancelled',detail='Superseded venue notice.',payload=NULL
+          WHERE status='queued' AND name=? AND NOT EXISTS (SELECT 1 FROM wa_jobs WHERE id=?)
           AND json_extract(payload,'$.bookingId')=? AND json_extract(payload,'$.recipient.email')=?`,
-          key, bookingId, recipient.email);
+          templateKey, key, bookingId, recipient.email);
     } else if (forTeacher.has(templateKey) || job.ackStaffId) {
       job.publication = latest(data, date);
       if (!job.ackStaffId && forTeacher.has(templateKey)) {
@@ -455,15 +455,20 @@ function valid(sql, job, now) {
     const state = saved && JSON.parse(saved.data);
     const b = state?.bookings.find(row => row.id === bookingId);
     const room = b && state.rooms.find(r => r.id === b.room);
-    return (
-      room && b.kind === 'Booking' &&
-      JSON.stringify(b) === JSON.stringify(job.booking) &&
-      resolver(current.email, true)?.id === recipient.id &&
-      (job.templateKey === 'venue_approval'
-        ? approvalOwners(b, room, venueMembers(sql)).includes(current.email) &&
-          JSON.stringify(job.fields) === JSON.stringify(approvalFields(b,room,lseTeacher(directory,b.owner)?.name))
-        : b.owner === current.email)
-    );
+    if (!room || b.kind !== 'Booking' || JSON.stringify(b) !== JSON.stringify(job.booking) ||
+        resolver(current.email, true)?.id !== recipient.id) return false;
+    // The room label may change independently of an unchanged reservation.
+    // Refresh only that label. All other approval fields must still match.
+    if (job.templateKey === 'venue_approval') {
+      if (!approvalOwners(b, room, venueMembers(sql)).includes(current.email)) return false;
+      const fields = approvalFields(b,room,lseTeacher(directory,b.owner)?.name);
+      if (JSON.stringify({...job.fields, venue:fields.venue}) !== JSON.stringify(fields)) return false;
+      job.fields = fields;
+    } else {
+      if (job.templateKey !== 'venue_booking' || b.owner !== current.email) return false;
+      job.fields.venue = room.unit || room.name;
+    }
+    return true;
   }
   const deadline = reportDeadline(job);
   const checkExternal = privateDutyLink(job.fields) && !hasSchoolLogin(current,resolver);
