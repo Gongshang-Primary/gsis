@@ -663,6 +663,10 @@ export function mount(root, ctx) {
         if (!weekly) filteredDate = query && rows.length ? rows[0].id : undefined;
         if (!weekly) count.textContent = query ? rows.length + (rows.length === 1 ? ' day' : ' days') : '';
         const scroller = root.querySelector('.sheet-scroll');
+        // The admin actions can wrap to several rows on a phone. Leave the
+        // bottom of the last week in view without shortening a scrolled page.
+        const sheetTop = Math.ceil(scroller.getBoundingClientRect().top + window.scrollY);
+        scroller.style.setProperty('--calendar-top', sheetTop + 12 + 'px');
         const key = weekly ? monday(selectedDate()) : selectedDate();
         const target = scroller.querySelector('[data-row="' + key + '"]');
         const offset = target

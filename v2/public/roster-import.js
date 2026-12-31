@@ -87,7 +87,7 @@ export function baselineRows(model, date, week) {
   return rows;
 }
 
-// Only an explicit action may propose identity matches. A partial match is
+// Propose unique names on load and retain explicit choices on retry. A partial match is
 // useful for the picker but never sufficient to identify a member of staff.
 export function matchNames(names, staff, selected) {
   const matches = new Map();
@@ -126,19 +126,22 @@ export function checkImportDate(data, date) {
 }
 
 const advance = (date,n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0,10);
-const lastFriday = date => advance(date,11 - weekday(date));
+const lastFriday = (date,weeks) => advance(date,7 * (weeks - 1) + 4 - weekday(date));
 
-// The next Monday changes the timetable week even for a Friday start.
-export function baselineDates(date, through, week) {
-  const limit = lastFriday(date);
+// Count weeks from the Monday containing the start. Closures and skipped dates
+// never shift the alternating schedule. Reuse still covers two weeks per save.
+export function baselineDates(date, through, week, weeks = 12) {
+  const limit = lastFriday(date,weeks);
   weekday(through);
-  requireThat(through >= date && through <= limit, 'Choose a weekday from ' + date + ' through ' + limit + '.');
+  requireThat(through >= date && through <= limit, 'Choose a weekday from ' + date + ' through ' +
+    (limit > '2099-12-31' ? '2099-12-31' : limit) + '.');
   requireThat(['single','odd','even'].includes(week), 'Choose the timetable week.');
-  const next = {single:'single',odd:'even',even:'odd'}[week], monday = advance(limit,-4);
+  const next = {single:'single',odd:'even',even:'odd'};
   const result = [];
   for (let d = date; d <= through; d = advance(d,1)) {
     const n = new Date(d).getUTCDay();
-    if (n >= 1 && n <= 5) result.push({date:d,week:d < monday ? week : next});
+    if (n === 1 && d !== date) week = next[week];
+    if (n >= 1 && n <= 5) result.push({date:d,week});
   }
   return result;
 }
@@ -182,6 +185,11 @@ export function buildBaselines(input, deployStaff, previous = {}) {
         'Check the date and timetable week for ' + date + '.');
       return { ...day, staffIds };
     });
+    if (through > lastFriday(date,2)) {
+      const total = commands.reduce((sum,day) => sum + (Array.isArray(day.lessons) ? day.lessons.length : 0),0);
+      requireThat(total <= 36000,
+        'A range longer than two weeks can contain up to 36,000 lessons. Choose a shorter range.');
+    }
   }
   for (const command of commands) checkImportDate(previous,command?.date);
   return commands.map(command => {
@@ -224,20 +232,60 @@ function table(host, columns) {
 
 function linkStaff(host, names, staff, changed) {
   const choices = staff.filter(row => row.name).slice().sort((a,b) => a.name.localeCompare(b.name));
-  let selected = names.map(() => '');
+  const byId = new Map(choices.map(person => [person.id, person]));
+  function frequencies(values) {
+    const counts = new Map();
+    for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+    return counts;
+  }
+  const sourceCounts = frequencies(names.map(key));
+  const deployCounts = frequencies(choices.map(person => key(person.name)));
+  // A name must identify just one row on both sides before it can be linked automatically.
+  const candidates = choices.filter(person => sourceCounts.get(key(person.name)) === 1);
+  let selected = matchNames(names, candidates, []);
   const count = el('span');
   count.setAttribute('role', 'status');
   const tools = el('div', null, 'toolbar');
   const controls = [];
   function refresh() {
-    const links = selected.filter(Boolean);
-    count.textContent = links.length + ' of ' + names.length + ' linked' +
-      (new Set(links).size !== links.length ? ' · Choose a different teacher for each row.' : '');
+    const used = frequencies(selected);
+    let exact = 0, different = 0, missing = 0, duplicates = 0;
+    controls.forEach(({field, note}, i) => {
+      const person = byId.get(selected[i]);
+      const source = key(names[i]);
+      let message = '', state = 'exact';
+      if (!person) {
+        state = 'error';
+        if (sourceCounts.get(source) > 1 || deployCounts.get(source) > 1) {
+          duplicates++;
+          message = 'Duplicate name. Choose the correct teacher.';
+        } else {
+          missing++;
+          message = 'Missing link. Choose a teacher.';
+        }
+      } else if (used.get(person.id) > 1) {
+        state = 'error';
+        duplicates++;
+        message = 'Duplicate link. Choose a different teacher for each row.';
+      } else if (key(person.name) !== source) {
+        state = 'review';
+        different++;
+        message = 'Names differ. Check this link.';
+      } else exact++;
+      if (field.dataset.nameMatch !== state || note.textContent !== message) {
+        note.textContent = message;
+        field.dataset.nameMatch = state;
+        field.setAttribute('aria-invalid', String(state === 'error'));
+      }
+    });
+    count.textContent = (exact + different) + ' of ' + names.length + ' linked · ' +
+      exact + ' identical · ' + different + ' different · ' + missing + ' missing · ' + duplicates + ' duplicate rows';
     changed();
   }
   tools.append(button('Match identical names', () => {
-    selected = matchNames(names, staff, selected);
-    controls.forEach((set, i) => set(selected[i]));
+    const next = matchNames(names, candidates, selected);
+    controls.forEach(({set}, i) => { if (next[i] !== selected[i]) set(next[i]); });
+    selected = next;
     refresh();
   }), count);
   host.append(tools);
@@ -261,15 +309,20 @@ function linkStaff(host, names, staff, changed) {
     field.addEventListener('pointerdown', fill);
     field.addEventListener('keydown', fill);
     field.onchange = () => { selected[i] = field.value; refresh(); };
-    controls.push(id => {
+    const note = el('small', null, 'asc-link-note');
+    note.id = 'asc-link-note-' + i;
+    field.setAttribute('aria-describedby', note.id);
+    function set(id) {
       if (!loaded) {
         field.length = 1;
-        const person = id && choices.find(r => r.id === id);
+        const person = byId.get(id);
         if (person) field.add(new Option(person.name, person.id));
       }
       field.value = id;
-    });
-    row.insertCell().append(enhanceStaffSelect(field));
+    }
+    set(selected[i]);
+    controls.push({field, note, set});
+    row.insertCell().append(enhanceStaffSelect(field), note);
   }
   refresh();
   return () => selected;
@@ -374,18 +427,58 @@ export function importRoster(ctx, date, render) {
   const staff = ctx.quotaInputs?.staff;
   const revision = ctx.revision;
   const deployRevision = ctx.quotaInputs?.revision ?? null;
-  let label;
-  try {
-    label = days[weekday(date)] + ' · ' + date;
-    requireThat(staff?.length, 'Publish a Deploy plan with staff before importing.');
-  } catch (error) {
-    dialog.error.textContent = error.message;
+  if (!staff?.length) {
+    dialog.error.textContent = 'Publish a Deploy plan with staff before importing.';
     return dialog.show();
   }
-  if (usedDate(ctx.data,date))
-    dialog.error.textContent = date + ' is in use. Choose an unused date or skip this date in a range.';
-  dialog.add(el('strong', label),
-    el('p', 'Choose a Teachers Summary export up to 8 MB. The file stays on your device.', 'hint'));
+  const validity = el('fieldset',null,'asc-validity');
+  const range = el('div',null,'asc-range');
+  const fullDate = new Intl.DateTimeFormat('en-SG',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+  function dateField(title) {
+    const label = el('label',title), input = el('input');
+    input.type = 'date';
+    input.min = '2000-01-01';
+    input.max = '2099-12-31';
+    input.value = date;
+    label.append(input);
+    range.append(label);
+    return input;
+  }
+  const from = dateField('Valid from'), through = dateField('Valid through');
+  const week = el('select');
+  week.setAttribute('aria-label','Timetable week');
+  const firstWeek = el('label','First week');
+  firstWeek.append(week);
+  firstWeek.hidden = true;
+  range.append(firstWeek);
+  const span = el('p',null,'asc-span'), count = el('strong');
+  count.setAttribute('role','status');
+  const include = el('div',null,'asc-weekdays');
+  include.setAttribute('role','group');
+  include.setAttribute('aria-label','Weekdays to import');
+  const actions = el('div',null,'toolbar');
+  const recap = el('span');
+  const skipped = new Set();
+  let selection, modelForDates, namesForDates;
+  const fixes = el('div');
+  function updateCount() {
+    const total = selection?.length || 0;
+    const n = selection?.filter(day=>!day.skip).length || 0;
+    count.textContent = n + ' of ' + total + ' selected' + (total && !n ? ' · Tick at least one weekday.' : '');
+    count.classList.toggle('error', !!total && !n);
+    recap.textContent = [span.textContent, count.textContent].filter(Boolean).join(' · ');
+  }
+  function toggleAll(checked) {
+    for (const box of include.querySelectorAll('input')) {
+      if (box.checked !== checked) { box.checked = checked; box.onchange(); }
+    }
+  }
+  actions.append(el('h3','Weekdays to import'), count,
+    button('Select all',()=>toggleAll(true)),button('Clear all',()=>toggleAll(false)));
+  validity.append(el('legend','Timetable validity'), range, span,
+    el('p','Choose up to 12 school weeks. Both dates count. Holidays are available for testing. Untick closures and dates in use. Weekends are skipped. Odd and even weeks switch on Monday.', 'hint'),
+    actions, include);
+  dialog.add(validity,el('p', 'Choose a Teachers Summary export up to 8 MB. The file stays on your device.', 'hint'));
   const source = dialog.field('Teachers Summary', '', 'file');
   source.accept = '.xlsx,.xls,.html,.htm';
   const status = el('p');
@@ -398,83 +491,103 @@ export function importRoster(ctx, date, render) {
     preview.replaceChildren();
     dialog.error.textContent = '';
   }
+  function chooseWeek() {
+    clear();
+    fixes.replaceChildren();
+    include.replaceChildren();
+    selection = null;
+    week.removeAttribute('aria-invalid');
+    span.textContent = '';
+    try {
+      const dates = baselineDates(from.value,through.value,week.value || 'single');
+      span.textContent = fullDate.format(new Date(from.value)) +
+        (from.value === through.value ? ' · One day' : ' to ' + fullDate.format(new Date(through.value)));
+      for (const day of dates) {
+        day.skip = skipped.has(day.date);
+        const labels = el('div');
+        if (modelForDates && week.value) {
+          day.rows = baselineRows(modelForDates,day.date,day.week);
+          missingLabels(labels, day.rows, namesForDates, clear, day.date);
+          labels.hidden = day.skip;
+          fixes.append(labels);
+        }
+        const choice = el('label'), box = el('input');
+        box.type = 'checkbox';
+        box.checked = !day.skip;
+        const used = usedDate(ctx.data,day.date) ? ' · In use' : '';
+        const dayName = days[weekday(day.date)];
+        box.setAttribute('aria-label','Include ' + dayName + ' ' + day.date + used);
+        const caption = el('span',dayName);
+        const text = new Date(day.date).toLocaleDateString('en-SG',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+        caption.append(el('small',text + (week.value && day.week !== 'single' ? ' · ' + day.week : '') + used));
+        choice.append(box,caption);
+        box.onchange = () => {
+          clear();
+          day.skip = labels.hidden = !box.checked;
+          if (day.skip) skipped.add(day.date);
+          else skipped.delete(day.date);
+          updateCount();
+        };
+        include.append(choice);
+      }
+      selection = dates;
+      if (dates.some(d=>!d.skip && usedDate(ctx.data,d.date)))
+        dialog.error.textContent = 'A date is in use. Choose an unused date or untick it in the range.';
+    } catch (error) {
+      span.textContent = dialog.error.textContent = error.message;
+    }
+    updateCount();
+  }
+  let previousStart = date;
+  from.oninput = () => {
+    if (from.value && (through.value === previousStart || through.value < from.value)) through.value = from.value;
+    previousStart = from.value;
+    chooseWeek();
+  };
+  through.oninput = week.onchange = chooseWeek;
+  chooseWeek();
   function review(model) {
     clear();
     form.replaceChildren();
     const single = model.layoutMode === 'single-week';
-    const week = el('select');
-    week.setAttribute('aria-label', 'Timetable week');
+    week.replaceChildren();
     if (single) week.add(new Option('Single week', 'single'));
     else {
       week.add(new Option('Choose week', ''));
       week.add(new Option('Odd week', 'odd'));
       week.add(new Option('Even week', 'even'));
     }
+    firstWeek.hidden = false;
     const names = (single ? model.single : model.odd).blocks.map(b => b.name);
-    const through = el('select');
-    through.setAttribute('aria-label','Through date');
-    const limit = lastFriday(date);
-    for (const {date:d} of baselineDates(date,limit > '2099-12-31' ? '2099-12-31' : limit,'single')) {
-      const text = d === date ? 'One day · ' + date : days[weekday(d)] + ' · ' + d;
-      through.add(new Option(text,d));
-    }
-    const range = el('div',null,'toolbar');
-    range.append('Through', through, 'First week', week);
-    const include = el('div',null,'toolbar');
-    include.setAttribute('role','group');
-    include.setAttribute('aria-label','Weekdays to import');
-    const skipped = new Set();
-    const shortDate = new Intl.DateTimeFormat('en-SG',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
-    const fixes = el('div');
     const links = el('details');
     links.open = true;
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
-    form.append(range, el('p','Uncheck holidays, closures and dates in use. Weekends are skipped.' +
-      (single ? '' : ' The week switches on Monday, even if closed.'),'hint'), include, links, fixes);
+    form.append(links, fixes);
     const selected = linkStaff(links, names, staff, clear);
-    let selection;
-    function chooseWeek() {
-      clear();
-      fixes.replaceChildren();
-      include.replaceChildren();
-      selection = null;
-      try {
-        const dates = baselineDates(date,through.value,week.value || 'single');
-        for (const day of dates) {
-          day.skip = skipped.has(day.date);
-          const labels = el('div');
-          if (week.value) {
-            day.rows = baselineRows(model,day.date,day.week);
-            missingLabels(labels, day.rows, names, clear, day.date);
-            labels.hidden = day.skip;
-            fixes.append(labels);
-          }
-          if (dates.length === 1 && !day.skip) continue;
-          const choice = el('label',null,'check'), box = el('input');
-          box.type = 'checkbox';
-          box.checked = !day.skip;
-          const used = usedDate(ctx.data,day.date) ? ' · In use' : '';
-          box.setAttribute('aria-label','Include ' + days[weekday(day.date)] + ' ' + day.date + used);
-          choice.append(box,shortDate.format(new Date(day.date)) + used);
-          box.onchange = () => {
-            clear();
-            day.skip = labels.hidden = !box.checked;
-            if (day.skip) skipped.add(day.date);
-            else skipped.delete(day.date);
-          };
-          include.append(choice);
-        }
-        if (week.value) selection = dates;
-      } catch (error) {
-        dialog.error.textContent = error.message;
-      }
-    }
-    through.onchange = week.onchange = chooseWeek;
+    modelForDates = model;
+    namesForDates = names;
     chooseWeek();
-    form.append(button('Preview lessons', () => {
+    const summary = el('div', null, 'asc-recap');
+    summary.append(recap, button('Review dates', () => {
+      from.focus();
+      validity.scrollIntoView({block:'start'});
+    }));
+    form.append(summary, button('Preview lessons', () => {
       if (!selection) chooseWeek();
       if (!selection) {
-        dialog.error.textContent ||= 'Choose the timetable week.';
+        validity.scrollIntoView({block:'start'});
+        return;
+      }
+      if (!selection.some(day=>!day.skip)) {
+        dialog.error.textContent = 'Choose at least one weekday under Timetable validity.';
+        include.querySelector('input')?.focus();
+        validity.scrollIntoView({block:'start'});
+        return;
+      }
+      if (!week.value) {
+        dialog.error.textContent = 'Choose the timetable week.';
+        week.focus();
+        week.setAttribute('aria-invalid','true');
         return;
       }
       clear();
@@ -486,7 +599,7 @@ export function importRoster(ctx, date, render) {
         const check = el('label', null, 'check');
         confirmed = el('input');
         confirmed.type = 'checkbox';
-        const when = command.through ? date + ' through ' + command.through : label;
+        const when = command.through ? command.date + ' through ' + command.through : days[weekday(command.date)] + ' · ' + command.date;
         const checked = command.skipped ? 'dates, skips' : 'dates';
         check.append(confirmed, 'I checked the ' + checked + ', teacher links and lessons for ' + when + '.');
         preview.append(el('p', 'Set availability and weekly R before allocating relief. This import does not publish.', 'hint'), check);
@@ -501,6 +614,10 @@ export function importRoster(ctx, date, render) {
   source.onchange = async () => {
     const token = ++ticket, file = source.files[0];
     clear();
+    modelForDates = null;
+    week.replaceChildren();
+    firstWeek.hidden = true;
+    chooseWeek();
     clashes.replaceChildren();
     form.replaceChildren();
     status.textContent = file ? 'Reading timetable…' : '';
@@ -534,8 +651,9 @@ export function importRoster(ctx, date, render) {
     requireThat(ctx.revision === revision, 'Roster changed. Refresh and review the timetable again.');
     requireThat((ctx.quotaInputs?.revision ?? null) === deployRevision,
       'Deploy changed. Reload the timetable and check the staff links.');
-    await ctx.save({ importBaseline:reviewed, deployRevision });
-    render();
+    const command = reviewed;
+    await ctx.save({ importBaseline:command, deployRevision });
+    render(command.days?.[0]?.date || command.date);
   });
   dialog.show();
 }

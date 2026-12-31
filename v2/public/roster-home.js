@@ -196,15 +196,13 @@ export function home(ui, ctx, items, go, date, day, editor) {
   const periods = [...new Set((ctx.waDuties?.[date]?.periods || []).map((p) => p.period))].sort(
     (a, b) => a - b,
   );
-  const when = current ? 'today' : 'on this date';
+  const when = el('span', current ? 'today' : 'on this date', 'roster-duty-date');
   if (periods.length) {
-    const link = el(
-      'a',
-      'Your relief ' + when + ' · ' + periods.map((n) => 'P' + n).join(', ') + '.',
-    );
+    const link = el('a');
+    link.append('Your relief ', when, ' · ' + periods.map((n) => 'P' + n).join(', ') + '.');
     link.href = '#myReliefDuties';
     mine.append(link);
-  } else mine.textContent = 'No relief duties ' + when + '.';
+  } else mine.append('No relief duties ', when, '.');
   const duty = el('p', null, 'home-duty');
   const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
   duty.append('SMC on duty · ' + officers.join(', ') + ' · ');

@@ -188,6 +188,7 @@ const lord = {
         'Choose the date and check the device type below the cart name. The green line tracks Singapore time on today’s grid. Grey slots are unavailable.',
         'Select the first and last periods on one row or use Start period and End period. Both periods count. For a single period, select the same period for both.',
         'With a keyboard, press Tab to reach the first available slot. Move with the arrow keys. Home and End jump to the first and last available periods on that row. Press Enter to select each end of the booking. Press Tab to reach Equipment.',
+        'To change a completed selection before saving, choose a new first period and a new last period. On a phone you can also choose Equipment, Start period and End period below the grid.',
         'Enter the quantity. The reservation holds the whole cart, even if you need fewer devices. Check whether the lesson needs styluses or headphones.',
         'Under Class / TG or activity, type part of a class or teaching group from the published Deploy plan. Select a match or type your own activity. Enter the Subject.',
         'Review the date, cart, quantity and periods. Choose Confirm booking. Check the reference in Manage Bookings for your own loan or Bookings for a colleague’s loan.'

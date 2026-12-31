@@ -52,7 +52,7 @@ export async function reuseDialog(ctx,date,render,trigger) {
         for (const w of (record.week==='single'?['single']:['odd','even'])) week.add(new Option(w+' week',w));
         if (from.value) week.value=startWeek(record,from.value);
       }
-      for (const d of baselineDates(from.value,through.value,week.value)) {
+      for (const d of baselineDates(from.value,through.value,week.value,2)) {
         const row=el('label',dayLabel(d.date)+' · '+d.week), picker=el('select');
         const used=ctx.data.days?.[d.date]||ctx.data.published?.[d.date]||
           ctx.data.archive?.some(r=>r.date===d.date)||ctx.data.runs?.some(r=>r.date===d.date);

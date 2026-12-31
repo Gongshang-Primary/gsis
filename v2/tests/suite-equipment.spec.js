@@ -138,6 +138,14 @@ test('The dashboard waits for its stylesheet on a narrow phone', async ({ page, 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await style.evaluate((node) => node.remove());
   }
+  await page.setViewportSize({width:320,height:740});
+  await page.evaluate(()=>{
+    const nodes=Array.from(document.querySelectorAll('.topbar *, .metric-grid *, .panel-heading *'));
+    const sizes=nodes.map(n=>parseFloat(getComputedStyle(n).fontSize));
+    nodes.forEach((n,i)=>{n.style.fontSize=2*sizes[i]+'px'});
+  });
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(await page.locator('.metric-card,.panel-heading').evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1))).toBe(true);
 });
 
 test('Singapore clock, period editing and private collection previews on both grids', async ({ page }) => {
@@ -240,6 +248,27 @@ test('Phone users can cross a booking grid with one Tab and skip unavailable slo
   await expect(focused).toHaveAttribute('aria-pressed','true');
   await page.keyboard.press('Tab');
   await expect(page.getByLabel('Equipment',{exact:true})).toBeFocused();
+  await page.addStyleTag({content:`
+    body.lord, body.lord input { font-size:32px !important }
+    body.lord .product-lockup h1 { font-size:46px !important }
+    body.lord .subtitle { font-size:22px !important }
+    body.lord .resource-name, body.lord .slot-time { font-size:26px !important }
+    body.lord .resource-name small { font-size:24px !important }
+  `});
+  const exposed = node=>{
+    const box=node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  };
+  await slots.last().focus();
+  for (let i=8;i>=0;i--) {
+    await move('ArrowUp','Cart '+i+' · 17:30');
+    await expect.poll(()=>focused.evaluate(exposed)).toBe(true);
+  }
+  const subject=page.getByLabel('Subject (public)');
+  await subject.focus();
+  await page.setViewportSize({width:320,height:370});
+  await expect.poll(()=>subject.evaluate(exposed)).toBe(true);
+  await page.setViewportSize({width:320,height:680});
   await page.goto('/v2/overlord/');
   const bar = page.locator('.movement.booking').first();
   await expect(bar).toBeVisible();

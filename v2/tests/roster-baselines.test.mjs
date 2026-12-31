@@ -85,6 +85,8 @@ test('Reuse rejects unmatched weekdays, wrong weeks, extra operations, a removed
   assert.throws(()=>submit({links:[{...first,source:second.source}]}),/matching/);
   assert.throws(()=>submit({date:'2027-01-21',links:[{...first,date:'2027-01-21'}]}),/matching/);
   assert.throws(()=>submit({date:'2027-02-31'}));
+  // Two valid source links cannot stretch reuse across three school weeks.
+  assert.throws(()=>submit({through:'2027-02-01'}),/through 2027-01-29/);
   assert.throws(()=>save({...command,days:{}}),/Review/);
   publish(4,'Replacement','new-teacher');
   assert.throws(()=>save({...command,deployRevision:4}),/published Deploy/);

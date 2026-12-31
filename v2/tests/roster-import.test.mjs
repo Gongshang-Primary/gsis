@@ -159,9 +159,10 @@ test('range includes only weekdays and switches on Monday even for Friday starts
     [{date:'2027-12-31',week:'odd'},{date:'2028-01-03',week:'even'}]);
   assert.equal(baselineDates('2028-02-28','2028-03-01','single')[1].date,'2028-02-29');
   assert.throws(() => baselineDates(date,last,''), /week/);
-  for (const invalid of ['2099-01-02','2099-01-10','2099-01-11','2099-01-19','2099-02-30',undefined])
+  for (const invalid of ['2099-01-02','2099-01-10','2099-01-11','2099-03-30','2099-02-30',undefined])
     assert.throws(() => baselineDates(date,invalid,'odd'));
-  assert.throws(() => baselineDates('2099-01-09','2099-01-19','single'));
+  assert.throws(() => baselineDates('2099-01-09','2099-03-30','single'),/2099-03-27/);
+  assert.throws(() => baselineDates('2099-01-09','2099-01-19','single',2),/2099-01-16/);
 });
 
 test('a single chosen day retains the existing command and uses the same server checks', () => {
@@ -283,4 +284,52 @@ test('Only explicit ordered weekday skips can remove a date from an import', () 
   }
   assert.throws(()=>baselineRangeCommand(source.map(d=>({...d,skip:true})),staffIds),/at least one weekday/);
   assert.throws(()=>buildBaselines({...command(),skipped:[date]},deploy),/import/);
+});
+
+test('Twelve school weeks switch each Monday independently of skipped weeks, dates and holidays', () => {
+  for (const first of ['single','odd','even']) {
+    const source = selection(first,'2099-03-27');
+    assert.equal(source.length,60);
+    for (const [i,day] of source.entries()) {
+      const alternate = first === 'single' ? first : first === 'odd' ? 'even' : 'odd';
+      assert.equal(day.week, i % 10 < 5 ? first : alternate);
+      day.skip = (i>=10 && i<15) || i===20;
+    }
+    const command = baselineRangeCommand(source,staffIds);
+    const days = buildBaselines(command,deploy);
+    assert.equal(days.length,54);
+    assert.equal(days.at(-1).date,'2099-03-27');
+    const old = command.days.at(-1).week;
+    command.days.at(-1).week = old === 'odd' ? 'even' : 'odd';
+    assert.throws(()=>buildBaselines(command,deploy),/2099-03-27/);
+    command.days.at(-1).week = old;
+    assert.throws(()=>buildBaselines({...command,through:'2099-03-30'},deploy),/through 2099-03-27/);
+  }
+  const partial = baselineDates('2099-01-09','2099-03-27','even');
+  assert.equal(partial.length,56);
+  assert.equal(partial[1].week,'odd');
+  assert.equal(partial[6].week,'even');
+  assert.equal(partial.at(-1).week,'odd');
+  assert.deepEqual(baselineDates('2027-12-31','2028-01-10','odd').map(day=>day.week),
+    ['odd','even','even','even','even','even','odd']);
+});
+
+test('Long imports accept 36,000 lessons, reject one more and preserve the original two week limit per day', () => {
+  const staff = Array.from({length:400},(_,i)=>({id:'t'+i,name:'Teacher '+i,employment:'Full time'}));
+  const ids = staff.map(t=>t.id);
+  const lessons = Array.from({length:5000},(_,i)=>({
+    id:'l'+i,subject:'Math',className:'1A',periods:String(Math.floor(i/400)+1),teachers:[ids[i%400]],
+  }));
+  const input = (through,count)=>({
+    date,through,week:'single',staffIds:ids,
+    days:baselineDates(date,through,'single').map(day=>({...day,lessons:lessons.slice(0,count)})),
+  });
+  const full = input('2099-03-27',600);
+  assert.equal(buildBaselines(full,staff).length,60);
+  full.days.at(-1).lessons.push(lessons[600]);
+  assert.throws(()=>buildBaselines(full,staff),/36,000/);
+  const short = input(last,5000);
+  assert.equal(buildBaselines(short,staff).length,10);
+  short.days[0].lessons.push(lessons[0]);
+  assert.throws(()=>buildBaselines(short,staff),/5000 lessons/);
 });

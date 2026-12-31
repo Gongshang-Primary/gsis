@@ -140,3 +140,13 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await expect(page.locator('tbody')).toContainText('Team practice');
   await expect(page.locator('tbody')).not.toContainText(/Football|CCA|Staff reminder/);
 });
+
+test('Weekly view keeps the final December date above the phone screen edge', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-31T02:00:00Z'));
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(path);
+  await expect(page.getByLabel('Week containing')).toHaveValue('2026-12-31');
+  const cell = page.locator('.cal-cell[data-date="2026-12-31"]').first();
+  await expect(cell).toBeInViewport({ ratio: 0.98 });
+  await expect(page.locator('#content .sheet-scroll')).toBeInViewport({ ratio: 0.99 });
+});

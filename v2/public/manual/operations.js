@@ -160,7 +160,7 @@ const roster = {
   chapters: [
     chapter('roster-home', 'Run the morning relief check', duty, 'Roster › Home',
       'These steps describe V2. Check which Roster the school is using before you enter live work. The earlier Roster has separate records.', [
-        'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name.',
+        'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name. If Roster stays open past midnight in Singapore, a reminder shows both dates. Save unfinished work before changing the selected date.',
         'Open Absences by date. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
         'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
         'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
@@ -203,13 +203,14 @@ const roster = {
       'Use the original Teachers Summary. Five rows include Time. Older four row files still work.', [
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
-        'In Roster choose the first date, then Import aSc. Choose the file and check the week. For alternating weeks, identify which week starts the range.',
-        'Use Match identical names. Link remaining teachers to the correct published Deploy records. Resolve clashes and skip holidays or dates that already contain work.',
-        'Choose Preview lessons. Check the weekdays, periods, classes, venues and staff. Tick the review box and select Save timetable.'
-      ], ['For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'The week changes each Monday, even when a week is skipped. Preview again after a change.']),
+        'Choose Import aSc and select the file. Resolve any timetable clashes. Set Valid from, Valid through and First week. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one. For alternating weeks, choose the week that contains the start date.',
+        'Under Weekdays to import, check the selected count. Each weekday has a checkbox, even for a single day. Weekends are skipped. Use Select all or Clear all for the range. The school calendar does not restrict this range. You can include a weekday holiday for testing. Untick dates marked In use and any closures you want to skip.',
+        'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
+        'Choose Preview lessons. Check the included and skipped dates, periods, classes, venues and teachers. After any change, preview again. Tick the review box and select Save timetable.'
+      ], ['If no dates are selected, Preview lessons returns focus to the first weekday checkbox. Select at least one available weekday.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'The week changes each Monday, even when a week is skipped. For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
       'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
-        'As Admin, choose Reuse saved timetable. Select the original, Start date, Through date and First week.',
+        'As Admin, choose Reuse saved timetable. Select the original, Start date, Through date and First week. Reuse covers up to two weeks per save.',
         'Check each proposed weekday and skip dates that should remain untouched. Confirm the selection and choose Add timetable days.',
         'For a single working day instead, open Copy earlier day. Review the source and target dates before copying staff and lessons.',
         'Check Staff, available periods and weekly R on each new day. Daily helpers, absences and relief assignments need separate review.'

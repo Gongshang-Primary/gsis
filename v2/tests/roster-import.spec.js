@@ -75,7 +75,7 @@ async function baseline(page) {
     }
     if (pathname === '/') return route.fulfill({
       contentType:'text/html; charset=utf-8',
-      body:'<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main>' +
+      body:'<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><link rel="stylesheet" href="/roster-classic.css"><link rel="stylesheet" href="/roster-operations.css"><link rel="stylesheet" href="/suite-roster.css"><main></main>' +
         '<script type="module">import {mount} from "./suite-roster.js";' +
         'const ctx={revision:1,user:{role:"admin",email:"admin@gsps.edu.sg"},data:{},quotaInputs:{revision:7,staff:' +
         JSON.stringify(staff) + '},status:msg=>{document.title=msg},save:async command=>{' +
@@ -218,14 +218,14 @@ test('aSc Excel odd/even import invalidates the preview if the week changes', as
   await week.selectOption('odd');
   await click('Preview lessons');
   await expect(dialog.getByText('Music', {exact:true})).toBeVisible();
-  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('checkbox',{name:/I checked/}).check();
   await week.selectOption('even');
-  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await expect(dialog.getByRole('checkbox',{name:/I checked/})).toHaveCount(0);
   await click('Save timetable');
   expect(saves).toEqual([]);
   await click('Preview lessons');
   await expect(dialog.getByText('Art', {exact:true})).toBeVisible();
-  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('checkbox',{name:/I checked/}).check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(1);
@@ -250,7 +250,7 @@ test('aSc range can skip a used start and a whole week. Changing a closure requi
   await expect(dialog).toHaveCount(0);
   await click('Import aSc');
   await load();
-  await dialog.getByLabel('Through date').selectOption('2099-01-12');
+  await dialog.getByLabel('Valid through').fill('2099-01-12');
   const included = dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox');
   await expect(included).toHaveCount(6);
   for (const box of await included.all()) await expect(box).toBeChecked();
@@ -331,5 +331,61 @@ test('Roster navigation and date changes preserve an unsaved Daily Updates form 
   await click('Home');
   await expect(field).toHaveCount(0);
   expect(saves).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Editable validity includes holidays, skips weekends and checks exact names without a separate click',async ({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  const start=dialog.getByLabel('Valid from'), finish=dialog.getByLabel('Valid through');
+  const week=dialog.getByLabel('Timetable week');
+  const group=dialog.getByRole('group',{name:'Weekdays to import'});
+  await start.fill('2026-12-31');
+  await expect(finish).toHaveValue('2026-12-31');
+  await finish.fill('2027-01-01');
+  await file.setInputFiles(teachersSummary(5,true));
+  await week.selectOption('even');
+  await expect(group.getByRole('checkbox')).toHaveCount(2);
+  await expect(group.getByRole('checkbox').last()).toBeChecked();
+  await expect(dialog.getByText(/2 of 2 linked/)).toBeVisible();
+  await click('Clear all');
+  await click('Preview lessons');
+  await expect(group.getByRole('checkbox').first()).toBeFocused();
+  await expect(dialog.getByRole('alert')).toContainText('Choose at least one weekday');
+  await click('Select all');
+  await click('Preview lessons');
+  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
+  await confirm.check();
+  await finish.fill('2027-01-04');
+  await expect(confirm).toHaveCount(0);
+  await expect(group.getByRole('checkbox')).toHaveCount(3);
+  await expect(group).toContainText('4 Jan 2027 · odd');
+  await group.getByRole('checkbox').first().uncheck();
+  await click('Preview lessons');
+  await confirm.check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toHaveLength(1);
+  expect(saves[0].importBaseline.days.map(d=>[d.date,d.week])).toEqual([['2027-01-01','even'],['2027-01-04','odd']]);
+  await expect(page.getByLabel('Roster date',{exact:true})).toHaveValue('2027-01-01');
+  expect(errors).toEqual([]);
+});
+
+test('A full term fits a phone and saves all sixty selected weekdays',async ({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  await dialog.getByLabel('Valid from').fill('2027-01-04');
+  await dialog.getByLabel('Valid through').fill('2027-03-26');
+  await file.setInputFiles(teachersSummary(5,true));
+  await dialog.getByLabel('Timetable week').selectOption('odd');
+  await expect(dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox')).toHaveCount(60);
+  for(const width of [1200,360,320]){
+    await page.setViewportSize({width,height:800});
+    expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await click('Preview lessons');
+  await dialog.getByRole('checkbox',{name:/I checked/}).check();
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves[0].importBaseline.days).toHaveLength(60);
+  expect(saves[0].importBaseline.days.at(-1)).toMatchObject({date:'2027-03-26',week:'even'});
   expect(errors).toEqual([]);
 });

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const date = '2027-01-04';
-async function open(page, role, suffix) {
+async function open(page, role, suffix, selected = date) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
@@ -15,7 +15,7 @@ async function open(page, role, suffix) {
     if (!/^\/[\w.-]+\.(?:js|css|svg)$/.test(url.pathname)) return route.abort();
     return route.fulfill({path:fileURLToPath(new URL('../public' + url.pathname, import.meta.url))});
   });
-  await page.goto('https://roster.test/?date=' + date + suffix);
+  await page.goto('https://roster.test/?date=' + selected + suffix);
   await page.evaluate(async ({date,role}) => {
     const { mount } = await import('/suite-roster.js');
     const { emptyDay } = await import('/suite-roster-policy.js');
@@ -75,7 +75,7 @@ async function open(page, role, suffix) {
       ]};
     }
     mount(document.querySelector('main'),ctx);
-  },{date,role});
+  },{date:selected,role});
   return errors;
 }
 
@@ -236,5 +236,57 @@ test('Shared STAPLER comes first and weekly relief explains each variable before
     expect(await page.locator('.quota-worked').evaluate(box =>
       box.getBoundingClientRect().right <= box.closest('td').getBoundingClientRect().right)).toBe(true);
   }
+  expect(errors).toEqual([]);
+});
+
+
+for (const hidden of [false,true]) test('Roster keeps the chosen date over Singapore midnight ' +
+  (hidden ? 'when a background tab regains focus' : 'in a visible tab'), async ({page}) => {
+  await page.setViewportSize({width:390,height:810});
+  await page.clock.install({time:new Date('2026-12-31T15:59:00Z')});
+  const errors = await open(page,'user','#home','2026-12-31');
+  await page.clock.pauseAt(new Date('2026-12-31T15:59:55Z'));
+  const search = page.getByRole('searchbox',{name:'Find a Roster task'});
+  await search.fill('my duties');
+  const notice = page.locator('.roster-date-notice');
+  await expect(notice).toBeHidden();
+  await expect(page.locator('.roster-duty-date')).toHaveText('today');
+  if (hidden) await page.evaluate(() => {
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(6000);
+  if (hidden) await page.evaluate(() => {
+    delete document.hidden;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('2027-01-01');
+  await expect(notice).toContainText('2026-12-31');
+  await expect(page.locator('.roster-duty-date')).toHaveText('on this date');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('my duties');
+  await expect(page.getByLabel('Roster date')).toHaveValue('2026-12-31');
+  await search.press('Enter');
+  await expect(notice).toBeVisible();
+  await page.getByLabel('Roster date').fill('2027-01-01');
+  await expect(notice).toBeHidden();
+  expect(await page.evaluate(() => window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('A midnight reminder leaves the selected day and an unfinished balance edit intact', async ({page}) => {
+  await page.clock.install({time:new Date('2027-01-04T15:59:00Z')});
+  const errors = await open(page,'admin','#openingBalances');
+  await page.clock.pauseAt(new Date('2027-01-04T15:59:55Z'));
+  const original = page.url();
+  const quota = page.getByLabel('Example A · Annual R quota');
+  await quota.fill('17');
+  await page.clock.runFor(6000);
+  await expect(page.locator('.roster-date-notice')).toContainText('2027-01-05');
+  await expect(quota).toBeFocused();
+  await expect(quota).toHaveValue('17');
+  await expect(page).toHaveURL(original);
+  expect(await page.evaluate(() => window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });
