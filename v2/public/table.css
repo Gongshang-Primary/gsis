@@ -235,7 +235,8 @@ dialog.sheet-menu {
 .sheet-scroll-host > .sheet-scroll-top {
   position: sticky;
   left: 0;
-  top: var(--sheet-scroll-shift);
+  top: 0;
+  translate: 0 var(--sheet-scroll-shift);
   z-index: 10;
   box-sizing: border-box;
   width: 100%;
@@ -265,6 +266,7 @@ dialog.sheet-menu {
 }
 .sheet-scroll-thumb {
   position: sticky;
+  left: 0;
   height: 100%;
   border-radius: 1rem;
   background: #527589;
@@ -293,7 +295,8 @@ dialog.sheet-menu {
 @media screen {
   .sheet-scroll-host .sheet-scroll-header {
     position: sticky !important;
-    top: calc(var(--sheet-scroll-shift) + var(--sheet-scroll-height)) !important;
+    top: var(--sheet-scroll-height) !important;
+    translate: 0 var(--sheet-scroll-shift);
     z-index: 5;
   }
 }
