@@ -1,4 +1,4 @@
-import { checkEquationLayout } from './equation-layout.mjs';
+import { checkEquationLayout, checkLargeEquations } from './equation-layout.mjs';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -220,6 +220,65 @@ test('Acknowledgement totals exclude cancellations and do not change under searc
     {op:'private',body:{action:'issue',date,staff:'d',publication:'release'}},
   ]);
   expect(errors).toEqual([]);
+});
+
+test.describe('Roster at high pixel density', () => {
+  test.use({ deviceScaleFactor: 2 });
+  test('Relief formulas and labels stay inside the guide and worked example at 200% text', async ({ page }) => {
+    await open(page, 'admin', '#home');
+    await page.getByRole('button', {name: 'Relief calculations', exact: true}).click();
+    await checkLargeEquations(page, page.locator('.quota-guide, .quota-worked, .school-equation'));
+    await page.setViewportSize({width: 320, height: 640});
+    const formula = page.locator('.quota-worked .school-math').last();
+    await page.locator('.quota-guide summary').focus();
+    for (let i = 0; i < 80 && !await formula.evaluate(n => n === document.activeElement); i++)
+      await page.keyboard.press('Tab');
+    await expect(formula).toBeFocused();
+    const edges = () => formula.evaluate(node => {
+      const sheet = node.closest('.sheet-scroll');
+      const {left, right, top, height} = node.getBoundingClientRect();
+      const visible = [left + 3, right - 3].every(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+      return {visible, sheet: sheet.scrollLeft, position: node.scrollLeft, max: node.scrollWidth - node.clientWidth};
+    });
+    const initial = await edges();
+    expect(initial.visible).toBe(true);
+    expect(initial.max).toBeGreaterThan(0);
+    // Extra arrow presses at either edge must not scroll the teacher table.
+    for (const [key, position] of [['ArrowRight', initial.max], ['ArrowLeft', 0]]) {
+      for (let count = 0; count < 30; count++) await page.keyboard.press(key);
+      // The two integer widths round independently at fractional CSS pixels.
+      // Check the actual end glyph, the pinned sheet and the scroll position.
+      await expect.poll(async () => {
+        const edge = await edges();
+        const exposed = await formula.evaluate((node, right) => {
+          const tokens = node.querySelectorAll('mi,mn,mo,mtext');
+          const glyph = tokens[right ? tokens.length - 1 : 0].getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          return glyph.left >= box.left - 1 && glyph.right <= box.right + 1;
+        }, key === 'ArrowRight');
+        return { ...edge, position: Math.abs(edge.position - position) <= 1, exposed };
+      }).toEqual({...initial, position: true, exposed: true});
+    }
+    // Keep the existing focus through rotation. No new Tab should be needed.
+    for (const [width,height] of [[700,320],[320,640]]) {
+      await page.setViewportSize({width,height});
+      await expect.poll(async () => (await edges()).visible).toBe(true);
+      await expect(formula).toBeFocused();
+    }
+    // Let the final rotation resize observer run before starting an independent scroll.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    // Moving the outer sheet by hand must not trigger a scroll back.
+    await formula.evaluate(node => { node.closest('.sheet-scroll').scrollLeft = 0; });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await edges()).sheet).toBe(0);
+    // After focus leaves, resizing cannot pull the sheet to the old equation.
+    const summary = page.locator('.quota-guide summary');
+    await summary.focus();
+    await page.setViewportSize({width:390,height:740});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(summary).toBeFocused();
+    expect((await edges()).sheet).toBe(0);
+  });
 });
 
 test('Shared STAPLER comes first and weekly relief explains each variable before use', async ({page}) => {

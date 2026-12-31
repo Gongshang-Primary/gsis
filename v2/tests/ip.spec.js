@@ -1,4 +1,4 @@
-import { checkEquationLayout } from './equation-layout.mjs';
+import { checkEquationLayout, checkLargeEquations } from './equation-layout.mjs';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import { reloadWorkingPlan } from './reload-working-plan.js';
@@ -717,7 +717,7 @@ test('Teacher Ttb Load separates acting roles from employment and keeps missing 
   });
 });
 
-test('Teacher Ttb Load sorts and filters status separately from names and exports the visible rows', async ({ page }) => {
+async function openTeacherLoad(page, teachers) {
   await page.route('https://load.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body:
@@ -727,11 +727,11 @@ test('Teacher Ttb Load sorts and filters status separately from names and export
     return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
   });
   await page.goto('https://load.test/');
-  await page.evaluate(async () => {
+  await page.evaluate(async teachers => {
     const { teacherLoad } = await import('./teacher-load.js');
     const plan = {
       id: 'sample', revision: 1, classes: [], subjects: [], groups: [], appointments: [],
-      teachers: ['Alex', 'Bea', 'Chris', 'Dana'].map((id) => ({ id, ttbName: id, status: 'Deploy' })),
+      teachers: teachers.map((id) => ({ id, ttbName: id, status: 'Deploy' })),
       safety: [
         { days: [0, 1, 2, 3], teachers: { 0: 'Bea', 1: 'Bea', 2: 'Bea', 3: 'Bea' } },
         { days: [0, 1, 2, 3], teachers: { 0: 'Chris', 1: 'Chris', 2: 'Dana', 3: 'Dana' } },
@@ -740,7 +740,22 @@ test('Teacher Ttb Load sorts and filters status separately from names and export
     };
     plan.teachers[3].appointmentId = 'capped';
     teacherLoad(document.querySelector('main'), { plan, user: { email: 'editor@example.test' } });
+  }, teachers);
+}
+
+test.describe('Deploy at high pixel density', () => {
+  test.use({ deviceScaleFactor: 2 });
+  test('Teacher Ttb Load keeps fractional demand within the dialog at 200% text', async ({ page }) => {
+    await openTeacherLoad(page, ['Alex', 'Bea', 'Chris', 'Dana', 'Eva', 'Ali']);
+    await button(page, 'Show calculation for Alex').click();
+    const dialog = page.getByRole('dialog', { name: 'Load calculation · Alex' });
+    await expect(dialog.locator('math').first()).toHaveAttribute('aria-label', '8 ÷ 6 = 1.3333');
+    await checkLargeEquations(page, dialog);
   });
+});
+
+test('Teacher Ttb Load sorts and filters status separately from names and exports the visible rows', async ({ page }) => {
+  await openTeacherLoad(page, ['Alex', 'Bea', 'Chris', 'Dana']);
   const grid = page.locator('.teacher-load');
   await expect(field(grid, 'name').locator('.load-pill')).toHaveCount(0);
   await expect(field(grid, 'status').locator('.load-pill')).toHaveCount(4);

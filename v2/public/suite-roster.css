@@ -314,6 +314,7 @@ header:has(#rosterHome) button:hover:enabled {
 }
 .roster-online .toolbar h2 {
   margin-right: auto;
+  overflow-wrap: anywhere;
 }
 .roster-online .roster-link {
   color: #0873da;
@@ -573,9 +574,17 @@ dialog:has(.duty-period-dates) .teacher-chip { white-space:normal; overflow-wrap
 .quota-guide summary { font-weight: 600; cursor: pointer; }
 .quota-guide dl { display: grid; grid-template-columns: auto 1fr; gap: .35rem .8rem; }
 .quota-guide dt { font-weight: 600; }
-.quota-guide dd { margin: 0; }
+.quota-guide dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .sheet-grid td:not(.sheet-folded):has(> .quota-worked) { min-width: min(37rem, 80vw); max-width: none; }
-.quota-worked { width: min(35rem, 74vw); max-width: 100%; white-space: normal; }
+.quota-worked {
+  width: min(35rem, 74vw);
+  max-width: min(100%, calc(var(--sheet-unpinned-width, 100vw) - 8px));
+  white-space: normal;
+}
+.quota-worked .school-math {
+  scroll-margin-inline: 4px;
+  overscroll-behavior-x: contain;
+}
 .quota-worked .school-equation { font-size: .92em; }
 @media (min-width: 900px) {
   .quota-guide dl { grid-template-columns: repeat(3, auto 1fr); }

@@ -366,6 +366,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     });
     // Keep keyboard focus and scrollIntoView targets clear of frozen columns.
     scroller.style.scrollPaddingInlineStart = offset + 'px';
+    scroller.style.setProperty('--sheet-unpinned-width', Math.max(0, available - offset) + 'px');
     if (force) scrolling?.refresh();
   }
 

@@ -2,23 +2,32 @@
 
 ## Production checkpoint · 1 January 2027 SGT
 
-At 03:53:32 SGT Cloudflare routed 100% of traffic to [PR 358](https://github.com/Gongshang-Primary/gsis/pull/358), revision `fc81b1e6`, version `a2491a78-7e12-4df9-b493-2916b97adf17`. Rollback is PR 357, version `25691f20-2cc6-40c5-b829-1710f0ec8743`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53026524771) passed, including 838 service tests and 348 browser checks. [Dot 358A](RECOVERY-DOCS.md#production-and-acceptance) was requested.
+At 04:14:11 SGT Cloudflare routed 100% of traffic to [PR 359](https://github.com/Gongshang-Primary/gsis/pull/359), revision `123f64b3`, version `e208fa39-f4eb-4d30-addb-56c3f18fefb1`. Rollback is PR 358, version `a2491a78-7e12-4df9-b493-2916b97adf17`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53029240496), including 843 service tests and 351 browser checks. [Dot 359A](RECOVERY-DOCS.md#production-and-acceptance) was requested.
+
+### Local followups to SRC 228 and 240
+
+1. [Calendar exports](RECOVERY-UAT.md#calendar-export-privacy). All 76 local Calendar checks passed. Both workbooks were verified. Matching row IDs preserve event identity through a rename. Unmatched rows become hidden drafts with venues restricted to staff. At 360 pixels Admin and Power User saw the warning. Ordinary staff did not.
+2. [Enlarged equations](RECOVERY-UAT.md#double-text-size-in-deploy-and-roster). At 200% text size, calculations overflowed on 320 and 360 pixel screens. Keep the panels within the viewport and allow long equations to scroll individually. Both new tests failed before the fix. All four equation tests passed after it. Eleven Roster browser checks passed, including keyboard access to long expressions.
+
+### PR 359 checks for SRC 195, 210, 216 and 239
+
+The [staff development check](RECOVERY-UAT.md#two-pd-groups-plus-imp) now includes two PD groups plus IMP. [LORD Clear start](RECOVERY-UAT.md#clearing-an-unfinished-start) passed 38 local browser checks and nine booking service checks. Changing the date clears an unfinished Start without prompting. The [edit retest](RECOVERY-UAT.md#changing-date-or-equipment-during-an-edit) confirmed that the last complete range is retained. Switching to available equipment still requires End. All 12 selection tests passed on rerun.
+
+Local [late timetable occupancy](RECOVERY-UAT.md#venue-buffers-beyond-the-booking-window) checks passed across 46 service tests, 252 boundary cases and four browser checks. Calendar passed 38 tests across two runs, including [venue keyboard selection](RECOVERY-UAT.md#calendar-venue-keyboard-selection). Neither change has live acceptance yet.
+
+### Previous release and Dot 358A
+
+At 03:53:32 SGT Cloudflare routed 100% of traffic to [PR 358](https://github.com/Gongshang-Primary/gsis/pull/358), revision `fc81b1e6`, version `a2491a78-7e12-4df9-b493-2916b97adf17`. Its predecessor was PR 357, version `25691f20-2cc6-40c5-b829-1710f0ec8743`. [All seven checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53026524771) passed, including 838 service tests and 348 browser checks. [Dot 358A](RECOVERY-DOCS.md#production-and-acceptance) confirmed live STARLORD refresh and text routes from both Layout views.
 
 ### PR 358 local checks before release
 
 | Area | Local result | Remaining check |
 | --- | --- | --- |
-| STARLORD | 28 equipment and display browser tests passed for unavailable feeds and midnight recovery. | Check the next rollover on a live display. |
+| STARLORD | 28 equipment and display browser tests passed for unavailable feeds and midnight recovery. | Dot 358A confirmed a refresh from cached data. Check midnight rollover separately. |
 | Roster and STAPLER | 34 Node and 23 browser checks passed for manual week choices and invalid backup rejection. | Check the saved file before acknowledging the offline download. Verify the timetable with an approved test file. |
-| Layout | 11 browser checks passed, including text routes and Avoid stairs when 3D graphics fail. | Check route controls on the school browser. |
+| Layout | 11 browser checks passed, including text routes and Avoid stairs when 3D graphics fail. | Dot 358A verified text directions and Avoid stairs. Physical access and rendered 3D remain open. |
 
 See [local test evidence](RECOVERY-UAT.md#pr-358-candidate).
-
-### Local followups to SRC 195, 210, 216 and 239
-
-The [staff development check](RECOVERY-UAT.md#two-pd-groups-plus-imp) now includes two PD groups plus IMP. [LORD Clear start](RECOVERY-UAT.md#clearing-an-unfinished-start) passed 38 local browser checks and nine booking service checks. Changing the date clears an unfinished Start without prompting. The [edit retest](RECOVERY-UAT.md#changing-date-or-equipment-during-an-edit) confirmed that the last complete range is retained. Switching to available equipment still requires End. All 12 selection tests passed on rerun.
-
-Local [late timetable occupancy](RECOVERY-UAT.md#venue-buffers-beyond-the-booking-window) checks passed across 46 service tests, 252 boundary cases and four browser checks. Calendar passed 38 tests across two runs, including [venue keyboard selection](RECOVERY-UAT.md#calendar-venue-keyboard-selection). Neither change has live acceptance yet.
 
 ### Previous release and Dot 357A
 

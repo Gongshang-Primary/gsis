@@ -105,12 +105,14 @@ const calendar = {
         'Check the target date, category and any shift in the draft. Select Save to share the changes with other editors.'
       ], ['Moving one occurrence keeps its series link. A copy is independent. Review any dates that will disappear before updating an entire series.']),
     chapter('calendar-excel', 'Import event rows from Excel', manager, 'Calendar › Menu › Events › List',
-      'The import matches an existing event by date, start time and title. A different value in any of these fields can create a new event.', [
-        'Open the correct year. Use Export Excel for the current column layout and keep the headers.',
+      'To rename or move existing events, use Export All. Keep the hidden _PlanRowId column unchanged.', [
+        'Open the correct year and choose List, then Export Excel. Export All includes private planning notes from earlier versions. Use Export Visible to omit those notes. Check the file before sharing.',
+        'For an import, keep the original workbook headers. The current Notes field for Google Calendar stays in the event editor.',
         'Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
-        'Select Import Excel, check the preview and choose Apply events. Review the local draft for duplicates or wrong dates.',
+        'Select Import Excel and check the preview. Rows without IDs match by date, start time and title. If two rows match one event, keep one row and try again.',
+        'Choose Apply events. Matched events keep their visibility. Unmatched rows become hidden drafts. Review each one before clearing the hidden setting. Its venue stays private to staff even after you unhide it.',
         'Select Save. Reopen the list and compare the amended records with the source.'
-      ], ['Omitted events stay in place. Use Edit to move or rename an event if you want to keep its identity.']),
+      ], ['Omitted events stay in place. An unknown row ID creates a hidden draft.']),
     chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › Menu › My submissions or Submissions',
       'A proposal lets a teacher suggest an event without editing the school calendar.', [
         'Open Events and select an available date and category cell, or choose Propose event. You can also start in My submissions.',
@@ -264,7 +266,7 @@ const roster = {
       ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
     chapter('relief-budget', 'Check and apply relief balances', duty, 'Roster › Relief calculations',
       'R is the number of relief periods available. Roster uses workload from the published Deploy plan and the school’s saved calculation settings.', [
-        'Open Calculation formulas for the symbol key. Tᵢ means weekly teaching periods for teacher i. Compare Allowance and Workload with the worked example. On a narrow screen, scroll across a long equation to see the result. Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
+        'Open Calculation formulas for the symbol key. Tᵢ means weekly teaching periods for teacher i. Compare Allowance and Workload with the worked example. Use Tab to reach a long equation. Press the left and right arrow keys to read it without moving the teacher table. Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
         'As Admin, review the budget and preparation allowance before changing the formula. Choose Apply settings to use a change, or Reset fields to return to the saved figures.',
         'Choose Apply R. Review who will change. Retain existing values unless replacement is intended. Select Confirm apply R only after checking the preview.',
         'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date before Save opening balances. Compare the result with Workload.'

@@ -10,7 +10,9 @@ An Admin can type directly into a **Day notes** cell. Press Shift+Enter for a ne
 
 Anyone who can add or edit an event can enter **Notes**. Treat this text as staff information. After publishing, review the staff sync. The published Notes supply the event description on the staff Google Calendar. Parent sync uses **Parent details**. The existing Excel layout does not import or export Notes. Enter this field in the event editor.
 
-The editor shows **Private notes from earlier versions** only when an event already has older private text. You can edit it separately. Removing the Event notes column leaves the saved text intact. Never copy private notes to the new field automatically. V2 keeps imported week and vacation markers in the draft and hides the generator instructions in the editor, grid, list and Excel export.
+The editor shows **Private notes from earlier versions** only when an event already has older private text. You can edit it separately. Removing the Event notes column leaves the saved text intact. In the editor’s Events list, **Export All** includes any older private planning notes. **Export Visible** omits them. Review the workbook before sharing it. Never copy private notes to the new field automatically. V2 keeps imported week and vacation markers in the draft and hides the generator instructions in the editor, grid, list and Excel export.
+
+For changes to existing events, keep the hidden `_PlanRowId` column from Export All. Moving or renaming the event preserves its identity when the ID matches. Rows without IDs use date, start time and title. Resolve ambiguous matches or multiple updates to the same event before importing. Matched events keep their visibility. Unmatched rows, including unknown IDs, become hidden drafts. Check each one before unhiding. Its venue remains restricted to staff.
 
 By default, the Weekend rule fills the whole Saturday and Sunday cell in grey, including empty space. An Admin can edit the fill and priority in Menu › Conditional Formatting.
 

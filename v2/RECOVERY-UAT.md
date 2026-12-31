@@ -425,3 +425,22 @@ A synthetic edit with only Start selected could save the wrong periods after a c
 After the edit fixes all 12 LORD selection tests passed, including two new cases. The two rounds covered 40 distinct browser cases.
 
 An independent synthetic browser retest passed by touch and keyboard at 320, 390 and 1280 pixels. Changing the date discarded the unfinished P7 and saved 08:00 to 09:00 on the new date. Changing to available equipment required End before saving. A busy cart was rejected. The amended booking held the completed 10:30 to 11:30 range. A two day batch retained its dates, quantities and periods. Selecting Start did not move the grid.
+
+## Calendar export privacy
+
+SRC 228. In an isolated Calendar editor session, open Events, List and Export Excel. Verify the dialog explains the difference without quoting any private text. Reopen both workbooks. Export All includes older private planning notes. Export Visible omits them. Neither should contain generator instructions or the current event Notes used in Google Calendar.
+
+Local results at 360 pixels confirmed the warning for Admin and Power User. Ordinary staff did not see it. The downloaded Export All and Export Visible workbooks were reopened and their contents verified.
+
+All 76 local Calendar tests passed. Check that Export All keeps the hidden row ID and Export Visible omits it. Move or rename a row and check that its matching ID preserves the existing event and visibility. Test an unknown ID and a row without an ID separately. Unknown IDs create hidden drafts. Rows without IDs use date, start time and title. Reject ambiguous matches and repeated updates to one event. Verify that a new draft’s venue stays private to staff after unhiding.
+
+## Double text size in Deploy and Roster
+
+SRC 240. Earlier spacing checks used normal text. At 200% text size, calculation layouts can overflow at widths of 320 and 360 pixels.
+
+1. Use a device scale factor of two and separately double the text size. In Deploy, open Teacher Ttb Load and check a calculation with fractional demand. In Roster, open the formula guide and a worked example.
+2. Check widths of 320, 360 and 960 pixels. Verify labels wrap and neither the page nor the panel needs horizontal scrolling. Scroll inside a long equation to check its first and last symbols. Check subscripts and brackets for clipping and vertical scroll.
+
+Both new tests failed before correction. All four equation tests passed after the fix, including 200% text at double pixel density.
+
+Eleven local Roster browser tests passed. At 320 pixels, Tab brought a long worked equation into view. Left and right arrows scrolled the expression. Extra key presses at either end left the surrounding teacher table in place.
