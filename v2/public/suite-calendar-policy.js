@@ -67,6 +67,7 @@ export function snapshot(entry) {
       ({
         id,
         title,
+        description,
         start,
         end,
         from,
@@ -82,6 +83,8 @@ export function snapshot(entry) {
       }) => ({
         id,
         title,
+        // Absence preserves existing Google text. An empty string clears it.
+        ...(description !== undefined && { description }),
         start,
         end,
         from,

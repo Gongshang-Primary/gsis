@@ -16,7 +16,7 @@ export function publicationActions(bar, ctx, year, draw, review) {
     const count = entry.events.filter(e => !e.hidden).length;
     const hidden = entry.events.length - count;
     const message = show
-      ? 'Teachers will see ' + count + (count === 1 ? ' event' : ' events') + ' and daily planning notes. ' +
+      ? 'Teachers will see ' + count + (count === 1 ? ' event' : ' events') + ' and day notes. ' +
         hidden + ' hidden ' + (hidden === 1 ? 'event stays' : 'events stay') + ' private.'
       : 'Teachers will lose access to this year in GSiS. The saved draft and last publication will be kept.';
     confirmAction(

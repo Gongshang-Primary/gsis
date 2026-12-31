@@ -62,67 +62,71 @@ const calendar = {
   title: 'Calendar',
   summary: 'Plan the school year, prepare parent information, publish and sync through Helper.',
   chapters: [
-    chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Weekly view',
+    chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Menu › Weekly view',
       'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
+        'Select Open Calendar menu at the top left. Choose a view such as Weekly view or Events. Your role determines which views appear. To leave the menu without switching views, choose Close menu or press Escape.',
         'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore.',
-        'An orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
+        'In Events and Weekly view, an orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
         'Choose List for a table. Use Stats to switch between event frequency and category totals.'
       ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
-    chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Year setup',
+    chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Menu › Year setup',
       'Create a separate year before adding terms, categories or recurring events.', [
         'Choose New year, enter the year and select Create year. Confirm you are looking at the intended year.',
         'For an empty year with an existing planning file, choose Import planning year. Paste the Calendar JSON. Include approved parent content only if it has been checked. Preview the event, term, hidden and parent counts before Apply to draft.',
         'Use Add term to set each term and its dates. Select First week is week zero only when that matches the school calendar.',
         'Review Edit categories and Split shifts. Enter two distinct shift names and complete time pairs where needed. Apply changes and Save.'
       ], ['The planning import is for an empty year. To add rows to an existing year, use the Events list.']),
-    chapter('events', 'Add, edit or hide an event', manager, 'Calendar › Events',
+    chapter('events', 'Add, edit or hide an event', manager, 'Calendar › Menu › Events',
       'Use a hidden event for a date that is still tentative. Hidden events stay out of the next publication.', [
         'Select the date and category cell or choose Add event. Enter the event title, dates, category and optional venue. Enter both times for a timed event.',
+        'Use Notes for the staff Google Calendar description. Anyone who can add or edit this event can enter the text. Keep private information out of Notes. Excel does not import or export this field.',
         'Select Staff or Staff and parents. If parents will see it, supply a Parent title and check the wording in Parent details.',
         'Use Keep hidden from publication for a tentative event. Clear it once the event is ready for review.',
         'Select Apply changes. Check the date in the grid, then select Save to share the draft with other editors.',
         'To amend or remove an event, open it or use Edit or Delete in List. Check whether the change applies to one occurrence or a series before saving.'
       ], ['Entering a venue here does not reserve it. Complete the booking in Venues.', 'Hiding a previously published event requires a new publication to change the staff view. Review any existing Google entry separately.']),
-    chapter('calendar-series', 'Repeat, move or copy an event', manager, 'Calendar › Events › Edit event',
+    chapter('calendar-series', 'Repeat, move or copy an event', manager, 'Calendar › Menu › Events › Edit event',
       'Use a series for repeated dates. Copy an event if the new item should change independently.', [
         'Select Daily, Weekly or Custom weekdays. Set the interval and the count or final date. Keep all dates in the selected year.',
         'Review the occurrence dates before applying. Choose This occurrence to change one date. Choose Entire series only when the other dates should change too.',
-        'In Weekly view, drag an event to its new date with the mouse. Hold Ctrl or Option while dragging to copy it.',
-        'On a touch screen, hold the event for half a second, then drag it to the new date. With a keyboard, focus the event and press Alt+M. In either dialog, choose Move or Copy and check the date before you select Apply.',
+        'In Events, click an event to edit it. Drag it with the mouse to move it. Hold Ctrl or Option while dragging to copy it. PG is a label and does not move the event.',
+        'In Weekly view, drag with a mouse. On a touch screen, hold the event for half a second, then drag it to the new date. With a keyboard, focus the event and press Alt+M. In either dialog, choose Move or Copy and check the date before you select Apply.',
         'Check the target date, category and any shift in the draft. Select Save to share the changes with other editors.'
       ], ['Moving one occurrence keeps its series link. A copy is independent. Review any dates that will disappear before updating an entire series.']),
-    chapter('calendar-excel', 'Import event rows from Excel', manager, 'Calendar › Events › List',
+    chapter('calendar-excel', 'Import event rows from Excel', manager, 'Calendar › Menu › Events › List',
       'The import matches an existing event by date, start time and title. A different value in any of these fields can create a new event.', [
         'Open the correct year. Use Export Excel for the current column layout and keep the headers.',
         'Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
         'Select Import Excel, check the preview and choose Apply events. Review the local draft for duplicates or wrong dates.',
         'Select Save. Reopen the list and compare the amended records with the source.'
       ], ['Omitted events stay in place. Use Edit to move or rename an event if you want to keep its identity.']),
-    chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › My submissions or Submissions',
+    chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › Menu › My submissions or Submissions',
       'A proposal lets a teacher suggest an event without editing the school calendar.', [
         'As a User, open Events and choose Propose event. Complete the details and select Submit. Check My submissions for its status.',
         'If the proposal is still pending, its author can choose Withdraw.',
         'As an Admin or Power User, save any local edits first. Open Submissions and review the details. Choose Add to draft, select the category and any shift or tag, then confirm. Choose Decline if it should not proceed.',
         'Check the accepted event in the relevant year. Publish the year when it is ready for teachers.'
       ], ['The event year must exist before a proposal can be accepted.']),
-    chapter('calendar-notes', 'Choose who can read a note', manager, 'Calendar › Events › Planning notes',
+    chapter('calendar-notes', 'Choose who can read a note', manager, 'Calendar › Menu › Events',
       'An event note, a daily note and a parent description have different audiences.', [
-        'Use Planning notes inside an event for editor coordination. Teachers and parents do not see that field.',
-        'For a message to teachers, open the daily planning note for the date, enter the text and select Apply note. Save and publish to show it to staff.',
+        'As Admin, select the Day notes cell for the date and type directly in the grid. Press Shift+Enter for a new line. Press Escape to cancel the current edit.',
+        'Press Enter or move out of the cell to keep the change in your draft. Choose Save to share the draft with editors. Publish when staff should see the note.',
+        'In the event editor, use Notes for the staff Google Calendar description. Staff sync uses the published text. When you see Private notes from earlier versions, you can edit that text separately. It never transfers to Notes automatically.',
         'For parent information, edit Parent details and check Parent view before publication and sync.'
-      ], ['Daily planning notes stay out of Parent view and both Google calendars.']),
-    chapter('calendar-format', 'Use tags and display rules', admin, 'Calendar › Glossary and Conditional Formatting',
+      ], ['The Day notes hint reads “For info. Not synchronised to Google Calendar”. These notes also stay out of Parent view.']),
+    chapter('calendar-format', 'Use tags and display rules', admin, 'Calendar › Menu › Glossary and Conditional Formatting',
       'Make important dates easier to recognise without changing the event title.', [
         'Open Glossary and use Add Tag to define a tag for the selected year. Apply it to the intended events.',
         'Open Conditional Formatting. You can edit every rule, including Today, PSLE, Holiday (both School and Public), Celebrations, Home-Based Learning, Protect Time, Weekend and Ramadan.',
         'Choose Edit on a rule or select Add Rule. Set the rule name and match type. Add notes if needed. Choose at least one colour for Fill, Text or Border and check the sample. To pause a rule, clear Active. Choose Apply Rule, then Save at the top.',
         'When two rules set the same colour, the higher rule takes priority. Drag a rule or use the arrows. Choose Reset order to discard the move. Save Priority Order shares the new order with editors immediately. If asked to save all Calendar edits, check the listed years. Choose Save all changes only when those edits are ready.',
+        'The Weekend rule fills the whole Saturday or Sunday cell in grey by default. To change this colour, edit Weekend and choose Fill.',
         'For Ramadan, check Ramadan dates for the selected year. Review a matching date and a date outside the range.',
         'To remove a rule, choose Delete, confirm and select Save at the top. Check the calendar before publishing. Removing a rule leaves the events in place.'
       ], ['A colour is a display aid. Always read the event title and audience before publishing.']),
-    chapter('parent-calendar', 'Prepare an event for parents', 'Parent Calendar, Power User or Admin', 'Calendar › Parent publishing',
+    chapter('parent-calendar', 'Prepare an event for parents', 'Parent Calendar, Power User or Admin', 'Calendar › Menu › Parent publishing',
       'The Parent Calendar role can choose the parent audience and write the parent text. Main event details stay with the school calendar editors.', [
         'Find the school event by date and title. The button under Clone to parent shows its current status. Click No to start a parent version or Yes to edit one. An orange PG in Weekly view marks a cloned event.',
         'Select Staff and parents. Write a clear Parent title and Parent details. Remove internal instructions and private names.',
@@ -136,17 +140,18 @@ const calendar = {
         'Look for Visible to teachers. Open Published to verify the release.',
         'If access must be withdrawn, choose Hide from teachers and confirm Hide calendar. The saved draft and last publication are retained.'
       ], ['If the calendar changes while the prompt is open, review the saved year again. Hiding a year leaves Google events in place.']),
-    chapter('calendar-helper', 'Set up Helper and calendar destinations', 'Admin and designated Helper account', 'Calendar › Google calendars › Calendar settings',
+    chapter('calendar-helper', 'Set up Helper and calendar destinations', 'Admin and designated Helper account', 'Calendar › Menu › Google calendars › Calendar settings',
       'Helper provides ongoing Google Calendar access. The Admin selects destinations and an authorised editor reviews each sync.', [
         'As Admin, open Calendar settings. Check the School calendar and Parent calendar separately. Use distinct shared calendar IDs or subscription URLs. Select Save settings.',
         'For first connection or renewed consent, sign in to GSiS with the designated Helper account. Choose Helper setup, then Connect Helper.',
         'Confirm the Helper identity in Google and approve Calendar access. Wait for Helper connected. Return to Calendar.',
         'Sign back in as the school editor before reviewing changes. Confirm the destination name in the review.'
       ], ['Helper setup appears only for the configured Helper account. A destination with sync history is locked until its existing links are reconciled. Setup sends no events.']),
-    chapter('calendar-sync', 'Sync one publication to Google', manager, 'Calendar › Google calendars',
+    chapter('calendar-sync', 'Sync one publication to Google', manager, 'Calendar › Menu › Google calendars',
       'The sync reads the last publication, even when a newer draft exists. Review staff and parent destinations separately.', [
         'Save any local edits or discard them if you no longer need them. A pending edit can block sync even when the year has a publication.',
         'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
+        'For the staff destination, check the published Notes. For the parent destination, check Parent details. Day notes and older private planning notes stay out of both Google calendars.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
         'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',
         'Review again for remaining changes. If a response is lost or the batch stops, refresh and review the latest Google state before another attempt.',

@@ -36,11 +36,11 @@ To check the behaviour, open Teacher TTb Load and scroll several screens down. U
 
 ## Calendar collaboration and parent details
 
-Open **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date** to filter the year. Drag an event to a new cell to move or copy it, then confirm. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. **Stats** groups events by title. Planning notes belong to events.
+Select **Open Calendar menu** and choose **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date** to filter the year. Drag an event to a new cell to move or copy it, then confirm. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. **Stats** groups events by title. Published Day notes appear to staff only and stay out of both Google calendars.
 
 The calendar shows changes after each save. Two editors can update separate fields on the same event. Simultaneous changes to the same field show a warning and keep the second form open. Copy the conflicting value before closing the form, then review the current version. Publication, year setup and Google sync require the revision the editor reviewed. During a network interruption, reopen Calendar if the latest version does not appear.
 
-Choose Staff and parents to enter the Parent title and Parent details. Check Parent view before publishing. Parent details becomes the Google event description when an administrator synchronises the parent calendar. Clearing that field also clears its previous description on sync. Staff planning notes remain private. Publishing inside GSiS and sending updates to Google are separate steps.
+Choose Staff and parents to enter the Parent title and Parent details. Check Parent view before publishing. Parent details becomes the Google event description when an administrator synchronises the parent calendar. Clearing that field also clears its previous description on sync. Anyone who can add or edit an event can enter **Notes** for the staff Google Calendar description. Older private planning notes stay separate. Publishing inside GSiS and sending updates to Google are separate steps.
 
 ## Offline Roster
 
@@ -103,7 +103,7 @@ All school users can read the settings. Only an administrator may change busines
 
 Open Calendar and select Google calendars. Staff can subscribe to the original school and parent calendars. Calendar Admin can change unused destinations, connect their school Google account and review a published year against one destination at a time. Enable Google Calendar API and grant the Calendar events scope to that account. Google must also grant the officer write access to the target.
 
-Check the chosen calendar, dates and selected events before confirming. The parent calendar receives parent text for shared events only. Planning notes stay private. Saving settings or publishing within GSiS does not write to Google. Synchronise up to 50 reviewed changes per batch. Review again after an error. Reconcile existing external entries manually. V2 never takes ownership of legacy events. Use separate test calendars during UAT because the default destinations are live subscriptions.
+Check the chosen calendar, dates and selected events before confirming. The parent calendar receives parent text for shared events only. Staff sync uses published event Notes. Both destinations exclude Day notes and older private planning notes. Saving settings or publishing within GSiS does not write to Google. Synchronise up to 50 reviewed changes per batch. Review again after an error. Reconcile existing external entries manually. V2 never takes ownership of legacy events. Use separate test calendars during UAT because the default destinations are live subscriptions.
 
 ## WhatsApp in Roster
 

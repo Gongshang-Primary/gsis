@@ -1,3 +1,4 @@
+import { calendarView } from './calendar-navigation.mjs';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
@@ -23,7 +24,7 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
   context,
   baseURL,
 }) => {
-  test.setTimeout(45000);
+  test.setTimeout(75000);
   expect(new URL(baseURL).hostname).toBe('127.0.0.1');
   const second = await context.newPage();
   const title = 'Calendar rehearsal ' + randomUUID();
@@ -35,10 +36,12 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
   await button(first, 'New year').click();
   await field(first, 'Year').fill(year);
   await save(first, 'Create year');
-  await button(first, 'Events').click();
+  await calendarView(first, 'Events');
+  await button(first, 'List').click();
 
   await second.goto(path);
-  await button(second, 'Events').click();
+  await calendarView(second, 'Events');
+  await button(second, 'List').click();
   await selectedYear(second).selectOption(year);
   for (const page of [first, second]) await expect(selectedYear(page)).toHaveValue(year);
 
@@ -55,13 +58,16 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
   await test.step('Both edits of the same event survive when the fields differ', async () => {
     for (const page of [first, second]) await button(row(page, title), 'Edit').click();
     await field(first, 'Venue').fill('Music Room');
-    await field(second, 'Planning notes').fill('Bring worksheets');
+    await field(second, 'Notes').fill('Bring worksheets');
     await save(first);
-    await expect(field(second, 'Planning notes')).toHaveValue('Bring worksheets');
+    await expect(field(second, 'Notes')).toHaveValue('Bring worksheets');
     await save(second);
     for (const page of [second, first]) {
       await expect(row(page, title)).toContainText('Music Room', { timeout: 7000 });
-      await expect(row(page, title)).toContainText('Bring worksheets', { timeout: 7000 });
+      await expect(row(page, title)).not.toContainText('Bring worksheets');
+      await button(row(page, title), 'Edit').click();
+      await expect(field(page, 'Notes')).toHaveValue('Bring worksheets');
+      await page.keyboard.press('Escape');
       await expect(selectedYear(page)).toHaveValue(year);
     }
   });
@@ -79,10 +85,13 @@ test('Calendar tabs show live edits, merge separate fields and keep conflicting 
 
     // Check persistence independently while the second user's unsaved draft is still open.
     await first.reload();
-    await button(first, 'Events').click();
+    await calendarView(first, 'Events');
+    await button(first, 'List').click();
     await selectedYear(first).selectOption(year);
     await expect(row(first, title)).toContainText('Hall');
-    await expect(row(first, title)).toContainText('Bring worksheets');
+    await button(row(first, title), 'Edit').click();
+    await expect(field(first, 'Notes')).toHaveValue('Bring worksheets');
+    await expect(field(second, 'Notes')).toHaveValue('Bring worksheets');
     await expect(field(second, 'Venue')).toHaveValue('Canteen');
   });
 });
@@ -103,21 +112,25 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Split shifts');
   await dialog(page).getByLabel('Two after-school shifts').check();
   await save(page);
-  await click('Glossary');
+  await calendarView(page, 'Glossary');
   await click('Add Tag');
   await field(page, 'Tag').fill('CCA');
   await field(page, 'Meaning').fill('Activity');
   await save(page, 'Apply Tag');
-  await click('Conditional Formatting');
+  await calendarView(page, 'Conditional Formatting');
   await click('Add Rule');
+  await field(page, 'Rule name').fill('CCA rule');
+  await field(page, 'Glossary tag').selectOption('CCA');
   await field(page, 'Fill hex').fill('#ABCDEF');
   await save(page, 'Apply Rule');
-  await click('Events');
+  await calendarView(page, 'Events');
   const day = year + '-01-02';
-  const note = 'Planning note ' + day;
+  const note = 'Day note ' + day;
   await click('Add note · ' + note);
-  await field(page, 'Planning note').fill('Staff reminder');
-  await save(page, 'Apply note');
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Day note', exact: true }).fill('Staff reminder');
+  await click('Save');
+  await expect(button(page, 'Save')).toBeDisabled();
   await click('Add · ' + day + ' · After School · PM(ii)');
   await expect(field(page, 'Shift')).toHaveValue('PM_II');
   await field(page, 'Shift').selectOption('BOTH');
@@ -129,14 +142,14 @@ test('School calendar saves day notes, staff tags, formatting and a single event
   await click('Publish');
   await save(page, 'Show to teachers', false);
   await page.reload();
-  await click('Events');
+  await calendarView(page, 'Events');
   await selectedYear(page).selectOption(year);
   await expect(button(page, 'Staff reminder · ' + note)).toHaveText('Staff reminder');
   const cards = page.locator('.cal-event').filter({ hasText: '[CCA] Football' });
   await expect(cards.first()).toHaveCSS('background-color', 'rgb(171, 205, 239)');
-  await click('Weekly view');
+  await calendarView(page, 'Weekly view');
   await expect(page.locator('.cal-event').filter({ hasText: '[CCA] Football' })).toHaveCount(1);
-  await click('Parent view');
+  await calendarView(page, 'Parent view');
   await expect(page.locator('tbody')).toContainText('Team practice');
   await expect(page.locator('tbody')).not.toContainText(/Football|CCA|Staff reminder/);
 });

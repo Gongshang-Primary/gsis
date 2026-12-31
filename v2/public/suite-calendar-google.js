@@ -13,7 +13,8 @@ export function feed(publication, target, year) {
       return {
         id: 'gsis2' + target[0] + year + e.id.replaceAll('-', '').toLowerCase(),
         summary: !parent && e.tag ? '[' + e.tag + '] ' + title : title,
-        ...(parent ? { description: e.parentDetails || '' } : {}),
+        ...(parent ? { description: e.parentDetails || '' }
+          : e.description !== undefined ? { description: e.description } : {}),
         location: parent && e.staffVenueOnly ? '' : e.venue || '',
         start: e.from ? date(e.start, e.from) : { date: e.start },
         end: e.to
@@ -72,7 +73,7 @@ export function reviewChanges(wanted, remote, target, year) {
         action =
           sameTime(current, desired) &&
           current.summary === desired.summary &&
-          (target !== 'parent' || (current.description || '') === desired.description) &&
+          (desired.description === undefined || (current.description || '') === desired.description) &&
           (current.location || '') === desired.location
             ? 'Unchanged'
             : 'Update';

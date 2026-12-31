@@ -43,6 +43,73 @@ function tagFields(current, row) {
   return choices.length > 1 ? [['tag', 'Tag', choices, { required: !row || !!row.tag }]] : [];
 }
 
+function calendarMenu(root, fallback, select) {
+  const crumbs = document.querySelector('header .crumbs');
+  const path = crumbs?.querySelector('#path');
+  const current = el('span', null, 'cal-current');
+  const drawer = el('dialog', null, 'cal-drawer');
+  drawer.id = 'drawer';
+  drawer.setAttribute('aria-label', 'Calendar menu');
+  const title = el('div', 'Calendar', 'drawer-head');
+  const close = button('×', () => drawer.close());
+  close.setAttribute('aria-label', 'Close menu');
+  title.append(close);
+  const nav = el('nav');
+  nav.setAttribute('aria-label', 'Calendar views');
+  drawer.append(title, nav);
+  const open = button('☰', () => {
+    root.append(drawer);
+    open.setAttribute('aria-controls', drawer.id);
+    drawer.showModal();
+    open.setAttribute('aria-expanded', 'true');
+    nav.querySelector('[aria-current]')?.focus();
+  });
+  open.id = 'menu';
+  open.classList.add('cal-menu-button');
+  open.setAttribute('aria-haspopup', 'dialog');
+  open.setAttribute('aria-expanded', 'false');
+  open.setAttribute('aria-label', 'Open Calendar menu');
+  open.title = 'Open Calendar menu';
+  (crumbs || fallback).prepend(open);
+  (path || fallback).append(current);
+  drawer.onclose = () => {
+    if (drawer.open) return;
+    drawer.remove();
+    open.removeAttribute('aria-controls');
+    open.setAttribute('aria-expanded', 'false');
+    if (open.isConnected) open.focus({ preventScroll: true });
+  };
+  drawer.onclick = (event) => {
+    if (event.target !== drawer) return;
+    const box = drawer.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) drawer.close();
+  };
+  return {
+    render(tabs, active) {
+      current.textContent = (path ? ' › ' : '') + active;
+      current.title = active;
+      const focus = nav.contains(document.activeElement) && document.activeElement.textContent;
+      const items = tabs.map(name => {
+        const item = button(name, () => {
+          drawer.close();
+          select(name);
+        });
+        if (active === name) item.setAttribute('aria-current', 'page');
+        return item;
+      });
+      nav.replaceChildren(...items);
+      if (focus) (items.find(item => item.textContent === focus) || close).focus();
+    },
+    destroy() {
+      if (drawer.open) drawer.close();
+      drawer.remove();
+      open.remove();
+      current.remove();
+    },
+  };
+}
+
 export function mount(root, ctx) {
   const board = panel(root, ctx.user.email),
     admin = ctx.user.role === 'admin',
@@ -69,7 +136,10 @@ export function mount(root, ctx) {
   const yearNotice = el('div', null, 'cf-notice');
   yearNotice.setAttribute('role', 'status');
   board.tabs.after(yearNotice);
-  board.tabs.classList.add('cal-tabs');
+  const menu = calendarMenu(root, board.tabs, name => {
+    tab = name;
+    draw();
+  });
   board.tools.classList.add('cal-tools');
   board.tools.nextElementSibling.classList.add('cal-sheet-tools');
   let query = '',
@@ -117,17 +187,17 @@ export function mount(root, ctx) {
       root.inert = yearBar.inert = publicationBar.inert = false;
     }
   }
-  function renderDraftActions() {
+  function renderDraftActions(pending = false) {
     if (!parentEditor) return;
     const controls = el('div', null, 'cal-local');
-    const label = el('small', draft.dirty
-      ? 'Unsaved · ' + draft.changedYears.join(', ')
+    const label = el('small', draft.dirty || pending
+      ? 'Unsaved · ' + (pending ? year : draft.changedYears.join(', '))
       : 'No unsaved edits');
     label.setAttribute('role', 'status');
     const submit = button('Save', commit, 'primary');
-    submit.disabled = !draft.dirty;
+    submit.disabled = !draft.dirty && !pending;
     controls.append(label, submit);
-    if (draft.dirty) {
+    if (draft.dirty || pending) {
       controls.append(button('Discard', () => confirmAction(
         'Discard local changes?',
         'Reload the shared calendar and discard unsaved changes for ' + draft.changedYears.join(', ') + '.',
@@ -143,6 +213,30 @@ export function mount(root, ctx) {
     }
     yearBar.prepend(controls);
   }
+  const noteEditor = {
+    get: (date) => ctx.data.years?.[year]?.dayNotes?.[date] || '',
+    pending(changed) {
+      // Enable Save before pointer-down. Replacing it on blur loses the click.
+      const actions = yearBar.querySelector('.cal-local');
+      const enabled = !actions.querySelector('button').disabled;
+      if (draft.dirty || enabled === changed) return;
+      actions.remove();
+      renderDraftActions(changed);
+    },
+    stage(date, original, next) {
+      if (committing) throw Error('Wait for Save to finish.');
+      const prior = ctx.data.years?.[year] ?? empty();
+      if ((prior.dayNotes?.[date] || '') !== original)
+        throw Error('This note changed. Copy your text, press Escape and review the latest note.');
+      const dayNotes = { ...prior.dayNotes };
+      if (next) dayNotes[date] = next;
+      else delete dayNotes[date];
+      draft.stage(year, { ...prior, dayNotes });
+      yearBar.querySelector('.cal-local [role=status]').textContent = 'Unsaved · ' + draft.changedYears.join(', ');
+      renderPublicationActions();
+      ctx.status('Local changes only. Select Save to share the draft.');
+    },
+  };
   async function save(edit, notice, patch) {
     if (committing) throw Error('Wait for Save to finish.');
     const prior = ctx.data.years?.[year] ?? empty();
@@ -252,7 +346,11 @@ export function mount(root, ctx) {
     );
   }
   function editEvent(current, row, date = selectedDate(), lane = current.lanes[0], shift) {
-    const fields = eventColumns.map(([k, l]) => [
+    // Old editor notes were private. Only an explicit description goes to Google.
+    const columns = eventColumns.filter(([key]) => key !== 'notes');
+    columns.push(['description', 'Notes']);
+    if (row && eventNotes(row)) columns.push(['notes', 'Private notes from earlier versions']);
+    const fields = columns.map(([k, l]) => [
       k,
       l,
       {
@@ -261,6 +359,7 @@ export function mount(root, ctx) {
         from: 'time',
         to: 'time',
         notes: 'area',
+        description: 'area',
         parentDetails: 'area',
         lane: current.lanes,
         audience: ['Staff', 'Staff and parents'],
@@ -285,7 +384,9 @@ export function mount(root, ctx) {
       (v) => save((y) => {
         // Do not unhide other occurrences when editing a visible series member.
         if (!v.hidden && !row?.hidden) delete v.hidden;
-        v.notes = editedNotes(row, v.notes);
+        if (inputs.notes) v.notes = editedNotes(row, v.notes);
+        else v.notes = row?.notes ?? '';
+        if (!v.description && row?.description === undefined) delete v.description;
         y.events = editOccurrences(y.events, year, row, v, repeat.read());
       }),
       'Apply changes',
@@ -297,7 +398,9 @@ export function mount(root, ctx) {
     inputs.title.maxLength = 200;
     inputs.venue.maxLength = 160;
     inputs.parentText.maxLength = 500;
-    inputs.notes.maxLength = 2000;
+    inputs.description.maxLength = 2000;
+    inputs.description.placeholder = "Text here will be sync to Google Calendar's event description";
+    if (inputs.notes) inputs.notes.maxLength = 2000;
     if (row) {
       const del = button(
         'Delete',
@@ -312,7 +415,6 @@ export function mount(root, ctx) {
     inputs.parentDetails.maxLength = 2000;
     inputs.parentDetails.rows = 4;
     inputs.parentDetails.placeholder = 'Shown on the parent calendar.';
-    inputs.notes.placeholder = 'Editors only.';
     function audienceChanged() {
       const staff = inputs.audience.value === 'Staff';
       for (const field of [inputs.parentText, inputs.parentDetails]) field.closest('label').hidden = staff;
@@ -459,6 +561,9 @@ export function mount(root, ctx) {
     );
     if (admin) yearBar.append(button('New year', yearSetup));
     renderDraftActions();
+    renderPublicationActions();
+  }
+  function renderPublicationActions() {
     if (editor) publicationActions(publicationBar, ctx, year, draw, (target) => {
       tab = 'Google calendars';
       draw(false, target);
@@ -490,28 +595,7 @@ export function mount(root, ctx) {
       ...(editor ? ['Published'] : []),
       ...(admin ? ['Year setup', 'Conditional Formatting'] : []),
     ];
-    const tabScroll = board.tabs.scrollLeft;
-    board.tabs.replaceChildren(
-      ...tabs.map((name) =>
-        button(
-          name,
-          () => {
-            tab = name;
-            draw();
-          },
-          tab === name ? 'primary' : '',
-        ),
-      ),
-    );
-    board.tabs.scrollLeft = tabScroll;
-    const active = board.tabs.querySelector('.primary');
-    if (active) {
-      active.setAttribute('aria-current', 'page');
-      const selectedRect = active.getBoundingClientRect(),
-        tabsRect = board.tabs.getBoundingClientRect();
-      if (selectedRect.left < tabsRect.left || selectedRect.right > tabsRect.right)
-        board.tabs.scrollLeft += selectedRect.left - tabsRect.left;
-    }
+    menu.render(tabs, tab);
     const tools = board.tools;
     tools.replaceChildren();
     renderYearBar();
@@ -658,7 +742,7 @@ export function mount(root, ctx) {
           query,
           editor: canEdit,
           admin,
-          save,
+          noteEditor,
           onAdd: canEdit
             ? (date, lane, shift) => editEvent(ctx.data.years?.[year] || current, null, date, lane, shift)
             : canPropose
@@ -732,7 +816,7 @@ export function mount(root, ctx) {
       .map(e => parents && e.staffVenueOnly ? { ...e, venue: '' } : e)
       .sort(eventOrder);
     const fields = eventColumns.filter(([k]) =>
-      parents ? !['title', 'audience', 'notes'].includes(k) : k !== 'notes' || (editor && !published),
+      k !== 'notes' && (!parents || !['title', 'audience'].includes(k)),
     );
     const display = published ? current.published || empty() : current;
     const columns = [...eventColumns];
@@ -754,8 +838,11 @@ export function mount(root, ctx) {
     }
     const options = {};
     if (editor && !parents && !published && (admin || years[year])) {
-      const notesIndex = fields.findIndex(([key]) => key === 'notes');
-      fields[notesIndex] = ['notes', labels.notes, undefined, eventNotes];
+      // Keep the original editor workbook schema for full exports and
+      // imports. Export Visible follows the displayed table without notes.
+      options.columns = columns.map(([key, label, , value]) => ({
+        key, label, value: key === 'notes' ? eventNotes : value || ((row) => row[key] ?? ''),
+      }));
       fields.push([
         'actions',
         'Actions',
@@ -810,6 +897,7 @@ export function mount(root, ctx) {
     destroy() {
       root.classList.remove('calendar-app');
       delete root.dataset.view;
+      menu.destroy();
       yearBar.remove();
       yearNotice.remove();
       publicationBar.remove();

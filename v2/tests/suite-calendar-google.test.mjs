@@ -192,3 +192,35 @@ test('Indexed Calendar preview preserves source, dates, case and the two duplica
   assert.equal(action([earlier,exact, {...desired[0],etag:'v1'}]),'Unchanged');
   assert.equal(action([earlier,exact, {...desired[0],etag:'v1',locked:true}]),'Protected');
 });
+
+test('Publishing staff descriptions keeps school and parent fields separate even after clearing text', () => {
+  const year = {
+    lanes:['Evening'], terms:[], dayNotes:{ '2027-02-28':'Day detail' },
+    events:[{...item,description:'Staff information',parentDetails:'Family information'}],
+  };
+  const publish = doc => apply({publishYear:'2027',visible:true},doc,admin);
+  const saved = publish({years:{2027:year}});
+  const snapshot = saved.years[2027].published;
+  const school = feed(snapshot,'school','2027');
+  const parents = feed(snapshot,'parent','2027');
+  assert.equal(school[0].description,'Staff information');
+  assert.equal(parents[0].description,'Family information');
+  assert.doesNotMatch(JSON.stringify(school),/Family information|Day detail|Never send/);
+  assert.doesNotMatch(JSON.stringify(parents),/Staff information|Day detail|Never send/);
+  const limited = { role:'parent-cal' };
+  const editor = view(saved,limited);
+  assert.doesNotMatch(JSON.stringify(editor),/Staff information|Day detail|Never send/);
+  editor.years[2027].events[0].parentDetails = 'Updated invitation';
+  const next = apply(editor,saved,limited);
+  assert.equal(next.years[2027].events[0].description,'Staff information');
+  editor.years[2027].events[0].description = 'Other text';
+  assert.throws(()=>apply(editor,saved,limited), /Only parent/);
+  next.years[2027].events[0].description = '';
+  const republished = publish(next).years[2027].published;
+  assert.equal(feed(republished,'school','2027')[0].description,'');
+  assert.equal(feed(republished,'parent','2027')[0].description,'Updated invitation');
+  for (const value of [123, null, 'a'.repeat(2001), 'a\0b']) {
+    next.years[2027].events[0].description = value;
+    assert.throws(()=>publish(next),/valid text/);
+  }
+});
