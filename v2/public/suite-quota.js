@@ -207,7 +207,21 @@ function workedQuota(row, average) {
   if (row.reason) return el('span', row.reason);
   const box = el('div', null, 'quota-worked');
   // Tab can reveal only part of an equation behind the pinned teacher name.
-  box.addEventListener('focusin', event => event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  box.addEventListener('focusin', ({target}) => {
+    const reveal = () => target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    reveal();
+    // Rotation and text resizing can move a focused formula behind a pinned
+    // column. Observe only the focused control and its sheet, never scrolling.
+    const sheet = target.closest('.sheet-scroll');
+    if (!sheet) return;
+    const resize = new ResizeObserver(() => {
+      if (target !== document.activeElement) return resize.disconnect();
+      reveal();
+    });
+    resize.observe(sheet);
+    resize.observe(target);
+    target.addEventListener('blur', () => resize.disconnect(), {once:true});
+  });
   const n = value => Number(value.toFixed(5));
   const { teaching, allowance, form, pd, duties, other, weight, siuePeriods, capHeadroom } = row;
   box.append(el('span', [row.offloadDescription, 'SIUE ' + row.siuePercent + '% (' + row.siueBasis + ')'].join(' ')));

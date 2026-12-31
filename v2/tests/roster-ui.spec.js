@@ -248,6 +248,23 @@ test.describe('Roster at high pixel density', () => {
       for (let count = 0; count < 30; count++) await page.keyboard.press(key);
       await expect.poll(edges).toEqual({...initial, position});
     }
+    // Keep the existing focus through rotation. No new Tab should be needed.
+    for (const [width,height] of [[700,320],[320,640]]) {
+      await page.setViewportSize({width,height});
+      await expect.poll(async () => (await edges()).visible).toBe(true);
+      await expect(formula).toBeFocused();
+    }
+    // Moving the outer sheet by hand must not trigger a scroll back.
+    await formula.evaluate(node => { node.closest('.sheet-scroll').scrollLeft = 0; });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await edges()).sheet).toBe(0);
+    // After focus leaves, resizing cannot pull the sheet to the old equation.
+    const summary = page.locator('.quota-guide summary');
+    await summary.focus();
+    await page.setViewportSize({width:390,height:740});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(summary).toBeFocused();
+    expect((await edges()).sheet).toBe(0);
   });
 });
 

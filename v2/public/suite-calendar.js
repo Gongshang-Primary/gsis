@@ -2,7 +2,7 @@ import { venuePicker } from './calendar-venues.js';
 import { slotFor } from './calendar-schedule.js';
 import { editSchedule } from './calendar-schedule-ui.js';
 import { calendarDraft } from './calendar-draft.js';
-import { importYear, eventNotes, editedNotes } from './calendar-import.js';
+import { importYear, importRange, eventNotes, editedNotes } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
 import { adjacentWeek, calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
@@ -945,10 +945,18 @@ export function mount(root, ctx) {
         return matches[0];
       }
       options.validate = matrix => {
-        const matched = new Set();
+        const matched = new Set(), additions = new Set();
         for (const row of matrix) {
+          const data = values(row);
+          try { importRange(year, data); }
+          catch (error) { throw Error(data.title + ': ' + error.message); }
           const event = match(row);
-          if (!event) continue;
+          if (!event) {
+            const key = JSON.stringify(data);
+            if (additions.has(key)) throw Error('Duplicate new event ' + data.title + ' on ' + data.start + '. Keep one copy.');
+            additions.add(key);
+            continue;
+          }
           if (matched.has(event.id)) throw Error('Multiple rows update ' + event.title + '. Keep one row per event.');
           matched.add(event.id);
         }

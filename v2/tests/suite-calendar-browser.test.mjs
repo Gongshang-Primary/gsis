@@ -1324,3 +1324,52 @@ for (const keyed of [true, false]) {
     assert.deepEqual(errors,[]);
   });
 }
+
+test('Calendar Excel checks year and exact new duplicates before preview without merging distinct venues', async t => {
+  const { default: Excel } = await import('exceljs');
+  const { apply } = await import('../server/suite-calendar.mjs');
+  const initial = roleCalendar();
+  initial.years[2027].events[0].notes = '';
+  const { page, click, saves, errors } = await boot('calendar', t, initial, 'power');
+  await calendarView(page, 'Events');
+  await click('List');
+  const pending = page.waitForEvent('download');
+  await click('Export Excel');
+  await click('Export All');
+  const book = new Excel.Workbook();
+  await book.xlsx.readFile(await (await pending).path());
+  const sheet = book.worksheets[0];
+  const copy = sheet.getRow(2);
+  copy.getCell(5).value = 'Workshop';
+  copy.getCell(12).value = crypto.randomUUID();
+  await click('Import Excel');
+  const upload = async () => page.getByLabel('Workbook (.xlsx)').setInputFiles({
+    name:'events.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  const rejected = async message => {
+    await upload();
+    await page.getByText(message, {exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Apply events'}).count(), 0);
+    assert.equal(saves.length, 0);
+  };
+  copy.getCell(1).value = '2026-12-31';
+  await rejected('Workshop: Choose dates within 2027.');
+  copy.getCell(1).value = '2027-01-04';
+  copy.getCell(2).value = '2028-01-01';
+  await rejected('Workshop: Choose dates within 2027.');
+  copy.getCell(2).value = '2027-01-04';
+  const other = sheet.addRow(copy.values);
+  other.getCell(12).value = '';
+  await rejected('Duplicate new event Workshop on 2027-01-04. Keep one copy.');
+  other.getCell(7).value = 'Library';
+  sheet.addRow(other.values).getCell(5).value = 'Briefing';
+  await upload();
+  await click('Apply events');
+  await click('Save');
+  await page.getByText('No unsaved edits',{exact:true}).waitFor();
+  const saved = apply(saves[0],initial,{role:'power',email:'test@gsps.edu.sg'});
+  assert.deepEqual(saved.years[2027].events.filter(e => e.hidden).map(e => [e.title,e.venue]),
+    [['Workshop','Hall'],['Workshop','Library'],['Briefing','Library']]);
+  assert.deepEqual(errors,[]);
+});

@@ -15,6 +15,17 @@ export function editedNotes(row, text) {
   return result;
 }
 
+function importDate(year, value) {
+  if (typeof value !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(value) || !value.startsWith(year) ||
+      !Number.isFinite(Date.parse(value)) || !new Date(value).toISOString().startsWith(value))
+    throw Error('Choose dates within ' + year + '.');
+  return value;
+}
+export function importRange(year, { start, end = start }) {
+  if (importDate(year, end) < importDate(year, start)) throw Error('Check start and end dates.');
+  return { start, end };
+}
+
 // Accept only the fields of a planning year. Never import a publication,
 // Google IDs, staff identities, access settings or synchronisation state.
 export function importDraft(year, current, json, parents = false) {
@@ -30,16 +41,7 @@ export function importDraft(year, current, json, parents = false) {
       throw Error('Expected text up to ' + limit + ' characters.');
     return value.trim();
   }
-  function date(value) {
-    if (typeof value !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(value) || !value.startsWith(year) ||
-        !Number.isFinite(Date.parse(value)) || !new Date(value).toISOString().startsWith(value))
-      throw Error('Choose dates within ' + year + '.');
-    return value;
-  }
-  function range({ start, end = start }) {
-    if (date(end) < date(start)) throw Error('Check start and end dates.');
-    return { start, end };
-  }
+  const range = row => importRange(year, row);
   const terms = (source.terms ?? []).map(t => ({
     id: crypto.randomUUID(), name: text(t.name, 40), ...range(t), ...(t.weekZero === true && { weekZero: true }),
   })).sort((a, b) => a.start.localeCompare(b.start));
@@ -53,7 +55,7 @@ export function importDraft(year, current, json, parents = false) {
     tags.add(tag.toLowerCase());
     return { id: crypto.randomUUID(), tag, meaning: text(row.meaning, 500), active: true };
   });
-  const dayNotes = Object.fromEntries(Object.entries(source.dayNotes ?? {}).map(([d, note]) => [date(d), text(note, 2000)]));
+  const dayNotes = Object.fromEntries(Object.entries(source.dayNotes ?? {}).map(([d, note]) => [importDate(year, d), text(note, 2000)]));
   const ids = new Set();
   const events = source.events.map((row, i) => {
     try {
