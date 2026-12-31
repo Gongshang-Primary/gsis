@@ -1,7 +1,7 @@
 import { slotFor } from '../public/calendar-schedule.js';
 import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
 import { defaultTags, snapshot, systemRules } from '../public/suite-calendar-policy.js';
-import { seriesDates } from '../public/calendar-series.js';
+import { editOccurrences, seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
 
 export function check(condition, message) {
@@ -314,7 +314,6 @@ export function view(data, user) {
   if (user.role === 'power')
     return { years: data.years || {}, requests: data.requests || [], calendars, lastSync: syncSummary(data) };
   return {
-    calendars,
     ...(data.requests ? { requests: data.requests.filter((r) => r.by === user.email) } : {}),
     years: Object.fromEntries(
       Object.entries(data?.years || {})
@@ -355,9 +354,42 @@ function parentDraft(next, previous, user) {
   return result;
 }
 
+// Draft attribution comes from authenticated saves, never from submitted event fields.
+function attributedYears(years, previous, email) {
+  return Object.fromEntries(Object.entries(years).map(([year, entry]) => {
+    if (same(entry, previous.years?.[year])) return [year, entry];
+    const prior = new Map((previous.years?.[year]?.events || []).map(e => [e.id, e]));
+    const events = entry.events.map(({createdBy, lastEditedBy, ...fields}) => {
+      const old = prior.get(fields.id);
+      if (!old) return email ? { ...fields, createdBy: email, lastEditedBy: email } : fields;
+      const { createdBy: author, lastEditedBy: editor, ...before } = old;
+      if (Object.keys(fields).length === Object.keys(before).length &&
+          Object.keys(fields).every(key => same(fields[key], before[key]))) return old;
+      return { ...fields, ...(author && { createdBy: author }), ...(email && { lastEditedBy: email }) };
+    });
+    return [year, { ...entry, events }];
+  }));
+}
+
+// Only event form fields enter the draft. The editor can replace the suggested category, tag or shift.
+function proposedEvents(year, request, choice = {}) {
+  const { start, end, from, to, title, venue, notes = '', audience = 'Staff', parentText = '',
+    parentDetails = '', description, hidden, recurrence } = request;
+  const { lane = request.lane, tag = request.tag, shift = request.shift } = choice;
+  return editOccurrences([], year, null, {
+    start, end, from, to, title, venue, notes, lane, audience, parentText, parentDetails,
+    ...(description !== undefined && { description }), ...(hidden !== undefined && { hidden }),
+    ...(tag !== undefined && { tag }), ...(shift !== undefined && { shift }),
+  }, recurrence);
+}
+
 // Requests change one server-owned record. Never accept a user's published view as a draft.
 export function apply(next, previous = {}, user) {
-  if (user.role === 'parent-cal') return parentDraft(next, previous, user);
+  if (user.role === 'parent-cal') {
+    const result = parentDraft(next, previous, user);
+    result.years = attributedYears(result.years, previous, user.email);
+    return result;
+  }
   if (Object.hasOwn(next, 'publishYear')) {
     keysOnly(next, ['publishYear', 'visible'], 'publication request');
     const { publishYear: year, visible } = next;
@@ -390,7 +422,7 @@ export function apply(next, previous = {}, user) {
       JSON.stringify(previous.requests || []) === JSON.stringify(next.requests || []),
       'Use the submissions queue to change a request.',
     );
-    const result = { ...previous, years: next.years };
+    const result = { ...previous, years: attributedYears(next.years, previous, user.email) };
     checkProtected(next, previous, user);
     return result;
   }
@@ -398,7 +430,7 @@ export function apply(next, previous = {}, user) {
   const queue = (result.requests ??= []);
   const editor = ['admin', 'power'].includes(user.role);
   if (cmd.action === 'submit') {
-    const { start, end, from, to, title, venue, notes } = cmd;
+    const { start, end, from, to, title, venue, notes = '' } = cmd;
     check(queue.length < 2500, 'The submissions queue is full.');
     check(
       date(start) <= date(end) && start.slice(0, 4) === end.slice(0, 4),
@@ -408,18 +440,35 @@ export function apply(next, previous = {}, user) {
     text(title, 200);
     text(venue, 160, true);
     text(notes, 500, true);
-    queue.push({
-      id: crypto.randomUUID(),
-      by: user.email,
-      status: 'Pending',
-      start,
-      end,
-      from,
-      to,
-      title,
-      venue,
-      notes,
+    const year = start.slice(0, 4);
+    const source = previous.years?.[year];
+    const published = source?.visible !== false && source?.published;
+    const request = {
+      id: crypto.randomUUID(), by: user.email, status: 'Pending', start, end, from, to, title, venue, notes,
+    };
+    for (const key of ['lane', 'audience', 'parentText', 'parentDetails', 'description', 'hidden'])
+      if (cmd[key] !== undefined) request[key] = cmd[key];
+    if (published) {
+      for (const key of ['tag', 'shift']) if (cmd[key] !== undefined) request[key] = cmd[key];
+    }
+    if (cmd.recurrence != null) {
+      check(record(cmd.recurrence), 'Choose a valid calendar series.');
+      request.recurrence = cmd.recurrence;
+    }
+    if (request.parentText !== undefined) text(request.parentText, 500, true);
+    if (request.lane !== undefined) text(request.lane, 48);
+    if (request.parentDetails !== undefined) {
+      text(request.parentDetails, 2000, true);
+      check(!request.parentDetails || request.audience === 'Staff and parents', 'Parent details require the parent audience.');
+    }
+    // Never probe draft-only categories, glossary or schedules on behalf of staff.
+    const lane = request.lane ?? published?.lanes?.[0] ?? 'Day';
+    validateYear(year, {
+      terms: [], lanes: published?.lanes ?? [lane], glossary: published?.glossary, shifts: published?.shifts,
+      laneSchedule: published ? published.laneSchedule : { [lane]: null },
+      events: proposedEvents(year, request, { lane }),
     });
+    queue.push(request);
     return result;
   }
   const request = queue.find((r) => r.id === cmd.id);
@@ -435,25 +484,15 @@ export function apply(next, previous = {}, user) {
     return result;
   }
   check(cmd.action === 'accept', 'Invalid submission action.');
-  const { start, end, from, to, title, venue, notes } = request;
-  const year = start.slice(0, 4),
-    entry = result.years?.[year];
+  const year = request.start.slice(0, 4);
+  const entry = result.years?.[year];
   check(entry, 'Create calendar year ' + year + ' before accepting this event.');
-  entry.events.push({
-    id: crypto.randomUUID(),
-    start,
-    end,
-    from,
-    to,
-    title,
-    venue,
-    notes,
-    lane: cmd.lane,
-    ...(cmd.tag !== undefined && { tag: cmd.tag }),
-    ...(cmd.shift !== undefined && { shift: cmd.shift }),
-    audience: 'Staff',
-    parentText: '',
-  });
+  const additions = proposedEvents(year, request, cmd);
+  for (const event of additions) {
+    event.createdBy = request.by;
+    if (user.email) event.lastEditedBy = user.email;
+    entry.events.push(event);
+  }
   validateYear(year, entry, previous.years[year]);
   request.status = 'Added to draft';
   return result;

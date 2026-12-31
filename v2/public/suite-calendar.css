@@ -224,6 +224,13 @@ td.cal-target::after {
 .cal-editor :is(h2, .buttons, .error, label:has(textarea)) {
   grid-column: 1/-1;
 }
+.cal-attribution {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  overflow-wrap: anywhere;
+}
 .cal-editor .danger {
   margin-right: auto;
 }
@@ -715,3 +722,29 @@ dialog:has(.cal-schedule) .buttons {
     pointer-events: none;
   }
 }
+
+.calendar-app .cal-tools:has(.cal-diagnostics) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-right: 0;
+}
+.cal-diagnostics {
+  min-width: 0;
+  flex: 1 1 16rem;
+  color: var(--navy);
+}
+.cal-diagnostics summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 0;
+}
+.cal-diagnostics[open] {
+  flex-basis: 100%;
+  background: #f3f8fa;
+  border: 1px solid #c6d8e2;
+  border-radius: 6px;
+  padding: 0 14px 10px;
+}
+.cal-diagnostics p, .cal-diagnostics ul { margin: 0 0 10px; }
+.cal-diagnostics .toolbar { flex-wrap: wrap; }

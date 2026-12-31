@@ -214,6 +214,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   ];
   if (admin) board.tools.append(button('Calendar settings', settings));
   if (canSync) {
+    board.tools.append(diagnostics(ctx, year, published));
     fields.push(
       ['last', 'Last sync batch'],
       [
@@ -236,4 +237,70 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   board.render('Google calendars', data, fields);
   const target = data.find((r) => r.key === reviewTarget);
   if (canSync && published && target) preview(target);
+}
+
+function diagnostics(ctx, year, published) {
+  const panel = el('details', null, 'cal-diagnostics');
+  const target = el('select');
+  target.setAttribute('aria-label', 'Calendar to test');
+  for (const [id, name] of Object.entries(labels)) target.add(new Option(name, id));
+  const results = el('div');
+  results.setAttribute('role', 'status');
+  const reset = () => results.replaceChildren(el('p', 'No checks run for this calendar.'));
+  target.onchange = reset;
+  reset();
+  const controls = el('div', null, 'toolbar');
+  const tests = [
+    ['configuration', 'Check configuration'],
+    ['access', 'Test Google access'],
+    ['reconcile', 'Reconciliation dry run'],
+  ];
+  function display(operation, result) {
+    if (operation === 'configuration') {
+      const r = result.receipt;
+      return [
+        result.connected ? 'Helper credentials configured. Test Google access to verify them.' : 'Connect the school Helper account.',
+        result.configured ? 'Destination matches the approved calendar.' : 'Destination mismatch. Check Calendar settings.',
+        result.integrity, result.sync,
+        r ? 'Last sync · ' + r.year + ' · ' + r.completed + ' of ' + r.count + ' confirmed' +
+            (r.completed !== r.count ? '. Run reconciliation before retrying.' : '') : 'No previous sync recorded.',
+      ];
+    }
+    if (operation === 'access') return [
+      'Google reports ' + result.role + ' access.',
+      ['writer', 'owner'].includes(result.role) ? 'Write permission reported. No write attempted.' :
+        'Sync requires writer or owner access. Check sharing with the school Helper account.',
+    ];
+    const lines = Object.entries(result.counts).map(([name, count]) => name + ' · ' + count);
+    return lines.length ? [...lines, 'Use Review to inspect differences before syncing.'] : ['No published or managed events to compare.'];
+  }
+  async function run(operation, title) {
+    const destination = target.value;
+    const buttons = controls.querySelectorAll('button:not(:disabled)');
+    target.disabled = true;
+    for (const b of buttons) b.disabled = true;
+    results.replaceChildren(el('p', 'Checking ' + labels[destination] + '…'));
+    try {
+      const result = await ctx.helperSync({ operation, target: destination, year: String(year) });
+      const list = el('ul');
+      for (const line of display(operation, result)) list.append(el('li', line));
+      results.replaceChildren(el('strong', title + ' · ' + labels[destination] + ' · ' + year), list);
+    } catch (error) {
+      results.replaceChildren(el('p', error.message, 'error'));
+    } finally {
+      target.disabled = false;
+      for (const b of buttons) b.disabled = false;
+    }
+  }
+  controls.append(target);
+  for (const [operation, title] of tests) {
+    const b = button(title, () => run(operation, title));
+    b.disabled = operation === 'reconcile' && !published;
+    controls.append(b);
+  }
+  panel.append(el('summary', 'Diagnostics · ' + year),
+    el('p', 'Configuration checks saved settings. Access and reconciliation read Google Calendar. No events are changed.'),
+    controls, results);
+  if (!published) panel.append(el('small', 'Reconciliation needs a published year.'));
+  return panel;
 }

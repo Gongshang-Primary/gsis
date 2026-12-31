@@ -36,7 +36,7 @@ To check the behaviour, open Teacher TTb Load and scroll several screens down. U
 
 ## Calendar collaboration and parent details
 
-Select **Open Calendar menu** and choose **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date** to filter the year. Drag an event to a new cell to move or copy it, then confirm. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. **Stats** groups events by title. Published Day notes appear to staff only and stay out of both Google calendars.
+Select **Open Calendar menu** and choose **Events** for the year grid. Select a date and category cell to add or propose an event. Use **Find date or event** in Events or Weekly view. Drag an event to move it. Hold Ctrl or Option while dragging to copy it. **List** includes Excel import for editors. **Weekly view** shows Monday through Sunday. A standard school account can submit proposals and track them under **My submissions**. Stats, Parent publishing and Google calendars require additional access. Published Day notes appear to staff only and stay out of both Google calendars.
 
 The calendar shows changes after each save. Two editors can update separate fields on the same event. Simultaneous changes to the same field show a warning and keep the second form open. Copy the conflicting value before closing the form, then review the current version. Publication, year setup and Google sync require the revision the editor reviewed. During a network interruption, reopen Calendar if the latest version does not appear.
 
@@ -101,7 +101,9 @@ All school users can read the settings. Only an administrator may change busines
 
 ## Google calendars
 
-Open Calendar and select Google calendars. Staff can subscribe to the original school and parent calendars. Calendar Admin can change unused destinations, connect their school Google account and review a published year against one destination at a time. Enable Google Calendar API and grant the Calendar events scope to that account. Google must also grant the officer write access to the target.
+An authorised editor opens Calendar › Menu › Google calendars. An Admin can change unused destinations. The designated Helper connects the Google account. Review one destination at a time. Google must allow the Helper to access the destination and write events for sync.
+
+Under **Diagnostics**, choose the year and destination. **Check configuration** checks settings, publication integrity and the latest receipt. **Test Google access** reads the role reported for Helper. **Reconciliation dry run** compares the last publication with Google and reports counts. None of these actions changes events. After a partial receipt, reconcile before reviewing another batch.
 
 Check the chosen calendar, dates and selected events before confirming. The parent calendar receives parent text for shared events only. Staff sync uses published event Notes. Both destinations exclude Day notes and older private planning notes. Saving settings or publishing within GSiS does not write to Google. Synchronise up to 50 reviewed changes per batch. Review again after an error. Reconcile existing external entries manually. V2 never takes ownership of legacy events. Use separate test calendars during UAT because the default destinations are live subscriptions.
 

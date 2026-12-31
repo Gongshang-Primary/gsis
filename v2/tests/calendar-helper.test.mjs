@@ -256,3 +256,28 @@ for (const target of ['school','parent']) {
     assert.doesNotMatch(JSON.stringify(result), /Sensitive external text/);
   });
 }
+
+test('Diagnostics isolate local configuration, live role and reconciliation without authorising writes', async t => {
+  const {call,connect,auth,school,writes,grants,data}=example(t);
+  const config = () => call({operation:'configuration'});
+  assert.equal((await config()).connected,false);
+  assert.deepEqual(grants(),[]);
+  await assert.rejects(call({operation:'access'}),/Connect/);
+  await connect();
+  const prior = structuredClone(data());
+  for (const target of ['school','parent']) {
+    assert.deepEqual(await call({operation:'access',target}),{role:'writer'});
+    const report = await call({operation:'reconcile',target});
+    assert.deepEqual(report,{counts:target==='school'?{Create:1}:{}});
+  }
+  assert.equal(school.helperReviews,undefined);
+  assert.deepEqual(data(),prior);
+  assert.deepEqual(writes,[]);
+  school.env.CALENDAR_SCHOOL_ID='elsewhere';
+  assert.equal((await config()).configured,false);
+  await assert.rejects(call({operation:'access'}),/destination/);
+  await assert.rejects(call({operation:'reconcile',revision:0}),/Refresh/);
+  auth.user.role='user';
+  for (const operation of ['configuration','access','reconcile'])
+    await assert.rejects(call({operation}),/editor access/);
+});

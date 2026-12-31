@@ -1,7 +1,7 @@
-import { plannedChanges as selected } from '../public/suite-calendar-google.js';
+import { feed, plannedChanges as selected } from '../public/suite-calendar-google.js';
 import { Problem } from './classes.mjs';
 import { targets } from './suite-calendar-targets.mjs';
-import { helperReview, helperSend, exchangeHelper } from './calendar-google.mjs';
+import { calendarAccess, helperReview, helperSend, exchangeHelper } from './calendar-google.mjs';
 
 const key = 'calendar-helper-grant-v1';
 const changed = 'The reviewed calendar changed. Refresh and review again.';
@@ -77,21 +77,58 @@ export async function calendarHelper(school, identity, request, body) {
     return {connected:true};
   }
   const {operation,year,target,revision,reviewId,remove} = body;
-  assert(['preview','apply'].includes(operation) && ['school','parent'].includes(target)
+  assert(['preview','apply','configuration','access','reconcile'].includes(operation) && ['school','parent'].includes(target)
     && typeof year === 'string' && /^20\d\d$/.test(year),'Choose a published year and destination.');
   const grant = await school.ctx.storage.get(key);
-  assert(grant?.token && env.CALENDAR_CLIENT_SECRET && env.CALENDAR_HELPER_EMAIL &&
-    grant.email === env.CALENDAR_HELPER_EMAIL && grant.client === env.CALENDAR_CLIENT_ID,
-    'Connect the school Helper account before syncing.');
-  env.CALENDAR_REFRESH_TOKEN = grant.token;
+  verify();
   const current = read(school);
   assert(current.revision === revision,changed,409);
   const publication = current.data.years?.[year]?.published;
-  assert(publication,'Publish the selected year first.');
-  const calendarId = targets(current.data)[target].id;
+  const destinations = targets(current.data);
+  const calendarId = destinations[target].id;
   const allowed = school.env[target === 'school' ? 'CALENDAR_SCHOOL_ID' : 'CALENDAR_PARENT_ID']
     || targets({})[target].id;
-  assert(calendarId === allowed, 'Helper is not configured for this destination.', 403);
+  const connected = !!(grant?.token && env.CALENDAR_CLIENT_ID && env.CALENDAR_CLIENT_SECRET &&
+    env.CALENDAR_HELPER_EMAIL && grant.email === env.CALENDAR_HELPER_EMAIL && grant.client === env.CALENDAR_CLIENT_ID);
+  const configured = calendarId === allowed && destinations.school.id !== destinations.parent.id;
+  if (operation === 'configuration') {
+    const lock = current.data.sync;
+    const last = current.data.lastSync?.[target];
+    let integrity = 'Unpublished';
+    if (publication) {
+      try {
+        const events = feed(publication, target, year);
+        const ids = new Set(events.map(event => event.id));
+        integrity = events.length === ids.size ? events.length + ' distinct published events' : 'Duplicate event IDs. Check the publication.';
+      } catch {
+        integrity = 'Invalid publication. Check event names, dates and IDs.';
+      }
+    }
+    return {
+      connected, configured, integrity,
+      sync: !lock ? 'No active sync' : lock.expires > Date.now() ? 'Sync in progress' :
+        'Expired sync. Run reconciliation before retrying.',
+      receipt: last ? { year:last.year, completed:last.completed, count:last.count, at:last.at } : null,
+    };
+  }
+  assert(connected, 'Connect the school Helper account before syncing.');
+  env.CALENDAR_REFRESH_TOKEN = grant.token;
+  assert(configured, 'Helper is not configured for this destination.', 403);
+  if (operation === 'access') {
+    const role = await calendarAccess(env, calendarId);
+    verify();
+    assert(read(school).revision === revision, changed,409);
+    return { role };
+  }
+  assert(publication,'Publish the selected year first.');
+  if (operation === 'reconcile') {
+    const { rows } = await helperReview(env, publication, target, year, calendarId);
+    verify();
+    assert(read(school).revision === revision, changed,409);
+    const counts = {};
+    for (const {action} of rows) counts[action] = (counts[action] || 0) + 1;
+    return { counts };
+  }
   const reviews = school.helperReviews ??= new Map();
   const saved = reviews.get(sessionId);
   if (operation === 'apply') {
