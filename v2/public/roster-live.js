@@ -43,18 +43,29 @@ export function rebaseChoice(base, draft, fresh, {date,id}) {
 export function liveRoster(ctx,api,current) {
   let socket, timer, retry, latest=ctx.revision, delay=1000, refreshing=false;
   const idle = () => current()?.canRefresh?.() && !ctx.rosterSaving && !document.hidden &&
-    !document.querySelector('dialog[open]') && !document.activeElement?.matches('input,textarea,select,[contenteditable]');
+    !document.querySelector('dialog[open]') &&
+    !document.activeElement?.matches('input:not([type=checkbox]),textarea,select,[contenteditable]');
+  function ready() {
+    if (idle()) return true;
+    if (!ctx.rosterSaving && !document.hidden) ctx.status('Roster updated. Refresh after editing.');
+    return false;
+  }
   const refresh = async () => {
-    if (latest<=ctx.revision || refreshing) return;
-    if (!idle()) {
-      if (!ctx.rosterSaving && !document.hidden) ctx.status('Roster updated. Refresh after editing.');
-      return;
-    }
+    if (latest<=ctx.revision || refreshing || !ready()) return;
     refreshing=true;
+    const requested=latest;
+    let queueAfterLoad=false;
     try {
-      const state=await api('state');
+      const state=await api('updates',{expectedActor:ctx.user.email,revision:ctx.revision,brief:!!ctx.brief});
       if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
-      if (!idle() || state.revision<=ctx.revision) return;
+      if (state.revision<=ctx.revision || !ready()) return;
+      if (state.brief && !ctx.brief) { queueAfterLoad=true; return; }
+      if (Array.isArray(state.reportRows)) {
+        ctx.data.absenceCalendar=state.reportRows;
+        ctx.revision=state.revision;
+        if (current().showingReports?.()) current().refresh();
+        return;
+      }
       Object.assign(ctx,{
         staff:[], absenceContacts:[], adHocContacts:[], quotaInputs:undefined,
         allocationFolderId:'', allocationLogs:[], exchange:{}, waDuties:{}, timetableAbsences:[],
@@ -62,11 +73,12 @@ export function liveRoster(ctx,api,current) {
       ctx.state=state;
       current().refresh();
     } catch { ctx.status('Check your connection and refresh.'); }
-    finally { refreshing=false; }
+    finally { refreshing=false; if ((queueAfterLoad || latest>requested) && latest>ctx.revision) queue(); }
   };
   function queue() {
-    clearTimeout(timer);
-    timer=setTimeout(refresh,500+Math.random()*650);
+    // A sustained burst must not keep postponing a reader's first update.
+    if (timer != null || refreshing) return;
+    timer=setTimeout(()=>{timer=null;return refresh();},500+Math.random()*650);
   }
   function connect() {
     if (document.hidden || (socket && socket.readyState < 2)) return;
@@ -75,13 +87,14 @@ export function liveRoster(ctx,api,current) {
     socket = new WebSocket(url);
     socket.onmessage=({data})=>{
       const m=JSON.parse(data);
+      if (m.type==='signedOut') return clearSession();
       if (m.type!=='roster' || !Number.isSafeInteger(m.revision)) return;
       delay=1000;
       latest=Math.max(m.revision,latest);
       queue();
     };
     socket.onclose=event=>{
-      if (event.code===1008) return clearSession();
+      if (event.code===1008 || event.code===4001) return clearSession();
       clearTimeout(retry);
       retry=setTimeout(connect,delay+Math.random()*500);
       delay=Math.min(30000,delay*2);
@@ -89,6 +102,9 @@ export function liveRoster(ctx,api,current) {
   }
   ctx.checkRoster=()=>{ if (latest>ctx.revision) queue(); };
   document.addEventListener('focusout',ctx.checkRoster);
+  // Clearing selections, closing a row menu and returning from a subtab
+  // need not move focus. Resume queued updates when the view is idle.
+  document.addEventListener('click',ctx.checkRoster);
   document.addEventListener('visibilitychange',()=>{connect();queue();});
   document.addEventListener('close',queue,true);
   window.addEventListener('hashchange',queue);

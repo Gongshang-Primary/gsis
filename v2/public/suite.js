@@ -54,7 +54,9 @@ window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
 window.addEventListener('offline', () => status('Offline · changes are not saved'));
 window.addEventListener('online', () => status('Connected · check for changes'));
 async function start() {
-  const state = await api('state'),
+  const brief = roster && !location.search &&
+    ['', '#Home', '#Report', '#reportAbsence', '#report'].includes(location.hash);
+  const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
   let report, rebaseChoice;
@@ -74,6 +76,7 @@ async function start() {
       if (roster) ctx.rosterSaving = true;
       try {
         if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
+        if (ctx.brief) throw Error('Open the full timetable before saving changes.');
         const send = (revision,data) => api('save',{expectedActor:user.email,revision,data});
         let saved;
         try { saved = await send(ctx.revision,data); }
@@ -88,6 +91,7 @@ async function start() {
         ctx.data = saved.data;
         if (typeof saved.proofEnabled === 'boolean') ctx.proofEnabled = saved.proofEnabled;
         if (app === 'roster') {
+          ctx.rosterWarning = saved.warning || '';
           ctx.waDuties = saved.waDuties;
           ctx.exchange = saved.exchange;
           ctx.timetableAbsences = saved.timetableAbsences;
@@ -111,7 +115,7 @@ async function start() {
       }
     },
     mutate: async (_, change) => {
-      state.access = await api('members', {
+      ctx.state.access = await api('members', {
         ...change,
         expectedActor: user.email,
       });
@@ -127,6 +131,39 @@ async function start() {
   );
   let page;
   if (roster) {
+    let loading, navigation = 0;
+    // Share an in-flight read, but let only the last chosen page use it.
+    ctx.cancelRosterOpen = () => { navigation++; };
+    ctx.openRoster = async () => {
+      const target = ++navigation;
+      if (!ctx.brief) return true;
+      if (ctx.rosterSaving) { status('Wait for the current save.'); return false; }
+      try {
+        status('Loading timetable…');
+        const full = await (loading ??= api('state').finally(() => { loading = undefined; }));
+        if (target !== navigation) return false;
+        if (user.email!==full.user.email || user.role!==full.user.role) { clearSession(); return false; }
+        if (ctx.rosterSaving || full.revision<ctx.revision) {
+          status('Roster changed. Open the page again.');
+          return false;
+        }
+        Object.assign(ctx,{brief:false,absenceContacts:[],state:full},full);
+        return true;
+      } catch (e) {
+        if (target === navigation) status(e.message);
+        return false;
+      }
+    };
+    // A teacher may resume editing before the timetable finishes loading.
+    const keepForm = event => {
+      if (loading && event.target.closest('[data-absence-form]')) {
+        ctx.cancelRosterOpen();
+        status('Report Absence');
+      }
+    };
+    root.addEventListener('input', keepForm);
+    root.addEventListener('click', keepForm, true);
+    ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
@@ -155,7 +192,7 @@ async function start() {
       const members = document.querySelector('#users');
       members.hidden = user.role !== 'admin';
       members.textContent = access ? 'Back to Roster' : 'Users';
-      members.onclick = () => draw(!access);
+      members.onclick = async () => { if (await ctx.openRoster()) draw(!access); };
       if (access) {
         document.querySelector('#nav').replaceChildren(button('Home', () => draw()));
         document.querySelector('#rosterHome').onclick = () => draw();

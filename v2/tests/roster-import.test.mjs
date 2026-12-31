@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { baselineCommand, baselineRows, buildBaseline, checkImportDate, matchNames,
-  resolveTimetable } from '../public/roster-import.js';
+  baselineDates, baselineRangeCommand, buildBaselines, resolveTimetable } from '../public/roster-import.js';
 import { defaultPolicy } from '../public/suite-roster-engine.js';
 import { schedule } from '../public/suite-roster-policy.js';
 
@@ -136,4 +136,95 @@ test('Legacy parser rejects empty input, oversized files and unsupported binary 
   for (const n of [0,8000001])
     await assert.rejects(scripts.RosterConverter.parseFile(new ArrayBuffer(n)), /8 MB/);
   await assert.rejects(scripts.RosterConverter.parseFile(Uint8Array.of(0xd0,0xcf).buffer), /binary Excel/);
+});
+
+const last = '2099-01-16';
+function selection(first = 'odd', through = last) {
+  function filled(subject) {
+    const grid = week(subject);
+    grid.blocks[0].cells[10] = ['Music','2A','',''];
+    grid.blocks[1].cells[15] = ['PE','3A','Hall',''];
+    return grid;
+  }
+  const model = resolve(first === 'single'
+    ? {layoutMode:'single-week',timing,single:filled('Math')}
+    : {layoutMode:'odd-even',timing,odd:filled('Math'),even:filled('Art')});
+  return baselineDates(date,through,first).map(d => ({...d,rows:baselineRows(model,d.date,d.week)}));
+}
+
+test('range includes only weekdays and switches on Monday even for Friday starts and year boundaries', () => {
+  assert.deepEqual(baselineDates('2099-01-09','2099-01-12','even'),
+    [{date:'2099-01-09',week:'even'},{date:'2099-01-12',week:'odd'}]);
+  assert.deepEqual(baselineDates('2027-12-31','2028-01-03','odd'),
+    [{date:'2027-12-31',week:'odd'},{date:'2028-01-03',week:'even'}]);
+  assert.equal(baselineDates('2028-02-28','2028-03-01','single')[1].date,'2028-02-29');
+  assert.throws(() => baselineDates(date,last,''), /week/);
+  for (const invalid of ['2099-01-02','2099-01-10','2099-01-11','2099-01-19','2099-02-30',undefined])
+    assert.throws(() => baselineDates(date,invalid,'odd'));
+  assert.throws(() => baselineDates('2099-01-09','2099-01-19','single'));
+});
+
+test('a single chosen day retains the existing command and uses the same server checks', () => {
+  const input = baselineRangeCommand(selection('single',date),staffIds);
+  assert.deepEqual(input,command());
+  assert.deepEqual(buildBaselines(input,deploy,{}),[buildBaseline(input,deploy)]);
+  assert.throws(() => buildBaselines(input,deploy,{published:{[date]:[]}}),/unused date/);
+  assert.throws(() => buildBaselines({...input,through:last},deploy),/import/);
+  assert.throws(() => baselineRangeCommand([],staffIds),/weekday/);
+});
+
+test('ten days use one explicit mapping, fresh Deploy data, current recess and independent day records', () => {
+  const previous = {policy:defaultPolicy(),recess:{baseName:'Duty',activations:[]},days:{}};
+  previous.policy.layers[0].maxTotal = 7;
+  for (const first of ['single','odd','even']) {
+    const source = selection(first);
+    const input = baselineRangeCommand(source,staffIds);
+    assert.deepEqual(input.days.map(d => d.date),[5,6,7,8,9,12,13,14,15,16].map(n=>'2099-01-'+String(n).padStart(2,'0')));
+    assert.equal(input.days[0].week,first);
+    assert.equal(input.days[5].week,first === 'single' ? first : first === 'odd' ? 'even' : 'odd');
+    assert.doesNotMatch(JSON.stringify(input),/Different|teacherCount|source|cell|quota/);
+    const before = structuredClone({input,previous});
+    const result = buildBaselines(input,deploy,previous);
+    assert.deepEqual({input,previous},before);
+    assert.equal(result.length,10);
+    assert.deepEqual(result.map(d => d.lessons.length),[3,1,1,1,1,3,1,1,1,1]);
+    assert.equal(result[0].lessons[0].subject,first === 'even' ? 'Art' : 'Math');
+    assert.equal(result[5].lessons[0].subject,first === 'odd' ? 'Art' : 'Math');
+    for (const day of result) {
+      assert.equal(day.policy.layers[0].maxTotal,7);
+      assert.deepEqual(day.recess,previous.recess);
+      assert.deepEqual(day.staff.map(p=>p.name),['One','Two']);
+      assert.deepEqual(day.assignments,[]);
+    }
+    result[0].staff[0].name = 'Other';
+    result[0].recess.baseName = 'Other';
+    result[0].lessons[0].teachers[0] = 'Other';
+    assert.equal(result[1].staff[0].name,'One');
+    assert.equal(result[1].recess.baseName,'Duty');
+    assert.deepEqual({input,previous},before);
+  }
+});
+
+test('never save a partial range, silently skip a day, or accept a per day override', () => {
+  const valid = baselineRangeCommand(selection(),staffIds);
+  const used = valid.days[6].date;
+  for (const previous of [{days:{[used]:{}}},{published:{[used]:[]}},{archive:[{date:used}]},{runs:[{date:used}]}]) {
+    const before = structuredClone(previous);
+    assert.throws(() => buildBaselines(valid,deploy,previous),new RegExp(used));
+    assert.deepEqual(previous,before);
+  }
+  for (const change of [
+    x=>x.days.splice(4,1), x=>x.days.reverse(), x=>x.days.push(x.days[0]),
+    x=>x.days[5].date = x.days[4].date, x=>x.days[5].week='odd',
+    x=>x.days[8].staffIds=['teacher1'], x=>x.days[3].assignments=[],
+    x=>x.days.at(-1).lessons = [], x=>x.days.at(-1).lessons[0].teachers=['unknown'],
+    x=>x.days[5].lessons[0].periods='40', x=>x.through=date,
+    x=>x.staffIds=['teacher1','teacher1'], x=>x.days[0].quota=1, x=>x.policy={},
+  ]) {
+    const bad = structuredClone(valid);
+    change(bad);
+    const previous = {days:{}};
+    assert.throws(()=>buildBaselines(bad,deploy,previous));
+    assert.deepEqual(previous,{days:{}});
+  }
 });

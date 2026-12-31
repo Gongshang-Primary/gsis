@@ -1,4 +1,6 @@
-import { reportAbsence } from './roster-reports.mjs';
+import { manageExternal } from './roster-external.mjs';
+import { verifyCaps } from './roster-caps.mjs';
+import { reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, importBaseline } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
@@ -6,9 +8,9 @@ import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
-import { quotaInputs, validateQuotaSettings } from '../public/roster-quota.js';
+import { quotaInputs, validateQuotaSettings, openingCap } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
-import { readRoster, writeRoster } from './suite-roster-storage.mjs';
+import { readRoster, writeRoster, reportIndex, noticeRoster } from './suite-roster-storage.mjs';
 import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
@@ -113,7 +115,7 @@ export async function suiteFetch(request, env, app) {
   return response;
 }
 
-function rosterInputs(sql, state, user, profiles) {
+function rosterInputs(sql, state, user, profiles, brief=false) {
   const periodStarts = preferences(sql).timing.periodStarts;
   const authorised =
     user.role === 'admin' ||
@@ -129,7 +131,7 @@ function rosterInputs(sql, state, user, profiles) {
     .filter(({ email }) => /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(email))
     .map(({ id, name, email }) => ({ name, email, ...(rosterIds.has(id) ? { id } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (!authorised) return { absenceContacts, periodStarts };
+  if (!authorised || brief) return { absenceContacts, periodStarts };
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
   const inputs = quotaInputs(plan);
@@ -152,11 +154,35 @@ function rosterInputs(sql, state, user, profiles) {
       planName: plan?.name || '',
       revision: plan?.revision,
     },
-    staff: inputs.staff.map(({ id, name }) => ({ id, ttbName: name })),
+    staff: inputs.staff.map(row => ({
+      id:row.id, ttbName:row.name, group:row.employment === 'Full time' ? 'EO' : row.employment,
+      ...openingCap(row),
+    })),
     adHocContacts: profiles
       .filter(({ id }) => verified(id))
       .map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+// Home and Report Absence do not need the historical plans, audit logs,
+// staff directory IDs, publications or notification credentials.
+function rosterStart(sql, user, revision) {
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const {onDuty,absenceCalendar,absenceTypes}=reportIndex(sql).data;
+  const day=noticeRoster(sql,today,today);
+  const profiles=contacts(sql);
+  const visible=roster.view({onDuty,absenceCalendar,absenceTypes},user);
+  const {lessons=[]}=day.days?.[today] || {};
+  const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
+  return {
+    brief:true, user, revision, exchange:{},
+    data:{onDuty:visible.onDuty, absenceCalendar:visible.absenceCalendar, absenceTypes:visible.absenceTypes},
+    ...rosterInputs(sql,{onDuty},user,profiles,true),
+    rosterSummary:roster.dashboard(day,user),
+    rosterInbox:rosterInbox(sql,user.role,user.email,day),
+    waDuties:ownDuties(sql,day,user.email,profiles),
+    timetable:manager && lessons.length ? (lessons.some(l=>l.suspended) ? 'Suspended' : 'Regular') : '',
   };
 }
 
@@ -199,6 +225,7 @@ export class Suite {
     sql.exec(
       'CREATE TABLE IF NOT EXISTS suite_history(module TEXT,revision INTEGER,actor TEXT,at INTEGER,action TEXT)',
     );
+    sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
   run(app, action, user, body) {
     const directory = this.members.get(app),
@@ -214,10 +241,18 @@ export class Suite {
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
+    if (app === 'roster' && action === 'start' && !body)
+      return rosterStart(this.sql,user,revision);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
     if (app === 'roster' && action === 'report' && body)
       return reportAbsence(this.sql, user, body, revision);
+    if (app === 'roster' && action === 'updates' && body) {
+      // Only a consecutive sequence of report receipts permits a partial
+      // refresh. A changed timetable, publication or duty list requires state.
+      return reportsOnly(this.sql,body.revision,revision)
+        ? reportChanges(this.sql,user,revision) : this.run(app,body.brief===true?'start':'state',user);
+    }
     const stored = app === 'roster' ? readRoster(this.sql, action === 'state' ? user : null) : null;
     const previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts)
       : doc ? JSON.parse(doc.data) : {};
@@ -230,8 +265,7 @@ export class Suite {
         throw new Problem('Editing is restricted.', 403);
       if (body.revision !== revision && !(app === 'roster' &&
           body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
-          Number.isSafeInteger(body.revision) && body.revision >= 0 && body.revision < revision &&
-          [...this.sql.exec("SELECT count(*) AS n FROM suite_history WHERE module='roster' AND revision>? AND revision<=? AND action IN ('Report absence','Edit report','Cancel report')", body.revision,revision)][0].n === revision-body.revision))
+          reportsOnly(this.sql,body.revision,revision)))
         throw new Problem('Another user saved changes. Refresh before retrying.', 409);
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
@@ -289,6 +323,7 @@ export class Suite {
             if (!previous.allocationDrive?.[id] && !available.has(id))
               throw new Problem('Only staff visible allocation logs can be shared.');
         }
+        verifyCaps(this.sql, previous, data, user);
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts);
         writeRoster(this.sql, data, stored);
@@ -310,7 +345,9 @@ export class Suite {
         email,
         Date.now(),
         app === 'roster' && body.data.importBaseline
-          ? 'Imported aSc timetable ' + body.data.importBaseline.date + ' · ' + body.data.importBaseline.week
+          ? 'Imported aSc timetable ' + body.data.importBaseline.date +
+            (body.data.importBaseline.through ? ' to ' + body.data.importBaseline.through : '') +
+            ' · ' + body.data.importBaseline.week
         : app === 'roster' && body.data.confirmRelief
           ? 'Confirmed timetable absence ' + body.data.confirmRelief.date + ' · ' +
             body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
@@ -402,6 +439,8 @@ export async function suiteRequest(school, request, identity, app, action) {
       return fail('Reload Calendar to use Helper sync.', 409);
     if (apps[app] === equipment && action !== 'members')
       return json(await equipmentRequest(school, app, action, user, body, sessionId));
+    if (app === 'roster' && action === 'duty-link' && body)
+      return json(await manageExternal(school,user,body,sessionId));
     if (app === 'roster' && action === 'whatsapp' && body) {
       const result = await whatsapp(school, user, body);
       return result instanceof Response ? result : json(result);
@@ -413,15 +452,23 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);
     }
-    if (app === 'roster' && ['report','save'].includes(action))
-      school.rosterChanged?.(result.revision);
-    if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
-    if (action === 'save' && ['venues','roster'].includes(app)) await school.scheduleExpiry();
-    if (app === 'roster' && action === 'report' && result.revision === 1) {
-      // Calendar-only reports need no alarm until a timetable is saved.
-      // Do not turn a committed receipt into a failed HTTP response.
-      try { await school.scheduleExpiry(); } catch { console.error('Roster alarm setup pending'); }
+    if (app === 'roster' && (action === 'save' || (action === 'report' && result[reportAudience]))) {
+      // The commit has already succeeded. Background work cannot undo it.
+      const warnings=[];
+      try { school.rosterChanged?.(result.revision,result[reportAudience]); }
+      catch { warnings.push('Refresh to check live changes.'); }
+      if (action==='save' || result.revision===1) {
+        try { await school.scheduleExpiry(); }
+        catch {
+          warnings.push('Alarm setup pending. Check System Health.');
+          school.ctx.waitUntil?.(Promise.resolve().then(()=>school.scheduleExpiry())
+            .catch(()=>console.error('Roster alarm retry failed.')));
+        }
+      }
+      if (warnings.length) result.warning=warnings.join(' ');
     }
+    if (action === 'save' && app === 'calendar') school.calendarChanged(result.revision);
+    if (action === 'save' && app === 'venues') await school.scheduleExpiry();
     return json(result);
   } catch (e) {
     return e instanceof Problem

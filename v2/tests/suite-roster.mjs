@@ -23,6 +23,8 @@ const teacher = (id, attrs = {}) => ({
   available: '0-16',
   quota: '6',
   annual: '50',
+  // These layer tests include an eligible UT with six weekly periods left.
+  ...(attrs.group==='UT' ? {employmentCapRequired:true,actualWeeklyCap:24,actualWeeklyOccupied:18} : {}),
   ...attrs,
 });
 const lesson = (id, person, n, subject = 'EL') => ({

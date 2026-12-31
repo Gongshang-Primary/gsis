@@ -1,3 +1,4 @@
+import { externalAsset, rejectExternal, externalApi } from './roster-external.mjs';
 import { eveningAlarm, eveningSweep } from './lord-evening.mjs';
 import { assetPaths, reliefAsset, rejectInvalid, reliefApi } from './lord-entry.mjs';
 import { nextLordAlarm, dispatchLord, notifyEvening } from './lord-dispatch.mjs';
@@ -43,6 +44,10 @@ const workspaceAssets = new Map([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (['/v2/roster/external','/v2/roster/roster-external.js'].includes(url.pathname))
+      return externalAsset(env,request);
+    if (url.pathname === '/v2/roster/api/external')
+      return rejectExternal(request) || schoolStore(env).fetch(request);
     if (url.pathname === '/v2/lord/api/adhoc')
       return rejectInvalid(request) || schoolStore(env).fetch(request);
     const reliefPath = assetPaths.get(url.pathname);
@@ -257,6 +262,7 @@ export class School extends DurableObject {
     return inboxAlert(this, event);
   }
   async fetch(request) {
+    if (new URL(request.url).pathname === '/v2/roster/api/external') return externalApi(this,request);
     if (new URL(request.url).pathname === '/v2/lord/api/adhoc') return reliefApi(this,request);
     if (new URL(request.url).pathname === '/v2/roster/api/whatsapp/webhook') {
       const response = await webhook(this, request);
@@ -429,29 +435,33 @@ export class School extends DurableObject {
 
   // One short burst produces one fanout even when every report has
   // a separate receipt. Reconnecting clients read the committed revision.
-  rosterChanged(revision) {
+  rosterChanged(revision, audience) {
     const pending = this.rosterRevision;
+    if (pending === undefined || !audience) this.rosterAudience = audience;
+    else if (this.rosterAudience) for (const email of audience) this.rosterAudience.add(email);
     this.rosterRevision = Math.max(revision, pending ?? 0);
     if (pending !== undefined) return;
     this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve,250)).then(() => {
       const latest = this.rosterRevision;
       this.rosterRevision = undefined;
-      this.suiteChanged('roster',latest);
+      const targets=this.rosterAudience;
+      this.rosterAudience=undefined;
+      this.suiteChanged('roster',latest,targets);
     }));
   }
   // Calendar and Roster receive revision numbers only. The normal authenticated
   // state request applies each reader's publication and role restrictions.
   calendarChanged(revision) { this.suiteChanged('calendar', revision); }
-  suiteChanged(app, revision) {
+  suiteChanged(app, revision, audience) {
     for (const ws of this.ctx.getWebSockets(app)) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       try {
         const session = ws.deserializeAttachment();
-        if (
-          !this.activeSocket(session) ||
-          (session.sessionId && this.lookupSession(session.sessionId, app)?.email !== session.email)
-        )
+        const current = session.sessionId ? this.lookupSession(session.sessionId,app) : session;
+        if (!this.activeSocket(session) || current?.email !== session.email)
           ws.close(1008, 'Session expired');
+        else if (audience && !audience.has(session.email) &&
+          !['admin','power'].includes(current.role || this.entryRole(session.email,app))) continue;
         else ws.send(JSON.stringify({ type: app, revision }));
       } catch {
         ws.close(1011, 'Connection lost');
@@ -575,8 +585,9 @@ export class School extends DurableObject {
   }
 
   webSocketClose(ws, code, reason) {
+    const locked = ws.deserializeAttachment()?.lock;
     if (ws.readyState === WebSocket.OPEN) ws.close(code, reason);
-    this.sendLocks();
+    if (locked) this.sendLocks();
   }
 
   webSocketError(ws) {

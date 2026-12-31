@@ -1,6 +1,5 @@
-import { buildBaseline, checkImportDate } from '../public/roster-import.js';
+import { buildBaselines } from '../public/roster-import.js';
 import { quotaInputs } from '../public/roster-quota.js';
-import { schedule } from '../public/suite-roster-policy.js';
 import { Problem } from './classes.mjs';
 import { nextDraftAlarm } from './suite-roster-scheduler.mjs';
 
@@ -12,16 +11,14 @@ export function importBaseline(sql, previous, user, command) {
   administrator(user);
   if (Object.keys(command).length !== 2 || !Object.hasOwn(command,'deployRevision'))
     throw new Problem('Review the published plan first.');
-  const {date} = command.importBaseline || {};
-  checkImportDate(previous,date);
   const [publication] = sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
   const plan = publication && JSON.parse(publication.data);
   if (!plan || (plan.revision ?? null) !== command.deployRevision)
     throw new Problem('Deploy changed. Reload the timetable and check the staff links.',409);
-  const day = buildBaseline(command.importBaseline, quotaInputs(plan).staff, previous.policy);
-  if (previous.recess) day.recess = previous.recess;
-  schedule(day);
-  return {...previous, days:{...previous.days,[date]:day}};
+  const batch = buildBaselines(command.importBaseline, quotaInputs(plan).staff, previous);
+  const days = {...previous.days};
+  for (const day of batch) days[day.date] = day;
+  return {...previous, days};
 }
 
 // Only aggregate counts and scheduling evidence leave this endpoint.

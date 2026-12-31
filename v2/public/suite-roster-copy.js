@@ -1,6 +1,6 @@
 import { el, modal } from './ui.js';
 import { pick, plusDays } from './suite-calendar-ui.js';
-import { requireThat, schedule } from './suite-roster-policy.js';
+import { publishedCounts, requireThat, schedule } from './suite-roster-policy.js';
 const monday = (date) => plusDays(date, -((new Date(date).getUTCDay() + 6) % 7));
 const known = (value) => value !== '' && value != null;
 const isBase = (p) => p.group !== 'Daily ad hoc';
@@ -18,14 +18,12 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
   for (const [key, rows] of Object.entries(data.published || {})) {
     if (key < date || key >= target.date) continue;
     publications++;
-    for (const row of rows) {
-      if (!row.cover || row.charge === 0) continue;
-      if (!row.coverStaffId) {
-        unknown++;
-        continue;
-      }
-      credits.set(row.coverStaffId, (credits.get(row.coverStaffId) || 0) + 1);
+    const counts = publishedCounts(rows);
+    if (!counts) {
+      unknown++;
+      continue;
     }
+    for (const [id, count] of Object.entries(counts)) credits.set(id, (credits.get(id) || 0) + count);
   }
   const sameYear = date.slice(0, 4) === target.date.slice(0, 4);
   const sameWeek = sameYear && monday(date) === monday(target.date);
@@ -35,9 +33,16 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
   const day = structuredClone(target);
   day.staff = base.map((p) => {
     const count = credits.get(p.id) || 0;
+    const carry = weekly && canWeekly && known(p.quota);
+    const capped = p.group === 'UT' || p.employmentCapRequired || p.actualWeeklyCap != null;
     return {
       ...p,
-      quota: weekly && canWeekly && known(p.quota) ? String(Math.max(0, Number(p.quota) - count)) : '',
+      quota: carry ? String(Math.max(0, Number(p.quota) - count)) : '',
+      ...(capped ? {
+        employmentCapRequired: true,
+        actualWeeklyOccupied: carry && Number.isFinite(p.actualWeeklyOccupied) && p.actualWeeklyOccupied >= 0
+          ? p.actualWeeklyOccupied + count : null,
+      } : {}),
       given: annual && canAnnual && known(p.given) ? String(Number(p.given) + count) : '',
       entitlement: annual && canAnnual ? (p.entitlement ?? '') : '',
       annual: '',
@@ -125,11 +130,13 @@ export function copyDialog(data, day, save, completeHistory = true) {
               ? 'New week. Enter fresh weekly R.'
               : '',
           result.unknown
-            ? result.unknown + ' published assignments lack staff IDs. Carry forward is unavailable.'
+            ? 'Check published IDs and periods on ' + result.unknown + ' dates. Carry forward is unavailable.'
             : '',
         ]
           .filter(Boolean)
           .join(' ');
+    if (rows.some(p => p.employmentCapRequired && (p.actualWeeklyCap == null || p.actualWeeklyOccupied == null)))
+      info.textContent += ' Use Apply R to verify weekly caps before auto relief.';
     const table = el('table', null, 'sheet-grid');
     const head = table.createTHead().insertRow();
     for (const label of [

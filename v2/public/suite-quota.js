@@ -1,12 +1,13 @@
 import { button, el, modal } from './ui.js';
 import { plusDays } from './suite-calendar-ui.js';
-import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas } from './roster-quota.js';
+import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas, openingCap } from './roster-quota.js';
 import { groups } from './suite-roster-policy.js';
 
 const round = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : '');
 const known = (v) => v !== null && v !== undefined && v !== '';
 const key = (v) => v.trim().toLowerCase();
 const stat = (label, value) => el('span', label + ' ' + (known(value) ? value : 'Unavailable'));
+const capFields = ['employmentCapRequired', 'actualWeeklyCap', 'actualWeeklyOccupied'];
 
 export function quotaPreview(rows, day, history, { add = false, overwrite = false } = {}) {
   const target = structuredClone(day),
@@ -41,27 +42,33 @@ export function quotaPreview(rows, day, history, { add = false, overwrite = fals
       status: '',
     };
     entries.push(entry);
-    if (!Number.isFinite(r.quota)) {
-      entry.status = r.reason || 'Unavailable';
-      continue;
-    }
-    if (unknown) {
-      entry.status = 'Missing publication IDs';
-      continue;
-    }
     if (person?.group === 'Daily ad hoc' || person?.group === 'Excluded' || person?.baseline === false) {
       entry.status = 'Outside baseline';
+      continue;
+    }
+    // Preserve manually entered R, but never let it override the employment cap.
+    const cap = openingCap(r, unknown ? null : count);
+    const capChange = person && capFields.some(k => person[k] !== cap[k]);
+    if (capChange) {
+      for (const k of capFields) delete person[k];
+      Object.assign(person, cap);
+    }
+    const missingCap = (cap.employmentCapRequired || person?.group === 'UT') && cap.actualWeeklyOccupied == null;
+    if (unknown || !Number.isFinite(r.quota) || missingCap) {
+      entry.status = unknown ? 'Check published IDs and periods' : r.reason || 'Check cap in Deploy';
+      if (capChange) {
+        entry.status += ' · reset cap';
+        changes++;
+      }
       continue;
     }
     const value = String(Math.max(0, r.quota - count));
     entry.opening = value;
     if (person) {
-      if (known(person.quota) && Number(person.quota) === Number(value)) {
-        entry.status = 'Unchanged';
-        continue;
-      }
-      if (known(person.quota) && !overwrite) {
-        entry.status = 'Preserve existing';
+      const sameQuota = known(person.quota) && Number(person.quota) === Number(value);
+      if (sameQuota || (known(person.quota) && !overwrite)) {
+        entry.status = capChange ? 'Keep R · update cap' : sameQuota ? 'Unchanged' : 'Preserve existing';
+        if (capChange) changes++;
         continue;
       }
       entry.status = known(person.quota) ? 'Replace' : 'Set R';
@@ -83,6 +90,7 @@ export function quotaPreview(rows, day, history, { add = false, overwrite = fals
         id: r.id,
         name: r.name,
         group,
+        ...cap,
         baseline: true,
         available: '',
         quota: value,
@@ -104,7 +112,7 @@ function preview(rows, day, inputs, save) {
   const m = modal('Apply R · ' + day.date, true);
   const notice = el(
     'p',
-    'Weekly R less published cover since Monday. Combined classes cost zero R. Today’s duties count separately. Set availability for new staff.',
+    'Weekly R less published cover since Monday. Combined classes cost zero R. Today’s duties count separately. Caps refresh even when you keep R. Set availability for new staff.',
   );
   const options = el('div', null, 'roster-copy-options');
   function choice(label) {
@@ -131,7 +139,7 @@ function preview(rows, day, inputs, save) {
   function draw() {
     const result = current();
     summary.textContent = result.unknown
-      ? 'Missing staff IDs in an earlier publication. Review weekly R manually.'
+      ? 'Check published IDs and periods. R stays unchanged. Unverified workload blocks auto relief for capped staff.'
       : result.changes + ' staff records will change.';
     const sheet = el('table', null, 'sheet-grid');
     const head = sheet.createTHead().insertRow();

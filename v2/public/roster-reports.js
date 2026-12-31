@@ -7,9 +7,11 @@ export function reporter(ctx, api) {
     const signature = JSON.stringify(absenceEntry);
     let request = pending.get(signature);
     if (!request) {
+      const rows = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
       request = {
         requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: ctx.user.email,
-        absenceEntry, before: ctx.data.absenceCalendar?.find(r => r.id === absenceEntry.id),
+        absenceEntry, before: absenceEntry.ids
+          ? absenceEntry.ids.map(id => rows.get(id)) : rows.get(absenceEntry.id),
       };
       pending.set(signature, request);
     }
@@ -29,6 +31,7 @@ export function reporter(ctx, api) {
         if (result.revision === ctx.revision + 1 && result.applied === result.revision)
           ctx.revision = result.revision;
       }
+      if (result.warning) ctx.rosterWarning=result.warning;
       ctx.status('Saved · receipt ' + result.applied);
     } catch (e) {
       if (e.status && e.status < 500) pending.delete(signature);

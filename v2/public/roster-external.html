@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>My relief duties · GSiS</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f4f7f8; color: #18364a; font: 1rem/1.5 system-ui, sans-serif }
+    header { background: #12334b; color: white; padding: .9rem 1.2rem; font-weight: 700 }
+    main { max-width: 34rem; margin: 2rem auto; padding: 0 1.2rem }
+    h1 { line-height: 1.2; font-size: 1.7rem; margin-bottom: .6rem }
+    p { margin: .5rem 0 1.2rem }
+    label { display: block; font-weight: 650 }
+    input, button { width: 100%; padding: .8rem; border: 1px solid #8098a8; border-radius: .45rem; font: inherit }
+    input { display: block; margin: .35rem 0 1rem }
+    button { color: white; background: #006b68; font-weight: 650; cursor: pointer; border-color: #006b68 }
+    button:disabled { cursor: wait; opacity: .7 }
+    :focus-visible { outline: 3px solid #cb7500; outline-offset: 3px }
+    ul { padding: 0; list-style: none }
+    li { display: grid; grid-template-columns: 3.4rem auto; align-items: center; gap: .75rem;
+      padding: .9rem; background: white; border-bottom: 1px solid #c9d5db; overflow-wrap: anywhere }
+    li strong { padding: .35rem; background: #e0f1ee; color: #015b58; border-radius: .3rem; text-align: center }
+    [role=status] { margin-top: 1rem; font-weight: 600 }
+    small { display: block; margin-top: 2rem; color: #445e70 }
+  </style>
+  <script src="/v2/roster/roster-external.js" defer></script>
+</head>
+<body>
+  <header>GSiS · Roster</header>
+  <main>
+    <h1>My relief duties</h1>
+    <form hidden autocomplete="off">
+      <p>Enter the mobile number you gave the school for today’s relief duty.</p>
+      <label>Mobile number
+        <input id="mobile" type="tel" inputmode="tel" maxlength="20" required autocomplete="off">
+      </label>
+      <button>View my duties</button>
+    </form>
+    <section hidden>
+      <p id="date"></p>
+      <ul></ul>
+      <button id="ack">Acknowledge my duties</button>
+    </section>
+    <p role="status" aria-live="polite">Opening private link…</p>
+    <small>Keep this link private. It expires at midnight Singapore time. Close this page when you finish.</small>
+  </main>
+</body>
+</html>

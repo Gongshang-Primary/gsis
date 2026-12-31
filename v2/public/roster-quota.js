@@ -15,6 +15,21 @@ const record = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const isPD = (subject) => code(subject) === 'PD' || subject.id === 'da7a0002-0000-4000-8000-000000000030';
 const budgetMatch = /^(4\/5|PTES|FAJT|CAJT)$/;
 
+// A Deploy cap is separate from weekly R. The baseline alone cannot prove
+// how many periods have already been covered when a teacher joins the day.
+export function openingCap(row, given = null) {
+  const cap = row.cap ?? row.actualWeeklyCap;
+  const ut = row.employment === 'UT' || row.group === 'UT' || row.employmentTags?.includes('UT');
+  if (!ut && !row.employmentCapRequired && cap == null) return {};
+  const verified = nonnegative(cap) && !row.reason && nonnegative(row.capWorkload) &&
+    Number.isSafeInteger(given) && given >= 0;
+  return {
+    employmentCapRequired: true,
+    actualWeeklyCap: nonnegative(cap) ? cap : null,
+    actualWeeklyOccupied: verified ? row.capWorkload + given : null,
+  };
+}
+
 export function defaultQuotaSettings() {
   return {
     weeklyPeriods: 84,
@@ -319,6 +334,7 @@ export function calculateQuotas(inputs, settings = defaultQuotaSettings()) {
       (cap == null
         ? ''
         : ' Cap headroom = max(0, ' + cap + ' − ' + capWorkload + ') = ' + capHeadroom + '.') +
+      (tags.has('UT') && cap == null ? ' Missing UT cap in Deploy. Auto relief is unavailable.' : '') +
       ' Weekly R = ' +
       quota +
       '.';

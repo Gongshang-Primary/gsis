@@ -1,3 +1,5 @@
+import { dutyLink } from './roster-link.js';
+import { openingCap } from './roster-quota.js';
 import { updateChoice, dutyEditor, openingBalances, statistics, availability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
@@ -442,6 +444,7 @@ export function mount(root, ctx) {
       (r) =>
         actions(
           button('Edit', () => open(day[kind].find((x) => x.id === r.id))),
+          !offline && adhoc && canPublish() && dutyLink(ctx,date,r),
           !offline && kind === 'absences'
             ? releaseButton(ctx, date, r.id, render)
             : button('Delete', () =>
@@ -547,6 +550,7 @@ export function mount(root, ctx) {
                     id: t.id,
                     name: t.ttbName,
                     group: groups.includes(t.group) ? t.group : 'EO',
+                    ...openingCap(t),
                     available: '',
                     quota: '',
                     annual: '',
@@ -630,10 +634,13 @@ export function mount(root, ctx) {
         (viewer ? '' : ' · Enter cover under Relief periods.'),
     );
   }
-  let warningTimer;
+  let warningTimer, warningCache;
   function rosterWarnings() {
     clearTimeout(warningTimer);
-    if (offline || !(admin || power || canPublish(today()))) return;
+    if (offline || !(admin || power || canPublish(today()))) {
+      warningCache = undefined;
+      return;
+    }
     if (ctx.rosterSummary?.[date]?.missingDuty) {
       const missing = el('div', null, 'ops-warning');
       missing.append(el('strong', 'No SMC scheduled for ' + date + '. '));
@@ -645,6 +652,12 @@ export function mount(root, ctx) {
     alert.setAttribute('role', 'status');
     alert.hidden = true;
     ui.tools.before(alert);
+    const published = ctx.rosterSummary[today()].published;
+    // A report burst can redraw this screen many times per minute. Share the
+    // in-flight read and keep the poll deadline independent of those redraws.
+    if (warningCache?.date !== today() || warningCache.published !== published)
+      warningCache = {date:today(),published,next:published ? 0 : Date.now()+60000};
+    const cache = warningCache;
     async function refreshWarnings() {
       if (!alert.isConnected || destroyed) return;
       try {
@@ -652,9 +665,16 @@ export function mount(root, ctx) {
           warningTimer = setTimeout(refreshWarnings, 60000);
           return;
         }
-        const result = await ctx.whatsapp('rosterWarnings');
+        if (!cache.loading && Date.now() >= cache.next) {
+          cache.next = Date.now() + 60000;
+          cache.result = null;
+          cache.loading = Promise.resolve(ctx.whatsapp('rosterWarnings'))
+            .then(result => { cache.result = result; })
+            .finally(() => { cache.loading = null; });
+        }
+        if (cache.loading) await cache.loading;
         if (!alert.isConnected || destroyed) return;
-        const pending = result.date === today() ? result.pending : [];
+        const pending = cache.result?.date === today() ? cache.result.pending : [];
         alert.hidden = !pending.length;
         alert.replaceChildren();
         if (pending.length) {
@@ -669,12 +689,10 @@ export function mount(root, ctx) {
         alert.hidden = true;
         if ([401, 403].includes(error.status)) return;
       }
-      if (alert.isConnected && !destroyed) warningTimer = setTimeout(refreshWarnings, 60000);
+      if (alert.isConnected && !destroyed)
+        warningTimer = setTimeout(refreshWarnings, Math.max(1000, cache.next - Date.now()));
     }
-    // Avoid a network request on every page change when no roster is visible.
-    // Still pick up publication by another officer while this screen stays open.
-    if (ctx.rosterSummary[today()].published) refreshWarnings();
-    else warningTimer = setTimeout(refreshWarnings, 60000);
+    refreshWarnings();
   }
   function personalDuties(day) {
     const duty = ctx.waDuties?.[day];
@@ -794,14 +812,20 @@ export function mount(root, ctx) {
       ctx.status(error.message);
     }
   }
-  function navigate() {
+  async function navigate() {
+    ctx.cancelRosterOpen?.();
+    if (ctx.brief && (!(await ctx.openRoster()) || destroyed)) return;
     const priorDate = new URLSearchParams(location.search).get('date');
     if (priorDate && /^20\d\d-\d\d-\d\d$/.test(priorDate) && Number.isFinite(Date.parse(priorDate)))
       date = priorDate;
     tab = initialPage(location, ctx, date, coverState);
     render();
   }
-  function go(key) {
+  async function go(key) {
+    ctx.cancelRosterOpen?.();
+    const needsFull = key !== 'Report' && (key !== 'Home' || date !== today());
+    if (ctx.brief && needsFull &&
+        (!(await ctx.openRoster()) || destroyed)) return;
     if (key === 'Download') return downloadStapler(ctx, dayAt(), canPublish());
     if (key === 'Settings')
       return editSetting(
@@ -819,7 +843,9 @@ export function mount(root, ctx) {
     render();
     window.scrollTo(0, 0);
   }
-  function changeDate(value, draft) {
+  async function changeDate(value, draft) {
+    ctx.cancelRosterOpen?.();
+    if (ctx.brief && tab!=='Report' && (!(await ctx.openRoster()) || destroyed)) return;
     date = value;
     if (!offline) {
       const address = new URL(location.href);
@@ -830,6 +856,7 @@ export function mount(root, ctx) {
     }
     render(draft);
   }
+  let reportView = {};
   function render(draft = {}) {
     ctx.checkRoster?.();
     const viewer = !canPublish();
@@ -869,12 +896,16 @@ export function mount(root, ctx) {
     }
     ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, draft)));
     rosterWarnings();
+    if (ctx.rosterWarning) ui.tools.before(el('p','Saved. ' + ctx.rosterWarning,'ops-warning'));
+    if (reportView.tab !== tab || reportView.date !== date)
+      reportView = {tab,date,until:date};
     if (tab === 'Home') {
       personalDuties(date);
       return home(ui, ctx, items, go, date, day, !viewer);
     }
     if (!offline && ['Report', 'Mine', 'Absences'].includes(tab)) {
-      absenceCalendar(ctx, ui, date, changeDate, tab, date, draft);
+      if (tab === 'Absences' && draft.until) reportView.until = draft.until;
+      absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
       if (tab === 'Mine') myReleases(ctx, ui, render);
       return;
     }
@@ -1279,7 +1310,7 @@ export function mount(root, ctx) {
                 'Publish relief',
                 'Show the current assignments for ' +
                   date +
-                  ' and its allocation log, including editor names and reasons, to school staff? Shared files remain accessible after hiding the roster.',
+                  ' and its allocation log, including editor names and reasons, to school staff? Enabled WhatsApp alerts may be queued. Shared files remain accessible after hiding the roster.',
                 'Publish',
                 () => save(day, null, true),
               ),
@@ -1319,9 +1350,13 @@ export function mount(root, ctx) {
   if (!offline) window.addEventListener('hashchange', navigate);
   render();
   return {
-    canRefresh: () => !syncing && ['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab),
+    showingReports: () => ['Mine','Absences'].includes(tab),
+    canRefresh: () => !syncing && !ui.reportsBusy?.() &&
+      !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
+      ['Home','Duties','Updates','Relief','Class view','Mine','Absences'].includes(tab),
     refresh: render,
     destroy() {
+      ctx.cancelRosterOpen?.();
       root.classList.remove('roster-online');
       window.removeEventListener('hashchange', navigate);
       destroyed = true;

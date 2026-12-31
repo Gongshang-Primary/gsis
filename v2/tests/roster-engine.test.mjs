@@ -247,3 +247,72 @@ test('Published automatic choice is retained with its metadata and No relief sur
   assert.deepEqual(after.assignments,[published]);
   assert.deepEqual(display(after).map(row=>row.origin),['automatic','No relief']);
 });
+
+function splitLesson(subject = 'FORM', count = 2) {
+  const day = dayPlan();
+  for (const member of day.staff) member.quota = 8;
+  day.lessons = periodRange(count).map(n => ({
+    id:'row' + n, className:'1R', subject, venue:'Hall', periods:String(n), teachers:['A'],
+  }));
+  day.absences = [{id:'absent', staff:'A', periods:'1-' + count}];
+  return day;
+}
+
+test('AL06 contiguous FORM and PAL cells use one teacher regardless of row IDs or row order', () => {
+  for (const [subject, count] of [['FORM', 2], ['PAL', 3], ['Science', 2]]) {
+    for (const policy of [defaultPolicy(), capacity()]) {
+      const split = splitLesson(subject, count);
+      split.policy = policy;
+      if (subject === 'Science') for (const layer of policy.layers) layer.continuity.SCIENCE = count;
+      split.lessons.reverse();
+      const single = structuredClone(split);
+      single.lessons = [{...split.lessons[0], periods:'1-' + count}];
+      const plan = day => display(run(day,'run','auto','06:00').day).map(row => row.coverStaffId);
+      assert.deepEqual(plan(split), plan(single));
+      assert.equal(new Set(plan(split)).size, 1);
+      assert.ok(plan(split)[0]);
+      const demands = schedule(split).demands;
+      assert.deepEqual(demands.map(d => d.lessonId), periodRange(count).map(n => 'row' + n));
+      assert.equal(new Set(demands.map(blockKey)).size, 1);
+    }
+  }
+});
+
+test('AL06 separate rows cannot bypass a fixed anchor, quota or atomic block validation', () => {
+  const day = splitLesson();
+  const [one, two] = schedule(day).demands;
+  day.assignments = [{demandId:one.id, staffId:'C', origin:'manual'}];
+  assert.deepEqual(display(run(day,'run','auto','06:00').day).map(row => row.coverStaffId), ['C','C']);
+  day.staff[2].quota = 1;
+  const anchored = runEngine(schedule(day), day.policy);
+  assert.deepEqual(anchored.unresolved.map(row => row.demandId), [two.id]);
+  day.assignments = [];
+  day.staff[1].quota = 1;
+  assert.equal(runEngine(schedule(day), day.policy).unresolved.length, 2);
+  day.staff[1].quota = day.staff[2].quota = 8;
+  const snapshot = schedule(day);
+  const bad = runEngine(snapshot, day.policy);
+  bad.assignments[1].staffId = 'C';
+  assert.throws(() => runEngine(snapshot, day.policy, {}, () => bad), /split a continuous block/);
+});
+
+test('AL06 source continuity stops at a gap or change of room, class, subject, teacher or shared roster', () => {
+  const away = [{staffId:'A', periods:[1,2,3]}, {staffId:'B', periods:[1,2,3]}];
+  const first = {id:'first',lessonId:'row1',period:1,subject:'FORM',classId:'1R',venueId:'Hall',staffIds:['A']};
+  const second = {...first,id:'second',lessonId:'row2',period:2};
+  const keys = (a,b) => deriveDemands([a,b],away).map(blockKey);
+  for (const change of [{period:3}, {venueId:'Field'}, {classId:'1S'}, {groupId:'TG2'}, {subject:'PAL'},
+    {staffIds:['B']}, {staffIds:['A','B']}, {sharedGroupId:'G3'}])
+    assert.equal(new Set(keys(first,{...second,...change})).size,2);
+  assert.equal(new Set(keys({...first,staffIds:['A','B']},{...second,staffIds:['B','A']})).size,1);
+  const partner = (lesson, classId = '1S') =>
+    ({...lesson, id:'partner' + lesson.period, classId, staffIds:['B']});
+  const shared = [first, partner(first), partner(second), second];
+  assert.equal(new Set(deriveDemands(shared, away).map(blockKey)).size, 1);
+  shared[2] = partner(second, '2A');
+  assert.equal(new Set(deriveDemands(shared, away).map(blockKey)).size, 2);
+  const day = splitLesson('PAL', 3);
+  day.absences[0].periods = '2-3';
+  const result = run(day,'run','auto','06:00');
+  assert.deepEqual(display(result.day).map(row => row.coverStaffId), ['B','B']);
+});

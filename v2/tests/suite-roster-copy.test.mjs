@@ -14,12 +14,12 @@ function fixture() {
   src.lessons = [{ id: 'l', subject: 'EL', className: '1G', teachers: ['a'], periods: '3', suspended: true }];
   src.absences = [{ staff: 'a', periods: '3' }];
   src.assignments = [{ demandId: 'draft', staffId: 'c' }];
-  const row = { cover: 'Old Name', coverStaffId: 'a' };
+  const row = { cover: 'Old Name', coverStaffId: 'a', period: 1 };
   return {
     days: { [src.date]: src },
     published: {
       '2027-01-03': [row],
-      [src.date]: [row, row, { cover: '' }],
+      [src.date]: [row, { ...row, period: 2 }, { cover: '' }],
       '2027-01-05': [row],
       '2027-01-08': [row],
     },

@@ -45,10 +45,20 @@ function recordAbsence(input, previous, user, starts) {
       input &&
       typeof input === 'object' &&
       !Array.isArray(input) &&
-      Object.keys(input).every((k) => ['id', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId'].includes(k)),
+      Object.keys(input).every((k) => ['id', 'ids', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId'].includes(k)),
     'Invalid absence entry.',
   );
   const rows = previous.absenceCalendar || [];
+  if (Object.hasOwn(input,'ids')) {
+    requireThat(input.cancel === true && Object.keys(input).length === 2 &&
+      Array.isArray(input.ids) && input.ids.length > 0 && input.ids.length <= 366,
+      'Select up to 366 absences to cancel together.');
+    const ids = new Set(input.ids);
+    const selected = rows.filter(r=>ids.has(r.id));
+    requireThat(ids.size === input.ids.length && selected.length === ids.size &&
+      selected.every(r=>mayRecord(user,previous,r.email,r.date)), 'Cannot change these absences.');
+    return {...previous,absenceCalendar:rows.filter(r=>!ids.has(r.id))};
+  }
   const before = rows.find((r) => r.id === input.id);
   if (Object.hasOwn(input, 'id') || input.cancel) {
     requireThat(

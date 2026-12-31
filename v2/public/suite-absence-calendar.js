@@ -165,20 +165,21 @@ export function reportSubmitter(ctx) {
 }
 
 // v0.9's record table, with V2's existing Excel writer and scoped data.
-function records(container, name, rows, columns, { school, actions, remove }) {
+function records(container, name, rows, columns, { school, actions, remove, view = {} }) {
   const panel = el('section', null, 'ops-table-panel');
   const tools = el('div', null, 'ops-toolbar'),
     search = el('input');
   search.type = 'search';
   search.placeholder = 'Search entries';
+  search.value = view.search || '';
   const searchField = field('Search', search);
   searchField.className = 'ops-search';
-  const filters = {},
+  const filters = view.filters || {},
     selected = new Set();
-  let page = 0,
-    size = school ? 50 : 15,
-    sort = columns[0],
-    direction = 1,
+  let page = view.page || 0,
+    size = view.size || (school ? 50 : 15),
+    sort = columns.find(c => c.label === view.sort) || columns[0],
+    direction = view.direction || 1,
     found = [];
   const exportButton = excelExport({
     name,
@@ -190,7 +191,7 @@ function records(container, name, rows, columns, { school, actions, remove }) {
   exportButton.className = 'primary';
   tools.append(exportButton);
   if (school && actions) {
-    const sizes = pick('Entries per page', ['50', '100', '150', '200'], '50', (value) => {
+    const sizes = pick('Entries per page', ['50', '100', '150', '200'], String(size), (value) => {
       size = Number(value);
       page = 0;
       draw();
@@ -241,12 +242,13 @@ function records(container, name, rows, columns, { school, actions, remove }) {
       const input = el('input');
       input.type = 'search';
       input.placeholder = 'Filter';
+      input.value = filters[column.label] || '';
       input.setAttribute('aria-label', 'Filter ' + column.label);
       const cell = el('th');
       cell.append(input);
       filterRow.append(cell);
       input.oninput = () => {
-        filters[column.label] = input.value.toLowerCase();
+        filters[column.label] = input.value;
         reset();
       };
     }
@@ -298,12 +300,15 @@ function records(container, name, rows, columns, { school, actions, remove }) {
           c
             .value(row)
             .toLowerCase()
-            .includes(filters[c.label] || ''),
+            .includes((filters[c.label] || '').toLowerCase()),
         ) &&
         (!query || columns.some((c) => c.value(row).toLowerCase().includes(query))),
     );
     const key = (row) => sort.sortValue?.(row) ?? sort.value(row);
     found.sort((a, b) => direction * key(a).localeCompare(key(b), 'en', { numeric: true }));
+    page = Math.min(page, Math.max(0, Math.ceil(found.length / size) - 1));
+    // Keep view preferences only. Never keep old report rows or selected IDs.
+    Object.assign(view, { page, size, sort: sort.label, direction, search: search.value, filters });
     const start = page * size;
     body.replaceChildren();
     for (const [i, row] of found.slice(start, start + size).entries()) {
@@ -345,6 +350,7 @@ function records(container, name, rows, columns, { school, actions, remove }) {
     update();
   }
   draw();
+  return () => selected.size > 0 || !!panel.querySelector('details[open]');
 }
 
 function periodPicker(starts, draft, changed, type) {
@@ -457,7 +463,7 @@ function clockPicker(draft) {
   return times;
 }
 
-export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}) {
+export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft = {}, view = {}) {
   const mine = tab === 'Mine',
     report = tab === 'Report';
   const school = !mine && !report;
@@ -589,17 +595,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
     confirmAction(label, detail + ' ' + calendarOnly, label, async () => {
-      const count = targets.length;
-      try {
-        while (targets.length) {
-          await ctx.save({ absenceEntry: { id: targets[0].id, cancel: true } });
-          targets.shift();
-        }
-      } catch (err) {
-        if (targets.length === count) throw err;
-        refresh();
-        throw Error(count - targets.length + ' deleted. ' + targets.length + ' remaining. ' + err.message);
-      }
+      const saved = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
+      for (const {time,...row} of targets)
+        if (JSON.stringify(saved.get(row.id)) !== JSON.stringify(row))
+          throw Error('A selected absence changed. Refresh and review the selection.');
+      const absenceEntry = targets.length === 1
+        ? {id:targets[0].id,cancel:true}
+        : {ids:targets.map(row=>row.id),cancel:true};
+      await ctx.save({absenceEntry});
       refresh();
       ctx.status('Absence cancelled');
     });
@@ -644,7 +647,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     menu.append(summary, choices);
     return menu;
   }
-  if (mine) return records(body, 'My reported absences', rows, columns, { actions, remove: cancel });
+  if (mine) {
+    ui.reportsBusy = records(body, 'My reported absences', rows, columns, { actions, remove: cancel, view });
+    return;
+  }
   if (school) {
     labels.append(el('p', 'Gongshang Primary School', 'ops-school-name'));
     head.append(el('span', 'SMC', 'access-label'));
@@ -673,9 +679,12 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     body.append(card);
     const teachers = button('Absent Teachers', () => show(false)),
       relief = button('Relief Assignments', () => show(true));
+    let busy;
+    ui.reportsBusy = () => view.assignments || start.value !== date || end.value !== until || busy?.();
     for (const tabButton of [teachers, relief]) tabButton.setAttribute('role', 'tab');
     tabs.append(teachers, relief);
     function show(assignments) {
+      view.assignments = assignments;
       const active = assignments ? relief : teachers;
       for (const b of [teachers, relief]) {
         b.setAttribute('aria-selected', String(b === active));
@@ -704,14 +713,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
               ['venue', 'Venue'],
             ].map(([key, label]) => ({ label, value: (r) => String(r[key] ?? '') })),
           ],
-          { school },
+          { school, view: view.relief ??= {} },
         );
       } else {
-        records(area, title, rows, columns, { school, actions, remove: cancel });
+        busy = records(area, title, rows, columns, { school, actions, remove: cancel, view });
         area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
     }
-    show(false);
+    show(!!view.assignments);
     return;
   }
   const entry = el('form');

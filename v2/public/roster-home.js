@@ -67,11 +67,14 @@ export function pages(editor, manager, inbox = manager, exchange = false, admin 
 
 export function initialPage(location, ctx, date, coverState) {
   const key = location.hash.slice(1);
-  const peer = new URLSearchParams(location.search).get('peerRequest');
-  if (key === 'myReliefDuties' && peer &&
+  const params = new URLSearchParams(location.search);
+  const peer = params.get('peerRequest');
+  delete coverState.focusRequestId;
+  if (key === 'myReliefDuties' && peer && params.get('date') === date &&
     ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer)) {
     coverState.date = date;
     coverState.requests = true;
+    coverState.focusRequestId = peer;
     return 'Lesson cover';
   }
   if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
@@ -81,6 +84,7 @@ export function initialPage(location, ctx, date, coverState) {
     reportAbsence: 'Report',
     report: 'Report',
     inbox: 'WhatsApp Inbox',
+    whatsappInbox: 'WhatsApp Inbox',
     myReliefDuties: 'Duties',
     dailyNotify: 'Notify',
     assignRelief: 'Relief',
@@ -100,7 +104,7 @@ export function initialPage(location, ctx, date, coverState) {
     (Object.hasOwn(legacy, key) && legacy[key]) ||
     pages(true, true, true, !!ctx.exchange, ctx.user.role === 'admin').find((item) => encodeURIComponent(item.key) === key)
       ?.key ||
-    (!key && new URLSearchParams(location.search).has('publication') ? 'Duties' : 'Home')
+    (!key && params.has('publication') ? 'Duties' : 'Home')
   );
 }
 
@@ -168,7 +172,8 @@ export function home(ui, ctx, items, go, date, day, editor) {
   const note = el('p', null, 'home-note home-timetable');
   const state = ctx.rosterSummary?.[date];
   let info = '';
-  if (editor && !day.lessons.length) info = 'No timetable · ';
+  if (editor && ctx.brief) info = ctx.timetable ? ctx.timetable + ' timetable · ' : 'No timetable · ';
+  else if (editor && !day.lessons.length) info = 'No timetable · ';
   else if (editor)
     info = day.lessons.some((l) => l.suspended)
       ? 'Suspended timetable · '

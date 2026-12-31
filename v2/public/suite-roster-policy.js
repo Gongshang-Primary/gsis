@@ -138,6 +138,11 @@ export function snapshot(day, runId = 'preview') {
     names.add(titleKey(p.name));
     const adhoc = p.group === 'Daily ad hoc';
     requireThat(!adhoc || !occupied.get(p.id).length, 'Daily ad hoc staff cannot have baseline lessons.');
+    requireThat(
+      (p.employmentCapRequired === undefined || typeof p.employmentCapRequired === 'boolean') &&
+        [p.actualWeeklyCap, p.actualWeeklyOccupied].every(v => v == null || (Number.isFinite(v) && v >= 0)),
+      'Check weekly employment cap and workload.',
+    );
     const profile = {
       staffId: p.id,
       active: true,
@@ -153,6 +158,12 @@ export function snapshot(day, runId = 'preview') {
       subjects: occupied.get(p.id).map((o) => o.subject),
       levels: [...levels.get(p.id)],
     };
+    // A legacy UT row with a manually entered R still needs verified cap evidence.
+    if (p.group === 'UT' || p.employmentCapRequired || p.actualWeeklyCap != null) {
+      profile.employmentCapRequired = true;
+      profile.actualWeeklyCap = p.actualWeeklyCap ?? null;
+      profile.actualWeeklyOccupied = p.actualWeeklyOccupied ?? null;
+    }
     if (+p.entitlement > 0 && p.given !== '' && p.given != null) {
       profile.annualGiven = +p.given;
       profile.annualEntitlement = +p.entitlement;
@@ -317,6 +328,7 @@ export function publishedCounts(rows, { includeCombined = false } = {}) {
   if (!Array.isArray(rows)) return null;
   const covered = new Map(), charges = new Map();
   for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
     if (!row.cover && !row.coverStaffId) continue;
     if (!row.cover || !code(row.coverStaffId) || !Number.isInteger(row.period) ||
         row.period < 0 || row.period > 39 ||

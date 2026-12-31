@@ -1,6 +1,6 @@
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/5';
+export const ENGINE_VERSION = 'gsis-layered/6';
 export const PREFERENCES = Object.freeze([
   'dailyCapacity',
   'alternatives',
@@ -230,6 +230,25 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
     for (const n of a.periods) recorded.get(a.staffId).add(n);
   }
   const absent = (id, p) => recorded.get(id)?.has(p) === true;
+  // A single effective lesson may be entered as one row per period. Follow
+  // V1 lessonIdentity across identical timetable cells, including the full
+  // co-teacher set. Keep individual lesson and demand IDs for saved decisions.
+  const continuous = new Set((policy.layers || []).flatMap(layer =>
+    Object.entries(layer.continuity || {}).filter(([, n]) => n > 1).map(([subject]) => normal(subject))));
+  const sequences = new Map();
+  function sourceCell(rows) {
+    const first = rows[0];
+    if (!continuous.has(normal(first.subject)) ||
+        !rows.some(row => row.staffIds.some(id => recorded.has(id)))) return;
+    const key = rows.map(row => JSON.stringify([
+      row.subject, row.classId || null, row.groupId || null, row.venueId || null,
+      row.sharedGroupId || null, [...row.staffIds].sort(),
+    ])).sort().join('\n');
+    if (!sequences.has(key)) sequences.set(key, []);
+    const demands = [];
+    sequences.get(key).push({ period:first.period, id:first.id, demands });
+    return demands;
+  }
   const groups = new Map(),
     out = [];
   for (const l of lessons) {
@@ -242,25 +261,41 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
       g.lessons.push(l);
       l.staffIds.forEach((id) => g.staff.add(id));
       groups.set(key, g);
-    } else
-      for (const id of l.staffIds.filter((id) => absent(id, l.period)))
-        out.push({
+    } else {
+      const cell = sourceCell([l]);
+      for (const id of l.staffIds.filter((id) => absent(id, l.period))) {
+        const demand = {
           ...clone(l),
           id: l.id + ':' + id,
           lessonId: l.lessonId || l.id,
           absentStaffIds: [id],
-        });
+        };
+        cell?.push(demand);
+        out.push(demand);
+      }
+    }
   }
   for (const [key, g] of groups) {
+    const cell = sourceCell(g.lessons);
     if ([...g.staff].some((id) => !absent(id, g.lessons[0].period))) continue;
     const l = g.lessons[0];
-    out.push({
+    const demand = {
       ...clone(l),
       id: l.id + ':shared',
       lessonId: l.lessonId || l.id,
       sharedKey: JSON.stringify([l.venueId, l.sharedGroupId || null]),
       absentStaffIds: [...g.staff].sort(),
-    });
+    };
+    cell?.push(demand);
+    out.push(demand);
+  }
+  for (const sequence of sequences.values()) {
+    let previous, start;
+    for (const cell of sequence.sort((a, b) => a.period - b.period)) {
+      if (!previous || cell.period !== previous.period + 1) start = cell.id;
+      for (const demand of cell.demands) demand.sourceBlock = start;
+      previous = cell;
+    }
   }
   return out;
 }
@@ -275,6 +310,10 @@ function fixed(a, s, mode) {
   );
 }
 export function blockKey(d) {
+  // The full set of matching classes, groups and teachers determined the
+  // sequence above. A different first row in a shared room is still one block.
+  if (d.sourceBlock)
+    return JSON.stringify(['source', d.sourceBlock, d.sharedKey || null, d.absentStaffIds]);
   return JSON.stringify([
     d.lessonId,
     d.classId || null,

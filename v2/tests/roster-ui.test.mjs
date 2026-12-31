@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { initialPage, pages } from '../public/roster-home.js';
+import { focusIncomingRequest } from '../public/roster-exchange.js';
 import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange } from '../public/roster-tools.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
-import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
+import { emptyDay, display, schedule, run, inspectCapacity, publishedCounts } from '../public/suite-roster-policy.js';
+import { calculateQuotas, quotaInputs, openingCap } from '../public/roster-quota.js';
+import { quotaPreview } from '../public/suite-quota.js';
+import { copyPreview } from '../public/suite-roster-copy.js';
+import { buildBaseline } from '../public/roster-import.js';
 import { validateCustomInstructions, directions } from '../public/roster-notices.js';
 import { directionNotices } from '../server/wa-roster.mjs';
 import { snapshotTemplates, mergeTemplates, templateFor } from '../server/wa-catalog.mjs';
@@ -20,8 +25,21 @@ test('direct links load a matching incoming peer request only on its own date', 
   };
   const state = {};
   assert.equal(initialPage(location,ctx,date,state), 'Lesson cover');
-  assert.deepEqual(state, {date,requests:true});
+  assert.deepEqual(state, {date,requests:true,focusRequestId:'first'});
+  const actions = [];
+  const records = new Map(['other','first','second'].map(id => [
+    {id,incoming:id!=='second'},
+    {scrollIntoView:()=>actions.push('scroll '+id),focus:()=>actions.push('focus '+id)},
+  ]));
+  focusIncomingRequest(records,state,date);
+  focusIncomingRequest(records,state,date);
+  focusIncomingRequest(records,{date,focusRequestId:'second'},date);
+  focusIncomingRequest(records,{date,focusRequestId:'other'},'2027-01-05');
+  assert.deepEqual(actions,['scroll first','focus first']);
   assert.equal(initialPage(location,ctx,'2027-01-05',{}), 'Duties');
+  location.searchParams.delete('date');
+  assert.equal(initialPage(location,ctx,date,{}),'Duties');
+  location.searchParams.set('date',date);
   location.searchParams.set('peerRequest','second');
   assert.equal(initialPage(location,ctx,date,{}), 'Duties');
   location.hash = 'Custom%20Notifications';
@@ -29,6 +47,18 @@ test('direct links load a matching incoming peer request only on its own date', 
   ctx.user.role = 'admin';
   assert.equal(initialPage(location,ctx,date,{}), 'Custom Notifications');
   assert.equal(initialPage(new URL('https://roster.test/'),ctx,date,{}), 'Home');
+});
+
+test('legacy message links retain their destinations without granting restricted tasks', () => {
+  const ctx = { user:{role:'admin'} };
+  for (const [hash, expected] of Object.entries({
+    whatsappInbox:'WhatsApp Inbox', inbox:'WhatsApp Inbox', dailyNotify:'Notify',
+    reportAbsence:'Report', myReliefDuties:'Duties', whatsappReadiness:'Home',
+  })) {
+    const link = new URL('https://roster.test/?date=' + date + '#' + hash);
+    assert.equal(initialPage(link,ctx,date,{}),expected);
+  }
+  assert.ok(!pages(false,false,false).some(task=>['WhatsApp Inbox','Notify'].includes(task.key)));
 });
 
 function fixture() {
@@ -43,6 +73,114 @@ function fixture() {
   day.absences = [{ id:'absenceA', staff:'teacherA', periods:'2-4', note:'Private' }];
   return day;
 }
+
+function deployRow(cap, group = 'UT') {
+  return quotaInputs({
+    teachers:[{id:'T',staffId:'teacherC',ttbName:'C',status:'Deploy',employmentIds:group}],
+    groups:[{id:group,short:group,employment:true}],
+    offloads:[{targets:'g:'+group,rate:'',cap}],
+    ip:{assignments:[
+      {subjectId:'EL',teacherId:'T',weeklyPeriods:18},
+      {subjectId:'FT',teacherId:'T',weeklyPeriods:4},
+      {subjectId:'Assembly',teacherId:'T',weeklyPeriods:1},
+    ]},
+    subjects:['EL','FT','Assembly'].map(id => ({id,short:id})),
+    specifics:{Assembly:{teaching:false}},
+    safety:[{days:[0],teachers:{0:'T'}}],
+    plts:[{id:'one'}],placements:{plts:{one:{members:['T']}}},
+  });
+}
+
+test('UT requires a verified cap even with a legacy manual R. Other caps use teaching and form only', () => {
+  const day = fixture();
+  day.staff[1].group = 'Excluded';
+  day.staff[2].group = 'UT';
+  const active = d => inspectCapacity(schedule(d),d.policy,[2]).periods[0].green;
+  assert.deepEqual(active(day), []);
+  const uncapped = calculateQuotas(deployRow(''));
+  assert.ok(uncapped[0].quota > 0);
+  assert.match(uncapped[0].details,/Missing UT cap/);
+  const unavailable = quotaPreview(uncapped,day,{}, {overwrite:true});
+  assert.equal(unavailable.day.staff[2].quota,'4');
+  assert.deepEqual(active(unavailable.day), []);
+  const source = deployRow('27.5');
+  const projected = openingCap(source.staff[0]);
+  assert.deepEqual(projected, {employmentCapRequired:true,actualWeeklyCap:27.5,actualWeeklyOccupied:null});
+  Object.assign(day.staff[2], openingCap(projected));
+  assert.deepEqual(active(day), []);
+  const [r] = calculateQuotas(source);
+  assert.deepEqual([r.capWorkload,r.quota],[26,1]);
+  const saved = quotaPreview([r],day,{});
+  assert.equal(saved.changes,1);
+  assert.equal(saved.day.staff[2].quota,'4');
+  assert.deepEqual(active(saved.day), ['teacherC']);
+  assert.equal(run(saved.day,'verified','fill-only',0).day.assignments.length,1);
+  assert.equal(quotaPreview([r],saved.day,{}).changes,0);
+  const [bt] = calculateQuotas(deployRow('27.5','BT'));
+  assert.deepEqual([bt.capWorkload,bt.quota],[22,5]);
+  assert.equal(openingCap(bt,1).actualWeeklyOccupied,23);
+  const capped = quotaPreview(calculateQuotas(deployRow('26')),saved.day,{});
+  assert.deepEqual(active(capped.day),[]);
+  capped.day.staff[2].actualWeeklyOccupied = -1;
+  assert.throws(()=>schedule(capped.day), /employment cap/);
+});
+
+test('Baseline imports require verified weekly history. Offline reserve uses the same cap as online', () => {
+  const source = deployRow('26');
+  const day = buildBaseline({
+    date,week:'single',staffIds:['teacherC'],
+    lessons:[{id:'lesson',subject:'EL',periods:'1',className:'4A',teachers:['teacherC']}],
+  },source.staff);
+  const teacher = day.staff[0];
+  assert.equal(teacher.actualWeeklyCap,26);
+  assert.equal(teacher.actualWeeklyOccupied,null);
+  teacher.quota = '3';
+  teacher.available = '1-8';
+  const capacity = d => inspectCapacity(schedule(d),d.policy,[2]);
+  assert.equal(capacity(day).verified,false);
+  const applied = quotaPreview(calculateQuotas(source),day,{}).day;
+  assert.equal(capacity(applied).verified,true);
+  const offline = staplerSnapshot(applied).data.days[date];
+  assert.equal(capacity(offline).verified,true);
+  assert.equal(offline.staff[0].actualWeeklyOccupied,26);
+  assert.equal(offline.staff[0].actualWeeklyCap,26);
+  assert.deepEqual(capacity(offline).periods[0].green,[]);
+});
+
+test('Apply R and Copy day agree on weekly occupancy. Duplicate periods block both carry options', () => {
+  const [row] = calculateQuotas(deployRow('30'));
+  const populated = quotaPreview([row], emptyDay(date), {}, {add:true}).day;
+  const person = populated.staff[0];
+  assert.equal(person.actualWeeklyOccupied,26);
+  assert.equal(person.quota,'4');
+  person.given = '9';
+  const publication = [
+    {cover:'C',coverStaffId:person.id,period:1},
+    {cover:'C',coverStaffId:person.id,period:2,charge:0},
+  ];
+  const data = {days:{[date]:populated},published:{[date]:publication}};
+  const next = '2027-01-05';
+  const copy = (to,weekly = true) => copyPreview(data,emptyDay(to),date,{weekly,annual:true});
+  const applied = quotaPreview([row],emptyDay(next),{
+    [date]:publishedCounts(publication), [next]:{[person.id]:3},
+  },{add:true}).day.staff[0];
+  assert.equal(applied.actualWeeklyOccupied,27);
+  assert.equal(applied.quota,'3');
+  assert.deepEqual(copy(next).day.staff[0], {...applied,given:'10'});
+  assert.equal(copy(next,false).day.staff[0].actualWeeklyOccupied,null);
+  assert.equal(copy('2027-01-11').day.staff[0].actualWeeklyOccupied,null);
+  publication.push({...publication[1],charge:1});
+  const result = copy(next);
+  assert.equal(result.unknown,1);
+  assert.equal(result.canAnnual,false);
+  assert.equal(result.canWeekly,false);
+  assert.equal(result.day.staff[0].actualWeeklyOccupied,null);
+  assert.equal(result.day.staff[0].quota,'');
+  assert.equal(result.day.staff[0].given,'');
+  const reset = quotaPreview([row],{...populated,date:next},{[date]:null});
+  assert.equal(reset.day.staff[0].actualWeeklyOccupied,null);
+  assert.equal(reset.day.staff[0].quota,'4');
+});
 test('home routes respect dated access, WhatsApp and administrator settings', () => {
   const keys = (...args) => pages(...args).map(p => p.key);
   const staff = keys(false,false,false,true), editor = keys(true,false,false,true);

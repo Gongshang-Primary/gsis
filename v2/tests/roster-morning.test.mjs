@@ -179,3 +179,115 @@ test('A lesson becomes fixed at its exact Singapore start even when the manual e
   assert.equal(output.day.assignments.find(a=>a.demandId===d.id).marker,'existing');
   assert.equal(day.started,'8');
 });
+
+test('Selected cancellations compare every reviewed row and commit one receipt or none', async t=>{
+  const {command,sql}=fixture(t);
+  const {reporter}=await import('../public/roster-reports.js');
+  const user=actor('teacher');
+  const original=command(user,'report',{requestId:crypto.randomUUID(),revision:0,
+    absenceEntry:{alias:'teacher',date,until:'2099-01-06',periods:[3]}});
+  const ctx={...command(user,'state'),status(){}};
+  const cancel={ids:original.rows.map(r=>r.id),cancel:true};
+  const edit={requestId:crypto.randomUUID(),revision:1,before:original.rows[1],
+    absenceEntry:{id:original.rows[1].id,alias:'teacher',date:'2099-01-06',periods:[5]}};
+  command(admin,'report',edit);
+  let last;
+  const send=reporter(ctx,(action,body)=>command(user,action,last=body));
+  await assert.rejects(()=>send(cancel),{status:409});
+  assert.equal(readRoster(sql).absenceCalendar.length,2);
+  Object.assign(ctx,command(user,'state'));
+  await send(cancel);
+  assert.equal(ctx.data.absenceCalendar.length,0);
+  assert.equal(command(user,'report',last).applied,3);
+  assert.equal(command(admin,'health').receipts,3);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM suite_history')[0].n,3);
+});
+
+test('A report receipt cannot confirm an absence that a second session has since cancelled',t=>{
+  const {command}=fixture(t);
+  const user=actor('teacher');
+  const body={requestId:crypto.randomUUID(),revision:0,absenceEntry:{alias:'teacher',date,periods:[4]}};
+  const [before]=command(user,'report',body).rows;
+  command(admin,'report',{requestId:crypto.randomUUID(),revision:1,before,
+    absenceEntry:{cancel:true,id:before.id}});
+  assert.throws(()=>command(user,'report',body),/earlier save succeeded/);
+  assert.equal(command(admin,'health').revision,2);
+});
+
+test('Private report refresh omits the historical archive and switches to full state after a timetable change',async t=>{
+  const {command,save}=fixture(t);
+  const {reportAudience}=await import('../server/roster-reports.mjs');
+  const user=actor('teacher');
+  const report=command(user,'report',{requestId:crypto.randomUUID(),revision:0,absenceEntry:{alias:'teacher',date,periods:[4]}});
+  assert.deepEqual([...report[reportAudience]].sort(),[duty.email,user.email].sort());
+  assert.ok(!JSON.stringify(report).includes(duty.email));
+  const other=command(actor('other'),'updates',{revision:0});
+  assert.deepEqual(other.reportRows,[]);
+  assert.ok(!other.data);
+  assert.deepEqual(command(duty,'updates',{revision:0}).reportRows,report.rows);
+  const next=command(admin,'state').data;
+  next.days[date].staff[2].quota='4';
+  save(admin,next,1);
+  assert.equal(command(duty,'updates',{revision:0}).data.days[date].staff[2].quota,'4');
+});
+
+test('Losing live fanout or a first alarm after commit returns the saved revision with a warning',async t=>{
+  const {sql,storage}=fixture(t);
+  const {suiteRequest}=await import('../server/suite.mjs');
+  const suite=new Suite(sql,{ADMIN_EMAILS:'admin@gsps.edu.sg,second@gsps.edu.sg'});
+  const work=[];
+  let attempts=0;
+  const school={suite,ctx:{storage,waitUntil:promise=>work.push(promise)},
+    rosterChanged(){throw Error('connection lost');},
+    async scheduleExpiry(){if (++attempts===1) throw Error('alarm unavailable');}};
+  const request=new Request('https://example.test/roster/api/save',{method:'POST',
+    body:JSON.stringify({expectedActor:admin.email,revision:0,data:{onDuty:{[date]:[]}}})});
+  const response=await suiteRequest(school,request,{user:admin},'roster','save');
+  assert.equal(response.status,200);
+  const result=await response.json();
+  await Promise.all(work);
+  assert.equal(attempts,2);
+  assert.equal(result.revision,1);
+  assert.match(result.warning,/Refresh.*Alarm/);
+  assert.deepEqual(readRoster(sql).onDuty[date],[]);
+});
+
+test('Add from Deploy keeps the published employment layer and school ID',t=>{
+  const {sql,command}=fixture(t);
+  const tags=['FAJT','CAJT','SRE','4/5','UT'];
+  const plan={name:'Fixture',revision:3,groups:tags.map((name,i)=>({id:'g'+i,name,employment:true})),
+    teachers:tags.map((name,i)=>({id:'t'+i,staffId:'teacher'+i,ttbName:'Staff '+i,status:'Deploy',employmentIds:'g'+i}))};
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(plan));
+  assert.deepEqual(command(admin,'state').staff.map(p=>[p.id,p.group]),tags.map((name,i)=>['teacher'+i,name]));
+});
+
+test('An absence update does not resend 60 published days or two historical snapshots per date',t=>{
+  const {sql,command}=fixture(t);
+  const {days,onDuty}=readRoster(sql);
+  const published={},visibility={},archive=[],runs=[];
+  for (let i=0;i<60;i++) {
+    const day=new Date(Date.parse(date)+86400000*i).toISOString().slice(0,10);
+    const rows=Array.from({length:60},(_,n)=>({id:'d'+n,period:1+n%12,subject:'Math',
+      className:'1A',venue:'Block A',absent:'Teacher '+n,coverStaffId:'s'+n,cover:'Cover '+n,origin:'automatic'}));
+    published[day]=rows;
+    visibility[day]=true;
+    for(let j=0;j<2;j++) archive.push({id:day+'_'+j,date:day,at:day+'T00:00:00Z',rows});
+    for(let j=0;j<4;j++) runs.push({id:day+'_'+j,date:day,text:'x'.repeat(32000)});
+  }
+  writeRoster(sql,{days,onDuty,published,visibility,archive,runs});
+  const owner=actor('staff');
+  command(owner,'report',{requestId:crypto.randomUUID(),revision:0,absenceEntry:{alias:'staff',date,periods:[4]}});
+  const bytes=data=>Buffer.byteLength(JSON.stringify(data));
+  for (const user of [owner,duty,admin]) {
+    const full=command(user,'state');
+    const home=command(user,'start');
+    assert.equal(home.brief,true);
+    assert.deepEqual(home.data.absenceCalendar,full.data.absenceCalendar);
+    assert.ok(!home.data.days && !home.data.runs && !home.data.archive && !home.data.published);
+    assert.ok(bytes(home)<5000);
+    const delta=command(user,'updates',{revision:0});
+    t.diagnostic(user.email.split('@')[0]+' response bytes, full '+bytes(full)+', start '+bytes(home)+', report only '+bytes(delta));
+    assert.deepEqual(delta.reportRows,full.data.absenceCalendar);
+    assert.ok(bytes(delta)<1000 && bytes(full)>100000);
+  }
+});
