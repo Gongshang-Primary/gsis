@@ -1,4 +1,4 @@
-import { reliefEntry } from '../public/lord-relief-entry.js';
+import { lordEntries } from '../public/lord-relief-entry.js';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -127,13 +127,15 @@ export async function signIn(env, scope = false, request) {
     }[app] || app.toUpperCase();
   const path = home ? '/v2/' : ['contacts', 'deploy'].includes(app) ? '/' + app + '/' : '/v2/' + app + '/';
   const destination = manual ? '/v2/manual/' : app === 'starlord' ? path + '?manage=1' : path;
-  let guidance = 'Use your @gsps.edu.sg Google account. One sign in covers all V2 modules you can access.';
+  let guidance = app === 'lord' ? '' : 'Use your @gsps.edu.sg Google account. One sign in covers all V2 modules you can access.';
   if (!home && request) {
     const current = await authenticate(request, env, 'home');
     if (current)
       guidance = (await store(env).entryRole(current.user.email, scope))
         ? 'Your access changed. Sign in again to use this module.'
-        : 'Your current school account does not have access to this module. Choose another authorised account or return to the staff workspace.';
+        : app === 'lord'
+          ? 'This school account does not have access to LORD. Choose another authorised account.'
+          : 'Your current school account does not have access to this module. Choose another authorised account or return to the staff workspace.';
   }
   const seed = random();
   const nonce = await challengeHash(challenge, seed);
@@ -146,10 +148,9 @@ ${app==='roster'?`<link rel="stylesheet" href="/v2/roster-classic.css">
 <div class="status-row"><p id="status">${guidance}</p></div>
 <div id="signin"><div id="googleButton"></div><p id="error" role="alert"></p></div>
 <main><section><h2>Roster</h2><p>Sign in to open your school timetable and relief duties.</p></section><a href="/v2/">Staff workspace</a></main>`:`<style>body{margin:0;font:16px system-ui;background:#f1f6fa;color:#17374c}header{padding:14px 20px;background:#16344c;color:white;font-weight:700}main{margin:12vh auto;width:min(92vw,424px);box-sizing:border-box;padding:clamp(16px,5vw,32px);background:white;border:1px solid #d1dee7;border-radius:12px}h1{font-size:24px;margin:0}p{line-height:1.5}#error{color:#992332}</style></head>
-<body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1><p>${guidance}</p>
-<div id="googleButton"></div><p id="error" role="alert"></p>
-${app === 'lord' ? reliefEntry : ''}
-<a href="/v2/">Staff workspace</a></main>
+<body><header>GSiS ${title} · V2</header><main><h1>Sign in to ${title}</h1>${guidance ? `<p>${guidance}</p>` : ''}
+${app === 'lord' ? lordEntries : '<div id="googleButton"></div>'}<p id="error" role="alert"></p>
+${app === 'lord' ? '' : '<a href="/v2/">Staff workspace</a>'}</main>
 `}
 <script nonce="${nonce}">
 const error=document.getElementById('error');
@@ -159,13 +160,31 @@ async function finish({credential}){
     const result=await response.json();
     if(response.ok&&result.ok){
       try { localStorage.setItem('gsis-school-v2-session','changed:'+crypto.randomUUID()); } catch {}
+      ${app === 'lord' ? `// Replacing a URL with the same fragment can leave the signed-out document in place.
+      if(location.pathname==='/v2/lord/' && location.hash) return location.reload();` : ''}
       location.replace('${destination}'${manual ? '+location.hash' : scope === 'starlord' || home ? '' : '+location.search+location.hash'});
     } else error.textContent=result.error;
   }catch{error.textContent='Connection lost. Reload to try again.'}
 }
+${app === 'lord' ? `
+const teacherEntry=document.getElementById('lordTeacherEntry');
+const googleSlot=document.getElementById('googleButton');
+let showGoogle;
+teacherEntry.addEventListener('click',()=>{
+  googleSlot.hidden=!googleSlot.hidden;
+  teacherEntry.setAttribute('aria-expanded',String(!googleSlot.hidden));
+  if(!googleSlot.hidden)showGoogle?.();
+});
+` : ''}
 function startGoogle(){
   google.accounts.id.initialize({client_id:${JSON.stringify(env.GOOGLE_CLIENT_ID)},nonce:'${nonce}',callback:finish,auto_select:false,hd:'gsps.edu.sg'});
-  google.accounts.id.renderButton(document.getElementById('googleButton'),{theme:'outline',size:'large',text:'signin_with'});
+  ${app === 'lord' ? `
+  showGoogle=()=>{
+    google.accounts.id.renderButton(googleSlot,{theme:'outline',size:'large',text:'signin_with'});
+    showGoogle=null;
+  };
+  if(!googleSlot.hidden)showGoogle();
+  ` : `google.accounts.id.renderButton(document.getElementById('googleButton'),{theme:'outline',size:'large',text:'signin_with'});`}
 }
 window.addEventListener('load',()=>{if(window.google?.accounts?.id)startGoogle();else error.textContent='Google sign in could not load. Reload to try again.'});
 </script><script src="https://accounts.google.com/gsi/client" defer></script></body></html>`,

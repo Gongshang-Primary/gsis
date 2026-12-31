@@ -183,6 +183,7 @@ const lord = {
   chapters: [
     chapter('book', 'Reserve devices for a class', staff, 'LORD › Home › Book Devices',
       'Any staff member signed in with a school account can book. Have the date, lesson times and device count ready.', [
+        'If you see the sign in page, choose Gongshang teachers. Use the Google button that appears and select your @gsps.edu.sg account.',
         'Check the borrower. To book for a colleague, an Admin or Power User can choose their active contact with a linked school email.',
         'Choose the date and equipment. Select the first and last periods in the same cart row, or set the exact Start and End times. Grey slots are unavailable.',
         'Enter the quantity. The reservation holds the whole cart, even if you need fewer devices. Check whether the lesson needs styluses or headphones.',
@@ -220,7 +221,7 @@ const lord = {
       ], ['A partial return can leave items outstanding. Never enter a full return to clear the list when items are missing.']),
     chapter('adhoc', 'Help a relief teacher collect or return', 'Ad hoc relief teacher', 'LORD › Ad hoc relief teachers',
       'A relief teacher can use the ad hoc page without signing into Google. For a specific booking today, the borrower can use Copy ad hoc link and share it privately.', [
-        'Open the ad hoc page. Enter your name and your own eight digit Singapore phone number starting with 6, 8 or 9.',
+        'Choose Ad hoc relief teachers on the LORD sign in page or open the link from the borrower. Enter your name and your own eight digit Singapore phone number starting with 6, 8 or 9.',
         'Leave the booking ID blank and select Continue to see today’s available bookings. Under Collect Devices, search by class, subject, device or loan number.',
         'Choose Select booking. Count the equipment, follow the photo prompts and select Confirm collection.',
         'To return later, use the same mobile number. Check Pending Return and open Return Devices. Enter the quantities, add the requested photos and select Confirm return.',

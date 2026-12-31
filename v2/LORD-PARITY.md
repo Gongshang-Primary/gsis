@@ -29,3 +29,11 @@ All optional switches default off. Keep credentials in the existing Worker secre
 * LORD_FOLLOWUPS_APPROVED and LORD_DECLARATIONS_READY must both be enabled for exception prompts.
 * Telegram needs LORD_TELEGRAM_BOT_TOKEN and LORD_TELEGRAM_CHAT_ID secrets and LORD_TELEGRAM_ENABLED. Verify the intended chat before activation.
 * LORD_EVENING_CLOSE enables the Singapore evening check from 18:00. It excludes later reservations and isolated test records. It sends a summary only over enabled channels. A forced close does not assert physical receipt.
+
+## LORD sign in choices
+
+31 December 2026, Singapore. SRC 191. PR 338.
+
+The signed out LORD page shows two equally sized controls. Gongshang teachers opens the official Google sign in control. Staff choose their school account there. Ad hoc relief teachers opens the existing collection and return page even if Google cannot load. The Staff workspace link is omitted on this page only.
+
+Check both choices on narrow phones and desktop. Check keyboard access, repeated opening and a booking link with a query and fragment. A failed Google sign in must leave ad hoc collection available. Check the other modules keep their original links. Signing in must never create a booking or confirm a return.
