@@ -225,7 +225,9 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
       if (school.v2Workspace && (app === 'starlord' || (role === 'user' && b.owner !== email)))
         b.id = b.id.slice(0, 8);
     }
-    if (school.v2Workspace && app === 'lord' && school.sql?.exec) result.groupChoices = publishedGroups(school.sql);
+    const canUseBookingForm = app === 'lord' || (app === 'overlord' && role === 'admin');
+    if (school.v2Workspace && canUseBookingForm && school.sql?.exec)
+      result.groupChoices = publishedGroups(school.sql);
     if (school.v2Workspace && ['lord','overlord'].includes(app) && ['admin','power'].includes(role)) {
       const directory = contacts(school.sql);
       const available = new Map();

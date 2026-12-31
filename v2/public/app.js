@@ -10,7 +10,7 @@ import { placements } from './placements.js';
 import { span } from './span.js';
 import { programLists, listKeys } from './program-lists.js';
 import { users } from './users.js';
-import { pal } from './pal.js';
+import { pal, palReader } from './pal.js';
 import { layout, viewer } from './layout.js';
 import {
   classes,
@@ -465,7 +465,7 @@ async function mutate(op, data) {
       selected = null;
       page = 'Plans';
     }
-    if (updated && !['publish', 'duplicate', 'republish', 'users'].includes(op)) {
+    if (updated && !['publish', 'duplicate', 'republish', 'users', 'pal-access'].includes(op)) {
       reversals.set(updated.id, {
         revision: updated.revision,
         action: op === 'undoSave' ? 'redoSave' : 'undoSave',
@@ -595,7 +595,8 @@ async function start() {
       get('plan').textContent = state.published?.name || '';
       document.querySelector('h1').textContent = 'Published plan · Read only';
       document.title = 'Published plan · GSiS Deploy';
-      return publishedView(root, state.plans[0]);
+      publishedView(root, state.plans[0]);
+      return palReader(root, ctx);
     }
     branches(menu.querySelector('nav'), tree);
     // Resolve once on entry. Live publication changes must not switch an open editor.

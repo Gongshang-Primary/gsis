@@ -49,7 +49,20 @@
         color: white;
         font-size: 14px;
       }
+      .line .manual-link {
+        margin-left: 0;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        text-underline-offset: 4px;
+      }
+      .manual-link:hover,
+      .manual-link:focus-visible {
+        color: #97eee2;
+      }
       #school-account {
+        margin-left: auto;
         display: flex;
         flex-wrap: wrap;
         gap: 10px;
@@ -203,6 +216,12 @@
           <path fill="#fff" d="M2 15l16 8 16-8v6l-16 8-16-8z" />
           <path fill="#f6ba51" d="M2 25l16 8 16-8-16 11z" /></svg
         ><strong>GSiS</strong><span>V2</span>
+        <a class="manual-link" href="/v2/manual/" target="_blank" rel="noopener">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 6c-2-2-6-3-10-2v15c4-1 8 0 10 2 2-2 6-3 10-2V4c-4-1-8 0-10 2v15"/>
+          </svg>
+          User manual
+        </a>
         <div id="school-account" aria-live="polite"></div>
       </div>
     </header>

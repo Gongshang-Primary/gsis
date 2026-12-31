@@ -3,7 +3,7 @@ import { groupDialog, tgSummary } from './tg.js';
 import { el, button, alias, formClassLabel } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
-import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject } from './ip-policy.js';
+import { classRows, rowName, duplicateFT, allowed, ftSubject, palSubject, manualPal, canOverridePal, overridesPal, setPalOverride } from './ip-policy.js';
 import { canDeploy, normal } from './teacher-policy.js';
 import { colors } from './layout.js';
 
@@ -50,6 +50,7 @@ export function ip(root, ctx) {
   const teacher = (id) => plan.teachers.find((t) => t.id === id)?.ttbName ?? 'Unavailable';
   const unit = (r) => plan.venues.find((v) => v.id === r.venueId)?.unit ?? '';
   const admin = ctx.user.role === 'admin';
+  const canEditPal = () => admin || ctx.state?.palAccess?.[plan.id]?.canEdit === true;
   const toolbar = el('div', null, 'toolbar'),
     grid = el('div', null, 'ip-grid'),
     excel = el('div', null, 'buttons');
@@ -77,6 +78,12 @@ export function ip(root, ctx) {
       if (r.venueId && !unit(r)) {
         issues.push(title(r) + ' · venue removed');
         r.venueId = '';
+      }
+      for (const key of r.palOverrides ?? []) {
+        const subject = subjects.get(key);
+        if (subject && canOverridePal(r, subject) && allowed(plan, r, subject)) continue;
+        issues.push(title(r) + ' · PAL override unavailable');
+        setPalOverride(r, key, false);
       }
       for (const [key, ids] of Object.entries(r.teachers)) {
         const subject = subjects.get(key);
@@ -167,7 +174,9 @@ export function ip(root, ctx) {
     discard.disabled = busy || !dirty();
     repair.hidden = !review().issues.length;
     repair.disabled = paused;
-    save.disabled = paused || !dirty() || !!invalid.size || !repair.hidden;
+    const blocked = !canEditPal() && manualPal(plan, base) !== manualPal(plan, rows);
+    if (blocked) ctx.alert('Your draft includes a restricted PAL change. Undo it or ask an Admin for PAL access.');
+    save.disabled = blocked || paused || !dirty() || !!invalid.size || !repair.hidden;
     errors.hidden = !invalid.size;
     errors.textContent = invalid.size + ' FT conflicts';
     errors.row = [...invalid][0];
@@ -426,13 +435,15 @@ export function ip(root, ctx) {
     pop.showPopover();
     search.focus({ preventScroll: true });
   }
-  function change(r, s, ids) {
+  function change(r, s, ids, override) {
     close();
+    if (palSubject(s) && !canEditPal()) return ctx.alert('Ask an Admin for PAL access to this plan.');
     if (!ctx.online || busy || peer(r, s.id)) {
       ctx.status('No change to ' + title(r) + ' · ' + (s.short || s.name) +
         (!ctx.online ? '. Reconnect and try again.' : busy ? '. Wait for the save.' : '. Another planner is editing.'));
       return;
     }
+    if (override !== undefined) setPalOverride(r, s.id, override);
     if (ids.length) r.teachers[s.id] = ids;
     else delete r.teachers[s.id];
     const tr = records.get(r);
@@ -451,7 +462,8 @@ export function ip(root, ctx) {
     }
     box.dataset.editor = s.id;
     const ids = r.teachers[s.id] ?? [],
-      readonly = palSubject(s) && !admin;
+      readonly = palSubject(s) && !canEditPal();
+    if (readonly) box.title = 'Only Admins and listed PAL editors can edit this cell.';
     for (const id of ids) {
       const line = el('div', teacher(id));
       showExclusion(line, r, id);
@@ -472,7 +484,8 @@ export function ip(root, ctx) {
       }
       box.append(line);
     }
-    if (palSubject(s) && r.classId && plan.palFormTeachers && ['P1', 'P2'].includes(r.level)) {
+    const override = overridesPal(r, s.id);
+    if (canOverridePal(r, s) && plan.palFormTeachers && !override) {
       for (const ft of plan.subjects.filter(ftSubject))
         for (const id of r.teachers[ft.id] ?? [])
           if (!ids.includes(id)) {
@@ -481,8 +494,16 @@ export function ip(root, ctx) {
             box.append(derived);
           }
     }
-    if (!readonly && allowed(plan, r, s))
+    if (override) box.append(el('small', 'Manual only'));
+    if (!readonly && allowed(plan, r, s)) {
       box.append(button('+ teacher', (e) => choose(e.currentTarget, r, s)));
+      if (canOverridePal(r, s) && (plan.palFormTeachers || override)) {
+        const mode = button(override ? 'Reset to auto' : 'Override FTs', () => change(r, s, ids, !override));
+        mode.title = override ? 'Follow the plan’s FT switch and keep manual assignments.'
+          : 'Use only manual teachers for this PAL cell. Leave empty to assign no one.';
+        box.append(mode);
+      }
+    }
     return box;
   }
   function imported(matrix) {
@@ -504,23 +525,26 @@ export function ip(root, ctx) {
       r.venueId = room ? venue.id : '';
       values.forEach((text, i) => {
         const s = plan.subjects[i];
-        const ids = text
-          .split(/\r?\n/)
-          .filter((t) => t.trim())
+        const lines = text.split(/\r?\n/).filter((t) => t.trim());
+        const marker = canOverridePal(r, s) && ['[Manual only]', '[Auto FT]'].includes(lines[0]?.trim())
+          ? lines.shift().trim() : null;
+        const override = marker ? marker === '[Manual only]' : overridesPal(r, s.id);
+        const ids = lines
           .map((t) => {
             const person = eligible.get(normal(t));
             if (person === null) throw Error('Ambiguous teacher: ' + t);
             if (!person) throw Error('Unknown teacher: ' + t);
             return person;
           });
-        if (same(ids, r.teachers[s.id] ?? [])) return;
+        if (same(ids, r.teachers[s.id] ?? []) && override === overridesPal(r, s.id)) return;
         if (
           !allowed(plan, r, s) ||
-          (!admin && palSubject(s)) ||
+          (!canEditPal() && palSubject(s)) ||
           peer(r, s.id) ||
           new Set(ids).size !== ids.length
         )
           throw Error('Check ' + name + ' ' + s.short);
+        if (marker) setPalOverride(r, s.id, override);
         if (ids.length) r.teachers[s.id] = ids;
         else delete r.teachers[s.id];
       });
@@ -543,7 +567,10 @@ export function ip(root, ctx) {
       ...plan.subjects.map((s) => ({
         key: s.id,
         label: s.short || s.name,
-        value: (r) => (r.teachers[s.id] ?? []).map(teacher).join('\n'),
+        value: (r) => [
+          ...(canOverridePal(r, s) && allowed(plan, r, s) ? [overridesPal(r, s.id) ? '[Manual only]' : '[Auto FT]'] : []),
+          ...(r.teachers[s.id] ?? []).map(teacher),
+        ].join('\n'),
         render: (r) => editor(r, s),
         colour: (r) => (allowed(plan, r, s) ? 'No colour' : 'Grey'),
       })),
@@ -555,7 +582,7 @@ export function ip(root, ctx) {
         rows,
         columns,
         sheet: table,
-        hint: 'Match existing Class / TG names. Use one TTb Name per line. PAL includes manual assignments only.',
+        hint: 'Match existing Class / TG names. Use one TTb Name per line. For P1 and P2 PAL, put [Manual only] or [Auto FT] on the first line. List manual teachers only. No marker keeps the current mode.',
         validate: (matrix) => {
           imported(matrix);
           return matrix;
@@ -603,6 +630,10 @@ export function ip(root, ctx) {
         'subjectId',
       ]) {
         if (!same(before[key], mine[key])) current[key] = mine[key];
+      }
+      for (const key of new Set([...(before.palOverrides || []), ...(mine.palOverrides || [])])) {
+        if (overridesPal(before, key) !== overridesPal(mine, key))
+          setPalOverride(current, key, overridesPal(mine, key));
       }
       for (const key of new Set([...Object.keys(before.teachers), ...Object.keys(mine.teachers)])) {
         const old = before.teachers[key] ?? [],

@@ -176,3 +176,26 @@ test('missing production relay cannot silently waive staff evidence',async t=>{
     {expectedActor:booking.owner,revision:0,data:{action:'collect',id:ref,[slot]:2}}),{status:503});
   assert.equal(count('equipment_events'),0);
 });
+
+test('OVERLORD booking editors receive the same published class and TG suggestions as LORD', async t => {
+  const {school} = await setup(t);
+  const email = 'editor@gsps.edu.sg';
+  const classes = [{id:'r',name:'Respect',short:'Rs',levels:[null,null,'A',null,null,null]}];
+  const plan = {classes, ip:{rows:[{name:'P3 Math',teachers:{x:'private'}}]}};
+  school.sql.exec = query => {
+    if (query.includes('FROM publications')) return [{data:JSON.stringify(plan)}];
+    if (query.includes('SELECT catalog FROM wa_settings')) return [{catalog:null}];
+    return [];
+  };
+  school.suite.members = new Map([['overlord',{read:()=>({})}]]);
+  const state = async (app,role) => {
+    school.suite.role = () => role;
+    return (await equipmentRequest(school,app,'state',{email,role})).data;
+  };
+  const published = [{value:'3Rs',label:'3 Respect'}, {value:'P3 Math',label:'TG'}];
+  assert.deepEqual((await state('lord','user')).groupChoices, published);
+  assert.deepEqual((await state('overlord','admin')).groupChoices, published);
+  assert.equal((await state('overlord','power')).groupChoices, undefined);
+  assert.equal((await state('overlord','user')).groupChoices, undefined);
+  assert.equal((await state('starlord','user')).groupChoices, undefined);
+});

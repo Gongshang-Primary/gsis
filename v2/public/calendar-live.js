@@ -107,6 +107,7 @@ export function liveCalendar(ctx, api, redraw) {
   }
   async function refresh() {
     if (pending <= ctx.revision || reading || busy()) return;
+    const requested = pending;
     reading = true;
     try {
       const latest = verify(await api('state'));
@@ -121,6 +122,8 @@ export function liveCalendar(ctx, api, redraw) {
       setTimeout(refresh, 10000);
     } finally {
       reading = false;
+      // A second save can arrive while the first state response is in flight.
+      if (pending > requested && pending > ctx.revision) refresh();
     }
   }
   function connect() {

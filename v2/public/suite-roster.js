@@ -1320,7 +1320,12 @@ export function mount(root, ctx) {
         'actions',
         'Assignment',
         (r) =>
-          r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ? 'No relief' :
+          r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ?
+          (offline ? button('Resume cover', async () => {
+            const next = dayAt();
+            updateChoice(next, r.id, null, '', 'resume');
+            await save(next);
+          }) : 'No relief') :
           button('Assign', () => {
             const a = day.assignments.find((a) => a.demandId === r.id);
             const choices = inspectCapacity(
@@ -1334,6 +1339,11 @@ export function mount(root, ctx) {
             const inputs = form(
               r.className + ' · ' + r.subject + ' · Period ' + r.period,
               [
+                ['decision', 'Cover decision', [
+                  ['assign', 'Assign or clear'],
+                  ['combine', 'Combine classes · 0 R'],
+                  ['skip', 'No relief needed'],
+                ]],
                 [
                   'staffId',
                   'Cover',
@@ -1350,19 +1360,22 @@ export function mount(root, ctx) {
                   { maxLength: 250, placeholder: 'No personal or absence details' }],
               ],
               {
+                decision: a?.charge === 0 ? 'combine' : 'assign',
                 staffId: a?.staffId || '',
                 overrideReason: a?.overrideReason || '',
                 origin: a?.origin === 'automatic' ? 'manual' : a?.origin || 'manual',
               },
               async (value) => {
                 const next = dayAt();
-                next.assignments = next.assignments.filter((a) => a.demandId !== r.id);
-                if (value.staffId) next.assignments.push({ ...value, demandId: r.id });
-                await save(next, null, false, false, a && !value.staffId && value.overrideReason
-                  ? { date, demandId: r.id, reason: value.overrideReason } : null, {date,id:r.id});
+                const clear = updateChoice(next, r.id, value.staffId, value.overrideReason,
+                  value.decision, value.origin);
+                await save(next, null, false, false, clear, {date,id:r.id});
               },
             );
             enhanceStaffSelect(inputs.staffId);
+            inputs.decision.onchange = () => {
+              inputs.staffId.disabled = inputs.origin.disabled = inputs.decision.value === 'skip';
+            };
           }),
       ],
     );

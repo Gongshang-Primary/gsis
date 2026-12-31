@@ -2,7 +2,7 @@ import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { loanReference, landing, loanList, bookingForm, bookingWhatsApp } from './suite-lord.js';
+import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems } from './suite-lord.js';
 import { dashboard, records } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -346,16 +346,7 @@ export function mount(root, ctx) {
       ['subject', 'Subject'],
       ['owner', 'Borrower'],
       ['requested', 'Requested'],
-      [
-        'balance',
-        'Outstanding',
-        null,
-        (b) => [
-          ...(b.items || []).map(i => i.name + ' × ' + (i.out - i.returned)),
-          ...Object.entries(b.accessories || {}).filter(([,v]) => v.out > v.returned)
-            .map(([name,v]) => name + ' × ' + (v.out - v.returned)),
-        ].join('\n'),
-      ],
+      ['balance', 'Outstanding', null, (b) => outstandingItems(b).join('\n')],
       ['notes', 'Notes'],
       ...(ctx.proofEnabled || ctx.data.bookings.some((b) => b.proofStatus)
         ? [['proof', 'Photos', null, (b) => proofLabel(b.proofStatus)]]

@@ -1,0 +1,507 @@
+// Plain text only. Screenshots and their captions are associated by module and chapter ID.
+const chapter = (id, title, role, path, intro, steps, tips = []) =>
+  ({ id, title, role, path, intro, steps, tips });
+const staff = 'School staff';
+const manager = 'Admin or Power User';
+const duty = 'Admin or duty officer';
+const admin = 'Admin';
+
+const home = {
+  id: 'home',
+  title: 'Workspace',
+  summary: 'Sign in, choose a module and manage access.',
+  chapters: [
+    chapter('sign-in', 'Sign in with your school account', staff, 'GSiS › School sign in',
+      'Use one school session across the V2 modules. Each module checks your access separately.', [
+        'Open gsis.gsps.edu.sg. Select School sign in and choose your @gsps.edu.sg account.',
+        'Check the email shown on the workspace before you open a module. If you see another account, sign out first.',
+        'Select the module you need. It opens in a new tab. Check the plan, year or date on that screen before making changes.',
+        'Save open work before you leave a shared device. Choose Sign out of V2 to end the session across the browser.'
+      ], ['The school session lasts up to eight hours. If sign in has expired, sign in again and check whether your last change was saved.']),
+    chapter('workspace', 'Choose the right module', staff, 'GSiS › Workspace',
+      'Start with the task. A room, an event and the equipment for it can require separate actions.', [
+        'Open Contacts for a staff record. Use Deploy for form teachers, teaching assignments, duties and the published plan.',
+        'Open Roster to report an absence, arrange relief or plan a suspended timetable. Check that you are in V2 before following the Roster chapters.',
+        'Enter an event in Calendar. Reserve its room separately in Venues. Open Layout for a campus map or walking route.',
+        'Book, collect and return devices in LORD. Use STARLORD for the public display and OVERLORD for stock, evidence and issues.'
+      ], ['Layout and the STARLORD display have public views. Keep private staff or pupil details out of public labels.']),
+    chapter('module-roles', 'Give or change access', admin, 'Module › Users',
+      'Grant the least access needed for the task. A role in one module does not give that role in another.', [
+        'Open Users in the intended module. In Deploy, open Menu › Audit › Users. Check the current role and the Admin count.',
+        'Choose Add users. Enter school email addresses separated by semicolons. Everyone entered together receives the same role.',
+        'Select a role, check the addresses and confirm. For an existing account, choose Change role instead.',
+        'To remove an explicit role, select Delete on the correct account and review the confirmation. Check Access history and ask the user to sign in again.'
+      ], [
+        'Keep at least two Admins. Add and verify a replacement before removing an existing Admin.',
+        'Contacts, Calendar, Venues, Roster and LORD give school accounts standard access. Removing an assigned role there leaves that basic access. Deploy and OVERLORD require explicit membership.',
+        'A Roster duty assignment and a Deploy PAL editor entry apply only to their specified dates or plans. Check these separately.'
+      ]),
+    chapter('module-import', 'Add a batch of users', admin, 'Module › Users › Import Excel',
+      'Use one workbook per role. Check the account list before confirming any additions.', [
+        'Download the blank Excel template. Keep the headers. Leave User blank and fill in Email and Role for each new account.',
+        'Use one school email per row and the same role throughout the workbook. Remove duplicate addresses.',
+        'Select Import Excel and choose the workbook. Check Review additions, then confirm Add users.',
+        'Compare the new entries with your list. Use Change role to correct an existing account.'
+      ], ['If another Admin has edited the list, refresh and check the new state before retrying.']),
+    chapter('table-tools', 'Filter a table and export the right rows', staff, 'Tables › Columns and Excel',
+      'A screen may show only part of a record set. Check the filters and date before handing a file to someone else.', [
+        'Open a column header to filter its values. Use Columns to choose the fields you need. Use Compact or Fit where available to reduce the space between rows.',
+        'In a searchable staff field, type part of the name. Check the full matching entry before choosing it.',
+        'Choose Export Excel. Where offered, Export Visible uses the current view and Export All includes the full table. Export Blank gives you the structure for an import.',
+        'Open the downloaded file and verify its scope. For the complete daily relief or STAPLER plan use Export day to Excel.'
+      ], ['Keep downloaded files in approved school storage. Hiding an online record cannot recall a file already downloaded.'])
+  ]
+};
+
+const calendar = {
+  id: 'calendar',
+  title: 'Calendar',
+  summary: 'Plan the school year, prepare parent information, publish and sync through Helper.',
+  chapters: [
+    chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Weekly view',
+      'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
+        'Check Calendar year. In Weekly view, set Week containing or use the week arrows. Select Today to return to the current date.',
+        'Choose Print / Save PDF to print the weekly view. Check the Monday and Sunday dates in the preview.',
+        'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
+        'Choose List for a table. Use Stats to switch between event frequency and category totals.'
+      ], ['If a teacher cannot find a year, check whether it is visible to teachers. A saved draft alone is private to editors.']),
+    chapter('calendar-year', 'Set up a planning year', admin, 'Calendar › Year setup',
+      'Create a separate year before adding terms, categories or recurring events.', [
+        'Choose New year, enter the year and select Create year. Confirm you are looking at the intended year.',
+        'For an empty year with an existing planning file, choose Import planning year. Paste the Calendar JSON. Include approved parent content only if it has been checked. Preview the event, term, hidden and parent counts before Apply to draft.',
+        'Use Add term to set each term and its dates. Select First week is week zero only when that matches the school calendar.',
+        'Review Edit categories and Split shifts. Enter two distinct shift names and complete time pairs where needed. Apply changes and Save.'
+      ], ['The planning import is for an empty year. To add rows to an existing year, use the Events list.']),
+    chapter('events', 'Add, edit or hide an event', manager, 'Calendar › Events',
+      'Use a hidden event for a date that is still tentative. Hidden events stay out of the next publication.', [
+        'Select the date and category cell or choose Add event. Enter the event title, dates, category and optional venue. Enter both times for a timed event.',
+        'Select Staff or Staff and parents. If parents will see it, supply a Parent title and check the wording in Parent details.',
+        'Use Keep hidden from publication for a tentative event. Clear it once the event is ready for review.',
+        'Select Apply changes. Check the date in the grid, then select Save to share the draft with other editors.',
+        'To amend or remove an event, open it or use Edit or Delete in List. Check whether the change applies to one occurrence or a series before saving.'
+      ], ['Entering a venue here does not reserve it. Complete the booking in Venues.', 'Hiding a previously published event requires a new publication to change the staff view. Review any existing Google entry separately.']),
+    chapter('calendar-series', 'Repeat, move or copy an event', manager, 'Calendar › Events › Edit event',
+      'Use a series for repeated dates. Copy an event if the new item should change independently.', [
+        'Select Daily, Weekly or Custom weekdays. Set the interval and the count or final date. Keep all dates in the selected year.',
+        'Review the occurrence dates before applying. Choose This occurrence to change one date. Choose Entire series only when the other dates should change too.',
+        'To move an event, drag it to the intended cell. To copy it, hold Ctrl or Option as you drag. The arrow beside a card also opens Move or copy.',
+        'Check the target date, category and any shift. Apply the change and Save.'
+      ], ['Moving one occurrence keeps its series link. A copy is independent. Review any dates that will disappear before updating an entire series.']),
+    chapter('calendar-excel', 'Import event rows from Excel', manager, 'Calendar › Events › List',
+      'The import matches an existing event by date, start time and title. A different value in any of these fields can create a new event.', [
+        'Open the correct year. Use Export Excel for the current column layout and keep the headers.',
+        'Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
+        'Select Import Excel, check the preview and choose Apply events. Review the local draft for duplicates or wrong dates.',
+        'Select Save. Reopen the list and compare the amended records with the source.'
+      ], ['Omitted events stay in place. Use Edit to move or rename an event if you want to keep its identity.']),
+    chapter('calendar-proposals', 'Submit or decide an event proposal', 'User, Power User or Admin', 'Calendar › My submissions or Submissions',
+      'A proposal lets a teacher suggest an event without editing the school calendar.', [
+        'As a User, open Events and choose Propose event. Complete the details and select Submit. Check My submissions for its status.',
+        'If the proposal is still pending, its author can choose Withdraw.',
+        'As an Admin or Power User, save any local edits first. Open Submissions and review the details. Choose Add to draft, select the category and any shift or tag, then confirm. Choose Decline if it should not proceed.',
+        'Check the accepted event in the relevant year. Publish the year when it is ready for teachers.'
+      ], ['The event year must exist before a proposal can be accepted.']),
+    chapter('calendar-notes', 'Choose who can read a note', manager, 'Calendar › Events › Planning notes',
+      'An event note, a daily note and a parent description have different audiences.', [
+        'Use Planning notes inside an event for editor coordination. Teachers and parents do not see that field.',
+        'For a message to teachers, open the daily planning note for the date, enter the text and select Apply note. Save and publish to show it to staff.',
+        'For parent information, edit Parent details and check Parent view before publication and sync.'
+      ], ['Daily planning notes stay out of Parent view and both Google calendars.']),
+    chapter('calendar-format', 'Use tags and display rules', admin, 'Calendar › Glossary and Conditional Formatting',
+      'Make important dates easier to recognise without changing the event title.', [
+        'Open Glossary and use Add Tag to define a tag for the selected year. Apply it to the intended events.',
+        'Open Conditional Formatting. Use Add Rule to set the matching conditions and appearance, then choose Apply Rule.',
+        'Check the rule order and review a matching and a nonmatching date in the calendar. Save the draft.'
+      ], ['A colour is a display aid. Always read the event title and audience before publishing.']),
+    chapter('parent-calendar', 'Prepare an event for parents', 'Parent Calendar, Power User or Admin', 'Calendar › Parent publishing',
+      'The Parent Calendar role can choose the parent audience and write the parent text. Main event details stay with the school calendar editors.', [
+        'Find the school event by date and title. The button under Clone to parent shows its current status. Click No to start a parent version or Yes to edit one.',
+        'Select Staff and parents. Write a clear Parent title and Parent details. Remove internal instructions and private names.',
+        'Choose Apply changes and Save. Open Parent view and check the date, time, title, venue and description as a family would read them.',
+        'Ask an Admin or Power User to publish and sync the parent calendar. To withdraw the parent version, choose Staff and save.'
+      ], ['A hidden event cannot be cloned. Changing the audience to Staff clears the parent title and details in this editor. The parent version shares the main event dates.']),
+    chapter('calendar-publish', 'Release or hide a year for teachers', manager, 'Calendar › Publish',
+      'Save shares your draft with editors. Publish releases the saved calendar to teachers. Google sync is separate.', [
+        'Check Calendar year and the event count. Review Parent view, hidden events and daily notes. Save all pending edits.',
+        'Choose Publish or Publish changes. Check the year and counts in the prompt, then confirm Show to teachers.',
+        'Look for Visible to teachers. Open Published to verify the release.',
+        'If access must be withdrawn, choose Hide from teachers and confirm Hide calendar. The saved draft and last publication are retained.'
+      ], ['If the calendar changes while the prompt is open, review the saved year again. Hiding a year leaves Google events in place.']),
+    chapter('calendar-helper', 'Set up Helper and calendar destinations', 'Admin and designated Helper account', 'Calendar › Google calendars › Calendar settings',
+      'Helper provides ongoing Google Calendar access. The Admin selects destinations and an authorised editor reviews each sync.', [
+        'As Admin, open Calendar settings. Check the School calendar and Parent calendar separately. Use distinct shared calendar IDs or subscription URLs. Select Save settings.',
+        'For first connection or renewed consent, sign in to GSiS with the designated Helper account. Choose Helper setup, then Connect Helper.',
+        'Confirm the Helper identity in Google and approve Calendar access. Wait for Helper connected. Return to Calendar.',
+        'Sign back in as the school editor before reviewing changes. Confirm the destination name in the review.'
+      ], ['Helper setup appears only for the configured Helper account. A destination with sync history is locked until its existing links are reconciled. Setup sends no events.']),
+    chapter('calendar-sync', 'Sync one publication to Google', manager, 'Calendar › Google calendars',
+      'The sync reads the last publication, even when a newer draft exists. Review staff and parent destinations separately.', [
+        'Confirm the year and review Published. Select Sync staff or Sync parent. Read the destination name and compare the Google and published event columns.',
+        'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
+        'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',
+        'Review again for remaining changes. If a response is lost or the batch stops, refresh and review the latest Google state before another attempt.',
+        'Open the destination and check a date, title and description. Repeat the review separately for the other calendar.'
+      ], ['A hidden year can still have a last publication. Check that it is the intended source. Review any older events created outside V2 separately.']),
+    chapter('calendar-conflict', 'Keep your changes after a save conflict', 'Calendar editors', 'Calendar › Save',
+      'Two editors may change different fields of the same event. A warning means a change still needs your review.', [
+        'Copy the values you need to keep before discarding anything. Check which years have unsaved edits.',
+        'Compare your draft with the latest shared values. Discard reloads the shared version and removes local edits for the listed years.',
+        'Reapply only the changes still needed. Save and verify the result before publishing or syncing.'
+      ], ['Save commits all changed years together. Refresh recovery depends on the current browser tab and its available storage.'])
+  ]
+};
+
+const roster = {
+  id: 'roster',
+  title: 'Roster',
+  summary: 'Record absences, build daily timetables, assign relief and check what staff can see.',
+  chapters: [
+    chapter('roster-home', 'Run the morning relief check', duty, 'Roster › Home',
+      'These steps describe V2. Check which Roster the school is using before you enter live work. The earlier Roster has separate records.', [
+        'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name.',
+        'Open Absences by date. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
+        'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
+        'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
+      ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
+    chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
+      'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
+        'Set the first date. Choose On duty SMC or Edit dates for an existing entry.',
+        'Search for each officer by name and check the school email. Remove any officer who should no longer cover that date.',
+        'For one day, keep Through date equal to the first date. For a range, confirm every date should have this same team, including weekends.',
+        'Select Save changes. Check the team on the first and last dates and any date where the team had previously differed.'
+      ], ['A Power User can arrange duty access. The Power User role alone does not give daily publishing rights.']),
+    chapter('absence', 'Report, change or cancel an absence', staff, 'Roster › Report Absence',
+      'An absence receipt records the report. The duty team reviews timetable cover separately.', [
+        'Check the teacher and dates. Select the absence type. Choose the full day, the relevant times or the affected periods as offered.',
+        'For separated periods, select only those periods. Use Clear periods to start again. Check any warning about a report that already exists.',
+        'Choose Save absence and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
+        'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
+      ], ['A timetable is not required to record an absence. If submitting for someone else, check the spelling of their school email before saving.']),
+    chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Absences by date',
+      'Review each lesson that needs cover. A calendar absence and a timetable absence are separate records.', [
+        'Choose the date range. Check Absent Teachers and Relief Assignments. Look for missing staff matches, overlapping reports and changes since the last check.',
+        'For an eligible report, choose Review timetable relief. Match the teacher, inspect the affected lessons and select Confirm relief periods.',
+        'Use Relief periods for manual cover needs. If a teacher returns earlier, select Shorten or cancel and check the future periods to release.',
+        'Return to Assign Relief. Check which duties remain and whether you need to publish a correction.'
+      ], ['An edit or cancellation in the absence calendar alone leaves existing cover in place. A missing timetable or unresolved staff match needs review.']),
+    chapter('requests', 'Ask for relief for specific periods', staff, 'Roster › My requests or Requests',
+      'Use a relief request to ask the duty team for cover. Report an absence separately if you will be away.', [
+        'Select the date and choose Request relief. Replace the default range with the exact periods needed.',
+        'Enter a short operational note if needed. Leave out medical or personal details. Choose Submit request.',
+        'Check the status in My requests. Choose Withdraw if the request is still pending and you no longer need cover.',
+        'As the duty officer, open Requests and check the lessons. Choose Approve or Decline. For an approved request, record the need under Relief periods and check Assign Relief.'
+      ], ['Approval alone leaves the lessons unassigned. Check the published duties before relying on cover.']),
+    chapter('baseline', 'Export aSc and import the timetable', admin, 'Roster › Baseline Timetable › Import aSc',
+      'Use the original Teachers Summary. Five rows include Time. Older four row files still work.', [
+        'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
+        'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
+        'In Roster choose the first date, then Import aSc. Choose the file and check the week. For alternating weeks, identify which week starts the range.',
+        'Use Match identical names. Link remaining teachers to the correct published Deploy records. Resolve clashes and skip holidays or dates that already contain work.',
+        'Choose Preview lessons. Check the weekdays, periods, classes, venues and staff. Tick the review box and select Save timetable.'
+      ], ['For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'The week changes each Monday, even when a week is skipped. Preview again after a change.']),
+    chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
+      'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
+        'As Admin, choose Reuse saved timetable. Select the original, Start date, Through date and First week.',
+        'Check each proposed weekday and skip dates that should remain untouched. Confirm the selection and choose Add timetable days.',
+        'For a single working day instead, open Copy earlier day. Review the source and target dates before copying staff and lessons.',
+        'Check Staff, available periods and weekly R on each new day. Daily helpers, absences and relief assignments need separate review.'
+      ], ['Reuse relies on the current published Deploy staff list. A changed publication or occupied date can block the save. Refresh and review the proposed dates.']),
+    chapter('staff-data', 'Prepare staff and lessons', duty, 'Roster › Staff and Timetable',
+      'Each roster date needs its own staff, timetable, availability and starting relief balances.', [
+        'Open Staff on the target date. Use Add from Deploy to include missing published teachers. Check names and employment groups before adding anyone manually.',
+        'Enter available periods and the weekly relief periods remaining before today. Check any employment cap. A new name alone does not make the teacher eligible.',
+        'Open Timetable and choose Edit lessons. Select the class or teaching group, teacher, subject, period and room. Mark a lesson suspended if it should not run.',
+        'Check the teacher and class views. Use Check availability to inspect the relevant period. Find meeting time can show when several teachers are free together.'
+      ], ['A blank timetable slot alone does not establish relief eligibility. Check absences, availability and workload limits.']),
+    chapter('availability', 'Find a common period or an eligible teacher', staff, 'Roster › Check availability',
+      'Meeting times compare lessons. Relief eligibility also considers the rules for assigning cover.', [
+        'Choose the date. Read Eligible teachers and Exclusions for the period you need. Select several teachers to compare All selected eligible.',
+        'Select Find meeting time. Search for each participant and choose their name. Look for All selected free.',
+        'Check absences, meetings and other duties separately. Use Clear selection to try another group.',
+        'Choose Check relief eligibility to return to the cover check. Ask the duty officer to confirm any working changes before assigning relief.'
+      ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
+    chapter('relief-budget', 'Check and apply relief balances', duty, 'Roster › Relief calculations',
+      'R is the number of relief periods available. Roster uses workload from the published Deploy plan and the school’s saved calculation settings.', [
+        'Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
+        'As Admin, review the budget and preparation allowance before changing the formula. Choose Apply settings to use a change, or Reset fields to return to the saved figures.',
+        'Choose Apply R. Review who will change. Retain existing values unless replacement is intended. Select Confirm apply R only after checking the preview.',
+        'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date before Save opening balances. Compare the result with Workload.'
+      ], ['A teacher with a baseline timetable and no remaining R is ineligible for automatic relief. Check employment caps and earlier duties again after a deployment change.']),
+    chapter('ad-hoc', 'Add an ad hoc teacher and share duties', duty, 'Roster › Manage ad hoc relief',
+      'An ad hoc teacher is engaged for one date. A private link is available for eligible published duties today.', [
+        'Choose the correct date. Select Add from Contacts. Search for the person, verify their identity and enter their available periods. Select Add to this date.',
+        'Assign relief and publish. Check the duties are visible and the contact has a unique mobile number.',
+        'For today, choose Private duties on that teacher’s row. Check the periods, select Create new link and use Copy link. Share it privately with the intended teacher.',
+        'Use Revoke link if it was misdirected. Creating a replacement makes the previous link invalid.'
+      ], ['The link expires at midnight Singapore time. Copying a link does not send a message.']),
+    chapter('lesson-cover', 'Arrange peer cover and lesson instructions', staff, 'Roster › Lesson cover',
+      'A colleague can agree to cover a lesson before the duty team releases the roster.', [
+        'Open My lessons for the date. Check the class and period. Choose Ask a colleague, select an available colleague and choose Send request.',
+        'Open Cover requests to review replies. The recipient can Accept or Decline a pending request. The requester can Withdraw while it is pending.',
+        'Select Add instructions or Edit instructions on the lesson. Enter the work or materials needed and choose Save instructions.',
+        'Check My Relief Duties after publication. The duty officer can still change a peer arrangement before release.'
+      ], ['The assigned relief teacher can read your instructions and may receive them by WhatsApp. Leave out personal details.']),
+    chapter('assign', 'Assign relief and fill gaps', duty, 'Roster › Assign Relief',
+      'Protect completed work first. Fill gaps keeps every existing assignment. Auto relief can replace automatic choices.', [
+        'Choose the absent teacher and period. Check the class, room and any cover already in place. Use All teachers or All periods to widen the view.',
+        'Review the candidate’s day and choose Assign. Confirm the details. Use Combine only if the classes can be taught together. Record the reason.',
+        'Use No relief needed when a lesson deliberately requires no cover. Use Resume cover to reopen it. Choose Return to auto to release a protected choice where offered.',
+        'Use Started periods to protect periods already under way. Choose Fill gaps or Auto relief, then review every unfilled period and any clashes in Class view.',
+        'Open Allocation log for the evidence behind a run. Recheck changes on Daily Notify before publishing.'
+      ], ['Auto relief preserves manual, peer and SMC decisions. A combined lesson adds no extra R charge.', 'Reasons marked visible to staff can appear in the allocation log. Do not include private absence details.']),
+    chapter('notify', 'Publish relief and check delivery', duty, 'Roster › Daily Notify',
+      'Publishing makes the selected timetable, relief assignments and allocation log visible to staff. Enabled alerts may also be queued.', [
+        'Check the date, unfilled periods, deliberate no cover decisions and changes since the visible release. Review staff facing reasons.',
+        'Choose Publish. Read the date in the confirmation and confirm Publish. Check for Published · school visible.',
+        'Open WhatsApp status. Confirm the recipients and correct missing or shared numbers in Contacts before sending. Review unsent changes includes eligible additions and cancellations.',
+        'If a correction is needed, amend the working day and publish again. Review who is affected and check delivery status.'
+      ], ['Hide roster hides the release inside Roster. Show roster restores the last publication. Unpublished edits remain private. Earlier downloads and shared Drive files can still be read.', 'If a delivery result is uncertain, verify it with the provider before retrying.']),
+    chapter('duties', 'Read and acknowledge your duties', staff, 'Roster › My Relief Duties',
+      'Read the latest release for the selected date, especially when opening an earlier message.', [
+        'Select the date and check each period, class, room and instruction. Contact the SMC officer on duty if a duty conflicts with your timetable.',
+        'Select Acknowledge my duties. Read the full list and choose Acknowledge.',
+        'Look for My duties · Acknowledged. If a later correction changes your duties, review the revised list and acknowledge again.'
+      ], ['One acknowledgement covers the listed duties for that date.']),
+    chapter('timetable', 'Look up or print a timetable', staff, 'Roster › Timetable',
+      'A teacher can inspect lessons released with the visible timetable. Duty officers can also check the working day.', [
+        'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match.',
+        'Choose the fields and periods to display. Check the room and any shared teaching group.',
+        'Use Save PDF / Print or the Excel option. Check the date in the output before circulating it.'
+      ], ['If the date has no visible timetable, ask the duty team whether a release is available.']),
+    chapter('stapler', 'Start an independent suspended timetable', 'Admin, duty officer or approved planner', 'Roster › Shared STAPLER',
+      'A STAPLER plan holds the full timetable for one date. Later baseline changes cannot edit it.', [
+        'Select the target date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
+        'Choose Start blank to use the staff list without lessons. Choose Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
+        'For an existing plan choose Start editing. Use Add lesson or select an existing lesson. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
+        'Check Teachers and Classes. Use Changes to compare your draft. Choose Preview draft, then Save draft. Use Finish editing when ready to hand over.'
+      ], ['Only one editor holds the date at a time. If access expires, refresh and compare the saved version before reapplying any local work.', 'If no staff list is available, ask the duty officer to prepare the date or check the published Deploy plan.']),
+    chapter('stapler-review', 'Confirm, apply or recover a day plan', 'Approved planner and duty team', 'Roster › Shared STAPLER › Changes and History',
+      'Confirmation records the agreed plan. Applying it changes the working Roster. The duty team publishes staff assignments separately.', [
+        'Review each class, teacher and suspended period on the saved draft. Select Confirm plan and verify the version.',
+        'As the Admin or duty officer, open the date for editing. Compare Changes to Roster, check the proposed replacement and choose Apply to Roster. Recheck the date before confirming.',
+        'Inspect the resulting timetable and existing absences. Check availability and weekly R for newly added staff. Allocate relief and use Daily Notify when ready.',
+        'To recover an earlier version, open History, review the version and choose Restore as draft. Check the result and confirm it again before any new application.'
+      ], ['A started or published day, existing assignments or outstanding peer work can prevent application. Read the warning before changing any records.', 'Restoring a draft leaves the operational timetable in place.']),
+    chapter('roster-offline', 'Work offline and reopen a backup', staff, 'Roster › Download STAPLER',
+      'Download the tool before the connection is lost. Each tool saves its own files. Neither publishes, sends messages nor syncs changes back to Roster.', [
+        'Choose STAPLER v4.3 for a single day or Roster V2 offline for the V2 relief rules. Authorised officers can include a copy of the selected day in the V2 file. Select Download HTML and open it in a desktop browser.',
+        'In Classic, choose Start blank plan or select a Teachers Summary, week, weekday and matching date. Choose Load day. Use Save Plan State or Save Relief State before switching dates.',
+        'In V2 offline, choose an empty weekday and select Import aSc. Check the week and select Use this day. Review Staff, Timetable and Absences before running Auto relief.',
+        'Use Compare baseline for a temporary check. Close it to discard the comparison. In V2, choose Save HTML copy or Export JSON to keep local dates. Use Open JSON in the matching tool to resume.'
+      ], ['Classic saves one selected date. A V2 offline backup can hold several local dates. Each Excel export covers just one day.', 'Anyone with a populated file can read its contents. Keep it in approved school storage.']),
+    chapter('daily-excel', 'Export a complete day to Excel', duty, 'Roster › Assign Relief, Daily Notify or Shared STAPLER',
+      'Use the day export when another officer needs all teachers and classes, even if you are looking at a single period.', [
+        'Select the target date. In Assign Relief, Class view or Daily Notify, choose Export day to Excel. Open the file and check Relief, Relief teachers, Classes and Absent teachers.',
+        'In Shared STAPLER, select Export day to Excel. Check Plan, Teachers and Classes. Inspect the date, version or draft label and suspended lessons.',
+        'In Roster V2 offline use Export plan Excel for the timetable and Export day to Excel in Relief. In Classic choose Export Plan Excel or Export Relief Excel.',
+        'Check the date on every sheet and verify one class against the screen. Use Export table only when the current table is what you need.'
+      ], ['A workbook is a snapshot. Exporting does not confirm, apply or publish a plan. Keep editable backups separately.']),
+    chapter('statistics', 'Check relief load and explain a decision', duty, 'Roster › Workload, Statistics and Allocation log',
+      'Use the saved run to explain a particular assignment. Current settings may differ from those used that morning.', [
+        'Open Workload on the relevant date. Compare the working duties with the publication. Check any combined lessons before counting extra relief.',
+        'Open Statistics and select This week, Year to date or a shorter range. Check the teacher and date before comparing totals.',
+        'In Allocation log, open the matching run and choose Download text where available. Look for the original choice and later manual decisions.',
+        'Use How relief works to explain the order of consideration. Raise unexplained totals with the duty team before changing balances.'
+      ], ['Keep private run reports with authorised staff. A staff facing reason must contain no absence details.']),
+    chapter('archive', 'Compare published versions of one day', duty, 'Roster › Archive',
+      'Use the archive to check what changed after the first release.', [
+        'Select the date. Open Archive and choose a version under Publication. Check its time in Singapore.',
+        'Find the period and class. Compare the relief teacher, absent teacher and source with the later publication.',
+        'Check Daily Updates for the visible roster. For a correction, edit the working day and review Daily Notify before publishing.'
+      ], ['Selecting an older publication for review leaves the current release in place.']),
+    chapter('daily-updates', 'Prepare the daily report', duty, 'Roster › Daily Updates',
+      'The first visible report is a record of the original release. Check later corrections separately.', [
+        'Select the date. Use Refresh report and compare the first visible release with the latest duties.',
+        'Check the authorised recipients and contents. If available, choose Download report (.txt) or Download email draft (.eml).',
+        'Review the email draft in the approved mail client before sending it. As Admin, review the school defaults separately from individual date settings.'
+      ], ['A saved time or downloaded email draft is not proof of a sent email.']),
+    chapter('whatsapp', 'Review Roster messages', 'Admin, Power User or today’s duty officer', 'Roster › WhatsApp Inbox',
+      'Replies go from the school number. Check the full recipient before sending any message.', [
+        'Open WhatsApp Inbox. Find the conversation, check the number against Contacts and read the latest inbound message. Use Refresh conversation if needed.',
+        'For an open reply window, enter the text and select Review reply. Check the number and message, then choose Send reply. After the reply window closes, use an approved template.',
+        'Mark the conversation read or choose Resolve after the work is complete. Choose Reopen if follow up is needed.',
+        'As Admin or Power User, inspect WhatsApp dispatch for delivery status. A queued job can still fail. Investigate uncertain results before any retry.'
+      ], ['Only an Admin can enable automatic dispatch. Review the sender, destinations, template links and message categories before making a live change.', 'Send test sends a real message. Use only the agreed test recipient.']),
+    chapter('whatsapp-settings', 'Check the school sender and test a notice', manager, 'Roster › WhatsApp settings and WhatsApp testing',
+      'Keep connection checks separate from live sending. A manual test can reach a real phone even when automatic dispatch is off.', [
+        'In WhatsApp settings check the sender, callback status and latest signed event. As Admin, use Check connection to refresh the number and templates without messaging anyone.',
+        'Review Notice categories and the schedule. Check any warning about missing approvals. As Admin, review the choices and confirm Save settings.',
+        'Open WhatsApp testing. Choose Refresh from Meta if needed. Select an approved template and use test data. Choose Review test. Check the agreed recipient before selecting Send test.',
+        'As Admin, choose Connect and enable only when both dispatch and the school menu should go live. To change dispatch alone, open WhatsApp dispatch and choose Enable dispatch or Disable dispatch.',
+        'Check the status and dispatch history. Confirm receipt separately if the outcome is uncertain.'
+      ], ['A connection check verifies the sender. Incoming replies and delivery receipts also depend on the callback.']),
+    chapter('roster-config', 'Set rules and recurring instructions', admin, 'Roster › System config',
+      'Review settings before the first duty run of a term. Check which dates and staff each change affects.', [
+        'Open System config. Review staff groups, layer order, exclusions and limits for total, relief and consecutive periods. Check any date specific settings before saving.',
+        'Use Absence types to check each type, its timing and permitted periods. Leave School Early can queue a notice for duty SMC on the first report when enabled.',
+        'Use Recess Regression to check affected dates, levels and supervision periods. Verify the resulting classes in Class view.',
+        'In Custom Notifications choose Add directions. Check classes, periods and instructions before enabling them for future publications. Use Pause when the instruction no longer applies.'
+      ], ['Check one affected date and one unaffected date. Older publications retain their recorded instructions.']),
+    chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
+      'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [
+        'Choose Check again. Check the roster date, latest draft outcome and next check. A report receipt and a draft run are separate records.',
+        'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
+        'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',
+        'Review Daily Notify and the published result. Check dispatch for actual message status.'
+      ], ['A successful draft still needs an officer to review and publish. If the problem persists, report the date, time and exact warning without copying private records.'])
+  ]
+};
+
+const venues = {
+  id: 'venues',
+  title: 'Venues',
+  summary: 'Find a room, request a booking, review clashes and manage room availability.',
+  chapters: [
+    chapter('book', 'Book one slot or a weekly series', staff, 'Venues › Book a venue',
+      'A pending request holds the room. Check its status before telling participants the venue is confirmed.', [
+        'Choose the date. Use Find a room to search by unit or name. Check the capacity and booking conditions.',
+        'Choose the first and last available slots in the same room. Use Start time and End time for exact times. Times are in Singapore time.',
+        'For a weekly booking, choose Repeating and set Weeks. Include the first date in the count. For example, 3 means this date and the next two weeks.',
+        'Choose Review booking. Check the venue, date, times and weekly count. Enter the purpose and group size.',
+        'Select Request approval. Check My bookings for Pending or Confirmed. An Admin or Power User can set Booked for to another school account and use Save to confirm directly.'
+      ], [
+        'A clash on one date can stop the whole series. Check the dates one by one or split the series around the clash.',
+        'Naming a venue in Calendar does not reserve the room. Check Venues before you announce the event.'
+      ]),
+    chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
+      'Decide whether you need to change one date or cancel the rest of a series.', [
+        'Use Show to select the status. Set From date and To date, or choose Clear filters if the entry is missing.',
+        'Check the room and date. Choose Amend to edit one occurrence. Review the change and submit it. A staff amendment goes back to Pending for approval.',
+        'To release one date, choose Cancel and confirm with Cancel booking.',
+        'To release this and later active bookings in the same series, choose Cancel remaining. Check the start date before selecting Cancel series.',
+        'Check Cancelled bookings and the dates left in Upcoming. A cancelled or declined entry cannot be amended.'
+      ], ['If just one week moves, amend that date and leave the other weeks in place.']),
+    chapter('venue-approval', 'Approve or decline a request', manager, 'Venues › Approvals',
+      'Review each requested date. A single decision affects the selected occurrence.', [
+        'Open Approvals. Check the requester, venue, time, purpose and group size against the room conditions.',
+        'Use Room dashboard to check setup time and nearby bookings. Check each date of a weekly request.',
+        'Select Approve to confirm the booking or Decline to release the slot. Check the date once more in the confirmation.',
+        'Open All bookings and check the resulting status. If the list changed while you reviewed it, refresh before you act again.'
+      ], ['Use All bookings to amend an active booking for another person. Only Admins can change a closure or timetable block.']),
+    chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
+      'Check each room before staff can book it. Linked rooms can share a single space even if they have different names.', [
+        'Choose Add venue or use Copy from Deploy when a published register is available. Copy adds new units as closed rooms. Existing units keep their settings.',
+        'Check the unit number and venue name. Set Capacity to the room limit, or enter 0 if the limit is unknown.',
+        'Set Buffer in whole minutes from 0 to 180. Use Shared space to link rooms that cannot be used at the same time. Add booking conditions.',
+        'Set Open for bookings to Yes and save. Check one available time and one blocked time on Room dashboard, including the shared room.',
+        'For Excel changes, match the exact unit number and use Yes or No for Open. Check the changed rooms after import. Rows omitted from the file remain in the register.'
+      ], [
+        'When two bookings need different buffers, allow the longer gap between them.',
+        'To retire a room with booking history, close it to new bookings. Review any existing future bookings separately.'
+      ]),
+    chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',
+      'Use a timetable block for a recurring lesson. Use a closure for maintenance or another period when the room is unavailable.', [
+        'Choose the room and date. Check Occupied times, including pending bookings and linked spaces.',
+        'Resolve any existing clash with the booking owner first. Move or cancel an affected booking only after checking the correct occurrence.',
+        'Choose Add closure or Block timetable. Set the times, reason and number of weeks if it repeats.',
+        'Select Save. The block takes effect immediately. Check its first and last dates in Room dashboard.',
+        'To release a block, open All bookings. Select the matching entry and use Amend or Cancel.'
+      ], ['If a room will stay closed indefinitely, use Room settings to stop new requests.']),
+    chapter('venue-dashboard', 'Explain why a room is unavailable', staff, 'Venues › Room dashboard',
+      'Use the dashboard to distinguish an occupied room from a buffer, a timetable lesson or a closure.', [
+        'Choose Today or select a date. Set From and To to cover the full time you need.',
+        'Filter the rooms. Use Select filtered to compare the matching rooms, or Clear rooms to start again.',
+        'Check Occupied times. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.',
+        'Check the agenda and use Show more for further entries. If a linked space is occupied, try a different time or room.'
+      ], ['Staff can check availability without seeing another person’s full booking details. Ask an Admin or Power User to review the specific date and room if needed.'])
+  ]
+};
+
+const layout = {
+  id: 'layout',
+  title: 'Layout',
+  summary: 'Read the published campus map, locate a unit in 3D and compare walking routes.',
+  chapters: [
+    chapter('campus-map', 'Find a class and print a campus map', staff, 'Layout › Campus map',
+      'The campus map uses the published Deploy plan. A draft change in Deploy will not appear here until publication.', [
+        'Choose Campus map. Check the published plan before looking up a classroom. If no published map is available, use 3D to locate a unit.',
+        'Use the zoom controls to read the class and unit labels. Choose Fit to return to the full map.',
+        'Check Venues without a unique map boundary for rooms the map could not place. Verify the unit against the published Deploy register.',
+        'Use Print / Save PDF for the map or Export Excel for the mapped rooms. Check the result before sharing it.'
+      ], ['For a misplaced class, ask the Deploy editor to check the room assignment and unit number, then verify the published map again.']),
+    chapter('campus-3d', 'Explore a floor or find a unit', staff, 'Layout › 3D',
+      'Use the building model to locate a room and check its position relative to nearby blocks.', [
+        'Select 3D and open Controls. Start at Whole campus. Use Find a unit to search by room name or unit number across levels.',
+        'Choose a result. Check the block and floor. Use Choose a level and Block focus to isolate the area. Turn on Show labels and cut away roofs and upper walls if needed.',
+        'Drag to orbit, drag with the right button to pan and scroll to zoom. Switch between Top view and 3D view. Use Fit view to bring the scene back into view.',
+        'For a slow device, open Graphics and choose Lighter. If the model fails to load, choose Open 2D layout when available.'
+      ], ['Use Whole campus to clear the floor focus. Showcase moves the camera through the campus.']),
+    chapter('walking-routes', 'Trace a route between rooms', staff, 'Layout › 3D › Walking routes',
+      'Check the start, destination and floor changes before using a suggested route.', [
+        'In Walking routes, choose From and To. You can also open a room and choose Route here to set the destination.',
+        'Choose Show route. Open Route options and directions to read the steps in order.',
+        'Choose a floor to inspect each part, then All to see the complete route. Check the purple links for stairs or lifts.',
+        'Try Avoid stairs to compare the suggested path. Use All paths to inspect the available connections. Choose Clear before planning a new route.'
+      ], [
+        'Dashed links need a check on site. A missing route can mean the connection has not been mapped.',
+        'Confirm lift access, closures and step free access on site. For emergencies, follow the school evacuation plan.'
+      ])
+  ]
+};
+
+export const operations = [home, roster, calendar, venues, layout];
+
+// Link each task to the next decision, including work completed in a different module.
+const related = {
+  'home/sign-in': ['home/workspace', 'home/module-roles'],
+  'home/module-roles': ['home/module-import', 'deploy/deploy-access', 'contacts/contact-access'],
+  'home/table-tools': ['deploy/workbooks', 'roster/daily-excel'],
+  'calendar/calendar-year': ['calendar/calendar-excel', 'calendar/events'],
+  'calendar/events': ['venues/book', 'calendar/calendar-series', 'calendar/parent-calendar'],
+  'calendar/calendar-proposals': ['calendar/events', 'calendar/calendar-publish'],
+  'calendar/calendar-notes': ['calendar/parent-calendar', 'calendar/calendar-publish'],
+  'calendar/parent-calendar': ['calendar/calendar-publish', 'calendar/calendar-sync'],
+  'calendar/calendar-publish': ['calendar/calendar-views', 'calendar/calendar-sync'],
+  'calendar/calendar-sync': ['calendar/calendar-helper', 'calendar/calendar-publish'],
+  'calendar/calendar-conflict': ['calendar/events', 'calendar/calendar-publish'],
+  'roster/roster-home': ['roster/relief', 'roster/assign', 'roster/notify'],
+  'roster/duty-roster': ['roster/roster-home', 'roster/roster-health'],
+  'roster/absence': ['roster/relief', 'roster/lesson-cover'],
+  'roster/relief': ['roster/ad-hoc', 'roster/assign'],
+  'roster/requests': ['roster/absence', 'roster/relief'],
+  'roster/baseline': ['roster/reuse-timetable', 'roster/staff-data', 'roster/roster-offline'],
+  'roster/staff-data': ['roster/relief-budget', 'roster/availability'],
+  'roster/availability': ['roster/assign', 'venues/book'],
+  'roster/relief-budget': ['deploy/workload', 'roster/statistics'],
+  'roster/ad-hoc': ['roster/notify', 'lord/adhoc'],
+  'roster/lesson-cover': ['roster/requests', 'roster/duties'],
+  'roster/assign': ['roster/availability', 'roster/notify', 'roster/statistics'],
+  'roster/notify': ['roster/duties', 'roster/whatsapp', 'roster/daily-updates'],
+  'roster/timetable': ['roster/availability', 'layout/campus-map'],
+  'roster/stapler': ['roster/stapler-review', 'roster/roster-offline'],
+  'roster/stapler-review': ['roster/daily-excel', 'roster/notify'],
+  'roster/roster-offline': ['roster/baseline', 'roster/daily-excel'],
+  'roster/daily-excel': ['roster/roster-offline', 'roster/daily-updates'],
+  'roster/archive': ['roster/daily-updates', 'roster/notify'],
+  'roster/whatsapp': ['roster/whatsapp-settings', 'roster/notify'],
+  'roster/roster-health': ['roster/baseline', 'roster/assign', 'roster/notify'],
+  'venues/book': ['venues/venue-history', 'layout/campus-map', 'lord/book'],
+  'venues/venue-approval': ['venues/venue-dashboard', 'venues/venue-setup'],
+  'venues/venue-setup': ['deploy/programme', 'venues/venue-blocks'],
+  'venues/venue-dashboard': ['venues/book', 'venues/venue-blocks'],
+  'layout/campus-map': ['layout/campus-3d', 'deploy/checks', 'venues/book'],
+  'layout/campus-3d': ['layout/walking-routes', 'layout/campus-map']
+};
+
+const keywords = {
+  'home/sign-in': ['login', 'log in', 'logout'],
+  'home/module-roles': ['permissions', 'access control'],
+  'calendar/parent-calendar': ['parent-cal', 'parent facing'],
+  'calendar/calendar-sync': ['Google Calendar', 'resumable sync'],
+  'roster/baseline': ['Teachers Summary', 'aSc 5 row', '4 row', '5row', '4row'],
+  'roster/stapler': ['suspension', 'suspended plan'],
+  'roster/ad-hoc': ['adhoc', 'relief teacher link'],
+  'roster/roster-offline': ['STAPLER Classic', 'aSc 5 row', '4 row'],
+  'roster/assign': ['automatic relief', 'auto relief engine'],
+  'roster/availability': ['free periods'],
+  'venues/book': ['reserve venue', 'room booking'],
+  'layout/walking-routes': ['directions', 'stairs', 'accessible']
+};
+
+for (const module of operations) {
+  for (const page of module.chapters) {
+    const key = module.id + '/' + page.id;
+    if (related[key]) page.related = related[key];
+    if (keywords[key]) page.keywords = keywords[key];
+  }
+}

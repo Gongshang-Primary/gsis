@@ -36,7 +36,7 @@ Choose Download STAPLER on the Roster home page. STAPLER v4.3 opens existing tim
 
 ## Equipment and REIGN
 
-LORD books, collects and returns devices. A partial return keeps the remaining quantity open. Use the loan reference to identify the same record in OVERLORD and STARLORD. The class or activity and subject are optional public labels. Do not put private information there. The public board shows only today's Singapore bookings without staff accounts or notes.
+LORD books, collects and returns devices. A partial return keeps the remaining quantity open. Use the loan reference to identify the same record in OVERLORD and STARLORD. The class or activity and subject are required public labels. Do not put private information there. The public board shows only today's Singapore bookings without staff accounts or notes.
 
 The EQUIPMENT binding points to the separate gsis-v2-equipment D1 database. On first access it copies the prior V2 equipment document once. A matching revision is required to write inventory, bookings and the audit event in one transaction. The prior document remains available for recovery. V1 and v0.9 data are separate. Reconcile outstanding equipment before using V2 for operational loans. If reverting to a version before D1, suspend writes and reconcile the D1 records before allowing bookings.
 

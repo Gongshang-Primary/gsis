@@ -3,9 +3,10 @@ import { pick, dateControl, plusDays, daysBetween, today } from './suite-calenda
 import { enhanceStaffSelect } from './staff-picker.js';
 import { requireThat, periods } from './suite-roster-policy.js';
 
-export function updateChoice(day, demandId, staffId, reason, operation) {
+export function updateChoice(day, demandId, staffId, reason, operation, origin = 'manual') {
   const current = day.assignments.find(a => a.demandId === demandId);
   requireThat(current?.origin !== 'peer', 'Resolve the peer request before changing this duty.');
+  requireThat(['manual', 'smc'].includes(origin), 'Choose a valid source.');
   if (operation === 'combine' || operation === 'skip')
     requireThat(reason?.trim(), 'Give a reason that staff can read.');
   if (operation === 'combine') requireThat(staffId, 'Choose a teacher.');
@@ -19,7 +20,7 @@ export function updateChoice(day, demandId, staffId, reason, operation) {
   day.assignments = day.assignments.filter(a => a.demandId !== demandId);
   if (staffId && !['skip','resume','release'].includes(operation)) {
     day.assignments.push({
-      demandId, staffId, origin: 'manual', overrideReason: reason || '',
+      demandId, staffId, origin, overrideReason: reason || '',
       ...(operation === 'combine' ? { charge: 0 } : {}),
     });
   }

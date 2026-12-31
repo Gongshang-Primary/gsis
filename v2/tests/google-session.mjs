@@ -177,6 +177,15 @@ try {
   assert.equal(await (await get('/v2/gsps-calendar-logo.png')).text(), '/gsps-calendar-logo.png');
   assert.deepEqual(await state(home), { enabled: true, email: '' });
   assert.equal((await state(route('layout'))).user.email, '');
+  const manual = '/v2/manual/';
+  const guideFiles = ['guide.js', 'guide.css', 'chapters.js', 'image-set.js', 'pictures.js',
+    'operations.js', 'school.js', 'images/example.webp'];
+  assert.equal((await get('/v2/manual')).headers.get('location'), origin + manual);
+  const manualLogin = await challenge(manual, staff);
+  assert.equal(manualLogin.endpoint, '/v2/api/login');
+  assert.match(manualLogin.html, /location.replace\('\/v2\/manual\/'\+location.hash\)/);
+  for (const file of guideFiles) assert.equal((await get(manual + file)).status, 401);
+  assert.equal((await post(manual, '')).status, 405);
   const start = await challenge('/v2/signin', admin);
   assert.equal(start.endpoint, '/v2/api/login');
   assert.equal((await post('/deploy/api/login', start.cookie, { credential: start.credential })).status, 403);
@@ -252,6 +261,21 @@ try {
   assert.equal((await state(home, auth)).email, admin);
   await signIn('/v2/signin', 'other@example.org', '', 403);
   const ordinary = await signIn('/contacts/', staff);
+  // Standard staff read the complete manual even without Deploy or OVERLORD membership.
+  for (const file of ['', ...guideFiles]) {
+    const guide = await get(manual + file, ordinary);
+    assert.equal(guide.status, 200);
+    assert.equal(await guide.text(), '/manual/' + file);
+    assert.match(guide.headers.get('cache-control'), /private, no-store/);
+    assert.match(guide.headers.get('x-robots-tag'), /noindex/);
+  }
+  for (const alias of ['/manual/', '/deploy/manual', '/deploy/manual/guide.js',
+    '/deploy/%6danual/guide.js', '/deploy/manual%2Fguide.js', '/deploy//manual/',
+    '/v2/%6danual/guide.js', '/v2/layout/manual/chapters.js', '/v2/layout/manual%2Fguide.js',
+    '/v2/starlord/manual/images/example.webp']) {
+    assert.equal((await get(alias, auth)).status, 404, alias);
+    assert.equal((await get(alias)).status, 404, alias);
+  }
   const helperState = await state(route('calendar'), ordinary);
   assert.equal(helperState.googleClientId, 'local-test');
   assert.equal(helperState.helperSetup, true);
@@ -320,6 +344,7 @@ try {
   assert.equal((await state(contacts, power)).user.role, 'user');
   assert.equal((await post('/contacts/api/logout', power)).status, 200);
   await state(contacts, power, 401);
+  assert.equal((await get(manual + 'chapters.js', power)).status, 401);
   await state(route('calendar'), power, 401);
   assert.equal((await state(home, power)).email, '');
   const alternate = await signIn('/deploy/', admin);
