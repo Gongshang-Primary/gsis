@@ -535,3 +535,17 @@ dialog:has(.cal-shift-config) form {
     font-size: 12px;
   }
 }
+
+/* Reserve one complete day beside the pinned week on narrow phones. */
+@media screen and (max-width: 389px) {
+  .calendar-app[data-view='weeks'] .sheet-grid td:not(.sheet-folded) {
+    width: min(215px, calc(100vw - 112px));
+    max-width: min(215px, calc(100vw - 112px));
+  }
+  .calendar-app[data-view='weeks'] .sheet-grid td[data-field='label']:not(.sheet-folded) {
+    width: 82px;
+    max-width: 82px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}

@@ -16,6 +16,7 @@ const keys = (entry, allowed) =>
     'Unexpected venues field.',
   );
 // A stored assignment is never a substitute for current Venues membership.
+const hasCurrentOwner = (room, powerUsers) => room.owners?.some(email => powerUsers.includes(email));
 function assignments(rooms, user, powerUsers) {
   return new Set(user.role === 'power' && powerUsers.includes(user.email)
     ? rooms.filter(r => r.owners?.includes(user.email)).map(r => r.id)
@@ -56,7 +57,7 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
         check(r.owners.every(email => powerUsers.includes(email)), 'Assign existing Venues Power Users only.');
     }
     if (r.enabled && r.special && !same(r, priorRooms.get(r.id)))
-      check(r.owners?.some(email => powerUsers.includes(email)), 'Assign a current Venues Power User before opening a special room.');
+      check(hasCurrentOwner(r, powerUsers), 'Assign a current Venues Power User before opening a special room.');
     text(r.unit, 200);
     text(r.name, 200);
     text(r.notes, 500, true);
@@ -183,6 +184,9 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
       } else {
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
         if (!decision && b.kind === 'Booking') {
+          if (room.special)
+            check(hasCurrentOwner(room, powerUsers),
+              'This room has no current approver. Contact the Venues administrator.');
           const from = period(b.from), to = period(b.to);
           check(Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to <= periodCount,
             'Choose whole periods between 07:00 and 18:00.');

@@ -65,7 +65,7 @@ const calendar = {
     chapter('calendar-views', 'Find a date or print the week', staff, 'Calendar › Menu › Weekly view',
       'Teachers see visible publications. Editors can work on a draft and use Published to compare it with the last release.', [
         'Select Open Calendar menu at the top left. Choose a view such as Weekly view or Events. Your role determines which views appear. To leave the menu without switching views, choose Close menu or press Escape.',
-        'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore.',
+        'Check Calendar year. In Weekly view, set Week containing or use the week arrows. If a week crosses New Year, the arrows show the December and January dates separately. Select Today to return to the current date in Singapore. On a phone, swipe across Weekly view to see other days beside the pinned column.',
         'In Events and Weekly view, an orange PG marks an event cloned to Parent Calendar. Staff only events and events hidden from publication have no PG. Check Parent view for the title and details that families will see.',
         'Choose Print / Save PDF. The weekly view covers the selected year. Check the dates in the print preview and select only the pages you need.',
         'Open Events for the year grid. In Find date, enter a day and month such as 20/03, a month and year, or a full date. Select Clear to remove the filter.',
@@ -394,6 +394,7 @@ const venues = {
         'Select Save or Request approval. Check each date under My bookings before announcing the venue.'
       ], [
         'For an ordinary room with immediate booking, the first date confirms when free. Later dates in a series need approval. Special rooms and rooms set to Always require approval need a decision for every date.',
+        'If a special room has no current Power User assigned, new bookings and amendments pause. Ask an Admin to assign a room owner. You can still cancel existing bookings.',
         'If one date clashes with a lesson, closure or booking, split the series around that date. Naming a room in Calendar does not reserve it.'
       ]),
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
@@ -420,6 +421,7 @@ const venues = {
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
         'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
+        'Removing the last owner’s Venues Power User role closes the special room. Assign a current owner and reopen the room. If an open room lists an outdated owner, an Admin can still review earlier requests.',
         'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions.',
         'Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [

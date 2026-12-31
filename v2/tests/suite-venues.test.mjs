@@ -206,6 +206,31 @@ test('An assigned current Power User can decide pending bookings, not edit or ca
   assert.equal(draft(stored, power, revoked).bookings[0].owner, undefined);
 });
 
+test('Special room requests need a current assigned owner even after a role change', () => {
+  const stored = { rooms: [special, linked], bookings: [request()] };
+  const revoked = { powerUsers: ['unassigned@gsps.edu.sg'] };
+  const remaining = { powerUsers: [other.email] };
+  for (const actor of [user, admin]) {
+    for (const amend of [false, true]) {
+      // Membership can change while the booking page is open.
+      const next = draft(stored, actor);
+      if (amend) next.bookings[0].purpose = 'Updated purpose';
+      else next.bookings.push(request({ date: '2027-04-10' }));
+      assert.throws(() => validate(structuredClone(next), stored, actor, revoked), /contact the Venues administrator/i);
+      validate(next, stored, actor, remaining);
+    }
+  }
+  for (const status of ['Confirmed', 'Declined', 'Cancelled']) {
+    const actor = status === 'Cancelled' ? user : admin;
+    const next = draft(stored, actor, revoked);
+    next.bookings[0].status = status;
+    validate(next, stored, actor, revoked);
+  }
+  const ordinary = draft(stored, user, revoked);
+  ordinary.bookings.push(request({ room: linked.id, date: '2027-04-10', status: 'Confirmed' }));
+  validate(ordinary, stored, user, revoked);
+});
+
 test('Admins grant current Power Users, and owners can only configure their own approval policy', () => {
   const stored = { rooms:[{ ...hall, owners:special.owners }, linked], bookings:[] };
   validate(stored, {}, admin, scope);
