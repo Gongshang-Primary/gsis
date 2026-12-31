@@ -353,7 +353,7 @@ export class Suite {
       action === 'state' && role === 'user' ? undefined : stored.absenceCalendar || []);
     let previous = stored ? withPeerReservations(stored, preferences(this.sql).timing.periodStarts, Date.now(), project)
       : doc ? JSON.parse(doc.data) : {};
-    let context = app;
+    let context = app, venueOccupancy;
     const projection = {};
     if (app === 'venues') {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
@@ -365,7 +365,8 @@ export class Suite {
       }
       context = { deployedIds:projection.deployedIds,
         powerUsers:directory.all().filter(m => m.role === 'power').map(m => m.email) };
-      projection.occupancy = occupancy(this.sql,previous.rooms,source,preferences(this.sql).timing.periodStarts);
+      venueOccupancy = rooms => occupancy(this.sql,rooms,source,preferences(this.sql).timing.periodStarts);
+      if (action !== 'save' || !body) projection.occupancy = venueOccupancy(previous.rooms);
     }
     if (action === 'save' && body) {
       if (
@@ -431,6 +432,8 @@ export class Suite {
           handler.validate(data, previous, user, context);
           if (app === 'venues') {
             checkRegister(data,previous,context.deployedIds);
+            // Use the validated links and buffers being saved, including newly extended hours.
+            projection.occupancy = venueOccupancy(data.rooms);
             checkOccupancy(data,previous,projection.occupancy);
           }
         }

@@ -29,7 +29,7 @@ const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false,
     if (path === '/')
       return route.fulfill({
         contentType: 'text/html',
-        body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
+        body: `<meta charset="utf-8"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-${app}.js';
    const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:${JSON.stringify(venues)},
      save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):await window.saveDraft(data)},
@@ -1086,6 +1086,66 @@ test('Venue picker filters room codes and names and preserves custom locations a
   assert.equal(await box(/Science Lab/).isChecked(), false);
   assert.deepEqual(errors, []);
 });
+
+for (const role of ['admin', 'user']) {
+  test('Venue keyboard selection keeps the ' + role + ' event form open and preserves punctuation', async t => {
+    const data = roleCalendar();
+    const legacy = "O’Neill's Hall, L2 (A/B) & Annex + Court #1";
+    data.years[2027].events[0].venue = legacy;
+    const rooms = [{unit: 'B1-03', name: 'O’Neill Studio'}, {unit: 'D3-08', name: "King's Lab"}];
+    const {page, click, fill, field, errors, saves} = await boot('calendar', t, data, role, undefined, true, rooms);
+    await page.setViewportSize({width: 320, height: 520});
+    if (role === 'admin') {
+      await calendarView(page, 'Events');
+      await click('List');
+      await click('Edit');
+    } else {
+      await calendarView(page, 'My submissions');
+      await click('Propose event');
+      await fill('Event name', 'Rehearsal');
+      await fill('Venue', legacy);
+    }
+    await click('Choose venues');
+    const panel = page.locator('.cal-venue-options');
+    const search = field('Search venues');
+    const press = key => page.keyboard.press(key);
+    for (const [query, unit] of [["O'Nei", 'B1-03'], ['g’s La', 'D3-08']]) {
+      await search.fill(query);
+      await press('Enter');
+      const choice = panel.getByRole('checkbox');
+      assert.equal(await choice.count(), 1);
+      assert.match(await choice.locator('..').innerText(), new RegExp(unit));
+      await press('Tab'); // Add custom
+      await press('Tab');
+      assert.ok(await choice.evaluate(node => node === document.activeElement));
+      await press('Enter');
+      assert.ok(await choice.isChecked());
+      assert.equal(saves.length, 0);
+      await press('Space');
+      assert.equal(await field('Venue').inputValue(), legacy);
+    }
+    for (const [query, message] of [[legacy, /already selected/], ['Hall; Lab', /directly in Venue/]]) {
+      await search.fill(query);
+      assert.ok(await panel.getByRole('button', {name: 'Add custom'}).isDisabled());
+      assert.match(await panel.getByRole('status').innerText(), message);
+    }
+    await search.fill("D’Silva's room, west");
+    await click('Add custom');
+    await press('Escape');
+    assert.ok(await field('Choose venues').evaluate(node => node === document.activeElement));
+    if (role === 'admin') {
+      await click('Apply changes');
+      await click('Save');
+      await page.getByText('No unsaved edits', {exact:true}).waitFor();
+    } else {
+      await click('Submit');
+      await page.locator('dialog[open]').waitFor({state:'detached'});
+    }
+    const saved = role === 'admin' ? saves[0].years[2027].events[0] : saves[0].eventRequest;
+    assert.equal(saved.venue, legacy + "; D’Silva's room, west");
+    assert.deepEqual(errors, []);
+  });
+}
 
 test('Phone venue search keeps choices visible when the keyboard reduces the viewport', async t => {
   const rooms = Array.from({length:30}, (_,i) => ({unit:'B1-' + i, name:'Room ' + i}));

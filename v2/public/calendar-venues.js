@@ -34,6 +34,8 @@ export function venuePicker(input, rooms = []) {
 
   const parts = () => input.value.split(';').map(s => s.trim()).filter(Boolean);
   const key = s => s.trim().toLowerCase();
+  // Fold typographic apostrophes for searching only. Store the original unit or user text.
+  const searchKey = s => key(s).replace(/[‘’]/g, "'");
   function write(next) {
     const value = next.join('; ');
     if (value.length > input.maxLength) {
@@ -53,7 +55,7 @@ export function venuePicker(input, rooms = []) {
     check.type = 'checkbox';
     label.append(check, [unit, room.name].filter(Boolean).join(' · '));
     list.append(label);
-    choices.set(key(unit), { label, check, text: key(label.textContent + ' ' + (room.short || '')) });
+    choices.set(key(unit), { label, check, text: searchKey(label.textContent + ' ' + (room.short || '')) });
     check.onchange = () => {
       const next = parts().filter(value => key(value) !== key(unit));
       if (check.checked) next.push(unit);
@@ -62,15 +64,19 @@ export function venuePicker(input, rooms = []) {
   }
   function refresh() {
     const selected = new Set(parts().map(key));
-    const query = key(search.value);
-    custom.disabled = !query || query.includes(';') || selected.has(query) || choices.has(query);
+    const query = searchKey(search.value);
+    const duplicate = [...selected].some(value => searchKey(value) === query);
     let found = 0;
     for (const [unit, choice] of choices) {
       choice.check.checked = selected.has(unit);
       choice.label.hidden = !choice.text.includes(query);
       if (!choice.label.hidden) found++;
     }
-    status.textContent = found ? 'Separate custom venues with a semicolon.' : 'No match. Use Add custom or type directly in Venue.';
+    custom.disabled = !query || query.includes(';') || duplicate || choices.has(key(search.value));
+    if (query.includes(';')) status.textContent = 'Enter multiple venues directly in Venue, separated by semicolons.';
+    else if (duplicate) status.textContent = 'This venue is already selected.';
+    else if (!found && !custom.disabled) status.textContent = 'No match. Use Add custom or type directly in Venue.';
+    else status.textContent = 'Select rooms or type directly in Venue.';
   }
   function show(open) {
     panel.hidden = !open;
@@ -91,7 +97,11 @@ export function venuePicker(input, rooms = []) {
   };
   input.form.addEventListener('keydown', event => {
     if (panel.hidden) return;
-    if (event.target === search && event.key === 'Enter') event.preventDefault();
+    if (event.key === 'Enter' && (event.target === search || list.contains(event.target))) {
+      // Enter on a checkbox would otherwise submit the entire event form.
+      event.preventDefault();
+      if (!event.repeat && event.target.type === 'checkbox') event.target.click();
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       show(false);
