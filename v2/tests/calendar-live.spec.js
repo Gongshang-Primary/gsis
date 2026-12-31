@@ -145,6 +145,8 @@ test('Weekly view keeps the final December date above the phone screen edge', as
   await page.clock.setFixedTime(new Date('2026-12-31T02:00:00Z'));
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto(path);
+  // Previous cases can leave only future calendar years in this shared test school.
+  await button(page, 'Today').click();
   await expect(page.getByLabel('Week containing')).toHaveValue('2026-12-31');
   const cell = page.locator('.cal-cell[data-date="2026-12-31"]').first();
   await expect(cell).toBeInViewport({ ratio: 0.98 });
