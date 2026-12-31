@@ -88,4 +88,12 @@ Deploy build 90898d592e passed local account checks, including revoked administr
 
 Public entry checks returned HTTP 200 for the workspace, Deploy, Roster, Calendar, LORD and manual. The anonymous Deploy state request returned 401. No live role change, production upload or booking was made.
 
-Dot 342A requested after rollout. Check seven weekdays across New Year including the holiday, clear and select counts, Deploy build and role guidance, Calendar navigation, LORD keyboard movement and guide search. Keep authenticated acceptance open until the results arrive. Never change roles or import live data for this check.
+Dot 342A passed all five live checks from 22:43 to 22:45 SGT on 31 December 2026.
+
+1. Roster showed seven weekdays from 31 December through 8 January including 1 January. Clear all showed zero and Select all restored seven. Cancel closed the dialog without a file.
+2. An Administrator confirmed Deploy build 90898d592e and the access guidance under Audit › Users. Ordinary User permissions and unlisted accounts were tested with synthetic identities only.
+3. Calendar moved from 1 January to 28 December, then to 1 January and 4 January, and back to 1 January without unsaved edits.
+4. LORD had one Tab stop among 220 grid buttons. Arrow keys moved across periods and carts. Tab exited to Equipment without changing the selection.
+5. SIUE and T_i each returned the correct Roster chapter. Deploy access and read only found Choose a Deploy role. The optional search phrase “Deploy reader” returned no matches.
+
+No live uploads, edits, messages, bookings, access changes or publication occurred during these checks.
