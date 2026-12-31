@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: ca1d0b3ba0e5f1d4c58024501eedb1335baba50f
+          ref: ef375fa0fd0c74a301b7e6ad959e334a5b9f412b
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -25,7 +25,7 @@ jobs:
           cp -R public "$RUNNER_TEMP/package/"
           find .wrangler/build -maxdepth 1 -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) -exec cp {} "$RUNNER_TEMP/package/worker/" \;
           test -n "$(ls -A "$RUNNER_TEMP/package/worker")"
-          test "$(git rev-parse HEAD)" = "ca1d0b3ba0e5f1d4c58024501eedb1335baba50f"
+          test "$(git rev-parse HEAD)" = "ef375fa0fd0c74a301b7e6ad959e334a5b9f412b"
           git rev-parse HEAD > "$RUNNER_TEMP/package/commit.txt"
           git rev-parse HEAD:v2 > "$RUNNER_TEMP/package/tree.txt"
           cd "$RUNNER_TEMP/package"
