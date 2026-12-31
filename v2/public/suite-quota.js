@@ -206,6 +206,8 @@ function formulaGuide() {
 function workedQuota(row, average) {
   if (row.reason) return el('span', row.reason);
   const box = el('div', null, 'quota-worked');
+  // Tab can reveal only part of an equation behind the pinned teacher name.
+  box.addEventListener('focusin', event => event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   const n = value => Number(value.toFixed(5));
   const { teaching, allowance, form, pd, duties, other, weight, siuePeriods, capHeadroom } = row;
   box.append(el('span', [row.offloadDescription, 'SIUE ' + row.siuePercent + '% (' + row.siueBasis + ')'].join(' ')));

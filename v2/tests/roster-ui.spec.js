@@ -228,6 +228,26 @@ test.describe('Roster at high pixel density', () => {
     await open(page, 'admin', '#home');
     await page.getByRole('button', {name: 'Relief calculations', exact: true}).click();
     await checkLargeEquations(page, page.locator('.quota-guide, .quota-worked, .school-equation'));
+    await page.setViewportSize({width: 320, height: 640});
+    const formula = page.locator('.quota-worked .school-math').last();
+    await page.locator('.quota-guide summary').focus();
+    for (let i = 0; i < 80 && !await formula.evaluate(n => n === document.activeElement); i++)
+      await page.keyboard.press('Tab');
+    await expect(formula).toBeFocused();
+    const edges = () => formula.evaluate(node => {
+      const sheet = node.closest('.sheet-scroll');
+      const {left, right, top, height} = node.getBoundingClientRect();
+      const visible = [left + 3, right - 3].every(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+      return {visible, sheet: sheet.scrollLeft, position: node.scrollLeft, max: node.scrollWidth - node.clientWidth};
+    });
+    const initial = await edges();
+    expect(initial.visible).toBe(true);
+    expect(initial.max).toBeGreaterThan(0);
+    // Extra arrow presses at either edge must not scroll the teacher table.
+    for (const [key, position] of [['ArrowRight', initial.max], ['ArrowLeft', 0]]) {
+      for (let count = 0; count < 30; count++) await page.keyboard.press(key);
+      await expect.poll(edges).toEqual({...initial, position});
+    }
   });
 });
 
