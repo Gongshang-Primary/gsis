@@ -42,7 +42,7 @@ test('Only Admins manage the searchable plan list. Power Users follow live acces
   await expect(page.getByText('Pending · Third')).toBeVisible();
   await page.getByLabel('Select a Deploy user').click();
   await page.getByRole('combobox', {name:'Search staff'}).fill('rea');
-  await page.getByRole('option', { name: /Test Reader/ }).click();
+  await page.getByRole('listbox', {name:'Staff matches'}).getByRole('option', { name: /Test Reader/ }).click();
   await button(page,'Add editor').click();
   expect(await page.evaluate(() => window.last)).toEqual({
     op:'pal-access', id:'plan', revision:1, membersRevision:8, accessRevision:2,
