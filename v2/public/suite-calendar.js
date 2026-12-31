@@ -916,8 +916,9 @@ export function mount(root, ctx) {
     }
     const options = {};
     if (editor && !parents && !published && (admin || years[year])) {
-      // Keep the original editor workbook schema for full exports and
-      // imports. Export Visible follows the displayed table without notes.
+      // Full exports use the shared hidden ID column. Older workbooks and
+      // blank templates still match by date, start time and title.
+      options.rowIds = true;
       options.exportHint = 'Export All includes any private planning notes from earlier versions. Export Visible omits those notes.';
       options.columns = columns.map(([key, label, , value]) => ({
         key, label, value: key === 'notes' ? eventNotes : value || ((row) => row[key] ?? ''),
@@ -932,14 +933,33 @@ export function mount(root, ctx) {
           ),
       ]);
       options.hint =
-        'Use YYYY-MM-DD dates and 24 hour times as text. An exact match on date, start time and title updates that event.';
+        'Use YYYY-MM-DD dates and 24 hour times as text. Keep the hidden row IDs from Export All. Rows without IDs match by date, start time and title.';
       options.applyLabel = 'Apply events';
-      options.previewText = 'Apply imported events locally. Select Save to commit. Omitted events remain.';
-      options.validate = (matrix) => matrix;
+      options.previewText = 'Matched events keep their visibility. Unmatched rows become hidden drafts with venues for staff only. Review new events before publishing. Omitted events remain. Select Save to commit.';
+      const values = row => Object.fromEntries(columns.map(([k], i) => [k, row[i]]));
+      function match(row) {
+        if (row.rowId) return current.events.find(e => e.id === row.rowId);
+        const { start, from, title } = values(row);
+        const matches = current.events.filter(e => e.start === start && e.from === from && e.title === title);
+        if (matches.length > 1) throw Error('Ambiguous event ' + title + '. Use Export All to keep event IDs.');
+        return matches[0];
+      }
+      options.validate = matrix => {
+        const matched = new Set();
+        for (const row of matrix) {
+          const event = match(row);
+          if (!event) continue;
+          if (matched.has(event.id)) throw Error('Multiple rows update ' + event.title + '. Keep one row per event.');
+          matched.add(event.id);
+        }
+        return matrix;
+      };
+      options.previewRow = match;
       options.onImport = (matrix) =>
         save((y) => {
+          const byId = new Map(y.events.map(e => [e.id,e]));
           for (const row of matrix) {
-            const data = Object.fromEntries(columns.map(([k], i) => [k, row[i]]));
+            const data = values(row);
             if (data.shift) {
               const value = data.shift;
               data.shift = ['PM_I', 'PM_II', 'BOTH'].find(
@@ -949,12 +969,9 @@ export function mount(root, ctx) {
                 throw Error('Unknown shift for ' + data.title + '. Use the configured shift label.');
             }
             if (data.audience === 'Staff') data.parentDetails = '';
-            const matches = y.events.filter(
-              (e) => e.start === data.start && e.from === data.from && e.title === data.title,
-            );
-            if (matches.length > 1) throw Error('Ambiguous event ' + data.title);
-            if (matches.length) Object.assign(matches[0], data, { notes: editedNotes(matches[0], data.notes) });
-            else y.events.push({ id: crypto.randomUUID(), ...data });
+            const existing = byId.get(match(row)?.id);
+            if (existing) Object.assign(existing, data, { notes: editedNotes(existing, data.notes) });
+            else y.events.push({ id: crypto.randomUUID(), ...data, hidden: true, staffVenueOnly: true });
           }
         });
     }

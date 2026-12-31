@@ -1255,3 +1255,72 @@ test('A phone search reveals a late event in a busy day without moving focus', a
   }
   assert.deepEqual(errors, []);
 });
+
+for (const keyed of [true, false]) {
+  test('Calendar Excel protects renamed private events and venue visibility ' + (keyed ? 'with IDs' : 'in legacy files'), async t => {
+    const { default: Excel } = await import('exceljs');
+    const { apply, view } = await import('../server/suite-calendar.mjs');
+    const { feed } = await import('../public/suite-calendar-google.js');
+    const initial = roleCalendar();
+    const hidden = initial.years[2027].events[0];
+    Object.assign(hidden, { title:'Tentative', hidden:true, audience:'Staff and parents',
+      parentText:'Tentative family title', notes:'Private planning', description:'Staff description' });
+    const protectedRoom = {...hidden, id:crypto.randomUUID(), title:'Training', hidden:false,
+      staffVenueOnly:true, parentText:'Training day', venue:'Private laboratory'};
+    initial.years[2027].events.push(protectedRoom);
+    const actor = {role:keyed ? 'admin' : 'power', email:'test@gsps.edu.sg'};
+    const {page, click, saves, errors} = await boot('calendar',t,initial,actor.role);
+    await calendarView(page,'Events');
+    await click('List');
+    const pending = page.waitForEvent('download');
+    await click('Export Excel');
+    await click('Export All');
+    const book = new Excel.Workbook();
+    await book.xlsx.readFile(await (await pending).path());
+    const sheet = book.worksheets[0];
+    const last = sheet.columnCount;
+    assert.equal(sheet.getCell(1,last).value,'_PlanRowId');
+    assert.equal(sheet.getColumn(last).hidden,true);
+    if (!keyed) sheet.spliceColumns(last,1);
+    sheet.eachRow((row,i) => {
+      if (i === 1) return;
+      if (row.getCell(5).value === 'Tentative') row.getCell(5).value = 'Tentative revised';
+      else if (keyed) {
+        row.getCell(1).value = '2027-01-05';
+        row.getCell(2).value = '2027-01-05';
+      } else row.getCell(7).value = 'Private annex';
+    });
+    if (keyed) sheet.addRow(['2027-01-04','2027-01-04','','','Unknown copy','Day','Private room',
+      'Staff and parents','Unknown family title','','Private planning',crypto.randomUUID()]);
+    await click('Import Excel');
+    await page.getByLabel('Workbook (.xlsx)').setInputFiles({name:'events.xlsx',
+      mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer:Buffer.from(await book.xlsx.writeBuffer())});
+    await page.getByRole('button',{name:'Apply events'}).waitFor();
+    assert.match(await page.getByRole('dialog').innerText(), /Unmatched rows.*hidden.*staff only/);
+    await click('Apply events');
+    await click('Save');
+    await page.getByText('No unsaved edits',{exact:true}).waitFor();
+    const saved = apply(saves[0],initial,actor);
+    const rows = saved.years[2027].events;
+    assert.equal(rows.length,3);
+    const original = rows.find(e=>e.id === hidden.id);
+    assert.equal(original.title,keyed ? 'Tentative revised' : 'Tentative');
+    assert.equal(original.hidden,true);
+    assert.equal(original.description,'Staff description');
+    const updated = rows.find(e=>e.id === protectedRoom.id);
+    assert.equal(updated.staffVenueOnly,true);
+    assert.equal(updated.start,keyed ? '2027-01-05' : '2027-01-04');
+    assert.equal(updated.venue,keyed ? 'Private laboratory' : 'Private annex');
+    const added = rows.find(e=>e.id !== hidden.id && e.id !== protectedRoom.id);
+    assert.equal(added.hidden,true);
+    assert.equal(added.staffVenueOnly,true);
+    const live = apply({publishYear:'2027',visible:true},saved,actor);
+    const staff = view(live,{role:'user'});
+    assert.deepEqual(staff.years[2027].events.map(e=>e.title),['Training']);
+    assert.doesNotMatch(JSON.stringify(staff),/Private planning/);
+    const parent = feed(live.years[2027].published,'parent','2027');
+    assert.deepEqual(parent.map(e=>[e.summary,e.location]),[['Training day','']]);
+    assert.deepEqual(errors,[]);
+  });
+}
