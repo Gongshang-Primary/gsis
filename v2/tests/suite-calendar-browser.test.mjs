@@ -211,7 +211,7 @@ async function checkHelper(t, role) {
   const { feed } = await import('../public/suite-calendar-google.js');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
-  const page = await browser.newPage({ hasTouch });
+  const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const calls = [], external = [];
   const user = { role, email: 'test@gsps.edu.sg' };
