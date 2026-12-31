@@ -145,6 +145,19 @@ export function viewer(root, ctx) {
   frame.title = 'School campus in 3D';
   frame.allowFullscreen = true;
   ctx.status('Opening 3D campus');
+  function removeViewer() {
+    frame.onload = null;
+    // Release graphics resources while the outgoing document is still
+    // accessible. Its WebGL context can otherwise outlive the iframe.
+    try {
+      const renderer = frame.contentWindow?.GSIS?.renderer;
+      renderer?.dispose?.();
+      renderer?.forceContextLoss?.();
+    } catch {
+      // A failed or interrupted viewer may no longer expose a usable context.
+    }
+    frame.remove();
+  }
   frame.onload = () => {
     if (!frame.isConnected) return;
     const doc = frame.contentDocument;
@@ -155,6 +168,7 @@ export function viewer(root, ctx) {
       return;
     }
     ctx.status('3D graphics unavailable');
+    removeViewer();
     root.replaceChildren(
       el('p', unavailable
         ? '3D graphics could not start. Use the 2D layout or enable hardware acceleration and reload.'
@@ -166,8 +180,6 @@ export function viewer(root, ctx) {
   root.append(frame);
   return {
     update() {},
-    destroy() {
-      frame.remove();
-    },
+    destroy: removeViewer,
   };
 }

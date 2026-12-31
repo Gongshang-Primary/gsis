@@ -15,8 +15,14 @@ export function mount(root, ctx) {
     for (const group of [routes, graphics, mapTools]) group.replaceChildren();
     modes.replaceChildren(
       ...['Campus map', '3D'].map((name) => {
-        const b = button(name, () => show(name), mode === name ? 'primary' : '');
-        b.setAttribute('aria-pressed', String(name === mode));
+        const active = name === mode;
+        const select = () => {
+          // Keep the active camera, route and map zoom. Allow retry after a failed load.
+          if (!active || (name === '3D' && !root.querySelector('.campus-viewer'))) show(name);
+          else current.update();
+        };
+        const b = button(name, select, active ? 'primary' : '');
+        b.setAttribute('aria-pressed', String(active));
         return b;
       }),
     );
