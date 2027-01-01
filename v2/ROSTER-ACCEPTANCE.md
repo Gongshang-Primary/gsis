@@ -319,3 +319,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Run the [local Worker cases](tests/roster-stapler-worker.spec.js) with the standard Playwright configuration. The host is restricted to the local school. Create a standalone day with a synthetic teacher and class. Move the lesson from the Pit into P4. Verify exactly one draft save, no confirmation, and both grids in a fresh browser context using only dates and read.
 2. Open My Relief Duties with a different date selected. Check the personal request uses Singapore today, the heading row has 17 periods, and both aligned rows remain visible with the missing evidence warning.
 3. Use the [populated comparison](tests/roster-personal-day.spec.js) to compare every rendered cell against the Classic renderer. Check the absence, relief, changed lesson and usual baseline. This verifies synthetic records only. Dot must verify the actual signed in view separately.
+
+## From planning to the published personal timetable · 2 January 2027 SGT
+
+1. Use [an applied plan](tests/roster-personal-applied.mjs) to acquire the original day, move Math from P3 to P5, save, confirm, Apply and publish locally. Compare P5 above P3 in [My Relief Duties](tests/roster-personal-day.spec.js). Two Contacts share a name. The second account must remain empty.
+2. Move the P2 bell five minutes before Apply and separately before publishing. Only P1 and P2 lose their reference. Move the entire day 30 minutes. P0 must now compare with the original P1. An edit after publication cannot move any issued times. Reject altered original hours in [rehearsal](tests/roster-recovery.test.mjs).
+3. In [Preview STAPLER](tests/roster-stapler.spec.js) open a past day as a manager. Toggle the original card under both grids. Require a read without editing, Apply, live absences or a lock.

@@ -1,6 +1,6 @@
 import { setupPersonalLinks, verifiedContacts } from './roster-duty-accounts.mjs';
 import { importedLessonsByTeacher, sourceWeeks } from './roster-baselines.mjs';
-import { originalGrid, operationalLesson } from './roster-stapler.mjs';
+import { originalSource, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display, periods } from '../public/suite-roster-policy.js';
@@ -55,8 +55,7 @@ function projection(day, { includeImportStaff = false, aliases = new Map(), sele
     ...(classLabels.length ? {classLabels} : {})};
 }
 
-function dayStart(sql,day) {
-  const original=originalGrid(sql,day.date);
+function dayStart(original,day) {
   if (!original) return null;
   // Only the original forms and the defaults frozen at Apply belong to
   // the day start. A moved marker or a later draft is never the original.
@@ -65,7 +64,7 @@ function dayStart(sql,day) {
 
 // Names cannot prove account ownership. Keep the original alias links
 // separate from the school visible timetable, including after a release.
-function personalLinks(sql, publication, day, aliases, baseline, prior) {
+function personalLinks(sql, publication, day, aliases, baseline, prior, start) {
   const absent = new Map();
   for (const row of day?.absences || []) {
     if (!absent.has(row.staff)) absent.set(row.staff, new Set());
@@ -94,10 +93,12 @@ function personalLinks(sql, publication, day, aliases, baseline, prior) {
       // been adjusted, so never present it as a calculated weekly quota.
       const opening = person.baseline !== false && !['Daily ad hoc','Excluded'].includes(person.group) &&
         person.quota !== '' && person.quota != null;
+      const originalId=start?.aliases ? start.aliases.get(staff) : staff;
       links.push([publication,staff,email,JSON.stringify({
         ...(opening && {openingR:Number(person.quota)}),
         ...(source && {usual:person.baseline===false || person.group==='Daily ad hoc' ? null : source.get(staff) ?? null}),
-        alias:aliases.get(staff), baseline:baseline.get(staff), absent:[...(absent.get(staff) || [])],
+        ...(originalId && start?.times && {baselineTimes:start.times}),
+        alias:aliases.get(staff), baseline:baseline.get(originalId), absent:[...(absent.get(staff) || [])],
       })]);
     }
   }
@@ -123,7 +124,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const [saved] = sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
     publication,staff,user.email);
   if (!saved) return empty;
-  const {alias, baseline, absent, usual} = JSON.parse(saved.detail);
+  const {alias, baseline, absent, usual, baselineTimes} = JSON.parse(saved.detail);
   const own = (source, id) => !id ? [] : source.lessons.filter(l => l.teachers.includes(id))
     .map(({className,subject,venue,periods,suspended,groupOnly}) => ({
       className,subject,venue,periods,suspended,...(groupOnly ? {groupOnly:true} : {}),
@@ -131,7 +132,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const lessons=own(day,alias);
   // Older releases and days without an import keep their published lessons
   // before absence and cover. Never reconstruct them from a newer import.
-  const original=day.baseline ? own(day.baseline,baseline) :
+  const original=day.baseline ? (baseline || baselineTimes ? own(day.baseline,baseline) : undefined) :
     comparison && !day.staplerDate ? (usual===undefined ? lessons : usual) : undefined;
   // Keep the full released day even for teachers with no afternoon lessons.
   // Only the final column number crosses the personal projection boundary.
@@ -141,7 +142,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
       lastPeriod=Math.max(lastPeriod,periods(lesson.periods).at(-1) ?? 0);
   }
   return {publication,...(comparison && {lastPeriod}),...(comparison && day.staplerDate===date && {suspendedTimetable:true}),
-    day:{date,absent,lessons,...(Array.isArray(original) ? {baseline:original} : {})}};
+    day:{date,absent,lessons,...(comparison && baselineTimes && {baselineTimes}),...(Array.isArray(original) ? {baseline:original} : {})}};
 }
 
 function personalTimetable(sql,user,date,name) {
@@ -195,7 +196,8 @@ export function saveTimetable(sql, previous, data, release = false) {
   if (day?.date !== date || JSON.stringify(display(day)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
   const aliases = new Map(), baseline = new Map();
-  const original=day.staplerDate===date ? dayStart(sql,day) : null;
+  const start=day.staplerDate===date ? originalSource(sql,date) : null;
+  const original=dayStart(start?.grid,day);
   // Removing a class's last lesson does not remove its recorded break.
   // Both lesson grids are frozen for this publication, so use only the
   // headings a reader can already see on one of these two grids.
@@ -206,7 +208,7 @@ export function saveTimetable(sql, previous, data, release = false) {
     snapshot.staplerDate = date;
     if (original) snapshot.baseline = projection(original,{aliases:baseline,publishedClasses});
   }
-  personalLinks(sql,id,day,aliases,baseline);
+  personalLinks(sql,id,day,aliases,baseline,null,start);
   const json = JSON.stringify(snapshot);
   // Bound every SQLite row and keep Unicode pairs within one chunk.
   for (let from = 0, seq = 0; from < json.length; seq++) {

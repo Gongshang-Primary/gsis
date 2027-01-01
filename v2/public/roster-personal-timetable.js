@@ -31,6 +31,7 @@ function render(body,daily) {
     cell.append(hours);
     header.append(cell);
   }
+  const unmatched=new Set(daily.unmatchedPeriods);
   const rows=table.createTBody();
   const key=cell=>JSON.stringify(cell.map(value=>value.trim()));
   for (const updated of [true,false]) {
@@ -45,7 +46,8 @@ function render(body,daily) {
         if (cell.childNodes.length) cell.append(el('br'));
         cell.append(text);
       }
-      if (updated && baselineKnown && key(details)!==key(baseline.cells[period])) {
+      if (!updated && unmatched.has(period)) cell.append(el('small','No matching time','hint'));
+      if (updated && baselineKnown && !unmatched.has(period) && key(details)!==key(baseline.cells[period])) {
         cell.className='published-overlay';
         cell.dataset.timetableChanged='true';
         cell.append(el('small','Changed','ops-change-label'));
@@ -58,6 +60,7 @@ function render(body,daily) {
   const hints=[];
   if (!linked) hints.push('No verified publication for this account and date. Blank cells do not confirm availability.');
   else if (!baselineKnown) hints.push('The original baseline was not recorded for this publication.');
+  else if (unmatched.size) hints.push('School times changed or could not be verified. Only periods with the same start and end times are compared.');
   else if (![...modified.cells,...baseline.cells].some(cell=>cell.some(Boolean)))
     hints.push('This publication has no lessons, absences or relief for you.');
   if (daily.clock==='reference') hints.push('Current school times are shown for reference.');
