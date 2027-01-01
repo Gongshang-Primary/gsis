@@ -22,7 +22,7 @@ export function classic() {
     status:'completed',rCost:3,origin:'imported'}];
   return {payload:stats.project(state,ctx,{from:date,to:date}),fairness:stats.fairness(state,ctx)};
 }
-export async function workbook(id='daily',filtered=false) {
+export async function workbook(id='daily',filtered=false,source=classic()) {
   let blob;
   const node=()=>({classList:{toggle(){}},dataset:{},append(){},querySelector:node,click(){}});
   const env=vm.createContext({window:{GSISRosterStatistics:stats},document:{createElement:node},
@@ -31,7 +31,7 @@ export async function workbook(id='daily',filtered=false) {
     const source=readFileSync(new URL('../../roster-update/public/'+name,import.meta.url),'utf8');
     vm.runInContext(source.replace('return {render,unmount};','return {draw,exportTable};'),env);
   }
-  const st={...classic(),report:node(),ctx:{},tables:new Map(),views:new Map(),
+  const st={...source,report:node(),ctx:{},tables:new Map(),views:new Map(),
     charts:{},matrixOffset:0,status:node()};
   const ui=env.window.RosterStatisticsUI;
   ui.draw(st);

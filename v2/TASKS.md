@@ -8,6 +8,8 @@ Model: Codex. The [PR 393 checks](https://github.com/Gongshang-Primary/gsis/acti
 
 This review covers direct Rename, Card Pit focus, teacher and time changes, sign out safety, saved proposals, merged absences, reported hours, historical names and Classic evidence. Venues keeps pending approval on recurring amendments. Equipment keeps isolated tests out of Edit and preserves the borrower after a later collection declaration. See [acceptance steps](ROSTER-ACCEPTANCE.md) and [recovery notes](ROSTER-RECOVERY.md).
 
+Classic R% accepts an empty last relief date. Confirmed with the actual Classic exporter and two synthetic teachers. A changed teacher name now retains the two V2 counts beside the published name. All 31 focused Node checks and four browser cases passed.
+
 A local snapshot passed 1,674 Node checks outside Chromium and both Roster and Google session scripts. Separate synthetic tests included 30 concurrent reports, 45 saved instruction cases, 11 history cases and 80 equipment and Venues cases. Independent review found two clock recovery problems. The correction passed 416 grouped checks and six independent probes. Use a compatible correction. An older writer can lose reported hours.
 
 Keep legacy Roster official and the uploaded baseline intact. Review exclusions and tie rotation before relying on new V2 assignments. No live notifications, migration or configuration changes. [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) is open for authenticated evidence.

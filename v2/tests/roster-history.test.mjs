@@ -61,9 +61,20 @@ test('Original Classic workbook reports preserve separate weekly and fairness fi
   const annual=readHistorySheet(await sheet('rPercent'));
   assert.equal(annual.ranking[0].basis,'Annual');
   assert.equal(annual.ranking[0].last,'2026-10-26');
-  const missing=await sheet('rPercent');
-  missing.worksheets[0].getCell('G2').value='';
+  const source=classic();
+  source.fairness.rows[0].lastReliefDate=null;
+  const missing=new ExcelJS.Workbook();
+  await missing.xlsx.load(await workbook('rPercent',false,source));
+  const tab=missing.worksheets[0];
+  assert.equal(tab.getCell('G2').value,null);
   assert.equal(readHistorySheet(missing).ranking[0].last,'');
+  tab.getCell('G2').value='';
+  assert.equal(readHistorySheet(missing).ranking[0].last,'');
+  tab.getCell('G2').value={formula:'TODAY()',result:1};
+  assert.throws(()=>readHistorySheet(missing),/formulas/);
+  tab.getCell('G2').value=null;
+  tab.getCell('C2').value=null;
+  assert.throws(()=>readHistorySheet(missing),/plain values/);
   assert.equal(annual.days.length,0);
   const incorrect=await sheet('rPercent');
   incorrect.worksheets[0].getCell('D2').value=9;
@@ -202,7 +213,11 @@ test('A matching matrix name cannot conceal a different name on the publication'
   assert.equal(oldMatch.result,'Check identities');
   assert.equal(oldMatch.discrepancies.length,1);
   assert.match(oldMatch.discrepancies[0].classic,/Example A/);
-  assert.match(oldMatch.discrepancies[0].v2,/Changed again.*Published as Example A/);
+  assert.match(oldMatch.discrepancies[0].v2,/Changed again.*Published as Example A · 2 \/ 1/);
+  data.published[date].pop();
+  const changedCount=compare().discrepancies[0];
+  assert.equal(changedCount.classic,'Example A · 2 / 1');
+  assert.equal(changedCount.v2,'Changed again · Published as Example A · 1 / 0');
 });
 
 test('Compare absences by date and ID with each source label and its recorded periods',async()=>{

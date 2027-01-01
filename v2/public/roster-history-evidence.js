@@ -104,7 +104,7 @@ function compareMatrix(classic,daily,duties) {
       covered!==relief+combined || both!==combined ? 'Teacher counts differ' : '';
     if (reason) rows.push({classic:name+' · '+amount(relief+combined,combined),
       v2:ids.length>1 ? ids.length+' possible staff IDs' : !ids.length ? 'Unavailable' :
-        changed.has(ids[0]) ? names(ids[0]) : amount(covered,both),reason});
+        (changed.has(ids[0]) ? names(ids[0])+' · ' : '')+amount(covered,both),reason});
   }
   for (const [id,p] of daily.activity) {
     if (!p.relief || matched.has(id)) continue;

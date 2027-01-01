@@ -52,6 +52,9 @@ export function readHistorySheet(book) {
     const row=sheet.getRow(i+1);
     return Array.from({length:row.cellCount},(_,j)=>{
       const v=row.getCell(j+1).value;
+      // Classic exports a missing last date as an empty Excel cell.
+      // Keep required dates and numeric evidence strict in every report.
+      if (v===null && i>0 && j===6 && sheet.getCell('G1').value===titles.get(fairness)[j]) return '';
       requireThat(v instanceof Date || ['string','number'].includes(typeof v),
         'Choose the original report with plain values and no formulas.');
       return v;
