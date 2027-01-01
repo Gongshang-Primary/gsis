@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Local Worker journeys · 2 January 2027 SGT
+
+Model: Codex. Hold [PR 400](https://github.com/Gongshang-Primary/gsis/actions/runs/53198596585). All four regression groups, 2,021 service checks and 783 browser checks passed. The final weekly review assertion matched the Booking dates list as well as the Booking date input. The exact input and draft preservation checks now pass locally.
+
+[PR 401](https://github.com/Gongshang-Primary/gsis/actions/runs/53199784798) contains the same selector. The new checks use a fresh local Worker for both the original planner and My Relief Duties. Both passed. Thirteen additional browser cases passed with synthetic publications and timetable changes. No change to production code, configuration, school records or publication authority in this test revision. To undo, revert this test revision. Keep legacy Roster official and Dot 381A open.
+
 ## SRC 280 and 281 · Date changes and personal suspensions · 2 January 2027 SGT
 
 Model: Codex. [PR 399](https://github.com/Gongshang-Primary/gsis/actions/runs/53196934673) passed 2,004 service tests, 775 browser cases and four regression groups. The Venues date selector failed. [PR 400](https://github.com/Gongshang-Primary/gsis/pull/400) includes the tested fix. It passed 1,863 local service tests. Cloudflare candidate 162 had no traffic when staged. Its settings and all 24 bindings matched the live Worker.

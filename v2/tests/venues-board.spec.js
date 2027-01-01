@@ -374,7 +374,7 @@ test('A large register filters by room and catches a clash in a later week befor
   await expect(page.locator('.timetable tbody tr')).toHaveCount(143);
   await search.fill('hall');
   await expect(page.locator('.timetable tbody tr:visible')).toHaveCount(1);
-  await page.getByLabel('Booking date').fill('2027-01-25');
+  await page.getByLabel('Booking date', { exact: true }).fill('2027-01-25');
   await cells(page, hall).nth(4).click();
   await expect(button(page, 'Review booking')).toBeEnabled();
   await button(page, 'Repeating').click();
@@ -521,7 +521,7 @@ test('A cleared date leaves a visible day on the booking grid and dashboard', as
 test('Changing day keeps the room filter, focus and an accurate single grid', async ({ page }) => {
   const { linked } = await fixture(page);
   const slot = cells(page, linked).nth(4);
-  const picker = page.getByLabel('Booking date');
+  const picker = page.getByLabel('Booking date', { exact: true });
   const search = page.getByLabel('Find a room');
   await search.fill('Annex');
   await expect(slot).toBeDisabled();
@@ -553,7 +553,7 @@ test('An idle booking page saves a fresh request on the new Singapore day', asyn
   const search = page.getByLabel('Find a room');
   await search.fill('Studio');
   await page.clock.fastForward(75000);
-  await expect(page.getByLabel('Booking date')).toHaveValue('2027-02-02');
+  await expect(page.getByLabel('Booking date', { exact: true })).toHaveValue('2027-02-02');
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('Studio');
   await cells(page, studio).nth(3).press('Enter');
@@ -568,7 +568,7 @@ test('A prior manual date stays selected across midnight and Today resumes the c
   page,
 }) => {
   await fixture(page, 'user', [], { midnight: true });
-  const picker = page.getByLabel('Booking date');
+  const picker = page.getByLabel('Booking date', { exact: true });
   await picker.fill('2027-01-29');
   await picker.blur();
   await page.clock.fastForward(75000);
@@ -601,7 +601,7 @@ test('Singapore midnight preserves the weekly draft and warns in the open review
   await expect(dialog.getByRole('status')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('Purpose or preparation')).toHaveValue('Draft rehearsal');
-  await expect(page.getByLabel('Booking date')).toHaveValue(today);
+  await expect(page.getByLabel('Booking date', { exact: true })).toHaveValue(today);
   await expect(page.getByText(/Today is 2027-02-02 in Singapore/)).toBeVisible();
 });
 
@@ -645,7 +645,7 @@ test('Filtering a selected venue out clears the room and range anchor but keeps 
 
 test('The first room choice after a sleeping tab checks the day before the next timer', async ({ page }) => {
   const { studio } = await fixture(page, 'user', [], { midnight: true });
-  const picker = page.getByLabel('Booking date');
+  const picker = page.getByLabel('Booking date', { exact: true });
   const venue = page.getByLabel('Venue', { exact: true });
   await expect(picker).toHaveValue(today);
   await page.clock.setSystemTime(new Date('2027-02-02T00:00:01+08:00'));
@@ -775,7 +775,7 @@ test('Roster occupancy follows date changes, weekly requests and the dashboard d
   page,
 }) => {
   const { studio, read } = await fixture(page, 'user', [], { roster: true });
-  const date = page.getByLabel('Booking date');
+  const date = page.getByLabel('Booking date', { exact: true });
   await date.fill('2027-01-25');
   const slot = cells(page, studio).nth(4);
   await expect(slot).toBeEnabled();

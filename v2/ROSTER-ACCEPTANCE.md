@@ -313,3 +313,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Open a date change after another editor starts. Verify the action is blocked before submission. Drop a reply after a move and inspect the exact receipt. Drop a reset before it arrives. Never report the missing reset as complete. Check both outcomes against fresh dates and the unchanged school day.
 2. List only current and upcoming published suspensions with a matching teacher account. Change the date picker before opening a listed date. Check that the chosen date controls the comparison. Remove the account link or withhold the release. Check again.
 3. In the original planner move one synthetic lesson. Download the Classic 4.3 file and recovery JSON. Undo. Import each file after review. Check the moved period, absence of school identifiers, and zero online writes. Confirm a group suspension prevents a lossy Classic export.
+
+## Original planner through the built V2 Worker · 2 January 2027 SGT
+
+1. Run the [local Worker cases](tests/roster-stapler-worker.spec.js) with the standard Playwright configuration. The host is restricted to the local school. Create a standalone day with a synthetic teacher and class. Move the lesson from the Pit into P4. Verify exactly one draft save, no confirmation, and both grids in a fresh browser context using only dates and read.
+2. Open My Relief Duties with a different date selected. Check the personal request uses Singapore today, the heading row has 17 periods, and both aligned rows remain visible with the missing evidence warning.
+3. Use the [populated comparison](tests/roster-personal-day.spec.js) to compare every rendered cell against the Classic renderer. Check the absence, relief, changed lesson and usual baseline. This verifies synthetic records only. Dot must verify the actual signed in view separately.
