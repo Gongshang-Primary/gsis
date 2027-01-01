@@ -65,8 +65,84 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     delay,
     windowTimer;
   const active = () => layout.isConnected;
-  const tell = (text) => (notice.textContent = text);
+  let replyId, receiptTimer, checks = 0, checking = false;
+  const labels = new Map();
+  const pending = new Set(['sending', 'accepted', 'sent', 'uncertain']);
+  const outcome = {
+    accepted: 'WhatsApp accepted your reply. Delivery pending.',
+    sending: 'Sending reply.',
+    uncertain: 'Delivery uncertain. Check delivery before sending again.',
+    sent: 'Reply sent. Delivery pending.',
+    delivered: 'Reply delivered.',
+    read: 'Reply read.',
+    rejected: 'Reply rejected.',
+    failed: 'Delivery failed.',
+  };
+  function tell(text) {
+    replyId = undefined;
+    delete notice.dataset.delivery;
+    notice.textContent = text;
+  }
+  function showOutcome(message) {
+    notice.dataset.delivery = message.status;
+    notice.textContent = [
+      outcome[message.status] || 'Check delivery before sending again.', message.detail,
+    ].filter(Boolean).join(' ');
+  }
+  const deliveryLabel = (m) => [m.status, m.detail].filter(Boolean).join(' · ');
+
+  // One bounded check after delivery can also pick up a read receipt.
+  const followUp = new Set();
+  function scheduleReceipts() {
+    clearTimeout(receiptTimer);
+    if (!active() || document.hidden || checking || checks >= 8 || !selection) return;
+    if (!followUp.size && !messages.some(m => m.direction === 'out' && pending.has(m.status))) return;
+    receiptTimer = setTimeout(checkReceipts, Math.min(30000, 2000 * 2 ** checks));
+  }
+  async function checkReceipts() {
+    if (!active() || document.hidden || busy || checking) return;
+    const phone = selection, ticket = threadTicket;
+    const ids = messages.filter(m => m.direction === 'out' &&
+      (pending.has(m.status) || followUp.has(m.id))).slice(-50).map(m => m.id);
+    if (!ids.length) return;
+    checking = true;
+    checks++;
+    try {
+      const result = await ctx.whatsapp('inboxReceipts', { phone, ids });
+      if (!active() || ticket !== threadTicket || document.hidden) return;
+      followUp.clear();
+      const updates = new Map(result.messages.map(m => [m.id, m]));
+      const history = pane.querySelector('.inbox-history');
+      const top = history.scrollTop;
+      for (const message of messages) {
+        const next = updates.get(message.id);
+        if (!next || !ids.includes(message.id) || message.status === next.status) continue;
+        if (next.status === 'delivered') followUp.add(message.id);
+        message.status = next.status;
+        message.detail = next.detail;
+        labels.get(message.id).textContent = deliveryLabel(message);
+        if (message.id === replyId) showOutcome(message);
+      }
+      history.scrollTop = top;
+    } catch (error) {
+      // A failed read says nothing about delivery. Never repeat a send.
+      if (ticket === threadTicket && ([401, 403].includes(error.status) || /Sign in again/i.test(error.message)))
+        failed(error);
+    } finally {
+      if (ticket === threadTicket) {
+        checking = false;
+        scheduleReceipts();
+      }
+    }
+  }
+  function stopReceipts() {
+    clearTimeout(receiptTimer);
+    checking = false;
+    followUp.clear();
+  }
   function release() {
+    stopReceipts();
+    labels.clear();
     clearTimeout(windowTimer);
     right.querySelectorAll('audio').forEach((a) => a.pause());
     for (const url of urls) URL.revokeObjectURL(url);
@@ -83,6 +159,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
   }
   function close() {
     selection = '';
+    tell('');
     threadTicket++;
     release();
     layout.classList.remove('inbox-show-thread');
@@ -139,7 +216,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       drawList();
       const latest = rows.find((t) => t.phone === selection);
       if (
-        latest &&
+        !busy && latest &&
         thread?.phone === selection &&
         (latest.lastId > thread.lastId || latest.lastAt > thread.lastAt)
       )
@@ -151,6 +228,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     }
   }
   async function open(phone, older = false) {
+    stopReceipts();
+    checks = 0;
     const ticket = ++threadTicket;
     const changed = phone !== selection;
     if (changed) {
@@ -176,6 +255,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       audit = result.audit || [];
       hasOlder = result.more;
       messages = older ? [...result.messages, ...messages] : result.messages;
+      const reply = messages.find(m => m.id === replyId && m.direction === 'out');
+      if (reply) showOutcome(reply);
       drawThread(older ? offset : 0);
       if (changed) pane.querySelector('h3').focus({ preventScroll: true });
     } catch (error) {
@@ -187,6 +268,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
   async function change(operation, values) {
     if (!active() || busy || thread?.phone !== selection) throw Error('Refresh this conversation first.');
     const phone = selection;
+    stopReceipts();
     busy = layout.inert = true;
     threadTicket++;
     tell('');
@@ -208,20 +290,9 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         tell(operation === 'inboxArchive' ? 'Conversation archived.' : 'Conversation unarchived.');
       }
       if (operation === 'inboxReply') {
-        const outcome = {
-          accepted: 'WhatsApp accepted your reply. Delivery pending.',
-          sent: 'Reply sent.',
-          delivered: 'Reply delivered.',
-          read: 'Reply read.',
-          rejected: 'Reply rejected.',
-          failed: 'Delivery failed.',
-        };
         if (!['failed', 'rejected'].includes(result.status)) drafts.delete(phone);
-        tell(
-          [outcome[result.status] || 'Check delivery before sending again.', result.detail]
-            .filter(Boolean)
-            .join(' '),
-        );
+        replyId = result.id;
+        showOutcome(result);
       }
       await Promise.all([list(), open(phone)]);
     } catch (error) {
@@ -243,6 +314,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       } else drawThread();
     } finally {
       busy = layout.inert = false;
+      scheduleReceipts();
     }
   }
   function messageNode(m) {
@@ -251,8 +323,11 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     const meta = el('div', null, 'inbox-message-meta');
     meta.append(el('strong', outbound ? m.actor || 'School' : contact(thread)), el('time', stamp(m.at)));
     bubble.append(meta, el('p', m.text || m.type, 'inbox-message-text'));
-    if (outbound)
-      bubble.append(el('div', [m.status, m.detail].filter(Boolean).join(' · '), 'inbox-delivery'));
+    if (outbound) {
+      const label = el('div', deliveryLabel(m), 'inbox-delivery');
+      labels.set(m.id, label);
+      bubble.append(label);
+    }
     if (m.media && ['audio', 'image'].includes(m.type)) {
       const phone = selection;
       const load = button(m.type === 'image' ? 'View image' : 'Load audio', async () => {
@@ -299,7 +374,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     heading.append(
       identity,
       button('Refresh conversation', () => {
-        tell('');
+        if (!replyId) tell('');
         open(phone);
       }),
     );
@@ -357,6 +432,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     else history.append(...messages.map(messageNode));
     pane.replaceChildren(heading, routing, history, composer(phone));
     history.scrollTop = history.scrollHeight - offset;
+    scheduleReceipts();
     if (audit.length) {
       const details = el('details', null, 'inbox-audit');
       details.append(el('summary', 'Conversation history'));
@@ -465,9 +541,11 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     )
       list();
   }, 45000);
+  document.addEventListener('visibilitychange', scheduleReceipts);
   const observer = new MutationObserver(() => {
     if (active()) return;
     observer.disconnect();
+    document.removeEventListener('visibilitychange', scheduleReceipts);
     clearInterval(poll);
     clearTimeout(delay);
     release();

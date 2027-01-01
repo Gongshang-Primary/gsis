@@ -353,3 +353,9 @@ After 4 pm Singapore time, System Health checks the following calendar date. The
 ## SRC 275 to 277 · V2 continuation · 1 January 2027
 
 [PR 381](https://github.com/Gongshang-Primary/gsis/pull/381) continues from baa0de59. See [release checks](ROSTER-ACCEPTANCE.md) and the [task record](../docs/coordination/tasks/v2-stapler-parity-380.md). Local fixtures exposed and now cover a sponsored restore changing manager settings, parked cards in a copied public comparison, imported private absence labels and incorrect venue occupancy for periods of differing lengths. Preserve existing staff links and review imported relief before a draft replacement. The current production reference is PR 369. Recheck traffic before release. Keep the uploaded baseline and the legacy source of record.
+
+## SRC 252 · WhatsApp receipts · 1 January 2027 SGT
+
+[Dot confirmed live delivery](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.n45tgfva7v6k) after the owner switched the callback. Verification at 15:12:29 and signed activity at 15:20:08 supersede the earlier inbound blocker. Both replies reached the phone. Refresh conversation exposed the stored receipt.
+
+Candidate only. The [open Inbox checks pending replies](ROSTER-UI.md#whatsapp-receipt-checks) without sending messages. No schema, role or provider changes. Revert the candidate to restore manual checks. Confirm automatic updates on a live conversation after release. Weekly R, duty coverage, positive allocation, peer acceptance and the controlled Roster switch remain open.
