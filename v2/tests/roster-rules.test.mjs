@@ -80,8 +80,9 @@ test('server enforces type settings, persists valid ranges and retains historic 
 });
 
 test('future recess plans are administrative, scoped by date and do not publish',()=>{
-  const saved=apply({recess},{},admin,starts);
-  assert.deepEqual(saved.recess,recess);
+  const future={...recess,activations:recess.activations.map(a=>({...a,from:'2099-01-05',to:'2099-01-07'}))};
+  const saved=apply({recess:future},{},admin,starts);
+  assert.deepEqual(saved.recess,future);
   assert.equal(saved.published,undefined);
   assert.deepEqual(saved.days,{});
 });
@@ -210,4 +211,92 @@ test('an older settings editor cannot erase a renamed requirement or reactivate 
   const edited=apply({absenceEntry:{date,id:saved.id,alias:'staff',periods:[1]}},legacy,staff,starts);
   assert.equal(edited.absenceCalendar[0].typeLabel,saved.typeLabel);
   assert.equal(edited.absenceCalendar[0].otherReason,saved.otherReason);
+});
+
+const twoLevels = { ...row, levels:[4,5], periodsByLevel:{4:[6,7],5:[7]} };
+const twoPlans = {baseName:'Haze',activations:[twoLevels,{...twoLevels,id:'second'}]};
+const roster = {
+  date, formClasses:[{name:'P4 Alpha',level:4,venue:'Room 4'}, {name:'4Apple',level:4}],
+  lessons:[
+    {className:'4Alpha, 5B · Blue, 5X',venue:'Hall'},
+    {className:'P4 Alpha, Primary 5 B · Red'},
+    {className:'4B',suspended:true},
+    {className:'5C',groupOnly:true},
+    {className:'4D',recess:true},
+  ],
+};
+
+test('recess combines explicit, suspended and linked form classes, retaining full suffixes and known venues',()=>{
+  const slots = recessSlots(twoPlans,roster);
+  assert.deepEqual(slots.filter(s=>s.period===7).map(s=>[s.id,s.className,s.level,s.group,s.venue]),[
+    ['recess:4alpha:7','P4 Alpha',4,'Haze Alpha','Room 4'],
+    ['recess:4apple:7','4Apple',4,'Haze Apple',''],
+    ['recess:4b:7','4B',4,'Haze B',''],
+    ['recess:5b:7','5B',5,'Haze B',''],
+  ]);
+  assert.equal(slots.length,7);
+  assert.deepEqual(recessSlots(twoPlans,{...roster,lessons:roster.lessons.toReversed()}),slots);
+  assert.deepEqual(recessSlots(twoPlans,{...roster,verified:false}),[]);
+  assert.deepEqual(recessSlots(twoPlans,{date,lessons:[{className:'5B',groupOnly:true}]}),[]);
+});
+
+test('alias changes preserve saved cover and No relief identities independently by period',()=>{
+  const day = {date,lessons:[{className:'4A · Blue'},{className:'P4A'}],
+    assignments:[{demandId:'recess:p4a:6',staffId:'A'}],manualNoCover:['recess:primary4a:7']};
+  const before=structuredClone(day);
+  assert.deepEqual(recessSlots(recess,day).map(s=>s.id),['recess:p4a:6','recess:primary4a:7']);
+  assert.deepEqual(day,before);
+  assert.deepEqual(recessSlots(recess,{date,lessons:day.lessons}).map(s=>s.id),['recess:4a:6','recess:4a:7']);
+});
+
+import { emptyDay, schedule } from '../public/suite-roster-policy.js';
+const monday = '2099-01-05', tuesday = '2099-01-06', wednesday = '2099-01-07';
+const plan = {...twoLevels,from:monday,to:wednesday};
+const rules = {baseName:'Indoor',activations:[plan]};
+const formDay = date => ({...emptyDay(date),formClasses:[{name:'4A',level:4,venue:'Room A'},{name:'5B',level:5}]});
+const dated = {days:{[monday]:formDay(monday),[tuesday]:{...emptyDay(tuesday),schoolDay:false},
+  [wednesday]:formDay(wednesday)}};
+
+test('new recess plans require every selected level and period on the dated timetable, excluding known closures',()=>{
+  const saved=apply({recess:rules},dated,admin,starts);
+  const demands=schedule(saved.days[monday]).demands;
+  assert.deepEqual(demands.map(d=>[d.classId,d.venueId,d.recessGroup]),[
+    ['4A','Room A','Indoor A'],['4A','Room A','Indoor A'],['5B','','Indoor B'],
+  ]);
+  assert.deepEqual(schedule(saved.days[tuesday]).demands,[]);
+  assert.equal(schedule(saved.days[wednesday]).demands.length,3);
+  assert.equal(saved.published,undefined);
+  const change = (day,timing=starts)=>apply({recess:rules},{days:{...dated.days,[wednesday]:day}},admin,timing);
+  assert.throws(()=>change(undefined),/2099-01-07.*No timetable/);
+  assert.throws(()=>change({...formDay(wednesday),verified:false}),/2099-01-07.*Verify/);
+  assert.throws(()=>change({...formDay(wednesday),formClasses:[{name:'4A'}]}),/2099-01-07.*Primary 5/);
+  assert.throws(()=>change(formDay(wednesday),{...starts,[wednesday]:{6:'10:00'}}),/2099-01-07.*P7.*start time/);
+  assert.throws(()=>change(formDay(wednesday),{6:'10:00',7:'25:00'}),/P7.*start time/);
+  assert.equal(dated.days[monday].recess,undefined);
+});
+
+test('weekends without school skip, historical actions and previous settings are not rewritten',()=>{
+  const friday='2099-01-09', sunday='2099-01-11', past='2000-01-03';
+  const settings={baseName:'Indoor',activations:[{...plan,from:friday,to:sunday}]};
+  const old={...formDay(past),recess,manualNoCover:['recess:4a:6']};
+  const previous={days:{[friday]:formDay(friday),[past]:old},published:{[past]:[{id:'recess:4a:6'}]}};
+  const saved=apply({recess:settings},previous,admin,starts);
+  assert.deepEqual(saved.days[past],old);
+  assert.deepEqual(saved.published,previous.published);
+  const later={...saved,days:{...saved.days,[friday]:emptyDay(friday)}};
+  const renamed=apply({recess:{...settings,baseName:'New'}},later,admin,starts);
+  assert.equal(renamed.recess.baseName,'New');
+  assert.throws(()=>apply({recess:{...settings,activations:[{...plan,from:sunday,to:sunday}]}},
+    previous,admin,starts),/school day/);
+});
+
+test('a direct save cannot add a second alias decision but historical decisions can be cleared',()=>{
+  const data=ids=>({recess:rules,published:{},runs:[],days:{[monday]:{
+    ...formDay(monday),recess:rules,manualNoCover:ids,noCoverReasons:Object.fromEntries(ids.map(id=>[id,'No cover needed'])),
+  }}});
+  const one=data(['recess:4a:6']), both=data(['recess:p4a:6','recess:4a:6']);
+  assert.throws(()=>apply(both,one,admin,starts),/one recess decision/);
+  assert.deepEqual(schedule(both.days[monday]).demands.filter(s=>s.period===6).map(s=>s.id),
+    ['recess:p4a:6','recess:4a:6']);
+  assert.deepEqual(apply(one,both,admin,starts).days[monday].manualNoCover,['recess:4a:6']);
 });

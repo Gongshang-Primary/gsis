@@ -449,7 +449,7 @@ function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,compar
     for (const [p,lessons] of slots) {
       row.cells.set(p,lessons.map(card=>{
         const content=visible.map(([key])=>type==='teacher' && key==='className' ?
-          card.sourceClass || card.className : card[key]).filter(Boolean);
+          (card.group ? card.sourceClass : card.className) : card[key]).filter(Boolean);
         if (!content.length) content.push('Lesson');
         if (card.suspended) content.push('Suspended');
         return content;

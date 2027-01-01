@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { Problem } from '../server/classes.mjs';
-import { emptyDay } from '../public/suite-roster-policy.js';
+import { emptyDay, display } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { arrangementPreview, checkPlan } from '../server/roster-arrangements.mjs';
+import { lessonDetails, combinationDetails, matchesReviewedLesson } from '../public/roster-arrangements.js';
+import { instructions } from '../server/roster-exchange.mjs';
 
 const date='2099-01-05';
 const user=(name,role='user')=>({email:name+'@gsps.edu.sg',role});
@@ -50,6 +52,74 @@ test('Only self and authorised managers can inspect a school report',t=>{
   for (const actor of [user('other'),user('peer')])
     assert.throws(()=>arrangementPreview(sql,actor,report),{status:403});
   assert.throws(()=>arrangementPreview(sql,user('duty'),{...report,date:'2099-01-06'}),{status:403});
+});
+
+test('a teaching group with a reused class label needs fresh review on both sides of a combination',t=>{
+  const {sql,data,day}=fixture(t);
+  const current=()=>arrangementPreview(sql,user('teacher'),report);
+  const pick=view=>({period:2,lessonId:'one',staffId:'peer',combine:true,
+    lessonDetails:lessonDetails(view.lessons[0]),combineDetails:combinationDetails(view.colleagues[0],2)});
+  const old=pick(current());
+  day.lessons[1].groupOnly=true;
+  writeRoster(sql,data);
+  assert.throws(()=>checkPlan(current(),[old]),{status:409});
+  const revised=pick(current());
+  day.lessons[0].groupOnly=true;
+  writeRoster(sql,data);
+  const view=current();
+  assert.equal(view.lessons[0].groupOnly,true);
+  assert.throws(()=>checkPlan(view,[revised]),{status:409});
+  assert.throws(()=>checkPlan(view,[{...revised,lessonDetails:undefined}]),{status:409});
+  assert.throws(()=>checkPlan(view,[{...pick(view),combineDetails:undefined}]),{status:409});
+  assert.doesNotThrow(()=>checkPlan(view,[pick(view)]));
+});
+
+test('shared lesson review compares each class and group, including identical summary labels',()=>{
+  const members=[{className:'4A'},{className:'5B',groupOnly:true}];
+  const lesson={id:'one',subject:'PAL',className:'4A + 5B',period:2,venue:'Hall',members};
+  const demand={lessonId:lesson.id,period:2,subject:lesson.subject,classId:lesson.className,venueId:'Hall',members};
+  const item={lessonId:lesson.id,period:2,lessonDetails:lessonDetails(lesson)};
+  assert.equal(matchesReviewedLesson(item,demand),true);
+  assert.equal(matchesReviewedLesson(item,{...demand,members:[members[0],{className:'5B'}]}),false);
+  assert.equal(matchesReviewedLesson(item,{...demand,members:undefined}),false);
+  assert.equal(matchesReviewedLesson({...item,lessonDetails:undefined},demand),false);
+  assert.equal(matchesReviewedLesson({...item,lessonDetails:item.lessonDetails.slice(0,4)},demand),false);
+});
+
+test('removing a shared member with the same label retires proposals, requests and instructions',t=>{
+  const {sql,data,day,suite}=fixture(t), actor=user('teacher'), admin=user('admin','admin');
+  const base={...day.lessons[0],subject:'PAL',periods:'3'};
+  day.lessons=[base,{...base,id:'two',teachers:['other']}];
+  day.absences=[{id:'absent',staff:'other',periods:'3'}];
+  writeRoster(sql,data);
+  const preview=arrangementPreview(sql,actor,{...report,periods:[3]});
+  assert.deepEqual(preview.lessons[0].members,[{className:'2A'},{className:'2A'}]);
+  const item={date,email:actor.email,lessonId:'one',period:3,staffId:'peer',text:'Read both groups',
+    lessonDetails:lessonDetails(preview.lessons[0])};
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[3],plan:[item]}});
+  const {id}=saved.rows.find(row=>row.email===actor.email);
+  const confirmed=suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
+    data:{confirmRelief:{id,date,staffId:'teacher',periods:[3],confirmed:true}}});
+  const [proposal]=confirmed.exchange[date].proposals;
+  assert.equal(proposal.outcome,'ready');
+  suite.run('roster','save',actor,{expectedActor:actor.email,revision:confirmed.revision,
+    data:{lessonAction:{date,action:'requestProposal',id:proposal.id}}});
+  const draft=readRoster(sql), original=display(draft.days[date])[0];
+  assert.equal(instructions(draft,date,original).length,1);
+  draft.days[date].lessons.reverse();
+  assert.equal(instructions(draft,date,display(draft.days[date])[0]).length,1);
+  draft.days[date].lessons.shift();
+  const remaining=display(draft.days[date])[0];
+  assert.equal(original.id,remaining.id);
+  assert.equal(original.className,remaining.className);
+  assert.deepEqual(instructions(draft,date,remaining),[]);
+  writeRoster(sql,draft);
+  const state=suite.run('roster','state',admin);
+  assert.equal(state.exchange[date].requests[0].status,'expired');
+  assert.equal(state.exchange[date].proposals[0].outcome,'changed');
+  assert.equal(state.exchange[date].proposals[0].demandId,undefined);
+  assert.equal(state.data.days[date].peerReservations,undefined);
 });
 test('No date, no linked teacher or free period yields no colleagues',t=>{
   const {sql}=fixture(t);

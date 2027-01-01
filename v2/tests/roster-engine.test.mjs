@@ -65,7 +65,7 @@ test('AL04 and AL05 enforce all daily limits. Exact BLK interrupts a run but sti
   s.staff[0].occupied=[];
   s.demands=periodRange(4).map(p=>demand(p));
   assert.equal(runEngine(s,policy).assignments.length,3);
-  const lessons=['A','B'].map(id=>({id,staffIds:[id],period:3,subject:'Form',venueId:'1A'}));
+  const lessons=['A','B'].map(id=>({id,staffIds:[id],period:3,subject:'Form',classId:'1A',venueId:'1A'}));
   const absences=['A','B'].map(staffId=>({staffId,periods:[3]}));
   assert.equal(deriveDemands(lessons,absences,policy).length,1);
   assert.equal(deriveDemands(lessons,absences.slice(1),policy).length,0);
@@ -332,4 +332,76 @@ test('AL06 source continuity stops at a gap or change of room, class, subject, t
   day.absences[0].periods = '2-3';
   const result = run(day,'run','auto','06:00');
   assert.deepEqual(display(result.day).map(row => row.coverStaffId), ['B','B']);
+});
+
+function sharedRoom(venue) {
+  const day = emptyDay(date);
+  day.staff = ['A','B','C'].map(id => ({ id, name:'Teacher ' + id, group:'EO', quota:5, available:'1-12' }));
+  day.lessons = ['4A · Blue','5B · Green'].map((className,i) => ({
+    id:i ? 'second' : 'first', subject:'PAL', className, venue, teachers:[day.staff[i].id], periods:'1',
+  }));
+  day.absences = ['A','B'].map(staff => ({id:'away' + staff, staff, periods:'1'}));
+  return day;
+}
+
+test('Shared supervision requires one identified physical venue and an identified form class', () => {
+  for (const room of ['', 'N/A', 'na', 'nil','—', '-', 'TBC', 'Tbd', 'unknown', 'unassigned',
+    'NONE', '?', 'Hall, Lab', 'Hall;Lab', 'Hall/Lab', 'Hall，Lab']) {
+    const day = sharedRoom(room);
+    assert.deepEqual(display(day).map(r => r.id), ['first_1:A', 'second_1:B'], room);
+    day.absences.pop();
+    assert.deepEqual(display(day).map(r => r.id), ['first_1:A'], room);
+  }
+  const day = sharedRoom('Hall');
+  day.lessons[0].groupOnly = true;
+  day.lessons[0].className = 'TG3';
+  assert.deepEqual(schedule(day).staff[0].levels, []);
+  assert.deepEqual(display(day).map(r => r.id), ['first_1:A','second_1:shared']);
+  assert.equal(display(day)[0].groupOnly,true);
+});
+
+test('Shared PAL retains both class memberships and the same charge across timetable order', () => {
+  const day = sharedRoom('Hall');
+  day.assignments = [{demandId:'first_1:shared',staffId:'C',origin:'manual'}];
+  const rows = display(day);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].className,'4A · Blue + 5B · Green');
+  assert.deepEqual(rows[0].members,[{className:'4A · Blue'},{className:'5B · Green'}]);
+  assert.equal(rows[0].absent,'Teacher A, Teacher B');
+  assert.equal(schedule(day).assignments.length, 1);
+  day.lessons.reverse();
+  assert.deepEqual(display(day),rows);
+  day.assignments = [];
+  assert.deepEqual(schedule(day).demands[0].levels,[4,5]);
+  assert.equal(display(day)[0].id,'first_1:shared');
+  day.absences.pop();
+  assert.deepEqual(display(day),[]);
+});
+
+test('Existing separate decisions retain all class vacancies when sharing becomes enabled', () => {
+  for (const id of ['first_1:A','second_1:B']) {
+    const day = sharedRoom('Hall');
+    day.manualNoCover = [id];
+    const rows = display(day);
+    assert.deepEqual(rows.map(r=>r.id),['first_1:A','second_1:B']);
+    assert.equal(rows.find(r=>r.id===id).origin,'No relief');
+    assert.equal(rows.filter(r=>r.origin==='Unfilled').length,1);
+  }
+});
+
+test('Previously saved shared IDs remain readable and unsafe venues require release before reassignment', () => {
+  for (const venue of ['TBC','Hall']) {
+    const day = sharedRoom(venue);
+    day.assignments = [{demandId:'second_1:shared',staffId:'C',origin:'manual'}];
+    const state = schedule(day);
+    assert.equal(state.demands.length,1);
+    assert.equal(state.demands[0].id,'second_1:shared');
+    if (venue === 'TBC') {
+      assert.equal(state.demands[0].retainedOnly,true);
+      assert.equal(state.demands[0].reviewVenue,true);
+      assert.equal(state.assignments[0].protected,true);
+      day.assignments = [];
+      assert.equal(display(day).length,2);
+    }
+  }
 });

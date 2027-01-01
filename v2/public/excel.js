@@ -72,7 +72,7 @@ async function read(file, headers, maxRows, rowIds) {
   const tab = book.worksheets[0];
   // Older templates omit the last switch. Keep row IDs and saved classifications.
   const hasIds = rowIds && tab?.columnCount && tab.getCell(1, tab.columnCount).value === '_PlanRowId';
-  const missingFlag = ['Staff Devt', 'IMP'].includes(headers.at(-1)) &&
+  const missingFlag = ['Staff Devt', 'IMP', 'Teaching group only'].includes(headers.at(-1)) &&
     tab?.columnCount === headers.length - (hasIds ? 0 : 1);
   if (missingFlag) headers = headers.slice(0, -1);
   const keyed =

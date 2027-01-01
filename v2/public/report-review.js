@@ -1,6 +1,6 @@
 import { el, button, modal } from './ui.js';
 import { periodTime } from './roster-period-time.js';
-import { arrangements, lessonDetails, validChoice, sameSavedLesson, canKeepArrangement } from './roster-arrangements.js';
+import { arrangements, lessonDetails, lessonLabel, validChoice, sameSavedLesson, canKeepArrangement } from './roster-arrangements.js';
 
 function lessonGroup(row) {
   const values = lessonDetails(row).map(value => value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase());
@@ -41,7 +41,7 @@ function instructionTable(draft, starts, changed) {
       const details = row.insertCell();
       details.rowSpan = group.length;
       if (lesson.groupName) details.append(el('strong', lesson.groupName));
-      details.append(el('strong', lesson.subject || '—'), el('div', lesson.className || '—'),
+      details.append(el('strong', lesson.subject || '—'), el('div', lessonLabel(lesson) || '—'),
         el('div', lesson.venue || '—'));
       const cell = row.insertCell();
       cell.rowSpan = group.length;

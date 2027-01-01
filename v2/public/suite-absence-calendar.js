@@ -6,7 +6,7 @@ import { absenceOverlap } from './absence-periods.js';
 import { periodTime } from './roster-period-time.js';
 import { reportReview, editReportInstructions } from './report-review.js';
 import { proposalPanel } from './roster-exchange.js';
-import { matchesReviewedLesson, combinationMatches } from './roster-arrangements.js';
+import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType, requiresReasonDetail } from './roster-rules.js';
 import { excelExport } from './excel.js';
@@ -672,14 +672,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       const name=ctx.data.days[row.date].staff.find(p=>p.id===item.staffId)?.name;
       const colleague = item.staffId && (name ? (item.combine ? 'Proposed combination with ' : 'Proposed cover by ') + name :
         'The colleague is no longer available.');
-      const other = item.combineDetails?.slice(1).filter(Boolean).join(' · ');
+      const other = combinationLabel(item.combineDetails);
       const changed = name && item.combine && !combinationMatches(ctx.data.days[row.date], item);
       dialog.add(el('p', ['P' + item.period, item.text, colleague, other,
         changed && 'The colleague’s lesson changed or cannot be verified. Check both classes in Assign Relief.']
         .filter(Boolean).join(' · ')));
     }
     for (const d of lessons)
-      dialog.add(el('p', ['P' + d.period, d.classId, d.subject, d.venueId].filter(Boolean).join(' · ')));
+      dialog.add(el('p', ['P' + d.period, lessonLabel(d), d.subject, d.venueId].filter(Boolean).join(' · ')));
     dialog.submit('Confirm relief periods', async () => {
       if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
       await ctx.save({ confirmRelief: {

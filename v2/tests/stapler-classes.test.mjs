@@ -18,6 +18,6 @@ test('Class setup only changes custom rows and parks their cards on removal',()=
   assert.deepEqual(renamed.lessons.map(l=>l.className),['4A','4C · Group 1','4C','4C']);
   const removed=changeClass(renamed,{action:'delete',name:'4C'});
   assert.deepEqual(removed.customClasses,[]);
-  assert.deepEqual(removed.lessons,[card,{...card,className:'',periods:'',pit:true}]);
+  assert.deepEqual(removed.lessons,[card,{...card,className:'Group 1',groupOnly:true,periods:'',pit:true}]);
   assert.equal(revised.lessons[1].className,'4B · Group 1');
 });

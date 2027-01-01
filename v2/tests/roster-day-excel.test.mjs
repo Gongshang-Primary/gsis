@@ -48,7 +48,8 @@ test('STAPLER keeps P0, team members, class and group, gaps and custom period bo
     }
     assert.deepEqual(teachers.rows.map(row=>row[1]),['ET','Music']);
     assert.ok(teachers.rows.every(row=>row[2].includes('4A · G1') && row[18].includes('Math')));
-    assert.equal(classes.rows[0][1],'4A · G1');
+    assert.equal(classes.rows[0][1],'4A');
+    assert.match(classes.rows[0][2],/G1/);
     assert.match(classes.rows[0][2],/ET, Music/);
   }
 });
@@ -94,4 +95,24 @@ test('Saved baseline exports never fill gaps between teaching periods',()=>{
   const sheets=patternSheets({item,staff,days});
   assert.equal(sheets[1].rows[0][2],'P0, P2 to P3, P16');
   assert.equal(sheets[2].rows[0][1],4);
+});
+
+test('Class and TG sheets separate identical labels and repeat a shared duty without charging twice',()=>{
+  const only={...lesson,periods:'1',className:'5B',groupOnly:true};
+  const shared={...lesson,periods:'2',className:'4A, 5B · Blue'};
+  const [plan,,forms,groups]=staplerSheets({date,staff,lessons:[only,shared]});
+  assert.equal(plan.rows.length,2);
+  assert.equal(plan.rows[0][2],'TG 5B');
+  assert.deepEqual(forms.rows.map(r=>r[1]),['4A','5B']);
+  assert.ok(forms.rows.every(r=>!r[3] && r[4].includes('Blue')));
+  assert.ok(groups.rows.find(r=>r[1]==='5B')[3].includes('Math'));
+  assert.ok(groups.rows.find(r=>r[1]==='Blue')[4].includes('4A, 5B'));
+  const rows=[{period:1,className:'4A · Red + 5B · Blue',subject:'English',cover:'One',origin:'manual',
+    members:[{className:'4A · Red'},{className:'5B · Blue'}],instructions:'Private'}];
+  const sheets=reliefSheets({date,rows});
+  assert.equal(sheets[0].rows.length,1);
+  assert.equal(sheets[0].rows[0].at(-1),1);
+  assert.deepEqual(sheets[2].rows.map(r=>r[1]),['4A','5B']);
+  assert.deepEqual(sheets[3].rows.map(r=>r[1]),['Blue','Red']);
+  assert.doesNotMatch(JSON.stringify(sheets),/Private/);
 });

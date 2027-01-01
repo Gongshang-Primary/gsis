@@ -88,3 +88,18 @@ Use a synthetic plan for all changes. No school archive, account change or confi
 7. In System Health, inspect monthly scheduler records older than 30 days. Keep the original idempotency keys in place. Verify a month boundary, 51 or more records and a denied reader. This read only view does not perform archival migration or deletion.
 
 [PR 384 at c28879bd](https://github.com/Gongshang-Primary/gsis/actions/runs/53154175193) passed 1,037 service tests, 434 browser tests and every regression group. The PR 383 hold also applies to that build. At 23:04 SGT the V2 Worker still served be0817d7 at 100 percent. No authenticated acceptance follows from these checks.
+
+## Shared cover and STAPLER follow up for SRC 275 to 277
+
+[PR 385 at a22613bf](https://github.com/Gongshang-Primary/gsis/actions/runs/53156098643) passed 1,074 service tests and all four regression groups. Of 458 browser tests, 457 passed. At 360 pixels the first teacher grid began at 721 pixels in CI. The next revision places the date beside Related pages and keeps the 700 pixel acceptance limit.
+
+Run with synthetic lessons and separate test accounts. Earlier authenticated evidence does not cover this revision.
+
+1. Join two PAL classes in one known room. One present teacher leaves no vacancy. Two absent teachers require one duty naming both classes. Check one charge and both identities on publication. Reverse the timetable rows and release either absence. Keep the archive intact.
+2. Repeat with TBC and a list of rooms. Check each vacancy separately. Release a saved decision only after reviewing both classes. Reject attempts to republish or reveal an older unsafe snapshot, including when the current draft has changed.
+3. Compare a class labelled 5B and a teaching group also named 5B. Verify that only the form gets recess. Check import, class and teacher grids, preview, undo, applied day, offline copies, exports, class conversion and recovery. Older ambiguous data needs the original source for verification.
+4. Review supervision for two dates, one closure, a shared class, class aliases, a missing level and a missing start time. Retain prior commitments and show the affected periods before deactivation. Ordinary duty saves cannot amend calendar verification or invent class venues.
+5. Limit directions to the same lesson member across class, group, level and period. Verify the recipient, history, acknowledgement and synthetic job. Recheck that old instructions and accepted peer decisions cannot move to another group with the same name. Saving settings must send nothing.
+6. Open supported class and teacher ranges in Classic 4.3. Save and reopen the file. Reject unsupported targets without losing the draft. Preserve marker identity and private reasons only in a secure V2 recovery file.
+
+Local focused run passed 127 checks. Phone layout was inspected at 320, 360 and 400 pixels. A full local run also exposed timeouts in the exchange browser tests under concurrent load. Repeat in isolation. Hold these revisions until CI and the reported absence conflict during STAPLER application are resolved. Keep legacy Roster official. No data migration or route change. Roll back V2 to the verified PR 382 version if needed.

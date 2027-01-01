@@ -68,3 +68,37 @@ test('Native export retains an empty custom class apart from baseline classes',(
   assert.deepEqual(restorePlan(saved,context).lessons,lessons);
   assert.throws(()=>nativePlan({...context,customClasses:['P4A']}),/distinct/);
 });
+
+test('Teaching groups with no linked class survive both native formats and cannot acquire a class silently',()=>{
+  const only=lessons.map(l=>({...l,className:'5B, Blue',groupOnly:true}));
+  const saved=nativePlan({...context,lessons:only});
+  assert.deepEqual(saved.classes,[]);
+  assert.ok(saved.tiles.every(t=>t.classIds.length===0 && t.group==='5B, Blue'));
+  assert.deepEqual(restorePlan({schema:2,plan:clone(saved)},context).lessons,only);
+  const legacy=clone(saved);
+  delete legacy.v2Groups;
+  assert.ok(restorePlan(legacy,context).lessons.every(l=>l.groupOnly && l.className==='5B, Blue'));
+  const changed=clone(saved);
+  changed.classes.push({id:'c',name:'5B, Blue'});
+  changed.tiles[0].classIds=['c'];
+  changed.tiles[0].group='';
+  assert.throws(()=>restorePlan(changed,context));
+  const switched=nativePlan({...context,lessons:[{...row,className:'5B',groupOnly:true}]});
+  switched.classes.push({id:'c',name:'5B'});
+  for(const tile of switched.tiles) Object.assign(tile,{classIds:['c'],group:''});
+  assert.throws(()=>restorePlan(switched,context),/native cards changed/);
+  assert.throws(()=>nativePlan({...context,lessons:[{...row,groupOnly:'true'}]}));
+});
+
+test('Offline snapshot preserves a group without a class and strips unrelated private fields',async()=>{
+  const {staplerSnapshot}=await import('../public/suite-stapler.js');
+  const {emptyDay}=await import('../public/suite-roster-policy.js');
+  const day=emptyDay(date);
+  day.lessons=[{...row,groupOnly:true,note:'Private lesson'}];
+  day.staff=staff.map(p=>({...p,group:'EO',quota:1,available:'1-12',email:'private@example.org'}));
+  const payload=clone(staplerSnapshot(day));
+  assert.doesNotMatch(JSON.stringify(payload),/private/i);
+  const restored=restorePlan(payload,context);
+  assert.equal(restored.lessons[0].groupOnly,true);
+  assert.equal(restored.lessons[0].className,row.className);
+});

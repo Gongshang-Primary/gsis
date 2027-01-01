@@ -17,7 +17,10 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     if (action==='park') return {pit:true};
     if (action!=='update') return {suspended:action==='suspend'};
     const {group:nextGroup,...fields}=values;
-    if (nextGroup!==undefined) {
+    if (row.groupOnly && !fields.className) {
+      if (nextGroup!==undefined) fields.className=nextGroup;
+      if (nextGroup) fields.groupOnly=true;
+    } else if (nextGroup!==undefined) {
       const label=membership({className:fields.className||row.className})[0];
       if (!label) throw Error('Choose a class before changing its group.');
       fields.className=nextGroup ? label+' · '+nextGroup : label;
@@ -37,9 +40,11 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     if (Object.entries(fields).every(([name,value])=>row[name]===value ||
         (name==='suspended' && !value && !row.suspended))) return [row];
     changed+=selected.length;
-    if (selected.length===block.length) return [{...row,...fields}];
+    const updated={...row,...fields};
+    if (fields.className!==undefined && !fields.groupOnly) delete updated.groupOnly;
+    if (selected.length===block.length) return [updated];
     return [{...row,periods:block.filter(n=>!selected.includes(n)).join(',')},
-      {...row,...fields,id:crypto.randomUUID(),periods:selected.join(',')}];
+      {...updated,id:crypto.randomUUID(),periods:selected.join(',')}];
   });
   let created=0;
   if (create) {
@@ -62,7 +67,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[]) {
     return input;
   }
   const teacher=select('Teacher',[['','All teachers'],...names]);
-  const groups=[...new Set([...extraClasses,...lessons.filter(l=>!l.pit).flatMap(l=>[...classNames(l),l.className]).filter(Boolean)])].sort();
+  const groups=[...new Set([...extraClasses,...lessons.filter(l=>!l.pit && !l.groupOnly).flatMap(l=>[...classNames(l),l.className]).filter(Boolean)])].sort();
   const group=select('Class / TG',[['','All classes'],...groups.map(g=>[g,g])]);
   const period=select('Period',[['','All periods'],['several','Choose several'],...Array.from({length:17},(_,p)=>[String(p),'P'+p])]);
   const multiple=d.field('Selected periods','');
@@ -115,7 +120,7 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view) {
     view.pitQuery=search.value;
     list.replaceChildren();
     for (const card of cards) {
-      const label=[card.subject,card.className,card.venue,card.teachers.map(id=>names.get(id)).join(', '),
+      const label=[card.subject,card.groupOnly?'TG '+card.className:card.className,card.venue,card.teachers.map(id=>names.get(id)).join(', '),
         card.periods && 'P'+card.periods].filter(Boolean).join(' · ');
       if (label.toLowerCase().includes(search.value.toLowerCase().trim())) {
         const control=edit ? button(label,()=>editCard(card)) : el('span',label);
@@ -164,7 +169,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[]) {
   const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
   const who=selector('Name',names);
   target.onchange=()=>{
-    const groups=[...new Set([...extraClasses,...rows.flatMap(row=>[...classNames(row),...(membership(row)[1] ? [row.className] : [])])])].sort();
+    const groups=[...new Set([...extraClasses,...rows.flatMap(row=>[...classNames(row),...(!row.groupOnly && membership(row)[1] ? [row.className] : [])])])].sort();
     who.replaceChildren();
     for (const [key,label] of target.value==='teacher' ? names : groups.map(g=>[g,g])) who.add(new Option(label,key));
   };

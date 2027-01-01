@@ -35,7 +35,7 @@ function unique(rows,field) {
     ids.add(id);
   }
 }
-const rowFields=['id','teachers','periods','subject','venue','className','pit','suspended','mat','recess','defaultPeriods','coverFor'];
+const rowFields=['id','teachers','periods','subject','venue','className','groupOnly','pit','suspended','mat','recess','defaultPeriods','coverFor'];
 function validateRows(rows,staff) {
   check(rows.length<=5000,'V2 supports up to 5000 lessons.');
   unique(rows,'id');
@@ -45,6 +45,7 @@ function validateRows(rows,staff) {
     check(Object.keys(row).every(k=>rowFields.includes(k)),
       'This lesson contains additional fields. Keep the original plan.');
     label(row.className); label(row.subject); label(row.venue===undefined ? '' : row.venue);
+    check(row.groupOnly===undefined || validMembership(row),'Check the teaching group without a class.');
     check((row.pit===undefined || typeof row.pit==='boolean') &&
       (row.suspended===undefined || typeof row.suspended==='boolean') &&
       (row.mat===undefined || (['class','teacher'].includes(row.mat) && row.suspended && !row.pit &&
@@ -153,7 +154,7 @@ export function nativePlan({date,staff,lessons,starts,customClasses=[],emptyClas
       continue;
     }
     const group={id,periods:row.periods,pit:!!row.pit,suspended:!!row.suspended,cards:[],
-      ...(classLabel(row)!==className ? {className} : {})};
+      ...(row.groupOnly ? {groupOnly:true,className} : classLabel(row)!==className ? {className} : {})};
     const unplaced=group.pit || group.suspended;
     const cardPeriods=periods(row.periods);
     for (const [i,t] of row.teachers.entries()) for (const period of cardPeriods.length ? cardPeriods : [null]) {
@@ -199,13 +200,15 @@ function grouped(index,rows) {
         original.push(row.coverFor ?? row.teacher);
       }
       check((row.coverFor ?? row.teacher)===original.at(-1),'Inconsistent cover links in a lesson group.');
-      check(row.teacher===people.at(-1) && row.subject===first.subject && row.className===first.className &&
+      check(row.teacher===people.at(-1) && row.subject===first.subject && row.className===first.className && row.groupOnly===first.groupOnly &&
         row.venue===first.venue && row.pit===(group.pit || group.suspended) && row.period===slots[i%slots.length],message);
     }
     check(group.cards.length===people.length*slots.length,message);
+    check(group.groupOnly===first.groupOnly,message);
     if (group.className!==undefined)
       check(validMembership(group) && classLabel(group)===first.className,message);
     result.push({id:group.id,subject:first.subject,className:group.className ?? first.className,venue:first.venue,
+      ...(first.groupOnly ? {groupOnly:true} : {}),
       ...(original.some((id,i)=>id!==people[i]) ? {coverFor:original} : {}),
       teachers:people,periods:group.periods,suspended:group.suspended,...(group.pit ? {pit:true} : {})});
   }
@@ -251,7 +254,7 @@ function restoreOffline(payload,date,staff) {
     return teacherIds.get(id);
   };
   const lessons=day.lessons.map((row,i)=>({
-    id:'offline_'+i,className:row.className,subject:row.subject,venue:row.venue ?? '',periods:row.periods,
+    id:'offline_'+i,className:row.className,...(row.groupOnly!==undefined ? {groupOnly:row.groupOnly} : {}),subject:row.subject,venue:row.venue ?? '',periods:row.periods,
     teachers:row.teachers.map(resolve),suspended:row.suspended===true,
   }));
   validateRows(lessons,staff);
@@ -391,7 +394,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     for (const field of Object.keys(t))
       if (!['id','kind','location','teacherId','classIds','period','subject','venue','group','source','baselineId','offlineSource','importedRelief','v2CoverFor'].includes(field))
         extras.add(field);
-    check(!t.group || (t.classIds.length && t.group===t.group.trim() && !t.group.includes(' · ')),
+    check(!t.group || (t.group===t.group.trim() && !t.group.includes(' · ')),
       'A native teaching group needs an unambiguous class mapping. Review the original plan.');
     if (t.group) groups++;
     if (t.classIds.length>1) multiple++;
@@ -399,6 +402,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     const period=pit ? t.source.period : t.period;
     check(period===null || (Number.isInteger(period) && !!plan.periods[period]),'Invalid original period.');
     rows.push({card:t.id,teacher:teachers.get(t.teacherId),period,pit,subject:label(t.subject),
+      ...(t.group && !t.classIds.length ? {groupOnly:true} : {}),
       coverFor:parked.get(t) ?? teachers.get(t.v2CoverFor),
       venue:label(t.venue),className:label([t.classIds.map(id=>classes.get(id)).join(', '),t.group].filter(Boolean).join(' · '))});
   }
@@ -426,6 +430,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
   if (separateCards) warnings.push('Separate cards selected. Review every team and suspended lesson. Unplaced cards remain in the Pit.');
   lessons ??= rows.map((r,i)=>({
     id:'native_'+i,subject:r.subject,venue:r.venue,className:r.className,teachers:[r.teacher],
+    ...(r.groupOnly ? {groupOnly:true} : {}),
     ...(r.coverFor ? {coverFor:[r.coverFor]} : {}),
     periods:r.period===null ? '' : String(r.period),suspended:false,...(r.pit ? {pit:true} : {}),
   }));

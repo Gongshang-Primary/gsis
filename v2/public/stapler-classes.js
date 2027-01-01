@@ -27,8 +27,10 @@ export function changeClass(plan,{action,name,next}={}) {
     const members=classNames(row);
     if (!members.includes(name)) return [row];
     const updated=remove ? members.filter(n=>n!==name) : members.map(n=>n===name ? next : n);
-    const className=updated.length ? [updated.join(', '),membership(row)[1]].filter(Boolean).join(' · ') : '';
-    if (remove) return row.mat || row.recess ? [] : [{...row,pit:true,className,periods:''}];
+    const group=membership(row)[1];
+    const className=[updated.join(', '),group].filter(Boolean).join(' · ');
+    if (remove) return row.mat || row.recess ? [] : [{...row,pit:true,className,periods:'',
+      ...(!updated.length && group ? {groupOnly:true} : {})}];
     return [{...row,className}];
   });
   return {...plan,customClasses,lessons};
@@ -62,7 +64,7 @@ export function classControls(tools,dialog,state,configure) {
       const cards=affected.filter(row=>!row.mat && !row.recess).length;
       detail.className=remove?'ops-warning':'hint';
       detail.textContent=remove ?
-        'Move '+cards+' cards to the Pit. Keep other classes and their teaching group. Remove '+(affected.length-cards)+' recess and suspension markers. The previous revision stays in History.' :
+        'Move '+cards+' cards to the Pit. Keep any remaining classes and teaching group. Remove '+(affected.length-cards)+' recess and suspension markers. The previous revision stays in History.' :
         action.value==='rename' ? 'Update '+affected.length+' matching cards and markers in this plan.' :
         'Add an empty row to Classes. Only classes added here can be renamed or deleted.';
     };

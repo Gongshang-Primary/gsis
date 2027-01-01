@@ -94,3 +94,29 @@ test('bulk fill creates only missing periods and respects teacher and class mats
   assert.equal(result.rows.filter(r=>r.mat).length,2);
   assert.deepEqual(result.rows.find(r=>r.id==='x').periods,'2,3');
 });
+
+test('Class controls do not match a TG named after a class, even after moving a card',async()=>{
+  const {originalSlots}=await import('../public/stapler-comparison.js');
+  const group={...lesson,groupOnly:true};
+  const names=new Map([['a','One'],['b','Two']]);
+  const before=originalSlots([group],[lesson],names);
+  assert.equal(before.count,3);
+  assert.equal(before.class.size,0);
+  assert.ok(before.teacher.get('a').get(2)[0].includes('TG 4A'));
+  assert.equal(suspendCards([group],'class','4A',1,3,'Visit')[0],group);
+  assert.equal(placeRecess([group],['4A'],1,3)[0].pit,undefined);
+  const renamed=planBulkEdit([group],{teacher:'a',action:'update',values:{group:'Blue'}}).rows[0];
+  assert.equal(renamed.groupOnly,true);
+  assert.equal(renamed.className,'Blue');
+  const cleared=planBulkEdit([group],{teacher:'a',action:'update',values:{group:''}}).rows[0];
+  assert.equal(cleared.className,'');
+  assert.ok(!('groupOnly' in cleared));
+  const byClass=planBulkEdit([group],{group:'4A',action:'update',values:{venue:'Hall'}});
+  assert.equal(byClass.changed,0);
+  const moved=moveCard([group],group,2,null,drop('4B',2,'class'));
+  assert.equal(moved[0].groupOnly,true);
+  assert.equal(moved[1].className,'4B · 4A');
+  assert.ok(!('groupOnly' in moved[1]));
+  const withRecess=placeRecess([group],['4B'],2,2);
+  assert.throws(()=>moveCard(withRecess,group,2,null,drop('4B',2,'class')),/recess/);
+});

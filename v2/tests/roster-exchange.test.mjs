@@ -5,6 +5,7 @@ import { Suite } from '../server/suite.mjs';
 import { emptyDay, display } from '../public/suite-roster-policy.js';
 import { dispatch } from '../server/wa.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
+import { instructions, exchangeCurrent } from '../server/roster-exchange.mjs';
 const date = '2098-01-06';
 const user = (id) => ({ email: id + '@gsps.edu.sg', role: id === 'admin' ? 'admin' : 'user' });
 function setup(t) {
@@ -70,6 +71,72 @@ function setup(t) {
   };
   return { sql, state, act, save, block, send };
 }
+test('a changed teaching group cannot reuse an old note, publication, request or queued instruction',t=>{
+  const {sql,state,act,block}=setup(t);
+  act('a','instruct',{text:'For the original class'});
+  const [{id}]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const data=readRoster(sql), day=data.days[date];
+  const before={...display(day)[0],coverStaffId:'b'};
+  const job={date,rowIds:[before.id],recipient:{id:'b'},exchangeId:data.exchange.notes[0].id};
+  const visible={...data,visibility:{[date]:true},published:{[date]:[before]}};
+  assert.equal(exchangeCurrent(visible,job),true);
+  day.lessons[0].groupOnly=true;
+  writeRoster(sql,data);
+  const refreshed=state('a').exchange[date].blocks[0];
+  assert.notEqual(refreshed.id,block.id);
+  assert.equal(refreshed.instruction,'');
+  assert.equal(state('b').exchange[date].requests[0].status,'expired');
+  assert.throws(()=>act('b','accept',{id}),/expired/);
+  assert.equal(exchangeCurrent(visible,job),false);
+  act('a','instruct',{id:refreshed.id,text:'Only the new group'});
+  const fresh=readRoster(sql);
+  assert.deepEqual(instructions(fresh,date,before),[]);
+  const published=display(fresh.days[date])[0];
+  assert.deepEqual(instructions(fresh,date,published).map(n=>n.text),['Only the new group']);
+});
+
+test('an accepted peer duty cannot be moved to a different lesson or teaching group on save or publication',t=>{
+  const {sql,act,save,state}=setup(t);
+  const [request]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  act('b','accept',{id:request.id});
+  const before=readRoster(sql);
+  for (const patch of [{groupOnly:true},{className:'1U'},{subject:'Music'},{venue:'Hall'}]) {
+    const changed=structuredClone(before), day=changed.days[date];
+    Object.assign(day.lessons[0],patch);
+    assert.throws(()=>save('admin',changed),/peer cover/i);
+    const rows=display(day);
+    changed.visibility={[date]:true};
+    changed.published={[date]:rows};
+    changed.archive=[{date,rows,id:crypto.randomUUID(),at:new Date().toISOString()}];
+    assert.throws(()=>save('admin',changed),/peer cover/i);
+    assert.deepEqual(readRoster(sql),before);
+  }
+  const next=structuredClone(before);
+  next.days[date].lessons.push({id:'extra',teachers:['c'],subject:'Art',periods:'4',className:'2A'});
+  save('admin',next);
+  assert.equal(state('b').exchange[date].requests[0].status,'accepted');
+  assert.deepEqual(readRoster(sql).days[date].assignments,before.days[date].assignments);
+});
+
+test('accepted shared cover survives row ordering but cannot lose a member with the same class label',t=>{
+  const {sql,act,save,state}=setup(t);
+  const seed=readRoster(sql), day=seed.days[date];
+  Object.assign(day.lessons[0],{subject:'PAL',venue:'Hall'});
+  day.lessons.push({...day.lessons[0],id:'second',teachers:['c']});
+  day.absences.push({id:'also',staff:'c',periods:'2-3'});
+  save('admin',seed);
+  const [block]=state('a').exchange[date].blocks;
+  const [request]=act('a','ask',{id:block.id,recipientId:'b'}).exchange[date].requests;
+  act('b','accept',{id:request.id});
+  const reordered=readRoster(sql);
+  reordered.days[date].lessons.reverse();
+  save('admin',reordered);
+  assert.equal(state('b').exchange[date].requests[0].status,'accepted');
+  const changed=readRoster(sql);
+  changed.days[date].lessons.shift();
+  assert.throws(()=>save('admin',changed),/peer cover/i);
+  assert.equal(readRoster(sql).days[date].lessons.length,2);
+});
 test('Only the recipient may agree. Each period becomes peer cover. Instructions follow visible cover once per block.', async (t) => {
   const { state, act, save, block, send, sql } = setup(t);
   assert.deepEqual(

@@ -2,7 +2,7 @@ import {validClasses} from './stapler-classes.js';
 import {classNames} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { recoveryPlan, restorePlan } from './roster-stapler-native.js';
-import { classicPlan, restoreClassic } from './roster-stapler-classic.js';
+import { classicMarkerIssue, classicPlan, restoreClassic } from './roster-stapler-classic.js';
 import { resolveRelief } from './roster-stapler-relief.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -13,7 +13,7 @@ function reviewDisplaced(host,current,incoming,names,represented) {
   function keys(row) {
     const slots=periods(row.periods);
     return (slots.length ? slots : [null]).map(n=>[n,JSON.stringify([n,row.subject,row.className,
-      row.venue||'',row.teachers,row.coverFor,!!row.suspended,!!row.pit,!!row.recess,row.mat])]);
+      row.venue||'',!!row.groupOnly,row.teachers,row.coverFor,!!row.suspended,!!row.pit,!!row.recess,row.mat])]);
   }
   for (const row of incoming) for (const [,key] of keys(row)) counts.set(key,(counts.get(key)||0)+1);
   const list=el('ul'), missing=new Set(), known=new Set(represented);
@@ -26,7 +26,7 @@ function reviewDisplaced(host,current,incoming,names,represented) {
     if (!absent.length) continue;
     for (const id of row.teachers) if (represented && !known.has(id)) missing.add(names.get(id));
     list.append(el('li',[row.pit?'Card Pit':row.mat?'Suspension':row.recess?'Recess':'',
-      absent.join(', '),row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue]
+      absent.join(', '),row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.groupOnly ? 'TG '+row.className : row.className,row.venue]
       .filter(Boolean).join(' · ')));
   }
   if (!list.childElementCount) return;
@@ -107,11 +107,14 @@ export function interchange(tools,options) {
     const d=dialog('Export Classic 4.3 JSON');
     d.add(el('p','Open this file in the GSiS Classic 4.3 download. It contains one weekday and teacher names. It excludes the source workbook and all relief records. Store it securely.'),
       el('p','Classic reads Class · Group as separate fields and shows suspended lessons in the Card Pit. Saving again in Classic splits team lessons into separate cards and removes V2 suspension flags. Keep the recovery JSON to retain the original groups and flags.'));
-    if (lessons.some(l=>l.mat || l.recess)) {
-      d.add(el('p','Classic cannot retain suspension markers or recess. Download recovery JSON to keep this plan.','ops-warning'));
+    const issue = classicMarkerIssue(lessons);
+    if (issue) {
+      d.add(el('p',issue,'ops-warning'));
       d.show();
       return;
     }
+    if (lessons.some(l=>l.mat))
+      d.add(el('p','Classic retains the suspended periods. Keep the recovery JSON for marker IDs and reasons.','ops-warning'));
     if (options.emptyClasses?.length)
       d.add(el('p','Classic drops empty regular classes. Download recovery JSON to keep them.','ops-warning'));
     if (lessons.some(l=>l.coverFor))

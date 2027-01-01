@@ -3,15 +3,36 @@ import { periodEnd } from './absence-periods.js';
 import { periods as lessonPeriods } from './suite-roster-policy.js';
 
 const periods=Array.from({length:17},(_,i)=>i);
-const describe=l=>[l.groupName,l.subject,l.className,l.venue].filter(Boolean).join(' · ') || 'Lesson';
+const describe=l=>[l.groupName,l.subject,lessonLabel(l),l.venue].filter(Boolean).join(' · ') || 'Lesson';
 
 // A teacher can edit a lesson without replacing its ID. Compare the fields seen
 // at review, including the colleague's own class when proposing a combination.
-export const lessonDetails = l => [l.subject || '',l.className || '',l.venue || '',l.groupName || ''];
+// A class and a teaching group can share a label. A summary alone cannot
+// distinguish the members of a shared room. Keep ordinary records unchanged.
+export function lessonScope(lesson) {
+  if (lesson.members) return JSON.stringify(lesson.members.map(m=>[m.className,m.groupOnly===true]));
+  return lesson.groupOnly ? 'TG' : '';
+}
+export function lessonLabel(lesson) {
+  if (lesson.members) return lesson.members.map(lessonLabel).join(' + ');
+  const name=lesson.className ?? lesson.classId;
+  return lesson.groupOnly ? 'TG '+name : name;
+}
+export function lessonDetails(l) {
+  const fields=[l.subject || '',l.className || '',l.venue || '',l.groupName || ''];
+  const scope=lessonScope(l);
+  if (scope) fields.push(scope);
+  return fields;
+}
 export function matchesReviewedLesson(item,demand) {
   return !!demand && demand.period===item.period && demand.lessonId===item.lessonId &&
-    (!item.lessonDetails || JSON.stringify(item.lessonDetails)===JSON.stringify(
-      lessonDetails({subject:demand.subject,className:demand.classId,venue:demand.venueId,groupName:demand.groupId})));
+    (!item.lessonDetails ? !lessonScope(demand) : JSON.stringify(item.lessonDetails)===JSON.stringify(
+      lessonDetails({...demand,className:demand.classId,venue:demand.venueId,groupName:demand.groupId})));
+}
+export function combinationLabel(details) {
+  if (!details) return '';
+  const [,subject,className,venue,groupName,scope]=details;
+  return [subject,lessonLabel({className,groupOnly:scope==='TG'}),venue,groupName].filter(Boolean).join(' · ');
 }
 export function combinationDetails(colleague,period) {
   const lesson=colleague?.lessons.find(l=>l.period===period);

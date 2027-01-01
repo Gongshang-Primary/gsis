@@ -86,7 +86,7 @@ function source(sql,date,day,allowDeploy,known) {
   });
   const staff=people.map(({id,name})=>({id:aliases.get(id),name}));
   const lessons=(day?.lessons||[]).map(row=>({
-    id:row.id,className:row.className,subject:row.subject,venue:row.venue || '',periods:String(row.periods),
+    id:row.id,className:row.className,...(row.groupOnly===true ? {groupOnly:true} : {}),subject:row.subject,venue:row.venue || '',periods:String(row.periods),
     teachers:row.teachers.map(id=>aliases.get(id)),suspended:row.suspended===true,
   }));
   return {staff,members,lessons};
@@ -101,7 +101,7 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor'];
+const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
 // Imported cover describes the planning change only. Neither Apply nor
 // recovery may interpret the original teachers as assigned staff.
@@ -149,7 +149,7 @@ function validated(date,staff,rows) {
       check(!occupied.has(key) || (!occupied.get(key) && !r.recess),'Recess overlaps another card for this class at P'+p+'.');
       occupied.set(key,!!r.recess);
     }
-    return {id:r.id,className:r.className,subject:r.subject,venue:r.venue ?? '',periods:r.periods,
+    return {id:r.id,className:r.className,...(r.groupOnly ? {groupOnly:true} : {}),subject:r.subject,venue:r.venue ?? '',periods:r.periods,
       teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {}),
       ...(coverFor?.some((id,i)=>id!==r.teachers[i]) ? {coverFor} : {}),
       ...(r.recess ? {recess:true,defaultPeriods:r.defaultPeriods} : {})};

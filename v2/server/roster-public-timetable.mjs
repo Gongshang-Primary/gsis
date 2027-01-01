@@ -32,6 +32,7 @@ function projection(day, { includeImportStaff = false } = {}) {
   }
   const lessons = placed.map(row => ({
     className:row.className,
+    ...(row.groupOnly===true ? {groupOnly:true} : {}),
     subject:row.subject,
     venue:row.venue || '',
     periods:String(row.periods),
@@ -152,7 +153,9 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     const matches = day.staff.filter(p=>p.name===name);
     if (matches.length!==1) return;
     const lessons = day.lessons.filter(l=>operationalLesson(l) && l.teachers.includes(matches[0].id))
-      .map(({subject,className,venue,periods,suspended})=>({subject,className,venue,periods,suspended:suspended===true,teachers:['teacher']}));
+      .map(({subject,className,groupOnly,venue,periods,suspended})=>({
+        subject,className,...(groupOnly===true ? {groupOnly:true} : {}),venue,periods,suspended:suspended===true,teachers:['teacher'],
+      }));
     days.push({date:day.date,week,lessons,staff:[{id:'teacher',name}]});
   }
   const slots = new Set();

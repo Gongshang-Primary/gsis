@@ -44,7 +44,7 @@ async function open(page,model,user,day=date,fromHome=false) {
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://roster.test') return route.abort();
     if (pathname === '/') return route.fulfill({contentType:'text/html',
-      body:'<!doctype html>'+
+      body:'<!doctype html><meta charset="utf-8">'+
         (fromHome ? '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css">' : '')+
         '<link rel="stylesheet" href="/roster-classic.css"><main></main><output></output>'});
     if (pathname === '/api/stapler' || pathname === '/api/save') {
@@ -797,6 +797,38 @@ test('phone planner keeps the grid within reach and secondary controls accessibl
     await editor.click('Cancel move');
     await editor.click('Return to plan');
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Editing a TG without a class keeps the group off the class grid through save',async({page})=>{
+  const model=school([{id:'group',className:'5B',groupOnly:true,subject:'English',periods:'2',venue:'Hall',teachers:['private_Beta']}]);
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const teachingGroup=classes.getByRole('cell',{name:'5B P2',exact:true});
+    await expect(classes.getByRole('cell',{name:'4A P0',exact:true})).toBeVisible();
+    await expect(teachingGroup).toHaveCount(0);
+    await editor.click('English · TG 5B · Hall');
+    await editor.click('Edit selected');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.getByLabel('Teaching group only, no class')).toBeChecked();
+    await dialog.getByLabel('Subject').fill('Reading');
+    await editor.accept('Update draft');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Both');
+    await expect(teachingGroup).toHaveCount(0);
+    await editor.click('Reading · TG 5B · Hall');
+    await editor.click('Edit selected');
+    await dialog.getByLabel('Teaching group only, no class').uncheck();
+    await editor.accept('Update draft');
+    await expect(teachingGroup).toContainText('Reading');
+    await editor.click('Undo');
+    await expect(teachingGroup).toHaveCount(0);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

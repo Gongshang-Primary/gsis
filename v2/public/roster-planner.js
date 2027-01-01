@@ -31,7 +31,7 @@ function indexTeachers(day, schedule, rows) {
     if (demand.retainedOnly) continue;
     if (!demand.absentStaffIds.length) {
       const key = 'recess:' + demand.classId;
-      if (!teachers.has(key)) teachers.set(key, {name: 'Recess · ' + demand.classId, periods: new Set(), rows: []});
+      if (!teachers.has(key)) teachers.set(key, {name: (demand.recessGroup || 'Recess') + ' · ' + demand.classId, periods: new Set(), rows: []});
       teachers.get(key).periods.add(demand.period);
       teachers.get(key).rows.push(byId.get(demand.id));
     }

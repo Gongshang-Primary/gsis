@@ -23,7 +23,7 @@ const drafts = new WeakMap();
 const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
 });
-const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,
+const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,!!row.groupOnly,
   row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods,row.coverFor]);
 function differences(before,after) {
   const previous = new Map(before.map(row=>[row.id,row]));
@@ -109,7 +109,7 @@ function comparison(host,before,after,names,title) {
   for (const pair of delta) {
     const row = body.insertRow();
     for (const item of pair) {
-      const text = item ? [item.pit ? 'Card Pit' : 'P'+item.periods,item.className,item.subject,item.venue,
+      const text = item ? [item.pit ? 'Card Pit' : 'P'+item.periods,item.groupOnly?'TG '+item.className:item.className,item.subject,item.venue,
         item.teachers.map(id=>names.get(id) || 'Unknown teacher').join(', '),
         item.coverFor && 'Original team: '+item.coverFor.map(id=>names.get(id)).join(', '),
         item.suspended && 'Suspended'].filter(Boolean).join(' · ') : '—';
@@ -149,10 +149,12 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   }
   const choices=el('datalist');
   choices.id='classes-'+crypto.randomUUID();
-  for (const value of new Set([...customClasses,...lessons.flatMap(classNames),...lessons.map(row=>row.className).filter(Boolean)]))
+  for (const value of new Set([...customClasses,...lessons.flatMap(classNames),...lessons.filter(row=>!row.groupOnly).map(row=>row.className).filter(Boolean)]))
     choices.append(new Option(value,value));
   fields.className.setAttribute('list',choices.id);
   d.add(choices,el('p','Separate classes with a comma. Use a middle dot before the teaching group, for example 4A, 4B · Blue.','hint'));
+  const only=d.field('Teaching group only, no class','','checkbox');
+  only.checked=!!original?.groupOnly;
   fields.periods.placeholder = '1-3,6';
   const mode=el('select');
   mode.setAttribute('aria-label','Placement');
@@ -185,6 +187,10 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   d.submit('Update draft',()=>{
     if (!selected.size) throw Error('Choose a teacher.');
     const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
+    if (only.checked) {
+      values.groupOnly=true;
+      if (!validMembership(values)) throw Error('Enter the teaching group without a class or middle dot.');
+    }
     if (!validMembership(values)) throw Error('Enter distinct classes separated by commas and at most one teaching group.');
     if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
     const template={...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
@@ -285,7 +291,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
         for (const text of previous?.get(row.key)?.get(n) || [])
           cell.append(el('span','Was · '+text,'stapler-original'));
         for (const item of row.cells.get(n) || []) {
-          const who = teacher ? item.className : item.teachers.map(id=>names.get(id)).join(', ');
+          const who = teacher ? (item.groupOnly ? 'TG '+item.className : item.className) : item.teachers.map(id=>names.get(id)).join(', ');
           if (item.mat) {
             cell.style.background='#dedede';
             const marker=['Suspended',!teacher && (membership(item)[1] || classNames(item).length>1) && item.className,item.subject].filter(Boolean).join(' · ');
