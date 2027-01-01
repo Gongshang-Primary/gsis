@@ -362,7 +362,9 @@ const roster = {
         'Open Workload on the relevant date. Compare the working duties with the publication. Check any combined lessons before counting extra relief.',
         'Open Statistics and select This week, Year to date or a shorter range. Check the teacher and date before comparing totals.',
         'In Allocation log, open the matching run and choose Download text where available. Look for the original choice and later manual decisions.',
-        'Use How relief works to explain the order of consideration. Raise unexplained totals with the duty team before changing balances.'
+        'Open How relief works and find Understand an allocation log. Choose Open allocation log, select the date and choose View log for the publication. Find your class and period.',
+        'Read the decisions in order. A manual override records who changed the assignment. Look for the duty officer’s name or school alias. A peer exchange is a separate agreement. Published by identifies who released the timetable. Older entries may lack a name.',
+        'Use Copy prompt for the current rules and questions only. A log may reflect earlier settings. Check the recorded decision first. Remove names and private details before sharing any extracts.'
       ], ['Keep private run reports with authorised staff. A staff facing reason must contain no absence details.']),
     chapter('archive', 'Compare published versions of one day', duty, 'Roster › Archive',
       'Use the archive to check what changed after the first release.', [
