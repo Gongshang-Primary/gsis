@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { emptyDay } from '../public/suite-roster-policy.js';
+import { display, emptyDay } from '../public/suite-roster-policy.js';
+import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { setupOptions } from '../server/wa-settings.mjs';
 import { stapler, applyStapler, guardStapler, originalGrid } from '../server/roster-stapler.mjs';
@@ -808,4 +809,60 @@ test('Only admins can review and release the exact abandoned lock without changi
   assert.throws(()=>release(renewed),conflict);
   assert.throws(()=>f.call(officer,'renew',command(second),now+2),conflict);
   assert.deepEqual(f.call(admin).lessons,start.lessons);
+});
+
+test('Imported cover keeps original aliases through draft, history and copy but applies only the new teachers',t=>{
+  const f=fixture(t);
+  f.data.days[date].staff[2].group='EO';
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(), [first,second,third]=start.staff.map(p=>p.id);
+  const team={...start.lessons[0],teachers:[third,second],coverFor:[first,second]};
+  const parked={...team,id:'waiting',pit:true,teachers:[second],coverFor:[first],periods:''};
+  const cards=[team,parked];
+  const saved=f.call(officer,'save',{...command(start),lessons:cards});
+  assert.deepEqual(saved.lessons,cards);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const history=f.call(officer,'preview',{...command(confirmed,start.token),targetVersion:saved.version});
+  assert.deepEqual(history.preview,cards);
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:confirmed.version}});
+  const [a,b,c]=copy.staff.map(p=>p.id);
+  assert.deepEqual(copy.lessons[0].teachers,[c,b]);
+  assert.deepEqual(copy.lessons[0].coverFor,[a,b]);
+  assert.deepEqual(copy.lessons[1].coverFor,[a]);
+  assert.doesNotMatch(JSON.stringify(copy.lessons),new RegExp([first,second,third,'private_'].join('|')));
+  const applied=f.activate(officer,command(confirmed,start.token));
+  const day=applied.days[date];
+  assert.equal(day.lessons.length,1);
+  assert.deepEqual(day.lessons[0].teachers,['private_2','private_1']);
+  assert.deepEqual(day.absences,f.data.days[date].absences);
+  assert.deepEqual(day.assignments,[]);
+  assert.doesNotMatch(JSON.stringify(day),/coverFor/);
+  assert.doesNotMatch(JSON.stringify(f.call(officer).operational),/coverFor/);
+  assert.deepEqual(f.call(officer).lessons,cards);
+  const rows=display(day);
+  const published={...applied,archive:[{date,id:'synthetic',rows}],published:{[date]:rows},visibility:{[date]:true}};
+  saveTimetable(f.sql,applied,published);
+  writeRoster(f.sql,published);
+  const visible=publishedTimetable(f.sql,date).day;
+  assert.deepEqual(visible.staff.map(p=>p.name),['Second','Other']);
+  assert.doesNotMatch(JSON.stringify(visible),/coverFor|private_|waiting/);
+});
+
+test('Cover references are unique local aliases aligned to each teacher, with no links on planning markers',t=>{
+  const f=fixture(t), start=f.acquire(), [first,second]=start.staff.map(p=>p.id);
+  const row=start.lessons[0];
+  const save=change=>f.call(officer,'save',{...command(start),lessons:[{...row,...change}]});
+  for (const coverFor of [null,first,[],[second,first],['private_1'],['Private note'],[{}]])
+    assert.throws(()=>save({coverFor}),{status:400});
+  for (const change of [
+    {teachers:[first,second],coverFor:[second,second]},
+    {mat:'teacher',suspended:true,coverFor:[second]},
+    {mat:'class',suspended:true,teachers:[],coverFor:[]},
+    {recess:true,teachers:[],coverFor:[],subject:'Recess',venue:'',defaultPeriods:'1,2'},
+  ]) assert.throws(()=>save(change),{status:400});
+  const held={...row,suspended:true,coverFor:[second]};
+  assert.deepEqual(f.call(officer,'validate',{...command(start),lessons:[held]}).preview,[held]);
+  const same=save({coverFor:[first]});
+  assert.deepEqual(same.lessons,start.lessons);
+  assert.deepEqual(f.call(officer).lessons,start.lessons);
 });

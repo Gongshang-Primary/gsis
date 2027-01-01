@@ -4,7 +4,7 @@ import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js'
 import { baselineDates, buildBaselines } from '../public/roster-import.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
-import { operationalLesson, validatedStaplerLessons } from '../server/roster-stapler.mjs';
+import { operationalLessons, validatedStaplerLessons } from '../server/roster-stapler.mjs';
 
 function check(condition) {
   if (!condition) throw Error();
@@ -150,9 +150,9 @@ function plans(table,data) {
     const plan = records.get(byDay(day,version));
     // Validate planning cards before excluding them from the applied grid.
     // Earlier plans without cards keep the original recovery checks.
-    const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row || 'defaultPeriods' in row);
-    const lessons=hasCards ? validatedStaplerLessons(day,plan.staff,plan.lessons)
-      .filter(operationalLesson) : plan.lessons;
+    const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row ||
+      'defaultPeriods' in row || 'coverFor' in row);
+    const lessons=hasCards ? operationalLessons(validatedStaplerLessons(day,plan.staff,plan.lessons)) : plan.lessons;
     const staff = timetable({staff:plan.staff,lessons});
     // Early plans held their initial grid inside version 1 and kept a
     // separate alias directory. Reverting to that start still uses source 0.

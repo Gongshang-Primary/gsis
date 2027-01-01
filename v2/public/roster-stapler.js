@@ -1,3 +1,4 @@
+import {reviewCover} from './stapler-review.js';
 import {classKey} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
@@ -19,7 +20,7 @@ const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
 });
 const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,
-  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods]);
+  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods,row.coverFor]);
 function differences(before,after) {
   const previous = new Map(before.map(row=>[row.id,row]));
   const result = [];
@@ -101,6 +102,7 @@ function comparison(host,before,after,names,title) {
     for (const item of pair) {
       const text = item ? [item.pit ? 'Card Pit' : 'P'+item.periods,item.className,item.subject,item.venue,
         item.teachers.map(id=>names.get(id) || 'Unknown teacher').join(', '),
+        item.coverFor && 'Original team: '+item.coverFor.map(id=>names.get(id)).join(', '),
         item.suspended && 'Suspended'].filter(Boolean).join(' · ') : '—';
       row.append(el('td',text));
     }
@@ -116,6 +118,7 @@ function editLesson(dialog,lessons,names,original,apply) {
     return;
   }
   const d = dialog(original ? 'Edit lesson' : 'Add lesson');
+  if (original?.coverFor) d.add(el('p','Use Review existing relief to change the teacher for this card.'));
   const selected = new Set(original?.teachers || []);
   const chips = el('div',null,'teacher-chips');
   function show() {
@@ -169,6 +172,11 @@ function editLesson(dialog,lessons,names,original,apply) {
     const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
     if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
     const template={...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
+    if (original?.coverFor) {
+      if (original.teachers.some((id,i)=>id!==template.teachers[i]) || original.teachers.length!==template.teachers.length)
+        throw Error('Use Review existing relief to change the teacher on a linked card.');
+      template.coverFor=original.coverFor;
+    }
     const submit=rows=>{
       if (rows.length>5000) throw Error('Use at most 5000 lesson cards.');
       if (!apply(rows)) throw Error('Refresh before editing.');
@@ -260,10 +268,11 @@ function grid(host,lessons,names,view,edit,starts,board) {
             cell.append(edit ? button(marker,()=>edit(item),'roster-link') : el('span',marker));
             continue;
           }
-          const text = [item.subject,who,item.venue,item.suspended && 'Suspended'].filter(Boolean).join(' · ');
+          const cover=item.coverFor?.filter((id,i)=>id!==item.teachers[i]).map(id=>names.get(id)).join(', ');
+          const labels=[item.subject,who,item.venue,cover && 'For '+cover,item.suspended && 'Suspended'].filter(Boolean);
+          const text = labels.join(' · ');
           const card = edit ? button(text,()=>edit(item),'stapler-card') : el('span',text,'stapler-card');
           if (text) {
-            const labels=[item.subject,who,item.venue,item.suspended && 'Suspended'].filter(Boolean);
             card.replaceChildren(el('strong',labels[0]));
             if (labels.length>1) card.append(el('span',labels.slice(1).join(' · ')));
             card.setAttribute('aria-label',text);
@@ -840,6 +849,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       files.append(exportButton(placed,changed() && !conflict,starts));
     if (state.initialised) interchange(files,{date,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
+    if (state.initialised && (editing || lessons.some(l=>l.coverFor))) {
+      const review=button('Review existing relief',()=>reviewCover(dialog,lessons,names,
+        editing ? rows=>current()===lessons && edit(rows) : null));
+      (lessons.some(l=>l.coverFor)?tools:files).append(review);
+    }
     groupActions(tools,'Files',files);
     const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit);
     if (editing) {

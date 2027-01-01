@@ -11,13 +11,13 @@ function reviewRelief(host,candidate,names,update) {
     for (const p of periods(row.periods)) for (const id of row.teachers) slots.set(id+':'+p,row);
   host.append(el('h3','Review existing relief'),el('p',
     'Keep the original lesson or turn the selected cover into a timetable lesson. Conversion replaces the teacher for this period. It creates no absence, relief record or notification.'));
-  for (const [i,{teacher,period,cover,status,kind}] of candidate.relief.entries()) {
-    const row=slots.get(teacher+':'+period), own=slots.get(cover+':'+period);
+  for (const [i,{teacher,period,cover,status,kind,displaced}] of candidate.relief.entries()) {
+    const row=slots.get(teacher+':'+period), own=slots.get((displaced ?? cover)+':'+period);
     const item=el('fieldset'), action=el('select'), target=el('select');
     const label=['P'+period,names.get(teacher),row?.subject,row?.className,row?.venue].filter(Boolean).join(' · ');
     item.append(el('legend',label),el('p',status+' · '+(kind==='combine'?'Combination':'Cover')+' · '+names.get(cover)));
-    if (kind==='combine' && own) item.append(el('p','Converting this combination parks the covering teacher’s '+
-      [own.subject,own.className].filter(Boolean).join(' · ')+' lesson in Card Pit.','ops-warning'));
+    if (kind==='combine' && own) item.append(el('p','Converting this combination parks the original conflicting lesson for '+names.get(displaced ?? cover)+' · '+
+      [own.subject,own.className].filter(Boolean).join(' · ')+' in Card Pit.','ops-warning'));
     action.setAttribute('aria-label','Relief decision · '+label);
     target.setAttribute('aria-label','Replacement teacher · '+label);
     action.add(new Option('Choose an action',''));
@@ -58,6 +58,8 @@ export function interchange(tools,options) {
     const d=dialog('Download recovery JSON');
     d.add(el('p','Save '+date+' with teacher names and lessons. Store this file securely. It contains no approval, access requests or relief assignments.'),
       el('p','Older STAPLER planners show team lessons as separate teacher cards and suspended lessons in the Card Pit. Individual recess defaults and ad hoc class recesses may only appear in V2. Staff identifiers are local to the file. Verify teacher links before using the old planner.'));
+    if (lessons.some(l=>l.coverFor))
+      d.add(el('p','This file includes original teacher links for converted cover. Only V2 restores these links.','ops-warning'));
     d.submit('Download JSON',()=>{
       save(nativePlan(options),'GSiS_Stapler_Recovery_'+date+'.json',1900000);
     });
@@ -67,6 +69,8 @@ export function interchange(tools,options) {
     const d=dialog('Export Classic 4.3 JSON');
     d.add(el('p','Open this file in the GSiS Classic 4.3 download. It contains one weekday and teacher names. It excludes the source workbook and all relief records. Store it securely.'),
       el('p','Classic reads Class · Group as separate fields and shows suspended lessons in the Card Pit. Saving again in Classic splits team lessons into separate cards and removes V2 suspension flags. Keep the recovery JSON to retain the original groups and flags.'));
+    if (lessons.some(l=>l.coverFor))
+      d.add(el('p','Classic drops original teacher links for converted cover. Download recovery JSON to keep them.','ops-warning'));
     d.submit('Download Classic JSON',()=>{
       save(classicPlan(options),'GSiS_Classic_4.3_'+date+'.json',32000000);
     });
@@ -133,6 +137,7 @@ export function interchange(tools,options) {
               for (const row of rows) list.append(el('li',[
                 row.pit ? 'Card Pit' : row.suspended ? 'Suspended' : '',row.periods && 'P'+row.periods,
                 row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue,
+                row.coverFor && 'Original team · '+row.coverFor.map(id=>names.get(id)).join(', '),
               ].filter(Boolean).join(' · ')));
               incoming.append(details);
               result={lessons:rows};

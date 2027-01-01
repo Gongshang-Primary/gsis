@@ -98,8 +98,13 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods'];
+const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
+// Imported cover describes the planning change only. Neither Apply nor
+// recovery may interpret the original teachers as assigned staff.
+export function operationalLessons(rows) {
+  return rows.filter(operationalLesson).map(({coverFor,...lesson})=>lesson);
+}
 function planPeriods(value,blank=false) {
   check(typeof value==='string' && value.length<=240,'Check the period range.');
   let slots;
@@ -110,7 +115,7 @@ function planPeriods(value,blank=false) {
 }
 function validated(date,staff,rows) {
   check(Array.isArray(rows) && rows.length<=5000,'Use at most 5000 lessons.');
-  const occupied=new Map(), recessClasses=new Set();
+  const occupied=new Map(), recessClasses=new Set(), aliases=new Set(staff.map(p=>p.id));
   const lessons=rows.map(r=>{
     check(r && typeof r==='object' && Object.keys(r).every(k=>fields.includes(k)) &&
       typeof r.className==='string' &&
@@ -123,6 +128,11 @@ function validated(date,staff,rows) {
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
     const group=classKey(r);
+    const {coverFor}=r;
+    if (coverFor!==undefined)
+      check(!r.mat && !r.recess && Array.isArray(coverFor) && coverFor.length===r.teachers.length &&
+        new Set(coverFor).size===coverFor.length && coverFor.every(id=>aliases.has(id)),
+        'Check the original teachers for this cover.');
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods);
       check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
@@ -137,6 +147,7 @@ function validated(date,staff,rows) {
     }
     return {id:r.id,className:r.className,subject:r.subject,venue:r.venue ?? '',periods:r.periods,
       teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {}),
+      ...(coverFor?.some((id,i)=>id!==r.teachers[i]) ? {coverFor} : {}),
       ...(r.recess ? {recess:true,defaultPeriods:r.defaultPeriods} : {})};
   });
   // Validate the timetable alone. Planning users cannot infer availability
@@ -306,8 +317,10 @@ function independentPlan(sql,date,plan) {
   });
   const lessons=plan.lessons.map(l=>({...l,id:crypto.randomUUID(),teachers:l.teachers.map(id=>members.get(id)?.id)}));
   const snapshot=source(sql,date,{staff,lessons},false);
+  const aliases=new Map(snapshot.members.map(m=>[m.id,m.alias]));
   snapshot.lessons.forEach((row,i)=>{
-    const {pit,mat,recess,defaultPeriods}=lessons[i];
+    const {pit,mat,recess,defaultPeriods,coverFor}=lessons[i];
+    if (coverFor) row.coverFor=coverFor.map(id=>aliases.get(members.get(id)?.id));
     if (pit) row.pit=true;
     if (mat) row.mat=mat;
     if (recess) Object.assign(row,{recess,defaultPeriods});
@@ -592,7 +605,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   check(!issue,issue,409);
   const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
-  const lessons=validated(date,plan.staff,plan.lessons).filter(operationalLesson).map(row=>({...row,teachers:row.teachers.map(id=>{
+  const lessons=operationalLessons(validated(date,plan.staff,plan.lessons)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
     return teachers.get(id);
   })}));
@@ -649,7 +662,7 @@ export function originalGrid(sql,date) {
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'") ||
       !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date) || !hasOwnBaseline(sql,date)) return null;
   const plan=initialPlan(sql,date,{version:1});
-  const lessons=plan?.lessons?.filter(operationalLesson);
+  const lessons=operationalLessons(plan?.lessons || []);
   return lessons?.length ? {date,staff:plan.staff,lessons} : null;
 }
 

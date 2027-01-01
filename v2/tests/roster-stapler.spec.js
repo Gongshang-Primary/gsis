@@ -597,3 +597,34 @@ test('A reloaded planner compares unsaved work in a fresh view and must acquire 
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Reopen existing relief and restore the original without changing operational duties',async({page})=>{
+  const model=school();
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const lesson=plan.lessons[0], beta=plan.staff.find(p=>p.name==='Beta');
+    const saved=act('save',{version:0,token:plan.token,lessons:[
+      {...lesson,teachers:[beta.id],coverFor:lesson.teachers},
+    ]});
+    act('release',{version:saved.version,token:plan.token});
+    const editor=await open(page,model,admin);
+    await editor.click('Start editing');
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).toContainText('For Alex');
+    await editor.click('Review existing relief');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Beta for Alex');
+    await dialog.getByRole('combobox').selectOption('restore');
+    await editor.accept('Update draft');
+    await expect(page.getByRole('cell',{name:'Alex P0',exact:true})).toContainText('Math');
+    await editor.click('Undo');
+    await expect(page.getByRole('cell',{name:'Beta P0',exact:true})).toContainText('For Alex');
+    await editor.click('Redo');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(act('read').lessons[0].coverFor).toBeUndefined();
+    expect(model.read().days[date].lessons[0].teachers).toEqual(['private_Alex']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

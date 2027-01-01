@@ -42,6 +42,12 @@ function validateRows(rows,staff) {
     check(code(row.id) && typeof row.periods==='string' && row.periods.length<=240 &&
       Array.isArray(row.teachers) && (row.teachers.length || row.mat==='class' || row.recess===true) && row.teachers.every(id=>members.has(id)) &&
       new Set(row.teachers).size===row.teachers.length,'Check lesson identities, periods and teachers.');
+    if (row.coverFor!==undefined) {
+      const original=row.coverFor;
+      check(!row.recess && !row.mat && Array.isArray(original) && original.length===row.teachers.length &&
+        original.every(id=>members.has(id)) && new Set(original).size===original.length &&
+        original.some((id,i)=>id!==row.teachers[i]),'Check original teacher links for imported cover.');
+    }
     label(row.className); label(row.subject); label(row.venue ?? '');
     check(!privateText.test(row.subject),'Check private absence annotations before importing or exporting.');
     const slots=periods(row.periods,!!row.pit);
@@ -83,7 +89,7 @@ export function nativePlan({date,staff,lessons,starts}) {
   const ids=new Map(staff.map((p,i)=>[p.id,teachers[i].staffId]));
   const classes=[], classIds=new Map(), tiles=[], groups=[], mats=[], recessDefaults=[], v2Recesses=[];
   for (const row of lessons) {
-    check(Object.keys(row).every(k=>['id','teachers','periods','subject','venue','className','pit','suspended','mat','recess','defaultPeriods'].includes(k)),
+    check(Object.keys(row).every(k=>['id','teachers','periods','subject','venue','className','pit','suspended','mat','recess','defaultPeriods','coverFor'].includes(k)),
       'This lesson contains additional fields. Keep the original plan.');
     const {id,subject,className,venue=''}=row;
     if (className && !classIds.has(className)) {
@@ -121,11 +127,13 @@ export function nativePlan({date,staff,lessons,starts}) {
     const group={id,periods:row.periods,pit:!!row.pit,suspended:!!row.suspended,cards:[]};
     const unplaced=group.pit || group.suspended;
     const cardPeriods=periods(row.periods);
-    for (const t of row.teachers) for (const period of cardPeriods.length ? cardPeriods : [null]) {
+    for (const [i,t] of row.teachers.entries()) for (const period of cardPeriods.length ? cardPeriods : [null]) {
       const fields={teacherId:ids.get(t),classIds:className ? [classIds.get(className)] : [],period,subject,venue,group:''};
       const card='v2:'+tiles.length;
       group.cards.push(card);
+      const original=row.coverFor?.[i];
       tiles.push({...fields,id:card,kind:'lesson',period:unplaced ? null : period,
+        ...(original && original!==t ? {v2CoverFor:ids.get(original)} : {}),
         location:unplaced ? 'pit' : 'grid',baselineId:null,source:fields});
       check(tiles.length<=20000,'Too many cards for native recovery.');
     }
@@ -150,19 +158,24 @@ function grouped(index,rows) {
       typeof group.pit==='boolean' && typeof group.suspended==='boolean',message);
     const slots=periods(group.periods,group.pit);
     if (!slots.length) slots.push(null);
-    const people=[];
+    const people=[],original=[];
     let first;
     for (let i=0;i<group.cards.length;i++) {
       const id=group.cards[i], row=remaining.get(id);
       check(row,message);
       remaining.delete(id);
       first ??= row;
-      if (i%slots.length===0) people.push(row.teacher);
+      if (i%slots.length===0) {
+        people.push(row.teacher);
+        original.push(row.coverFor ?? row.teacher);
+      }
+      check((row.coverFor ?? row.teacher)===original.at(-1),'Inconsistent cover links in a lesson group.');
       check(row.teacher===people.at(-1) && row.subject===first.subject && row.className===first.className &&
         row.venue===first.venue && row.pit===(group.pit || group.suspended) && row.period===slots[i%slots.length],message);
     }
     check(group.cards.length===people.length*slots.length,message);
     result.push({id:group.id,subject:first.subject,className:first.className,venue:first.venue,
+      ...(original.some((id,i)=>id!==people[i]) ? {coverFor:original} : {}),
       teachers:people,periods:group.periods,suspended:group.suspended,...(group.pit ? {pit:true} : {})});
   }
   check(!remaining.size,message);
@@ -245,7 +258,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
   const cards=new Set(plan.tiles.map(t=>t.id));
   check(plan.baseline.tiles.every(t=>cards.has(t.id)),'A baseline card is missing. Keep the original file.');
   const classes=new Map(plan.classes.map(c=>[c.id,label(c.name)]));
-  const teachers=new Map(), used=new Set(), assigned=new Set(plan.tiles.map(t=>t.teacherId));
+  const teachers=new Map(), used=new Set(), assigned=new Set(plan.tiles.flatMap(t=>[t.teacherId,t.v2CoverFor]));
   const reviewed=plan.teachers.slice().sort((a,b)=>Number(assigned.has(b.staffId))-Number(assigned.has(a.staffId)));
   let unmatched=0;
   for (const t of reviewed) {
@@ -262,13 +275,17 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
   }
   const warnings=[],rows=[];
   const extras=new Set();
-  const {tiles,relief,absent}=nativeRelief(plan,teachers);
+  const {tiles,relief,absent,parked}=nativeRelief(plan,teachers);
   const recess=[];
   let unplaced=0, groups=0, multiple=0;
   for (const t of tiles) {
     check(['pit','grid'].includes(t.location) && (t.location==='pit' ? t.period===null :
       Number.isInteger(t.period) && !!plan.periods[t.period]),'Check the native card period and location.');
     check(Array.isArray(t.classIds) && t.classIds.every(id=>classes.has(id)),'Unknown class on a native card.');
+    if (t.v2CoverFor!==undefined)
+      check(plan.baselineId==='v2:'+date && /^v2:\d+$/.test(t.id) && t.kind==='lesson' &&
+        !t.importedRelief && !t.offlineSource && !t.baselineId && t.source?.teacherId===t.teacherId &&
+        teachers.has(t.v2CoverFor) && t.teacherId!==t.v2CoverFor,'Check the V2 cover link and original teacher.');
     if (t.kind==='recess') {
       if (t.location==='pit') unplaced++;
       else recess.push(restoreRecess(t,plan,classes,recess.length));
@@ -276,7 +293,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     }
     check(t.kind==='lesson' && teachers.has(t.teacherId) && t.source && typeof t.group==='string','Invalid teacher or lesson card.');
     for (const field of Object.keys(t))
-      if (!['id','kind','location','teacherId','classIds','period','subject','venue','group','source','baselineId','offlineSource','importedRelief'].includes(field))
+      if (!['id','kind','location','teacherId','classIds','period','subject','venue','group','source','baselineId','offlineSource','importedRelief','v2CoverFor'].includes(field))
         extras.add(field);
     if (t.group) groups++;
     if (t.classIds.length>1) multiple++;
@@ -284,11 +301,13 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     const period=pit ? t.source.period : t.period;
     check(period===null || (Number.isInteger(period) && !!plan.periods[period]),'Invalid original period.');
     rows.push({card:t.id,teacher:teachers.get(t.teacherId),period,pit,subject:label(t.subject),
+      coverFor:parked.get(t) ?? teachers.get(t.v2CoverFor),
       venue:label(t.venue),className:label([...new Set([t.classIds.map(id=>classes.get(id)).join(', '),t.group].filter(Boolean))].join(' · '))});
   }
   if (extras.size) warnings.push('Additional card fields will not transfer: '+[...extras].slice(0,8).join(', ')+'.');
   if (recess.length) warnings.push('Class recess cards restored: '+recess.length+'. Check times and defaults.');
   if (unplaced) warnings.push('Unplaced recess cards stay in the source file: '+unplaced+'.');
+  if (parked.size) warnings.push('Removed cover remains in Card Pit. The original lesson stays on the timetable.');
   if (absent.size) warnings.push('Absence records and reasons stay in the source file. Review the original lessons.');
 
   if (groups) warnings.push('Teaching group labels joined to Class / TG: '+groups+'.');
@@ -309,6 +328,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
   if (separateCards) warnings.push('Separate cards selected. Review every team and suspended lesson. Unplaced cards remain in the Pit.');
   lessons ??= rows.map((r,i)=>({
     id:'native_'+i,subject:r.subject,venue:r.venue,className:r.className,teachers:[r.teacher],
+    ...(r.coverFor ? {coverFor:[r.coverFor]} : {}),
     periods:r.period===null ? '' : String(r.period),suspended:false,...(r.pit ? {pit:true} : {}),
   }));
   for (const mat of plan.mats) {
