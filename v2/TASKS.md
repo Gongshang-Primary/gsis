@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## Public manual · 1 January 2027 SGT
+
+[SRC 250](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.ulx54ffa0o1x). Open the [manual](https://gsis.gsps.edu.sg/v2/manual/) without signing in. Visitors can read and search every chapter. A school session is still required for the screenshot index and images. Module permissions stay unchanged. The owner verified the landing page. [Manual acceptance](RECOVERY-UAT.md#public-manual-and-school-screenshots) remains separate.
+
 ## Production · 1 January 2027 at 10:44:02 SGT
 
 Cloudflare confirmed 100% traffic on version `5a812ff5-901a-4b13-9965-d4248f0abdce`. [PR 367](https://github.com/Gongshang-Primary/gsis/pull/367) at `746a8230` includes [PR 366](https://github.com/Gongshang-Primary/gsis/pull/366) at `f7196326`. All 24 bindings and runtime settings matched. The release retained 35 protected manual assets. Rollback is PR 365, version `f137c7c0-c322-4820-bc82-24e255e637c2`. A code rollback cannot restore cancelled bookings.

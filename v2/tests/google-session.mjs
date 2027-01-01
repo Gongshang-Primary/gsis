@@ -196,10 +196,10 @@ try {
   const guideFiles = ['guide.js', 'guide.css', 'chapters.js', 'image-set.js', 'pictures.js',
     'operations.js', 'school.js', 'images/example.webp'];
   assert.equal((await get('/v2/manual')).headers.get('location'), origin + manual);
-  const manualLogin = await challenge(manual, staff);
-  assert.equal(manualLogin.endpoint, '/v2/api/login');
-  assert.match(manualLogin.html, /location.replace\('\/v2\/manual\/'\+location.hash\)/);
-  for (const file of guideFiles) assert.equal((await get(manual + file)).status, 401);
+  for (const file of ['',...guideFiles]) {
+    const protectedFile=file==='image-set.js' || file.startsWith('images/');
+    assert.equal((await get(manual + file)).status,protectedFile?401:200,file);
+  }
   assert.equal((await post(manual, '')).status, 405);
   const start = await challenge('/v2/signin', admin);
   assert.equal(start.endpoint, '/v2/api/login');
@@ -367,7 +367,8 @@ try {
   assert.equal((await state(contacts, power)).user.role, 'user');
   assert.equal((await post('/contacts/api/logout', power)).status, 200);
   await state(contacts, power, 401);
-  assert.equal((await get(manual + 'chapters.js', power)).status, 401);
+  assert.equal((await get(manual + 'chapters.js', power)).status, 200);
+  assert.equal((await get(manual + 'image-set.js', power)).status, 401);
   await state(route('calendar'), power, 401);
   assert.equal((await state(home, power)).email, '');
   const alternate = await signIn('/deploy/', admin);

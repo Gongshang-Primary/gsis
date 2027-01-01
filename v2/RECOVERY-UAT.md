@@ -531,3 +531,14 @@ The three revised instructions and eight related steps rendered at 320 and 1366 
 Local evidence. All 18 baseline and STAPLER checks passed, including rollback, retained history and unaffected dates in a series. All 64 simulated notice checks passed. They covered duplicate triggers, changed recipients and reasons, expired claims, reinstatement and unavailable WhatsApp configuration. No live provider checks or messages were involved. Production verification remains pending.
 
 All 32 synthetic Chromium cases passed, including deletion of a disabled test room with its cancelled history preserved. Confirm “Cancelled · Baseline timetable conflict” and “Cancelled · Suspended timetable conflict” in My bookings, All bookings, Room dashboard with history included and the booking holder link. A special room must have a current owner and be open before approval. The production UAT18 record was untouched by these checks.
+
+## Public manual and school screenshots
+
+[SRC 250](MANUAL.md). Earlier tests that expected the manual itself to require sign in describe the previous release.
+
+1. Open /v2/manual/ in a signed out browser. Search by task and role, follow a chapter link, reload it and use Back. Repeat at phone width. Check that Admin instructions are readable and the manual grants no module access.
+2. Verify that search and navigation still work without the private image index. Request the index and a protected picture directly. Both must deny signed out requests. A session outside the school domain must not grant image access.
+3. Sign in with an ordinary school account. Reopen the chapter and check a protected screenshot, zoom and labels. Sign out and reload. Text must remain available and the protected picture must no longer load.
+4. Check that the Worker handles manual requests before static assets and returns no store headers. Keep the offline HTML private because it embeds screenshots without a session check.
+
+The owner confirmed public access to the landing page. Signed out chapter search and authenticated image checks require separate evidence. Keep identifiable screenshots outside Git.

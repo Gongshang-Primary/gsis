@@ -21,15 +21,17 @@ const modules = [
   ]},
 ];
 
-async function open(page, suffix='', book=modules) {
+async function open(page, suffix='', book=modules, session={enabled:true,email:'example@gsps.edu.sg'}) {
+  const images = [];
   const external = [];
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*', async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://manual.test') { external.push(origin); return route.abort(); }
-    if (pathname === '/v2/api/session') return route.fulfill({json:{enabled:true,email:'example@gsps.edu.sg'}});
+    if (pathname === '/v2/api/session') return route.fulfill(session ? {json:session} : {status:503});
     const name=pathname.slice('/v2/manual/'.length)||'index.html';
+    if (name === 'image-set.js' || name.startsWith('images/')) images.push(name);
     if (name === 'image-set.js') return route.fulfill({contentType:'text/javascript',body:'export const installed=["test.png"]'});
     if (name === 'chapters.js') return route.fulfill({contentType:'text/javascript',body:'export const modules='+JSON.stringify(book)});
     if (name === 'images/test.png') return route.fulfill({contentType:'image/png',
@@ -43,7 +45,7 @@ async function open(page, suffix='', book=modules) {
   });
   await page.goto('https://manual.test/v2/manual/'+suffix);
   await expect(page.locator('main h1')).toBeVisible();
-  return {errors,external};
+  return {errors,external,images};
 }
 
 test('Manual links, nested contents and browser history are keyboard accessible',async({page})=>{
@@ -257,3 +259,65 @@ test('Local Worker serves the workspace and online guide including the installed
   await expect(page.locator('main')).toContainText('10 weekdays before closures');
   expect(failures).toEqual([]);
 });
+
+test('Anonymous readers can open every chapter and search without requesting the image list or photos', async ({page}) => {
+  const {modules:book} = await import('../public/manual/chapters.js');
+  const {errors,external,images} = await open(page,'#deploy/ip',book,{enabled:true});
+  await expect(page.locator('main h1')).toHaveText('Assign teachers to classes and teaching groups');
+  await page.getByRole('searchbox').fill('SIUE');
+  await page.locator('main .directory a[href="#roster/relief-budget"]').click();
+  await expect(page.locator('main')).toContainText('Calculation formulas');
+  for (const mod of book) {
+    for (const chapter of mod.chapters) {
+      const key = mod.id+'/'+chapter.id;
+      await page.evaluate(hash => new Promise(resolve => {
+        if (location.hash === '#'+hash) return resolve();
+        window.addEventListener('hashchange',()=>resolve(),{once:true});
+        location.hash = hash;
+      }), key);
+      await expect(page.locator('main h1')).toHaveText(chapter.title);
+      await expect(page.locator('main img')).toHaveCount(0);
+    }
+  }
+  expect(images).toEqual([]);
+  expect(external).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('An unavailable session service leaves manual text readable and photos private',async({page})=>{
+  const {images,errors}=await open(page,'#deploy/ip',modules,null);
+  await expect(page.locator('main h1')).toHaveText('Assign teachers');
+  await expect(page.locator('main img')).toHaveCount(0);
+  expect(images).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const reason of ['expiry','logout']) {
+  test('School screenshots disappear on '+reason+' while the open chapter remains readable', async ({page}) => {
+    const session={enabled:true,email:'example@gsps.edu.sg'};
+    const {images,errors,external}=await open(page,'#deploy/ip',modules,session);
+    await page.getByRole('button',{name:/Enlarge screenshot/}).click();
+    await expect(page.getByRole('dialog').locator('img')).toBeVisible();
+    expect(images).toContain('images/test.png');
+    const count=images.length;
+    session.email='';
+    await page.evaluate(reason=>{
+      if (reason==='logout') window.dispatchEvent(new StorageEvent('storage',{
+        key:'gsis-school-v2-session',newValue:'logout:test',
+      }));
+      else window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    },reason);
+    await expect(page.locator('img')).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('main h1')).toHaveText('Assign teachers');
+    await expect(page).toHaveURL(/#deploy\/ip$/);
+    await page.getByRole('link',{name:/Next.*Review accounts/}).click();
+    await expect(page.locator('main h1')).toHaveText('Review accounts');
+    await page.goBack();
+    await expect(page.locator('main h1')).toHaveText('Assign teachers');
+    await expect(page.locator('img')).toHaveCount(0);
+    expect(images).toHaveLength(count);
+    expect(errors).toEqual([]);
+    expect(external).toEqual([]);
+  });
+}

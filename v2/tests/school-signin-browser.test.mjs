@@ -48,9 +48,14 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
       email = p.endsWith('/logout') ? '' : 'firstname.secondname.lastname@gsps.edu.sg';
       return route.fulfill({ json: { ok: true } });
     }
-    if (p === '/v2/manual/' && !email) {
-      const screen = await signIn(env, 'home', new Request(url));
-      return route.fulfill({ headers: Object.fromEntries(screen.headers), body: await screen.text() });
+    if (p.startsWith('/v2/manual/')) {
+      const file = p.slice('/v2/manual/'.length) || 'index.html';
+      if (!/^[a-z-]+\.(html|js|css)$/.test(file) || file === 'image-set.js') {
+        errors.push('Unexpected manual request: ' + file);
+        return route.abort();
+      }
+      const contentType = {html:'text/html',js:'text/javascript',css:'text/css'}[file.split('.').pop()];
+      return route.fulfill({contentType, body:await readFile(new URL('../public/manual/' + file,import.meta.url))});
     }
     if ((p === '/v2/signin' || p === '/v2/starlord/signin' || p === '/v2/roster/') && !email) {
       const screen = await signIn(env, p === '/v2/signin' ? 'home' : p.split('/')[2]);
@@ -70,11 +75,12 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByRole('button', { name: 'Sign out of V2' }).click();
   await page.getByRole('link', { name: 'School sign in' }).waitFor();
+  await guideLink.waitFor();
   await page.goto(origin + '/v2/manual/#deploy/ip');
-  await page.getByRole('button', { name: 'Choose test account' }).click();
-  await page.getByText('Module').waitFor();
+  await page.getByRole('heading', {name:'Assign teachers to classes and teaching groups'}).waitFor();
   assert.equal(page.url(), origin + '/v2/manual/#deploy/ip');
-  email = '';
+  assert.equal(email, '');
+  assert.equal(await page.locator('main img').count(), 0);
   await page.goto(origin + '/v2/roster/?date=2030-05-01&publication=watch#today');
   await page.getByRole('button', { name: 'Choose test account' }).click();
   await page.getByText('Module').waitFor();
@@ -86,7 +92,6 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
   assert.deepEqual(calls, [
     ['/v2/api/login', 'POST', { credential: 'test' }],
     ['/v2/api/logout', 'POST', {}],
-    ['/v2/api/login', 'POST', { credential: 'test' }],
     ['/v2/roster/api/login', 'POST', { credential: 'test' }],
     ['/v2/starlord/api/login', 'POST', { credential: 'test' }],
   ]);
