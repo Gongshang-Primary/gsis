@@ -88,3 +88,15 @@ test('Reusing a number after deletion starts a fresh draft and invalidates earli
   assert.equal(replies.draft(phone).text, '');
   assert.throws(() => replies.require(action), /expired/);
 });
+
+test('A role without a signed in identity cannot resume a conversation',()=>{
+  const ctx={user:{role:'power'}};
+  const prior=replySession(ctx);
+  assert.equal(prior.current(),false);
+  ctx.user.email='router@example.test';
+  const current=replySession(ctx);
+  assert.equal(current.current(),true);
+  assert.notEqual(prior,current);
+  assert.equal(prior.current(),false);
+  assert.equal(current.pending.size,0);
+});

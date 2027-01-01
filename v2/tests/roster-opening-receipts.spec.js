@@ -82,7 +82,7 @@ test('A lost receipt retries the same mixed source review once, with date specif
 test('The staff editor keeps an annual correction pending until the administrator confirms a reason',async({page})=>{
   const {saves,errors,history}=await open(page,{tab:'Staff',patch:{given:'2',entitlement:'5'}});
   await page.getByRole('row').filter({hasText:'Staff A'}).getByRole('button',{name:'Edit'}).click();
-  await page.getByLabel('Annual R given before today').fill('1');
+  await page.getByRole('spinbutton',{name:'Annual R given before today',exact:true}).fill('1');
   await click(page,'Save changes');
   const review=page.getByRole('dialog',{name:/Review annual corrections/});
   await expect(review).toContainText('2 → 1');

@@ -135,7 +135,7 @@ test('WhatsApp routing only assigns after selection and retains the last message
     const host = document.querySelector('main');
     const thread = { phone: 'demo', name: 'Example', assignedTo: '' };
     const ctx = {
-      user: { role: 'power' },
+      user: { role: 'power', email: 'router@example.test' },
       async whatsapp(action, payload) {
         if (action === 'inboxList') return { threads: [thread], people: ['alpha@example.test', 'beta@example.test'] };
         if (action === 'inboxThread') return { thread, messages: [{ id: 'last', text: 'Fixture' }] };
