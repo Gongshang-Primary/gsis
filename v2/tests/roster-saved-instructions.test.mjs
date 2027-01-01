@@ -184,3 +184,54 @@ test('legacy reports without author evidence remain usable and receive no guesse
   assert.equal(notes.length,2);
   assert.ok(notes.every(note=>note.from==='teacher' && !Object.hasOwn(note,'source')));
 });
+
+for (const indexed of [true,false]) test('private general note can change without eligible lessons and supports exact retries · indexed '+indexed,t=>{
+  const {call,row,sql,mutate}=fixture(t,false,indexed);
+  mutate((day,data)=>{delete data.days[date];});
+  const request={revision:1,requestId:crypto.randomUUID(),before:row,absenceEntry:{id:row.id,generalNote:'  New note  '}};
+  const result=call(teacher,'report',request);
+  const saved=result.rows.find(r=>r.id===row.id);
+  assert.deepEqual(saved,{...row,generalNote:'New note'});
+  assert.deepEqual(call(teacher,'report',request).rows,result.rows);
+  assert.equal(call(teacher,'report-receipts',{pending:request.requestId}).matched,result.applied);
+  assert.throws(()=>call(teacher,'report',{...request,absenceEntry:{id:row.id,generalNote:'Replaced'}}),{status:409});
+  const clear={revision:2,requestId:crypto.randomUUID(),before:saved,absenceEntry:{id:row.id,generalNote:'   '}};
+  assert.throws(()=>call(peer,'report',clear));
+  assert.throws(()=>call(duty,'report',{...clear,before:row}),{status:409});
+  assert.throws(()=>call(duty,'report',{...clear,revision:1}),{status:409});
+  const cleared=call(duty,'report',clear).rows.find(r=>r.id===row.id);
+  const {generalNote,...without}=row;
+  assert.deepEqual(cleared,without);
+  assert.equal(readRoster(sql).days[date],undefined);
+  assert.throws(()=>call(teacher,'report',request),{status:409});
+});
+
+test('free periods, No relief and older clock reports permit only a private general note update',t=>{
+  const {call,mutate,row}=fixture(t,false);
+  for (const [i,values] of [{periods:[5]}, {periods:[2,3],reliefRequired:false},{start:'08:00',end:'09:00'}].entries()) {
+    const {periods,...rest}=row;
+    const before={...rest,...values};
+    mutate((day,data)=>{data.absenceCalendar=[before];});
+    const request={requestId:crypto.randomUUID(),revision:i+1,before,absenceEntry:{id:row.id,generalNote:'Saved note'}};
+    const saved=call(admin,'report',request).rows.find(r=>r.id===row.id);
+    assert.deepEqual(saved,{...before,generalNote:'Saved note'});
+  }
+});
+
+test('general note updates never change teaching text, existing proposals or publication',t=>{
+  const {call,sql,row,confirm}=fixture(t);
+  const request=(revision,patch={})=>({revision,requestId:crypto.randomUUID(),before:row,
+    absenceEntry:{id:row.id,generalNote:'Private',...patch}});
+  for (const patch of [{generalNote:null},{generalNote:'x'.repeat(1001)},{cancel:true},{aliases:[]},
+    {plan:[]},{periods:[2]},{instructions:changed},{reliefRequired:false},{otherReason:'new'}])
+    assert.throws(()=>call(teacher,'report',request(1,patch)));
+  const confirmed=confirm();
+  const prior=readRoster(sql);
+  const [saved]=call(teacher,'report',request(confirmed.revision)).rows;
+  assert.deepEqual(saved,{...row,generalNote:'Private'});
+  const final=readRoster(sql);
+  assert.deepEqual(final.exchange,prior.exchange);
+  assert.deepEqual(final.days,prior.days);
+  assert.deepEqual(final.published,prior.published);
+  assert.doesNotMatch(JSON.stringify(call(peer,'state')),/Old note|Private/);
+});

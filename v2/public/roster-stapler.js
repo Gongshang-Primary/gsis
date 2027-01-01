@@ -3,7 +3,7 @@ import {classControls} from './stapler-classes.js';
 import {weeklyLoadAdvisory} from './stapler-workload.js';
 import {absenceLayer} from './stapler-absences.js';
 import {guardCoverEdit,reviewCover} from './stapler-review.js';
-import {classNames,membership,sharesClass,validMembership} from './roster-membership.js';
+import {plannerClassNames as classNames,membership,sharesClass,validMembership} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
 import {originalSlots} from './stapler-comparison.js';
@@ -851,8 +851,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     });
     d.show();
   }
-  function exportButton(lessons,dirty,starts,staff) {
-    const input={date,lessons,dirty,starts,staff,version:state.version};
+  function exportButton(input) {
     const download=button('Export day to Excel',async()=>{
       download.disabled=true;
       try {
@@ -972,11 +971,20 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const knownClasses=[...customClasses,...emptyClasses];
     const files=el('div',null,'toolbar stapler-files');
     const starts=classImport?.starts || state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
+    const namedList=knownClasses.some(name=>/[;/]/.test(name));
+    if (namedList) host.append(el('p','A saved class contains a slash or semicolon. Download recovery JSON. Ask a manager to rename the class in Plan classes before editing the grid.','ops-warning'));
     const placed=lessons.filter(l=>!l.pit && !l.mat);
-    if (state.initialised && placed.length)
-      files.append(exportButton(placed,changed() && !conflict,starts,staff));
+    if (!namedList && state.initialised && (placed.length || knownClasses.length))
+      files.append(exportButton({date,lessons:placed,dirty:changed() && !conflict,starts,staff,
+        customClasses,emptyClasses,version:state.version}));
     if (state.initialised) interchange(files,{date,parity:state.parity,customClasses,emptyClasses,classImport,canConfigure:state.canApply,staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && cache.get(key)===pending && current()===lessons && mine() && !busy});
+    if (namedList) {
+      groupActions(tools,'Files',files);
+      if (editing && state.canApply && !changed())
+        classControls(tools,dialog,state,fields=>call('configure',{...guarded(),...fields}));
+      return;
+    }
     const reviewLinks=()=>reviewCover(dialog,lessons,names,
       editing ? rows=>current()===lessons && edit(rows) : null);
     if (state.initialised && (editing || lessons.some(l=>l.coverFor))) {
@@ -1001,8 +1009,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       if (item?.recess) return recessDialog(dialog,lessons,ordinaryEdit,item,starts);
       editLesson(dialog,lessons,names,item,ordinaryEdit,knownClasses);
     };
+    let editTools;
     if (editing) {
-      const actions = el('div',null,'toolbar');
+      const actions = el('div',null,'toolbar stapler-edits');
       const step = (name,from,to)=>{
         const control = button(name,()=>{
           to.push(snapshot());
@@ -1031,8 +1040,17 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         d.show();
       }));
       groupActions(menus,'Plan settings',setup);
-      actions.classList.add('stapler-edits');
-      actions.append(button('Add lesson',()=>editCard()),button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses)),button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,ordinaryEdit,knownClasses)),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,ordinaryEdit,knownClasses)),step('Undo',undo,redo),step('Redo',redo,undo));
+      editTools=el('div',null,'stapler-edit-tools');
+      const changes=compact ? el('div',null,'toolbar') : editTools;
+      changes.append(
+        button('Add lesson',()=>editCard()),
+        button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses)),
+        button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,ordinaryEdit,knownClasses)),
+        button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,ordinaryEdit,knownClasses)),
+      );
+      if (compact) groupActions(editTools,'Edit cards',changes);
+      editTools.append(step('Undo',undo,redo),step('Redo',redo,undo));
+      actions.append(editTools);
       if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
           ()=>call('save',{...guarded(),lessons:checked,classImport}),'primary'));
@@ -1049,12 +1067,6 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
           actions.append(applyButton);
           refreshPlacement?.();
         }
-      }
-      if (compact) {
-        const changes=el('div',null,'toolbar');
-        for (const control of [...actions.children].slice(0,4)) changes.append(control);
-        groupActions(actions,'Edit cards',changes);
-        actions.prepend(actions.lastElementChild);
       }
       host.append(actions);
     }
@@ -1122,7 +1134,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         };
         refreshWeeklyLoad();
       }
-      workspace(host,{compare,absences:state.canApply ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
+      workspace(host,{editTools,compare,absences:state.canApply ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
     }
   }
   const warn = event=>{

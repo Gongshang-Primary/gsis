@@ -32,7 +32,8 @@ export function reportAbsence(sql, user, body, revision) {
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
   const payload = JSON.stringify([base, input, before]);
-  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || input.generalNotes || input.instructions || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
+  const noteEdit = Object.hasOwn(input,'id') && Object.hasOwn(input,'generalNote');
+  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || input.generalNotes || input.instructions || noteEdit || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
   const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
@@ -62,7 +63,7 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem('Refresh the report form.',409);
   let data;
   try {
-    if (Object.hasOwn(input,'instructions')) {
+    if (noteEdit || Object.hasOwn(input,'instructions')) {
       if (base !== revision) throw new Problem('The roster changed. Review the latest instructions.',409);
       data = editInstructions(sql,user,input,previous);
     } else data = prepareReports(sql,user,input,previous);
@@ -190,15 +191,25 @@ function editInstructions(sql,user,input,previous) {
   const only = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
     Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj,key));
   const invalid = () => { throw new Problem('Check the report instructions and withdrawals.'); };
-  if (!only(input,['id','instructions']) || !only(input.instructions,['staffId','generalNote','lessons','withdraw']))
-    invalid();
+  const noteOnly = only(input,['id','generalNote']);
+  if (!noteOnly && (!only(input,['id','instructions']) ||
+      !only(input.instructions,['staffId','generalNote','lessons','withdraw']))) invalid();
   const row = view(previous,user).absenceCalendar?.find(r => r.id === input.id);
   if (!row || !['admin','power','user'].includes(user.role) || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(user.email))
     throw new Problem('Cannot edit this report.',403);
-  const {staffId,generalNote,lessons,withdraw} = input.instructions;
+  // A private note can be edited without a timetable. This command has no
+  // lesson fields and cannot alter confirmed instructions or peer requests.
+  const generalNote = noteOnly ? input.generalNote : input.instructions.generalNote;
+  if (typeof generalNote !== 'string' || generalNote.length > 1000) invalid();
+  const updated = {...row};
+  if (generalNote.trim()) updated.generalNote = generalNote.trim();
+  else delete updated.generalNote;
+  const result = () => ({...previous,absenceCalendar:previous.absenceCalendar.map(r => r.id===row.id ? updated : r)});
+  if (noteOnly) return result();
+
+  const {staffId,lessons,withdraw} = input.instructions;
   const saved = row.plan || [];
-  if (typeof generalNote !== 'string' || generalNote.length > 1000 ||
-      !Array.isArray(lessons) || !lessons.length || lessons.length > 17 ||
+  if (!Array.isArray(lessons) || !lessons.length || lessons.length > 17 ||
       !Array.isArray(withdraw) || withdraw.length > saved.length || new Set(withdraw).size !== withdraw.length ||
       withdraw.some(period => !saved.some(i => i.period === period))) invalid();
   const current = arrangementPreview(sql,user,{...row,reportId:row.id});
@@ -226,12 +237,9 @@ function editInstructions(sql,user,input,previous) {
     }
     plan.push(entry);
   }
-  const updated = {...row};
-  if (generalNote.trim()) updated.generalNote = generalNote.trim();
-  else delete updated.generalNote;
   if (plan.length) updated.plan = plan.sort((a,b) => a.period - b.period);
   else delete updated.plan;
-  return {...previous,absenceCalendar:previous.absenceCalendar.map(r => r.id===row.id ? updated : r)};
+  return result();
 }
 
 // Link each change to the exact private receipt and suite history revision.

@@ -736,7 +736,7 @@ test('Repeated venue date reversals retain one pending update per booking, recip
 });
 
 for (const source of ['baseline','suspended','reinstated','changed booking holder','retired baseline',
-  'retired suspended','retired changed reason','retired changed holder','missing room']) {
+  'retired suspended','retired restored','retired changed reason','retired changed holder','missing room']) {
   test('Automatic venue cancellation rechecks current holder and reason before WhatsApp: '+source,async t=>{
     const {school,sql,call}=fixture(t);
     const {venueTemplate}=await import('../server/wa-catalog.mjs');
@@ -757,6 +757,7 @@ for (const source of ['baseline','suspended','reinstated','changed booking holde
     const retired=source.startsWith('retired');
     if (retired || source==='missing room') data.rooms=[];
     if (retired) b.roomLabel='Lab · Science room';
+    if (source==='retired restored') data.rooms=[{id:'lab',unit:'New room'}];
     if (source==='retired changed reason') b.timetableConflict='suspended';
     if (source==='retired changed holder') b.owner=admin.email;
     if (source==='reinstated') b.status='Confirmed';
@@ -770,7 +771,7 @@ for (const source of ['baseline','suspended','reinstated','changed booking holde
       rendered.push([to,parameters[1].text,parameters[2].text]);
       return ok();
     });
-    assert.deepEqual(rendered,['baseline','suspended','retired baseline','retired suspended'].includes(source)
+    assert.deepEqual(rendered,['baseline','suspended','retired baseline','retired suspended','retired restored'].includes(source)
       ? [['6580000000','cancelled because the '+reason+' timetable requires the room',retired?'Lab · Science room':'Lab']] : []);
   });
 }

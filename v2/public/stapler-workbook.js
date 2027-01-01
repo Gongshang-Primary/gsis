@@ -1,6 +1,7 @@
 // Classic's original JSON embeds a complete teacher workbook. Read it on this
 // device and retain only the selected sheet, day, period count and names.
-import {classKeys,classNames} from './roster-membership.js';
+import {plannerClassNames as classNames} from './roster-membership.js';
+import {recessClassKeys} from './roster-rules.js';
 import {validClasses} from './stapler-classes.js';
 import {periods} from './suite-roster-policy.js';
 import {remapCoverRefs,validateCoverRefs} from './roster-stapler-relief.js';
@@ -103,7 +104,7 @@ export function mergeWorkbook(current,incoming,represented,classes={}) {
       markers.add(marker);
     }
     if (row.pit || row.suspended) continue;
-    const classes=classKeys(row);
+    const classes=recessClassKeys(row);
     if (row.recess) {
       check(!recess.has(classes[0]),'Review duplicate class recess before merging.');
       recess.add(classes[0]);

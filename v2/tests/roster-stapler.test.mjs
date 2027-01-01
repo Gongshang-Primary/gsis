@@ -777,6 +777,45 @@ test('Moving a date expires its grants and never borrows access or overwrites an
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });
 
+for (const status of ['pending','approved']) test('A move expires a destination’s '+status+' request only after its sponsor loses duty',t=>{
+  const f=fixture(t), ready=confirm(f);
+  f.call(officer,'release',ready);
+  const {id}=f.call(author,'request',{date:other,sponsor:officer.email}).requests[0];
+  if (status==='approved') f.call(officer,'decide',{date:other,id,decision:'approve'});
+  const move=()=>f.call(admin,'movePlan',{destination:other,version:ready.version,previousName:''});
+  const request=()=>f.sql.exec('SELECT status FROM stapler_requests WHERE id=?',id)[0].status;
+  assert.throws(move,conflict);
+  assert.equal(request(),status);
+  writeRoster(f.sql,{...f.data,onDuty:{[date]:[officer.email]}});
+  assert.equal(f.call(author,'read',{date:other}).requests[0].status,'expired');
+  assert.equal(f.call(admin,'dates').dates.some(row=>row.date===other),false);
+  assert.equal(move().kind,'Moved');
+  assert.equal(request(),'expired');
+  writeRoster(f.sql,f.data);
+  const access=f.call(author,'read',{date:other});
+  assert.equal(access.canEdit,false);
+  assert.equal(access.canRequest,true);
+  assert.deepEqual(access.lessons,[]);
+  assert.throws(()=>f.call(officer,'decide',{date:other,id,decision:'approve'}),conflict);
+  assert.throws(()=>f.call(author,'acquire',{date:other,version:0,revision:1}),denied);
+  assert.equal(f.call(officer,'read',{date:other}).initialised,true);
+});
+
+test('Another active sponsor still blocks a move and leaves all requests unchanged',t=>{
+  const f=fixture(t), ready=confirm(f);
+  f.call(officer,'release',ready);
+  f.call(author,'request',{date:other,sponsor:officer.email});
+  const {id}=f.call(person('applicant'),'request',{date:other,sponsor:admin.email}).requests[0];
+  f.call(admin,'decide',{date:other,id,decision:'approve'});
+  writeRoster(f.sql,{...f.data,onDuty:{[date]:[another.email],[other]:[another.email]}});
+  assert.equal(f.call(another,'read',{date:other}).requests.length,0);
+  assert.throws(()=>f.call(another,'movePlan',{destination:other,version:ready.version,previousName:''}),conflict);
+  assert.deepEqual(f.sql.exec('SELECT status FROM stapler_requests WHERE day=? ORDER BY rowid',other)
+    .map(row=>row.status),['pending','approved']);
+  assert.equal(f.call(another).confirmedVersion,ready.version);
+  assert.equal(f.call(another,'read',{date:other}).initialised,false);
+});
+
 test('Dated sponsor comments are optional, bounded and private to the decision',t=>{
   const f=fixture(t);
   const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
@@ -1102,6 +1141,86 @@ test('Only Apply changes dated recess duties. A new version restores defaults an
   assert.deepEqual(b.days[date].appliedRecess.breaks,[]);
 });
 
+test('An older day keeps its original form duties when a lesson is parked, suspended or removed',t=>{
+  const f=fixture(t), day=f.data.days[date];
+  day.recess={baseName:'Break',activations:[{id:'fixed',from:date,to:date,levels:[4],periodsByLevel:{4:[6]}}]};
+  day.lessons.push({...day.lessons[0],id:'b',teachers:['private_1'],className:'4B'});
+  writeRoster(f.sql,f.data);
+  const expected=[['4A',6,'','Break A'],['4B',6,'','Break B']];
+  assert.deepEqual(duties(day),expected);
+  let source=f.data, version=0, revision=1;
+  for (const change of [{pit:true},{suspended:true},null]) {
+    const start=f.acquire(officer,version,revision), token=start.token;
+    const lessons=start.startLessons.flatMap(row=>row.id!=='b' ? [row] : change ? [{...row,...change}] : []);
+    const validated=f.call(officer,'validate',{...command(start),lessons},now,revision);
+    const saved=f.call(officer,'save',{...command(start),lessons},now,revision);
+    const ready=f.call(officer,'confirm',command(saved,token),now,revision);
+    for (const review of [validated,saved,ready]) {
+      assert.equal(review.blocked,'');
+      assert.deepEqual(review.recessReview.after,review.recessReview.before);
+    }
+    source=f.activate(officer,command(ready,token),source,revision++);
+    version=ready.version;
+    const applied=readRoster(f.sql).days[date];
+    assert.deepEqual(applied.appliedRecess.forms.map(form=>form.name),['4A','4B']);
+    assert.deepEqual(duties(applied),expected);
+    assert.equal(applied.formClasses,undefined);
+    assert.doesNotMatch(JSON.stringify(applied.appliedRecess),/Private|Hall|@|medical|teacher/);
+  }
+});
+
+test('Recreating a recess marker cannot lengthen a verified one period break on Apply',async t=>{
+  const {placeRecess}=await import('../public/stapler-board.js');
+  const f=fixture(t), day=followRecess(f), start=f.acquire(), token=start.token;
+  const rest=start.lessons.filter(row=>!row.recess || row.className!=='4A');
+  const lessons=placeRecess(rest,['4A'],7,8);
+  const checked=f.call(officer,'validate',{...command(start),lessons});
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  const ready=f.call(officer,'confirm',command(saved,token));
+  for (const result of [checked,saved,ready]) assert.match(result.blocked,/4A.*period count/i);
+  assert.throws(()=>f.activate(officer,command(ready,token)),{status:409,message:/4A.*period count/i});
+  assert.deepEqual(readRoster(f.sql).days[date],day);
+  const corrected=f.call(officer,'save',{...command(ready,token),lessons:placeRecess(rest,['4A'],7,7)});
+  const confirmed=f.call(officer,'confirm',command(corrected,token));
+  const after=f.activate(officer,command(confirmed,token)).days[date];
+  assert.deepEqual(duties(after).map(row=>row.slice(0,2)),[['4B',6],['4A',7]]);
+});
+
+test('Classes without baseline timing can have explicit standalone breaks',async t=>{
+  const {placeRecess}=await import('../public/stapler-board.js');
+  const f=fixture(t), day=followRecess(f);
+  delete day.baselineRecess;
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(), token=start.token;
+  const lessons=placeRecess(start.lessons,['4A','4B'],7,8);
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  const ready=f.call(officer,'confirm',command(saved,token));
+  assert.equal(ready.blocked,'');
+  assert.deepEqual(duties(f.activate(officer,command(ready,token)).days[date]).map(row=>row.slice(0,2)),
+    [['4A',7],['4B',7],['4A',8],['4B',8]]);
+});
+
+for (const catalogue of [true,false]) test('A custom class with lessons cannot create supervision '+(catalogue?'with':'without')+' a form catalogue',t=>{
+  const f=fixture(t), day=followRecess(f);
+  if (!catalogue) {
+    delete day.formClasses;
+    day.lessons.push({...day.lessons[0],id:'real',className:'4B',teachers:['private_1']});
+    writeRoster(f.sql,f.data);
+  }
+  const start=f.acquire(), token=start.token;
+  const setup=f.call(officer,'configure',{...command(start),classEdit:{action:'add',name:'4Z'}});
+  const lessons=[...setup.lessons,{...setup.lessons[0],id:'art',periods:'3',className:'4Z'}];
+  const checked=f.call(officer,'validate',{...command(setup,token),lessons});
+  const saved=f.call(officer,'save',{...command(setup,token),lessons});
+  const ready=f.call(officer,'confirm',command(saved,token));
+  for (const result of [checked,saved,ready])
+    assert.deepEqual(result.recessReview.after.map(s=>s.className),['4A','4B']);
+  const after=f.activate(officer,command(ready,token)).days[date];
+  assert.deepEqual(after.appliedRecess.forms.map(s=>s.name),['4A','4B']);
+  assert.deepEqual(duties(after),duties(day));
+  assert.ok(after.lessons.some(row=>row.className==='4Z'));
+});
+
 test('Missing break information stops the entire application and keeps the lease',t=>{
   const f=fixture(t), day=followRecess(f);
   delete day.baselineRecess;
@@ -1156,4 +1275,44 @@ test('Two aliases for the same class cannot carry competing break markers',t=>{
   assert.throws(()=>f.call(officer,'save',{...command(start),lessons:[
     ...start.lessons,breakCard('4A',5),breakCard('P4A',7),
   ]}),/recess/i);
+});
+
+test('A shared lesson blocks recess markers for either form while group punctuation stays separate',t=>{
+  const f=fixture(t), day=f.data.days[date];
+  day.lessons[0].className='4A/4B;4C · TG/4D';
+  day.formClasses=['4A','4B','4C','4D'].map(name=>({name,level:4}));
+  day.baselineRecess={4:[1]};
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  assert.deepEqual(start.lessons.filter(r=>r.recess).map(r=>r.className),['4D']);
+  for (const action of ['validate','save']) for (const name of ['4A','4B','4C'])
+    assert.throws(()=>f.call(officer,action,{...command(start),lessons:[...start.lessons,breakCard(name,1)]}),/overlaps.*P1/);
+  assert.equal(f.call(officer).version,0);
+});
+
+test('A copied timetable retains verified empty form rows even without a recess period',t=>{
+  const {data,sql,acquire,call}=fixture(t);
+  const day=data.days[date];
+  day.formClasses=[{name:'4A',level:4},{name:'4B',level:4}];
+  day.baselineRecess={4:[]};
+  writeRoster(sql,data);
+  const draft=acquire();
+  assert.deepEqual(draft.emptyClasses,['4A','4B']);
+  assert.equal(draft.lessons.length,1);
+  assert.deepEqual(call(officer).emptyClasses,['4A','4B']);
+  assert.equal(call(author).emptyClasses,undefined);
+  assert.equal(readRoster(sql).days[date].lessons.length,1);
+});
+
+test('Deleting the only lesson and both recess markers preserves the dated form catalogue',t=>{
+  const {data,sql,acquire,call}=fixture(t);
+  data.days[date].formClasses=[{name:'Pri 4A',level:4},{name:'4B',level:4}];
+  data.days[date].baselineRecess={4:[6]};
+  writeRoster(sql,data);
+  const draft=acquire();
+  assert.equal(draft.lessons.filter(r=>r.recess).length,2);
+  const saved=call(officer,'save',{...command(draft),lessons:[]});
+  assert.deepEqual(saved.emptyClasses,['4A','4B']);
+  assert.equal(saved.lessons.length,0);
+  assert.equal(readRoster(sql).days[date].lessons.length,1);
 });

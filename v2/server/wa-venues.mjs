@@ -21,7 +21,7 @@ export function noticeRoom(data, booking) {
   if (!booking) return;
   const room = data.rooms.find(r => r.id === booking.room);
   if (!booking.roomLabel) return room;
-  if (!room && cancellationReason(booking)) return {unit:booking.roomLabel};
+  if (cancellationReason(booking)) return {unit:booking.roomLabel};
 }
 function eventFor(current, old) {
   if (!old) return 'booked';

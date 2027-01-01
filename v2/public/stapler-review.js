@@ -1,7 +1,7 @@
 import {el} from './ui.js';
 import {periods} from './suite-roster-policy.js';
 import {validateCoverRefs} from './roster-stapler-relief.js';
-import {classKeys} from './roster-membership.js';
+import {recessClassKeys} from './roster-rules.js';
 
 // These links are planning data only. They convey no absence or permission
 // to contact the replacement.
@@ -52,9 +52,9 @@ function finishCoverEdit(edited,extra,release,consume) {
   validateCoverRefs(rows);
   const busy=new Set(), recess=new Set();
   for (const row of rows) if (row.recess)
-    for (const name of classKeys(row)) for (const p of periods(row.periods)) recess.add(name+':'+p);
+    for (const name of recessClassKeys(row)) for (const p of periods(row.periods)) recess.add(name+':'+p);
   for (const row of rows) if (!row.pit && !row.suspended && !row.mat && !row.recess) {
-    const names=classKeys(row);
+    const names=recessClassKeys(row);
     for (const p of periods(row.periods)) {
       if (names.some(name=>recess.has(name+':'+p)))
         throw Error('The restored lesson overlaps recess in P'+p+'. Review both cards.');

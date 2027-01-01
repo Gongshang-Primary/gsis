@@ -1,32 +1,41 @@
-import {membership,classNames} from './roster-membership.js';
+import {membership,classNames,plannerClassNames,legacyClassKey} from './roster-membership.js';
 import {el,button} from './ui.js';
 
-// Match Classic's class aliases before accepting a name that cannot round trip.
-export const legacyClassKey=name=>name.trim().normalize('NFKC').toLowerCase()
-  .replace(/^(?:primary|pri|p)\s*(?=[1-6])/,'').replace(/\s+/g,'');
+export {legacyClassKey};
 const validName=name=>typeof name==='string' && name===name.trim() && name.length>0 && name.length<=120 &&
   !/[\x00-\x1f]/.test(name) && !name.includes(' · ') && !name.includes(',');
 export const validClasses=(names,limit=500)=>Array.isArray(names) && names.length<=limit &&
   names.every(validName) && new Set(names.map(legacyClassKey)).size===names.length;
 
+// Older V2 releases accepted literal slash and semicolon characters in
+// custom names. During repair, keep those names and all co memberships.
+function planMembers(plan) {
+  const literals=new Set([...(plan.customClasses || []),...(plan.emptyClasses || [])]
+    .filter(name=>/[;/]/.test(name)).map(legacyClassKey));
+  return row=>classNames(row).flatMap(name=>literals.has(legacyClassKey(name))
+    ? [name] : plannerClassNames({className:name}));
+}
+
 export function changeClass(plan,{action,name,next}={}) {
   const custom=plan.customClasses || [];
+  const membersOf=planMembers(plan);
   const add=action==='add', remove=action==='delete';
   if (!add && !remove && action!=='rename') throw Error('Choose a class action.');
   if (!add && !custom.includes(name)) throw Error('Only a custom class can be changed.');
   const label=add ? name : next;
   if (!remove) {
-    if (!validName(label)) throw Error('Enter a class name of up to 120 characters without commas or a teaching group.');
-    const known=[...custom,...(plan.emptyClasses || []),...plan.lessons.flatMap(classNames)];
+    if (!validName(label) || /[;/]/.test(label)) throw Error('Enter one class name of up to 120 characters without commas, slashes, semicolons or a teaching group.');
+    const known=[...custom,...(plan.emptyClasses || []),...plan.lessons.flatMap(membersOf)];
     if (known.some(value=>(add || value!==name) && legacyClassKey(value)===legacyClassKey(label)))
       throw Error('This class is already in the plan.');
   }
   const customClasses=add ? [...custom,name] : remove ? custom.filter(n=>n!==name) : custom.map(n=>n===name?next:n);
   if (!validClasses(customClasses)) throw Error('Use up to 500 distinct custom classes.');
   const lessons=add ? plan.lessons : plan.lessons.flatMap(row=>{
-    const members=classNames(row);
-    if (!members.includes(name)) return [row];
-    const updated=remove ? members.filter(n=>n!==name) : members.map(n=>n===name ? next : n);
+    const members=membersOf(row);
+    const match=n=>legacyClassKey(n)===legacyClassKey(name);
+    if (!members.some(match)) return [row];
+    const updated=remove ? members.filter(n=>!match(n)) : members.map(n=>match(n) ? next : n);
     const group=membership(row)[1];
     const className=[updated.join(', '),group].filter(Boolean).join(' · ');
     if (remove) return row.mat || row.recess ? [] : [{...row,pit:true,className,periods:'',
@@ -41,6 +50,7 @@ export function classControls(tools,dialog,state,configure) {
     const d=dialog('Plan classes');
     const current=el('select'), action=el('select');
     const classes=state.customClasses || [];
+    const membersOf=planMembers(state);
     action.setAttribute('aria-label','Class action');
     current.setAttribute('aria-label','Custom class');
     action.add(new Option('Add class','add'));
@@ -60,7 +70,7 @@ export function classControls(tools,dialog,state,configure) {
       name.disabled=name.closest('label').hidden=remove;
       name.required=!remove;
       name.value=action.value==='rename'?current.value:'';
-      const affected=state.lessons.filter(row=>classNames(row).includes(current.value));
+      const affected=state.lessons.filter(row=>membersOf(row).some(n=>legacyClassKey(n)===legacyClassKey(current.value)));
       const cards=affected.filter(row=>!row.mat && !row.recess).length;
       detail.className=remove?'ops-warning':'hint';
       detail.textContent=remove ?

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { initialPage, pages } from '../public/roster-home.js';
 import { focusIncomingRequest } from '../public/roster-exchange.js';
-import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange, meetingAvailability } from '../public/roster-tools.js';
+import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange, availability, availabilityPeriods, meetingAvailability } from '../public/roster-tools.js';
 import { timetable } from '../public/roster-timetable.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { emptyDay, display, schedule, run, inspectCapacity, publishedCounts } from '../public/suite-roster-policy.js';
@@ -109,7 +109,7 @@ function controls(t) {
   return {ui:{tools:createElement('div')},nodes};
 }
 
-test('Meeting times show common gaps, co-teaching and suspended periods without relief or absence data', t => {
+test('Lesson previews include the configured day and never describe gaps as confirmed availability', t => {
   const {ui,nodes} = controls(t);
   const day = fixture();
   day.lessons[0].teachers.push('teacherC');
@@ -126,23 +126,68 @@ test('Meeting times show common gaps, co-teaching and suspended periods without 
   assert.ok(picker.hasAttribute('data-staff-picker'));
   assert.equal(box.children.length,0);
   choose('teacherB');
-  assert.match(status.textContent,/P1, P3, P4, P5$/);
+  assert.match(status.textContent,/P1, P3, P4, P5, P6.*P16$/);
   choose('teacherC');
   choose('teacherC');
   assert.equal(chips.children.length,2);
-  assert.match(status.textContent,/P1, P5$/);
+  assert.match(status.textContent,/Common lesson gaps · P1, P5, P6.*P16$/);
   assert.equal(box.children.filter(n=>n.attrs.role==='scrollbar').length,1);
   const rows = box.children.find(n=>n.tag==='table').children[1].children;
-  assert.deepEqual(rows.filter(r=>r.className==='common-free').map(r=>r.children[0].textContent),['P1','P5']);
+  assert.equal(rows.length,17);
+  assert.deepEqual(rows.slice(0,6).filter(r=>r.className==='baseline-common-free').map(r=>r.children[0].textContent),['P1','P5']);
+  assert.equal(rows[16].children[0].children[0].textContent,'15:00 to 15:30');
+  assert.ok(rows.every(r=>r.className!=='common-free'));
+  assert.doesNotMatch(JSON.stringify(box),/All selected free/i);
   assert.deepEqual(rows[2].children[1].children,['None']);
   assert.doesNotMatch(JSON.stringify(box),/Private|quota|teacherA|teacherB|teacherC/);
   chips.children[0].onclick();
-  assert.match(status.textContent,/P0, P1, P5$/);
+  assert.match(status.textContent,/P0, P1, P5, P6.*P16$/);
   nodes.find(n=>n.textContent==='Clear selection').onclick();
   assert.equal(box.children.length,0);
   assert.equal(chips.children.length,0);
   meetingAvailability(ui,{date,staff:day.staff,lessons:[]});
   assert.match(nodes.at(-1).textContent,/No timetable/);
+});
+
+test('Manager compares reported gaps, relief, pending work and suspended classes without private details',t=>{
+  const {ui,nodes}=controls(t);
+  const day=fixture();
+  for (const person of day.staff) person.available='0-16';
+  day.lessons.push({id:'suspended',className:'4A',subject:'Art',teachers:['teacherB'],periods:'1,6',suspended:true});
+  day.absences.push({id:'absenceFree',staff:'teacherB',periods:'1',note:'Private reason'});
+  day.reportedAway=[{staffId:'teacherC',periods:[4]}];
+  day.peerReservations=[{staffId:'teacherC',status:'pending',periods:[5]}];
+  day.assignments=[{staffId:'teacherC',demandId:display(day)[0].id,origin:'manual'}];
+  const ctx={periodStarts:{0:'07:10',1:'07:55',2:'08:30',16:'16:10'}};
+  meetingAvailability(ui,day,{ctx,snapshot:schedule(day)});
+  const picker=nodes.find(n=>n.tag==='select');
+  for (const id of ['teacherB','teacherC']) {
+    picker.value=id;
+    picker.onchange();
+  }
+  const box=nodes.find(n=>n.className==='table-scroll');
+  const rows=box.children.find(n=>n.tag==='table').children[1].children;
+  assert.equal(rows[0].children[0].children[0].textContent,'07:10 to 07:55');
+  assert.equal(rows[16].children[0].children[0].textContent,'16:10 to 16:40');
+  assert.deepEqual(rows.slice(0,7).map(row=>row.className==='common-free'),[true,false,false,true,false,false,true]);
+  assert.deepEqual(rows[2].children[1].children,['None']);
+  assert.equal(rows[1].children[2].children[0].textContent,'B');
+  assert.equal(rows[4].children[2].children[0].textContent,'C');
+  assert.doesNotMatch(JSON.stringify(box),/absence|reported|private|peer|quota|teacherA|teacherB|teacherC/i);
+  day.lessons.at(-1).periods='17-19';
+  assert.equal(availabilityPeriods(day).at(-1),19);
+});
+
+test('Check availability does not certify closure dates or unverified or completely suspended plans',t=>{
+  const {ui}=controls(t);
+  const day=fixture();
+  const cap=inspectCapacity(schedule(day),day.policy,availabilityPeriods(day));
+  const messages=[];
+  ui.showContent=content=>messages.push(content.textContent);
+  ui.render=()=>assert.fail('The availability grid must stay hidden');
+  for (const extra of [{schoolDay:false},{verified:false},{lessons:day.lessons.map(l=>({...l,suspended:true}))}])
+    availability(ui,{...day,...extra},cap);
+  assert.deepEqual(messages,Array(3).fill('No verified school timetable for this date.'));
 });
 
 test('Only the published reader opens for ordinary staff. It has no lesson editing controls or hints', t => {

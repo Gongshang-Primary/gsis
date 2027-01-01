@@ -1,0 +1,152 @@
+import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { calendarView } from './calendar-navigation.mjs';
+import { apply, view } from '../server/suite-calendar.mjs';
+
+const admin={role:'admin',email:'admin@example.test'};
+const author={role:'user',email:'author@example.test'};
+const editor={role:'power',email:'editor@example.test'};
+const action=(root,name)=>root.getByRole('button',{name,exact:true});
+const base=()=>({years:{2027:{
+  terms:[],events:[],lanes:['Day','Clubs','Private activities'],
+  shifts:[{lane:'Clubs',first:'Early',second:'Late'},
+    {lane:'Private activities',first:'Group A',second:'Group B'}],
+  laneSchedule:{'Private activities':null,Clubs:{1:{from:'13:00',to:'14:00'}}},
+}}});
+const publish=(state,visible)=>apply({publishYear:'2027',visible},state,admin);
+
+async function load(page,initial,user) {
+  let state=initial;
+  const saves=[], errors=[];
+  await page.setViewportSize({width:390,height:800});
+  await page.clock.setFixedTime(new Date('2027-01-04T01:00:00Z'));
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.exposeFunction('recordCalendar',next=>{
+    state=apply(next,state,user);
+    saves.push(next);
+    return view(state,user);
+  });
+  await page.route('**/*',async route=>{
+    const {origin,pathname}=new URL(route.request().url());
+    if (origin!=='https://calendar.test' || route.request().method()!=='GET' || pathname.includes('/api/')) {
+      errors.push('Unexpected request');
+      return route.abort();
+    }
+    if (pathname==='/') return route.fulfill({contentType:'text/html',
+      body:'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/base.css">'+
+        '<link rel="stylesheet" href="/table.css"><main></main><output></output>'});
+    if (pathname==='/favicon.ico') return route.fulfill({status:204});
+    const body=await readFile(new URL('../public'+pathname,import.meta.url));
+    return route.fulfill({body,contentType:pathname.endsWith('.js')?'text/javascript':
+      pathname.endsWith('.css')?'text/css':'image/png'});
+  });
+  await page.goto('https://calendar.test/');
+  await page.evaluate(async ({data,user})=>{
+    const {mount}=await import('./suite-calendar.js');
+    const ctx=window.calendarContext={revision:1,user,data,venues:[],
+      status(text){document.querySelector('output').textContent=text;},
+      async save(next){this.data=await window.recordCalendar(next);this.revision++;}};
+    mount(document.querySelector('main'),ctx);
+  },{data:view(state,user),user});
+  return {state:()=>state,saves,errors,dialog:page.locator('dialog[open]')};
+}
+
+for (const [condition,source,hidden] of [
+  ['absent',()=>({}),true],
+  ['unpublished',base,true],
+  ['withheld',()=>publish(publish(base(),true),false),true],
+  ['published',()=>publish(base(),true),false],
+]) test('Proposal visibility and explicit override when the year is '+condition,async({page})=>{
+  const initial=source();
+  const {state,saves,dialog,errors}=await load(page,initial,author);
+  await calendarView(page,'My submissions');
+  await action(page,'Propose event').click();
+  const visibility=dialog.getByLabel(/Keep hidden from general staff/);
+  await expect(visibility).toBeChecked({checked:hidden});
+  if (hidden) await expect(dialog).not.toContainText(/Private activities|Group A/);
+  await visibility.setChecked(!hidden);
+  await dialog.getByLabel('Event name',{exact:true}).fill('Staff proposal');
+  await action(dialog,'Submit').click();
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toHaveLength(1);
+  expect(state().requests[0]).toMatchObject({status:'Pending',hidden:!hidden});
+  expect(state().years).toEqual(initial.years);
+  expect(errors).toEqual([]);
+});
+
+test('Editors review date, repeat, audience and visibility before assigning a removed category',async({page})=>{
+  const start='2027-01-04';
+  const proposal={action:'submit',start,end:start,from:'13:00',to:'14:00',title:'Music practice',
+    audience:'Staff and parents',parentText:'Music for families',parentDetails:'Enter via Gate 1',
+    venue:'Hall',lane:'Earlier category',description:'Bring a pencil.',notes:'Please check the hall.',
+    recurrence:{start,frequency:'weekly',interval:1,count:2}};
+  const initial=apply({eventRequest:proposal},base(),author);
+  const {dialog,state,saves,errors}=await load(page,initial,editor);
+  await calendarView(page,'Submissions');
+  await expect(page.locator('main')).toContainText('Please check the hall.');
+  await action(page,'Add to draft').click();
+  for (const value of [start,'13:00 to 14:00','Every 1 week · 2 occurrences','Staff and parents',
+    'Music for families','Enter via Gate 1','Hidden from general staff','Hall','Bring a pencil.','Please check the hall.','Earlier category'])
+    await expect(dialog).toContainText(value);
+  expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  const category=dialog.getByLabel('Category',{exact:true});
+  await expect(category).toHaveValue('');
+  await action(dialog,'Add to draft').click();
+  expect(saves).toEqual([]);
+  await category.selectOption('Clubs');
+  await dialog.getByLabel('Shift',{exact:true}).selectOption('PM_II');
+  await action(dialog,'Add to draft').click();
+  await expect(dialog).toHaveCount(0);
+  expect(state().requests[0].status).toBe('Added to draft');
+  expect(state().years[2027].events).toHaveLength(2);
+  for (const event of state().years[2027].events)
+    expect(event).toMatchObject({hidden:true,lane:'Clubs',shift:'PM_II',audience:'Staff and parents'});
+  expect(state().years[2027]).not.toHaveProperty('published');
+  expect(errors).toEqual([]);
+});
+
+test('Category review rejects invalid drafts and requires a fresh removal decision before staging',async({page})=>{
+  const initial=base();
+  initial.years[2027].events.push({id:crypto.randomUUID(),title:'Planning',start:'2027-01-04',end:'2027-01-04',
+    from:'13:00',to:'14:00',lane:'Clubs',shift:'PM_I',hidden:true,venue:'',notes:'',audience:'Staff',parentText:''});
+  const saved=publish(initial,true);
+  const {dialog,state,saves,errors}=await load(page,saved,admin);
+  await calendarView(page,'Year setup');
+  await action(page,'Edit categories').click();
+  const list=dialog.getByLabel('One category per line'), applyButton=action(dialog,'Apply changes');
+  const error=dialog.getByRole('alert');
+  for (const [value,issue] of [
+    ['',/1 to 50/],['Day\n day \nClubs',/distinct/],['Day\nPrivate activities',/Clubs still has events/],
+  ]) {
+    await list.fill(value);
+    await applyButton.click();
+    await expect(error).toContainText(issue);
+    expect(await page.evaluate(()=>window.calendarContext.calendarDraft.dirty)).toBe(false);
+  }
+  await list.fill('Clubs\nDay');
+  await expect(dialog).toContainText('Private activities · category schedule · split shifts Group A and Group B');
+  await applyButton.click();
+  await expect(error).toContainText('confirm');
+  const confirm=dialog.getByLabel('Remove these categories and their settings.');
+  await confirm.check();
+  await list.fill('Day\nClubs');
+  await expect(confirm).not.toBeChecked();
+  await action(dialog,'Cancel').click();
+  await expect(action(page,'Save')).toBeDisabled();
+  await action(page,'Edit categories').click();
+  await list.fill('Clubs\nDay');
+  await confirm.check();
+  await applyButton.click();
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toEqual([]);
+  await action(page,'Save').click();
+  await expect(action(page,'Save')).toBeDisabled();
+  expect(saves).toHaveLength(1);
+  const changed=state().years[2027];
+  expect(changed.lanes).toEqual(['Clubs','Day']);
+  expect(changed.shifts).toEqual([saved.years[2027].shifts[0]]);
+  expect(Object.keys(changed.laneSchedule)).toEqual(['Clubs']);
+  expect(changed.published).toEqual(saved.years[2027].published);
+  expect(changed.events).toEqual(saved.years[2027].events);
+  expect(errors).toEqual([]);
+});

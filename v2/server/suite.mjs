@@ -19,7 +19,7 @@ import { quotaInputs, validateQuotaSettings, openingCap, rosterGroup } from '../
 import { publishedCounts } from '../public/suite-roster-policy.js';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
-import { setupAllocationLogs, allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
+import { allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
@@ -227,7 +227,7 @@ function rosterStart(sql, user, revision, reviewDate) {
     if (source.days && dated.exchange?.proposals?.some(p=>p.date===reviewDate)) {
       const starts=preferences(sql).timing.periodStarts;
       const scoped=exchangeView({...dated,days:source.days},profiles,user,starts,Date.now(),
-        providerAvailability(sql,absenceCalendar || [],profiles));
+        providerAvailability(sql,absenceCalendar || [],profiles),undefined,reviewDate);
       const proposals=scoped[reviewDate]?.proposals;
       if (proposals?.length) exchange[reviewDate]={proposals};
     }
@@ -269,7 +269,7 @@ function rosterProjection(sql, data, user) {
     timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
     waDuties: ownDuties(sql,data,user.email,profiles),
     exchange: exchangeView(data,profiles,user,inputs.periodStarts,Date.now(),
-      providerAvailability(sql,user.role === 'user' ? undefined : data.absenceCalendar || [],profiles)),
+      providerAvailability(sql,user.role === 'user' ? undefined : data.absenceCalendar || [],profiles),sql),
     rosterInbox: rosterInbox(sql,user.role,user.email,data),
     rosterSummary: roster.dashboard(data,user),
   };
@@ -310,7 +310,6 @@ export class Suite {
     this.sql = sql;
     this.env = env;
     setupDispatch(sql);
-    setupAllocationLogs(sql);
     this.client = env.GOOGLE_CLIENT_ID;
     this.dailyMail = rosterMailConnected(env);
     this.googlePickerApiKey = env.GOOGLE_PICKER_API_KEY || '';
@@ -464,7 +463,7 @@ export class Suite {
             contacts(this.sql),
             user,
             data.lessonAction,
-            preferences(this.sql).timing.periodStarts,Date.now(),project,
+            preferences(this.sql).timing.periodStarts,Date.now(),project,this.sql,
           );
         } else if (app === 'roster' && Object.hasOwn(data, 'confirmRelief')) {
           const day = previous.days?.[data.confirmRelief?.date];
@@ -581,7 +580,7 @@ export class Suite {
           ...(body.confirmationPatch === true ? {absences,peerReservations} : {data:{days,published}}),
           timetableAbsences: timetableAbsences(this.sql,data,user,now,profiles),
           exchange: exchangeView(data,profiles,user,periodStarts,now,
-            providerAvailability(this.sql,data.absenceCalendar,profiles)),
+            providerAvailability(this.sql,data.absenceCalendar,profiles),this.sql,date),
         };
       }
       // Only the response is scoped. Duty commands still validate and persist

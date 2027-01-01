@@ -1,3 +1,13 @@
+// Use the same limits before staging a settings change and on Save.
+export function validateCategories(lanes) {
+  if (!Array.isArray(lanes) || !lanes.length || lanes.length>50)
+    throw Error('Enter 1 to 50 categories.');
+  if (lanes.some(name=>typeof name!=='string' || !name.trim() || name.length>48 || name.includes('\0')))
+    throw Error('Enter a category name of 1 to 48 characters on each line.');
+  if (new Set(lanes.map(name=>name.trim().toLowerCase())).size!==lanes.length)
+    throw Error('Use distinct categories.');
+}
+
 // Stable IDs keep existing saved calendars readable. Every default can be
 // changed, reordered, disabled or removed in the same way as a new rule.
 export function systemRules() {

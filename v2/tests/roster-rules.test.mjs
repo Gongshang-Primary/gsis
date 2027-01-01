@@ -358,6 +358,15 @@ test('incomplete or ambiguous recess evidence blocks following the timetable wit
   assert.throws(()=>apply({recess:indoor},{},admin,starts),/timetable/i);
 });
 
+test('A replacement marker must retain the verified period count and minutes even after resetting its own default',()=>{
+  const replaced=periods=>({...moved,appliedRecess:{...moved.appliedRecess,
+    breaks:[{className:'Pri 4 Alpha',periods,defaultPeriods:periods}]}});
+  const changed=replaced([8,9]);
+  assert.throws(()=>recessSlots(indoor,changed),/period count/);
+  assert.match(reviewRecessDay(indoor,replaced([8]),{...starts,9:'11:40'}).issues.join(' '),/duration/);
+  assert.deepEqual(reviewRecessDay(indoor,replaced([8]),starts).issues,[]);
+});
+
 test('follow and fixed levels on one plan use their own timings across dates and publish nothing',()=>{
   const mixed={...follow,levels:[4,5],periodsByLevel:{5:[2,4]}};
   const rules={...indoor,activations:[mixed]};

@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## Daily review and school modules · 2 January 2027 at 00:23 SGT
+
+[PR 388 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53159713645) include a failed Approvals phone check. [PR 389 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53162180743) passed every job, including the phone correction. Keep PR 389 at zero traffic for supervision defects found independently. PR 382 remains the last verified V2 release. Legacy Roster remains official.
+
+The next candidate covers [daily work and suspension checks](ROSTER-ACCEPTANCE.md#daily-review-and-suspension-checks-on-2-january-2027). Calendar proposals use the first publication default available to each role. Category edits preserve linked settings on reorder and block removal of references. Venues retains retired room evidence and blocks conflicting approvals. LORD preserves private booking views and enforces a minimum one period gap unless an Admin gives a reason. Longer buffers still apply. OVERLORD checks open loans before inventory changes. Synthetic tests included 11,616 booking combinations. School data, production receipts and delivery remain separate checks.
+
 ## Roster regression and supervision · 1 January 2027 at 23:56 SGT
 
 [PR 387 passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53158235741). Keep it on hold for absence conflicts. [PR 388](https://github.com/Gongshang-Primary/gsis/actions/runs/53159713645) missed full visibility of the Approvals tab on a phone. Its staged version `dd051123-0496-4b06-a3f1-ef2fd0b125a7` has no traffic. The correction checks a focus margin on four viewport changes and keeps the original visibility requirement. No operational changes.

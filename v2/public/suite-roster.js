@@ -4,8 +4,9 @@ import {groupReview} from './roster-notify-groups.js';
 import { periodDates } from './roster-duty-periods.js';
 import { reviewDutyCoverage } from './roster-duty-coverage.js';
 import { dutyLink } from './roster-link.js';
+import { adHocPeriods, checkAdHoc, newAdHocContact, adHocDefault, adHocStatus } from './roster-adhoc.js';
 import { openingCap } from './roster-quota.js';
-import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
+import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, availabilityPeriods, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
 import { freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
@@ -13,7 +14,7 @@ import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
-import { lessonCover, instructionNote, proposalPanel } from './roster-exchange.js';
+import { lessonCover, instructionNote, myReliefDuties, proposalPanel } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
 import { pages, home, breadcrumb, initialPage } from './roster-home.js';
 import { planner } from './roster-planner.js';
@@ -367,7 +368,12 @@ export function mount(root, ctx) {
     return receipt;
   }
   function editRows(kind, adhoc = false) {
-    const day = dayAt();
+    const day = dayAt(), revision = ctx.revision;
+    const closed = adhoc && !offline && day.date < today();
+    const checkDay = (next, before, after) => {
+      requireThat(next.date === day.date, 'Roster date changed. Refresh and check the date.');
+      checkAdHoc(ctx, next, before, after, revision);
+    };
     const people = [['', 'Choose teacher…'], ...names(day.staff)];
     const asName = (id) => day.staff.find((s) => s.id === id)?.name || '';
     const selected = fields[kind]
@@ -428,7 +434,7 @@ export function mount(root, ctx) {
       const init = row
         ? projection(row)
         : {
-            available: '1-16',
+            available: adhoc ? adHocDefault(ctx.periodStarts) : '1-16',
             periods: kind === 'absences' ? '0-16' : '',
             group: 'EO',
           };
@@ -449,12 +455,23 @@ export function mount(root, ctx) {
         async (values) => {
           const next = dayAt();
           const rec = decode({ ...row, id: row?.id || id(), ...values });
+          if (adhoc) checkDay(next,row,rec);
           next[kind] = row
             ? next[kind].map((x) => (x.id === row.id ? rec : x))
             : [...next[kind], rec];
           await save(next);
         },
       );
+      if (adhoc) {
+        adHocPeriods(inputs.available,ctx.periodStarts);
+        if (!offline) {
+          const linked=row && ctx.adHocContacts?.some(p=>p.id===row.id);
+          inputs.name.readOnly=!!linked;
+          inputs.name.parentElement.after(el('small',linked
+            ? 'Edit the linked name in Contacts.'
+            : 'This entry applies only to this date. Use Add from Contacts for a private duties link.'));
+        }
+      }
       if (!offline && row && kind === 'absences') {
         inputs.staff.disabled = true;
         inputs.periods.after(
@@ -488,8 +505,9 @@ export function mount(root, ctx) {
     cols.push([
       'actions',
       'Actions',
-      (r) =>
+      (r) => closed ? adHocStatus(ctx,date,r) :
         actions(
+          !offline && adhoc && adHocStatus(ctx,date,r),
           button('Edit', () => open(day[kind].find((x) => x.id === r.id))),
           !offline && adhoc && canPublish() && dutyLink(ctx,date,r),
           !offline && kind === 'absences'
@@ -497,10 +515,12 @@ export function mount(root, ctx) {
             : button('Delete', () =>
                 confirmAction(
                   'Delete row',
-                  'Remove this record from ' + date + '?',
+                  adhoc ? 'Remove ' + r.name + ' from ' + day.date + ' only? Assigned duties must be reviewed first.'
+                    : 'Remove this record from ' + date + '?',
                   'Delete',
                   async () => {
                     const next = dayAt();
+                    if (adhoc) checkDay(next,r,null);
                     next[kind] = next[kind].filter((x) => x.id !== r.id);
                     await save(next);
                   },
@@ -510,6 +530,7 @@ export function mount(root, ctx) {
     ]);
     function imported(matrix) {
       const next = dayAt();
+      const seen = new Set();
       for (const values of matrix) {
         const model = decode(
           Object.fromEntries(selected.map(([k], i) => [k, String(values[i] ?? '').trim()])),
@@ -529,8 +550,14 @@ export function mount(root, ctx) {
         });
         if (adhoc && existing && existing.group !== 'Daily ad hoc')
           throw Error('Already listed under Staff. Change the group there first.');
+        const record = { ...model, id: existing?.id || id() };
+        if (adhoc) {
+          requireThat(!seen.has(record.id), 'List each ad hoc teacher only once.');
+          seen.add(record.id);
+          checkDay(next,existing,record);
+        }
         if (existing) Object.assign(existing, model);
-        else next[kind].push({ ...model, id: id() });
+        else next[kind].push(record);
       }
       schedule(next);
       return next;
@@ -539,7 +566,7 @@ export function mount(root, ctx) {
       tab === 'Lessons' ? 'Timetable' : tab,
       day[kind].filter((t) => !adhoc || t.group === 'Daily ad hoc').map(projection),
       cols,
-      {
+      closed ? {} : {
         validate: (m) => {
           imported(m);
         },
@@ -550,35 +577,54 @@ export function mount(root, ctx) {
           'Match staff by name. Update matching lessons and absences, append new rows. Check the date before saving.',
       },
     );
-    ui.tools.append(button('Add row', () => open(), 'primary'));
-    if (adhoc && !offline && canPublish())
+    if (closed) {
+      ui.tools.append(el('span','Past date · ad hoc entries are read only. Private duties links have expired.','hint'));
+      return;
+    }
+    if (adhoc && !offline && canPublish()) {
+      function engage(contact='') {
+        const available = (ctx.adHocContacts || []).filter(
+          person => !day.staff.some(p => p.id === person.id),
+        );
+        if (!available.length)
+          return ctx.status('No more Contacts with a unique mobile are available.');
+        const inputs = form(
+          'Engage ad hoc relief · ' + day.date,
+          [
+            ['contact', 'Contact', [['', 'Choose a contact…'], ...names(available)]],
+            ['available', 'Available periods', 'text', { placeholder: pHint }],
+          ],
+          { contact, available:adHocDefault(ctx.periodStarts) },
+          async (values) => {
+            const person = available.find(p => p.id === values.contact);
+            requireThat(person, 'Select a contact.');
+            requireThat(ctx.adHocContacts?.some(p=>p.id===person.id && p.name===person.name),
+              'Contacts changed. Refresh and select the teacher again.');
+            const next = dayAt();
+            const record=decode({id:person.id,name:person.name,available:values.available});
+            checkDay(next,null,record);
+            next.staff.push(record);
+            await save(next);
+          },
+          'Add to this date',
+        );
+        const employment=el('small');
+        inputs.contact.parentElement.after(employment);
+        const describe=()=>{
+          const person=ctx.quotaInputs?.staff?.find(p=>p.id===inputs.contact.value);
+          employment.textContent=inputs.contact.value ? 'Deploy employment · '+(person?.employment || 'Not recorded') : '';
+        };
+        inputs.contact.addEventListener('change',describe);
+        describe();
+        enhanceStaffSelect(inputs.contact);
+        adHocPeriods(inputs.available,ctx.periodStarts);
+      }
       ui.tools.append(
-        button('Add from Contacts', () => {
-          const available = (ctx.adHocContacts || []).filter(
-            (person) => !day.staff.some((p) => p.id === person.id),
-          );
-          if (!available.length)
-            return ctx.status('No more Contacts with a unique mobile are available.');
-          const inputs = form(
-            'Engage ad hoc relief · ' + date,
-            [
-              ['contact', 'Contact', [['', 'Choose a contact…'], ...names(available)]],
-              ['available', 'Available periods', 'text', { placeholder: pHint }],
-            ],
-            { available: '1-16' },
-            async (values) => {
-              const person = available.find((p) => p.id === values.contact);
-              requireThat(person, 'Select a contact.');
-              periods(values.available, false);
-              const next = dayAt();
-              next.staff.push(decode({ ...person, available: values.available }));
-              await save(next);
-            },
-            'Add to this date',
-          );
-          enhanceStaffSelect(inputs.contact);
-        }),
+        button('Add from Contacts', () => engage(), 'primary'),
+        button('Add new contact', () => newAdHocContact(ctx,day,(id,row)=>row ? open(row) : engage(id))),
       );
+    }
+    ui.tools.append(button('Add row', () => open(), adhoc && !offline ? '' : 'primary'));
     if (!offline && kind === 'staff' && !adhoc)
       ui.tools.append(
         button('Add from Deploy', () =>
@@ -762,7 +808,7 @@ export function mount(root, ctx) {
     }
     refreshWarnings();
   }
-  function personalDuties(day) {
+  function personalDuties(day, host = ui.tools) {
     const duty = ctx.waDuties?.[day];
     if (!duty?.publication || typeof ctx.whatsapp !== 'function') return;
     const { publication, acknowledged, periods: assignments = [] } = duty;
@@ -770,7 +816,7 @@ export function mount(root, ctx) {
       day === requestedDate &&
       params.get('publication') &&
       params.get('publication') !== publication;
-    ui.tools.append(
+    host.append(
       button(
         acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties',
         () => {
@@ -1023,10 +1069,11 @@ export function mount(root, ctx) {
       if (!result.day || result.day.date!==requested || (!result.day.lessons?.length &&
           (screen==='Capacity' || !ctx.teacherPattern))) {
         status.textContent='No published timetable for this date.';
+        if (screen==='Capacity') target.tools.append(button('Refresh availability',()=>render()));
         return;
       }
       status.textContent=(result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
-      if (screen==='Capacity') meetingAvailability(target,result.day);
+      if (screen==='Capacity') meetingAvailability(target,result.day,{ctx,refresh:()=>render()});
       else timetable({ui:target,day:result.day,ctx,go,readOnly:true});
     } catch (e) {
       if (!status.isConnected) return;
@@ -1375,24 +1422,14 @@ export function mount(root, ctx) {
         ],
       );
     }
-    if (tab === 'Duties' || tab === 'Updates') {
-      const mine = tab === 'Duties';
-      if (mine) personalDuties(date);
+    if (tab === 'Duties')
+      return myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties});
+    if (tab === 'Updates') {
       ui.tools.append(button('Request relief', request));
-      const rows = mine
-        ? (ctx.waDuties?.[date]?.periods || []).map((r, id) => ({ ...r, id }))
-        : viewer || visible()
-          ? ctx.data.published?.[date] || []
-          : [];
-      ui.render(
-        mine ? 'My Relief Duties' : 'Published relief',
-        rows,
-        mine
-          ? [...reportColumns.slice(0, 4), ['instruction', 'Instructions', instructionNote]]
-          : reportColumns,
-      );
+      const rows = viewer || visible() ? ctx.data.published?.[date] || [] : [];
+      ui.render('Published relief', rows, reportColumns);
       ctx.status(rows.length + ' published periods · ' + date);
-      if (!mine && !offline && !viewer && ctx.dailyReport) {
+      if (!offline && !viewer && ctx.dailyReport) {
         const host = ui;
         import('./roster-daily-report.js').then(({dailyReportPanel}) => {
           if (!destroyed && ui === host) return dailyReportPanel(ui,ctx,date,render);
@@ -1547,18 +1584,10 @@ export function mount(root, ctx) {
         meetingMode=!meetingMode;
         render();
       }));
-      if (meetingMode) return meetingAvailability(ui,day);
-      const cap = inspectCapacity(
-        s,
-        day.policy,
-        [
-          ...new Set([
-            ...day.staff.flatMap((p) => periods(p.available)),
-            ...s.demands.map((d) => d.period),
-          ]),
-        ].sort((a, b) => a - b),
-      );
-      return availability(ui, day, cap);
+      const options = {ctx, refresh: () => render()};
+      if (meetingMode) return meetingAvailability(ui, planning, {...options, snapshot:s});
+      const cap = inspectCapacity(s, day.policy, availabilityPeriods(planning, ctx.periodStarts));
+      return availability(ui, day, cap, options);
     }
     const rows = display(day, s);
     if (offline || canPublish()) {

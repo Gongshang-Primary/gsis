@@ -42,6 +42,15 @@ test('Recess moves one class or its aligned level. Conflicts go to Pit and reset
   assert.equal(marker.periods,'4');
   assert.throws(()=>moveCard(rows,lesson,2,'a',drop('a',4)),/recess/);
 });
+test('Moving Pri 4D recess as a cohort includes only aligned Primary 4 forms',()=>{
+  const shared={...lesson,className:'4D/4A;4C · TG,5A',periods:'3'};
+  const rows=placeRecess([shared],['Pri 4D','Primary 4A','P4B','4C','5A'],4,4);
+  const next=moveRecess(rows,rows[1],3,true);
+  assert.deepEqual(next.map(row=>row.periods),['4','3','3','3','3','4']);
+  assert.equal(next[0].pit,undefined);
+  assert.throws(()=>moveCard(next,next[0],4,'a',drop('a',3)),/recess/);
+});
+
 test('Bulk creation skips teaching, recess and occupied class periods',()=>{
   const rows=placeRecess([lesson],['4B'],4,4);
   const filled=fillEmpty(rows,{...lesson,className:'4B',teachers:['a']},[0,1,2,3,4,5]);
@@ -81,15 +90,16 @@ test('bulk edit changes a group across disjoint slots without losing co teachers
   assert.equal(original.className,'4A, Band · Blue');
 });
 
-test('bulk fill creates only missing periods and respects teacher and class mats, recess and existing bookings',()=>{
+test('bulk fill may place on mats while preserving both markers, recess and existing bookings',()=>{
   const rows=placeRecess([lesson],['4A'],5,5);
   const first=suspendCards(rows,'class','4A',6,6,'Visit');
   const blocked=suspendCards(first,'teacher','a',7,7,'Course');
   const result=planBulkEdit(blocked,{teacher:'a',group:'4A',slots:[0,1,5,6,7,8],action:'update',
     values:{subject:'Art',group:'Blue'},create:true});
   assert.equal(result.changed,1);
-  assert.equal(result.created,2);
-  assert.deepEqual(result.rows.slice(-2).map(r=>r.periods),['0','8']);
+  assert.equal(result.created,4);
+  assert.deepEqual(result.rows.slice(-4).map(r=>r.periods),['0','6','7','8']);
+  assert.deepEqual(fillEmpty(blocked,{...lesson,teachers:['a']},[1,5,6,7]).slice(blocked.length).map(r=>r.periods),['6','7']);
   assert.equal(result.rows.at(-1).className,'4A · Blue');
   assert.equal(result.rows.filter(r=>r.mat).length,2);
   assert.deepEqual(result.rows.find(r=>r.id==='x').periods,'2,3');
@@ -119,4 +129,56 @@ test('Class controls do not match a TG named after a class, even after moving a 
   assert.ok(!('groupOnly' in moved[1]));
   const withRecess=placeRecess([group],['4B'],2,2);
   assert.throws(()=>moveCard(withRecess,group,2,null,drop('4B',2,'class')),/recess/);
+});
+
+test('A class change keeps each teaching group unless an officer replaces or clears it',()=>{
+  const grouped={...lesson,className:'4A · Blue'};
+  const replace=values=>planBulkEdit([grouped],{slots:[1],action:'update',values}).rows;
+  const [kept,changed]=replace({className:'4B'});
+  assert.equal(kept.className,'4A · Blue');
+  assert.equal(changed.className,'4B · Blue');
+  assert.equal(replace({className:'4B',group:''})[1].className,'4B');
+  assert.equal(replace({className:'4B · Red'})[1].className,'4B · Red');
+  const standalone={...lesson,groupOnly:true,className:'Blue'};
+  const converted=planBulkEdit([standalone],{teacher:'a',action:'update',values:{className:'4A'}}).rows[0];
+  assert.equal(converted.className,'4A · Blue');
+  assert.ok(!Object.hasOwn(converted,'groupOnly'));
+});
+
+test('Teacher fill assigns new classes only to empty periods and keeps existing group and co teachers',()=>{
+  const original={...lesson,periods:'2',className:'4A · Blue'};
+  const result=planBulkEdit([original],{teacher:'a',slots:[2,3],action:'update',
+    values:{subject:'Art',className:'4B'},create:true});
+  assert.deepEqual(result.rows[0],original);
+  assert.equal(result.unchanged,1);
+  assert.equal(result.changed,0);
+  assert.equal(result.created,1);
+  assert.equal(result.rows[1].className,'4B');
+  assert.equal(result.rows[1].periods,'3');
+  assert.deepEqual(result.rows[1].teachers,['a']);
+});
+
+test('A form mat covers each Classic class separator and alias without matching the group',()=>{
+  for (const label of ['4A/4B','4A;4B','P4A, 4B','Pri 4A,4B','Primary 4A,4B']) {
+    const card={...lesson,className:label+' · Blue/4C;4D'};
+    const result=suspendCards([card],'class','4A',2,2,'Visit');
+    assert.deepEqual(result.find(r=>r.pit)?.teachers,['a','b'],label);
+    assert.equal(result.find(r=>r.pit)?.className,card.className);
+    assert.equal(result.find(r=>r.id===lesson.id).periods,'1,3');
+    assert.equal(suspendCards([card],'class','4C',2,2,'Visit').some(r=>r.pit),false);
+    assert.equal(suspendCards([card],'class','4D',2,2,'Visit').some(r=>r.pit),false);
+  }
+});
+
+test('A teacher mat parks only the named teacher for the selected periods of a shared lesson',()=>{
+  const result=suspendCards([lesson],'teacher','b',2,2,'Visit');
+  const kept=result.filter(r=>!r.mat && !r.pit);
+  assert.deepEqual(kept.map(r=>[r.periods,r.teachers]),[['1,3',['a','b']],['2',['a']]]);
+  assert.deepEqual(result.find(r=>r.pit).teachers,['b']);
+  assert.equal(result.find(r=>r.pit).periods,'2');
+  assert.equal(new Set(result.map(r=>r.id)).size,result.length);
+  const all=suspendCards([lesson],'teacher','a',1,3,'Visit');
+  assert.deepEqual(all.find(r=>r.id===lesson.id).teachers,['b']);
+  assert.deepEqual(all.find(r=>r.pit).teachers,['a']);
+  assert.deepEqual(lesson.teachers,['a','b']);
 });

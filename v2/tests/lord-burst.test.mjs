@@ -9,6 +9,30 @@ const sample=async(t,options)=>{
 };
 const count=(f,table)=>f.sql.exec('SELECT count(*) n FROM '+table)[0].n;
 
+test('A zero turnaround cart requires an audited override without rewriting existing loans or inventory',async t=>{
+  const f=await sample(t,{live:1,spare:1});
+  const stored=()=>[
+    f.sql.exec('SELECT record FROM equipment_inventory WHERE id=?',f.carts[0].id)[0].record,
+    f.sql.exec('SELECT record FROM equipment_bookings WHERE id=?',f.existing[0].id)[0].record,
+  ];
+  const original=stored();
+  const adjacent={...f.command(0),from:'09:00',to:'09:30'};
+  const override={...adjacent,overrideReason:'Direct handover'};
+  for (const actor of [f.email,'fixture-power@gsps.edu.sg'])
+    await assert.rejects(f.save(0,override,actor),/buffer/);
+  await assert.rejects(f.save(0,adjacent,f.admin),/reason/);
+  assert.equal(count(f,'lord_requests'),0);
+  assert.equal(count(f,'lord_outbox'),1);
+  const accepted=await f.save(0,override,f.admin);
+  assert.equal(accepted.revision,1);
+  assert.equal(accepted.data.bookings.at(-1).bufferOverrideUsed,true);
+  assert.equal(accepted.data.bookings.at(-1).overrideReason,override.overrideReason);
+  assert.equal((await f.save(0,override,f.admin)).replayed,true);
+  assert.equal(count(f,'equipment_bookings'),2);
+  assert.equal(count(f,'equipment_events'),2);
+  assert.deepEqual(stored(),original);
+});
+
 test('A normal borrower reads only their history and current reservations. Other receipts and notes stay private.',async t=>{
   const f=await sample(t,{history:700,live:4});
   f.sql.exec("UPDATE equipment_bookings SET record=json_set(record,'$.unverifiedClosure',json('false')) WHERE status='Returned'");

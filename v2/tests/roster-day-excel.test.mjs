@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { patternSheets, reliefSheets, staplerSheets } from '../public/roster-day-excel.js';
+import legacy from '../../shared/roster-stapler.js';
+import { restorePlan } from '../public/roster-stapler-native.js';
 import { ascGuideHTML } from '../public/roster-asc-guide.js';
 const date='2027-01-04';
 const staff=[{id:'one',name:'ET',mobile:'PRIVATE'},{id:'two',name:'Music'}];
@@ -27,11 +29,66 @@ test('STAPLER exports each recess period for the class without assigning a teach
     {...lesson,pit:true,periods:'',subject:'Parked'},
     {...lesson,mat:'class',suspended:true,subject:'Private reason',teachers:[]}]});
   assert.deepEqual(plan.rows.slice(3),[3,5].map(p=>[date,p,'4A','Recess','','','Recess']));
-  assert.deepEqual(classes.rows.find(row=>row[1]==='4A'),[date,'4A','','','','Recess','','Recess']);
+  assert.deepEqual(classes.rows.find(row=>row[1]==='4A'),[date,'4A','','','','Recess','','Recess',...Array(11).fill('')]);
   assert.doesNotMatch(JSON.stringify(teachers),/Recess/);
   assert.doesNotMatch(JSON.stringify([plan,teachers,classes]),/Private reason|Parked/);
   for(const invalid of [{...lesson,teachers:[]},{...recess,teachers:['one']},{...recess,subject:'Art'}])
     assert.throws(()=>staplerSheets({date,staff,lessons:[invalid]}),/teacher|recess/i);
+});
+
+test('A restored Classic form room survives the STAPLER workbook without inventing a recess teacher or relief duty',()=>{
+  const periods=Array.from({length:17},(_,period)=>({period,startMinutes:420+30*period,endMinutes:450+30*period}));
+  const starts=periods.map(({period:p})=>String(7+Math.floor(p/2)).padStart(2,'0')+':'+(p%2?'30':'00'));
+  const cells=periods.map(()=>['','','','']);
+  cells[1]=['Music','4A','Hall',''];
+  const source=legacy.create({date,id:'base',periods,teachers:[{name:'ET',staffId:'one',cells}],
+    formClasses:[{id:'form',name:'4A',level:4,venue:'Room A'}],recesses:[{level:4,period:4}]});
+  const {lessons}=restorePlan(source,{date,staff,starts});
+  const recess=lessons.find(l=>l.recess);
+  assert.equal(recess.venue,'Room A');
+  const [plan,teachers,classes]=staplerSheets({date,staff,lessons,starts});
+  assert.deepEqual(plan.rows,[
+    [date,1,'4A','Music','Hall','ET','Active'],[date,4,'4A','Recess','Room A','','Recess'],
+  ]);
+  assert.equal(classes.rows[0][6],'Recess · Room A');
+  assert.ok(teachers.rows.every(row=>row[6]===''));
+  assert.doesNotMatch(JSON.stringify(teachers),/Recess|Room A|PRIVATE/);
+  const [daily,cover,forms]=reliefSheets({date,rows:[
+    {date,period:1,className:'4A',subject:'Music',venue:'Hall',absent:'ET',cover:'Alex',origin:'manual'},
+  ]});
+  assert.equal(daily.rows[0][4],'Hall');
+  assert.match(cover.rows[0][3],/Hall/);
+  assert.match(forms.rows[0][3],/Hall/);
+  assert.doesNotMatch(JSON.stringify([daily,cover,forms]),/Recess|Room A/);
+  for (const patch of [{teachers:['one']},{className:'4A, 4B'},{className:'4A/4B'},{className:'4A;4B'},{className:'4A · Blue'},{groupOnly:true},
+    {suspended:true},{subject:'Math'},{className:''},{periods:''},{venue:42},{venue:'Room\nA'},{venue:'x'.repeat(121)}])
+    assert.throws(()=>staplerSheets({date,staff,lessons:[{...recess,...patch}]}),/teacher|recess|period/i);
+});
+
+test('STAPLER splits only the class field, keeps catalogue rows and exports empty periods through P16',()=>{
+  const group='Blue/Green;4D';
+  const lessons=['4A/4B','4A;4B'].map((forms,i)=>({
+    ...lesson,className:forms+' · '+group,periods:String(i+1),
+  }));
+  const catalogue={customClasses:['4A','Band'],emptyClasses:['4C']};
+  const [plan,teachers,classes,groups]=staplerSheets({date,staff,lessons,...catalogue});
+  assert.deepEqual(plan.rows.map(r=>r[2]),lessons.map(l=>l.className));
+  assert.deepEqual(classes.rows.map(r=>r[1]),['4A','4B','4C','Band']);
+  for (const row of classes.rows.slice(0,2)) {
+    assert.deepEqual(row.slice(3,5),Array(2).fill('Math · ET · Hall · '+group));
+  }
+  for (const row of classes.rows.slice(2)) assert.deepEqual(row.slice(2),Array(17).fill(''));
+  assert.deepEqual(groups.rows.map(r=>r[1]),['4A/4B · '+group]);
+  for (const sheet of [teachers,classes,groups]) {
+    assert.equal(sheet.headers[18],'P16');
+    assert.ok(sheet.rows.every(r=>r.length===19 && r[18]===''));
+  }
+  const empty=staplerSheets({date,staff:[],lessons:[],...catalogue});
+  assert.deepEqual(empty[2].rows.map(r=>r[1]),['4A','4C','Band']);
+  assert.ok(empty[2].rows.every(r=>r.length===19));
+  const daily=reliefSheets({date,rows:[{...lessons[0],period:1,cover:'ET',origin:'manual'}]});
+  assert.deepEqual(daily[2].rows.map(r=>r[1]),['4A/4B']);
+  assert.equal(daily[2].headers.at(-1),'P1');
 });
 
 test('STAPLER keeps P0, team members, class and group, gaps and custom period boundaries',()=>{

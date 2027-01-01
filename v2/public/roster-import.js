@@ -1,4 +1,4 @@
-import { recessForms, recessFormKey, validateBaselineRecess } from './roster-rules.js';
+import { recessClassNames, recessForms, recessFormKey, validateBaselineRecess } from './roster-rules.js';
 import { validMembership } from './roster-membership.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
@@ -26,10 +26,8 @@ export function baselineForms(model) {
   const names=new Set();
   const weeks=model.layoutMode==='single-week' ? [model.single] : [model.odd,model.even];
   for (const week of weeks) for (const {cells} of week.blocks) for (const cell of cells)
-    for (const text of (cell[1] || '').split(/[\n,;\/]+/)) {
-      const name=text.trim();
-      if (name && name.length<=120 && !name.includes(' · ')) names.add(name);
-    }
+    for (const name of recessClassNames({className:cell[1]}))
+      if (name.length<=120) names.add(name);
   return recessForms({lessons:[...names].map(className=>({className}))})
     .filter(row=>row.key.length<=60)
     .map(({name,level,suffix})=>({name,level,suffix}));

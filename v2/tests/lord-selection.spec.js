@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { applyBooking } from '../server/lord-booking.mjs';
+import { view } from '../server/suite-equipment.mjs';
 
 const day = '2027-01-08';
 const user = { email: 'synthetic.teacher@gsps.edu.sg', role: 'user' };
@@ -8,22 +9,23 @@ const button = (root, name) => root.getByRole('button', { name, exact: true });
 const slot = (root, cart, period) => root.locator(`[data-slot="${cart}:${period}"]`);
 const clearCart = (page, name) => page.getByRole('button', { name: new RegExp('Clear selection.*' + name) });
 
-async function open(page, role = 'user', time) {
+async function open(page, role = 'user', time, bookings = [], buffer = 30) {
   const items = [
     ['a', 'Atlas', 21], ['a2', 'Atlas', 21], ['b', 'Birch', 14], ['c', 'Cedar', 60],
   ].map(([id, cart, capacity]) => ({
-    id, cart, capacity, name: 'Set ' + id, enabled: true, buffer: 30, deviceType: 'iPad',
+    id, cart, capacity, name: 'Set ' + id, enabled: true, buffer, deviceType: 'iPad',
   }));
-  const state = { user: {...user, role}, revision: 1, data: { items, bookings: [], events: [] } };
+  const state = { user: {...user, role}, revision: 1, data: { items, bookings, events: [] } };
+  const visible = () => ({ ...state, data: view(state.data, state.user, 'lord') });
   if (time) await page.clock.install({time: new Date(day + 'T' + time + '+08:00')});
   else await page.clock.setFixedTime(new Date(day + 'T07:30:00+08:00'));
-  await page.route('**/api/state', route => route.fulfill({ json: state }));
+  await page.route('**/api/state', route => route.fulfill({ json: visible() }));
   await page.route('**/api/save', route => {
     const { data } = route.request().postDataJSON();
     try {
       applyBooking(data, state.data, state.user, 'lord');
       state.revision++;
-      return route.fulfill({ json: state });
+      return route.fulfill({ json: visible() });
     } catch (error) {
       return route.fulfill({ status: 400, json: { error: error.message } });
     }
@@ -53,6 +55,50 @@ async function checkColours(cell, pending) {
     expect(text).toEqual([255, 255, 255]);
   }
 }
+
+test('LORD blocks anonymous reservations and buffers while keeping free carts available',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const other={id:'private1',owner:'other@gsps.edu.sg',date:day,from:'08:00',to:'08:30',
+    status:'Booked',name:'Atlas',items:[{id:'a2'}],notes:'Private fixture note'};
+  const data=await open(page,'user',null,[other,
+    {...other,id:'private2',name:'Birch',status:'Collected',items:[{id:'b'}]},
+    {...other,id:'private3',name:'Cedar',date:'2027-01-09',items:[{id:'c'}]},
+  ],0);
+  expect(errors).toEqual([]);
+  for (const cart of ['a','b']) {
+    for (const p of [1,2,3]) await expect(slot(page,cart,p)).toBeDisabled();
+    await expect(slot(page,cart,4)).toBeEnabled();
+  }
+  await expect(page.locator('body')).not.toContainText(other.owner);
+  await expect(page.locator('body')).not.toContainText(other.notes);
+  await details(page);
+  await slot(page,'c',2).click();
+  await slot(page,'c',2).click();
+  await button(page,'Confirm booking').click();
+  await expect.poll(()=>data.bookings.length).toBe(4);
+  expect(data.bookings.at(-1).name).toBe('Cedar');
+  expect(errors).toEqual([]);
+});
+
+test('Admin must explain an adjacent booking even on a legacy cart with zero turnaround',async ({page})=>{
+  const other={id:'earlier',owner:'other@gsps.edu.sg',date:day,from:'08:00',to:'08:30',
+    status:'Booked',name:'Atlas',items:[{id:'a2'}]};
+  const data=await open(page,'admin',null,[other],0);
+  await details(page);
+  await expect(slot(page,'a',2)).toBeDisabled();
+  await slot(page,'a',3).click();
+  await slot(page,'a',3).click();
+  const reason=field(page,'Administrator reason for shortening the turnaround buffer');
+  await expect(reason).toBeVisible();
+  await button(page,'Confirm booking').click();
+  expect(data.bookings).toHaveLength(1);
+  await reason.fill('Confirmed direct handover');
+  await button(page,'Confirm booking').click();
+  await expect.poll(()=>data.bookings.length).toBe(2);
+  expect(data.bookings[1]).toMatchObject({bufferOverrideUsed:true,overrideReason:'Confirmed direct handover'});
+  expect(data.items[0].buffer).toBe(0);
+});
 
 test('LORD distinguishes pending and completed periods, then saves two carts together', async ({page}) => {
   const data = await open(page);

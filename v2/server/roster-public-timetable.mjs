@@ -2,7 +2,8 @@ import { sourceWeeks } from './roster-baselines.mjs';
 import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
-import { display } from '../public/suite-roster-policy.js';
+import { contacts } from './wa-directory.mjs';
+import { display, periods } from '../public/suite-roster-policy.js';
 import { classNames, timetableGroup } from '../public/roster-membership.js';
 import { Problem } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
@@ -13,14 +14,14 @@ function checkDate(date) {
     throw new Problem('Choose a valid timetable date.');
 }
 
-function projection(day, { includeImportStaff = false } = {}) {
+function projection(day, { includeImportStaff = false, aliases = new Map() } = {}) {
   // Exclude planning records before collecting aliases. A parked card can
   // be the only reference to a teacher in a historical plan.
   const placed = day.lessons.filter(operationalLesson);
   // The administrator's weekly export keeps imported staff who have no lessons.
   // Public snapshots and filtered views keep just the aliases on visible cards.
   const used = new Set(includeImportStaff ? day.staff.map(p => p.id) : placed.flatMap(l => l.teachers));
-  const aliases = new Map(), staff = [];
+  const staff = [];
   const prefix = 'T' + day.date.replaceAll('-','') + '_';
   let serial = 0;
   for (const person of day.staff) {
@@ -42,6 +43,74 @@ function projection(day, { includeImportStaff = false } = {}) {
   return {date:day.date,staff,lessons};
 }
 
+// Names cannot prove account ownership. Keep the original alias links
+// separate from the school visible timetable, including after a release.
+function verifiedContacts(sql) {
+  const byEmail = new Map();
+  const tables = [...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contact_profiles','publications')")];
+  if (tables.length !== 2) return byEmail;
+  for (const row of contacts(sql)) {
+    const email = row.email?.trim().toLowerCase();
+    if (!email || !/^[^@\s]+@gsps\.edu\.sg$/.test(email)) continue;
+    byEmail.set(email, byEmail.has(email) ? null : row.id);
+  }
+  return byEmail;
+}
+
+function personalLinks(sql, publication, day, aliases, baseline, prior) {
+  const absent = new Map();
+  for (const row of day?.absences || []) {
+    if (!absent.has(row.staff)) absent.set(row.staff, new Set());
+    for (const n of periods(row.periods)) absent.get(row.staff).add(n);
+  }
+  const links = [];
+  if (prior) {
+    // A release may remove a published absence. It cannot publish unrelated
+    // changes to the draft timetable, accounts or absent periods.
+    for (const {staff,email,detail} of sql.exec(
+      'SELECT staff,email,detail FROM roster_personal_links WHERE publication=?', prior)) {
+      const link = JSON.parse(detail);
+      link.absent = link.absent.filter(n => absent.get(staff)?.has(n));
+      links.push([publication,staff,email,JSON.stringify(link)]);
+    }
+  } else {
+    const ids = new Set(day.staff.map(p => p.id));
+    for (const [email,staff] of verifiedContacts(sql)) {
+      if (!staff || !ids.has(staff)) continue;
+      links.push([publication,staff,email,JSON.stringify({
+        alias:aliases.get(staff), baseline:baseline.get(staff), absent:[...(absent.get(staff) || [])],
+      })]);
+    }
+  }
+  for (let i=0; i<links.length; i+=20) {
+    const batch = links.slice(i,i+20);
+    sql.exec('INSERT INTO roster_personal_links VALUES ' + batch.map(() => '(?,?,?,?)'), ...batch.flat());
+  }
+}
+
+function personalTimetable(sql,user,date,name) {
+  if (name !== undefined || !['admin','power','user'].includes(user.role))
+    throw new Problem('Open your own timetable without a teacher selection.',403);
+  const empty = {day:null};
+  const data = noticeRoster(sql,date,date,true);
+  const {day} = visibleDay(sql,date,data);
+  if (!day || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
+    return empty;
+  const staff = verifiedContacts(sql).get(user.email);
+  if (!staff) return empty;
+  const publication = data.archive.findLast(row => row.date === date).id;
+  const [saved] = sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
+    publication,staff,user.email);
+  if (!saved) return empty;
+  const {alias, baseline, absent} = JSON.parse(saved.detail);
+  const own = (source, id) => !id ? [] : source.lessons.filter(l => l.teachers.includes(id))
+    .map(({className,subject,venue,periods,suspended,groupOnly}) => ({
+      className,subject,venue,periods,suspended,...(groupOnly ? {groupOnly:true} : {}),
+    }));
+  return {publication, day:{date,absent,lessons:own(day,alias),
+    ...(day.baseline ? {baseline:own(day.baseline,baseline)} : {})}};
+}
+
 // Called after publication validation, inside the publication transaction.
 // Visibility changes alone cannot capture a later draft.
 export function saveTimetable(sql, previous, data, release = false) {
@@ -57,6 +126,9 @@ export function saveTimetable(sql, previous, data, release = false) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_public_timetables(
     publication TEXT NOT NULL, date TEXT NOT NULL, seq INTEGER NOT NULL, content TEXT NOT NULL,
     PRIMARY KEY(publication,seq))`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS roster_personal_links(
+    publication TEXT NOT NULL, staff TEXT NOT NULL, email TEXT NOT NULL, detail TEXT NOT NULL,
+    PRIMARY KEY(publication,staff))`);
   if (release) {
     // A release removes duties from a previous snapshot. The current draft
     // may have private changes to teachers, classes and rooms.
@@ -64,17 +136,20 @@ export function saveTimetable(sql, previous, data, release = false) {
     if (source) sql.exec(`INSERT INTO roster_public_timetables(publication,date,seq,content)
       SELECT ?,date,seq,content FROM roster_public_timetables WHERE publication=? AND date=?`,
       id,source.id,date);
+    if (source) personalLinks(sql,id,data.days?.[date],null,null,source.id);
     return;
   }
   const day = data.days?.[date];
   if (day?.date !== date || JSON.stringify(display(day)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
-  const snapshot = projection(day);
+  const aliases = new Map(), baseline = new Map();
+  const snapshot = projection(day,{aliases});
   if (day.staplerDate === date) {
     snapshot.staplerDate = date;
     const original = originalGrid(sql,date);
-    if (original) snapshot.baseline = projection(original);
+    if (original) snapshot.baseline = projection(original,{aliases:baseline});
   }
+  personalLinks(sql,id,day,aliases,baseline);
   const json = JSON.stringify(snapshot);
   // Bound every SQLite row and keep Unicode pairs within one chunk.
   for (let from = 0, seq = 0; from < json.length; seq++) {
@@ -113,6 +188,7 @@ function visibleDay(sql,date,data) {
 // Only administrators read the stored import. Other users see visible snapshots.
 export function teacherPattern(sql,user,date,name,type='teacher') {
   checkDate(date);
+  if (type === 'mine') return personalTimetable(sql,user,date,name);
   const directory = type==='directory', all = type==='all';
   const admin = user.role === 'admin';
   if (all && !admin) throw new Problem('Only an administrator can export all weekly timetables.',403);

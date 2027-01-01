@@ -215,7 +215,7 @@ test('teacher weeks use saved parity and never expose hidden rows', async t => {
 });
 
 test('an applied STAPLER day retains its original period for comparison', t => {
-  const {sql,save} = school(t);
+  const {sql,save,mine} = personalSchool(t);
   const day=draft();
   day.staplerDate=date;
   sql.exec('CREATE TABLE stapler_applied(day TEXT)');
@@ -223,11 +223,16 @@ test('an applied STAPLER day retains its original period for comparison', t => {
   sql.exec('CREATE TABLE stapler_chunks(day TEXT, version INTEGER, seq INTEGER, content TEXT)');
   sql.exec('INSERT INTO stapler_chunks VALUES(?,0,0,?)',date,JSON.stringify(day));
   day.lessons[0].subject='Special programme';
+  day.staff.reverse(); // The teacher's public alias differs between the two grids.
   save({},publish({},day));
   const result=teacherPattern(sql,{role:'staff'},date,'Name A');
   assert.equal(result.active,true);
   assert.equal(result.days[0].lessons[0].subject,'Math');
   assert.equal(publishedTimetable(sql,date).day.lessons[0].subject,'Special programme');
+  const own=mine().day;
+  assert.deepEqual(own.baseline.map(l=>l.subject),['Math']);
+  assert.deepEqual(own.lessons.map(l=>l.subject),['Special programme']);
+  assert.deepEqual(mine('b').day.lessons.map(l=>l.subject),['Special programme','Art']);
 });
 
 async function sparseWeeks(t, monday='4A · Red') {
@@ -424,4 +429,78 @@ test('A reused baseline grants staff only frozen target dates even if an origina
   assert.deepEqual(pattern('tg','5B · Blue').days,[]);
   assert.deepEqual(pattern('all',undefined,admin).days.map(day=>[day.week,day.lessons[0].subject]),
     [['odd','Science'],['even','Archive']]);
+});
+
+function personalSchool(t) {
+  const schoolState = school(t);
+  const {sql} = schoolState;
+  sql.exec('CREATE TABLE publications(data TEXT)');
+  sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  function contact(suffix,email,directoryStatus='Active') {
+    sql.exec('INSERT OR REPLACE INTO contact_profiles VALUES (?,?)','private_'+suffix,
+      JSON.stringify({email,directoryStatus,directoryName:'Same name'}));
+  }
+  contact('A','a@gsps.edu.sg');
+  contact('B','b@gsps.edu.sg');
+  contact('C','c@gsps.edu.sg','Inactive');
+  const mine = (who='a', role='user', name) =>
+    teacherPattern(sql,{role,email:who+'@gsps.edu.sg'},date,name,'mine');
+  return {...schoolState,contact,mine};
+}
+
+test('My timetable matches only an original active account and the exact visible snapshot, even for managers',t=>{
+  const {save,mine,contact,read}=personalSchool(t);
+  const day=draft();
+  const hidden=publish({},day,false);
+  save({},hidden);
+  for (const role of ['user','admin','power']) assert.deepEqual(mine('a',role),{day:null});
+  const visible=structuredClone(hidden);
+  visible.visibility[date]=true;
+  visible.days[date].lessons[0].subject='Private draft';
+  save(hidden,visible);
+  const own=mine();
+  assert.deepEqual(own,{publication:visible.archive[0].id,day:{date,absent:[1],lessons:[
+    {className:'4A',subject:'Math',venue:'Room',periods:'0-1',suspended:false},
+  ]}});
+  assert.doesNotMatch(JSON.stringify(own),/private|teacher|"name"|Art|TG 1|@|90000000/i);
+  assert.equal(mine('b').day.lessons.length,2);
+  assert.deepEqual(mine('b').day.absent,[]);
+  assert.deepEqual(mine('a','admin'),own);
+  for (const role of ['user','power','admin']) assert.throws(()=>mine('a',role,'Name B'),{status:403});
+  assert.deepEqual(mine('unmapped'),{day:null});
+  assert.deepEqual(mine('c'),{day:null});
+  contact('C','c@gsps.edu.sg');
+  assert.deepEqual(mine('c'),{day:null});
+  contact('D','A@gsps.edu.sg');
+  assert.deepEqual(mine(),{day:null});
+  contact('D','d@gsps.edu.sg');
+  contact('A','a@gsps.edu.sg','Inactive');
+  assert.deepEqual(mine(),{day:null});
+  contact('A','replacement@gsps.edu.sg');
+  assert.deepEqual(mine('replacement'),{day:null});
+  contact('D','a@gsps.edu.sg');
+  assert.deepEqual(mine(),{day:null});
+  assert.doesNotMatch(JSON.stringify(read()),/private|@|absent/i);
+});
+
+test('My timetable omits duplicate links at publication and carries only published lessons on release',t=>{
+  const {save,contact,mine,sql}=personalSchool(t);
+  const first=publish({},draft());
+  contact('D','a@gsps.edu.sg');
+  save({},first);
+  contact('D','d@gsps.edu.sg');
+  assert.deepEqual(mine(),{day:null});
+  const second=publish(first,draft());
+  save(first,second);
+  assert.deepEqual(mine().day.absent,[1]);
+  const released=structuredClone(second);
+  released.days[date].absences[0].periods='0';
+  released.days[date].lessons[0].subject='Private draft';
+  released.published[date]=[];
+  released.archive.push({date,id:crypto.randomUUID(),rows:[]});
+  save(second,released,true);
+  assert.deepEqual(mine().day.absent,[]);
+  assert.equal(mine().day.lessons[0].subject,'Math');
+  sql.exec('DROP TABLE roster_personal_links');
+  assert.deepEqual(mine(),{day:null});
 });

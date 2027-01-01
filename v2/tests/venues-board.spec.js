@@ -727,6 +727,17 @@ test('Roster occupancy follows date changes, weekly requests and the dashboard d
 });
 
 const reviewUrl = (id) => origin + '/v2/venues/?booking=' + id;
+test('A room restored by Deploy leaves the old label on the booking history and review link',async ({page})=>{
+  const {studio,read,other}=await fixture(page,'user',[],{deployed:true});
+  const booking={...other,room:studio.id,owner:person('user').email,
+    status:'Cancelled',roomLabel:'B1 · Former studio',timetableConflict:'baseline'};
+  read().bookings=[booking];
+  await page.goto(reviewUrl(booking.id));
+  await expect(page.locator('.booking-content')).toContainText(booking.roomLabel);
+  await button(page,'My bookings').click();
+  await expect(page.getByRole('row').filter({hasText:'Cancelled'})).toContainText(booking.roomLabel);
+});
+
 for (const source of ['baseline','suspended']) {
   test('Room dashboard distinguishes the ' + source + ' timetable in both views', async ({page}) => {
     await fixture(page,'user',[],{roster:true,source});
@@ -939,22 +950,57 @@ test('A confirmed booking shows a later Roster clash only to its holder, room ow
   expect(writes).toEqual([]);
 });
 
-test('Confirmed room warnings include linked space turnaround and disappear at the exact boundary',async ({page})=>{
+test('Pending and confirmed room warnings include linked space turnaround and stop at the exact boundary',async ({page})=>{
   const {studio,linked,read,other,as}=await fixture(page,'admin',[],{roster:true});
   linked.link=studio.id;
   other.room=linked.id;
   other.from='09:30';
   other.to='10:00';
   const warning=page.getByText('Timetable conflict',{exact:true});
-  for (const [buffer,status,expected] of [[10,'Confirmed',1],[0,'Confirmed',0],[10,'Cancelled',0],[10,'Pending',0]]) {
+  for (const [buffer,status,expected] of [[10,'Confirmed',1],[0,'Confirmed',0],[10,'Cancelled',0],[10,'Pending',1],[0,'Pending',0]]) {
     linked.buffer=buffer;
     other.status=status;
     await as('admin');
     await button(page,'All bookings').click();
     await expect(page.getByRole('row').filter({hasText:'Private meeting'})).toContainText(status);
     await expect(warning).toHaveCount(expected);
+    if (status === 'Pending') {
+      if (expected) await expect(button(page,'Approve')).toBeDisabled();
+      else await expect(button(page,'Approve')).toBeEnabled();
+      await expect(button(page,'Decline')).toBeEnabled();
+    }
     expect(read().bookings[0].status).toBe(status);
   }
+});
+
+test('A pending timetable clash blocks approval on the signed link and in Approvals without disclosing the request',async ({page})=>{
+  await page.setViewportSize({width:320,height:700});
+  const {studio,read,other,as}=await fixture(page,'power',[],{roster:true,studio:{special:true}});
+  Object.assign(other,{room:studio.id,status:'Pending'});
+  const writes=[];
+  page.on('request',req=>{if(req.url().endsWith('/api/save')) writes.push(req);});
+  await page.goto(reviewUrl(other.id));
+  const warning=page.getByText('Timetable conflict',{exact:true});
+  await expect(warning).toBeInViewport();
+  await expect(button(page,'Approve')).toBeDisabled();
+  await expect(button(page,'Decline')).toBeEnabled();
+  await button(page,'Approvals').click();
+  await expect(warning).toHaveCount(1);
+  await expect(button(page,'Approve')).toBeDisabled();
+  await button(page,'Decline').click();
+  await page.keyboard.press('Escape');
+  expect(read().bookings[0].status).toBe('Pending');
+  expect(writes).toEqual([]);
+  await page.goto(reviewUrl(other.id));
+  await as('user');
+  await expect(page.getByText('Booking unavailable')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('Private meeting');
+  await expect(warning).toHaveCount(0);
+  await as('power');
+  await button(page,'Decline').click();
+  await button(page.getByRole('dialog'),'Decline').click();
+  await expect.poll(()=>read().bookings[0].status).toBe('Declined');
+  expect(writes).toHaveLength(1);
 });
 
 test('An Admin can permanently remove disabled UAT18 while keeping its cancelled booking after Deploy publication', async ({page}) => {

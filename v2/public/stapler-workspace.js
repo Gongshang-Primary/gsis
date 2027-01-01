@@ -1,4 +1,4 @@
-import {classNames,classKey} from './roster-membership.js';
+import {recessClassNames,recessFormKey} from './roster-rules.js';
 import {button,el} from './ui.js';
 import {moveCard,moveRecess,placeRecess,resetRecess} from './stapler-board.js';
 import {cardPit} from './roster-stapler-cards.js';
@@ -15,8 +15,8 @@ function choose(d,title,choices) {
 export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
   const d=dialog(card ? 'Move recess' : 'Manage recess');
   const slots=Array.from({length:17},(_,n)=>[n,'P'+n]);
-  const names=[...new Set([...extraClasses,...rows.flatMap(classNames)])].sort();
-  const available=names.filter(name=>!rows.some(r=>r.recess && classKey(r)===classKey({className:name})));
+  const names=[...new Set([...extraClasses.flatMap(className=>recessClassNames({className})),...rows.flatMap(recessClassNames)])].sort();
+  const available=names.filter(name=>!rows.some(r=>r.recess && recessFormKey(r.className)===recessFormKey(name)));
   const markers=rows.filter(r=>r.recess);
   if (card) {
     const [start]=periods(card.periods);
@@ -61,7 +61,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
   d.show();
 }
 
-export function workspace(host,{compare,absences,rows,customClasses,names,view,edit,editCard,starts,grid}) {
+export function workspace(host,{editTools,compare,absences,rows,customClasses,names,view,edit,editCard,starts,grid}) {
   const board=el('section',null,'stapler-board'), panes=el('div',null,'stapler-panes');
   const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
   const pit=el('div',null,'stapler-bin');
@@ -85,15 +85,19 @@ export function workspace(host,{compare,absences,rows,customClasses,names,view,e
     expand.focus({preventScroll:true});
     if (!view.expanded) board.scrollIntoView({block:'nearest'});
   });
+  // Move the controls with the board. Saving and applying stay in the plan.
+  const planActions=editTools?.parentNode;
   function syncLayout() {
     board.classList.toggle('expanded',!!view.expanded);
     expand.textContent=view.expanded?'Return to plan':'Expand grids';
     expand.setAttribute('aria-pressed',String(!!view.expanded));
     if (view.expanded) {
+      if (editTools) expand.after(editTools);
       host.append(screen);
       screen.append(board);
       screen.showModal();
     } else if (screen.open) {
+      if (editTools) planActions.prepend(editTools);
       screen.close();
       host.append(board);
       screen.remove();
@@ -247,6 +251,7 @@ export function workspace(host,{compare,absences,rows,customClasses,names,view,e
     if (both && tab==='Teachers') divider(panes,view);
   }
   cardPit(pit,rows,names,editCard,edit,bind,view);
+  heightControl(board,panes,view);
   destination(pit,{axis:'pit'});
   pit.setAttribute('aria-label','Card Pit');
   select(null);
@@ -256,6 +261,7 @@ function divider(panes,view) {
   bar.tabIndex=0;
   bar.setAttribute('role','separator');
   bar.setAttribute('aria-label','Resize teacher and class grids');
+  bar.title='Drag left or right to scroll both timetables. Drag up or down to resize them.';
   bar.setAttribute('aria-valuemin','25');
   bar.setAttribute('aria-valuemax','75');
   panes.append(bar);
@@ -265,16 +271,61 @@ function divider(panes,view) {
     panes.style.gridTemplateRows='minmax(0,'+view.ratio+'fr) 18px minmax(0,'+(100-view.ratio)+'fr)';
   }
   resize(view.ratio??50);
-  bar.onpointerdown=e=>{if(e.button===0) bar.setPointerCapture(e.pointerId);};
-  bar.onpointermove=e=>{
-    if (!bar.hasPointerCapture(e.pointerId)) return;
-    const rect=panes.getBoundingClientRect();
-    resize((e.clientY-rect.top)*100/rect.height);
+  bar.onpointerdown=e=>{
+    if (e.button!==0 || !e.isPrimary) return;
+    bar.setPointerCapture(e.pointerId);
+    const ratio=view.ratio, left=panes.querySelector('.table-scroll').scrollLeft;
+    const height=panes.clientHeight-bar.clientHeight;
+    let axis;
+    bar.onpointermove=move=>{
+      if (!bar.hasPointerCapture(move.pointerId)) return;
+      const dx=move.clientX-e.clientX, dy=move.clientY-e.clientY;
+      if (!axis && Math.max(Math.abs(dx),Math.abs(dy))>5)
+        axis=Math.abs(dx)>Math.abs(dy) ? 'x' : 'y';
+      if (axis==='x') {
+        for (const box of panes.querySelectorAll('.table-scroll')) box.scrollLeft=left-dx;
+      } else if (axis==='y') resize(ratio+dy*100/height);
+    };
   };
+  bar.onlostpointercapture=()=>{bar.onpointermove=null;};
   bar.onkeydown=e=>{
     if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
     e.preventDefault();
     if (['ArrowUp','ArrowDown'].includes(e.key)) resize(view.ratio+(e.key==='ArrowUp'?-5:5));
     else panes.querySelector('.table-scroll').scrollLeft+=e.key==='ArrowLeft'?-110:110;
   };
+}
+
+function heightControl(board,panes,view) {
+  const bar=el('div',null,'stapler-divider stapler-size');
+  bar.tabIndex=0;
+  bar.setAttribute('role','separator');
+  bar.setAttribute('aria-label','Resize planner height');
+  bar.setAttribute('aria-valuemin','460');
+  bar.setAttribute('aria-valuemax','3000');
+  bar.title='Drag or use the up and down arrows to resize the planner.';
+  board.append(bar);
+  function resize(height) {
+    view.height=Math.max(460,Math.min(3000,Math.round(height)));
+    board.classList.add('resized');
+    board.style.setProperty('--planner-height',view.height+'px');
+    bar.setAttribute('aria-valuenow',view.height);
+  }
+  if (view.height) resize(view.height);
+  else bar.setAttribute('aria-valuenow',panes.offsetHeight);
+  bar.onkeydown=e=>{
+    if (e.key!=='ArrowUp' && e.key!=='ArrowDown') return;
+    e.preventDefault();
+    resize(panes.offsetHeight+(e.key==='ArrowDown'?100:-100));
+    bar.scrollIntoView({block:'nearest'});
+  };
+  bar.onpointerdown=e=>{
+    if (e.button!==0 || !e.isPrimary) return;
+    bar.setPointerCapture(e.pointerId);
+    const start=panes.offsetHeight-e.pageY;
+    bar.onpointermove=move=>{
+      if (bar.hasPointerCapture(move.pointerId)) resize(start+move.pageY);
+    };
+  };
+  bar.onlostpointercapture=()=>{bar.onpointermove=null;};
 }

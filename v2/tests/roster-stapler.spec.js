@@ -875,3 +875,116 @@ test('Editing a TG without a class keeps the group off the class grid through sa
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Expanded grids keep editing controls, collapsed Card Pit and independent filters across undo',async ({page})=>{
+  const model=school();
+  try {
+    await page.setViewportSize({width:1220,height:820});
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await editor.click('Expand grids');
+    const screen=page.getByRole('dialog',{name:'Expanded timetables'});
+    const pane=screen.locator('.stapler-panes');
+    const pit=screen.locator('.stapler-pit');
+    const width=(await pane.boundingBox()).width;
+    await pit.locator('summary').click();
+    await expect.poll(async()=>(await pane.boundingBox()).width).toBeGreaterThan(width+100);
+    await screen.getByRole('searchbox',{name:'Find a teacher'}).fill('Alex');
+    const lesson=screen.getByRole('table',{name:'Teachers timetable'}).getByRole('button',{name:/Math/});
+    await lesson.dragTo(pit.locator('summary'));
+    await expect(pit.locator('summary')).toHaveText('Card Pit (1)');
+    await expect(pit).toHaveJSProperty('open',false);
+    await editor.click('Undo');
+    await expect(lesson).toBeVisible();
+    await expect(screen.getByRole('searchbox',{name:'Find a teacher'})).toHaveValue('Alex');
+    await expect(screen.getByRole('searchbox',{name:'Find a class'})).toHaveValue('');
+    await editor.click('Redo');
+    await expect(pit.locator('summary')).toHaveText('Card Pit (1)');
+    await pit.locator('summary').click();
+    await expect(pit.getByRole('button',{name:/Math/})).toBeVisible();
+    await editor.click('Manage recess');
+    const breaks=page.getByRole('dialog',{name:'Manage recess'});
+    await expect(breaks).toBeVisible();
+    await breaks.getByRole('button',{name:'Cancel'}).click();
+    await expect(screen).toBeVisible();
+    await editor.click('Return to plan');
+    await expect(page.getByRole('button',{name:'Undo',exact:true})).toHaveCount(1);
+    await editor.click('Undo');
+    await expect(page.locator('.stapler-pit summary')).toHaveText('Card Pit (0)');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Divider scrolls both grids horizontally and the bottom handle retains workspace height',async ({page})=>{
+  const model=school();
+  try {
+    await page.setViewportSize({width:1220,height:820});
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const bar=page.getByRole('separator',{name:/Resize teacher/});
+    await bar.scrollIntoViewIfNeeded();
+    const rect=await bar.boundingBox();
+    const x=rect.x+rect.width/2, y=rect.y+rect.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x-135,y+4,{steps:5});
+    await page.mouse.up();
+    const offsets=()=>page.locator('.stapler-pane .table-scroll').evaluateAll(els=>els.map(e=>e.scrollLeft));
+    await expect.poll(offsets).toEqual([135,135]);
+    await expect(bar).toHaveAttribute('aria-valuenow','50');
+    const size=page.getByRole('separator',{name:'Resize planner height'});
+    const height=async()=>Math.round((await page.locator('.stapler-panes').boundingBox()).height);
+    const start=await height();
+    await size.press('ArrowDown');
+    expect(await height()).toBe(start+100);
+    await editor.click('Teachers');
+    expect(await height()).toBe(start+100);
+    await editor.click('Both');
+    await expect.poll(offsets).toEqual([135,135]);
+    await size.press('ArrowUp');
+    expect(await height()).toBe(start);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Shared lesson keeps its second teacher and both classes when one teacher is suspended',async({page})=>{
+  const model=school([{id:'music',periods:'2',subject:'Music',venue:'Hall',
+    teachers:['private_Alex','private_Beta'],className:'4A/4B · Blue;4D'}]);
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const cell=name=>page.getByRole('cell',{name:name+' P2',exact:true});
+    await expect(cell('4B')).toContainText('Alex, Beta');
+    await expect(cell('4D')).toHaveCount(0);
+    await editor.click('Suspend teacher or class');
+    const d=page.getByRole('dialog',{name:'Suspend teacher or class'});
+    await d.getByRole('combobox',{name:'Name',exact:true}).selectOption({label:'Alex'});
+    await d.getByLabel('From period').selectOption('2');
+    await d.getByLabel('Through period').selectOption('2');
+    await d.getByLabel('Reason').fill('Visit');
+    await editor.accept('Suspend in draft');
+    await expect(cell('Alex')).toContainText('Visit');
+    await expect(cell('Beta')).toContainText('Music');
+    for (const name of ['4A','4B']) {
+      await expect(cell(name)).toContainText('Beta · Blue;4D');
+      await expect(cell(name)).not.toContainText('Alex');
+    }
+    await expect(page.locator('.stapler-pit [data-card]')).toContainText('Alex');
+    await editor.click('Undo');
+    await expect(cell('4B')).toContainText('Alex, Beta');
+    await editor.click('Redo');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.lessons.filter(r=>r.subject==='Music').map(r=>r.teachers.length)).toEqual([1,1]);
+    expect(model.read().days[date].lessons[1].teachers).toHaveLength(2);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

@@ -1,6 +1,6 @@
 import { slotFor } from '../public/calendar-schedule.js';
 import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
-import { defaultTags, snapshot, systemRules } from '../public/suite-calendar-policy.js';
+import { defaultTags, snapshot, systemRules, validateCategories } from '../public/suite-calendar-policy.js';
 import { editOccurrences, seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
 
@@ -197,11 +197,7 @@ function validateSeries(year, events) {
 function validateYear(year, entry, prior) {
   check(/^20\d\d$/.test(year), 'Choose a valid year.');
   const { events, terms, lanes } = entry;
-  check(Array.isArray(lanes) && lanes.length && lanes.length <= 50, 'Enter 1 to 50 categories.');
-  check(
-    new Set(lanes.map((l) => text(l, 48).trim().toLowerCase())).size === lanes.length,
-    'Use distinct categories.',
-  );
+  validateCategories(lanes);
   validateLaneSchedule(entry);
   const split = validateShifts(lanes, entry.shifts);
   const checkTag = validateGlossary(entry.glossary, prior?.glossary);
@@ -448,6 +444,9 @@ export function apply(next, previous = {}, user) {
     };
     for (const key of ['lane', 'audience', 'parentText', 'parentDetails', 'description', 'hidden'])
       if (cmd[key] !== undefined) request[key] = cmd[key];
+    // Older clients may omit the choice. For staff, a missing year and a
+    // withheld year must have the same default and the same response.
+    if (cmd.hidden === undefined) request.hidden = !(editor ? source?.published : published);
     if (published) {
       for (const key of ['tag', 'shift']) if (cmd[key] !== undefined) request[key] = cmd[key];
     }
@@ -487,7 +486,10 @@ export function apply(next, previous = {}, user) {
   const year = request.start.slice(0, 4);
   const entry = result.years?.[year];
   check(entry, 'Create calendar year ' + year + ' before accepting this event.');
-  const additions = proposedEvents(year, request, cmd);
+  // Keep older requests intact. The review dialog shows this same default
+  // for requests that predate the visibility field.
+  const reviewed = request.hidden === undefined ? { ...request, hidden: !entry.published } : request;
+  const additions = proposedEvents(year, reviewed, cmd);
   for (const event of additions) {
     event.createdBy = request.by;
     if (user.email) event.lastEditedBy = user.email;

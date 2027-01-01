@@ -458,12 +458,15 @@ export function mount(root, ctx) {
     );
     refreshDialog();
   }
-  function bookingSummary(b) {
+  function bookingRoomLabel(b) {
     const r = room(b.room);
+    return b.roomLabel || (r ? roomLabel(r) : 'Deleted venue');
+  }
+  function bookingSummary(b) {
     const details = el('div', null, 'booking-content');
     details.style.overflowWrap = 'anywhere';
     details.append(
-      el('strong', r ? roomLabel(r) : b.roomLabel || 'Deleted venue'),
+      el('strong', bookingRoomLabel(b)),
       el('p', b.date + ' · ' + periodRange(b) + ' · ' + statusLabel(b)),
     );
     if (b.owner) details.append(el('p', 'Booked for ' + b.owner));
@@ -802,14 +805,15 @@ export function mount(root, ctx) {
   let dashboardSearch = '',
     through = '',
     history = false;
-  // A timetable can change after confirmation. Report clashes on the loaded
+  // A timetable can change after a request. Report clashes on the loaded
   // snapshot without mutating the booking or annotating anonymous occupancy.
   const clashLabel = 'Timetable conflict';
   const clashBadge = () => el('span',clashLabel,'badge timetable-conflict');
+  const approvalBlocked = 'A lesson overlaps this room, a linked space or the turnaround time. Arrange another time before approval.';
   function conflictCheck() {
     let cachedDate, slots;
     return b => {
-      if (b.kind !== 'Booking' || b.status !== 'Confirmed') return false;
+      if (b.kind !== 'Booking' || !active(b)) return false;
       const r = room(b.room);
       if (!r || !(b.owner === ctx.user.email || canApprove(r))) return false;
       if (cachedDate !== b.date) {
@@ -955,7 +959,18 @@ export function mount(root, ctx) {
     url.searchParams.delete('booking');
     window.history.replaceState(window.history.state, '', url);
   }
-  function review(dates) {
+  function approvalButtons(b, conflict) {
+    const r = room(b.room);
+    if (b.status !== 'Pending' || !canApprove(r)) return [];
+    const approve = r?.enabled && button('Approve', () => decide(b, 'Confirmed'), 'primary');
+    if (approve && conflict(b)) {
+      approve.disabled = true;
+      approve.title = approvalBlocked;
+      approve.setAttribute('aria-description', approvalBlocked);
+    }
+    return [approve, button('Decline', () => decide(b, 'Declined'))];
+  }
+  function review(dates, conflict) {
     const id = links[0];
     const valid = links.length === 1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
     const b = valid && dates.find((entry) => entry.id === id && entry.kind === 'Booking');
@@ -981,13 +996,8 @@ export function mount(root, ctx) {
     tab = pending ? 'Approvals' : 'My bookings';
     const heading = el('h2', pending ? 'Review booking' : 'Your booking');
     card.append(heading, bookingSummary(b));
-    if (pending)
-      card.append(
-        actions(
-          button('Approve', () => decide(b, 'Confirmed'), 'primary'),
-          button('Decline', () => decide(b, 'Declined')),
-        ),
-      );
+    if (b.status === 'Pending' && conflict(b)) card.append(clashBadge(), el('p', approvalBlocked));
+    if (pending) card.append(actions(...approvalButtons(b, conflict)));
     return card;
   }
   function draw() {
@@ -999,9 +1009,9 @@ export function mount(root, ctx) {
     const allRooms = rooms();
     const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
     register = new Map(allRooms.map((r) => [r.id, r]));
-    const schedule = dates.filter((b) => room(b.room));
+    const schedule = dates.filter((b) => !b.roomLabel && room(b.room));
     const conflict = conflictCheck();
-    const linkedView = reviewing ? review(dates) : null;
+    const linkedView = reviewing ? review(dates, conflict) : null;
     const tabs = [
       'Book a venue',
       'My bookings',
@@ -1286,12 +1296,7 @@ export function mount(root, ctx) {
         cell.append(clashBadge());
         return cell;
       }],
-      [
-        'room',
-        'Venue',
-        null,
-        (b) => (room(b.room) ? roomLabel(room(b.room)) : b.roomLabel || 'Deleted venue'),
-      ],
+      ['room', 'Venue', null, bookingRoomLabel],
       ['from', 'From', null, (b) => display('from', b.from)],
       ['to', 'To', null, (b) => display('to', b.to)],
       ['status', 'Status', null, statusLabel],
@@ -1304,11 +1309,9 @@ export function mount(root, ctx) {
         'Actions',
         (b) => {
           if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
-          const pending = canApprove(room(b.room)) && b.status === 'Pending';
           const editable = admin || b.owner === ctx.user.email;
           return actions(
-            pending && room(b.room)?.enabled && button('Approve', () => decide(b, 'Confirmed'), 'primary'),
-            pending && button('Decline', () => decide(b, 'Declined')),
+            ...approvalButtons(b, conflict),
             editable && button('Amend', () => editBooking(null, b, b.kind)),
             editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
             editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),

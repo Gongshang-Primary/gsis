@@ -504,3 +504,66 @@ test('Draft attribution is server owned, preserves legacy unknowns and stays pri
   for (const projection of [published.years[2027].published, view(published, user), view(published, { role: 'parent-cal' })])
     assert.doesNotMatch(JSON.stringify(projection), /createdBy|lastEditedBy|example\.test/);
 });
+
+test('A missing, unpublished or withheld year gives staff the same private default without exposing the draft',()=>{
+  const author={role:'user',email:'author@example.test'};
+  const proposal={action:'submit',start:'2027-01-04',end:'2027-01-04',
+    from:'',to:'',venue:'',title:'Suggestion',lane:'Day'};
+  const working={years:{2027:{events:[],terms:[],lanes:['Private category']}}};
+  const visible=apply({publishYear:'2027',visible:true},working,admin);
+  const withheld=apply({publishYear:'2027',visible:false},visible,admin);
+  for (const state of [{},working,withheld]) {
+    const pending=apply({eventRequest:proposal},state,author);
+    const projected=view(pending,author);
+    assert.deepEqual(projected.years,{});
+    assert.equal(projected.requests[0].hidden,true);
+    assert.doesNotMatch(JSON.stringify(projected),/Private category/);
+  }
+  const after=apply({eventRequest:{...proposal,lane:'Private category'}},visible,author);
+  assert.equal(after.requests[0].hidden,false);
+  const reviewer={role:'power',email:'editor@example.test'};
+  for (const [year,hidden] of [[working,true],[visible,false],[withheld,false]]) {
+    const response=apply({eventRequest:{...proposal,lane:'Private category'}},year,reviewer);
+    assert.equal(response.requests[0].hidden,hidden);
+    assert.deepEqual(response.years,year.years);
+  }
+});
+
+test('Publication honours the explicit or default proposal visibility without bypassing review',()=>{
+  const author={role:'user',email:'author@example.test'};
+  const reviewer={role:'power',email:'editor@example.test'};
+  const proposal={action:'submit',start:'2027-01-04',end:'2027-01-04',
+    from:'',to:'',venue:'',title:'Proposal',lane:'Day',
+    recurrence:{start:'2027-01-04',frequency:'weekly',interval:1,count:2}};
+  const initial={years:{2027:{lanes:['Day'],terms:[],events:[]}}};
+  for (const published of [false,true]) for (const choice of [undefined,false,true]) {
+    const source=published ? apply({publishYear:'2027',visible:true},initial,admin) : initial;
+    const expected=choice ?? !published;
+    const pending=apply({eventRequest:{...proposal,hidden:choice}},source,author);
+    assert.equal(pending.requests[0].hidden,expected);
+    assert.deepEqual(pending.years,source.years);
+    const decision={eventRequest:{action:'accept',id:pending.requests[0].id,hidden:!expected}};
+    assert.throws(()=>apply(decision,pending,author),/editor/);
+    const approved=apply(decision,pending,reviewer);
+    assert.deepEqual(approved.years[2027].events.map(row=>row.hidden),[expected,expected]);
+    assert.deepEqual(approved.years[2027].published,source.years[2027].published);
+    assert.equal(view(approved,author).years[2027]?.events.length ?? 0,0);
+    const released=apply({publishYear:'2027',visible:true},approved,reviewer);
+    assert.equal(view(released,author).years[2027].events.length,expected ? 0 : 2);
+  }
+});
+
+test('Legacy requests without a recorded choice use the reviewed draft default and leave their submission intact',()=>{
+  const state=create(), previous={id:crypto.randomUUID(),status:'Pending',by:'author@example.test',
+    start:'2027-01-04',end:'2027-01-04',from:'',to:'',venue:'',title:'Earlier suggestion'};
+  state.requests=[previous];
+  const decision={eventRequest:{action:'accept',id:previous.id,lane:'Assembly'}};
+  const approved=apply(decision,state,power);
+  assert.equal(approved.years[2027].events.at(-1).hidden,true);
+  assert.equal(Object.hasOwn(approved.requests[0],'hidden'),false);
+  assert.equal(previous.status,'Pending');
+  const published=apply({publishYear:'2027',visible:true},state,admin);
+  const later=apply(decision,published,power);
+  assert.equal(later.years[2027].events.at(-1).hidden,false);
+  assert.equal(Object.hasOwn(later.requests[0],'hidden'),false);
+});

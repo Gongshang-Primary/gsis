@@ -294,7 +294,9 @@ test('confirmation preserves combination and free proposals for specific decisio
   assert.equal(request.status,'pending');
   assert.equal(sent.exchange[date].proposals[1].outcome,'pending');
   assert.throws(()=>act(actor,'requestProposal',review[1].id),/available/);
-  act(user('peer'),'decline',request.id);
+  act(user('peer'),'decline',request.id,{reason:'Private reply'});
+  assert.equal(state(actor).exchange[date].requests[0].reason,'Private reply');
+  assert.doesNotMatch(JSON.stringify(state(user('duty'))),/Private reply/);
   assert.equal(state(actor).exchange[date].proposals[1].outcome,'declined');
   assert.equal(readRoster(sql).exchange.requests.length,1);
   assert.equal(readRoster(sql).days[date].assignments.length,0);
@@ -566,4 +568,19 @@ test('SMC cannot combine into a duty, including after the proposed class has cha
   day.assignments=[{demandId:'one_2:teacher',staffId:'peer',origin:'smc',charge:0,overrideReason:'Supervise together'}];
   assert.throws(()=>suite.run('roster','save',admin,{expectedActor:admin.email,revision:current.revision,data}),/combine/i);
   assert.equal(readRoster(sql).days[date].assignments.length,0);
+});
+
+test('a teaching group label alone is not a class for Combine',t=>{
+  const {sql,data,day}=fixture(t);
+  for (const subject of ['', 'Art']) {
+    Object.assign(day.lessons[1],{subject,className:'CL1',groupOnly:true});
+    writeRoster(sql,data);
+    const review=arrangementPreview(sql,user('teacher'),report);
+    const peer=review.colleagues.find(c=>c.id==='peer');
+    const choose=()=>checkPlan(review,[{period:2,lessonId:'one',staffId:'peer',combine:true,
+      combineDetails:combinationDetails(peer,2)}]);
+    assert.deepEqual(peer.combine,subject ? [2] : []);
+    if (subject) assert.doesNotThrow(choose);
+    else assert.throws(choose,{status:409});
+  }
 });

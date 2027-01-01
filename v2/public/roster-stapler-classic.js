@@ -161,7 +161,7 @@ export function classicMarkerIssue(lessons) {
     const teacher=row.mat==='teacher';
     if (row.groupOnly || (teacher ? row.teachers?.length!==1 || row.className :
         row.mat!=='class' || !text(row.className) || row.className!==row.className.trim() ||
-        row.className.includes(',') || row.className.includes(' · ')))
+        /[,;/]/.test(row.className) || row.className.includes(' · ')))
       return problem('for groups or multiple classes. Use one whole class or teacher per marker');
     let span;
     try { span=parsePeriods(row.periods,false); }

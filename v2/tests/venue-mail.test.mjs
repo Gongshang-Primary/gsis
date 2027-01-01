@@ -135,8 +135,8 @@ for (const retain of [true,false]) {
   });
 }
 
-for (const source of ['baseline','suspended']) {
-  test('A retired room retains its queued ' + source + ' cancellation email exactly once', async t => {
+for (const source of ['baseline','suspended']) for (const restored of [false,true]) {
+  test('A ' + (restored?'restored':'retired') + ' room retains its queued ' + source + ' cancellation email exactly once', async t => {
     const {claim,sql,data}=fixture(t);
     const b=data.bookings[0];
     Object.assign(b,{id:crypto.randomUUID(),status:'Confirmed'});
@@ -147,6 +147,7 @@ for (const source of ['baseline','suspended']) {
     const next={rooms:[],bookings:structuredClone(data.bookings)};
     validate(next,data,{role:'admin'});
     changeNotices(sql,'venues',next,data,owner,3,Date.now(),env);
+    if (restored) next.rooms=[{...data.rooms[0],name:'New room'}];
     sql.exec('UPDATE suite_documents SET data=?',JSON.stringify(next));
     const job=await claim();
     assert.equal(job?.to,b.owner);

@@ -1,5 +1,5 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
-import { classNames, membership, timetableGroup } from './roster-membership.js';
+import { classNames, membership, plannerClassNames, timetableGroup, validMembership } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
 import { periodTime } from './roster-period-time.js';
@@ -32,7 +32,7 @@ const displayLabel = row => row.groupOnly ? 'TG '+row.className : row.className;
 
 // Keep one charged duty while projecting it into each linked class and TG.
 // Only explicit groups gain a separate sheet. Old single labels stay unchanged.
-function projectMembership(classes,groups,row,p,details) {
+function projectMembership(classes,groups,row,p,details,namesFor=classNames) {
   const linked=new Map(), labels=new Map();
   function add(map,key,value) {
     if (!map.has(key)) map.set(key,new Set());
@@ -40,7 +40,7 @@ function projectMembership(classes,groups,row,p,details) {
   }
   for (const member of row.members || [row]) {
     const [base,group]=membership(member);
-    for (const name of classNames(member)) add(linked,name,group);
+    for (const name of namesFor(member)) add(linked,name,group);
     const scoped=timetableGroup({...member,subject:member.subject ?? row.subject});
     if (scoped) add(labels,scoped,base);
   }
@@ -53,18 +53,22 @@ function classGrids(date,classes,groups,last,times) {
   return sheets;
 }
 
-export function staplerSheets({date,staff,lessons,starts}) {
+export function staplerSheets({date,staff,lessons,starts,customClasses=[],emptyClasses=[]}) {
   checkDate(date,lessons);
   const names=new Map(staff.map(({id,name})=>[id,name]));
   const teachers=new Map(staff.map(({name})=>[name,new Map()]));
-  const classes=new Map(), groups=new Map(), rows=[];
-  let last=0;
+  const classes=new Map([...customClasses,...emptyClasses].map(name=>[name,new Map()]));
+  const groups=new Map(), rows=[];
+  let last=16;
   for(const l of lessons) {
     if (l.pit || l.mat) continue;
     const people=l.teachers.map(id=>names.get(id));
     if (l.recess===true) {
-      if (people.length || !l.className?.trim() || l.subject!=='Recess' || l.suspended || l.venue)
-        throw Error('Check the recess class and periods.');
+      // Classic uses the form room for an unstaffed class recess.
+      const room=l.venue===undefined ? '' : l.venue;
+      if (people.length || !validMembership(l) || plannerClassNames(l).length!==1 || l.subject!=='Recess' || l.suspended ||
+          typeof room!=='string' || room.length>120 || (room && !room.trim()) || /[\x00-\x1f]/.test(room))
+        throw Error('Check the recess class, room and periods.');
     } else if(!people.length || people.some(name=>!name)) throw Error('Check the teacher for each lesson.');
     const team=people.join(', ');
     const flag=l.suspended?'Suspended':'';
@@ -73,7 +77,7 @@ export function staplerSheets({date,staff,lessons,starts}) {
       rows.push([date,p,displayLabel(l),l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
       for (const name of people)
         cell(teachers,name,p,words(flag,displayLabel(l),l.subject,l.venue));
-      projectMembership(classes,groups,l,p,words(flag,l.subject,team,l.venue));
+      projectMembership(classes,groups,l,p,words(flag,l.subject,team,l.venue),plannerClassNames);
     }
   }
   const times=starts && Array.from({length:last+1},(_,p)=>{

@@ -275,7 +275,7 @@ export function snapshot(day, runId = 'preview') {
 // A timetabled activity may have a subject and venue but no class name.
 // Keep V2's reserved subject families and exclude duty labels in any order.
 export function combinableLesson(lesson) {
-  return !!lesson && !lesson.suspended && !!(lesson.subject?.trim() || lesson.className?.trim()) &&
+  return !!lesson && !lesson.suspended && !!(lesson.subject?.trim() || classNames(lesson).length) &&
     !/duty/i.test(lesson.subject) && !matches(lesson.subject, ['BLK*','BLOCK','PD*','IMP']);
 }
 

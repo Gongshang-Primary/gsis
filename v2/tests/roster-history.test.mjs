@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import ExcelJS from 'exceljs';
+import { classic, date, workbook } from './classic-history-fixture.mjs';
+import { historyJson, compareHistory } from '../public/roster-history.js';
+import { readHistorySheet } from '../public/roster-history-workbook.js';
+import { summariseRange } from '../public/roster-stats.js';
+import { openingSource, openingProposal, openingHeader } from '../public/roster-opening-source.js';
+import { openingReview, openingChanges } from '../public/roster-tools.js';
+
+const staff=[{name:'Example A',id:'T',quota:'7',group:'EO'},{name:'Example B',id:'B'}];
+const proposalRow={staffId:'T',name:'Example A',cumulativeDone:0,cumulativeQuota:10,asOfDate:'2026-10-29',year:'2026'};
+const proposal={ok:true,data:{proposed:true,archive:{readOnly:true,throughDate:'2026-10-29',id:'archive'},rows:[proposalRow]}};
+
+test('Opening files require a dated source. Manual paste labels missing cutoffs.',()=>{
+  const parse=s=>openingSource(s,date,true);
+  assert.match(openingSource('Example A,3,0',date).caption,/Manual entry.*Cutoff not supplied/);
+  assert.throws(()=>parse('Example A,3,0'),/through/);
+  assert.throws(()=>parse('Teacher,Quota,Completed\nExample A,3,0,2026-10-29'),/headings/);
+  assert.throws(()=>parse('"Example A"other,3,0,2026-10-29'),/quotes/);
+  const csv=openingHeader.join(',')+'\nExample A,3,0,';
+  assert.throws(()=>openingSource(csv,date),/through/);
+  assert.throws(()=>parse(csv+'2026-10-28'),/through/);
+  const result=parse(csv+'2026-10-29');
+  assert.match(result.caption,/Matched by name only/);
+  for (const bad of [{active:false},{group:'Excluded'},{group:'Daily ad hoc'}])
+    assert.equal(openingReview([{...staff[0],...bad}],result.matrix).accepted.length,0);
+});
+
+test('Archive proposals need explicit matching cutoff, year, identity and complete amounts',()=>{
+  const parse=data=>openingProposal(JSON.stringify(data),date).matrix;
+  const matrix=parse(proposal);
+  assert.deepEqual(openingReview(staff,matrix).missing,[staff[1]]);
+  assert.deepEqual(openingChanges(staff,matrix).map(e=>[e.field,e.value]),[['given','0'],['entitlement','10']]);
+  assert.throws(()=>openingChanges([{...staff[0],id:'different'}],matrix),/ID changed/);
+  assert.equal(staff[0].quota,'7');
+  const source=proposal.data;
+  for (const bad of [{proposed:false},{archive:{...source.archive,throughDate:date}},
+    {archive:{...source.archive,readOnly:false}},{rows:[proposalRow,proposalRow]},
+    ...[{year:'2025'},{staffId:''},{asOfDate:date},{cumulativeQuota:null},{cumulativeDone:0.5}].map(patch=>
+      ({rows:[{...proposalRow,...patch}]}))]) assert.throws(()=>parse({ok:true,data:{...source,...bad}}));
+  assert.throws(()=>parse(classic().payload));
+});
+
+async function sheet(type,filtered) {
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.load(await workbook(type,filtered));
+  return book;
+}
+test('Original Classic workbook reports preserve separate weekly and fairness figures',async()=>{
+  for (const type of ['daily','matrix']) {
+    const {days}=readHistorySheet(await sheet(type));
+    assert.equal(days.length,1);
+    assert.equal(days[0].relief,1);
+    assert.equal(days[0].combined,1);
+  }
+  const weekly=readHistorySheet(await sheet('weekly'));
+  assert.deepEqual(weekly.weeks,[{week:'2026-10-26',end:'2026-11-01',periods:3}]);
+  assert.equal(weekly.days.length,0);
+  const annual=readHistorySheet(await sheet('rPercent'));
+  assert.equal(annual.ranking[0].basis,'Annual');
+  assert.equal(annual.days.length,0);
+  const incorrect=await sheet('rPercent');
+  incorrect.worksheets[0].getCell('D2').value=9;
+  assert.throws(()=>readHistorySheet(incorrect),/annual percentage/);
+  const repeated=await sheet('matrix');
+  repeated.worksheets[0].getCell('A3').value=repeated.worksheets[0].getCell('A2').value;
+  assert.throws(()=>readHistorySheet(repeated),/repeated names/);
+});
+test('Filtered exports, private reports, formulas and inconsistent totals are rejected',async()=>{
+  const filtered=await sheet('matrix',true), privateReport=await sheet('absenceSummary');
+  assert.throws(()=>readHistorySheet(filtered),/filters/);
+  assert.throws(()=>readHistorySheet(privateReport),/by Date/);
+  const book=await sheet('daily'),tab=book.worksheets[0];
+  tab.getCell('E2').value=5;
+  assert.throws(()=>readHistorySheet(book),/Cumulative/);
+  tab.getCell('E2').value={formula:'1+0',result:1};
+  assert.throws(()=>readHistorySheet(book),/formulas/);
+});
+
+test('A local comparison counts combined cover once and never assumes completed relief',async()=>{
+  const {payload}=classic();
+  payload.activityRows.push({...payload.activityRows[0],id:'duplicate-slot'});
+  const source=await historyJson(JSON.stringify(payload));
+  const data={days:{[date]:{staff,absences:[]}},published:{[date]:[1,2].map(period=>({
+    period,coverStaffId:'T',cover:staff[0].name,charge:period===2?0:1}))}};
+  const compare=()=>compareHistory(source,summariseRange(data,date,date,{role:'admin'}))[0];
+  assert.equal(compare().result,'Same counts');
+  assert.equal(compare().status,'Hidden');
+  assert.equal(compare().classic,'2 / 1');
+  assert.equal(compare().classicAbsent,1);
+  assert.equal(compare().recorded,0);
+  payload.activityRows[0].status='completed';
+  assert.equal((await historyJson(JSON.stringify(payload))).days[0].recorded,0);
+  payload.activityRows.at(-1).status='completed';
+  assert.equal((await historyJson(JSON.stringify(payload))).days[0].recorded,1);
+  assert.doesNotMatch(JSON.stringify(source),/reason|Example A|completed/i);
+  data.published[date].pop();
+  assert.equal(compare().result,'Different counts');
+  data.published[date][0].accountingUnconfirmed=true;
+  assert.equal(compare().result,'V2 unavailable');
+  delete data.published[date];
+  assert.equal(compare().result,'V2 unavailable');
+  source.days[0].coverage='partial';
+  assert.equal(compare().result,'Check Classic coverage');
+});
+test('JSON handling checks wire size and revision, complete coverage, identity, and archive cutoff',async()=>{
+  const {payload}=classic(),data=JSON.stringify(payload);
+  const wire={data,schema:1,bytes:Buffer.byteLength(data),revision:payload.revision,today:date,encoding:'json-v1'};
+  const compressed={...wire,encoding:'gzip-base64-v1',data:gzipSync(data).toString('base64')};
+  const read=p=>historyJson(JSON.stringify(p));
+  assert.deepEqual(await read(compressed),await read({ok:true,data:wire}));
+  for (const invalid of [{...wire,revision:20},{...compressed,bytes:1},{...wire,unchanged:true},
+    {...payload,coverage:[]},{...payload,archive:{readOnly:true,throughDate:'2026-10-29',id:'sample'}},
+    {...payload,people:[]},{...payload,activityRows:payload.activityRows.concat(payload.activityRows)},
+    {...payload,importedWeekly:[{...payload.importedWeekly[0],week:date}]}])
+    await assert.rejects(read(invalid));
+  payload.activityRows[0].status='unconfirmed';
+  assert.equal((await read(payload)).days[0].unknown,1);
+});

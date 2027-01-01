@@ -1,12 +1,15 @@
 import {guardCoverEdit,moveLinkedCover} from './stapler-review.js';
-import {classKey,membership,classNames,classKeys,sharesClass} from './roster-membership.js';
+import {membership,plannerClassNames as classNames,sharesClass} from './roster-membership.js';
+import {recessClassKeys,recessFormKey} from './roster-rules.js';
 import {periods} from './suite-roster-policy.js';
 import {periodTime} from './roster-period-time.js';
 
 const uid=()=>crypto.randomUUID();
 const placed=r=>!r.pit && !r.suspended && !r.mat;
 const shares=(a,b)=>a.teachers.some(id=>b.teachers.includes(id));
-const level=name=>name.trim().match(/^(?:P(?:rimary)?\s*)?([1-6])(?=\D|$)/i)?.[1];
+const level=name=>name.trim().match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?=\D|$)/i)?.[1];
+const recessKey=marker=>recessFormKey(marker.className);
+const duringRecess=(marker,row)=>recessClassKeys(row).includes(recessKey(marker));
 export function planPeriods(value) {
   const slots=periods(value,false);
   if (slots.some(n=>n>16)) throw Error('Use periods 0 to 16.');
@@ -51,7 +54,7 @@ export function moveCard(rows,card,from,teacher,target) {
     if (placed(next)) for (const row of rows) {
       if (!placed(row) || !periods(row.periods).some(n=>dest.includes(n) && (row!==card || !slots.includes(n)))) continue;
       if (shares(row,next)) throw Error('A teacher already has a lesson at that time.');
-      if (row.recess && sharesClass(row,next)) throw Error('This class has recess at that time.');
+      if (row.recess && duringRecess(row,next)) throw Error('This class has recess at that time.');
     }
     if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===patch.className)) return rows;
   }
@@ -63,8 +66,9 @@ export function moveCard(rows,card,from,teacher,target) {
 }
 
 export function freePeriods(rows,template,slots) {
-  return slots.filter(n=>!rows.some(r=>!r.pit && (shares(r,template) ||
-    (template.className && sharesClass(r,template))) && periods(r.periods).includes(n)));
+  // A mat records a reason underneath a replacement lesson. It has no teacher duty.
+  return slots.filter(n=>!rows.some(r=>!r.pit && !r.mat && (shares(r,template) ||
+    (template.className && (r.recess ? duringRecess(r,template) : sharesClass(r,template)))) && periods(r.periods).includes(n)));
 }
 export function fillEmpty(rows,template,slots) {
   const free=freePeriods(rows,template,slots);
@@ -74,7 +78,7 @@ export function fillEmpty(rows,template,slots) {
 function clearRecessSlots(rows,markers) {
   const next=rows.flatMap(row=>{
     if (row.recess || !placed(row)) return [row];
-    const blocked=markers.filter(m=>sharesClass(m,row)).flatMap(m=>periods(m.periods));
+    const blocked=markers.filter(m=>duringRecess(m,row)).flatMap(m=>periods(m.periods));
     const overlap=periods(row.periods).filter(n=>blocked.includes(n));
     return overlap.length ? split(row,overlap,{pit:true}) : [row];
   });
@@ -84,9 +88,9 @@ function clearRecessSlots(rows,markers) {
 export function placeRecess(rows,classes,from,to) {
   if (!classes.length || from>to) throw Error('Choose classes and a valid period range.');
   const span=planPeriods(from+'-'+to).join(',');
-  const selected=new Map(classes.map(className=>[classKey({className}),membership({className})[0]]));
+  const selected=new Map(classes.map(className=>membership({className})[0]).map(name=>[recessFormKey(name),name]));
   const markers=[...selected.values()].map(className=>{
-    if (rows.some(r=>r.recess && classKey(r)===classKey({className}))) throw Error(className+' already has recess. Move it or remove it first.');
+    if (rows.some(r=>r.recess && recessKey(r)===recessFormKey(className))) throw Error(className+' already has recess. Move it or remove it first.');
     return {id:uid(),recess:true,periods:span,defaultPeriods:span,className,subject:'Recess',venue:'',teachers:[],suspended:false};
   });
   return [...clearRecessSlots(rows,markers),...markers];
@@ -103,7 +107,7 @@ export function moveRecess(rows,card,target,cohort,starts) {
   const original=planPeriods(card.periods);
   const grade=level(card.className);
   const group=new Set(rows.filter(r=>r===card || (cohort && grade && r.recess &&
-    level(r.className)===grade && periods(r.periods).join()===original.join())).map(classKey));
+    level(r.className)===grade && periods(r.periods).join()===original.join())).map(recessKey));
   const duration=n=>{
     const [start,end]=periodTime(n,starts).map(time=>{
       const [h,m]=time.split(':').map(Number);
@@ -119,10 +123,10 @@ export function moveRecess(rows,card,target,cohort,starts) {
     if (duration(added)!==duration(removed)) throw Error('Recess needs matching period lengths.');
     const moved=new Set();
     rows=rows.flatMap(row=>{
-      if (!placed(row) || !classKeys(row).some(c=>group.has(c))) return [row];
+      if (!placed(row) || !recessClassKeys(row).some(c=>group.has(c))) return [row];
       if (row.recess) return [{...row,periods:original.map((_,i)=>n+step+i).join(',')}];
       if (!periods(row.periods).includes(added)) return [row];
-      if (classKeys(row).some(c=>!group.has(c))) return split(row,[added],{pit:true});
+      if (recessClassKeys(row).some(c=>!group.has(c))) return split(row,[added],{pit:true});
       const result=split(row,[added],{periods:String(removed)});
       moved.add(result.at(-1));
       return result;
