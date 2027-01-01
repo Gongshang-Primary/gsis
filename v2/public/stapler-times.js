@@ -22,8 +22,8 @@ export function planTiming({starts,ends,endOfDayMinutes}) {
   const periods=[];
   for (let period=0;period<count;period++) {
     const startMinutes=minute(starts[period]);
-    const endMinutes=ends ? minute(ends[period]) :
-      period+1<count ? minute(starts[period+1]) : startMinutes+30;
+    // Use the same final bell as My Relief Duties, including a short P16 at midnight.
+    const endMinutes=minute(ends ? ends[period] : periodTime(period,starts)[1]);
     if (startMinutes>=endMinutes || endMinutes>1440 ||
         (period && startMinutes<periods.at(-1).endMinutes))
       throw Error('Check the order of the period times. Periods must not overlap.');

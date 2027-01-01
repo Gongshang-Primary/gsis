@@ -99,7 +99,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       body:await readFile(new URL('../public'+pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/'+(fromHome ? '?date='+day : ''));
-  await page.evaluate(async ({user,date,fromHome})=>{
+  await page.evaluate(async ({user,date,fromHome,periodStarts})=>{
     const {sharedStapler} = await import('/roster-stapler.js');
     async function command(action,body) {
       const res = await fetch('/api/'+action,{method:'POST',body:JSON.stringify(body),
@@ -108,7 +108,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       if (!res.ok) throw Object.assign(Error(result.error),{status:res.status});
       return result;
     }
-    const ctx = {user,revision:0,stapler:body=>command('stapler',body),
+    const ctx = {user,periodStarts,revision:0,stapler:body=>command('stapler',body),
       teacherPattern:(date,teacher,type)=>command('timetable',{date,teacher,type,weekly:true}),
       status:text=>{document.querySelector('output').textContent=text;},
       save:async data=>{ctx.revision=(await command('save',{data,revision:ctx.revision})).revision;}};
@@ -125,7 +125,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       stop = sharedStapler({tools},ctx,date,render);
     }
     render();
-  },{user,date:day,fromHome});
+  },{user,date:day,fromHome,periodStarts:model.periodStarts});
   if (fromHome) {
     await page.getByRole('button',{name:'Shared STAPLER',exact:true}).click();
     await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
@@ -259,6 +259,14 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
   try {
     const editor=await open(page,model,admin,day);
     await editor.click('Start blank');
+    const review = page.getByRole('dialog', {name:'Start blank plan'});
+    await expect(review).toContainText(day);
+    await expect(review.getByLabel('After starting')).toHaveValue('planner');
+    await page.keyboard.press('Escape');
+    expect(model.request(admin,'stapler',{date:day,action:'read'}).initialised).toBe(false);
+    await editor.click('Start blank');
+    await review.getByLabel('After starting').selectOption('management');
+    await editor.accept('Start blank plan');
     await expect(page.locator('main')).toContainText('This plan belongs to '+day);
     await expect(page.locator('main')).not.toContainText('Math');
     await editor.click('Add lesson');
@@ -303,7 +311,13 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     const copy=await open(second,model,admin,target);
     await copy.click('Copy a confirmed day');
     await expect(second.getByRole('dialog')).toContainText(day+' · v2');
-    await copy.accept('Start with copy');
+    await expect(second.getByLabel('After starting')).toHaveValue('planner');
+    const confirm=second.getByRole('dialog',{name:'Copy a confirmed day'});
+    await confirm.getByRole('button',{name:'Start with copy'}).click();
+    await expect(confirm).toHaveCount(0);
+    const frame=second.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Coding');
+    await frame.getByRole('button',{name:'Plan management'}).click();
     await expect(second.locator('main')).toContainText('This plan belongs to '+target);
     await expect(second.locator('main')).toContainText('Coding');
     await expect(second.locator('main')).not.toContainText('Confirmed v2');
@@ -411,7 +425,12 @@ test('Create blank standalone plan confirms a different date and leaves live Ros
     const dialog=page.getByRole('dialog');
     await expect(dialog).toContainText(target);
     expect(dates()).toEqual([]);
-    await editor.accept('Create plan');
+    await expect(dialog.getByLabel('After starting')).toHaveValue('planner');
+    await dialog.getByRole('button',{name:'Create plan'}).click();
+    await expect(page.getByRole('dialog',{name:'Create blank standalone plan'})).toHaveCount(0);
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Ann');
+    await frame.getByRole('button',{name:'Plan management'}).click();
     await expect(page.locator('main')).toContainText('This plan belongs to '+target);
     await expect(page.locator('main')).not.toContainText('Math');
     expect(dates()).toEqual([target]);
@@ -573,7 +592,13 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     await expect(cell(teachers,'Beta P1')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(cell(classes,'4A P1')).toContainText('Beta');
-    await cell(classes,'4A P1').getByRole('button').dragTo(page.locator('.stapler-bin'));
+    // Align the workspace first. If Chromium scrolls a tall Pit into view
+    // after pointerdown, the card can leave the pointer before dragstart.
+    const pit=page.locator('.stapler-bin');
+    const card=cell(classes,'4A P1').getByRole('button');
+    await pit.evaluate(el=>el.scrollIntoView({block:'end',behavior:'instant'}));
+    await expect(card).toBeInViewport({ratio:1});
+    await card.dragTo(pit);
     await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
     await page.locator('.stapler-bin [data-card]').click();
     await cell(teachers,'Alex P0').click();
@@ -1249,6 +1274,7 @@ test('Named standalone date needs no school staff and keeps nonuniform intervals
     await expect(panel.getByRole('alert')).toContainText('must not overlap');
     expect(model.request(admin,'stapler',{action:'read',date:target}).initialised).toBe(false);
     await panel.getByLabel('P1 start',{exact:true}).fill('08:00');
+    await panel.getByLabel('After starting').selectOption('management');
     await editor.accept('Create plan');
     await expect(page.locator('main')).toContainText('Activity morning');
     const grid=page.getByRole('table',{name:'Teachers timetable'});
@@ -2272,7 +2298,6 @@ test('Original STAPLER offers saved teachers for suspension on a blank starting 
     const {click}=await open(page,model,admin);
     await click('Start blank');
     await page.getByRole('dialog').getByRole('button',{name:'Start blank plan'}).click();
-    await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await frame.locator('[data-suspend]').click();
     const dialog=frame.locator('dialog');
@@ -2735,4 +2760,55 @@ for (const uploaded of [false,true]) test('Working day asks before taking a lock
     expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
+});
+
+test('STAPLER uses the same midnight bell as the personal timetable in preview and after acquisition',async({page})=>{
+  const model=school([],true);
+  try {
+    setupDispatch(model.sql);
+    const settings=preferences(model.sql);
+    settings.timing.periodStarts[16]='23:50';
+    savePreferences(model.sql,settings);
+    model.periodStarts=settings.timing.periodStarts;
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const check=async()=>{
+      for (const pane of ['teacher','class'])
+        await expect(frame.locator('[data-pane='+pane+']')).toContainText(/23:50.*24:00/);
+    };
+    await click('Preview upload');
+    await check();
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
+    await click('Start from uploaded baseline');
+    await page.getByRole('dialog').getByRole('button',{name:'Start STAPLER'}).click();
+    await check();
+    await frame.getByRole('button',{name:'Suspension dates'}).click();
+    await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Open STAPLER leaves an incompatible inherited clock unlocked for a manager to correct', async({page})=>{
+  const model=school();
+  try {
+    const start=model.request(admin,'stapler',{action:'acquire',date,copyLessons:true,version:0,revision:0});
+    model.request(admin,'stapler',{action:'release',date,token:start.token});
+    setupDispatch(model.sql);
+    const prefs=preferences(model.sql);
+    for (let p=0;p<17;p++) prefs.timing.periodStarts[p]='06:'+String(p*2).padStart(2,'0');
+    savePreferences(model.sql,prefs);
+    model.periodStarts=prefs.timing.periodStarts;
+    const {click}=await open(page,model,admin,date,true);
+    await click('Open STAPLER');
+    await expect(page.getByRole('alert')).toContainText('Period setup');
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(model.request(admin,'stapler',{action:'read',date}).lock).toBeNull();
+    await click('Start editing');
+    await page.locator('summary').filter({hasText:'Plan settings'}).click();
+    await expect(page.getByRole('button',{name:'Period setup',exact:true})).toBeEnabled();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
 });

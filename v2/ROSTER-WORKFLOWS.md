@@ -129,3 +129,9 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 2. In a synthetic editable date, use Manage recess to add a break for an extra class. Drag it on its row or into Card Pit. Select the break to choose a time or return it to the grid. Reset recesses includes parked breaks. Review displaced cards before proceeding.
 3. In Manage suspensions, choose a linked group. Check its reason and periods on every affected class. Removing a marker leaves the cards in the Pit. Undo restores the marker. Fit periods changes the laptop layout only.
 4. As a teacher, choose My suspended timetable for a published date. Check the two aligned rows and the final period. On My Relief Duties, Today still means the current day in Singapore. Without a verified publication, an empty row cannot establish availability.
+
+## Every route into STAPLER · 2 January 2027 SGT
+
+1. Starting from the upload, a working timetable, staff only, a standalone day or a confirmed copy all require review. Check the chosen date and starting point first. Cancel must leave the plan and lock unchanged.
+2. Leave **After starting** on **Open STAPLER** for the original teacher and class grids and Card Pit. Choose **Stay in plan management** to review setup first. Plan management inside the editor returns to these controls.
+3. Check a short final school period against the same day in My Relief Duties. The configured starting time is kept. The last school period ends after 30 minutes or at midnight, whichever comes first. Explicit standalone end times are separate.
