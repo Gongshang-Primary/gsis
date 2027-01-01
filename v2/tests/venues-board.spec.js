@@ -542,6 +542,9 @@ test('Changing day keeps the room filter, focus and an accurate single grid', as
   await expect(slot).toHaveAttribute('aria-pressed', 'false');
   await expect(button(page, 'Review booking')).toBeDisabled();
   await picker.fill('');
+  await expect(picker).toBeFocused();
+  await expect(page.getByRole('table', { name: 'Venue availability for ' + today })).toHaveCount(1);
+  await picker.blur();
   await expect(picker).toHaveValue(today);
 });
 
