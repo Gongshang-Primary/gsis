@@ -691,7 +691,42 @@ export function baseline(ui, data, choose, copy) {
   ]);
 }
 
-export function learn(ui, day, go) {
+const ruleLabel = value => value === 'dailyAdhoc' ? 'Daily ad hoc' :
+  value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+
+export function allocationPrompt(policy) {
+  const list = items => items.map(item => typeof item === 'string' ? item : item.value).join(', ') || 'none';
+  const limits = value => value ?? 'unlimited';
+  return [
+    'Explain my relief allocation in plain English using only the supplied, anonymised log.',
+    'Identify the date, publication, run, class and period. Quote short supporting entries in order.',
+    'Separate automatic choices from peer arrangements and manual assignments or overrides.',
+    'For a change, identify the recorded editor, previous choice, new choice and recorded reason. The publisher may be a different person.',
+    'State any missing evidence. Never infer an editor or an exclusion from the duty list or from current rules alone.',
+    '',
+    'Current rules for comparison. The recorded run is the evidence for a past decision.',
+    'Keep started periods and protected, manual and peer choices. Fill gaps retains existing assignments.',
+    'No relief subjects: ' + list(policy.noReliefSubjects) + '. Shared cover subjects: ' + list(policy.sharedCoverSubjects) + '.',
+    'Check availability, absence, existing duties, pending peer requests, weekly relief balance and employment limits before preferences.',
+    'Use the following layers in order. Limits apply to total periods, relief periods and consecutive periods each day.',
+    ...policy.layers.map((layer, i) => {
+      const group = layer.groups.map(g => g === 'dailyAdhoc' ? 'Daily ad hoc' : g).join(', ') || 'Empty layer';
+      const continuity = Object.entries(layer.continuity).map(([subject,n])=>subject+' '+n).join(', ') || 'none';
+      return (i+1)+'. '+group+' | '+limits(layer.maxTotal)+' total, '+limits(layer.maxRelief)+' relief, '+
+        limits(layer.maxConsecutive)+' consecutive. Continuity: '+continuity+'. '+
+        (policy.ranking === 'capacity' && layer.spiral ? 'Spiral by relief count. ' : '')+
+        'Preferences in order: '+(layer.preferences.map(ruleLabel).join(', ') || 'none')+'.';
+    }),
+    policy.ranking === 'gap'
+      ? 'Rank by remaining relief first, then rotation, then the listed preferences. Daily ad hoc staff without baseline lessons rotate by relief count.'
+      : 'Use spiral order where enabled, then the listed preferences.',
+    'Staff ID breaks any remaining tie. Explain which limit, preference or tie breaker mattered only if recorded.',
+    '',
+    'My question: Why was I assigned this period?',
+  ].join('\n');
+}
+
+export function learn(ui, day, go, folder) {
   const guide = el('section', null, 'roster-guide');
   const layers = el('ol');
   for (const layer of day.policy.layers) {
@@ -709,9 +744,29 @@ export function learn(ui, day, go) {
       : 'Start with the most R left. Rotate between teachers who tie.'),
     el('h3', 'When does it run?'),
     el('p', 'On scheduled school days, fill gaps every 30 minutes from 4 pm the day before to 5.30 am. Then run at 5.45, 6, 6.15 and 6.29 am. From 6.30 am the duty team takes over.'),
-    el('h3', 'Check a decision'),
+    el('h3', 'Understand an allocation log'),
     el('p', 'Choose the date, open the published log and find the class and period. Check who was eligible, which rule decided the duty and whether an officer changed it.'),
+    el('p', 'Read each change in order. Manual override shows the editor, the previous teacher and the new choice. Peer exchange records a colleague arrangement. Published by identifies who released the timetable.'),
     button('Open allocation log', () => go('Runs')),
   );
+  if (folder) guide.append(folder);
+  const label = el('label', 'Explanation prompt');
+  const prompt = el('textarea');
+  prompt.rows = 12;
+  prompt.value = allocationPrompt(day.policy);
+  label.append(prompt);
+  const status = el('span');
+  status.setAttribute('role','status');
+  const copy = button('Copy prompt', async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.value);
+      status.textContent = 'Prompt copied.';
+    } catch {
+      prompt.select();
+      status.textContent = 'Use Copy on the selected text.';
+    }
+  });
+  guide.append(el('p','The prompt includes current rules only. Remove names and personal details before sharing any log.'),
+    label, copy, status);
   ui.tools.after(guide);
 }
