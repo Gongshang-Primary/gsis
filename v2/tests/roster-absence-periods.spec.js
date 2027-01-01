@@ -101,7 +101,8 @@ test('school entry uses period tiles and preserves historical clock entries', as
   await dialog.getByLabel(/School alias/).fill('lim');
   await click(dialog, 'Select All');
   await click(dialog, 'Save absence');
-  await expect(reportRows(page)).toContainText('lim@gsps.edu.sg');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('table',{name:'Manage school-wide absences'}).locator('tbody')).toContainText('lim@gsps.edu.sg');
   expect(writes[1]).toEqual({ alias: 'lim', date: day, periods: Array.from({ length: 17 }, (_, p) => p) });
 });
 
