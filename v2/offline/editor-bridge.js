@@ -77,6 +77,10 @@ function install(s,data) {
     s.ctx.container.querySelectorAll('[data-plan-date],[data-recess-mode]').forEach(el=>el.disabled=true);
   }
   const workspace=s.ctx.container.querySelector('.planner-workspace');
+  const checks=document.createElement('div');
+  checks.className='planner-checks';
+  workspace.before(checks);
+  checks.append(...s.ctx.container.querySelectorAll('[data-comparison],[data-plan-warnings],[data-current-absences]'));
   workspace.style.setProperty('--slots',s.plan.periods.length);
   function fit() {
     const top=workspace.getBoundingClientRect().top+window.scrollY;

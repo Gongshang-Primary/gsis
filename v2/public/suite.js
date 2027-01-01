@@ -275,6 +275,9 @@ async function start() {
       await signOut();
     };
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
+    ctx.personalHistory = (revision,after) => api('personal-history',{
+      revision,after,expectedActor:user.email,expectedRole:user.role,
+    });
     ctx.personalQuota = date => api('personal-quota',{
       date,revision:ctx.revision,expectedActor:user.email,expectedRole:user.role,
     });

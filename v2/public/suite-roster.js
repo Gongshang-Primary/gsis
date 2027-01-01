@@ -1,3 +1,4 @@
+import {retainedReview} from './report-review.js';
 import { lessonLabel } from './roster-arrangements.js';
 import { publicationLabel } from './roster-publication-label.js';
 import {draftStatus} from './roster-draft-time.js';
@@ -1244,14 +1245,14 @@ export function mount(root, ctx) {
     if (ctx.brief && (!(await prepare(tab,value,draft?.until)) || destroyed)) return;
     if (!continuing) forgetReport();
     if (continuing && value !== date) {
-      // Periods can follow the form. A private review cannot move to a
-      // different date or survive the loss of authority over other staff.
-      delete draft.review;
-      if (!power && !canPublish(value)) {
+      const manages=power || canPublish(value);
+      draft.review=retainedReview(draft.review,value,draft.to>=value ? draft.to : value,
+        (day,address)=>address===ctx.user.email || (manages && (power || canPublish(day))));
+      delete draft.otherReason;
+      delete draft.reasonTargets;
+      if (!manages) {
         delete draft.alias;
         delete draft.teachers;
-        delete draft.otherReason;
-        delete draft.reasonTargets;
       }
     }
     date = value;

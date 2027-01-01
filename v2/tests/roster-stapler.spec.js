@@ -2042,6 +2042,10 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (0)');
     await expect.poll(()=>upper.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(1080);
+    await page.setViewportSize({width:1366,height:768});
+    await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
+    await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
+    await expect.poll(()=>lower.evaluate(node=>node.clientHeight)).toBeGreaterThan(175);
     await page.setViewportSize({width:1366,height:900});
     await upper.evaluate(node=>node.scrollLeft=260);
     await expect.poll(()=>lower.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
