@@ -15,6 +15,7 @@ export function periodTime(period, starts) {
   const clock = minutes => String(Math.floor(minutes / 60)).padStart(2, '0') + ':' +
     String(minutes % 60).padStart(2, '0');
   const start = starts?.[period] || clock(420 + period * 30);
+  if (period === 16 && starts?.[16] && !starts[17]) return [start,periodEnd(period,starts)];
   const [hour, minute] = start.split(':').map(Number);
   const end = starts?.[period + 1] || clock(hour * 60 + minute + 30);
   return [start, end];

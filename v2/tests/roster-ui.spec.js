@@ -61,7 +61,8 @@ async function open(page, role, suffix, selected = date) {
       };
       ctx.data.absenceCalendar = [{date,email:'example@gsps.edu.sg',leaveSchoolEarly:true}];
       ctx.absenceContacts = [{id:'a',email:'example@gsps.edu.sg',name:'Example A'}];
-      const summary = 'Cancelled P2 Art 3A';
+      const timingHeld = location.search.includes('bells=1');
+      const summary = timingHeld ? 'P2 Art 3A · Earlier 08:00 to 08:30 · Now 08:10 to 08:30' : 'Cancelled P2 Art 3A';
       const review = {staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary};
       ctx.whatsapp = async (op,body) => {
         if (op === 'publicationPreview') {
@@ -73,7 +74,7 @@ async function open(page, role, suffix, selected = date) {
         }
         if (op === 'dailyNotices') return { enabled:true, publication:'release', knownRelease:true,
           messages:[{id:'b',name:review.name,recipient:review.recipient,summary,review,
-            periods:[],canSend:true,status:'No send recorded'},
+            periods:timingHeld?['P2 Art 3A']:[],timingHeld,canSend:true,status:'No send recorded',reviewId:'review-b'},
           {id:'c',name:'Example C',recipient:'•••• 1111',periods:['P2 Art 3A'],canSend:false,status:'uncertain'},
           {id:'a',name:'Example A',recipient:'•••• 2222',periods:['P4 Art 4A'],acknowledged:true,canSend:false,status:'accepted'},
           {id:'d',name:'External D',recipient:'',periods:['P3 EL 5A'],canSend:false,needsPrivateLink:true,
@@ -172,6 +173,33 @@ test('Staff can search the released timetable and no draft controls or prior res
   expect(errors).toEqual([]);
 });
 
+test('Daily Notify identifies a held bell change and requires review before releasing reminders', async ({page}) => {
+  await page.setViewportSize({width:360,height:780});
+  const errors = await open(page,'admin','&bells=1#dailyNotify');
+  const click = name => page.getByRole('button',{name,exact:true}).click();
+  await click('WhatsApp status');
+  const status = page.getByRole('dialog',{name:'WhatsApp · '+date});
+  await expect(status).toContainText('Bell change · Reminders paused');
+  await expect(status).toContainText('ask the teacher to acknowledge');
+  await click('Review unsent changes (1)');
+  const review = page.getByRole('dialog',{name:'Review WhatsApp changes'});
+  await expect(review).toContainText('Earlier 08:00 to 08:30 · Now 08:10 to 08:30');
+  await expect(review).toContainText('resumes scheduled reminders');
+  await review.getByRole('button',{name:'Cancel'}).click();
+  await click('Review message');
+  const single = page.getByRole('dialog',{name:'Send published relief?'});
+  await expect(single).toContainText('resumes scheduled reminders');
+  await expect(single).toContainText('Example B · •••• 9999');
+  expect(await single.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await single.getByRole('button',{name:'Send WhatsApp'}).click();
+  expect(await page.evaluate(()=>window.writes)).toEqual([{
+    op:'dailySend',body:{date,publication:'release',staff:'b',reviewId:'review-b',recipient:'•••• 9999',
+      status:'No send recorded',requestId:expect.any(String)},
+  }]);
+  expect(errors).toEqual([]);
+});
+
 test('Daily Notify reviews only unsent changes, including the last cancelled duty', async ({page}) => {
   await page.setViewportSize({width:375,height:780});
   const errors = await open(page,'admin','#dailyNotify');
@@ -208,6 +236,7 @@ for (const mode of ['changed','all','quiet']) {
     expect(await page.evaluate(()=>window.writes)).toEqual([]);
     if (mode === 'quiet') {
       await expect(review).toContainText('No WhatsApp');
+      await expect(review).toContainText('review the affected teachers in Daily Notify');
       expect(await page.evaluate(()=>window.preview)).toBeUndefined();
     } else {
       await expect(review).toContainText('Example B · •••• 9999');

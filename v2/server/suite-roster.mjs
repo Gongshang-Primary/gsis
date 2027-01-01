@@ -1,3 +1,4 @@
+import { keepIssuedHours, lockStarts, receiptStarts } from '../public/roster-issued-hours.js';
 import { lessonLabel } from '../public/roster-arrangements.js';
 import { guardPeerCover } from './roster-exchange.mjs';
 import { guardCompletedDuty, guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
@@ -161,6 +162,7 @@ function recordAbsence(input, previous, user, starts) {
   }
   if (input.reliefRequired===false) record.reliefRequired=false;
   else if (input.reliefRequired===true) delete record.reliefRequired;
+  if (sameReport && before.instructionsNA===true) record.instructionsNA=true;
   if (sameReport && before.plan && selection && record.reliefRequired!==false) {
     const retained=before.plan.filter(i=>record.periods.includes(i.period));
     if (retained.length) record.plan=retained;
@@ -392,7 +394,7 @@ function storedDay(day) {
   return stored;
 }
 
-export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts, project) {
+export function apply(next, previous = {}, user, periodStarts = defaultPeriodStarts, project, issued) {
   next = storedDay(next);
   if (next.days && typeof next.days === 'object' && !Array.isArray(next.days))
     next = {...next, days:Object.fromEntries(Object.entries(next.days).map(([date,day])=>[date,storedDay(day)]))};
@@ -493,7 +495,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     next={...next,dutyPeriods:previous.dutyPeriods};
   }
   if (previous.absenceCalendar) next = { ...next, absenceCalendar: previous.absenceCalendar };
-  validate(next, previous, user, periodStarts, project);
+  validate(next, previous, user, periodStarts, project, issued);
   protectLse(previous, next);
   const release = next.archive?.[previous.archive?.length || 0];
   if (release) {
@@ -579,7 +581,7 @@ function visibility(next, previous, user) {
     );
   }
 }
-export function validate(next, previous = {}, user, periodStarts, project = day => day) {
+export function validate(next, previous = {}, user, periodStarts, project = day => day, issued) {
   requireThat(
     user.role === 'admin' ||
       user.role === 'power' ||
@@ -644,7 +646,10 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         prior[added.date],
       'Invalid new run.',
     );
-    const result = run(project(freezeStarted(prior[added.date],periodStarts)), added.id, added.mode, added.at, date=>{
+    requireThat(issued?.date !== added.date || issued.times?.length !== 0,
+      'Check the previous publication. Its saved bell times are incomplete.');
+    const locks = lockStarts(added.date,periodStarts,issued);
+    const result = run(project(freezeStarted(prior[added.date],locks)), added.id, added.mode, added.at, date=>{
       if (!Object.hasOwn(previous.published || {},date)) return;
       return canPublish(user,previous,date) || previous.visibility?.[date] === true
         ? publishedCounts(previous.published[date]) : null;
@@ -736,7 +741,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     // that same period. Clear it first. Never replace it in the same save.
     let previousState;
     for (const a of saved.values()) if (a.origin === 'peer' && !same(a,current.get(a.demandId))) {
-      previousState ??= schedule(freezeStarted(before,periodStarts));
+      previousState ??= schedule(freezeStarted(before,lockStarts(date,periodStarts,issued)));
       const {period} = previousState.assignments.find(row=>row.demandId === a.demandId);
       requireThat(!current.has(a.demandId) && !skipped.includes(a.demandId) &&
         !previousState.startedPeriods.includes(period) && reportedConflict(project(before),a.staffId,period),
@@ -795,10 +800,18 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       const staff = new Map(day.staff.map(p=>[p.id,p]));
       for (const row of rows) if (row.coverStaffId && !staff.has(row.coverStaffId))
         staff.set(row.coverStaffId,{id:row.coverStaffId,name:row.cover});
-      const released = project({...day,staff:[...staff.values()]},rows);
+      const candidate = {...day,staff:[...staff.values()]};
+      const released = project(candidate,rows);
+      // Older clock-based reports must still exclude a teacher if the
+      // retained publication hours overlap but today's timetable does not.
+      const hours = receiptStarts(date,periodStarts,issued);
+      const retained = issued?.date === date && issued.times?.length &&
+        (latest?.date !== date || keepIssuedHours(issued,periodStarts));
+      const checked = retained ? project(candidate,rows,hours) : released;
       const priorVisible = previous.visibility?.[date] === true && previous.published?.[date];
-      requireThat(rows.every(row=>!reportedConflict(released,row.coverStaffId,row.period) ||
-        sameVisibleStartedRow(date,row,priorVisible,periodStarts)),
+      requireThat(rows.every(row=>(!reportedConflict(released,row.coverStaffId,row.period) &&
+        !reportedConflict(checked,row.coverStaffId,row.period)) ||
+        sameVisibleStartedRow(date,row,priorVisible,hours)),
         'A relief teacher reported an absence. Resolve conflicting cover before publishing.');
     }
     if (same(previous.published?.[date], rows)) continue;

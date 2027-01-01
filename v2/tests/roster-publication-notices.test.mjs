@@ -53,18 +53,18 @@ function fixture(t) {
     edit(data);
     return transactionSync(()=>suite.run('roster','save',user,{expectedActor:user.email,revision,data}));
   };
-  const publish = (release,user=admin) => save(data=>{
+  const publish = (release,user=admin,visible=true) => save(data=>{
     const rows = display(data.days[date]);
     data.published[date] = rows;
-    (data.visibility ??= {})[date] = true;
+    (data.visibility ??= {})[date] = visible;
     data.archive.push({...release,date,rows,at:new Date().toISOString()});
   },user);
   const show = visible => save(data=>{data.visibility[date]=visible;});
   const jobs = () => sql.exec("SELECT payload FROM wa_jobs WHERE status='queued'").map(r=>JSON.parse(r.payload));
   const preview = (mode,user=admin) => call('publicationPreview',{mode},user);
-  const drain = async (fail=false) => {
+  const drain = async (fail=false,wake=false) => {
     const submitted = [];
-    school.lastNoticeTick = Math.floor(Date.now()/60000);
+    if (!wake) school.lastNoticeTick = Math.floor(Date.now()/60000);
     await dispatch(school, async (_,options) => {
       submitted.push(JSON.parse(options.body).to);
       if (fail) throw Error('Interrupted');
@@ -74,6 +74,314 @@ function fixture(t) {
   };
   return {db,sql,env,read,draft,preview,call,show,publish,jobs,drain};
 }
+
+async function bells(call, changes) {
+  const {timing,categories,revision} = await call('state');
+  Object.assign(timing.periodStarts,changes);
+  await call('categories',{enabled:categories.filter(c=>c.enabled).map(c=>c.key),revision,timing});
+}
+const at = time => Date.parse(date+'T'+time+':00+08:00');
+const acknowledge = (call,id,publication) => call('ack',{publication},{email:id+'@gsps.edu.sg',role:'user'});
+const manualRequest = (daily,id) => {
+  const {recipient,status,reviewId} = daily.messages.find(row=>row.id===id);
+  return {publication:daily.publication,requestId:crypto.randomUUID(),staff:id,recipient,status,reviewId};
+};
+
+test('Bell comparison uses the assigned start and end only, binds review, and leaves old receipts intact',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {call,publish,draft,preview,sql,jobs,drain}=fixture(t);
+  draft('a','b','c');
+  const original=quiet();
+  publish(original);
+  for (const id of ['a','b','c']) await acknowledge(call,id,original.id);
+  await bells(call,{2:'08:10'});
+  const changed=await preview('changed',duty);
+  assert.deepEqual(changed.messages.map(m=>[m.name,m.template]),[['A','relief_updated'],['B','relief_updated']]);
+  assert.match(changed.messages[0].summary,/P1.*07:30 to 08:00.*07:30 to 08:10/);
+  assert.match(changed.messages[1].summary,/P2.*08:00 to 08:30.*08:10 to 08:30/);
+  assert.doesNotMatch(JSON.stringify(changed.messages),/Cancelled|PRIVATE|8000000|@gsps/);
+  assert.deepEqual((await preview('all')).messages.map(m=>m.name),['A','B']);
+  await bells(call,{2:'08:05'});
+  assert.throws(()=>publish(changed.release,duty),{status:409});
+  const reviewed=await preview('changed');
+  publish(reviewed.release);
+  const receipts=id=>sql.exec('SELECT staff FROM wa_ack WHERE publication=? ORDER BY staff',id).map(r=>r.staff);
+  assert.deepEqual(receipts(original.id),['a','b','c']);
+  assert.deepEqual(receipts(reviewed.release.id),['c']);
+  assert.deepEqual(jobs().map(j=>j.recipient.id),['a','b']);
+  assert.deepEqual((await preview('changed')).messages,[]);
+  publish(quiet());
+  assert.equal((await drain()).length,2);
+  assert.deepEqual((await preview('all')).messages,[]);
+});
+
+test('A quiet bell update waits for an explicit reviewed recipient and survives a second quiet publication',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {call,publish,jobs,drain}=fixture(t);
+  const first=quiet();
+  publish(first);
+  await acknowledge(call,'a',first.id);
+  await bells(call,{1:'07:35'});
+  publish(quiet());
+  const before=await call('dailyNotices');
+  assert.equal(before.messages.find(r=>r.id==='a').timingHeld,true);
+  assert.equal(before.messages.find(r=>r.id==='b').timingHeld,undefined);
+  publish(quiet());
+  await assert.rejects(call('dailySend',manualRequest(before,'a')),{status:409});
+  const daily=await call('dailyNotices'), target=daily.messages.find(r=>r.id==='a');
+  assert.ok(target.review);
+  assert.match(target.summary,/P1.*07:30 to 08:00.*07:35 to 08:00/);
+  assert.equal(jobs().length,0);
+  t.mock.timers.setTime(at('07:15'));
+  assert.deepEqual(await drain(false,true),[]);
+  await assert.rejects(call('dailySend',manualRequest(daily,'a'),teacher),{status:403});
+  const current=await call('dailyNotices');
+  const request=manualRequest(current,'a');
+  await call('dailySend',request);
+  await assert.rejects(call('dailySend',request),{status:409});
+  assert.equal((await call('dailyNotices')).messages.find(r=>r.id==='a').timingHeld,undefined);
+  assert.equal(jobs().length,1);
+  assert.deepEqual(await drain(),['6580000000']);
+  t.mock.timers.setTime(at('07:16'));
+  assert.deepEqual(await drain(false,true),[]);
+  t.mock.timers.setTime(at('07:40'));
+  assert.deepEqual(await drain(false,true),['6580000001']);
+});
+
+test('A hidden bell update compares against the visible schedule and never broadcasts on reveal',async t=>{
+  const {call,publish,preview,show,jobs}=fixture(t);
+  const old=quiet();
+  publish(old);
+  await acknowledge(call,'a',old.id);
+  await bells(call,{1:'07:35'});
+  publish({id:crypto.randomUUID()},admin,false);
+  await bells(call,{1:'07:45'});
+  const fresh=await preview('changed');
+  assert.match(fresh.messages[0].summary,/07:30 to 08:00.*07:45 to 08:00/);
+  assert.doesNotMatch(fresh.messages[0].summary,/07:35/);
+  show(true);
+  assert.deepEqual(jobs(),[]);
+  const daily=await call('dailyNotices');
+  const target=daily.messages.find(r=>r.id==='a');
+  assert.equal(target.timingHeld,true);
+  assert.match(target.summary,/07:30 to 08:00.*07:35 to 08:00/);
+  assert.doesNotMatch(target.summary,/07:45/);
+});
+
+test('Older publications without clock evidence need fresh review and never trigger a mass update on upgrade',async t=>{
+  const {sql,call,publish,preview,jobs}=fixture(t);
+  const first=quiet();
+  publish(first);
+  await acknowledge(call,'a',first.id);
+  sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes')");
+  const before=await call('dailyNotices');
+  assert.equal(before.messages.find(r=>r.id==='a').acknowledged,true);
+  assert.equal(jobs().length,0);
+  const changes=await preview('changed');
+  assert.equal(changes.messages.length,2);
+  assert.match(changes.messages[0].summary,/unverified/i);
+  publish({id:crypto.randomUUID()});
+  assert.deepEqual(jobs(),[]);
+  assert.ok((await call('dailyNotices')).messages.every(m=>m.timingHeld && !m.acknowledged));
+  const mine=new Suite(sql,{}).run('roster','state',{email:'a@gsps.edu.sg',role:'user'}).waDuties[date];
+  assert.equal(mine.earlierHours,undefined);
+});
+
+test('Earlier bells stay with the original teacher after review and never transfer to another login',async t=>{
+  const {sql,env,call,publish,preview}=fixture(t);
+  publish(quiet());
+  await bells(call,{1:'07:35'});
+  publish((await preview('changed')).release);
+  const suite=new Suite(sql,env);
+  const mine=id=>suite.run('roster','state',{role:'user',email:id+'@gsps.edu.sg'}).waDuties[date];
+  assert.deepEqual(mine('a').earlierHours,{1:'07:30 to 08:00'});
+  assert.equal(mine('b').earlierHours,undefined);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','other@gsps.edu.sg') WHERE staff='a'");
+  assert.equal(mine('other'),undefined);
+  await bells(call,{1:'07:40'});
+  publish(quiet());
+  assert.equal(mine('other').earlierHours,undefined);
+});
+
+test('Settings alone do not move a reminder or SMC warning for already published hours',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {call,publish,drain}=fixture(t);
+  publish(quiet());
+  await bells(call,{1:'07:45'});
+  t.mock.timers.setTime(at('07:10'));
+  assert.deepEqual(await drain(false,true),['6580000000']);
+  t.mock.timers.setTime(at('07:20'));
+  assert.deepEqual((await call('rosterWarnings')).pending,[{name:'A',period:1,minutes:10}]);
+  t.mock.timers.setTime(at('07:25'));
+  assert.deepEqual(await drain(false,true),[]);
+});
+
+for (const stale of [false,true]) test('Queued reminders from before the upgrade follow the frozen bell · stale '+stale,async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,publish,drain,jobs}=fixture(t);
+  publish(quiet());
+  sql.exec(`CREATE TRIGGER hold AFTER INSERT ON wa_jobs WHEN NEW.status='queued' BEGIN
+    UPDATE wa_jobs SET due=due+60000 WHERE id=NEW.id;
+  END`);
+  t.mock.timers.setTime(at('07:10'));
+  assert.deepEqual(await drain(false,true),[]);
+  assert.equal(jobs().length,1);
+  assert.equal(jobs()[0].ruleKey,'relief_reminder');
+  if (stale) sql.exec("UPDATE wa_jobs SET payload=json_set(payload,'$.expiresAt',?)",at('07:45'));
+  t.mock.timers.setTime(at('07:11'));
+  assert.deepEqual(await drain(),stale ? [] : ['6580000000']);
+});
+
+test('A partial absence release uses published bells for both cancellation and unchanged receipts',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,env,publish,call,jobs}=fixture(t);
+  const original=quiet();
+  publish(original);
+  await acknowledge(call,'a',original.id);
+  await bells(call,{2:'08:10'});
+  const suite=new Suite(sql,env);
+  const state=user=>suite.run('roster','state',user);
+  suite.run('roster','save',admin,{revision:state(admin).revision,expectedActor:admin.email,
+    data:{releaseAbsence:{date,id:'away',periods:[2],confirmed:true}}});
+  const saved=state({role:'user',email:'a@gsps.edu.sg'}).waDuties[date];
+  assert.equal(saved.acknowledged,true);
+  assert.equal(saved.periodTimes[1],'07:30 to 08:00');
+  assert.deepEqual(jobs().map(j=>j.recipient.id),['b']);
+  assert.match(jobs()[0].fields.changed_or_cancelled_duties,/Cancelled.*P2.*08:00/);
+  const current=await call('dailyNotices');
+  assert.equal(current.messages.find(m=>m.id==='a').timingHeld,undefined);
+  assert.match(current.messages.find(m=>m.id==='b').summary,/Cancelled.*P2.*08:00/);
+});
+
+test('Reviewing a held batch uses the original duty key after an unchanged republication',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {call,publish,preview,jobs,drain}=fixture(t);
+  publish(quiet());
+  await bells(call,{1:'07:35'});
+  publish(quiet());
+  publish(quiet());
+  const daily=await call('dailyNotices',{},duty);
+  const reviews=daily.messages.flatMap(m=>m.review ? [m.review] : []);
+  assert.deepEqual(reviews.map(r=>r.staff),['a']);
+  const request={publication:daily.publication,reviews,requestId:crypto.randomUUID()};
+  await assert.rejects(call('dailyBatch',{...request,reviews:[]}),{status:409});
+  await assert.rejects(call('dailyBatch',request,teacher),{status:403});
+  await assert.rejects(call('dailyBatch',request,admin),{status:409});
+  await call('dailyBatch',request,duty);
+  await assert.rejects(call('dailyBatch',request,duty),{status:409});
+  assert.equal(jobs().length,1);
+  publish(quiet());
+  assert.equal((await call('dailyNotices')).messages.find(r=>r.id==='a').status,'queued');
+  assert.deepEqual((await preview('all')).messages.map(m=>m.name),['B']);
+  assert.deepEqual(await drain(),['6580000000']);
+  assert.deepEqual(await drain(),[]);
+});
+
+test('A new bell cannot authorize a second submission after uncertain delivery',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {call,publish,preview,drain}=fixture(t);
+  publish((await preview('changed')).release);
+  assert.equal((await drain(true)).length,2);
+  await bells(call,{1:'07:35'});
+  const next=await preview('changed');
+  assert.deepEqual(next.messages,[]);
+  assert.match(next.skipped[0].reason,/uncertain/);
+  publish(next.release);
+  publish(quiet());
+  await bells(call,{1:'07:40'});
+  publish(quiet());
+  const daily=await call('dailyNotices');
+  const a=daily.messages.find(m=>m.id==='a');
+  assert.equal(a.canSend,false);
+  assert.equal(a.status,'uncertain');
+  assert.equal(a.timingHeld,true);
+  assert.deepEqual((await preview('all')).messages,[]);
+  t.mock.timers.setTime(at('07:20'));
+  assert.deepEqual(await drain(false,true),[]);
+});
+
+test('After an early review, the current bell gives one reminder and one duty officer escalation',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,call,publish,preview,drain}=fixture(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','officer',
+    JSON.stringify({directoryName:'Officer',email:duty.email,mobile:'80000004'}));
+  publish(quiet());
+  await bells(call,{1:'07:35'});
+  publish((await preview('changed')).release);
+  assert.deepEqual(await drain(),['6580000000']);
+  publish(quiet());
+  t.mock.timers.setTime(at('07:10'));
+  assert.deepEqual(await drain(false,true),[]);
+  t.mock.timers.setTime(at('07:15'));
+  assert.deepEqual(await drain(false,true),['6580000000']);
+  t.mock.timers.setTime(at('07:25'));
+  assert.deepEqual(await drain(false,true),['6580000004']);
+  t.mock.timers.setTime(at('07:26'));
+  assert.deepEqual(await drain(false,true),[]);
+});
+
+test('A held period stays quiet through an unrelated assignment while other alerts still work',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {draft,publish,call,jobs,drain,sql}=fixture(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','officer',
+    JSON.stringify({directoryName:'Officer',email:duty.email,mobile:'80000004'}));
+  publish(quiet());
+  await bells(call,{1:'07:35'});
+  publish(quiet());
+  draft('a','b','a');
+  publish({id:crypto.randomUUID()});
+  const [addition]=jobs().filter(job=>job.templateKey==='relief_assignment');
+  assert.match(addition.fields.lessons_periods_venues,/P3/);
+  assert.doesNotMatch(addition.fields.lessons_periods_venues,/P1/);
+  await drain();
+  assert.equal((await call('dailyNotices')).messages.find(r=>r.id==='a').timingHeld,true);
+  t.mock.timers.setTime(at('07:25'));
+  assert.deepEqual(await drain(false,true),[]);
+  assert.deepEqual((await call('rosterWarnings')).pending,[{name:'A',period:1,minutes:10}]);
+  t.mock.timers.setTime(at('07:40'));
+  assert.deepEqual(await drain(false,true),['6580000001']);
+  t.mock.timers.setTime(at('07:50'));
+  assert.deepEqual(await drain(false,true),['6580000004']);
+  t.mock.timers.setTime(at('08:10'));
+  assert.deepEqual(await drain(false,true),['6580000000']);
+});
+
+for (const received of [true,false])
+test('An unchanged period for the same teacher retains its original reminder eligibility · prior receipt '+received, async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {draft,publish,call,drain}=fixture(t);
+  draft('a','a');
+  const initial=quiet();
+  publish(initial);
+  if (received) await acknowledge(call,'a',initial.id);
+  await bells(call,{1:'07:35'});
+  publish(quiet());
+  t.mock.timers.setTime(at('07:15'));
+  assert.deepEqual(await drain(false,true),[]);
+  t.mock.timers.setTime(at('07:40'));
+  assert.deepEqual(await drain(false,true),received?[]:['6580000000']);
+  t.mock.timers.tick(60000);
+  assert.deepEqual(await drain(false,true),[]);
+});
+
+test('With timing messages disabled the teacher can acknowledge, and review does not override the setting',async t=>{
+  const {call,publish,preview,jobs}=fixture(t);
+  publish(quiet());
+  await bells(call,{1:'07:35'});
+  const {categories,revision}=await call('state');
+  await call('categories',{revision,enabled:categories.filter(c=>c.enabled && c.key!=='relief_updated').map(c=>c.key)});
+  const reviewed=await preview('changed');
+  assert.deepEqual(reviewed.messages,[]);
+  assert.equal(reviewed.skipped[0].reason,'Category off');
+  publish(reviewed.release);
+  const daily=await call('dailyNotices');
+  const item=daily.messages.find(r=>r.id==='a');
+  assert.equal(item.timingHeld,true);
+  assert.equal(item.canSend,false);
+  await acknowledge(call,'a',daily.publication);
+  assert.equal((await call('dailyNotices')).messages.find(r=>r.id==='a').timingHeld,undefined);
+  assert.deepEqual(jobs(),[]);
+});
 
 test('Quiet publishes without alerts. Changes include cancellations. All includes unchanged unsent recipients.',async t=>{
   const {read,draft,preview,publish,jobs,call} = fixture(t);
@@ -268,7 +576,10 @@ test('Manual review of an unchanged duty cannot silently follow a time change or
   await call('categories',{enabled:categories.filter(c=>c.enabled).map(c=>c.key),revision,timing});
   await assert.rejects(call('dailySend',before),{status:409});
   const after=await call('dailyNotices');
-  assert.match(after.messages.find(m=>m.id==='a').summary,/07:35/);
+  // Changing settings invalidates the review, but only a publication can
+  // change the times in the message a teacher actually receives.
+  assert.match(after.messages.find(m=>m.id==='a').summary,/07:30/);
+  assert.doesNotMatch(after.messages.find(m=>m.id==='a').summary,/07:35/);
   await call('dailySend',request(after));
   assert.equal(jobs().length,1);
   assert.equal((await drain(true)).length,1);
@@ -556,7 +867,7 @@ for (const mode of ['quiet','changed']) test('A teacher note follows the reviewe
   const state=user=>suite.run('roster','state',user);
   recordAbsenceAccounts(sql,{},readRoster(sql));
   const before=state(teacher);
-  const text='Private instructions only for current relief';
+  const text='Private instructions only for current relief'.padEnd(8000,'x');
   suite.run('roster','save',teacher,{revision:before.revision,expectedActor:teacher.email,data:{
     lessonAction:{date,id:before.exchange[date].blocks[0].id,action:'instruct',text},
   }});
@@ -565,7 +876,98 @@ for (const mode of ['quiet','changed']) test('A teacher note follows the reviewe
   assert.ok(state({email:'a@gsps.edu.sg',role:'user'}).waDuties[date].periods[0].instruction.includes(text));
   assert.equal(jobs().length,review.messages.length);
   assert.equal(jobs().filter(job=>job.exchangeId).length,mode==='quiet'?0:2);
-  assert.equal(JSON.stringify(review.messages).includes(text),false);
+  assert.doesNotMatch(JSON.stringify([review.messages,jobs()]),/Private instructions only|xxxx/);
+  if (mode==='changed') for (const job of jobs().filter(job=>job.exchangeId)) {
+    assert.match(job.fields.conditional_instruction,/My Relief Duties/);
+    assert.ok(job.fields.absent_teacher_contact.endsWith('publication='+review.release.id+'#Duties'));
+  }
   show(false);
   assert.equal(jobs().length,0);
+});
+
+test('A later bell cannot release a started lesson, even for an officer, or send a cancellation', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,env,publish,call,jobs,read}=fixture(t);
+  const first=quiet();
+  publish(first);
+  await acknowledge(call,'a',first.id);
+  await bells(call,{1:'07:45',2:'08:10'});
+  const suite=new Suite(sql,env);
+  const state=user=>suite.run('roster','state',user);
+  const release=(user,periods)=>suite.run('roster','save',user,{
+    revision:state(user).revision,expectedActor:user.email,
+    data:{releaseAbsence:{date,id:'away',periods,confirmed:true}},
+  });
+  t.mock.timers.setTime(at('07:30'));
+  for (const user of [admin,duty]) {
+    assert.deepEqual(state(user).timetableAbsences[0].periods,[2,3]);
+    assert.throws(()=>release(user,[1,2]),{status:409});
+  }
+  assert.deepEqual(jobs(),[]);
+  assert.equal(read().archive.length,1);
+  release(duty,[2]);
+  const result=state({role:'user',email:'a@gsps.edu.sg'});
+  assert.deepEqual(read().published[date].map(r=>r.period),[1,3]);
+  assert.equal(result.waDuties[date].acknowledged,true);
+  assert.equal(result.waDuties[date].periodTimes[1],'07:30 to 08:00');
+  assert.deepEqual(jobs().map(j=>j.recipient.id),['b']);
+  assert.match(jobs()[0].fields.changed_or_cancelled_duties,/Cancelled.*P2.*08:00/);
+  assert.throws(()=>release(admin,[1]),{status:409});
+});
+
+test('A started duty retains its whole published clock while a later assignment is reviewed', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,env,publish,draft,preview,call,jobs}=fixture(t);
+  const first=quiet();
+  publish(first);
+  await acknowledge(call,'a',first.id);
+  await bells(call,{1:'07:45',2:'08:10',3:'08:50'});
+  const earlier=await preview('changed');
+  t.mock.timers.setTime(at('07:35'));
+  assert.throws(()=>publish(earlier.release),{status:409});
+  const suite=new Suite(sql,env);
+  const state=user=>suite.run('roster','state',user);
+  const {clockReview}=await import('../public/roster-issued-hours.js');
+  const officer=state(duty);
+  assert.match(clockReview(date,officer.periodStarts,officer.issuedClock),/whole day.*P3 08:30 to 09:00/);
+  assert.equal(state(teacher).issuedClock,undefined);
+  draft('c','b');
+  await assert.rejects(preview('changed'),/P1 has started/);
+  assert.throws(()=>publish(quiet()),/P1 has started/);
+  draft('a','b','c');
+  const reviewed=await preview('changed');
+  assert.deepEqual(reviewed.messages.map(m=>m.name),['C']);
+  assert.match(reviewed.messages[0].summary,/P3.*08:30/);
+  publish(reviewed.release);
+  assert.deepEqual(jobs().map(j=>j.recipient.id),['c']);
+  const saved=state({role:'user',email:'a@gsps.edu.sg'}).waDuties[date];
+  assert.equal(saved.periodTimes[1],'07:30 to 08:00');
+  assert.equal(saved.periodTimes[3],'08:30 to 09:00');
+  assert.equal(saved.acknowledged,true);
+  assert.deepEqual((await preview('changed')).messages,[]);
+});
+
+test('Changing only later bells still permits a reviewed clock update for later duties', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {publish,draft,preview,call}=fixture(t);
+  draft('a','b','c');
+  publish(quiet());
+  t.mock.timers.setTime(at('07:35'));
+  await bells(call,{3:'08:40'});
+  const reviewed=await preview('changed');
+  assert.deepEqual(reviewed.messages.map(m=>m.name),['B','C']);
+  assert.match(reviewed.messages[1].summary,/08:30.*08:40/);
+  publish(reviewed.release);
+});
+
+test('A changed login cannot inherit an already started duty through republication',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {publish,sql,preview,call,jobs}=fixture(t);
+  publish(quiet());
+  await bells(call,{1:'07:45'});
+  t.mock.timers.setTime(at('07:35'));
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='a'");
+  await assert.rejects(preview('changed'),/changed login/);
+  assert.throws(()=>publish(quiet()),/changed login/);
+  assert.deepEqual(jobs(),[]);
 });

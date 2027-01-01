@@ -5,6 +5,8 @@ import { providerAvailability } from './roster-availability.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { appendDraft, noticeRoster } from './suite-roster-storage.mjs';
 import { withPeerReservations } from './roster-exchange.mjs';
+import { planningClock } from './roster-duty-times.mjs';
+import { lockStarts } from '../public/roster-issued-hours.js';
 import { preferences } from './wa-settings.mjs';
 import { scheduledCaps } from './roster-caps.mjs';
 
@@ -42,8 +44,11 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const project = providerAvailability(sql);
   const original = project(withPeerReservations(data,starts,now,project).days[date]);
   const started = new Set(periods(original.started));
+  const issued = planningClock(sql,data,now);
+  if (issued?.date === date && issued.times?.length === 0) return receipt('failed');
+  const locks = lockStarts(date,starts,issued);
   for (let period=0; period<=16; period++) {
-    const at = startFor({period}, date, starts);
+    const at = startFor({period}, date, locks);
     if (at !== null && at <= now) started.add(period);
   }
   const day = {...original, started:[...started].sort((a,b)=>a-b).join(',')};

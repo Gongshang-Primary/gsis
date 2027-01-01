@@ -41,7 +41,7 @@ export function draftSetup(online,imported,schoolStarts) {
 export function recoveryIssueFor(draft,online,schoolStarts) {
   if (!draft) return '';
   if (!draft.setup) return draft.version===online.version ? '' :
-    'This older copy has no verified teacher list or period times. Review the matching version in History.';
+    'This older copy has no verified teacher list or period times. Start editing and review the saved version before deciding which copy to keep.';
   const proposed=draftSetup(online,draft.classImport,schoolStarts);
   const byId=staff=>new Map(staff.map(p=>[p.id,p]));
   const saved=byId(draft.setup.staff), next=byId(proposed.staff);

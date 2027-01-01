@@ -1,6 +1,6 @@
 import {el} from './ui.js';
-import {lessonChoices,lessonLabel,toggleClass,addedClasses} from './stapler-lesson.js';
-import {legacyClassKey,plannerClassNames,matchesClass,plannerClasses} from './roster-membership.js';
+import {lessonChoices,lessonLabel,toggleClass,addedClasses,limitLessonField} from './stapler-lesson.js';
+import {legacyClassKey,plannerClassNames,matchesClass,plannerClasses,lessonTextLimit,classListLimit} from './roster-membership.js';
 import {planBulkEdit} from './roster-stapler-cards.js';
 import {planPeriods} from './stapler-board.js';
 import {guardCoverEdit} from './stapler-review.js';
@@ -18,7 +18,7 @@ export function planRange(rows,{axis,key,slots,count,teachers,classes,values,cre
   if (key && !ids.includes(key)) throw Error('Refresh the plan and choose the row again.');
   if (create && byClass && !teachers.includes(teacher)) throw Error('Choose a teacher for new cards.');
   const result=planBulkEdit(rows,{slots,action:'update',values,includePit:!!key && includePit,
-    ...(byClass ? {group:key} : {teacher:key})});
+    ...(byClass ? {group:key,classGridOnly:true} : {teacher:key})});
   guardCoverEdit(rows,result.rows);
   if (result.rows.length>5000) throw Error('Use at most 5000 lesson cards.');
   if (!create && !values.className) return result;
@@ -67,19 +67,21 @@ export function planRange(rows,{axis,key,slots,count,teachers,classes,values,cre
   return result;
 }
 
-export function editRange(dialog,rows,names,known,edit,count,{axis,key,period},canConfigure=false) {
+export function editRange(dialog,rows,names,known,edit,count,{axis,key,period,hiddenRows},canConfigure=false,catalogue) {
   const byClass=axis==='class', teachers=[...names.keys()];
-  const choices=lessonChoices(rows,known);
+  const choices=lessonChoices(rows,known,catalogue);
   const title=key ? (byClass ? key : names.get(key)) : 'P'+period;
   const d=dialog('Apply values to '+title);
   const scope=key ? 'this row' : 'the '+(byClass?'class':'teacher')+' grid';
   d.add(el('p','Update lessons across '+scope+'. Blank fields keep existing values. Shared cards update for the whole team.'));
+  if (!key && hiddenRows) d.add(el('p','This includes rows outside the current search or page ('+hiddenRows+').','ops-warning'));
+  if (!key && byClass) d.add(el('p','Standalone teaching groups and lessons without a class stay unchanged. Use Teachers to edit the whole period.','hint'));
   const selected=d.field('Periods',key ? '0-'+(count-1) : String(period));
   selected.placeholder='2,4,6-8';
   selected.maxLength=120;
-  function suggest(label,options) {
+  function suggest(label,options,limit=lessonTextLimit) {
     const input=d.field(label);
-    input.maxLength=120;
+    limitLessonField(input,label,limit,d.error);
     const list=el('datalist');
     list.id=crypto.randomUUID();
     for (const option of options) list.append(new Option(option,option));
@@ -90,7 +92,7 @@ export function editRange(dialog,rows,names,known,edit,count,{axis,key,period},c
   const subject=suggest('Subject',choices.subject);
   const venue=suggest('Venue',choices.venue);
   const group=suggest('Group',choices.group);
-  const replace=!key && suggest('Replace classes on all selected lessons',choices.classes);
+  const replace=!key && suggest('Replace classes on all selected lessons',choices.classes,classListLimit);
   if (replace) {
     replace.placeholder='Leave blank to keep each class';
     const panel=el('details');
@@ -167,7 +169,8 @@ export function editRange(dialog,rows,names,known,edit,count,{axis,key,period},c
     extra.hidden=!create.checked;
     try {
       const result=proposal();
-      review.textContent=result.changed+' changed · '+result.created+' created · '+result.unchanged+' unchanged';
+      review.textContent=result.changed+' changed · '+result.created+' created · '+result.unchanged+' unchanged'+
+        (result.withoutClass ? ' · '+result.withoutClass+' skipped without a class' : '');
     } catch (error) {review.textContent=error.message;}
   }
   d.actions.closest('form').addEventListener('input',preview);

@@ -3,6 +3,7 @@ import { releaseLessonCover } from './roster-exchange.mjs';
 import { Problem } from './classes.mjs';
 import { contacts } from './wa.mjs';
 import { absenceOwner, uniqueAccounts } from './roster-duty-accounts.mjs';
+import { releaseSnapshot } from './roster-duty-times.mjs';
 import { startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { periods, schedule } from '../public/suite-roster-policy.js';
@@ -14,12 +15,28 @@ const mayManage = (data, user, date) =>
 function staffLink(sql, user, profiles) {
   return uniqueAccounts(profiles ?? contacts(sql)).get(user.email) || null;
 }
-function editable(day, row, starts, now) {
+function affectsDuty(row, staff, links) {
+  if (row.id.startsWith('recess:')) return false;
+  if (row.id.endsWith(':shared')) {
+    const members = links?.[row.id];
+    return Array.isArray(members) ? members.includes(staff) : undefined;
+  }
+  return row.id.endsWith(':' + staff);
+}
+
+function editable(day, row, starts, now, issued) {
   const today = new Date(now + 28800000).toISOString().slice(0, 10);
   if (day.date < today) return [];
   const started = new Set(periods(day.started));
   return periods(row.periods, false).filter(period => {
     if (started.has(period)) return false;
+    // A legacy shared lesson without frozen membership cannot prove that
+    // this teacher was unrelated. Keep that period locked if already started.
+    if (issued?.times && issued.record.rows.some(duty => duty.period === period &&
+        affectsDuty(duty,row.staff,issued.record.sharedAbsences) !== false)) {
+      const saved = issued.times[period];
+      if (!saved || startFor({period},day.date,{[period]:saved.slice(0,5)}) <= now) return false;
+    }
     // A future date is safe. Today an untimed imported lesson may already have started.
     const at = startFor({ period }, day.date, starts);
     return at === null ? day.date > today : at > now;
@@ -39,10 +56,11 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   for (const day of days) {
     const manage = mayManage(data, user, day.date);
     const linked = staff && day.absences.some(row=>row.staff===staff) && owns(day.date);
+    const issued = (manage || linked) && releaseSnapshot(sql,data,day.date,now);
     for (const row of day.absences) {
       const mine = row.staff === staff && !!linked && confirmed(row,day.date);
       if (!mine && !manage) continue;
-      const available = editable(day, row, starts, now);
+      const available = editable(day, row, starts, now, issued);
       if (!available.length) continue;
       result.push({
         id: row.id,
@@ -110,7 +128,8 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
       !confirmationOwner(sql,previous,user.email)(row,date))))
     throw new Problem('You cannot change this timetable absence.', 403);
   if (input.confirmed !== true) throw new Problem('Confirm the periods to release.');
-  const allowed = editable(day, row, preferences(sql).timing.periodStarts, now);
+  const allowed = editable(day, row, preferences(sql).timing.periodStarts, now,
+    releaseSnapshot(sql,previous,date,now));
   if (
     !Array.isArray(input.periods) ||
     !input.periods.length ||
@@ -146,12 +165,7 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   if (!before?.length || !remove.size) return result;
   const old = previous.archive?.findLast((record) => record.date === date);
   const links = old?.sharedAbsences ?? sharedLinks(prior.demands);
-  const rows = before.filter((r) => {
-    // Recess keys end with a period, never an absent teacher ID.
-    if (!remove.has(r.period) || r.id.startsWith('recess:')) return true;
-    if (r.id.endsWith(':shared')) return !links[r.id]?.includes(row.staff);
-    return !r.id.endsWith(':' + row.staff);
-  });
+  const rows = before.filter(r => !remove.has(r.period) || !affectsDuty(r,row.staff,links));
   if (rows.length === before.length) return result;
   // Filter the saved publication itself. Never substitute the current draft.
   // A hidden publication stays hidden when updated.

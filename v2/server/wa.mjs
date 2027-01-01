@@ -1,13 +1,15 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { lessonLabel } from '../public/roster-arrangements.js';
-import { readTimes } from './roster-duty-times.mjs';
+import { dutyStarts, publishedTimes, readTimes, readInterval } from './roster-duty-times.mjs';
 import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent, setupPeerReplies } from './roster-exchange.mjs';
 import {
   setupAcknowledgements,
   publishedRules,
   carryAcknowledgements,
+  changedHours,
+  reviewedHours,
   dutyOrigins,
   noticeOrigins,
   rosterWarnings,
@@ -21,9 +23,10 @@ import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } fr
 import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
-import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher,
+import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher, startFor, reminderPeriod,
+  instructionForNotice, currentDutiesLink,
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
-import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
+import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
 import { approvalFields, approvalOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
@@ -85,8 +88,11 @@ export function ownDuties(sql, data, email, directory) {
          END AS times,
          ${linkedPublication} AS linked, p.email AS linkedEmail, old.email AS legacyEmail,
          l.id IS NOT NULL OR EXISTS(SELECT 1 FROM contact_legacy_accounts) AS frozen,
-         a.publication IS NOT NULL AS acknowledged, a.at AS acknowledgedAt
+         a.publication IS NOT NULL AS acknowledged, a.at AS acknowledgedAt,
+         (SELECT json_extract(v.value,'$[1].hours') FROM json_each(b.origins) v
+          WHERE json_extract(v.value,'$[0]')=target.staff LIMIT 1) AS changes
        FROM selected s CROSS JOIN target
+       LEFT JOIN roster_duty_basis b ON b.publication=s.publication
        LEFT JOIN roster_directions d ON d.publication=s.publication
        LEFT JOIN roster_logs l ON l.id=s.publication
        LEFT JOIN roster_personal_links p ON p.publication=s.publication AND p.staff=target.staff
@@ -113,7 +119,17 @@ export function ownDuties(sql, data, email, directory) {
           ...(instruction ? { instruction } : {}) };
       });
       const periodTimes = readTimes(state.times);
+      // The origin records a comparison only for matching accounts. Expose
+      // just verified intervals for this person's pending published lessons.
+      const earlierHours = {};
+      if (state.linked && !state.acknowledged && periodTimes && state.changes) {
+        for (const {period,before,after} of JSON.parse(state.changes)) {
+          if (readInterval(before) && periodTimes[period]===after && before!==after &&
+              assigned.some(row=>row.period===period)) earlierHours[period] = before;
+        }
+      }
       result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}),
+        ...(Object.keys(earlierHours).length && {earlierHours}),
         ...(periodTimes && {periodTimes}),
         ...(Number.isSafeInteger(state.publishedAt) && {publishedAt:state.publishedAt}),
         ...(Number.isSafeInteger(state.acknowledgedAt) && {acknowledgedAt:state.acknowledgedAt}) };
@@ -136,8 +152,8 @@ function acknowledge(sql, email, body) {
   return { acknowledged: true, publication:body.publication, acknowledgedAt:at };
 }
 function log(sql, id, actor, name, recipient, status, detail = '', due = null, payload = null) {
-  sql.exec(
-    'INSERT OR IGNORE INTO wa_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)',
+  return first(sql,
+    'INSERT OR IGNORE INTO wa_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL) RETURNING id',
     id,
     Date.now(),
     actor,
@@ -308,6 +324,7 @@ function enqueue(sql, jobs, data, actor) {
   if (!jobs.length) return;
   const { enabled, timing } = preferences(sql);
   const byDate = new Map();
+  const timingApprovals = new Map();
   for (const job of jobs) {
     if (!enabled.includes(job.ruleKey || job.templateKey)) continue;
     const { key, date, templateKey, recipient, bookingId } = job;
@@ -331,7 +348,7 @@ function enqueue(sql, jobs, data, actor) {
         job.cancelledDuty = !!origin?.cancelled;
       }
     }
-    log(
+    const inserted = log(
       sql,
       key,
       actor,
@@ -342,7 +359,12 @@ function enqueue(sql, jobs, data, actor) {
       job.dueAt,
       JSON.stringify(job),
     );
+    if (job.timingUpdate && inserted) {
+      if (!timingApprovals.has(date)) timingApprovals.set(date,[]);
+      timingApprovals.get(date).push(recipient.id);
+    }
   }
+  for (const [date,staff] of timingApprovals) reviewedHours(sql,date,latest(data,date),staff);
 }
 function blocked(sql, actor) {
   return ({ date, templateKey, ruleKey, id, reason, bookingId }) => {
@@ -395,12 +417,18 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     onBlocked: blocked(sql, actor),
   };
   if (data.exchange) {
-    for (const event of exchangeEvents(data, previous, common.periodStarts, now)) {
+    const hours = new Map();
+    const publishedStarts = id => {
+      if (!hours.has(id)) hours.set(id,dutyStarts(publishedTimes(sql,id),common.periodStarts));
+      return hours.get(id);
+    };
+    for (const event of exchangeEvents(data, previous, common.periodStarts, now, publishedStarts)) {
       // Explicit releases already reviewed these recipients, or chose quiet.
       // Later edits to a teacher's note remain independent of publication.
       if (explicit && event.publicationId===record.id) continue;
       const audience = event.publicationId && dutyAudience(sql,common.contacts,event.publicationId);
-      enqueue(sql, lessonEventNotices({ ...common, audience },event), data, actor);
+      const periodStarts = event.publicationId ? publishedStarts(event.publicationId) : common.periodStarts;
+      enqueue(sql, lessonEventNotices({ ...common, audience, periodStarts },event), data, actor);
     }
   }
   for (const date of rosterChangeDates(data, previous, singapore(now))) {
@@ -414,7 +442,9 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
       published: { ...previous.published, [date]: audience.priorRows(prior?.rows || [],data.published[date]) },
       archive: (previous.archive || []).filter(r => r.id !== publication),
     } : previous;
-    const options = { ...common, date, previous: source, audience };
+    const options = { ...common, date, previous: source, audience,
+      dutyStarts:dutyStarts(publishedTimes(sql,publication)),
+      priorStarts:dutyStarts(publishedTimes(sql,prior?.id)) };
     // Preserve absence and duty alerts regardless of the release choice.
     // Older clients without a choice retain the original changed-only policy.
     const chosen = explicit && record.date === date;
@@ -444,6 +474,7 @@ function timedNotices(sql, now) {
     const jobs = rosterNotices({
       ...preferences(sql).timing,
       mode: 'scheduled',
+      dutyStarts:dutyStarts(publishedTimes(sql,id)),
       date,
       nextSchoolDay,
       now,
@@ -544,7 +575,24 @@ function valid(sql, job, now) {
       source.name !== (job.fields.absent_teacher_name || job.fields.requesting_teacher_name)
     )
       return false;
-    return exchangeCurrent(readRoster(sql), job, prefs.timing.periodStarts, now, contacts(sql));
+    const roster = readRoster(sql);
+    if (!exchangeCurrent(roster, job, prefs.timing.periodStarts, now, directory)) return false;
+    if (job.templateKey !== 'conditional_relief_instruction') return true;
+    const live = latest(roster,date);
+    if (!live || !publication || !dutyAudience(sql,directory,publication).canNotifyDuty(current.id,true)) return false;
+    const note = roster.exchange?.notes?.find(n=>n.date===date && n.id===job.exchangeId);
+    if (!note || job.fields.conditional_instruction !== instructionForNotice(note.text)) return false;
+    if (live !== publication) {
+      // A new release may include the very same lesson. Retain its queued
+      // instruction only when both the assignment and its hours still match.
+      const earlier = publishedTimes(sql,publication), next = publishedTimes(sql,live);
+      for (const id of job.rowIds) {
+        const row = roster.published[date].find(r=>r.id===id);
+        if (!earlier?.[row.period] || earlier[row.period]!==next?.[row.period]) return false;
+      }
+    }
+    job.fields.absent_teacher_contact = currentDutiesLink(date,live);
+    return true;
   }
   if (job.source) return false; // Retire legacy calendar and duty list notifications.
   if (job.senderId) {
@@ -554,8 +602,17 @@ function valid(sql, job, now) {
   if (publication) {
     if (!data.visibility?.[date]) return false;
     const currentPublication = latest(data, date);
-    if (currentPublication !== publication) {
-      const origin = noticeOrigins(sql,date,currentPublication).get(ackStaffId);
+    const period = reminderPeriod(job);
+    if (period === null) return false;
+    if (currentPublication !== publication || period !== undefined) {
+      let origin = noticeOrigins(sql,date,currentPublication).get(ackStaffId);
+      if (period !== undefined) {
+        if (!origin && currentPublication === publication) origin = {id:currentPublication};
+        const starts = dutyStarts(publishedTimes(sql,currentPublication),prefs.timing.periodStarts);
+        if (job.expiresAt !== startFor({period},date,starts) ||
+            (origin?.held && origin.hours.some(item=>item.period===period))) return false;
+        origin = origin?.inherited?.[period] || origin;
+      }
       if (!ackStaffId || !job.dutyOrigin || origin?.id !== job.dutyOrigin ||
           !!origin.cancelled !== !!job.cancelledDuty) return false;
     }
@@ -704,8 +761,11 @@ function preview(sql, date, now, user) {
       messages.push({ templateKey, status: 'Blocked', detail: reason }),
   };
   const publication = latest(data,date);
-  if (publication) common.audience = dutyAudience(sql,common.contacts,publication);
-  const jobs = rosterNotices({ ...common, mode: 'resend' });
+  if (publication) {
+    common.audience = dutyAudience(sql,common.contacts,publication);
+    common.dutyStarts = dutyStarts(publishedTimes(sql,publication));
+  }
+  const jobs = rosterNotices({ ...common, periodStarts:common.dutyStarts || common.periodStarts, mode: 'resend' });
   if (user.role === 'admin' || data.onDuty?.[date]?.includes(user.email)) {
     const id = latest(data, date);
     const acknowledgements = {
@@ -958,11 +1018,11 @@ async function sendMenu(school, job, send) {
 // Keep the exact contact server side. A mobile change that keeps the last four
 // digits must invalidate an open review. Eviction requires another preview.
 const openReviews = new WeakMap();
-function reviewKey(school,actor,publication,job,now) {
+function reviewKey(school,actor,publication,job,now,revision) {
   let map = openReviews.get(school);
   if (!map) openReviews.set(school,map=new Map());
   const key = JSON.stringify([actor,publication,job.recipient.id]);
-  const identity = JSON.stringify([job.recipient,job.templateKey,job.fields]);
+  const identity = JSON.stringify([job.recipient,job.templateKey,job.fields,revision]);
   const saved = map.get(key);
   if (saved?.identity === identity && now < saved.until) return saved.id;
   const id = crypto.randomUUID();
@@ -1004,15 +1064,20 @@ async function dailyNotices(school, user, body, now) {
   const predecessor = first(sql,'SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?',publication,date);
   const directory = contacts(sql);
   const audience = dutyAudience(sql,directory,publication,predecessor?.prior);
-  const options = { date, now, data, contacts:directory, ...prefs.timing, audience };
+  const times = publishedTimes(sql,publication), priorTimes = publishedTimes(sql,predecessor?.prior);
+  const options = { date, now, data, contacts:directory, ...prefs.timing, audience,
+    periodStarts:dutyStarts(times,prefs.timing.periodStarts), priorStarts:dutyStarts(priorTimes) };
   const priorRows = visiblePredecessor(sql,date,publication);
+  const origins = noticeOrigins(sql,date,publication);
+  const previousRows = audience.priorRows(priorRows || [],data.published[date]);
   const resolver = noticeDirectory(options.contacts);
   const jobsByStaff = jobs => new Map(jobs.map(job => [job.recipient.id,job]));
   const jobs = jobsByStaff(rosterNotices({ ...options, mode:'resend' }));
   // For older releases without visibility evidence, keep individual review.
   // The absence of a known predecessor is not evidence of a first publication.
   const changes = jobsByStaff(priorRows === undefined ? [] : rosterNotices({
-    ...options, mode:'publish', previous:{ published:{ [date]:audience.priorRows(priorRows,data.published[date]) } },
+    ...options, mode:'publish', previous:{ published:{ [date]:previousRows } },
+    timingChanges:changedHours(previousRows,data.published[date],priorTimes,times,origins),
   }));
   const groups = new Map();
   const enabled = !!config(sql).enabled && ready(env);
@@ -1027,11 +1092,10 @@ async function dailyNotices(school, user, body, now) {
     const id = row.coverStaffId;
     if (id && !groups.has(id)) groups.set(id,{ id, name:row.cover, periods:[] });
   }
-  const origins = noticeOrigins(sql,date,publication);
   const priorJobs = new Map();
   for (const [staff,origin] of origins) {
     // A later release may change a different teacher while this job is pending.
-    const receipt = dutyReceipt(sql,date,origin.id,staff,publication);
+    const receipt = dutyReceipt(sql,date,origin.id,staff,publication,origin.previous);
     if (!receipt) continue;
     priorJobs.set(staff,receipt);
     if (origin.cancelled && !groups.has(staff)) {
@@ -1077,15 +1141,16 @@ async function dailyNotices(school, user, body, now) {
       !['queued', 'sending', 'uncertain', 'rejected'].includes(status);
     const recipient = job ? masked(job.recipient.mobile) : '';
     const summary = noticeSummary(job);
-    const reviewId = canSend ? reviewKey(school,user.email,publication,job,now) : null;
+    const reviewId = canSend ? reviewKey(school,user.email,publication,job,now,prefs.revision) : null;
     const review = canSend && change && !prior && summary
       ? { staff:row.id, name:row.name, recipient, template:change.templateKey, summary, reviewId } : null;
     if (review) {
       reviews.push(review);
-      batch.push(change);
+      batch.push({...change,key:automaticKey(date,origin,row.id)});
     }
     messages.push({
       ...row,
+      ...(!acknowledged && origins.get(row.id)?.held && {timingHeld:true}),
       ...(external && row.periods.length && date >= singapore(now) ? {needsPrivateLink:true} : {}),
       ...(summary ? { summary } : {}),
       ...(review ? { review } : {}),
@@ -1106,7 +1171,7 @@ async function dailyNotices(school, user, body, now) {
       );
     if (!canSend || body.reviewId !== reviewId || body.recipient !== masked(job.recipient.mobile) || body.status !== status)
       throw new Problem('The message has changed or is unavailable. Review before sending.', 409);
-    enqueue(sql, [{ ...job, key }], data, user.email);
+    school.ctx.storage.transactionSync(() => enqueue(sql, [{ ...job, key }], data, user.email));
     await school.scheduleExpiry();
     return { queued: true };
   }

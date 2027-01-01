@@ -1,5 +1,5 @@
 import {button,el} from './ui.js';
-import {legacyClassKey,membership,plannerClassNames,plannerClasses,plannerScope,validMembership} from './roster-membership.js';
+import {legacyClassKey,membership,plannerClassNames,plannerClasses,plannerScope,validMembership,fitsMembership,lessonTextLimit,combinedLabelLimit,classListLimit} from './roster-membership.js';
 
 const unique = values => [...new Set(values.filter(Boolean))]
   .sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
@@ -37,7 +37,7 @@ export function addedClasses(row,known,added) {
 }
 
 function checked(row) {
-  if (row.className.length>120) throw Error('Use at most 120 characters for all classes and the group together.');
+  if (!fitsMembership(row)) throw Error('Use up to '+classListLimit+' characters for classes and '+lessonTextLimit+' for the group.');
   if (!validMembership(row) || /[\x00-\x1f]/.test(row.className))
     throw Error('Enter distinct classes separated by commas and at most one teaching group.');
   return row;
@@ -62,9 +62,26 @@ export function toggleClass(row,value,selected,known=[]) {
   return lessonLabel(names.join(', '),membership(row)[1]);
 }
 
-function suggest(d,label,value,options) {
+// Browsers truncate pasted text at maxlength. Reject a long paste as a
+// unit so the planner can shorten the original without losing the end.
+export function limitLessonField(field,label,limit,error) {
+  field.maxLength=limit;
+  const warn=label+' accepts up to '+limit+' characters. No text was added.';
+  function check(event,inserted) {
+    if (!inserted) return;
+    const retained=field.value.length-(field.selectionEnd-field.selectionStart);
+    if (retained+inserted.length<=limit) return;
+    event.preventDefault();
+    error.textContent=warn;
+  }
+  field.addEventListener('paste',event=>check(event,event.clipboardData?.getData('text/plain')));
+  field.addEventListener('beforeinput',event=>check(event,event.data));
+  field.addEventListener('input',()=>{if (error.textContent===warn) error.textContent='';});
+}
+
+function suggest(d,label,value,options,limit=lessonTextLimit) {
   const field=d.field(label,value);
-  field.maxLength=120;
+  limitLessonField(field,label,limit,d.error);
   field.placeholder='Search or enter your own';
   const list=el('datalist');
   list.id='lesson-'+crypto.randomUUID();
@@ -84,7 +101,7 @@ export function lessonFields(d,lessons,original,known,options) {
   form.style.gap='8px';
   const subject=suggest(d,'Subject',original?.subject,choices.subject);
   const venue=suggest(d,'Venue',original?.venue,choices.venue);
-  const text=suggest(d,'Class / TG',original?.className,choices.labels);
+  const text=suggest(d,'Class / TG',original?.className,choices.labels,combinedLabelLimit);
   text.placeholder='4A, 4B · Blue';
   const group=suggest(d,'Group',membership(original || {})[1],choices.group);
   const fields=el('div');

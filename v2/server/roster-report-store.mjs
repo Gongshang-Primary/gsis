@@ -1,6 +1,21 @@
+import { reportStorageBytes } from '../public/roster-report-size.js';
+
 // The caller's synchronous transaction includes the report, receipt, revision
 // and manifest. Never write a subset as if it were a complete calendar.
-const threshold = 512;
+// Settings and notification reads load the manifest even when they need no
+// reports. Long notes can make a short calendar large. Measure incrementally
+// so converting older data never requires another whole copy in memory.
+function fitsInline(rows) {
+  if (rows.length>=512) return false;
+  const encoder=new TextEncoder();
+  let size=2; // JSON array brackets
+  for (const [i,row] of rows.entries()) {
+    size+=encoder.encode(JSON.stringify(row)).length+(i ? 1 : 0);
+    if (size>=reportStorageBytes) return false;
+  }
+  return true;
+}
+
 function scope(reader, other) {
   if (reader?.role !== 'user') return null;
   const dates = new Set(Object.entries(other.onDuty || {})
@@ -51,7 +66,7 @@ export function indexedCalendar(sql, index, reader, date) {
 // ordered copy inside a successful save. Writes update only reviewed rows.
 export function persistCalendar(sql, index, next, reader=null, before=null) {
   const indexed = Object.hasOwn(index, 'reportCount');
-  if (!indexed && (!next || next.length < threshold)) {
+  if (!indexed && (!next || fitsInline(next))) {
     if (next !== undefined) index.other.absenceCalendar = next;
     return;
   }

@@ -46,6 +46,8 @@ test('A restored Classic form room survives the STAPLER workbook without inventi
   const {lessons}=restorePlan(source,{date,staff,starts});
   const recess=lessons.find(l=>l.recess);
   assert.equal(recess.venue,'Room A');
+  const venue='V'.repeat(500);
+  assert.equal(staplerSheets({date,staff,lessons:[{...recess,venue}],starts})[0].rows[0][4],venue);
   const [plan,teachers,classes]=staplerSheets({date,staff,lessons,starts});
   assert.deepEqual(plan.rows,[
     [date,1,'4A','Music','Hall','ET','Active'],[date,4,'4A','Recess','Room A','','Recess'],
@@ -61,7 +63,7 @@ test('A restored Classic form room survives the STAPLER workbook without inventi
   assert.match(forms.rows[0][3],/Hall/);
   assert.doesNotMatch(JSON.stringify([daily,cover,forms]),/Recess|Room A/);
   for (const patch of [{teachers:['one']},{className:'4A, 4B'},{className:'4A/4B'},{className:'4A;4B'},{className:'4A · Blue'},{groupOnly:true},
-    {suspended:true},{subject:'Math'},{className:''},{periods:''},{venue:42},{venue:'Room\nA'},{venue:'x'.repeat(121)}])
+    {suspended:true},{subject:'Math'},{className:''},{periods:''},{venue:42},{venue:'Room\nA'},{venue:'x'.repeat(501)}])
     assert.throws(()=>staplerSheets({date,staff,lessons:[{...recess,...patch}]}),/teacher|recess|period/i);
 });
 

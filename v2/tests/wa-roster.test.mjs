@@ -183,6 +183,14 @@ test('Explicit peer, contact, timetable and inbound event contracts use verified
     absentStaffId: 'A',
   };
   assert.equal(event('conditional_relief_instruction', instruction)[0].recipient.id, 'B');
+  const note = text => event('conditional_relief_instruction',{...instruction,instruction:text})[0];
+  assert.equal(note('a'.repeat(750)).fields.conditional_instruction,'a'.repeat(750));
+  for (const body of ['x'.repeat(751), 'Private'.padEnd(900,' ')+' detail', 'Classwork'.repeat(880)]) {
+    const alert = note(body);
+    assert.match(alert.fields.conditional_instruction,/My Relief Duties/);
+    assert.match(alert.fields.absent_teacher_contact,/publication=first#Duties$/);
+    assert.doesNotMatch(JSON.stringify(alert),/xxx|Private|Classwork/);
+  }
   assert.equal(
     event('conditional_relief_instruction', { ...instruction, absentStaffId: 'C' }).length,
     0,

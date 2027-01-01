@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {instructionGroups} from '../public/report-review.js';
+import {lessonDetails,savedLessonLabel} from '../public/roster-arrangements.js';
 import {reportPayload,reportReceipt} from '../public/roster-report-size.js';
 import {reporter,pendingReceipt} from '../public/roster-reports.js';
 import {reportSubmitter} from '../public/suite-absence-calendar.js';
@@ -90,4 +91,25 @@ test('the receipt limit includes multibyte text, escaped request characters and 
   const close=reportReceipt(payload,[{note:'x'.repeat(remaining)}]);
   assert.equal(Buffer.byteLength(close),1500000);
   assert.equal(reportReceipt(payload,[{note:'x'.repeat(remaining+1)}]),null);
+});
+
+test('incremental receipt encoding preserves exact history and stops before expanding every common note',()=>{
+  const payload='[1,{"note":"課📚"},null]';
+  for (const expected of [[],[{text:'\r\n"\\'}],[{text:'📚'},{note:'課'.repeat(8000)}]])
+    assert.equal(reportReceipt(payload,expected),JSON.stringify({payload,expected}));
+  const rows=Array.from({length:366},()=>({generalNote:'\u0001'.repeat(8000)}));
+  Object.defineProperty(rows.at(-1),'unreachable',{enumerable:true,get(){throw Error('Late expansion');}});
+  assert.equal(reportReceipt(payload,rows),null);
+});
+
+test('saved details respect original classes, named groups, shared membership and missing evidence',()=>{
+  const label=lesson=>savedLessonLabel(lessonDetails(lesson));
+  assert.equal(label({...lesson,groupName:'Red'}),'Math · Class 4A · TG Red · Venue Hall');
+  assert.equal(label({...lesson,className:'4A · Red, Blue'}),'Math · Class 4A · TG Red, Blue · Venue Hall');
+  assert.equal(label({...lesson,className:'CL1',groupOnly:true}),'Math · TG CL1 · Venue Hall');
+  assert.equal(label({...lesson,members:[{className:'4A · Blue'},{className:'4A',groupOnly:true}]}),
+    'Math · Class 4A · TG Blue + TG 4A · Venue Hall');
+  for(const details of [null,{},[],['Math','4A','Hall'],['Math','4A','Hall','','[null]'],
+      ['Math','4A','Hall','','Mixed'],['Math','4A','Hall','','[["4A","true"]]']])
+    assert.equal(savedLessonLabel(details),'Original lesson details unavailable');
 });

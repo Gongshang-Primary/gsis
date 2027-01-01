@@ -409,7 +409,9 @@ test('A manager may import, review and copy P39 lessons without applying them',t
   const mat={...lesson,id:'teacherMat',subject:reason,mat:'teacher',suspended:true};
   const proposal={...command(start),lessons:[lesson,mat]};
   assert.throws(()=>f.call(officer,'save',{...proposal,...times}),{status:400});
-  assert.throws(()=>f.call(officer,'save',{...proposal,classImport,lessons:[{...lesson,subject:reason}]}),{status:400});
+  const maximum={...lesson,subject:'M'.repeat(500),venue:'V'.repeat(500),className:'4A · '+'G'.repeat(500)};
+  assert.deepEqual(f.call(officer,'validate',{...proposal,classImport,lessons:[maximum]}).preview,[maximum]);
+  assert.throws(()=>f.call(officer,'save',{...proposal,classImport,lessons:[{...lesson,subject:'M'.repeat(501)}]}),{status:400});
   const preview=f.call(officer,'validate',{...proposal,classImport});
   assert.deepEqual(preview.previewSetup.ends,times.ends);
   assert.equal(preview.previewSetup.endOfDayMinutes,times.endOfDayMinutes);
@@ -632,6 +634,7 @@ test('Old versions can still be applied and restored. The next saved version omi
   assert.deepEqual(applied.days[date].lessons[0].teachers,['private_0']);
   assert.equal(applied.days[date].lessons[0].subject,'Music');
   const next=f.acquire(admin,2,2);
+  assert.equal(f.call(admin,'preview',{...command(next),targetVersion:0},now,2).previewSetup.linkReviewUnavailable,true);
   const restored=f.call(admin,'revert',{...command(next),targetVersion:0},now,2);
   assert.equal(restored.lessons[0].subject,'Art');
   const stored=JSON.parse(f.sql.exec('SELECT content FROM stapler_chunks WHERE day=? AND version=3',date)[0].content);
@@ -759,7 +762,10 @@ test('STAPLER lifecycle retains revisions, invalidates confirmations and respect
   const reset=f.call(admin,'resetPlan',{...input,version:restored.version});
   assert.equal(f.call(admin).lessons.length,0);
   const review={previousName:'',targetVersion:restored.version,version:reset.version};
-  assert.equal(f.call(admin,'reviewReset',review).lessons[0].venue,'Room B');
+  const preview=f.call(admin,'reviewReset',review);
+  assert.equal(preview.lessons[0].venue,'Room B');
+  assert.deepEqual(preview.current,{staff:f.call(admin).staff,lessons:[]});
+  assert.doesNotMatch(JSON.stringify(preview),/permanent_|88888888|do-not-show|private_|members/);
   f.call(admin,'recoverPlan',review);
   assert.equal(f.call(admin).lessons[0].venue,'Room B');
   assert.equal(f.call(admin,'dates').resets.length,2);
@@ -837,7 +843,8 @@ test('A sponsored editor may restore lessons but cannot revert staff, links or p
     assert.throws(()=>f.call(author,'revert',target(snapshot.version)),denied);
     const preview=f.call(author,'preview',target(snapshot.version));
     assert.deepEqual(preview.previewSetup,{staff:snapshot.staff,starts:null,
-      staffChanged:snapshot!==linked,timesChanged:true,canRestore:false});
+      staffChanged:snapshot!==linked,timesChanged:true,canRestore:false,
+      ...(snapshot===guest ? {changedLinks:[guest.staff.at(-1).id]} : {})});
     assert.equal(preview.version,latest.version);
     assert.doesNotMatch(JSON.stringify(preview),/permanent_|88888888|do-not-show|private_/);
   }
@@ -1606,4 +1613,20 @@ test('A class setup import keeps dated form names and the original spelling on s
   assert.deepEqual(saved.customClasses,['Choir']);
   assert.deepEqual(saved.lessons.map(row=>row.className),['P4A / 4B · Blue','4A','Pri 4A','4B']);
   assert.equal(readRoster(sql).days[date].lessons.length,1);
+});
+
+test('Only an active planner gets published subject and venue labels for a blank plan',t=>{
+  const f=fixture(t);
+  deploy(f);
+  const data=JSON.parse([...f.sql.exec('SELECT data FROM publications')][0].data);
+  data.subjects=[{id:'private1',name:'Science',short:'SCI',note:'not for display'}, {id:'private2',name:'Music'}];
+  data.venues=[{id:'private3',name:'Maker space',contact:'private address'}, {name:'  Maker space  '},{name:'private@example.test'},{name:'Room\nB'}];
+  f.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(data));
+  assert.equal(f.call(author).lessonCatalogue,undefined);
+  assert.equal(f.call(officer).lessonCatalogue,undefined);
+  const state=f.call(officer,'acquire',standalone);
+  assert.deepEqual(state.lessonCatalogue,{subjects:['Science','SCI','Music'],venues:['Maker space']});
+  assert.equal(f.call(admin).lessonCatalogue,undefined);
+  assert.equal(f.call(another).lessonCatalogue,undefined);
+  assert.equal(f.call(officer,'release',command(state)).lessonCatalogue,undefined);
 });

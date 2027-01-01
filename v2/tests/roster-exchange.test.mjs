@@ -79,6 +79,54 @@ function clock(sql, changes) {
   sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify(settings));
 }
 
+for (const change of ['unchanged','edited','withdrawn','reassigned','retimed','stale payload']) {
+  test('Long private instructions stay in the current authenticated duty · '+change,async t=>{
+    const {sql,state,save,act,send}=setup(t);
+    const data=readRoster(sql), day=data.days[date];
+    day.assignments=display(day).map(({id})=>({demandId:id,staffId:'b',origin:'manual'}));
+    save('admin',data);
+    const text='Private worksheet'.padEnd(8000,'Z');
+    act('a','instruct',{text});
+    assert.throws(()=>act('a','instruct',{text:text+'!'}));
+    assert.equal(state('a').exchange[date].blocks[0].instruction,text);
+    const publish=()=>{
+      const next=readRoster(sql),rows=display(next.days[date]),id=crypto.randomUUID();
+      save('admin',{...next,visibility:{[date]:true},published:{[date]:rows},
+        archive:[...(next.archive || []),{id,date,rows,at:new Date().toISOString()}]});
+      return id;
+    };
+    const original=publish();
+    assert.equal(state('b').waDuties[date].periods[0].instruction,'A · '+text);
+    assert.doesNotMatch(JSON.stringify(state('c')),/Private worksheet|ZZZZ/);
+    assert.doesNotMatch(JSON.stringify(sql.exec('SELECT payload FROM wa_jobs')),/Private worksheet|ZZZZ/);
+    if (change==='edited') act('a','instruct',{text:'Use the replacement.'});
+    if (change==='withdrawn') save('admin',{releaseAbsence:{date,id:'one',periods:[2,3],confirmed:true}});
+    if (change==='reassigned') {
+      sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",user('new').email);
+      assert.equal(state('new').waDuties[date],undefined);
+    }
+    if (change==='retimed') clock(sql,{2:'08:15'});
+    if (change==='stale payload') {
+      // A stale or restored payload must not bypass the current projection.
+      sql.exec("UPDATE wa_jobs SET payload=json_set(payload,'$.fields.conditional_instruction',?) WHERE name='conditional_relief_instruction'",text.slice(0,790));
+    }
+    const current=['unchanged','retimed'].includes(change) ? publish() : original;
+    const messages=await send();
+    assert.doesNotMatch(JSON.stringify(messages),/Private worksheet|ZZZZ/);
+    const alerts=messages.filter(m=>m.template?.name==='gsis_relief_instruction_v1');
+    if (change==='unchanged') {
+      assert.equal(alerts.length,1);
+      const payload=JSON.stringify(alerts[0]);
+      assert.match(payload,/My Relief Duties/);
+      assert.ok(payload.includes('publication='+current+'#Duties'));
+      assert.equal(payload.includes(original),false);
+    } else if (change==='edited') {
+      assert.equal(alerts.length,1);
+      assert.match(JSON.stringify(alerts),/Use the replacement/);
+    } else assert.deepEqual(alerts,[]);
+  });
+}
+
 test('Both participants review the exact room and hours, even when a new draft reuses the lesson ID', t=>{
   const {sql,state,act,block}=setup(t);
   assert.equal(block.venue,'');
@@ -117,7 +165,7 @@ test('Both participants review the exact room and hours, even when a new draft r
   assert.deepEqual(readRoster(sql).days[date].assignments,[]);
 });
 
-test('A bell change flags the frozen hours. V2 carries the earlier receipt for otherwise unchanged cover', async t=>{
+test('A bell change flags the frozen hours and requires a new receipt only on republication', async t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2098-01-05T10:00:00+08:00')});
   const {sql,state,save}=setup(t);
   const data=readRoster(sql), day=data.days[date];
@@ -144,11 +192,19 @@ test('A bell change flags the frozen hours. V2 carries the earlier receipt for o
   t.mock.timers.tick(60000);
   const id=publish(), next=state('b').waDuties[date];
   assert.equal(next.publication,id);
-  assert.equal(next.acknowledgedAt,receipt.acknowledgedAt);
-  assert.equal(next.acknowledged,true);
+  assert.equal(next.acknowledgedAt,undefined);
+  assert.equal(next.acknowledged,false);
+  assert.equal(sql.exec('SELECT at FROM wa_ack WHERE publication=? AND staff=?',first,'b')[0].at,receipt.acknowledgedAt);
   assert.equal(changedHours(next,current),false);
-  assert.equal(dutyTime(3,next,current),'08:45 to 09:20');
-  assert.match(receiptText(next),/carried over/);
+  assert.equal(dutyTime(3,next,current),'Now 08:45 to 09:20 · Earlier 08:30 to 09:00');
+  assert.deepEqual(next.earlierHours,{2:'08:00 to 08:30',3:'08:30 to 09:00'});
+  assert.equal(state('c').waDuties[date],undefined);
+  await whatsapp({sql,suite:{role:()=>user('b').role}},user('b'),
+    {expectedActor:user('b').email,date,publication:id,operation:'ack'},()=>assert.fail('unexpected send'));
+  t.mock.timers.tick(60000);
+  publish();
+  assert.equal(state('b').waDuties[date].earlierHours,undefined);
+  assert.match(receiptText(state('b').waDuties[date]),/carried over/);
 });
 
 test('Hidden publication, reveal and partial release preserve the original bell times and room', t=>{

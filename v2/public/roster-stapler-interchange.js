@@ -5,7 +5,7 @@ import {readClassicWorkbook,mergeWorkbook} from './stapler-workbook.js';
 import {validClasses} from './stapler-classes.js';
 import {legacyClassKey,plannerClassMap,plannerScope} from './roster-membership.js';
 import { el, button } from './ui.js';
-import { recoveryPlan, restorePlan } from './roster-stapler-native.js';
+import { recoveryPlan, restorePlan, recoveryBlob, checkRecoverySize, maxRecoveryBytes } from './roster-stapler-native.js';
 import { classicMarkerIssue, classicPlan, restoreClassic } from './roster-stapler-classic.js';
 import { resolveRelief } from './roster-stapler-relief.js';
 import { periods } from './suite-roster-policy.js';
@@ -119,6 +119,9 @@ function reviewRelief(host,candidate,names,update) {
 function save(data,filename,limit) {
   const file=new Blob([JSON.stringify(data)],{type:'application/json'});
   if (file.size>limit) throw Error('The file exceeds the '+limit/1000000+' MB limit for this format.');
+  downloadFile(file,filename);
+}
+function downloadFile(file,filename) {
   const link=el('a');
   link.href=URL.createObjectURL(file);
   link.download=filename;
@@ -141,10 +144,13 @@ export function recoveryDownload(dialog,source,{title='Download recovery JSON',d
       if (lessons.some(l=>l.coverFor))
         d.add(el('p','This file includes original teacher links for converted cover. Only V2 restores these links.','ops-warning'));
       const {plan,reason}=recoveryPlan(options);
+      const file=recoveryBlob(plan);
+      if (file.size>8*1024*1024)
+        d.add(el('p','Large backup · '+(file.size/1024/1024).toFixed(1)+' MiB. Earlier V2 builds cannot open files above 8 MiB. Verify this file in the current planner before leaving.','ops-warning'));
       if (reason) d.add(el('p','V2 recovery only. '+reason+' This backup keeps the original V2 cards. Older planners cannot open it.','ops-warning'));
       d.submit('Download JSON',async()=>{
         if (verify) await verify();
-        save(plan,'GSiS_Stapler_'+filename+'_'+date+'.json',8*1024*1024);
+        downloadFile(file,'GSiS_Stapler_'+filename+'_'+date+'.json');
       });
     } catch (error) { d.error.textContent=error.message; }
     d.show();
@@ -205,12 +211,12 @@ export function interchange(tools,options) {
       preview.replaceChildren();
       if (!file) return;
       try {
-        if (file.size>32*1024*1024) throw Error('Choose a JSON file up to 32 MB.');
+        if (file.size>maxRecoveryBytes) throw Error('Choose a JSON file up to 32 MiB.');
         const source=await file.text();
         if (pending!==ticket || !input.isConnected) return;
         const payload=JSON.parse(source);
         const classic=['Staple','Stapler'].includes(payload?.app);
-        if (!classic && file.size>8*1024*1024) throw Error('Choose a native recovery file up to 8 MB.');
+        if (!classic) checkRecoverySize(payload,file.size);
         let workbook;
         if (classic && payload.dayFormat!==1) {
           const progress=el('p','Checking the embedded workbook on this device…');

@@ -87,8 +87,17 @@ export function classLabel(lesson,labels) {
   const members=labels ? resolvedClassNames(lesson,labels) : plannerClassNames(lesson);
   return [members.join(', '),membership(lesson)[1]].filter(Boolean).join(' · ');
 }
+// Native STAPLER stores the class list and teaching group separately.
+export const lessonTextLimit=500;
+export const classListLimit=120;
+export const combinedLabelLimit=classListLimit+' · '.length+lessonTextLimit;
+export function fitsMembership(row) {
+  if (typeof row.className!=='string' || row.className.length>combinedLabelLimit) return false;
+  const [classes,group]=membership(row);
+  return classes.length<=classListLimit && group.length<=lessonTextLimit;
+}
 export function validMembership(row) {
-  if (typeof row.className!=='string' || row.className.length>120) return false;
+  if (!fitsMembership(row)) return false;
   if (row.groupOnly!==undefined)
     return row.groupOnly===true && !row.mat && !row.recess && !!row.className.trim() &&
       row.className===row.className.trim() && !row.className.includes(' · ');

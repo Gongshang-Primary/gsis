@@ -38,7 +38,9 @@ test('Custom class aliases use the existing spelling, keep order and reject ambi
   assert.throws(()=>lessonLabel('4A,4a',''),/distinct/);
   assert.throws(()=>lessonLabel('4A,','Blue'),/distinct/);
   assert.throws(()=>lessonLabel('4A','Green · Blue'),/one teaching group/);
-  assert.throws(()=>lessonLabel('4A','x'.repeat(120)),/120/);
+  assert.deepEqual(lessonLabel('4A','x'.repeat(500)),{className:'4A · '+'x'.repeat(500)});
+  assert.throws(()=>lessonLabel('4A','x'.repeat(501)),/500/);
+  assert.throws(()=>lessonLabel('A'.repeat(121),''),/120/);
   for (const value of ['4B/4C','4B;4C','4B · Red','4A,4B','X\x00']) {
     assert.throws(()=>toggleClass(source,value,true),/one class/);
   }

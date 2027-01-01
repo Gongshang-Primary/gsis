@@ -5,6 +5,7 @@ import { setupAllocationLogs } from './roster-allocation-log.mjs';
 import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
+import { publishedTimes, dutyStarts } from './roster-duty-times.mjs';
 import { noticeRoster, publicationRows } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
 
@@ -45,6 +46,26 @@ export function duties(rows, rules) {
   return new Map([...grouped].map(([id, keys]) => [id, JSON.stringify(keys.sort())]));
 }
 
+// A bell can end one duty and start the next. Compare both boundaries for
+// the same assigned lesson. An actual replacement has its own notice.
+export function changedHours(before, rows, earlier, current, pending) {
+  const changes = new Map();
+  if (!current) return changes;
+  const previous = new Set((before || []).map(rowKey));
+  for (const row of rows || []) {
+    const {period,coverStaffId:staff} = row;
+    const after = current[period];
+    if (!staff || !after || !previous.has(rowKey(row))) continue;
+    const prior = earlier?.[period] || '';
+    const origin = pending?.get(staff);
+    const held = origin?.held && origin.hours.find(item => item.period === period);
+    if (prior === after && !held) continue;
+    if (!changes.has(staff)) changes.set(staff,[]);
+    changes.get(staff).push({period,before:prior === after ? held.before : prior,after});
+  }
+  return changes;
+}
+
 function basis(sql, date) {
   const [record] = sql.exec('SELECT publication,origins FROM roster_duty_basis WHERE day=?', date);
   return {
@@ -56,6 +77,24 @@ function basis(sql, date) {
 export function noticeOrigins(sql, date, publication) {
   const saved = basis(sql, date);
   return saved.publication === publication ? saved.origins : new Map();
+}
+
+// A timing-only change can reset a receipt on quiet publication, reveal or
+// upgrade. It cannot start a new chain of alerts until the recipient is
+// explicitly reviewed. A later unchanged publication preserves the hold.
+export function reviewedHours(sql,date,publication,staff) {
+  const origins = noticeOrigins(sql,date,publication);
+  let changed = false;
+  for (const id of staff) {
+    const origin = origins.get(id);
+    if (!origin?.held) continue;
+    delete origin.held;
+    delete origin.previous;
+    origin.reviewedAt = new Date().toISOString();
+    changed = true;
+  }
+  if (changed) sql.exec('UPDATE roster_duty_basis SET origins=? WHERE day=? AND publication=?',
+    JSON.stringify([...origins]),date,publication);
 }
 
 export function dutyOrigins(sql, date, publication) {
@@ -106,14 +145,24 @@ export function carryAcknowledgements(sql, previous, next) {
     const prior = duties(last?.rows, publishedRules(sql, last?.id));
     const origins = [];
     const current = duties(next.published?.[date], rules);
+    const earlierTimes = publishedTimes(sql,last?.id), times = publishedTimes(sql,record.id);
+    const adjusted = changedHours(last?.rows,record.rows,earlierTimes,times);
+    const outstanding = new Map([...saved.origins].filter(([,origin])=>origin.held));
+    const receipts = new Set(last && (adjusted.size || outstanding.size) ? [...sql.exec(
+      'SELECT staff FROM wa_ack WHERE publication=?',last.id)].map(r=>r.staff) : []);
+    for (const staff of receipts) outstanding.delete(staff);
+    const waiting = outstanding.size
+      ? changedHours(last?.rows,record.rows,earlierTimes,times,outstanding) : adjusted;
     const earlier = dutyAccounts(sql,last?.id);
     const released = dutyAccounts(sql,record.id);
     // A later reveal or partial release can retain a snapshot whose account
     // has since changed. Do not carry receipts onto that release.
     const accounts = earlier && !released.legacyOpen ? verifiedContacts(sql) : null;
     for (const [staff, signature] of current) {
-      const same = prior.get(staff) === signature && sameDutyAccount(earlier,released,staff)
+      const account = sameDutyAccount(earlier,released,staff)
         && (!accounts || accounts.get(released.emails.get(staff))===staff);
+      const unchanged = account && prior.get(staff) === signature;
+      const same = unchanged && !adjusted.has(staff);
       if (same)
         sql.exec(
           'INSERT OR IGNORE INTO wa_ack(publication,staff,at) SELECT ?,staff,at FROM wa_ack WHERE publication=? AND staff=?',
@@ -121,8 +170,30 @@ export function carryAcknowledgements(sql, previous, next) {
           last.id,
           staff,
         );
-      const origin = same ? saved.origins.get(staff) || last : record;
-      origins.push([staff, { id: origin.id, at: origin.at }]);
+      const priorOrigin = saved.origins.get(staff);
+      const source = same ? last : record;
+      const origin = same && priorOrigin ? priorOrigin : {id:source.id,at:source.at};
+      // A different period can change while the original one still awaits
+      // review. Only retain the hold for the same account and lesson.
+      if (account && !same && waiting.has(staff)) {
+        origin.hours = waiting.get(staff);
+        origin.held = true;
+      }
+      if (unchanged && !same) {
+        // Keep the previous delivery identity while a review is pending.
+        // A clock change cannot resolve an uncertain provider submission.
+        origin.previous = priorOrigin?.previous || {id:priorOrigin?.id || last.id,publication:last.id};
+        // Keep already acknowledged periods quiet and outstanding reminders
+        // on their original deduplication key for the same teacher.
+        for (const row of record.rows) {
+          if (row.coverStaffId !== staff || origin.hours.some(item=>item.period===row.period)) continue;
+          (origin.inherited ??= {})[row.period] = receipts.has(staff) ? {acknowledged:true}
+            : priorOrigin?.inherited?.[row.period] || {
+              id:priorOrigin?.id || last.id,at:priorOrigin?.reviewedAt || priorOrigin?.at || last.at,
+            };
+        }
+      }
+      origins.push([staff,origin]);
     }
     // Carry a cancellation while the teacher still has no duties. A later
     // reassignment ends it, even if their cover is removed again afterwards.
@@ -150,12 +221,15 @@ export function rosterWarnings(sql, user, now = Date.now()) {
   const pending = [];
   if (data.visibility?.[date] === true && publication) {
     const { periodStarts, escalationMinutes } = preferences(sql).timing;
+    const starts = dutyStarts(publishedTimes(sql,publication.id),periodStarts);
+    const origins = dutyOrigins(sql,date,publication.id);
     const ack = new Set(
       [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?', publication.id)].map((r) => r.staff),
     );
     for (const row of data.published?.[date] || []) {
       if (!row.coverStaffId || ack.has(row.coverStaffId)) continue;
-      const start = startFor(row, date, periodStarts);
+      if (origins.get(row.coverStaffId)?.inherited?.[row.period]?.acknowledged) continue;
+      const start = startFor(row, date, starts);
       if (start > now && start - now <= escalationMinutes * 60000)
         pending.push({ name: row.cover, period: row.period, minutes: Math.ceil((start - now) / 60000) });
     }

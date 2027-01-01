@@ -258,6 +258,10 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     const workbook=new ExcelJS.Workbook();
     await workbook.xlsx.load(await readFile(await xlsx.path()));
     expect(workbook.worksheets.map(sheet=>sheet.name)).toEqual(['Plan','Teachers','Classes']);
+    const sheet=workbook.getWorksheet('Teachers');
+    expect(sheet.pageSetup.printArea).toBe('A1:S'+sheet.rowCount);
+    expect(sheet.pageSetup.printTitlesColumn).toBe('A:B');
+    expect(sheet.pageSetup.printTitlesRow).toBe('1:2');
     const rows=workbook.getWorksheet('Plan').getSheetValues();
     expect(rows[1][1]).toContain('Unsaved draft');
     expect(rows[3].slice(1)).toEqual([day,1,'3G','Coding','Lab','Ann','Active']);
@@ -461,7 +465,21 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await editor.accept('Reset plan');
     await page.getByText('Reset history (1)',{exact:true}).click();
     await editor.click('Preview revision 1');
-    await expect(page.getByRole('dialog')).toContainText('Math');
+    const revision=page.getByRole('dialog');
+    await expect(revision).toContainText('Math');
+    await expect(revision).toContainText('Current plan · 0 cards');
+    await revision.getByText('Inspect saved grids and cards').click();
+    await expect(revision.getByRole('table',{name:'Saved Teachers'})).toContainText('Math');
+    await revision.getByLabel('Saved view').selectOption('Classes');
+    const grid=revision.getByRole('table',{name:'Saved Classes'});
+    await expect(grid).toContainText('4A');
+    await revision.getByLabel('Find in saved revision').fill('Other subject');
+    await expect(revision).toContainText('No matching rows');
+    await revision.getByLabel('Find in saved revision').fill('Ａlex');
+    await expect(grid).toContainText('Math');
+    await revision.getByLabel('Saved view').selectOption('Card Pit');
+    await expect(revision).toContainText('No matching rows');
+    await expect(revision.getByRole('button',{name:'Restore revision'})).toBeEnabled();
     await editor.accept('Restore revision');
     await editor.click('Delete plan');
     await editor.accept('Delete plan');
@@ -630,8 +648,11 @@ test('Review combined cover, remove to the Pit, undo, save and reopen with the o
     act('release',{version:saved.version,token:plan.token});
     const editor=await open(page,model,admin);
     await editor.click('Start editing');
-    await editor.click('Review existing relief');
+    const displaced=page.locator('.stapler-pit').getByRole('button',{name:/Art.*Displaced by cover for Alex.*Math/});
+    await displaced.click();
+    await editor.click('Edit selected');
     const dialog=page.getByRole('dialog');
+    await expect(dialog).toHaveAccessibleName('Review existing relief');
     await expect(dialog).toContainText('Original lesson · Alex · P0 · 4A · Math');
     await expect(dialog).toContainText('Displaced lesson in Card Pit · Beta · P0 · 5B · Art');
     await dialog.getByRole('combobox').selectOption('remove');
@@ -650,6 +671,8 @@ test('Review combined cover, remove to the Pit, undo, save and reopen with the o
     const {lessons}=act('read');
     const parked=lessons.find(row=>row.pit);
     expect(parked.teachers).toEqual([beta.id]);
+    await editor.click('Both');
+    await expect(page.locator('.stapler-pit')).toContainText('Cover for Alex');
     expect(parked.coverRefs).toEqual([{period:0,original:lessons.find(r=>!r.pit && r.subject==='Math').id}]);
     await editor.click('Review existing relief');
     await expect(dialog).toContainText('Card Pit · 4A · Math');
@@ -1202,6 +1225,34 @@ test('Named standalone date needs no school staff and keeps nonuniform intervals
   } finally {model.db.close();}
 });
 
+test('Class period review counts hidden rows and excludes standalone groups through save',async({page})=>{
+  const model=school([
+    {id:'tg',className:'4A',groupOnly:true,subject:'Reading',periods:'0',venue:'Library',teachers:['private_Beta']},
+    {id:'art',className:'4B',subject:'Art',periods:'1',venue:'Lab',teachers:['private_Beta']},
+  ]);
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await page.getByRole('searchbox',{name:'Find a class'}).fill('4A');
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    await classes.getByRole('button',{name:'Edit period · P0',exact:true}).click();
+    const d=page.getByRole('dialog');
+    await expect(d).toContainText('outside the current search or page (1)');
+    await d.getByLabel('Replace classes on all selected lessons').fill('4B');
+    await expect(d.getByRole('status')).toContainText('1 changed · 0 created · 0 unchanged · 1 skipped without a class');
+    await editor.accept('Apply to periods');
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    await expect(teachers.getByRole('cell',{name:'Beta P0',exact:true})).toContainText('TG 4A');
+    await expect(teachers.getByRole('cell',{name:'Alex P0',exact:true}).getByRole('button')).toHaveAccessibleName('Math · 4B · Room');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    const stored=model.request(admin,'stapler',{action:'read',date});
+    expect(stored.lessons.find(r=>r.id==='tg')).toMatchObject({className:'4A',groupOnly:true,venue:'Library'});
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 test('Header edits preserve existing teams, fill missing lessons and undo as one operation',async({page})=>{
   const model=school();
   try {
@@ -1305,6 +1356,48 @@ test('comparison marks an edited end time and recovers its original status after
   } finally {model.db.close();}
 });
 
+test('plan week export rejects a stale source and keeps the independent dated file for an older plan',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read();
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await page.getByText('Files',{exact:true}).click();
+    const week=page.getByRole('button',{name:'Export plan week to Excel',exact:true});
+    await expect(week).toBeVisible();
+    // Simulate an older restored version zero after the page was opened.
+    model.db.exec("UPDATE stapler_chunks SET content=json_remove(content,'$.weekBasis') WHERE version=0");
+    await week.click();
+    await expect(page.getByText(/original import cannot be verified/i)).toBeVisible();
+    await editor.click('Refresh plan');
+    await expect(week).toHaveCount(0);
+    const files=page.getByText('Files',{exact:true});
+    if (!await page.getByRole('button',{name:'Export day to Excel'}).isVisible()) await files.click();
+    await expect(page.getByText(/Original import unverified/)).toBeVisible();
+    const [file]=await Promise.all([page.waitForEvent('download'),editor.click('Export day to Excel')]);
+    const {default:ExcelJS}=await import('exceljs');
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.load(await readFile(await file.path()));
+    expect(book.getWorksheet('Teachers').getCell('C3').value).toContain('Math');
+    for (const sheet of book.worksheets)
+      expect(JSON.stringify(sheet.getSheetValues())).not.toMatch(/Tuesday art|Other week|private_|weekBasis/);
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('plan week export remains unavailable to a duty officer who can apply this day',async({page})=>{
+  const model=school([],true);
+  try {
+    const editor=await open(page,model,duty);
+    await editor.click('Copy these lessons once');
+    await page.getByText('Files',{exact:true}).click();
+    await expect(page.getByRole('button',{name:'Export day to Excel'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Export plan week to Excel'})).toHaveCount(0);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
 test('plan week export highlights a draft suspension and uses only the matching original weekdays',async({page})=>{
   const model=school([],true);
   try {
@@ -1327,6 +1420,9 @@ test('plan week export highlights a draft suspension and uses only the matching 
     await book.xlsx.load(await readFile(await file.path()));
     const teachers=book.getWorksheet('Teachers');
     expect(teachers.getCell('A1').value).toContain('Odd week · Unsaved draft');
+    expect(teachers.pageSetup.printArea).toBe('A1:U'+teachers.rowCount);
+    expect(teachers.pageSetup.printTitlesColumn).toBe('A:D');
+    expect(teachers.pageSetup.printTitlesRow).toBe('1:2');
     expect(teachers.getCell('E3').value).toBe('Suspended');
     expect(teachers.getCell('E3').fill.fgColor.argb).toBe('FFFFE4BC');
     expect(teachers.getCell('D4').value).toBe('2099-01-06');
@@ -1361,6 +1457,14 @@ test('a recovered lesson cannot inherit a revised bell time even after taking th
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Download local draft JSON'})).toBeVisible();
+    await next.click('Review saved version 0');
+    const review=page.getByRole('dialog',{name:'Review saved version 0'});
+    await expect(review).toContainText('starting point');
+    await review.getByText('Inspect saved grids and cards').click();
+    await expect(review.getByRole('table',{name:'Saved Teachers'})).toContainText('Math');
+    await expect(review.getByRole('button',{name:'Restore as draft'})).toHaveCount(0);
+    await review.getByRole('button',{name:'Close'}).click();
+    await expect(page.getByRole('table',{name:'Online versus your draft'})).toContainText('Music');
     expect(model.request(admin,'stapler',{date,action:'read'}).lessons[0].subject).toBe('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
@@ -1482,6 +1586,31 @@ test('Narrow grids expose a single range picker per pane and keep the first two 
     await screen.getByLabel('Find a teacher').clear();
     await expect(teachers).toHaveValue('0');
     await expect(classes).toHaveValue('all');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Selecting a shared lesson identifies the particular teacher before moving the team',async({page})=>{
+  const model=school([{id:'pair',className:'5B',subject:'Science',periods:'1',venue:'Lab',teachers:['private_Alex','private_Beta']}]);
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    const grid=page.getByRole('table',{name:'Teachers timetable'});
+    const card=name=>grid.getByRole('cell',{name:name+' P1',exact:true}).getByRole('button');
+    await card('Beta').click();
+    await expect(card('Beta')).toHaveAttribute('aria-pressed','true');
+    await expect(card('Alex')).toHaveAttribute('aria-pressed','false');
+    const status=page.locator('.stapler-selection [role=status]').first();
+    await expect(status).toContainText('Changing teacher replaces Beta only');
+    await expect(status).toContainText('parking moves the whole team');
+    await card('Alex').click();
+    await expect(card('Alex')).toHaveAttribute('aria-pressed','true');
+    await expect(card('Beta')).toHaveAttribute('aria-pressed','false');
+    await expect(status).toContainText('Changing teacher replaces Alex only');
+    await editor.click('Send to Pit');
+    await expect(page.locator('.stapler-pit')).toContainText('Alex, Beta');
+    await editor.click('Undo');
+    await expect(card('Beta')).toHaveAttribute('aria-pressed','false');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

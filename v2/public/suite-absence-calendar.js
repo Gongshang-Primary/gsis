@@ -1,10 +1,10 @@
 import { installTableScroll } from './table.js';
 import { pendingReceipt, pendingReceipts, clearReceipt, uncertainReport } from './roster-reports.js';
 import { button, el, modal } from './ui.js';
-import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
+import { form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap } from './absence-periods.js';
 import { periodTime } from './roster-period-time.js';
-import { reportReview, editReportInstructions, editGeneralNote } from './report-review.js';
+import { reportReview, editReportInstructions, editGeneralNote, savedInstructions } from './report-review.js';
 import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief, reportedAway } from './roster-confirm.js';
@@ -12,6 +12,7 @@ import { typePeriods, validateAbsenceType, requiresReasonDetail } from './roster
 import { excelExport } from './excel.js';
 import { display, periods } from './suite-roster-policy.js';
 
+const cancellationLimit = 366;
 const dateText = (date) =>
   new Date(date).toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -289,6 +290,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
       draw();
     });
   const del = button('Delete selected', () => remove([...selected]), 'ops-danger');
+  selectedCount.setAttribute('role','status');
   selection.append(
     button('Select all matching entries', () => {
       for (const row of found) if (row.date>=today()) selected.add(row);
@@ -363,8 +365,10 @@ function records(container, name, rows, columns, { school, actions, remove, view
   panel.append(scroll, pagination);
   container.append(panel);
   function update() {
-    selectedCount.textContent = selected.size + ' selected';
-    del.disabled = !selected.size;
+    const tooMany = selected.size > cancellationLimit;
+    selectedCount.textContent = selected.size + ' selected' +
+      (tooMany ? '. Select up to ' + cancellationLimit + ' at a time. Narrow your search or untick entries.' : '');
+    del.disabled = !selected.size || tooMany;
   }
   function reset() {
     page = 0;
@@ -809,7 +813,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       el('strong', lessons.length + ' lesson periods requiring relief'),
     );
     if(row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
-    if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote));
+    if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote,'report-note'));
+    if(row.instructionsNA) dialog.add(el('p','No relief instructions selected.'));
     if (row.plan?.some(item => item.staffId))
       dialog.add(el('p', 'Confirmation records proposals only. Review free period requests in Lesson cover. ' +
         'SMC must decide each combination in Assign Relief.'));
@@ -825,7 +830,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       const changed = name && item.combine && !combinationMatches(ctx.data.days[row.date], item);
       dialog.add(el('p', ['P' + item.period, item.text, colleague, other,
         changed && 'The colleague’s lesson changed or cannot be verified. Check both classes in Assign Relief.']
-        .filter(Boolean).join(' · ')));
+        .filter(Boolean).join(' · '),'report-note'));
     }
     for (const d of lessons)
       dialog.add(el('p', ['P' + d.period, lessonLabel(d), d.subject, d.venueId].filter(Boolean).join(' · ')));
@@ -856,6 +861,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       effects.push(required ? 'The new teacher will require relief.' : 'The new teacher will not require relief.');
       if (row.generalNote) effects.push('The old general note will be removed.');
     }
+    if (move && row.instructionsNA) effects.push('The No relief instructions choice will not move.');
     if (move && row.otherReason) effects.push('The previous reason details will not move.');
     const dropped=(row.periods || []).filter(p=>!input.periods?.includes(p));
     const removed=move ? row.periods || [] : dropped;
@@ -989,7 +995,17 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       targets.length === 1
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
-    confirmAction(label, detail + ' ' + calendarOnly, label, async () => {
+    const review = modal(label);
+    review.add(el('p',detail));
+    if (targets.length > 1) {
+      const list = el('ol',null,'absence-cancel-list');
+      list.tabIndex = 0;
+      list.setAttribute('aria-label','Absences to cancel');
+      for (const row of targets) list.append(el('li',row.date+' · '+row.email+' · '+row.time));
+      review.add(list);
+    }
+    review.add(el('p',calendarOnly));
+    review.submit(label, async () => {
       if (targets.some(row=>row.date<today())) throw Error('Past absence reports are view only. Review the selection.');
       const saved = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
       for (const {time,...row} of targets)
@@ -1000,8 +1016,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         : {ids:targets.map(row=>row.id),cancel:true};
       await ctx.save({absenceEntry});
       refresh();
-      ctx.status('Absence cancelled');
+      ctx.status(targets.length === 1 ? 'Absence cancelled' : targets.length+' absences cancelled');
     });
+    review.show();
   }
   const dateColumn = { label: 'Date', value: (r) => dateText(r.date), sortValue: (r) => r.date };
   const columns = [
@@ -1024,13 +1041,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       new Date(row.editedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'})));
     dialog.add(el('p','Relief required · '+(needsRelief(row)?'Yes':'No')));
     if (row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
-    dialog.add(el('p','General note · '+(row.generalNote || 'None')));
-    if (row.plan?.length) {
-      dialog.add(el('h3','Saved relief instructions'));
-      for (const item of row.plan) dialog.add(el('p',['P'+item.period,item.text,
-        item.staffId && (item.combine?'Combination proposed':'Cover proposed')].filter(Boolean).join(' · ')));
-      dialog.add(el('p','Check Lesson cover for the current status of any requests.','hint'));
-    }
+    dialog.add(el('p','General note · '+(row.generalNote || 'None'),'report-note'));
+    if (row.plan?.length || row.instructionsNA) dialog.add(savedInstructions(row));
     dialog.show();
   }
   function actions(row) {
@@ -1161,6 +1173,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   entry.append(top, field('Is relief required?', relief), el('hr'));
   const choices = el('div', null, 'ops-actions');
   const reliefReview = reportReview(ctx, starts, dateText, draft.review ??= {});
+  view.resetReview = reliefReview.reset;
   const clearError = () => { reliefReview.reset(); error.textContent = ''; choices.replaceChildren(); };
   entry.append(typePicker(types, starts, draft, clearError, true));
   if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
@@ -1224,11 +1237,15 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   async function commit(input) {
     if (submit.disabled) return;
     submit.disabled = true;
+    entry.dataset.reportEditing ||= 'absence';
     entry.inert = true;
     try {
       if (command.pending()) await command.retry();
       else await command.save(input);
-      if (entry.isConnected) select(date);
+      if (entry.isConnected) {
+        delete entry.dataset.reportEditing;
+        select(date);
+      }
       ctx.status('Absence saved · ' + date + (to.value > date ? ' to ' + to.value : ''));
     } catch (err) {
       error.textContent = err.message;
@@ -1238,7 +1255,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       entry.inert = false;
       submit.disabled = false;
       submit.textContent = command.pending() ? 'Retry same report' : submitLabel;
-      if (command.pending()) reliefReview.reset();
+      if (command.pending()) {
+        entry.dataset.reportEditing = 'pending';
+        reliefReview.reset();
+      }
       if (error.textContent) error.scrollIntoView({block:'nearest'});
     }
   }
@@ -1258,6 +1278,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       choices.append(line);
     }
     choices.append(button('Keep existing', () => {
+      delete entry.dataset.reportEditing;
       select(date);
       ctx.status('Existing report kept. No changes saved.');
     }), button('Edit new report', () => { clearError(); from.focus(); }));

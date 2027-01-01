@@ -118,7 +118,11 @@ test('Classic and extended suspension markers retain up to 240 characters. Class
     plan.mats[0].reason='R'.repeat(241);
     assert.throws(()=>restorePlan(plan,source),/240/);
   }
-  assert.throws(()=>nativePlan({...options,lessons:[{...lesson,subject:'M'.repeat(121)}]}),/120/);
+  const long={...lesson,subject:'M'.repeat(500),venue:'V'.repeat(500),className:'4A · '+'G'.repeat(500)};
+  const file=nativePlan({...options,lessons:[long]});
+  legacy.validate(file);
+  assert.deepEqual(restorePlan(file,options).lessons,[long]);
+  assert.throws(()=>nativePlan({...options,lessons:[{...lesson,subject:'M'.repeat(501)}]}),/500/);
 });
 
 test('Explicit schedules reject missing fields, overlaps and an end before the final period',()=>{

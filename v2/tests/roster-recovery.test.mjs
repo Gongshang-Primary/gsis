@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { runRecovery } from '../scripts/roster-recovery.mjs';
 import { Suite } from '../server/suite.mjs';
 import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
-import { writeRoster } from '../server/suite-roster-storage.mjs';
-import { carryAcknowledgements } from '../server/suite-roster-ack.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
+import { carryAcknowledgements, reviewedHours } from '../server/suite-roster-ack.mjs';
 import { stapler, applyStapler } from '../server/roster-stapler.mjs';
 import { saveTimetable } from '../server/roster-public-timetable.mjs';
 import { captureDailyReport } from '../server/roster-daily-report.mjs';
@@ -306,6 +306,86 @@ for (const [name,query,step] of [
   assert.deepEqual(readFileSync(f.copy),before);
 });
 
+// Generate the comparison, hold and inherited reminder key through the real
+// writer. A new witness over damaged data must not make it recoverable.
+function timingBasis(sql,mode) {
+  sql.exec("INSERT INTO contact_profiles VALUES('t1',?)",JSON.stringify({
+    directoryName:'Second',email:'second@gsps.edu.sg',mobile:'80000000'}));
+  let data=readRoster(sql);
+  const day=data.days[date];
+  day.absences[0].periods='1-2';
+  day.assignments=schedule(day).demands.map(d=>({demandId:d.id,staffId:'t1',origin:'manual'}));
+  function publish() {
+    const id=crypto.randomUUID(), rows=display(day);
+    const next={...data,published:{...data.published,[date]:rows},
+      archive:[...data.archive,{id,date,rows,at:new Date(now).toISOString()}]};
+    saveTimetable(sql,data,next);
+    recordAllocationLogs(sql,data,next,admin,1,{});
+    carryAcknowledgements(sql,data,next);
+    writeRoster(sql,next);
+    data=next;
+    return id;
+  }
+  const first=publish();
+  if (mode==='acknowledged') sql.exec("INSERT INTO wa_ack VALUES(?,'t1',?)",first,now);
+  const starts=JSON.parse(sql.exec('SELECT detail FROM roster_logs WHERE id=?',first)[0].detail)
+    .periodTimes.map(time=>time.slice(0,5));
+  if (mode==='unknown') sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes') WHERE id=?",first);
+  starts[3]='08:45';
+  sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify({timing:{periodStarts:starts}}));
+  const second=publish();
+  if (mode==='reviewed') reviewedHours(sql,date,second,['t1']);
+  if (mode==='repeated') publish();
+  if (mode==='mixed') {
+    day.assignments=day.assignments.slice(1);
+    publish();
+  }
+  const all=JSON.parse(sql.exec('SELECT origins FROM roster_duty_basis WHERE day=?',date)[0].origins);
+  const origin=all[0][1];
+  if (mode==='reviewed') assert.ok(origin.reviewedAt);
+  else assert.equal(origin.held,true);
+  if (mode==='unknown') assert.equal(origin.hours[0].before,'');
+  else if (mode==='acknowledged') assert.deepEqual(origin.inherited[1],{acknowledged:true});
+  else if (mode==='mixed') assert.equal(origin.inherited,undefined);
+  else assert.equal(origin.inherited[1].id,first);
+  return all;
+}
+
+for (const [name,damage] of [
+  ['legacy'],['held'],['reviewed'],['unknown'],['acknowledged'],['repeated'],['mixed'],
+  ['hold with no hours',o=>delete o.hours],
+  ['invalid before',o=>o.hours[0].before='??'],
+  ['wrong before',o=>o.hours[0].before='08:01 to 08:32'],
+  ['wrong after',o=>o.hours[0].after='08:01 to 08:32'],
+  ['duplicate period',o=>o.hours.push(o.hours[0])],
+  ['another period',o=>o.hours[0].period=7],
+  ['another previous publication',o=>o.previous.publication='missing'],
+  ['missing inherited origin',o=>o.inherited[1].id='missing'],
+  ['invented inherited receipt',o=>o.inherited[1]={acknowledged:true}],
+  ['invalid inherited timestamp',o=>o.inherited[1].at='?'],
+  ['conflicting inherited key',o=>o.inherited[2]=o.inherited[1]],
+  ['changed published account',(o,sql)=>sql.exec("UPDATE roster_personal_links SET email='new@gsps.edu.sg' WHERE publication=?",o.id)],
+  ['held and reviewed',o=>o.reviewedAt=new Date(now).toISOString()],
+  ['unreviewed timing change',o=>delete o.held],
+  ['invalid log visibility',(_,sql)=>sql.exec("UPDATE roster_logs SET shared=2")],
+  ['overlapping intervals',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]','08:26 to 09:00')")],
+  ['invalid frozen intervals',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]','08:45 to 08:10')")],
+  ['short clock list',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes[3]')")],
+]) test('Duty timing recovery · '+name,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    if (name==='legacy') return db.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes')");
+    const all=timingBasis(sql,name);
+    if (!damage) return;
+    damage(all[0][1],sql);
+    sql.exec('UPDATE roster_duty_basis SET origins=? WHERE day=?',JSON.stringify(all),date);
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const run=runRecovery(['rehearse',f.copy,f.witness]);
+  if (damage) await assert.rejects(run,/stopped at publications/);
+  else assert.equal((await run).restore.currentRoundTrip,true);
+});
+
 test('Rehearse private peer replies without revealing their contents or requiring them in earlier backups',async t=>{
   for (const status of ['legacy','declined','pending','orphan','empty','oversize']) {
     const f=fixture(t,2,(db,sql)=>{
@@ -458,14 +538,14 @@ test('Offline recovery checks the reviewed timetable parity after a skipped scho
   assert.equal(JSON.parse(result.stdout).restore.baselines,2);
 });
 
-function reportWithInstructions(sql) {
+function reportWithInstructions(sql,text=marker) {
   const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
   const email='first@gsps.edu.sg';
   sql.exec('INSERT INTO contact_profiles VALUES(?,?)','t0',JSON.stringify({directoryName:'First',email}));
   const lesson=suite.run('roster','arrangements',admin,{
     expectedActor:admin.email,date,email,periods:[2]}).lessons[0];
   suite.run('roster','report',admin,{expectedActor:admin.email,revision:1,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text:marker}]}});
+    absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text}]}});
 }
 
 test('recovery retains the separate instruction author audit without printing accounts or lesson text',async t=>{
@@ -495,6 +575,8 @@ test('Recovery keeps reuse pointers with saved baseline times and verified rooms
 });
 
 for (const [label,mutation] of [
+  ['omission with saved text',"UPDATE roster_report_receipts SET payload=json_set(payload,'$.expected[0].instructionsNA',json('true')) WHERE revision=2"],
+  ['oversized lesson text',"UPDATE roster_report_receipts SET payload=json_set(payload,'$.expected[0].plan[0].text',printf('%08001d',1)) WHERE revision=2"],
   ['different report owner',"UPDATE roster_arrangement_links SET detail=json_set(detail,'$.owner','other@gsps.edu.sg')"],
   ['invented recipient',"UPDATE roster_arrangement_links SET detail=json_set(detail,'$.recipient','t1')"],
   ['different note editor',"UPDATE roster_instruction_versions SET editor='different@gsps.edu.sg'"],
@@ -565,4 +647,24 @@ test('Rehearse private opening receipts and stop on a lost receipt or altered cu
     if (damage) stopped(result);
     else assert.equal(result.status,0,result.stderr);
   }
+});
+
+test('offline recovery rehearses omission, long private notes, instruction history and an indexed calendar below 512',async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    reportWithInstructions(sql,marker.padEnd(8000,'課'));
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    for (const [i,extra] of [{generalNote:marker.padEnd(8000,'學')},{generalNote:marker.padEnd(8000,'學')},{instructionsNA:true}].entries()) {
+      suite.run('roster','report',admin,{requestId:crypto.randomUUID(),revision:i+2,expectedActor:admin.email,
+        absenceEntry:{alias:'staff'+i,date,until:'2099-02-05',periods:[0],...extra}});
+    }
+  });
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.reports,100);
+  assert.equal(result.restore.receipts,5);
+  assert.equal(result.restore.storage,'indexed');
+  assert.equal(result.restore.inlineRehearsal,100);
+  assert.equal(result.restore.currentRoundTrip,true);
+  assert.equal(result.rehearsalDispatchEnabled,false);
+  assert.doesNotMatch(JSON.stringify(result),/課|學|@gsps|NEVER_PRINT_THIS_RECORD/);
 });

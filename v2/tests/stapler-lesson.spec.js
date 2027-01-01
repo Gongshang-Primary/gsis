@@ -221,6 +221,9 @@ test('Manager preview, undo and save keep a new plan class beside existing forms
     const date='2099-01-05',user={role:'admin',email:'admin@gsps.edu.sg'};
     const suite=new Suite(sql,{ADMIN_EMAILS:user.email+',other@gsps.edu.sg'});
     db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({
+      subjects:[{id:'Drama',name:'Drama'}],venues:[{name:'Green Room',private:'private metadata'}],
+    }));
     const day=emptyDay(date);
     day.staff=['Ada','Bea'].map(name=>({name,id:name,group:'EO',available:'0-16',quota:'5'}));
     day.lessons=[{id:'base',teachers:['Ada'],className:'4A',subject:'Math',periods:'0',venue:'Room'}];
@@ -239,6 +242,9 @@ test('Manager preview, undo and save keep a new plan class beside existing forms
     await click('Copy these lessons once');
     await page.getByText('Edit cards',{exact:true}).click();
     await click('Add lesson');
+    const choices=label=>d.getByLabel(label,{exact:true}).evaluate(input=>Array.from(input.list.options,x=>x.value));
+    expect(await choices('Subject')).toContain('Drama');
+    expect(await choices('Venue')).toContain('Green Room');
     await d.getByLabel('Add teacher').selectOption({label:'Bea'});
     await d.getByLabel('Subject').fill('Music');
     await d.getByLabel('Periods',{exact:true}).fill('2');
@@ -283,4 +289,24 @@ test('Switching an existing lesson to group only and back restores classes while
   await expect(field('Group')).toHaveValue('Mixed');
   const changed=await submit();
   expect(changed[0]).toMatchObject({className:'Mixed',groupOnly:true});
+});
+
+test('An overlong paste is refused as a whole and a 500 character lesson stays complete',async({page})=>{
+  const {field,d,submit}=await open(page,0);
+  for (const [name,letter] of [['Subject','课'],['Venue','V'],['Group','G']]) {
+    const input=field(name);
+    await input.fill(letter.repeat(500));
+    const accepted=await input.evaluate(node=>{
+      node.setSelectionRange(490,500);
+      const clipboardData=new DataTransfer();
+      clipboardData.setData('text/plain','12345678901');
+      return node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true,bubbles:true}));
+    });
+    expect(accepted).toBe(false);
+    await expect(d).toContainText(name+' accepts up to 500 characters');
+    await expect(input).toHaveValue(letter.repeat(500));
+    await input.fill(letter.repeat(500));
+  }
+  const [row]=await submit();
+  expect(row).toMatchObject({subject:'课'.repeat(500),venue:'V'.repeat(500),className:'4A/4B · '+'G'.repeat(500)});
 });

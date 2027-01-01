@@ -1,4 +1,6 @@
 import { timetableRows } from '../public/venue-time.js';
+import { clock, periodRange } from '../public/lord-schedule.js';
+import { emptyDay } from '../public/suite-roster-policy.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -285,6 +287,7 @@ for (const applied of [false, true]) {
     const current = state(staff);
     assert.deepEqual(timetableRows(current.occupancy,date).map(r=>[r.room,r.from,r.to]),
       [[lab.id,'18:00','18:30']]);
+    assert.equal(periodRange(timetableRows(current.occupancy,date)[0]),'P22 (18:00 to 18:30)');
     assert.doesNotMatch(JSON.stringify(current),/Private teacher|Private subject/);
     roster([{venue:'Lab',periods:'22',suspended:true},{venue:'Lab',periods:'23'}],applied);
     Object.assign(booking,{from:'18:00',to:'18:30'});
@@ -447,6 +450,9 @@ test('Venue availability and booking use the next configured Roster start for lo
   assert.deepEqual(timetableRows(draft.occupancy,date).map(r=>[r.room,r.from,r.to]),[
     [lab.id,'07:30','08:10'],[hall.id,'08:10','08:30'],
   ]);
+  assert.deepEqual(timetableRows(draft.occupancy,date).map(periodRange),[
+    'P1 (07:30 to 08:10)','P2 (08:10 to 08:30)',
+  ]);
   draft.data.bookings.push(clash);
   assert.throws(()=>save(staff,draft),/Roster/);
   draft.data.bookings = [free];
@@ -454,6 +460,46 @@ test('Venue availability and booking use the next configured Roster start for lo
 });
 
 for (const source of ['baseline','suspended']) {
+  test(source + ' preserves Roster numbers for shifted, adjacent and separate room periods',t=>{
+    const {sql,roster,state}=fixture(t);
+    const settings=preferences(sql);
+    for (let p=0;p<=16;p++) settings.timing.periodStarts[p]=clock(p+1);
+    sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES (1,?)',JSON.stringify(settings));
+    roster([
+      {venue:'Lab',periods:'1',subject:'Private subject',teachers:['Private name']},
+      {venue:'Lab',periods:'2,4'},
+      {venue:'Lab',periods:'3',suspended:true},
+      // Shifted P16 ends at the P18 booking boundary. P17 is still absent.
+      {venue:'Indoor Hall',periods:'0,3,16,18'},
+    ],source==='suspended');
+    const rows=timetableRows(state(staff).occupancy,date);
+    assert.deepEqual(rows.map(periodRange),[
+      'P1 to P2 (08:00 to 09:00)','P4 (09:30 to 10:00)',
+      'P0 (07:30 to 08:00)','P3 (09:00 to 09:30)',
+      'P16 (15:30 to 16:00)','P18 (16:00 to 16:30)',
+    ]);
+    assert.ok(rows.every(r=>r.timetableSource===source));
+    assert.doesNotMatch(JSON.stringify(rows),/Private/);
+    assert.equal(periodRange({kind:'Booking',from:'08:00',to:'09:00'}),'P2 to P3 (08:00 to 09:00)');
+    assert.equal(periodRange({kind:'Timetable',from:'08:00',to:'08:10'}),'08:00 to 08:10');
+  });
+
+  test(source + ' keeps linked room turnaround at the exact custom lesson end',t=>{
+    const {state,save,roster,lessons,free}=mixedPeriods(t);
+    const setup=state();
+    Object.assign(setup.data.rooms[1],{link:lab.id,buffer:20});
+    save(admin,setup);
+    roster([lessons[0]],source==='suspended');
+    const draft=state(staff);
+    assert.deepEqual(timetableRows(draft.occupancy,date).map(periodRange),['P1 (07:30 to 08:10)']);
+    draft.data.bookings.push(free);
+    assert.equal(save(staff,draft).data.bookings[0].status,'Confirmed');
+    const longer=state();
+    longer.data.rooms[1].buffer=21;
+    assert.throws(()=>save(admin,longer),/Roster timetable/);
+    assert.equal(state().data.bookings[0].status,'Confirmed');
+  });
+
   test(source + ' updates cancel only the booking inside the configured lesson boundary',t=>{
     const {sql,state,save,starts,lessons,clash,free} = mixedPeriods(t);
     const draft = state(staff);
@@ -468,6 +514,34 @@ for (const source of ['baseline','suspended']) {
     assert.equal(notify.mock.callCount(),1);
   });
 }
+
+test('A confirmed suspension keeps the existing room and booking until Apply moves custom P1',t=>{
+  const {sql,suite,state,save,clash}=mixedPeriods(t);
+  const date='2099-01-05';
+  const day={...emptyDay(date),
+    staff:[{id:'one',name:'Private teacher',group:'EO',quota:'5',available:'1-12'}],
+    lessons:[{id:'art',periods:'1',teachers:['one'],subject:'Private subject',className:'4A',venue:'Indoor Hall'}]};
+  writeRoster(sql,{days:{[date]:day},runs:[],published:{},archive:[]});
+  const draft=state(staff);
+  const booking={...clash,date};
+  draft.data.bookings.push(booking);
+  save(staff,draft);
+  const run=(op,body)=>suite.run('roster',op,admin,{expectedActor:admin.email,...body});
+  const opened=run('stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
+  const command=plan=>({date,version:plan.version,revision:plan.revision,token:opened.token});
+  const edited=run('stapler',{...command(opened),action:'save',lessons:[{...opened.lessons[0],venue:'Lab'}]});
+  const confirmed=run('stapler',{...command(edited),action:'confirm'});
+  const check=(room,source,expected)=>{
+    const view=state(staff);
+    assert.deepEqual(view.data.bookings,[expected]);
+    assert.deepEqual(timetableRows(view.occupancy,date).map(r=>[r.room,r.timetableSource,periodRange(r)]),
+      [[room,source,'P1 (07:30 to 08:10)']]);
+    assert.doesNotMatch(JSON.stringify(view),/Private teacher|Private subject/);
+  };
+  check(hall.id,'baseline',booking);
+  run('save',{revision:0,data:{applyStapler:command(confirmed)}});
+  check(lab.id,'suspended',{...booking,status:'Cancelled',timetableConflict:'suspended'});
+});
 
 test('Only new timetable conflicts cancel confirmed bookings. Respect linked spaces, buffers and Singapore end times',t=>{
   const {sql,state,save}=fixture(t);

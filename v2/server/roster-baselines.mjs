@@ -232,8 +232,8 @@ export function reuseBaseline(sql,previous,user,command) {
 
 // Keep explicit weekday choices together. Complete the two weeks from the
 // nearest original source weekdays, without creating extra operational days.
-function reusedWeeks(sql,date) {
-  const links=[...sql.exec(`SELECT date,id,source FROM roster_baseline_reuse
+function reusedWeeks(sql,date,identity) {
+  const links=[...sql.exec(`SELECT date,id,source,batch FROM roster_baseline_reuse
     WHERE batch=(SELECT batch FROM roster_baseline_reuse WHERE date=?) ORDER BY date`,date)];
   const anchor=links.find(row=>row.date===date);
   if (!anchor) return null;
@@ -255,7 +255,7 @@ function reusedWeeks(sql,date) {
     sources.push({...entry,fallbackOriginal:true});
   }
   const remap=new Map(links.map(link=>[link.date,link.source]));
-  return {sources,load:()=>{
+  return {sources,...(identity ? {importId:anchor.id,reuseBatch:anchor.batch} : {}),load:()=>{
     const {staffIds,days,maxPeriod}=pattern(sql,anchor.id);
     // Reuse linked current Deploy staff. The caller resolves display names
     // by stable ID on the target date, not the older saved teacher labels.
@@ -267,16 +267,18 @@ function reusedWeeks(sql,date) {
   }};
 }
 
-export function sourceWeeks(sql,date) {
+// Identity stays inside the planning transaction. A normal weekly reader
+// receives exactly the same limited index and loader as before.
+export function sourceWeeks(sql,date,identity=false) {
   const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_baselines','roster_baseline_reuse')")].map(r=>r.name));
   if (!tables.has('roster_baselines')) return null;
   if (tables.has('roster_baseline_reuse')) {
-    const mapping=reusedWeeks(sql,date);
+    const mapping=reusedWeeks(sql,date,identity);
     if (mapping) return mapping;
   }
   for (const row of sql.exec('SELECT id,sources FROM roster_baselines WHERE start<=? AND finish>=? ORDER BY saved DESC,rowid DESC',date,date)) {
     const sources=JSON.parse(row.sources);
-    if (sources.some(s=>s.date===date)) return {sources,load:()=>pattern(sql,row.id)};
+    if (sources.some(s=>s.date===date)) return {sources,...(identity ? {importId:row.id} : {}),load:()=>pattern(sql,row.id)};
   }
   return null;
 }

@@ -53,3 +53,9 @@ TZ=Asia/Singapore node --test tests/roster-recovery.test.mjs tests/roster-report
 ```
 
 The fixtures use synthetic school days, accounts and provider records. A test run supplies no live migration evidence.
+
+## Compatibility after the January workflow review
+
+Keep the current reader and writer together. A synthetic downgrade to PR 393 failed to open operational lessons with more than 120 characters in a subject, teaching group or venue. It also refused to cancel a long report, discarded deliberate omission on edit and attempted a previously held reminder. Even a read only downgrade can affect an existing timetable.
+
+Use a compatible correction. Preserve indexed calendars, receipts, lesson accounts, issued hours and holds. Verify the original record with a copy before restoring. Test started duties at the original and revised clocks. Preserve the current publication, pending alerts, retry state and evidence of manual review. An automatic dispatch switch that drops queued work cannot serve as a temporary pause. Check the actual recipients and provider results before resuming dispatch. Do not replay commands from an earlier build.

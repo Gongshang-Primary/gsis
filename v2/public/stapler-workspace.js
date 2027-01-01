@@ -3,7 +3,7 @@ import {recessFormKey} from './roster-rules.js';
 import {button,el} from './ui.js';
 import {moveCard,moveRecess,parkRecess,placeRecess,resetRecess} from './stapler-board.js';
 import {cardPit} from './roster-stapler-cards.js';
-import {planCount} from './stapler-times.js';
+import {planCount,planTime} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
 
 function choose(d,title,choices) {
@@ -14,19 +14,38 @@ function choose(d,title,choices) {
   d.add(label);
   return select;
 }
-function changeRecess(dialog,rows,next,edit) {
+function changeRecess(dialog,rows,next,edit,teachers,level=false,starts,ends) {
   if (next===rows) return;
   const parked=new Set(rows.filter(row=>row.pit).map(row=>row.id));
   const displaced=next.filter(row=>row.pit && !row.recess && !parked.has(row.id));
   function apply() {
     if (!edit(next)) throw Error('Refresh before editing.');
   }
-  if (!displaced.length) return apply();
+  const prior=new Map(rows.filter(row=>row.recess).map(row=>[row.id,row]));
+  const moved=level ? next.filter(row=>row.recess && row.periods!==prior.get(row.id)?.periods) : [];
+  if (!displaced.length && moved.length<2) return apply();
   const review=dialog('Review recess change');
+  if (moved.length) {
+    const interval=row=>{
+      const slots=periods(row.periods);
+      const start=planTime(slots[0],starts,ends)[0],end=planTime(slots.at(-1),starts,ends)[1];
+      return 'P'+row.periods+' ('+start+' to '+end+')';
+    };
+    review.add(el('p',moved.length+(moved.length===1?' class':' classes')+
+      ' · '+moved.map(row=>row.className).join(', ')),
+      el('p','Move recess from '+interval(prior.get(moved[0].id))+' to '+interval(moved[0])+'. This includes classes outside the current view.'));
+  }
+  if (!displaced.length) {
+    review.add(el('p','No lesson cards will move to the Card Pit.'));
+    review.submit('Move level together',apply);
+    review.show();
+    return;
+  }
   const list=el('ul');
   for (const row of displaced) {
     const slots=periods(row.periods).map(p=>'P'+p).join(', ');
-    list.append(el('li',[slots,row.className,row.subject,row.venue].filter(Boolean).join(' · ')));
+    const team=row.teachers.map(id=>teachers.get(id) || 'Unknown teacher').join(', ');
+    list.append(el('li',[slots,row.className,row.subject,row.venue,team].filter(Boolean).join(' · ')));
   }
   review.add(el('p',displaced.length+(displaced.length===1?' lesson card':' lesson cards')+
     ' will leave the timetable. Check each affected class before continuing.'),list,
@@ -34,7 +53,7 @@ function changeRecess(dialog,rows,next,edit) {
   review.submit('Move to Card Pit',apply);
   review.show();
 }
-export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends) {
+export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends,teachers=new Map()) {
   const title=card?.pit ? 'Place recess' : card ? 'Move recess' : 'Manage recess';
   const d=dialog(title);
   const count=planCount(starts);
@@ -46,6 +65,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends) 
     const [start]=periods(card.periods);
     d.add(el('p',card.className+' · P'+card.periods));
     const mode=!card.pit && choose(d,'Move',[['class','Only this class'],['level','Same level and recess time']]);
+    if (mode) d.add(el('p','This dialog starts with one class. Choose Same level and recess time to include other classes, even when filtered.','hint'));
     const at=choose(d,'Start at',slots);
     at.value=start;
     d.add(el('p',card.pit ?
@@ -54,7 +74,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends) 
     if (!card.pit) d.add(button('Send recess to Pit',()=>{if (edit(parkRecess(rows,card))) d.close();}));
     d.add(button('Remove recess',()=>{if (edit(rows.filter(r=>r!==card))) d.close();}));
     d.submit(title,()=>changeRecess(dialog,rows,
-      moveRecess(rows,card,Number(at.value),mode?.value==='level',starts,ends),edit));
+      moveRecess(rows,card,Number(at.value),mode?.value==='level',starts,ends),edit,teachers,mode?.value==='level',starts,ends));
   } else {
     d.add(el('p','Choose classes. Overlapping lessons move to the Card Pit. When an officer applies the plan, only supervision rules that follow the timetable use the moved breaks. Fixed periods stay in place.'));
     const selected=available.map(name=>{
@@ -69,17 +89,17 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends) 
       from.onchange=()=>{to.value=from.value;};
       d.submit('Add recess',()=>{
         const classes=selected.filter(s=>s.input.checked).map(s=>s.name);
-        changeRecess(dialog,rows,placeRecess(rows,classes,Number(from.value),Number(to.value),count),edit);
+        changeRecess(dialog,rows,placeRecess(rows,classes,Number(from.value),Number(to.value),count),edit,teachers);
       });
     } else if (!markers.length) d.add(el('p','Add a lesson with a class first.'));
     if (markers.length) {
       d.add(el('h3','Current breaks'));
       for (const r of markers) d.add(button(r.className+(r.pit?' · Card Pit':'')+' · P'+r.periods,()=>{
-        d.close();recessDialog(dialog,rows,edit,r,starts,extraClasses,ends);
+        d.close();recessDialog(dialog,rows,edit,r,starts,extraClasses,ends,teachers);
       }));
       d.add(el('p','Reset returns each class to its first recess time. Overlapping lessons move to the Card Pit.'));
       d.add(button('Reset recesses',()=>{
-        try { changeRecess(dialog,rows,resetRecess(rows,count),edit); d.close(); }
+        try { changeRecess(dialog,rows,resetRecess(rows,count),edit,teachers); d.close(); }
         catch (error) { d.error.textContent=error.message; }
       }));
     }
@@ -92,6 +112,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
   const pit=el('div',null,'stapler-bin');
   let selected,dragging;
+  const selectedTeacher=new WeakMap();
   const clear=button('Cancel move',()=>select(null));
   const editSelection=button('Edit selected',()=>editCard(selected.card));
   const park=button('Send to Pit',()=>place({axis:'pit'}));
@@ -171,6 +192,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   syncLayout();
   function markSelection(b) {
     b.setAttribute('aria-pressed',String(!!selected && b.dataset.card===selected.card.id &&
+      selectedTeacher.get(b)===selected.teacher &&
       (selected.card.recess || b.dataset.period===String(selected.from))));
   }
   function select(value) {
@@ -184,7 +206,11 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     editSelection.hidden=clear.hidden=!value;
     park.hidden=!value || value.card.pit || (value.card.recess && view.cohort);
     status.hidden=!edit || (compact && !value);
+    const team=value?.card.teachers.map(id=>names.get(id)).filter(Boolean) || [];
     status.textContent=value ? [value.card.subject,value.card.className,value.from!=null && 'P'+value.from,
+      team.length>1 ? 'Team · '+team.join(', ') : team[0],
+      team.length>1 && value.teacher && 'Changing teacher replaces '+names.get(value.teacher)+' only.',
+      team.length>1 && 'Moving time or parking moves the whole team.',
       'Choose a destination. Escape cancels.'].filter(Boolean).join(' · ') :
       'Drag a card or select it and choose a cell. Double click to edit.';
   }
@@ -197,7 +223,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
         if (target.axis!=='class' && target.axis!=='pit') throw Error('Move recess within its own class row.');
         const next=target.axis==='pit' ? parkRecess(rows,card) :
           moveRecess(rows,card,target.period,view.cohort,starts,ends,{from,key:target.key});
-        changeRecess(dialog,rows,next,recessEdit);
+        changeRecess(dialog,rows,next,recessEdit,names,view.cohort,starts,ends);
         return select(null);
       }
       const next=moveCard(rows,card,from,teacher,{...target,count:planCount(starts)});
@@ -254,6 +280,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   function bind(b,card,from=null,teacher=null) {
     if (!edit) return;
     const value={card,from,teacher};
+    selectedTeacher.set(b,teacher);
     b.dataset.card=card.id;
     b.dataset.period=String(from);
     b.draggable=true;

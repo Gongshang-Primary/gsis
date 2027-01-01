@@ -1,4 +1,4 @@
-import {plannerClassNames as classNames,membership,plannerClassMap,plannerScope,validMembership} from './roster-membership.js';
+import {plannerClassNames as classNames,membership,plannerClassMap,plannerScope,validMembership,combinedLabelLimit,lessonTextLimit,classListLimit} from './roster-membership.js';
 import {recessClassKeys} from './roster-rules.js';
 import {legacyClassKey,validClasses} from './stapler-classes.js';
 // v0.9.9y shared/roster-stapler.js uses schema 1. Its recovery file wraps
@@ -11,9 +11,9 @@ import { planTiming, planCount } from './stapler-times.js';
 const check=(ok,error)=>{if (!ok) throw Error(error);};
 const key=name=>name.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 const code=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,54}$/.test(value);
-function label(value,limit=120) {
+function label(value,limit=classListLimit,field='the subject, class and venue') {
   check(typeof value==='string' && value.length<=limit && (value==='' || value.trim()) &&
-    !/[\x00-\x1f\x7f]/.test(value),'Check the subject, class and venue. V2 accepts up to '+limit+' characters per field.');
+    !/[\x00-\x1f\x7f]/.test(value),'Check '+field+'. V2 accepts up to '+limit+' characters per field.');
   return value;
 }
 function timing(starts,ends,endOfDayMinutes) {
@@ -49,10 +49,13 @@ function validateRows(rows,staff,count) {
   unique(rows,'id');
   const occupied=new Map(), recesses=new Set();
   const assigned=new Set(), members=new Set(staff.map(p=>p.id));
-  for (const row of rows) {
+  for (const [index,row] of rows.entries()) {
+    const card='card '+(index+1)+' ';
     check(Object.keys(row).every(k=>rowFields.includes(k)),
       'This lesson contains additional fields. Keep the original plan.');
-    label(row.className); label(row.subject,row.mat?240:120); label(row.venue===undefined ? '' : row.venue);
+    label(row.className,combinedLabelLimit,card+'class and group');
+    label(row.subject,row.mat?240:lessonTextLimit,card+(row.mat?'reason':'subject'));
+    label(row.venue===undefined ? '' : row.venue,lessonTextLimit,card+'venue');
     check(row.groupOnly===undefined || validMembership(row),'Check the teaching group without a class.');
     check((row.pit===undefined || typeof row.pit==='boolean') &&
       (row.suspended===undefined || typeof row.suspended==='boolean') &&
@@ -132,7 +135,7 @@ export function nativePlan(options) {
     const {id,subject,className,venue=''}=row;
     const members=classNames(row).map(name=>labels.get(legacyClassKey(name))), tg=membership(row)[1];
     const resolved=[members.join(', '),tg].filter(Boolean).join(' · ');
-    check(validMembership(row) && validClasses(members) && resolved.length<=120,
+    check(validMembership(row) && validClasses(members) && resolved.length<=combinedLabelLimit,
       'Check class memberships. Separate class names with commas and use one class per recess.');
     for (const name of members) if (!classIds.has(name)) {
       const ref='class:'+classes.length;
@@ -295,7 +298,7 @@ function restoreRecess(t,plan,classes,index) {
   check(current.length===original.length && (!pit || !saved.length || saved.join()===current.join()) &&
     (!savedBase.length || savedBase.join()===original.join()),'Check the saved recess block and default periods.');
   return {id:code(t.v2Id)?t.v2Id:'recess_'+index,recess:true,className,subject:'Recess',
-    venue:label(t.venue ?? ''),teachers:[],periods:saved.join()===current.join()?t.v2Periods:current.join(','),
+    venue:label(t.venue ?? '',lessonTextLimit),teachers:[],periods:saved.join()===current.join()?t.v2Periods:current.join(','),
     defaultPeriods:t.v2DefaultPeriods ?? original.join(','),suspended:false,...(pit ? {pit:true} : {})};
 }
 
@@ -348,6 +351,22 @@ function restoreOffline(payload,options) {
 // as 4A and P4A. Offer a strictly local V2 backup in these cases. Store
 // numeric teacher positions only, never account IDs or operational data.
 const compactFormat='gsis-stapler/recovery/1';
+// Compact V2 files keep one row per lesson. They can contain the full
+// school day in multiple languages, without any embedded workbook.
+export const maxRecoveryBytes=32*1024*1024;
+export function checkRecoverySize(payload,size) {
+  const compact=payload?.format===compactFormat;
+  check(size<=(compact?maxRecoveryBytes:8*1024*1024),
+    compact?'This V2 backup exceeds 32 MiB. Keep this tab open and review the plan size before leaving.':
+      'Choose a native recovery file up to 8 MiB.');
+}
+
+export function recoveryBlob(plan) {
+  const file=new Blob([JSON.stringify(plan)],{type:'application/json'});
+  checkRecoverySize(plan,file.size);
+  return file;
+}
+
 function mapTeam(row,resolve) {
   check(Array.isArray(row?.teachers) && (row.coverFor===undefined || Array.isArray(row.coverFor)),
     'Check the V2 teacher list.');
@@ -494,14 +513,17 @@ export function restorePlan(payload,options) {
       'A native teaching group needs an unambiguous class mapping. Review the original plan.');
     if (t.group) groups++;
     if (t.classIds.length>1) multiple++;
+    const card='card '+(rows.length+recess.length+1)+' ';
+    label(t.group,lessonTextLimit,card+'group');
+    const classesText=label(t.classIds.map(id=>classes.get(id)).join(', '),classListLimit,card+'class list');
     const pit=t.location==='pit';
     const period=pit ? t.source.period : t.period;
     check(period===null || (Number.isInteger(period) && !!plan.periods[period]),'Invalid original period.');
-    rows.push({card:t.id,teacher:teachers.get(t.teacherId),period,pit,subject:label(t.subject),
+    rows.push({card:t.id,teacher:teachers.get(t.teacherId),period,pit,subject:label(t.subject,lessonTextLimit,card+'subject'),
       ...(t.group && !t.classIds.length ? {groupOnly:true} : {}),
       coverFor:parked.get(t)?.teacher ?? teachers.get(t.v2CoverFor),ref:t.v2CoverRef,
       parkedOriginal:parked.get(t)?.original,
-      venue:label(t.venue),className:label([t.classIds.map(id=>classes.get(id)).join(', '),t.group].filter(Boolean).join(' · '))});
+      venue:label(t.venue,lessonTextLimit,card+'venue'),className:[classesText,t.group].filter(Boolean).join(' · ')});
   }
   if (extras.size) warnings.push('Additional card fields will not transfer: '+[...extras].slice(0,8).join(', ')+'.');
   if (recess.length) warnings.push('Class recess cards restored: '+recess.length+'. Check times and defaults.');
@@ -547,7 +569,7 @@ export function restorePlan(payload,options) {
     lessons.push({id:code(mat.id) ? mat.id : 'marker_'+lessons.length,mat:target,subject:reason,
       periods:same ? mat.v2Periods : span,
       teachers:teacher?[teachers.get(targetId)]:[],className:mat.v2ClassName ?? className,
-      venue:label(mat.v2Venue ?? ''),suspended:true});
+      venue:label(mat.v2Venue ?? '',lessonTextLimit),suspended:true});
   }
   for (const marker of v2Mats) {
     const teacher=marker?.target==='teacher';
@@ -559,7 +581,7 @@ export function restorePlan(payload,options) {
       label(marker.reason,240).trim(),'Check the V2 suspension marker, target and reason.');
     lessons.push({id:marker.id,mat:marker.target,subject:marker.reason,periods:marker.periods,
       teachers:teacher?[teachers.get(marker.teacherId)]:[],className:marker.className,
-      venue:label(marker.venue ?? ''),suspended:true});
+      venue:label(marker.venue ?? '',lessonTextLimit),suspended:true});
   }
   if (v2Mats.length) warnings.push('Suspension markers restored in V2 only: '+v2Mats.length+'.');
   if (plan.v2Recesses!==undefined) {
@@ -567,7 +589,7 @@ export function restorePlan(payload,options) {
     for (const r of plan.v2Recesses) {
       check(classes.has(r?.classId) && (r.pit===undefined || typeof r.pit==='boolean'),'Check the V2 recess class and placement.');
       recess.push({id:r.id,recess:true,periods:r.periods,defaultPeriods:r.defaultPeriods,...(r.pit ? {pit:true} : {}),
-        className:recessClass(r,classes,r.classId),subject:'Recess',venue:label(r.venue),teachers:[],suspended:false});
+        className:recessClass(r,classes,r.classId),subject:'Recess',venue:label(r.venue,lessonTextLimit),teachers:[],suspended:false});
     }
     warnings.push('Individual recess settings restored in V2 only: '+plan.v2Recesses.length+'.');
   }
