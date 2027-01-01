@@ -177,6 +177,12 @@ const timeLabel = row => row.periods?.length
   ? row.periods.map(p => 'P' + p).join(', ')
   : row.start ? row.start + ' to ' + row.end : 'All day';
 
+const needsRelief = row => row.reliefRequired !== false;
+const reasonDetail = row => (row.otherReason || '').trim();
+const sameDetails = (a,b) => needsRelief(a) === needsRelief(b) && reasonDetail(a) === reasonDetail(b);
+const reportDetails = row => (needsRelief(row) ? 'Relief required' : 'No relief required') +
+  ' · ' + (reasonDetail(row) || 'No reason detail');
+
 // A merge is one reviewed edit to one authorised record. Never split a range
 // or turn a mixture of clock times and periods into an all-day absence.
 export function reviewAbsence(entries, input, starts) {
@@ -188,16 +194,19 @@ export function reviewAbsence(entries, input, starts) {
     (starts || !row.periods) && absenceOverlap(row, input, starts));
   const old = conflicts[0];
   if (conflicts.length !== 1 || input.id || until !== input.date || old.typeId !== input.typeId ||
-    !!old.periods !== !!input.periods) return { conflicts };
+    !!old.periods !== !!input.periods || !sameDetails(old,input)) return { conflicts };
+  // A period or time edit retains these fields on the server. Omit them only
+  // after verifying that extending the saved record cannot change their meaning.
+  const { reliefRequired, otherReason, ...edit } = input;
   let duplicate, merge;
   if (old.periods) {
     duplicate = old.periods.length === input.periods.length && input.periods.every(p => old.periods.includes(p));
     if (input.periods.some(p => !old.periods.includes(p)))
-      merge = { ...input, id:old.id, periods:[...new Set([...old.periods,...input.periods])].sort((a,b)=>a-b) };
+      merge = { ...edit, id:old.id, periods:[...new Set([...old.periods,...input.periods])].sort((a,b)=>a-b) };
   } else {
     duplicate = (old.start || '') === input.start && (old.end || '') === input.end;
     if (old.start && (!input.start || input.start < old.start || input.end > old.end))
-      merge = { ...input, id:old.id, start:input.start < old.start ? input.start : old.start,
+      merge = { ...edit, id:old.id, start:input.start < old.start ? input.start : old.start,
         end:!input.end || input.end > old.end ? input.end : old.end };
   }
   return {conflicts,duplicate,merge};
@@ -942,15 +951,18 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (error.textContent) error.scrollIntoView({block:'nearest'});
     }
   }
-  function resolveOverlap(plan) {
+  function resolveOverlap(plan, input) {
     const { conflicts, merge, duplicate } = plan;
     const saved = conflicts[0];
     error.textContent = 'An absence already covers this time on ' + dateText(saved.date) + '. ' +
       (duplicate ? 'This report is already saved.' : 'No changes saved.');
-    choices.replaceChildren();
+    if (conflicts.some(row => !sameDetails(row,input)))
+      error.textContent += ' The relief choice or reason differs. Edit the reports to keep the periods separate.';
+    choices.replaceChildren(el('span', 'New report · ' + reportDetails(input)));
     for (const row of conflicts) {
       const line = el('div', null, 'ops-actions');
       line.append(el('strong', row.date + ' · ' + timeLabel(row)),
+        el('span', 'Existing report · ' + reportDetails(row)),
         button('Edit existing', () => edit(row)));
       choices.append(line);
     }
@@ -1027,10 +1039,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     for(const person of teachers){
       const plan=reviewAbsence(entries,{...input,alias:person.email},starts);
       if(!plan.conflicts.length) continue;
-      if(teachers.length===1) {
-        if(plan.merge){delete plan.merge.reliefRequired;delete plan.merge.otherReason;}
-        return resolveOverlap(plan);
-      }
+      if(teachers.length===1) return resolveOverlap(plan,input);
       error.textContent=person.name+' already has an overlapping absence. Check the selected teachers.';
       return;
     }

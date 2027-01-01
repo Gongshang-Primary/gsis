@@ -50,6 +50,7 @@ async function open(page,model,user,day=date,fromHome=false) {
     if (pathname === '/api/stapler' || pathname === '/api/save') {
       const body = route.request().postDataJSON();
       try {
+        if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
         const json = model.request(user,pathname.slice(5),body);
         if (body.action === 'save' && model.dropNextSave) {
           model.dropNextSave = false;
@@ -456,10 +457,13 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
 
 test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess without applying a draft',async ({page})=>{
   const model=school();
+  model.delayAcquire=true;
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
     await editor.click('Copy these lessons once');
+    // Both grids also exist in the read only preview while the lease is in flight.
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     const classes=page.getByRole('table',{name:'Classes timetable'});
     const cell=(table,name)=>table.getByRole('cell',{name,exact:true});
@@ -528,6 +532,37 @@ test('An administrator checks the editor before releasing an abandoned lock from
     await editor.click('Open plan');
     await editor.click('Start editing');
     await expect(page.locator('main')).toContainText('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Editing the last parked lesson keeps its class row and allows a new period by click',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await editor.click('Math · 4A · Room');
+    await editor.click('Send to Pit');
+    const slot=page.getByRole('cell',{name:'4A P3',exact:true});
+    await expect(slot).toBeVisible();
+    const card=page.locator('.stapler-bin [data-card]');
+    await card.click();
+    await editor.click('Edit selected');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.getByLabel('Placement')).toHaveValue('pit');
+    await dialog.getByLabel('Periods',{exact:true}).fill('');
+    await dialog.getByLabel('Subject').fill('Art');
+    await editor.accept('Update draft');
+    await expect(card).toContainText('Art');
+    await card.click();
+    await slot.click();
+    await expect(slot).toContainText('Art');
+    await expect(card).toHaveCount(0);
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

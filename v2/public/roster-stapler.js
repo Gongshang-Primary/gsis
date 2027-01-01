@@ -1,3 +1,4 @@
+import {classKey} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
@@ -138,6 +139,7 @@ function editLesson(dialog,lessons,names,original,apply) {
   mode.add(new Option('Place on timetable','place'));
   mode.add(new Option('Keep in Card Pit','pit'));
   if (!original) mode.add(new Option('Fill empty periods only','fill'));
+  if (original?.pit) mode.value='pit';
   d.add(mode);
   const quantity=!original && d.field('Copies in Card Pit','1','number');
   if (quantity) {quantity.min=1; quantity.max=100;}
@@ -179,7 +181,7 @@ function editLesson(dialog,lessons,names,original,apply) {
     const slots = new Set(planPeriods(values.periods));
     if (mode.value==='fill') return submit(fillEmpty(lessons,template,[...slots]));
     if (!suspended.checked) for (const row of lessons) {
-      if (row.recess && row.className===values.className && periods(row.periods).some(p=>slots.has(p)))
+      if (row.recess && classKey(row)===classKey(values) && periods(row.periods).some(p=>slots.has(p)))
         throw Error('This class has recess at that time.');
       if (row === original || row.pit || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
       const clash = periods(row.periods).find(p=>slots.has(p));
@@ -197,7 +199,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
   let last = 16;
   for (const item of lessons) {
     if (item.mat && item.mat!==(teacher?'teacher':'class')) continue;
-    const slots = periods(item.periods);
+    const slots = item.pit ? [] : periods(item.periods);
     for (const key of teacher ? item.teachers : [item.className]) {
       if (!groups.has(key)) groups.set(key,{key,name:teacher ? 'Unknown teacher' : key,cells:new Map()});
       const {cells} = groups.get(key);
@@ -720,8 +722,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     });
     d.show();
   }
-  function exportButton(lessons,dirty) {
-    const input={date,lessons,dirty,staff:state.staff,version:state.version};
+  function exportButton(lessons,dirty,starts) {
+    const input={date,lessons,dirty,starts,staff:state.staff,version:state.version};
     const download=button('Export day to Excel',async()=>{
       download.disabled=true;
       try {
@@ -797,10 +799,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const editing = mine() && !conflict;
     const lessons = conflict ? state.lessons : current();
     const files=el('div',null,'toolbar stapler-files');
+    const starts=state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
     const placed=lessons.filter(l=>!l.pit && !l.mat);
     if (state.initialised && placed.length)
-      files.append(exportButton(placed,changed() && !conflict));
-    const starts=state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
+      files.append(exportButton(placed,changed() && !conflict,starts));
     if (state.initialised) interchange(files,{date,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
     groupActions(tools,'Files',files);

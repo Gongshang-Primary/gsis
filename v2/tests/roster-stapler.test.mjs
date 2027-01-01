@@ -605,6 +605,9 @@ test('only the date manager can add planning staff or custom hours, and apply ch
   const f=fixture(t), start=f.acquire(), auth=command(start);
   const guest=f.call(officer,'configure',{...auth,teacher:'Guest speaker',link:false});
   assert.equal(guest.staff.at(-1).guest,true);
+  assert.throws(()=>f.call(officer,'configure',{...command(guest,start.token),teacher:'Guest  Speaker'}),/already/);
+  const early=Array.from({length:17},(_,i)=>'06:'+String(i).padStart(2,'0'));
+  assert.throws(()=>f.call(officer,'configure',{...command(guest,start.token),starts:early}),/07:30/);
   assert.throws(()=>f.call(officer,'configure',{...command(guest,start.token),starts:['09:00']}));
   const starts=Array.from({length:17},(_,i)=>String(8+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
   const timed=f.call(officer,'configure',{...command(guest,start.token),starts});
@@ -713,6 +716,8 @@ test('Recess plans round trip through revisions and copies without allocating te
   for (const patch of [{periods:'3,17'},{defaultPeriods:'4,17'},{defaultPeriods:'3'},{className:''},
     {teachers:pit.teachers},{subject:'Math'},{suspended:true},{pit:true},{periods:'2,3'},{defaultPeriods:'3,5'},{periods:'4,6'}])
     assert.throws(()=>save([...start.lessons,{...recess,...patch}]),{status:400});
+  const grouped={...start.lessons[0],className:'4A · Group 1',periods:'3'};
+  for (const cards of [[recess,grouped],[grouped,recess]]) assert.throws(()=>save(cards),/Recess overlaps/);
   assert.throws(()=>save([recess,{...recess,id:'overlap'}]),{status:400});
   assert.throws(()=>save([recess,{...recess,id:'repeat',periods:'6,7'}]),{status:400});
   for (const card of [start.lessons[0],pit,mat])
