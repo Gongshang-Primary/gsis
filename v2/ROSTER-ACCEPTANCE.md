@@ -332,3 +332,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 2. Test [Preview upload](tests/roster-stapler.spec.js) at 390 and 1366 pixels. Open and refresh the original teacher and class grids. Verify that the only calls are the dates list and three reads. Confirm there is no plan or lock. Cancel both starting choices. Verify again.
 3. Only in the synthetic school, choose Start from uploaded baseline, then Start STAPLER. Check a single acquisition, neither Apply nor publication, and both grids on reopening. Compare with Copy these lessons once in a separate school. The edited working day remains unchanged in both.
 4. A sponsored planner retains access to the dated plan. Only a manager can select the source upload. Missing or changed evidence and another planner starting the date must block the reviewed action. Do not switch to another source automatically.
+
+## Administrator fallback and edited sources · 2 January 2027 SGT
+
+1. Repeat the [publication journey](tests/roster-personal-applied.test.mjs) on a day with no separate week import. Open the teacher, class, directory and all staff views as Administrator. Check the original P3 lesson and the applied P5 lesson. A missing, invalid or repeated starting bell must never prove a personal match.
+2. Compare an edited working day with the original upload. Cancel the working choice. Verify there is no plan. Repeat, choose Start from working day and inspect both grids. Check the source label and ensure the original upload has not changed.
+3. Mark an isolated day unverified. The [service](tests/roster-stapler.test.mjs) permits saving a draft and confirming the intended plan but must block Apply pending a calendar and timetable check.

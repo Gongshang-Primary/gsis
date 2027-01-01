@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Administrator comparison and dated starts · 2 January 2027 SGT
+
+Model: Codex. [PR 402](https://github.com/Gongshang-Primary/gsis/actions/runs/53200714948) passed all seven GitHub jobs including 2,024 service checks, 789 browser cases and four regression groups. Keep it off traffic because its personal preview can miss the original lesson. Independent review then found the administrator weekly view could fail after Apply with no imported week in PRs 403 and 404. Both stay off traffic. Local service totals were 1,870 and 1,876 respectively.
+
+Four weekly service cases reproduced the failure. All four now pass. Missing bell evidence on an older plan no longer proves a match. Working lessons that differ from the upload require a separate confirmation. A date marked unverified stays available for planning and cannot be applied. Local checks passed 306 service cases and five browser cases. Keep the private link validator when rolling back. Do not restore an earlier broken comparison. Dot 381A remains open. No live school writes, configuration changes or cutover.
+
 ## SRC 280 · Starting from a saved upload · 2 January 2027 SGT
 
 Model: Codex. Use the uploaded source and the working day as distinct starting points. The dated officer sees the chosen week, its reuse status, teacher, lesson and recess counts and whether the lessons differ from the working day. Preview upload opens the original grids without a plan or editing lock. A separate confirmation starts a dated plan from the verified source. The new action never applies or publishes the day.

@@ -2583,6 +2583,9 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     await check.getByRole('button',{name:'Close preview'}).click();
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(calls.map(c=>c.action)).toEqual(['dates','read','read','read']);
+    await click('Copy these lessons once');
+    await expect(page.getByRole('dialog')).toContainText('edited lessons');
+    await page.keyboard.press('Escape');
     expect(starting().initialised).toBe(false);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     await click('Start blank');
@@ -2609,6 +2612,29 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     expect(calls.some(c=>['save','confirm','apply'].includes(c.action))).toBe(false);
     expect(starting().lock).toBeNull();
     expect(model.read().days[date].lessons[0].subject).toBe('Changed subject');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Choosing an edited working day starts the reviewed lessons and leaves the original upload untouched',async({page})=>{
+  const model=school([],true);
+  try {
+    const data=model.read();
+    data.days[date].lessons[0].subject='Working day edit';
+    writeRoster(model.sql,data);
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Copy these lessons once');
+    const prompt=page.getByRole('dialog');
+    await expect(prompt).toContainText('The uploaded baseline stays unchanged.');
+    await prompt.getByRole('button',{name:'Start from working day'}).click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-source]')).toHaveText('Working day at start');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Working day edit');
+    await frame.getByRole('button',{name:'Suspension dates'}).click();
+    await expect(page.locator('main')).toContainText('A later upload cannot replace this plan.');
+    const {sourceWeeks}=await import('../server/roster-baselines.mjs');
+    expect(sourceWeeks(model.sql,date).load().days[0].lessons[0].subject).toBe('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
