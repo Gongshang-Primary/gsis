@@ -1856,3 +1856,19 @@ test('Planning remains possible on an explicitly unverified date. Apply must wai
   assert.equal(f.call(officer).appliedVersion,null);
   assert.equal(f.call(officer).confirmedVersion,cmd.version);
 });
+
+test('Manager inspects original lessons without changing a different editor’s lease or plan',t=>{
+  const f=fixture(t), cmd=confirm(f);
+  const before=f.call(admin);
+  const args={version:cmd.version,revision:cmd.revision,targetVersion:0};
+  const result=f.call(admin,'reviewHistory',args);
+  assert.equal(result.lessons[0].venue,'Hall');
+  assert.equal(result.previewSetup.viewOnly,true);
+  assert.equal(result.previewSetup.canRestore,false);
+  assert.doesNotMatch(JSON.stringify(result),/private_|mobile|token|members|Private reason/);
+  assert.throws(()=>f.call(admin,'reviewHistory',{...args,targetVersion:cmd.version}),conflict);
+  assert.throws(()=>f.call(admin,'reviewHistory',{...args,version:0}),conflict);
+  assert.throws(()=>f.call(author,'reviewHistory',args),denied);
+  assert.deepEqual(f.call(admin),before);
+  f.call(officer,'release',cmd);
+});

@@ -408,7 +408,14 @@ for (const applied of [false,true]) test('New class and TG keep the verified emp
     const saved=call('save',{...command(opened),lessons});
     const confirmed=call('confirm',command(saved));
     save({applyStapler:{...command(confirmed),reviewedStarts:confirmed.schoolPeriodStarts}},1);
-    assert.deepEqual(readRoster(sql).days[date].appliedRecess.breaks[0].periods,[6]);
+    const before=readRoster(sql);
+    assert.deepEqual(before.days[date].appliedRecess.breaks[0].periods,[6]);
+    const preview=stapler(sql,admin,{date,action:'read',revision:2,version:confirmed.version,previewSource:true},
+      2,Date.parse('2027-01-03'));
+    assert.equal(preview.retainedVersion,confirmed.version);
+    assert.equal(preview.lessons.find(l=>!l.recess).className,'4A · Blue');
+    assert.equal(preview.lessons.find(l=>l.recess).periods,'5');
+    assert.deepEqual(readRoster(sql),before);
   } else {
     const working=readRoster(sql);
     Object.assign(working.days[date].lessons[0],change);
@@ -732,6 +739,16 @@ for (const reused of [false,true]) test('Start STAPLER directly from the origina
     run('release',{token:start.token});
     assert.equal(run('read').uploadedWeek,upload.week);
     assert.equal(run('read').parity,upload.week);
+    const beforePreview=run('read');
+    const review=run('read',{previewSource:true});
+    assert.equal(review.previewUpload,true);
+    assert.equal(review.retainedVersion,0);
+    assert.equal(review.lessons[0].subject,i?'EL':'Math');
+    assert.equal(review.uploadedWeek,upload.week);
+    assert.equal(review.canEdit,false);
+    for (const field of ['members','token','lock','currentAbsences','operational','requests','sponsors'])
+      assert.ok(!Object.hasOwn(review,field));
+    assert.deepEqual(run('read'),beforePreview);
   }
   assert.deepEqual(readRoster(sql),before);
   sql.exec('DELETE FROM roster_baselines');
@@ -770,9 +787,17 @@ test('A missing upload cannot silently start from the working day. A concurrent 
   const prior=run(through,'read');
   const held=run(through,'acquire',{blank:true});
   for (const action of ['read','acquire']) assert.throws(()=>run(through,action,{copyLessons:true,upload:prior.upload}),{status:409});
+  const preview=run(through,'read',{previewSource:true});
+  assert.equal(preview.previewUpload,true);
+  assert.equal(preview.lessons[0].subject,'EL');
+  assert.throws(()=>run(through,'read',{previewSource:true,version:1}),{status:409});
+  assert.throws(()=>run(through,'read',{previewSource:true,revision:0}),{status:409});
+  for (const action of ['acquire','release','save','confirm','resetPlan'])
+    assert.throws(()=>run(through,action,{previewSource:true,token:held.token}),/preview/i);
   assert.deepEqual(run(through,'read').lock,held.lock);
   assert.equal(run(through,'read').lessons.length,0);
   sql.exec('DELETE FROM roster_baseline_parts');
+  assert.throws(()=>run(through,'read',{previewSource:true}),{status:409});
   const fresh=run(date,'read');
   assert.equal(fresh.uploadUnavailable,true);
   assert.equal(fresh.upload,undefined);
@@ -795,4 +820,6 @@ test('Approval to edit a date gives the planner working lessons only. Source sel
   assert.equal(current.upload,undefined);
   for (const action of ['read','acquire']) assert.throws(()=>run(staff,action,{copyLessons:true,upload}),{status:403});
   assert.equal(run(admin,'read').initialised,false);
+  run(admin,'acquire',{blank:true});
+  assert.throws(()=>run(staff,'read',{previewSource:true}),{status:403});
 });

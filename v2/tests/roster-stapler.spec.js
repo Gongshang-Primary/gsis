@@ -200,6 +200,18 @@ test('One editor per date, stale token recovery, review of previous lessons and 
     await first.click('Preview draft');
     await first.click('Save draft');
     await expect(page.locator('main')).toContainText('Saved draft');
+    const reviews=[];
+    second.on('request',r=>{if(r.url().endsWith('/api/stapler')) reviews.push(r.postDataJSON().action);});
+    const view=name=>second.getByRole('button',{name,exact:true}).click();
+    await view('Refresh plan');
+    await expect(second.locator('main')).toContainText('Version 1');
+    await view('History');
+    await view('Inspect v0');
+    const dialog=second.getByRole('dialog',{name:'Saved revision 0'});
+    await expect(dialog.getByRole('table',{name:'Changes from current plan'})).toContainText('Math');
+    await expect(dialog.getByRole('button',{name:'Restore as draft'})).toHaveCount(0);
+    await view('Close');
+    expect(reviews).toEqual(['read','reviewHistory']);
     await first.click('History');
     await first.click('Review v0');
     await expect(page.getByRole('table',{name:'Restore version 0'})).toContainText('Math');
@@ -2572,6 +2584,16 @@ test('Original STAPLER compares a past day in preview without reopening the save
     await frame.locator('[data-comparison-toggle]').uncheck();
     await expect(frame.locator('.ghost')).toHaveCount(0);
     expect(actions).toEqual(['dates','read']);
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    await click('View');
+    await click('History');
+    await click('Inspect v0');
+    const review=page.getByRole('dialog',{name:'Saved revision 0'});
+    await review.getByText('Inspect saved grids and cards').click();
+    await expect(review.getByRole('table',{name:'Saved Teachers'})).toContainText('Math');
+    await expect(review.getByRole('table',{name:'Saved Classes'})).toContainText('4A');
+    await expect(review.getByRole('button',{name:/Restore/})).toHaveCount(0);
+    expect(actions).toEqual(['dates','read','read','reviewHistory']);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
@@ -2628,6 +2650,18 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     }
     await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
     await frame.getByRole('button',{name:'Suspension dates'}).click();
+    await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+    const prior=calls.length;
+    await click('Preview upload');
+    await expect(frame.locator('[data-editing-lock]')).toContainText('Saved plan unchanged');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Math');
+    await expect(frame.locator('[data-pane=class]')).not.toContainText('Changed subject');
+    await expect(frame.locator('[data-save]')).toBeDisabled();
+    await frame.locator('[data-refresh-lock]').click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed');
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(calls.slice(prior)).toMatchObject([{action:'read',previewSource:true},{action:'read',previewSource:true}]);
     await click('Preview STAPLER');
     await expect(frame.locator('[data-source]')).toHaveText('Uploaded baseline · odd week');
     expect(calls.filter(c=>c.action==='acquire')).toHaveLength(1);

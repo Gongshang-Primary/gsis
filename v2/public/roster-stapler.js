@@ -153,7 +153,7 @@ function setupPreview(host,setup,changes) {
     'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+planTime(i,setup.starts,setup.ends).join(' to ')).join(', ')+
       (setup.endOfDayMinutes ? ' · End of day '+clock(setup.endOfDayMinutes) : '') :
     'Restore school period times.','ops-warning'));
-  if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff, classes or times.'));
+  if (!setup.canRestore && !setup.viewOnly) host.append(el('p','Only a plan manager can restore different staff, classes or times.'));
 }
 
 function comparison(host,before,after,names,title,afterNames=names) {
@@ -519,7 +519,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   controls.append(guidance);
   const released=el('section');
   released.hidden=true;
-  page.append(header,el('p','Preview STAPLER shows the saved grids without locking the plan. Choose Open STAPLER to edit. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
+  page.append(header,el('p','Preview STAPLER shows the saved grids. Preview upload checks the dated baseline separately. Neither preview locks or changes the plan. Choose Open STAPLER to edit. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
     controls,released,el('h3','Suspension dates'),notice,outcome,list);
   ui.tools.after(page);
   let active=true, freshness;
@@ -534,14 +534,14 @@ export function staplerDates(ui,ctx,date,openPlan) {
     recoverPlan:['Restore revision','Back up the current draft and restore the previewed revision.'],
   };
   let viewer,opening=false;
-  async function preview(day,snapshot,version) {
+  async function preview(day,snapshot,version,upload) {
     if (!live() || opening || viewer) return;
     opening=true;
     const close=()=>{viewer?.close();viewer=null;};
     try {
       const {previewPlan}=await import('./classic-preview.js');
       if (!live()) return;
-      viewer=previewPlan({page,ctx,day,live,close,snapshot,version,fail:message=>{notice.textContent=message;}});
+      viewer=previewPlan({page,ctx,day,live,close,snapshot,version,upload,fail:message=>{notice.textContent=message;}});
       await viewer.render();
     } catch(error) {
       close();
@@ -669,7 +669,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
     list.replaceChildren();
     notice.textContent='Loading suspension dates…';
     try {
-      const {dates,today,managedDates=[],deleted=[],resets=[],publishedDates=[]}=await ctx.stapler({date,action:'dates'});
+      const {dates,today,revision,managedDates=[],deleted=[],resets=[],publishedDates=[]}=await ctx.stapler({date,action:'dates'});
       if (!live()) return;
       if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
       if (ctx.teacherPattern && publishedDates.length) {
@@ -738,6 +738,9 @@ export function staplerDates(ui,ctx,date,openPlan) {
         if (!requestOnly && row.initialised) {
           actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'),
             button('Preview STAPLER',()=>preview(row.date)));
+          if (Number.isInteger(revision) && (row.canApply || ctx.user.role==='admin'))
+            actions.append(button('Preview upload',()=>preview(row.date,null,null,
+              {previewSource:true,version:row.version,revision})));
           if (row.confirmedVersion && row.confirmedVersion!==row.version)
             actions.append(button('Preview confirmed revision '+row.confirmedVersion,
               ()=>preview(row.date,'confirmed',row.confirmedVersion)));
@@ -1233,6 +1236,28 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     d.show();
   }
 
+  async function inspectHistory(targetVersion) {
+    const current=state;
+    const {revision,version}=current;
+    const review=dialog('Saved revision '+targetVersion,true);
+    const body=el('div','Checking the saved revision…');
+    review.add(el('p',date+' · Comparing saved revision '+version+' with revision '+targetVersion+
+      '. No editing lock taken. Local changes are excluded.','hint'),body);
+    review.show();
+    const open=()=>live() && body.closest('dialog')?.open;
+    try {
+      const result=await ctx.stapler({action:'reviewHistory',date,revision,version,targetVersion,...reviewedClock()});
+      if (!open()) return;
+      if (current!==state || result.date!==date || result.version!==version || result.revision!==revision ||
+          result.targetVersion!==targetVersion || !result.previewSetup?.viewOnly)
+        throw Error('Refresh this date and review the saved revision again.');
+      body.replaceChildren();
+      reviewRevision(body,current,result.lessons,result.previewSetup,'Changes from current plan');
+    } catch(error) {
+      if (open()) body.textContent=error.message || 'Refresh to check this revision.';
+    }
+  }
+
   function startStandalone() {
     if (!state.canApply || !state.canEdit || state.initialised || state.lock) return;
     const currentState=state;
@@ -1270,7 +1295,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       note.append(heading,el('p',date+' · '+summary+(upload.reused?' · Reused timetable':'')));
       note.append(el('p',upload.changed ?
         'The working day below differs from the upload. Choose which lessons to copy.' :
-        'The lessons below match this upload. Later edits will stay in this plan.','hint'));
+        'The lessons match. Start from uploaded baseline opens STAPLER. Copy these lessons once saves the working day immediately and stays in plan management.','hint'));
       const open=button('Start from uploaded baseline',()=>{
         if (busy || state.upload!==upload) return;
         ask('Start STAPLER','Copy the uploaded '+({single:'single week',odd:'odd week',even:'even week'})[upload.week]+
@@ -1451,7 +1476,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         'This plan belongs to '+date+'. Later timetable changes do not affect it.'+
         (state.history?.at(-1)?.kind==='Started blank' ? ' This plan started blank. A later upload cannot add an original comparison.' : '') :
         'Choose a starting point for '+date+'. '+(state.lessons.length ?
-          'The grids below show the working day. Choose Copy these lessons once to use it.' : 'No lessons on the working day.'),'hint');
+          'The grids show the working day. Copy these lessons once creates a dated plan and takes the editing lock.' : 'No lessons on the working day.'),'hint');
       about.classList.add('stapler-about');
       heading.append(about);
       if (conflict) {
@@ -1754,6 +1779,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           if (entry.version === version) cell.textContent = 'Current';
           else if (editing && !changed()) cell.append(button('Review v'+entry.version,()=>
             call('preview',{...guarded(),targetVersion:entry.version})));
+          else if (!editing && (state.canApply || state.canViewPast))
+            cell.append(button('Inspect v'+entry.version,()=>inspectHistory(entry.version)));
         }
       }
     } else {

@@ -31,7 +31,9 @@ function drawLease(s) {
       (savedVersion!==staplerRevision?' · Latest saved revision '+savedVersion:'')+
       '. No editing lock taken. Local changes are excluded.';
     if (s.data.previewUpload)
-      holder.firstChild.textContent='Uploaded baseline. No plan created. No editing lock taken.';
+      holder.firstChild.textContent=s.data.retainedVersion!==undefined ?
+        'Uploaded baseline. Saved plan unchanged. No editing lock taken. Current school times shown for reference.' :
+        'Uploaded baseline. No plan created. No editing lock taken.';
     manage.textContent='Close preview';
   }
   manage.onclick=()=>leavePlanner(s,'manage');
