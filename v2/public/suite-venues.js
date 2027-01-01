@@ -193,6 +193,13 @@ export function mount(root, ctx) {
   }
   function editRoom(row) {
     const fixed = !!row && deployed(row.id);
+    const spaces = roomOptions().filter(([id]) => id !== row?.id);
+    // A retired space can still have reservations. Retain this link until
+    // the manager deliberately selects None or a different shared space.
+    if (row?.link && !spaces.some(([id]) => id === row.link)) {
+      const prior = room(row.link);
+      spaces.push([row.link, prior ? roomLabel(prior) + ' (closed)' : 'Unavailable shared space']);
+    }
     const fields = [
       ['unit', 'Unit number', 'text', { readOnly: fixed, required: true }],
       ['name', 'Venue name', 'text', { readOnly: fixed, required: true }],
@@ -201,7 +208,7 @@ export function mount(root, ctx) {
       ['enabled', 'Open for bookings', ['No', 'Yes']],
       ['capacity', 'Capacity (0 if unknown)', 'number', { min: 0 }],
       ['buffer', 'Buffer (minutes)', 'number', { min: 0, max: 180 }],
-      ['link', 'Shared space', [['', 'None'], ...roomOptions().filter(([id]) => id !== row?.id)]],
+      ['link', 'Shared space', [['', 'None'], ...spaces]],
       ['notes', 'Booking conditions', 'area'],
     ];
     const owners = el('fieldset', null, 'venue-owners');

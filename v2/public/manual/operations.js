@@ -99,7 +99,7 @@ const calendar = {
     chapter('calendar-series', 'Repeat, move or copy an event', manager, 'Calendar › Menu › Events › Edit event',
       'Use a series for repeated dates. Copy an event if the new item should change independently.', [
         'Select Daily, Weekly or Custom weekdays. Set the interval and the count or final date. Keep all dates in the selected year.',
-        'Review the occurrence dates before applying. Choose This occurrence to change one date. Choose Entire series only when the other dates should change too.',
+        'Review the occurrence dates before applying. Choose This occurrence to change one date. Choose Entire series only when the other dates should change too. Check each removal date. The preview uses the actual dates of moved events.',
         'In Events, click an event to edit it. Drag it with the mouse to move it. Hold Ctrl or Option while dragging to copy it. PG is a label and does not move the event.',
         'In Weekly view, drag with a mouse. On a touch screen, hold the event for half a second, then drag it to the new date. With a keyboard, focus the event and press Alt+M. In either dialog, choose Move or Copy and check the date before you select Apply.',
         'Check the target date, category and any shift in the draft. Select Save to share the changes with other editors.'
@@ -557,7 +557,7 @@ const venues = {
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
         'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
         'Removing the last owner or revoking that person’s Venues Power User role closes a special room. Assign a current owner and reopen the special room before approving a pending request.',
-        'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions.',
+        'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions. A closed linked room can still have reservations. Keep that link unless the rooms can now be used together.',
         'If a new link or buffer would make an existing booking clash with the Roster timetable, the change cannot be saved. Check both rooms. You can shorten the buffer or remove a link to reduce an existing clash.',
         'For a special room, check that at least one current room owner is selected. Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [

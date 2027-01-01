@@ -1,6 +1,6 @@
 import { el } from './ui.js';
 import { pick, daysBetween, plusDays } from './suite-calendar-ui.js';
-import { seriesSlots } from './calendar-series.js';
+import { projectSeries } from './calendar-series.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const patterns = [['daily', 'Daily'], ['weekly', 'Weekly'], ['custom', 'Custom weekdays']];
@@ -65,11 +65,12 @@ export function repeatEditor(inputs, events, year, row) {
   });
   start.addEventListener('change', () => {
     if (start.value && Number.isInteger(span)) end.value = plusDays(start.value, span);
+    refresh();
   });
   const summary = el('small', null, 'cal-recurrence');
   summary.setAttribute('role', 'status');
   anchor.before(summary);
-  const members = rule ? events.filter((e) => e.seriesId === row.seriesId).length : 0;
+  const members = rule ? events.filter((e) => e.seriesId === row.seriesId) : [];
   function read() {
     if ((rule && scope.value === 'one') || frequency.value === 'none') return null;
     return {
@@ -95,17 +96,20 @@ export function repeatEditor(inputs, events, year, row) {
     summary.hidden = !selected && !rule;
     if (!selected) {
       summary.textContent = rule
-        ? 'Only this occurrence will change. ' + members + (members === 1 ? ' event remains.' : ' events in this series.')
+        ? 'Only this occurrence will change. ' + members.length + (members.length === 1 ? ' event remains.' : ' events in this series.')
         : '';
       return;
     }
     try {
-      const slots = seriesSlots(events, year, row, selected);
-      const format = (slot) => dateLabel.format(new Date(slot.date));
-      const removed = members - slots.filter((slot) => slot.prior).length;
-      summary.textContent = slots.length + (slots.length === 1 ? ' occurrence on ' : ' occurrences from ') +
-        format(slots[0]) + (slots.length > 1 ? ' to ' + format(slots.at(-1)) : '') + '.' +
-        (removed > 0 ? ' This removes ' + removed + (removed === 1 ? ' occurrence.' : ' occurrences.') : '');
+      const slots = projectSeries(events, year, row, selected, { start: start.value, end: end.value });
+      const dates = slots.map((s) => s.start).sort();
+      const kept = new Set(slots.map((s) => s.prior?.id));
+      const removed = members.filter((e) => !kept.has(e.id)).map((e) => e.start).sort();
+      const format = (date) => dateLabel.format(new Date(date));
+      summary.textContent = dates.length + (dates.length === 1 ? ' occurrence on ' : ' occurrences from ') +
+        format(dates[0]) + (dates.length > 1 ? ' to ' + format(dates.at(-1)) : '') + '.' +
+        (removed.length ? ' This removes ' + removed.length +
+          (removed.length === 1 ? ' occurrence' : ' occurrences') + ' (' + removed.map(format).join(', ') + ').' : '');
     } catch (error) {
       summary.textContent = error.message;
     }
@@ -124,7 +128,7 @@ export function repeatEditor(inputs, events, year, row) {
       checks[(new Date(start.value).getUTCDay() + 6) % 7].checked = true;
     refresh();
   };
-  for (const input of [start, interval, ...checks, ends, count, until]) input.addEventListener('input', refresh);
+  for (const input of [start, end, interval, ...checks, ends, count, until]) input.addEventListener('input', refresh);
   refresh();
   return { read, scope };
 }
