@@ -437,8 +437,9 @@ function personalLinks(table,projected,sql) {
   }
   for (const day of projected.values()) {
     if (!Object.hasOwn(day,'baselineSource')) continue;
-    check(day.staplerDate===day.date && day.baseline && ['working','upload'].includes(day.baselineSource) &&
+    check(day.staplerDate===day.date && day.baseline?.date===day.date && ['working','upload'].includes(day.baselineSource) &&
       day.baselineSource===startingPlan(day.date)?.baselineSource);
+    timetable(day.baseline);
   }
   for (const {publication,staff,email,detail} of table('roster_personal_links')) {
     const day=projected.get(publication), link=JSON.parse(detail);

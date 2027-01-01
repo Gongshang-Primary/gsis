@@ -4,7 +4,7 @@
 
 Model: Codex. If Monday was already selected on Sunday evening, My Relief Duties could keep showing Sunday as Today after midnight without a date warning. Both foreground and returning tab checks reproduced it. Refresh only the dated duty sections and the [personal comparison](public/roster-exchange.js) when Singapore today changes. Leave the date field, open receipts and unfinished work alone. No new scheduled job or operation.
 
-The [recovery rehearsal](scripts/roster-recovery-checks.mjs) checks the optional published source against the original STAPLER plan when present. A legacy fixture now omits both the source label and the newer starting version. See the [acceptance evidence](ROSTER-ACCEPTANCE.md). Keep the current recovery reader when reverting the V2 Worker. No changes to stored releases or authority.
+The [recovery rehearsal](scripts/roster-recovery-checks.mjs) checks the optional published source against the original STAPLER plan when present. It also verifies the stamped comparison date, lesson list and teacher references. An incomplete original must leave the valid published timetable visible. A legacy fixture now omits both the source label and the newer starting version. See the [acceptance evidence](ROSTER-ACCEPTANCE.md). Keep the current recovery reader when reverting the V2 Worker. No changes to stored releases or authority.
 
 
 ## SRC 280 and 281 · Shared class moves and usual baseline · 2 January 2027 SGT

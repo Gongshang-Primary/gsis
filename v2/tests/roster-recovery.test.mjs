@@ -277,6 +277,8 @@ for (const [name,query,step] of [
   ['corrupt receipt',"UPDATE roster_report_receipts SET payload='NEVER_PRINT_THIS_RECORD'",'report identities'],
   ['hidden snapshot drift',"UPDATE suite_roster_data SET content='[{}]' WHERE part='publish/2099-01-06'",'publications'],
   ['unknown predecessor',"UPDATE roster_visible_prior SET prior='other'",'publications'],
+  ['incomplete comparison grid',"UPDATE roster_public_timetables SET content=json_remove(content,'$.baseline.lessons') WHERE date='2099-01-05'",'publications'],
+  ['wrong comparison date',"UPDATE roster_public_timetables SET content=json_set(content,'$.baseline.date','2099-01-06') WHERE date='2099-01-05'",'publications'],
   ['incorrect comparison source',"UPDATE roster_public_timetables SET content=json_set(content,'$.baselineSource','upload') WHERE date='2099-01-05'",'publications'],
   ['comparison source on ordinary day',"UPDATE roster_public_timetables SET content=json_set(content,'$.baselineSource','working') WHERE date='2099-01-06'",'publications'],
   ['orphan timetable',"UPDATE roster_public_timetables SET date='2099-01-04'",'publications'],

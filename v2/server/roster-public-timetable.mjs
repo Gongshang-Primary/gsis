@@ -254,6 +254,16 @@ export function publishedTimetable(sql,date) {
   return visibleDay(sql,date,noticeRoster(sql,date,date,true));
 }
 
+// A damaged historical comparison must not conceal a valid issued day
+// or turn an unknown original lesson into a free period.
+function usableBaseline(grid,date) {
+  if (grid?.date!==date || !Array.isArray(grid.staff) || !Array.isArray(grid.lessons)) return false;
+  const ids=new Set(grid.staff.map(person=>person?.id));
+  return ids.size===grid.staff.length && grid.staff.every(person=>typeof person?.id==='string' && person.id) &&
+    grid.lessons.every(row=>Array.isArray(row?.teachers) && row.teachers.length &&
+      row.teachers.every(id=>ids.has(id)));
+}
+
 function visibleDay(sql,date,data,comparison=false) {
   if (data.visibility?.[date] !== true) return {day:null};
   const latest = data.archive?.findLast(row=>row.date === date);
@@ -269,7 +279,9 @@ function visibleDay(sql,date,data,comparison=false) {
   try {
     // Keep the personal comparison marker out of the school timetable.
     const {baselineSource,...day} = JSON.parse(chunks.join(''));
-    return {day:day.date === date ? day : null,...(comparison && {baselineSource})};
+    if (day.date!==date) return {day:null};
+    if (day.baseline && !usableBaseline(day.baseline,date)) delete day.baseline;
+    return {day,...(comparison && day.baseline && {baselineSource})};
   } catch {
     return {day:null};
   }
