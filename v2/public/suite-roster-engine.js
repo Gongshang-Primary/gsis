@@ -25,6 +25,7 @@ const normal = (x) =>
     .toUpperCase();
 export function matches(subject, patterns = []) {
   const name = normal(subject);
+  if (!name) return false;
   return patterns.some((p) => {
     const value = normal(typeof p === 'string' ? p : p.value);
     const wildcard = (typeof p === 'string' || p.type === 'wildcard') && value.includes('*');
@@ -238,7 +239,8 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
   const sequences = new Map();
   function sourceCell(rows) {
     const first = rows[0];
-    if (!continuous.has(normal(first.subject)) ||
+    // A blank imported class cannot establish continuity across lesson rows.
+    if (first.classId === '' || !continuous.has(normal(first.subject)) ||
         !rows.some(row => row.staffIds.some(id => recorded.has(id)))) return;
     const key = rows.map(row => JSON.stringify([
       row.subject, row.classId || null, row.groupId || null, row.venueId || null,
@@ -255,7 +257,8 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
     if (!identity(l.id) || !integer(l.period, 0, 39) || !Array.isArray(l.staffIds))
       fail('Invalid effective lesson.');
     if (matches(l.subject, policy.noReliefSubjects)) continue;
-    if (matches(l.subject, policy.sharedCoverSubjects) && l.venueId) {
+    // Keep unidentified classes independent even in the same shared room.
+    if (l.classId !== '' && matches(l.subject, policy.sharedCoverSubjects) && l.venueId) {
       const key = JSON.stringify([l.period, l.venueId, normal(l.subject), l.sharedGroupId || null]);
       const g = groups.get(key) || { lessons: [], staff: new Set() };
       g.lessons.push(l);
@@ -705,7 +708,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         weeklyRemaining: [-(check.remaining ?? 0)],
         rotation: [rotation.get(p.staffId)],
         subjectMatch: [subjects.every((subject) => p.subjectSet.has(subject)) ? -1 : 0],
-        levelMatch: [unit.demands.every((d) => (p.levels || []).includes(d.level)) ? -1 : 0],
+        levelMatch: [unit.demands.every((d) => d.classId !== '' && (p.levels || []).includes(d.level)) ? -1 : 0],
       };
       audit.push({
         layer: layer.id,

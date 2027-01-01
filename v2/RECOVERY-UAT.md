@@ -511,3 +511,9 @@ Two new tests failed before the fix. All 29 local browser cases and 38 service c
 The guide now explains the school logo link in LORD and OVERLORD, the public STARLORD display without navigation, weekly printing with an active search, and Events › List. The code review confirmed that the weekly grid omits unmatched weeks before printing. No school files were printed.
 
 The three revised instructions and eight related steps rendered at 320 and 1366 pixels without page overflow or script errors. All 22 local checks passed. Four manual access tests and six isolated browser tests also passed, including keyboard navigation, enlarged text, chapter links and offline preview. The isolated browser run excluded the separate Worker test.
+
+## Optional lesson fields and preview
+
+1. SRC 241. Import PD and BLK without a class or TG, a lesson without a subject and a lesson without a venue. Check the teacher, period and supplied labels after saving. A completely empty period must stay free. Check labels at 120 and 121 characters and with a control character.
+2. SRC 242. Save a valid timetable directly. Repeat with Preview lessons and compare results. Change a selection after preview, then save without another preview. Check that the result reflects the current selection and that a single save sends one import.
+3. Verify that the import still requires an Admin, a selected weekday, valid teacher links, resolved lesson clashes and the current published plan. Confirm that an occupied date stays protected.
