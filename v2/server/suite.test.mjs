@@ -404,3 +404,18 @@ test('Calendar roles separate main events, parent drafts, staff publication and 
   assert.equal(s.role('calendar', parent.email), 'user');
   assert.equal(state(admin).access.history[0].before, 'parent-cal');
 });
+
+test('The built client is served at the Roster entry only, preserving script response headers',async()=>{
+  const env={
+    LOCAL_EMAIL:'fixture@gsps.edu.sg',
+    SCHOOL:{getByName:()=>({entryRole:()=> 'admin'})},
+    ASSETS:{fetch:request=>new Response(new URL(request.url).pathname,{headers:{'Content-Type':'text/javascript'}})},
+  };
+  for(const app of ['roster','calendar','venues','overlord']) {
+    const response=await suiteFetch(new Request('http://localhost/'+app+'/suite.js'),env,app);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Content-Type'),'text/javascript');
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+    assert.equal(await response.text(),app==='roster'?'/roster-start.js':'/suite.js');
+  }
+});
