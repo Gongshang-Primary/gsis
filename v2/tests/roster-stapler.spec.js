@@ -38,13 +38,15 @@ function school(extraLessons=[]) {
   return {db,request,read:()=>readRoster(sql),errors:[],dropNextSave:false};
 }
 
-async function open(page,model,user,day=date) {
+async function open(page,model,user,day=date,fromHome=false) {
   page.on('pageerror',e=>model.errors.push(e.message));
   await page.route('**/*',async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://roster.test') return route.abort();
     if (pathname === '/') return route.fulfill({contentType:'text/html',
-      body:'<!doctype html><link rel="stylesheet" href="/roster-classic.css"><main></main><output></output>'});
+      body:'<!doctype html>'+
+        (fromHome ? '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css">' : '')+
+        '<link rel="stylesheet" href="/roster-classic.css"><main></main><output></output>'});
     if (pathname === '/api/stapler' || pathname === '/api/save') {
       const body = route.request().postDataJSON();
       try {
@@ -60,12 +62,13 @@ async function open(page,model,user,day=date) {
     }
     if (pathname === '/exceljs.min.js') return route.fulfill({contentType:'text/javascript',
       body:await readFile(new URL('../node_modules/exceljs/dist/exceljs.min.js',import.meta.url))});
+    if (pathname.endsWith('.svg')) return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg"/>'});
     if (!/^\/[\w.-]+\.(js|css)$/.test(pathname)) return route.abort();
     return route.fulfill({contentType:pathname.endsWith('.js')?'text/javascript':'text/css',
       body:await readFile(new URL('../public'+pathname,import.meta.url))});
   });
-  await page.goto('https://roster.test/');
-  await page.evaluate(async ({user,date})=>{
+  await page.goto('https://roster.test/'+(fromHome ? '?date='+day : ''));
+  await page.evaluate(async ({user,date,fromHome})=>{
     const {sharedStapler} = await import('/roster-stapler.js');
     async function command(action,body) {
       const res = await fetch('/api/'+action,{method:'POST',body:JSON.stringify(body),
@@ -77,6 +80,11 @@ async function open(page,model,user,day=date) {
     const ctx = {user,revision:0,stapler:body=>command('stapler',body),
       status:text=>{document.querySelector('output').textContent=text;},
       save:async data=>{ctx.revision=(await command('save',{data,revision:ctx.revision})).revision;}};
+    if (fromHome) {
+      const {mount} = await import('/suite-roster.js');
+      mount(document.querySelector('main'),{...ctx,data:{}});
+      return;
+    }
     let stop;
     function render() {
       stop?.();
@@ -85,8 +93,11 @@ async function open(page,model,user,day=date) {
       stop = sharedStapler({tools},ctx,date,render);
     }
     render();
-  },{user,date:day});
-  await expect(page.getByRole('button',{name:'Refresh plan'})).toBeVisible();
+  },{user,date:day,fromHome});
+  if (fromHome) {
+    await page.getByRole('button',{name:'Shared STAPLER',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+  } else await expect(page.getByRole('button',{name:'Refresh plan'})).toBeVisible();
   const click = name=>page.locator('main').getByRole('button',{name,exact:true}).click();
   const accept = async name=>{
     const dialog = page.getByRole('dialog');
@@ -296,6 +307,82 @@ test('Team teaching, suspended lessons, split groups and blank rooms do not crea
     await editor.click('Preview draft');
     await expect(page.getByRole('button',{name:'Save draft'})).toBeVisible();
     await expect(page.getByRole('table',{name:'Possible overlaps'})).toHaveCount(0);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Shared STAPLER lists suspension dates, copies one baseline and reopens the same independent plan',async ({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    const openPlan=page.getByRole('button',{name:'Open plan',exact:true});
+    await expect(page.getByLabel('Suspension date',{exact:true})).toHaveValue(date);
+    await expect(page.locator('main')).toContainText('No suspension dates are available');
+    await expect(openPlan).toHaveCount(0);
+    await editor.click('Add new suspension date');
+    await expect(page.locator('main')).toContainText('Choose a starting point for '+date);
+    await editor.click('Copy these lessons once');
+    await expect(page.locator('main')).toContainText('This plan belongs to '+date);
+    await editor.click('Back to dates');
+    await expect(openPlan).toHaveCount(1);
+    await expect(page.locator('main')).not.toContainText('Math');
+    await openPlan.click();
+    await expect(page.locator('main')).toContainText('This plan belongs to '+date);
+    await expect(page.locator('main')).toContainText('Math');
+    await expect(page.getByRole('button',{name:'Start editing'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Copy these lessons once'})).toHaveCount(0);
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Create blank standalone plan confirms a different date and leaves live Roster untouched on a phone',async ({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const model=school(), target='2099-01-06';
+  model.db.prepare('INSERT INTO publications VALUES (?)').run(JSON.stringify({
+    revision:4,teachers:[{id:'source_1',staffId:'staff_1',ttbName:'Ann',status:'Deploy'}],
+  }));
+  try {
+    const editor=await open(page,model,admin,date,true);
+    const dates=()=>model.request(admin,'stapler',{action:'dates',date}).dates.map(row=>row.date);
+    await page.getByLabel('Suspension date',{exact:true}).fill(target);
+    await editor.click('Create blank standalone plan');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText(target);
+    expect(dates()).toEqual([]);
+    await editor.accept('Create plan');
+    await expect(page.locator('main')).toContainText('This plan belongs to '+target);
+    await expect(page.locator('main')).not.toContainText('Math');
+    expect(dates()).toEqual([target]);
+    await editor.click('Back to dates');
+    const openPlan=page.getByRole('button',{name:'Open plan',exact:true});
+    await expect(openPlan).toHaveCount(1);
+    await expect(page.locator('.stapler-dates time')).toHaveAttribute('datetime',target);
+    await expect(page.getByLabel('Suspension date',{exact:true})).toHaveValue(target);
+    await openPlan.click();
+    await expect(page.locator('main')).toContainText('This plan belongs to '+target);
+    expect(Object.keys(model.read().days)).toEqual([date]);
+    expect(model.read().published).toEqual({});
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Refresh dates picks up a plan made elsewhere without exposing lessons in the list',async ({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    const openPlan=page.getByRole('button',{name:'Open plan',exact:true});
+    await expect(page.getByRole('button',{name:'Add new suspension date'})).toBeEnabled();
+    await expect(openPlan).toHaveCount(0);
+    const run=body=>model.request(admin,'stapler',{date,...body});
+    const {version,revision}=run({action:'read'});
+    const {token}=run({action:'acquire',copyLessons:true,version,revision});
+    run({action:'release',token});
+    await editor.click('Refresh dates');
+    await expect(openPlan).toHaveCount(1);
+    await expect(page.locator('main')).not.toContainText('Math');
+    await openPlan.click();
+    await expect(page.locator('main')).toContainText('Math');
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });

@@ -1,3 +1,4 @@
+import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { ascGuide } from './roster-asc-guide.js';
 import { openingCap, rosterGroup } from './roster-quota.js';
@@ -348,37 +349,42 @@ function linkStaff(host, names, staff, changed) {
   return () => selected;
 }
 
-function resolveSlots(host, clashes, complete) {
+function resolveSlots(host, clashes, starts, complete) {
   const choices = Object.create(null);
   if (!clashes.length) return complete(choices);
   const progress = el('p');
   progress.setAttribute('role', 'status');
   host.append(el('h3', 'Resolve lesson clashes'),
-    el('p', 'Choose one lesson per slot. The other options stay out of this import.'), progress);
-  const body = table(host, ['Teacher', 'Week and day', 'Keep this lesson']);
+    el('p', 'Choose one lesson for each clash. Your choice applies only to this import. Correct the timetable in EduPage before exporting it again.'), progress);
   function update() {
     const left = clashes.length - Object.keys(choices).length;
     progress.textContent = left ? left + (left === 1 ? ' choice left' : ' choices left') : 'All clashes resolved.';
     if (!left) complete(choices);
   }
   for (const slot of clashes) {
-    const row = body.insertRow();
-    const when = slot.week + ' · ' + slot.day + ' · P' + slot.period;
-    row.append(el('td', slot.teacher), el('td', when));
-    const select = el('select');
-    select.setAttribute('aria-label', 'Keep lesson for ' + slot.teacher + ' · ' + when);
-    const empty = new Option('Choose lesson', '');
-    select.add(empty);
+    const fieldset = el('fieldset', null, 'asc-clash');
+    const week = {odd:'Odd week', even:'Even week', single:'Single week'}[slot.week];
+    const timing = periodTime(slot.period, starts).join(' to ');
+    const legend = [slot.teacher, week, slot.day, 'P' + slot.period + ' (' + timing + ')'].join(' · ');
+    const options = el('div', null, 'asc-clash-options');
+    fieldset.append(el('legend', legend), options);
     slot.options.forEach((values, i) => {
-      const text = ['Subject','Class','Venue','Group'].map((field, n) => field + ' ' + (values[n] || '—'));
-      select.add(new Option(text.join(' · '), String(i)));
+      const card = el('label');
+      const radio = el('input');
+      Object.assign(radio, {type:'radio', name:'asc-clash-' + slot.id, value:String(i)});
+      radio.onchange = () => {
+        choices[slot.id] = i;
+        update();
+      };
+      const heading = el('span', null, 'asc-clash-choice');
+      heading.append(radio, 'Keep this lesson');
+      card.append(heading);
+      ['Subject','Class','Venue','Group'].forEach((field, n) => {
+        card.append(el('span', field), el('strong', values[n] || '—'));
+      });
+      options.append(card);
     });
-    select.onchange = () => {
-      empty.disabled = true;
-      choices[slot.id] = Number(select.value);
-      update();
-    };
-    row.insertCell().append(select);
+    host.append(fieldset);
   }
   update();
 }
@@ -418,12 +424,16 @@ function checkLabels(host, {rows, date, week}, names, changed, corrections) {
 }
 
 // Keep large previews responsive. Each selected date has its own complete grid.
-function previewLessons(host, dates, selection, names) {
+function previewLessons(host, dates, selection, names, starts) {
   const numberOf = (n,label) => n + ' ' + label + (n === 1 ? '' : 's');
   const count = dates.reduce((n,day) => n + day.lessons.length,0);
   const header = el('strong', [numberOf(dates.length,'day'),numberOf(names.length,'teacher'),
     numberOf(count,'lesson')].join(' · '));
-  host.append(header);
+  const viewer=el('section');
+  host.append(header,viewer);
+  import('./roster-baselines.js').then(({showWeeks})=>
+    showWeeks(viewer,dates.map((day,i)=>({...day,week:selection[i].week})),starts)
+  ).catch(()=>{viewer.textContent='Weekly view unavailable. Review the dated lessons below.';});
   for (const [i, day] of dates.entries()) {
     const { week, rows } = selection[i];
     const section = el('details');
@@ -683,7 +693,7 @@ export function importRoster(ctx, date, render) {
       clear();
       try {
         const {command, dates} = prepareImport();
-        const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names);
+        const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names,ctx.periodStarts);
         if (command.skipped) preview.append(el('p','Skipped · ' + command.skipped.join(', ')));
         links.open = dates.length > 1;
         header.scrollIntoView({ block:'nearest' });
@@ -735,7 +745,7 @@ export function importRoster(ctx, date, render) {
       const fields = parsed.sourceMode === 'five-line-time' ? ' · 5 rows with Time' :
         ['legacy-four-line','xlsx-four-row'].includes(parsed.sourceMode) ? ' · 4 rows' : '';
       status.textContent = parsed.teacherCount + ' teachers · P0 to P' + parsed.maxPeriod + fields;
-      resolveSlots(clashes, parsed.importClashes || [], choices => {
+      resolveSlots(clashes, parsed.importClashes || [], ctx.periodStarts, choices => {
         clear();
         try {
           review(resolveTimetable(parsed, choices, converter, validator));

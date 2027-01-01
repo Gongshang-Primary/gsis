@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reliefSheets, staplerSheets } from '../public/roster-day-excel.js';
+import { patternSheets, reliefSheets, staplerSheets } from '../public/roster-day-excel.js';
 import { ascGuideHTML } from '../public/roster-asc-guide.js';
 const date='2027-01-04';
 const staff=[{id:'one',name:'ET',mobile:'PRIVATE'},{id:'two',name:'Music'}];
@@ -40,4 +40,17 @@ test('Relief includes unfilled, waived, combined and parallel duties and rejects
 test('Guide follows the school five row profile and accepts the four row profile',()=>{
   assert.match(ascGuideHTML,/Timetable online.*Export.*XLS.*Summary timetable of teachers.*Subject.*Class.*Classroom.*Group.*Time.*Background Color.*four row/s);
   assert.doesNotMatch(ascGuideHTML,/src=|href=|<script/);
+});
+
+test('Saved pattern labels new validity separately and retains original dates, week, blanks and staff',()=>{
+  const item={name:'Trial',start:'2027-02-01',finish:'2027-02-28',pruned:true};
+  const days=[{date,week:'odd',lessons:[lesson]},
+    {date:'2027-01-11',week:'even',lessons:[{...lesson,subject:'',className:'',venue:'',periods:'3'}]}];
+  const sheets=patternSheets({item,staff,days});
+  assert.deepEqual(sheets[0].rows,[[item.name,item.start,item.finish,2,'Pruned']]);
+  assert.deepEqual(sheets[1].rows,[[date,'odd','P0 to P2','Math','P1','Hall','ET'],
+    ['2027-01-11','even','P3','','','','ET']]);
+  assert.deepEqual(sheets[2].rows,[['ET',4],['Music',0]]);
+  assert.doesNotMatch(JSON.stringify(sheets),/PRIVATE/);
+  assert.throws(()=>patternSheets({item,staff:[],days}),/teacher/);
 });

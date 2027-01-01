@@ -23,3 +23,29 @@
     width: 106px;
   }
 }
+
+.roster-weekly { min-width:0; max-width:100%; margin:12px 0; }
+.roster-weekly h3, .roster-weekly p { margin:4px 0; overflow-wrap:anywhere; }
+.roster-weekly-scroll { overflow:auto; max-width:100%; margin-top:8px; }
+.roster-weekly table {
+  width:100%;
+  table-layout:fixed;
+  min-width:80rem;
+  border-spacing:0;
+  font-size:0.875rem;
+}
+.roster-weekly :is(td, th) {
+  text-align:left;
+  vertical-align:top;
+  padding:7px;
+  border:1px solid #b3c4d1;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  background:white;
+}
+.roster-weekly th { background:#255f89; color:white; }
+.roster-weekly th:first-child { width:7.5rem; position:sticky; left:0; z-index:1; }
+.roster-weekly td:empty { background:#f5f8fa; }
+.roster-weekly :is(strong, span, time) { display:block; }
+.roster-weekly time { font-size:0.8rem; font-weight:400; }
+.roster-weekly td div + div { margin-top:4px; padding-top:4px; border-top:1px solid #b3c4d1; }

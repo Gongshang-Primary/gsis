@@ -231,9 +231,72 @@ function access(host,state,user,call,ask) {
   host.append(group);
 }
 
-export function sharedStapler(ui,ctx,date,render) {
+export function staplerDates(ui,ctx,date,openPlan) {
+  const page=el('section',null,'stapler-dates');
+  const header=el('div',null,'toolbar'), controls=el('div',null,'toolbar');
+  const refresh=button('Refresh dates',load), notice=el('p',null,'hint'), list=el('div');
+  notice.setAttribute('role','status');
+  header.append(el('h2','Suspended Timetable Advance PlannER'),refresh);
+  const label=el('label','Suspension date'), input=el('input');
+  Object.assign(input,{type:'date',required:true,min:'2000-01-01',max:'2099-12-31',value:date});
+  label.append(input);
+  const choose=mode=>{ if (input.reportValidity()) openPlan(input.value,mode); };
+  controls.append(label,button('Add new suspension date',()=>choose('add'),'primary'),
+    button('Create blank standalone plan',()=>choose('blank')));
+  page.append(header,el('p','Open a date to review its plan or request planning access. Confirm a saved plan before applying it to Roster.'),
+    controls,el('h3','Suspension dates'),notice,list);
+  ui.tools.after(page);
+  let active=true;
+  const actor=ctx.user.email;
+  const live=()=>active && page.isConnected && ctx.user.email===actor;
+  const format=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',weekday:'short',day:'numeric',month:'short',year:'numeric'});
+  async function load() {
+    if (!live() || refresh.disabled) return;
+    refresh.disabled=controls.inert=true;
+    list.replaceChildren();
+    notice.textContent='Loading suspension dates…';
+    try {
+      const {dates}=await ctx.stapler({date,action:'dates'});
+      if (!live()) return;
+      if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
+      notice.textContent=dates.length ? dates.length+' visible '+(dates.length===1?'date':'dates') :
+        'No suspension dates are available to you yet. Choose a date above to get started.';
+      if (!dates.length) return;
+      const body=table(list,['Date','Saved plan','Confirmation','Access','Editing'],'Suspension dates');
+      for (const row of dates) {
+        const tr=body.insertRow();
+        const day=el('time',format.format(new Date(row.date)));
+        day.dateTime=row.date;
+        tr.insertCell().append(day);
+        tr.insertCell().textContent=row.version ? 'Version '+row.version : row.initialised ? 'Started' :
+          row.operational ? 'Suspended lessons' : 'No saved version';
+        const confirmation=[];
+        if (row.version && row.version!==row.confirmedVersion) confirmation.push('Draft');
+        if (row.confirmedVersion) confirmation.push('Confirmed v'+row.confirmedVersion);
+        if (row.appliedVersion) confirmation.push('Applied v'+row.appliedVersion);
+        tr.insertCell().textContent=confirmation.join(' · ') || 'Not confirmed';
+        const access=row.requestStatus==='pending' ? 'Access requested' : row.canApply ? 'Manage' :
+          row.canEdit ? 'Edit' : 'View only';
+        tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
+        tr.insertCell().append(button('Open plan',()=>openPlan(row.date,'open')));
+      }
+    } catch(error) {
+      if (!live()) return;
+      list.replaceChildren();
+      notice.textContent=error.message || 'Unable to load suspension dates. Refresh dates to try again.';
+    } finally {
+      if (live()) refresh.disabled=controls.inert=false;
+    }
+  }
+  ctx.status('Shared STAPLER · Suspension dates');
+  load();
+  return ()=>{active=false;};
+}
+
+export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const page = el('section'), notice = el('p'), host = el('div');
   page.dataset.staplerApp = '';
+  if (back) page.append(button('Back to dates',()=>{ if (!busy) back(); }));
   page.append(notice,host);
   ui.tools.after(page);
   const view = {tab:'Teachers',query:'',offset:0};
@@ -603,7 +666,18 @@ export function sharedStapler(ui,ctx,date,render) {
     event.returnValue = true;
   };
   window.addEventListener('beforeunload',warn);
-  call('read');
+  call('read').then(()=>{
+    if (!live() || !state || mode!=='blank') return;
+    if (state.initialised) return tell('This date already has a plan. No changes were made.');
+    if (!state.canEdit || !state.staff.length || state.lock) return;
+    const d=dialog('Create blank standalone plan');
+    d.add(el('p','Start '+date+' with '+state.staff.length+' teachers and no lessons? This leaves the working timetable unchanged.'));
+    d.submit('Create plan',()=>{
+      if (!live() || busy) throw Error('Refresh the plan and try again.');
+      return call('acquire',{version:state.version,revision:state.revision,blank:true});
+    });
+    d.show();
+  });
   return ()=>{
     active = false;
     window.removeEventListener('beforeunload',warn);

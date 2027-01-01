@@ -469,3 +469,66 @@ test('Shared STAPLER preserves incomplete timetable labels and their periods on 
   f.call(officer,'save',{...command(start),lessons});
   assert.deepEqual(f.call(officer).lessons,lessons);
 });
+
+test('Suspension list excludes ordinary days and distinguishes version zero, confirmed, applied and later drafts',t=>{
+  const f=fixture(t), list=(user=admin,at=now)=>f.call(user,'dates',{},at).dates;
+  assert.deepEqual(list(),[]);
+  assert.throws(()=>f.call(admin,'dates',{date:'2099-02-29'}),{status:400});
+  assert.throws(()=>list({email:'outside@example.com',role:'admin'}),denied);
+  const start=f.acquire();
+  const row={date,version:0,confirmedVersion:null,appliedVersion:null,initialised:true,
+    canEdit:true,canApply:true,operational:false,requestStatus:null,pendingCount:0};
+  assert.deepEqual(list(),[row]);
+  assert.deepEqual(list(author),[]);
+  const saved=f.call(officer,'save',{...command(start),lessons:start.lessons});
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  assert.deepEqual(list(officer),[{...row,version:2,confirmedVersion:2}]);
+  f.activate(officer,command(confirmed,start.token));
+  const next=f.acquire(officer,2,2);
+  f.call(officer,'revert',{...command(next),targetVersion:0},now,2);
+  const applied={...row,version:3,confirmedVersion:2,appliedVersion:2,operational:true};
+  assert.deepEqual(list(),[applied]);
+  assert.deepEqual(list(author),[]);
+  const later=Date.parse(other+'T00:00:00+08:00');
+  assert.deepEqual(list(officer,later),[{...applied,canEdit:false,canApply:false}]);
+  assert.deepEqual(list(author,later),[]);
+});
+
+test('Suspension list shows current sponsored dates without exposing pending plan details or unrelated requests',t=>{
+  const f=fixture(t), list=(user,at=now)=>f.call(user,'dates',{},at).dates;
+  const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
+  const pending={date,version:0,confirmedVersion:null,appliedVersion:null,initialised:false,
+    canEdit:false,canApply:false,operational:false,requestStatus:'pending',pendingCount:0};
+  assert.deepEqual(list(author),[pending]);
+  assert.equal(list(admin)[0].pendingCount,1);
+  assert.equal(list(officer)[0].pendingCount,1);
+  assert.deepEqual(list(another),[]);
+  confirm(f);
+  assert.deepEqual(list(author),[pending]);
+  f.call(officer,'decide',{id,decision:'approve'});
+  assert.deepEqual(list(author),[{...pending,initialised:true,version:2,confirmedVersion:2,
+    requestStatus:'approved',canEdit:true}]);
+  assert.equal(list(officer)[0].pendingCount,0);
+  assert.deepEqual(list(author,Date.parse(other+'T00:00:00+08:00')),[]);
+  writeRoster(f.sql,{...f.data,onDuty:{[date]:[another.email]}});
+  assert.deepEqual(list(author),[]);
+  assert.deepEqual(list(officer),[]);
+  assert.equal(list(another)[0].version,2);
+});
+
+test('Operational suspensions are scoped by duty on each date, including older manifests',t=>{
+  const f=fixture(t), list=user=>f.call(user,'dates').dates;
+  f.data.days[other].lessons[0].suspended=true;
+  writeRoster(f.sql,f.data);
+  f.acquire();
+  const adminDates=list(admin);
+  assert.deepEqual(adminDates.map(d=>[d.date,d.initialised,d.operational]),[[date,true,false],[other,false,true]]);
+  assert.deepEqual(list(another),adminDates.slice(0,1));
+  assert.deepEqual(list(author),[]);
+  f.sql.exec(`UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex.suspendedDates',
+    '$.noticeIndex.planningStaffDates') WHERE part='index'`);
+  assert.deepEqual(list(admin),adminDates);
+  assert.deepEqual(list(officer),adminDates);
+  assert.deepEqual(list(another),adminDates.slice(0,1));
+  assert.deepEqual(list(author),[]);
+});

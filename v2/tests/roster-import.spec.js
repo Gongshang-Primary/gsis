@@ -94,7 +94,7 @@ async function baseline(page, publication = 'edition:7', holidays = {}) {
   });
   await page.goto('https://roster.test/?date=' + date + '#baseline');
   const click = name => page.getByRole('button', {name, exact:true}).click();
-  await click('Import aSc');
+  await click('Baseline upload');
   const dialog = page.getByRole('dialog', {name:'Import aSc timetable'});
   return {dialog, click, saves, errors, file:dialog.getByLabel('Teachers Summary')};
 }
@@ -179,7 +179,7 @@ test('aSc direct Save requires resolved clashes and explicit teacher links', asy
   await expect(dialog.getByText('1 choice left')).toBeVisible();
   await click('Save timetable');
   expect(saves).toEqual([]);
-  await dialog.getByLabel(/Keep lesson for One/).selectOption('1');
+  await dialog.getByRole('radio',{name:/Music/}).check();
   await click('Match identical names');
   await click('Save timetable');
   await expect(dialog.getByRole('alert')).toHaveText(/Link every source teacher/);
@@ -195,7 +195,7 @@ test('aSc direct Save requires resolved clashes and explicit teacher links', asy
     ['Music','4A','id1'], ['Math','5A · G1','id2'],
   ]);
   expect(JSON.stringify(saves)).not.toContain('Old Name');
-  await click('Import aSc');
+  await click('Baseline upload');
   await expect(dialog.getByRole('alert')).toHaveText(/unused date/);
   expect(errors).toEqual([]);
 });
@@ -231,7 +231,7 @@ test('aSc range can skip a used start and a whole week. Save validates the curre
   await load();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
-  await click('Import aSc');
+  await click('Baseline upload');
   await load();
   await dialog.getByLabel('Valid till').fill('2099-01-12');
   const included = dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox');
@@ -384,13 +384,13 @@ test('Revisiting a clash retains manual staff choices and invalidates the old le
   const {dialog,click,saves,errors,file} = await baseline(page);
   const upload={name:'summary.xls',mimeType:'application/vnd.ms-excel',buffer:html};
   await file.setInputFiles(upload);
-  const clash=dialog.getByLabel(/Keep lesson for One/);
-  await clash.selectOption('1');
+  const clash=dialog.getByRole('radio');
+  await clash.nth(1).check();
   const link=dialog.getByLabel('Link Old Name');
   await link.focus();
   await link.selectOption('id2');
   await click('Preview lessons');
-  await clash.selectOption('0');
+  await clash.nth(0).check();
   await expect(dialog.getByRole('cell',{name:'Music',exact:true})).toHaveCount(0);
   await expect(link).toHaveValue('id2');
   await expect(dialog.getByText('Names differ. Check this link.')).toBeVisible();
@@ -399,7 +399,7 @@ test('Revisiting a clash retains manual staff choices and invalidates the old le
   await expect(dialog.getByRole('checkbox',{name:/I checked/})).toHaveCount(0);
   await file.setInputFiles(upload);
   await expect(dialog.getByText('1 choice left')).toBeVisible();
-  await clash.selectOption('1');
+  await clash.nth(1).check();
   await expect(link).toHaveValue('');
   expect(saves).toEqual([]);
   expect(errors).toEqual([]);
@@ -451,13 +451,13 @@ test('A correction follows its original lesson when resolving another clash in t
   const longClass='X'.repeat(125);
   await file.setInputFiles({name:'clash.xls',mimeType:'application/vnd.ms-excel',
     buffer:Buffer.from(html.toString().replaceAll('4A',longClass))});
-  const clash=dialog.getByLabel(/Keep lesson for One/);
+  const clash=dialog.getByRole('radio');
   const correction=dialog.getByLabel('2099-01-05 One P0 className');
-  await clash.selectOption('1');
+  await clash.nth(1).check();
   await correction.fill('4A');
-  await clash.selectOption('0');
+  await clash.nth(0).check();
   await expect(correction).toHaveValue(longClass);
-  await clash.selectOption('1');
+  await clash.nth(1).check();
   await expect(correction).toHaveValue('4A');
   expect(errors).toEqual([]);
   expect(saves).toEqual([]);
@@ -576,5 +576,32 @@ test('Save uses current teacher links even if an earlier preview was valid', asy
   expect(saves).toHaveLength(1);
   expect(saves[0].importBaseline.staffIds).toEqual(['id2','id1']);
   expect(saves[0].importBaseline.lessons.map(row=>row.teachers)).toEqual([['id2'],['id1']]);
+  expect(errors).toEqual([]);
+});
+
+test('Clash cards show slot times, support one click and keyboard selection, and stack on phones', async ({page})=>{
+  const {dialog,errors,file}=await baseline(page);
+  await file.setInputFiles({name:'clash.xls',mimeType:'application/vnd.ms-excel',buffer:html});
+  const slot=dialog.getByRole('group',{name:'One · Single week · Monday · P0 (07:00 to 07:30)'});
+  await expect(slot).toBeVisible();
+  await expect(dialog.getByText(/only to this import.*EduPage/)).toBeVisible();
+  const cards=slot.locator('label');
+  const radios=slot.getByRole('radio');
+  await expect(radios).toHaveCount(2);
+  await expect(slot.getByRole('radio',{checked:true})).toHaveCount(0);
+  const positions=()=>cards.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().top));
+  const [left,right]=await positions();
+  expect(left).toBe(right);
+  await cards.first().getByText('Hall').click();
+  await expect(radios.first()).toBeChecked();
+  await expect(cards.first()).toHaveCSS('border-top-color','rgb(7, 90, 170)');
+  await expect(dialog.getByText('All clashes resolved.')).toBeVisible();
+  await radios.first().press('ArrowRight');
+  await expect(radios.last()).toBeChecked();
+  await expect(radios.first()).not.toBeChecked();
+  await page.setViewportSize({width:320,height:700});
+  const [top,bottom]=await positions();
+  expect(bottom).toBeGreaterThan(top);
+  expect(await slot.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

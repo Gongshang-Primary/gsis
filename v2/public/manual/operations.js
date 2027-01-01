@@ -192,7 +192,7 @@ const roster = {
     chapter('roster-home', 'Run the morning relief check', duty, 'Roster › Home',
       'The current Roster remains official until the school owner approves the switch to V2. These instructions describe V2. Keep live duties in the official Roster.', [
         'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name. If Roster stays open past midnight in Singapore, a reminder shows both dates. Save unfinished work before changing the selected date.',
-        'Open Absences by date. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
+        'Open Manage school-wide absences. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
         'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
         'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
@@ -214,7 +214,7 @@ const roster = {
         'After a reload, use Check last save or My save receipts. Look for your save time and number. A save receipt confirms the report only. Check Manage my absences for the current entry before you submit again.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
       ], ['If you have permission to submit for someone else, check their school email before saving.']),
-    chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Absences by date',
+    chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Manage school-wide absences',
       'Review each lesson that needs cover. A calendar absence and a timetable absence are separate records.', [
         'Choose the date range. Check Absent Teachers and Relief Assignments. Look for missing staff matches, overlapping reports and changes since the last check.',
         'Check for an active lesson in the reported periods. Roster matches the teacher to the baseline timetable or to the suspended timetable applied in STAPLER for that date.',
@@ -222,7 +222,7 @@ const roster = {
         'Use Relief periods for manual cover needs. If a teacher returns earlier, select Shorten or cancel and check the future periods to release.',
         'Return to Assign Relief. If a cover teacher reports being away, review the flagged period. For an accepted peer arrangement, choose Release peer cover and confirm the affected period. Assign a replacement and publish the correction.',
         'Fill gaps can replace an automatic choice when that teacher reports being away. It keeps protected duties and periods that have started.'
-      ], ['Reports without a matching lesson stay in Absences by date. If a lesson is missing, check Contacts, the timetable and the applied date before trying again.', 'Editing or cancelling an absence report leaves existing cover in place.']),
+      ], ['Reports without a matching lesson stay in Manage school-wide absences. If a lesson is missing, check Contacts, the timetable and the applied date before trying again.', 'Editing or cancelling an absence report leaves existing cover in place.']),
     chapter('requests', 'Ask for relief for specific periods', staff, 'Roster › My requests or Requests',
       'Use a relief request to ask the duty team for cover. Report an absence separately if you will be away.', [
         'Select the date and choose Request relief. Replace the default range with the exact periods needed.',
@@ -230,24 +230,29 @@ const roster = {
         'Check the status in My requests. Choose Withdraw if the request is still pending and you no longer need cover.',
         'As the duty officer, open Requests and check the lessons. Choose Approve or Decline. For an approved request, record the need under Relief periods and check Assign Relief.'
       ], ['Approval alone leaves the lessons unassigned. Check the published duties before relying on cover.']),
-    chapter('baseline', 'Export aSc and import the timetable', admin, 'Roster › Baseline Timetable › Import aSc',
+    chapter('baseline', 'Export aSc and import the timetable', admin, 'Roster › Baseline Timetable › Baseline upload',
       'If Timetable validity and the weekday boxes are missing, check that Deploy has a published plan with staff. Reopen Roster after publication.', [
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
-        'Choose Import aSc. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
+        'Choose Baseline upload. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
         'Under Weekdays to import, read each row from Monday to Sunday. Saturday and Sunday show Unavailable because the Teachers Summary covers weekdays. Leave dates marked In use unticked.',
         'Check each School holiday and Public holiday. Roster leaves the whole date off when the published staff Calendar marks a holiday, even if the event has a start time. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
         'Select all ticks ordinary weekdays and keeps your holiday choices. Clear all unticks every date. Check the selected count.',
-        'Choose the original Teachers Summary file, up to 8 MB. Resolve any timetable clashes. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed. If you change Valid from, your manual week choices stay with the same Mondays.',
+        'Choose the original Teachers Summary file, up to 8 MB. For an alternating timetable, use the Week column to the left of Monday. Choose Odd or Even for the first row. Later weeks alternate by default, even across a skipped week. Change individual rows as needed. If you change Valid from, your manual week choices stay with the same Mondays.',
+        'Under Resolve lesson clashes, check the teacher, week, weekday, period and time. Compare the subjects, classes, venues and groups. Select anywhere on the card for the lesson you want to keep. To change your choice, select another card in that group. This affects only the import.',
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
         'Choose Review dates to return to Timetable validity. Changing a clash in the same file keeps your teacher links. Choosing a file again starts a new review.',
         'Leave missing Subject, Class or TG, and Venue fields blank. For example, a PD or BLK period can have no class. A completely empty period stays free. Keep each label within 120 characters and remove control characters.',
-        'Choose Save timetable to import directly. Preview lessons is optional. It shows the dates, periods and teacher links before you save. Saving uses your current choices and does not publish the timetable.'
+        'Choose Save timetable to import directly. Preview lessons is optional. Use it to check a teacher’s week before you save. Saving uses your current choices and does not publish the timetable.'
       ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'Select at least one available weekday before saving.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
       'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
-        'As Admin, choose Reuse saved timetable. Select the original, Start date, Through date and First week. Reuse covers up to two weeks per save.',
-        'Check each proposed weekday and skip dates that should remain untouched. Confirm the selection and choose Add timetable days.',
+        'As Admin, open Saved timetables. Find the original by name, dates and teacher count. Choose View timetable to inspect the week. Excel downloads the original lessons. Later changes to the working day stay separate.',
+        'Change the name, From or To and select Save dates/name. Use up to 160 characters for the name. Changing these dates leaves the original lessons and existing working days unchanged.',
+        'Choose Prune to hide an entry. Select Show pruned timetables to find it again. You can still download it. Choose Restore before reusing it.',
+        'For today, choose Activate today. Check the timetable week and the source day. If today is already in use, Roster will keep the existing day. Otherwise, tick the review box and choose Add timetable days.',
+        'To add other dates, choose Reuse saved timetable. Select the original, Start date, Through date and First week. Reuse covers up to two weeks per save.',
+        'Check each proposed weekday and skip dates that should remain untouched. Tick the review box and choose Add timetable days.',
         'For a single working day instead, open Copy earlier day. Review the source and target dates before copying staff and lessons.',
         'Check Staff, available periods and weekly R on each new day. Daily helpers, absences and relief assignments need separate review.'
       ], ['Reuse relies on the current published Deploy staff list. A changed publication or occupied date can block the save. Refresh and review the proposed dates.']),
@@ -313,16 +318,20 @@ const roster = {
     chapter('timetable', 'Look up or print a timetable', staff, 'Roster › Timetable',
       'A teacher can inspect lessons released with the visible timetable. Duty officers can also check the working day.', [
         'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match.',
+        'In a teacher’s weekly grid, read Monday to Friday down the left. Read the times above the period numbers. Check the subject, class, venue and group in each lesson. Only dates you can access appear with lesson details.',
+        'For an imported timetable, an administrator can also use Saved timetables › View timetable or Preview lessons during upload. Choose Odd or Even if the timetable alternates.',
         'Choose the fields and periods to display. Check the room and any shared teaching group.',
         'Use Save PDF / Print or the Excel option. Check the date in the output before circulating it.'
       ], ['If the date has no visible timetable, ask the duty team whether a release is available.']),
-    chapter('stapler', 'Start an independent suspended timetable', 'Admin, duty officer or approved planner', 'Roster › Shared STAPLER',
+    chapter('stapler', 'Find suspension dates and open a plan', 'Admin, duty officer or approved planner', 'Roster › Shared STAPLER',
       'Choose Shared STAPLER in the upper section of Roster Home to plan online. Download STAPLER in the lower section is for offline use. A STAPLER plan holds the full timetable for one date. Later baseline changes cannot edit it.', [
-        'Select the target date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
-        'Choose Start blank to use the staff list without lessons. Choose Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
+        'Select Refresh dates to see the latest plans you can access. Check the date, saved version, confirmation and access. Ordinary timetable dates alone do not appear.',
+        'Choose Open plan to resume a saved date. For a new day, set Suspension date and choose Add new suspension date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
+        'Choose Start blank for the staff list without lessons or Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
+        'To start empty directly from the list, set Suspension date and choose Create blank standalone plan. Check the date and confirm with Create plan. This uses the available staff. An existing plan opens instead.',
         'For an existing plan choose Start editing. Use Add lesson or select an existing lesson. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
         'Check Teachers and Classes. Use Changes or Preview draft to review possible overlaps. A repeated class, TG or room label in the same period may be intentional for team teaching, split groups or combined classes. Suspended lessons are excluded. Check different spellings and combined labels yourself.',
-        'Correct unintended overlaps. Choose Preview draft, then Save draft. The overlap list is advisory. Use Finish editing when ready to hand over.'
+        'Correct unintended overlaps. Choose Preview draft, then Save draft. The overlap list is advisory. Use Finish editing when ready to hand over. Choose Back to dates to find another plan.'
       ], ['Only one editor holds the date at a time. If access expires, refresh and compare the saved version before reapplying any local work.', 'If no staff list is available, ask the duty officer to prepare the date or check the published Deploy plan.']),
     chapter('stapler-review', 'Confirm, apply or recover a day plan', 'Approved planner and duty team', 'Roster › Shared STAPLER › Changes and History',
       'Confirmation records the agreed plan. Applying it changes the working Roster. The duty team publishes staff assignments separately.', [

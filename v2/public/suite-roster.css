@@ -643,3 +643,36 @@ dialog .asc-weekdays input[type=checkbox] { margin:0; width:20px; height:20px; m
 dialog:has(.asc-validity) form { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
 dialog:has(.asc-validity) form > * { min-width:0; }
 dialog:has(.asc-validity) :is(input,select) { max-width:100%; box-sizing:border-box; }
+
+dialog .asc-clash { min-width:0; margin:16px 0; padding:0; border:0; }
+.asc-clash legend { padding:0 0 8px; font-weight:700; max-width:100%; }
+.asc-clash-options {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+  gap:10px;
+}
+dialog .asc-clash-options label {
+  grid-template-columns:auto minmax(0,1fr);
+  align-content:start;
+  gap:5px 12px;
+  padding:12px;
+  border:2px solid #bdcedd;
+  border-radius:8px;
+  background:white;
+  color:#264660;
+  font-weight:400;
+  cursor:pointer;
+}
+.asc-clash-choice { grid-column:1/-1; display:flex; align-items:center; gap:9px; font-weight:700; }
+dialog .asc-clash-choice input[type=radio] {
+  width:20px;
+  height:20px;
+  min-height:20px;
+  flex:none;
+  margin:0;
+  padding:0;
+  accent-color:#075aaa;
+}
+.asc-clash-options label:hover { border-color:#6796c5; }
+.asc-clash-options label:has(:checked) { border-color:#075aaa; background:#e6f2ff; color:#093968; }
+.asc-clash-options label:has(:focus-visible) { outline:3px solid #075aaa; outline-offset:2px; }

@@ -2,7 +2,7 @@
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
 import { Problem, uuid } from './classes.mjs';
-import { noticeRoster } from './suite-roster-storage.mjs';
+import { noticeRoster, staplerIndex } from './suite-roster-storage.mjs';
 import { emptyDay, freezeStarted, schedule } from '../public/suite-roster-policy.js';
 import { preferences } from './wa-settings.mjs';
 import { openingCap, quotaInputs, rosterGroup } from '../public/roster-quota.js';
@@ -216,10 +216,55 @@ function authority(sql,user,date,body,rights,now) {
   if (decision==='revoke') sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,row.email);
 }
 
+// Date summaries never include staff, locks, requesters or lesson content.
+// Match the per-date access check, including sponsor expiry at Singapore midnight.
+function planningDates(sql,user,now) {
+  const data=staplerIndex(sql,user);
+  const today=new Date(now+8*3600000).toISOString().slice(0,10);
+  const admins=new Set([...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")]
+    .map(row=>row.email));
+  const requesters=new Map(), pending=new Map(), requests=new Set();
+  for (const r of sql.exec(`SELECT day,email,sponsor,status FROM stapler_requests
+    WHERE day>=? AND status IN ('pending','approved') AND (email=? OR sponsor=? OR ?=1)
+    ORDER BY created DESC,rowid DESC`,today,user.email,user.email,Number(user.role==='admin'))) {
+    if (!schoolEmail(r.sponsor) || !(admins.has(r.sponsor) || data.onDuty[r.day]?.includes(r.sponsor))) continue;
+    if (r.email===user.email) {
+      if (!requesters.has(r.day)) requesters.set(r.day,r.status);
+    } else {
+      if (!manages(user,data,r.day)) continue;
+      if (r.status==='pending') pending.set(r.day,(pending.get(r.day)||0)+1);
+    }
+    requests.add(r.day);
+  }
+  const plans=new Map();
+  for (const row of sql.exec(`SELECT day,MAX(version) AS version,
+      MAX(CASE WHEN kind='confirm' THEN version END) AS confirmedVersion
+      FROM stapler_versions GROUP BY day`)) plans.set(row.day,row);
+  const applied=new Map([...sql.exec('SELECT day,MAX(version) AS version FROM stapler_applied GROUP BY day')]
+    .map(r=>[r.day,r.version]));
+  const suspended=new Set(data.suspendedDates), staff=new Set(data.planningStaffDates);
+  const dates=[];
+  for (const date of [...new Set([...plans.keys(),...applied.keys(),...suspended,...requests])].sort()) {
+    const manager=manages(user,data,date);
+    const requestStatus=requesters.get(date) || null;
+    const permitted=manager || requestStatus==='approved';
+    if (!permitted && !requestStatus) continue;
+    const plan=permitted && plans.get(date);
+    const canApply=manager && date>=today;
+    dates.push({date,version:plan?.version ?? 0,confirmedVersion:plan?.confirmedVersion ?? null,
+      appliedVersion:permitted ? applied.get(date) ?? null : null,initialised:!!plan,
+      canEdit:canApply || (permitted && date>=today && (!!plan || staff.has(date))),canApply,
+      operational:permitted && (suspended.has(date) || applied.has(date)),
+      requestStatus,pendingCount:pending.get(date) || 0});
+  }
+  return {dates};
+}
+
 export function stapler(sql,user,body,revision,now=Date.now()) {
   const {date,action}=body || {};
   checkUser(user,date);
   setup(sql);
+  if (action==='dates') return planningDates(sql,user,now);
   const data=noticeRoster(sql,date,date);
   let rights=access(sql,user,date,data,now);
   if (action==='request' || action==='decide') {

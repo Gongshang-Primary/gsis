@@ -1,5 +1,4 @@
-// Accept a single, already authorised date. The exporter has no baseline,
-// history, directory or network data source. ExcelJS is bundled offline.
+// Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -130,4 +129,35 @@ export async function exportStaplerDay(input) {
 }
 export async function exportReliefDay(input) {
   return download('Relief',input.date,reliefSheets(input),input.offline?'Offline copy':'Working copy');
+}
+
+// Catalogue edits never shift the actual lesson dates. Keep each imported range intact.
+export function patternSheets({item,staff,days}) {
+  checkDate(item.start,[]);
+  checkDate(item.finish,[]);
+  const names=new Map(staff.map(({id,name})=>[id,name]));
+  const rows=[],counts=new Map();
+  for (const {date,week,lessons} of days) {
+    checkDate(date,lessons);
+    for (const l of lessons) {
+      const teachers=l.teachers.map(id=>names.get(id));
+      if (!teachers.length || teachers.some(name=>!name)) throw Error('Check the teacher for each lesson.');
+      const span=periods(l.periods,false);
+      for(const id of l.teachers) counts.set(id,(counts.get(id)||0)+span.length);
+      const label='P'+span[0]+(span.length>1?' to P'+span.at(-1):'');
+      rows.push([date,week,label,l.subject,l.className,l.venue||'',teachers.join(', ')]);
+    }
+  }
+  return [
+    {name:'Saved timetable',headers:['Name','Valid from','Valid till','Teachers','Status'],
+      widths:[52,18,18,14,18],rows:[[item.name,item.start,item.finish,staff.length,item.pruned?'Pruned':'Saved']]},
+    {name:'Lessons',headers:['Date','Week','Period','Subject','Class / TG','Venue','Teachers'],
+      widths:[17,12,18,22,24,24,36],rows},
+    {name:'Teachers',headers:['Teacher','Periods'],widths:[54,26],
+      rows:staff.map(p=>[p.name,counts.get(p.id)||0])},
+  ];
+}
+
+export async function exportPattern(input) {
+  return download('Baseline',input.item.start+' to '+input.item.finish,patternSheets(input),'Original import');
 }
