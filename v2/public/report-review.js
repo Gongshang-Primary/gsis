@@ -103,7 +103,7 @@ export function reportReview(ctx, starts, dateText) {
     function remember() {
       for (const row of active.lessons) {
         const key = lessonKey(active.date,active.email,row);
-        if (active.notes.has(row.period)) saved.notes.set(key,active.notes.get(row.period));
+        if (active.notes.get(row.period)?.trim()) saved.notes.set(key,active.notes.get(row.period));
         else saved.notes.delete(key);
       }
       describe();
@@ -122,6 +122,11 @@ export function reportReview(ctx, starts, dateText) {
       ? selector('Absent teacher', people.map(person => [person.email, person.name || person.email])) : null;
     const date = selector('Absence date', dates.map(day => [day, dateText(day)]));
     const clear = button('No relief instructions', () => {
+      for (const key of saved.notes.keys()) {
+        const [day,address,,period] = JSON.parse(key);
+        if (day===active.date && address===active.email && input.periods?.includes(period))
+          saved.notes.delete(key);
+      }
       active.notes.clear();
       remember();
       draw();
@@ -167,7 +172,11 @@ export function reportReview(ctx, starts, dateText) {
     }
 
     function draw() {
-      clear.hidden = own.hidden = !active.lessons.length;
+      own.hidden = !active.lessons.length;
+      clear.hidden = own.hidden && ![...saved.notes.keys()].some(key => {
+        const [day,address,,period] = JSON.parse(key);
+        return day===active.date && address===active.email && input.periods?.includes(period);
+      });
       submit.disabled = false;
       status.textContent = active.message || (active.lessons.length ? '' : 'No lessons need relief instructions.');
       content.replaceChildren();
@@ -241,10 +250,12 @@ export function reportReview(ctx, starts, dateText) {
           ' calendar days, including weekends, for ' + people.map(p => p.name || p.email).join(', ') + '?')) return;
       const unreviewed = [...saved.notes.keys()].some(key => {
         const [day,address,,period] = JSON.parse(key);
-        return dates.includes(day) && input.periods?.includes(period) && !drafts.has(day+'|'+address);
+        if (!dates.includes(day) || !input.periods?.includes(period)) return false;
+        const draft = drafts.get(day+'|'+address);
+        return !draft?.lessons.some(row => lessonKey(day,address,row) === key);
       });
       if (input.reliefRequired !== false && unreviewed &&
-          !window.confirm('Some dates have notes from a previous review. Submit without those unreviewed notes?')) return;
+          !window.confirm('Some unsaved notes have no matching lesson in this review. Submit without those notes?')) return;
       const plan = planRows(drafts);
       const generalNote = general.value.trim();
       panel.inert = submit.disabled = true;

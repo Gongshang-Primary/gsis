@@ -36,3 +36,5 @@ Record build, role, date, expected and actual outcomes, redacted evidence and ex
 ## SRC 259 and 260
 
 Keep unsaved general notes within the same teacher selection. Match lesson notes by teacher, date, period, lesson ID, subject, class and venue. A changed period selection requires a fresh availability review. Do not silently omit notes on dates that have yet to be revisited. Do not persist anything before Submit. Test repeated review, separate teachers and dates, and one submission.
+
+Recheck exact lesson identity on Submit even for a visited date. If a selected lesson has changed, warn before omitting the old note. Cancel must leave the report unsent. Never transfer text to a replacement lesson. Explicit clearing, blank notes and deselected periods do not trigger this warning.
