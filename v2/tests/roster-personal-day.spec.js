@@ -10,16 +10,18 @@ const shell=readFileSync(new URL('../public/roster.html',import.meta.url),'utf8'
 const source=readFileSync(new URL('../../roster-update/public/roster-operations-ui.js',import.meta.url),'utf8');
 const classic=runInNewContext(source.split('/* GSIS_ROSTER_TIMETABLE_VIEW_END */')[0]+'\nGSISRosterTimetableView');
 const table=page=>page.locator('table.ops-daily-overlay');
-async function open(page,{today=saturday,who=user,changed=false,retry=false,applied=false,...options}={}) {
+async function open(page,{today=saturday,who=user,changed=false,retry=false,applied=false,rollover=false,...options}={}) {
   const fixture=applied ? appliedFixture() : personalFixture();
   const calls=[];
-  let daily;
+  let daily,issued;
   try {
     fixture.publish(options);
     daily=fixture.read(today,who);
+    if (rollover) issued=fixture.read(monday,who);
   } finally { fixture.db.close(); }
   await page.setViewportSize({width:390,height:820});
-  await page.clock.setFixedTime(new Date(today+'T10:00:00+08:00'));
+  if (rollover) await page.clock.install({time:new Date(today+'T23:59:00+08:00')});
+  else await page.clock.setFixedTime(new Date(today+'T10:00:00+08:00'));
   await page.route('**/*',route=>{
     const url=new URL(route.request().url());
     if (url.origin!=='https://roster.test') return route.abort();
@@ -30,6 +32,7 @@ async function open(page,{today=saturday,who=user,changed=false,retry=false,appl
   await page.exposeFunction('ownDay',(date,teacher,type)=>{
     calls.push([date,teacher,type]);
     if (retry && calls.length===1) throw Error('Offline');
+    if (rollover && date===monday) return issued;
     return changed ? {...daily,revision:42} : daily;
   });
   await page.goto('https://roster.test/?date='+monday+'#Duties');
@@ -38,7 +41,7 @@ async function open(page,{today=saturday,who=user,changed=false,retry=false,appl
     mount(document.querySelector('main'),{data:{},user:who,exchange:{},revision:0,
       teacherPattern:(...args)=>window.ownDay(...args),status(){}});
   },who);
-  return {daily,calls};
+  return {daily,calls,issued};
 }
 
 // Compare labels, line breaks, changed markers and both rows to the real
@@ -150,4 +153,31 @@ for (const starter of ['working','upload']) test('Usual baseline identifies the 
   await expect(page.locator('main')).not.toContainText(/source could not be verified|weekBasis|Private lesson/);
   await page.setViewportSize({width:320,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+});
+
+for (const hidden of [false,true]) test('Monday becomes today at Singapore midnight with Monday already selected, '+(hidden?'on focus':'in view'),async({page})=>{
+  const sunday='2027-01-03';
+  const {daily,calls,issued}=await open(page,{today:sunday,rollover:true});
+  await compare(page,daily);
+  const date=page.getByLabel('Roster date');
+  await date.focus();
+  if(hidden) await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.fastForward(65000);
+  if(hidden) {
+    expect(calls).toHaveLength(1);
+    await page.evaluate(()=>{
+      delete document.hidden;
+      window.dispatchEvent(new Event('focus'));
+    });
+  }
+  await expect(page.getByRole('heading',{name:'Your timetable · 4 Jan 2027 (Mon)'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Today · 4 Jan 2027 (Mon)'})).toBeVisible();
+  await compare(page,issued);
+  await expect(date).toHaveValue(monday);
+  await expect(date).toBeFocused();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  expect(calls).toEqual([[sunday,undefined,'mine'],[monday,undefined,'mine']]);
 });

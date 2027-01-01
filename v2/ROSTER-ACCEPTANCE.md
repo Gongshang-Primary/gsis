@@ -381,3 +381,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 3. In the original editor, press Enter while editing a whole period with filtered rows. Require a preview and no draft. Apply a teacher row edit and a class row edit including parked cards. Check one undo restores all affected cards.
 4. [Compare issued lessons](tests/roster-personal-day.spec.js) with an upload and an edited working start. Check each label against the frozen evidence. The Classic comparison rows must agree with the issued hours and cells. Older releases should remain readable without claiming a source.
 5. [Check recess](tests/roster-stapler.test.mjs) with P16 ending at midnight and with a date change to a different recorded default. Keep the original date intact on rejection. Check [storage totals](tests/roster-storage-breakdown.test.mjs) against unidentified fragments and null details without changing the source.
+
+## SRC 281 · The Singapore day changes while a page stays open
+
+1. In [My Relief Duties](tests/roster-personal-day.spec.js), open Sunday before midnight with Monday already selected. Advance the clock into Monday in a visible tab, then repeat with a hidden tab. The comparison must load Monday once, keep focus and show the same columns and cells as Classic. The working date must remain unchanged.
+2. With [two released duties](tests/roster-personal-duties.spec.js), keep the Sunday receipt open. Check Today and Past duties after midnight. Only the original Sunday publication may be acknowledged. Advancing the clock alone makes no acknowledgement or other write.
+3. In an [isolated recovery rehearsal](tests/roster-recovery.test.mjs) include a working day falsely marked as an upload and an ordinary day carrying a STAPLER source. Stop on each discrepancy. A legacy release without the marker remains supported.

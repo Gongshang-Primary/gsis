@@ -429,6 +429,17 @@ function personalLinks(table,projected,sql) {
     check(!assigned.has(key));
     assigned.add(key);
   }
+  // The label is optional on earlier releases. If recorded, it must
+  // match the starting plan, even on a date with no personal links.
+  function startingPlan(date) {
+    if (!originals.has(date)) originals.set(date,originalSource(sql,date));
+    return originals.get(date);
+  }
+  for (const day of projected.values()) {
+    if (!Object.hasOwn(day,'baselineSource')) continue;
+    check(day.staplerDate===day.date && day.baseline && ['working','upload'].includes(day.baselineSource) &&
+      day.baselineSource===startingPlan(day.date)?.baselineSource);
+  }
   for (const {publication,staff,email,detail} of table('roster_personal_links')) {
     const day=projected.get(publication), link=JSON.parse(detail);
     check(day && text(staff) && text(email) && email===email.toLowerCase() && /^[^@\s]+@gsps\.edu\.sg$/.test(email));
@@ -441,8 +452,7 @@ function personalLinks(table,projected,sql) {
       link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
     if (Object.hasOwn(link,'baselineTimes')) {
       check(day.staplerDate===day.date && day.baseline && Array.isArray(link.baselineTimes));
-      if (!originals.has(day.date)) originals.set(day.date,originalSource(sql,day.date));
-      const start=originals.get(day.date);
+      const start=startingPlan(day.date);
       check(start?.aliases?.has(staff) && same(link.baselineTimes,start.times));
     }
     if (Object.hasOwn(link,'usual')) {

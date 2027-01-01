@@ -223,6 +223,8 @@ test('Inline reports, earlier receipts, legacy STAPLER aliases and old notice ma
   const f=fixture(t,2,(db,sql)=>{
     db.exec("UPDATE roster_report_receipts SET payload=json_extract(payload,'$.payload');"+
       "UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex') WHERE part='index';"+
+      // Releases from before version zero also predate the source label.
+      "UPDATE roster_public_timetables SET content=json_remove(content,'$.baselineSource');"+
       "DELETE FROM stapler_versions WHERE version=0; DELETE FROM stapler_chunks WHERE version=0");
     const plan=JSON.parse(sql.exec('SELECT content FROM stapler_chunks WHERE version=1')[0].content);
     for (const member of plan.members) sql.exec('INSERT INTO stapler_aliases VALUES(?,?,?)',date,member.id,member.alias);
@@ -275,6 +277,8 @@ for (const [name,query,step] of [
   ['corrupt receipt',"UPDATE roster_report_receipts SET payload='NEVER_PRINT_THIS_RECORD'",'report identities'],
   ['hidden snapshot drift',"UPDATE suite_roster_data SET content='[{}]' WHERE part='publish/2099-01-06'",'publications'],
   ['unknown predecessor',"UPDATE roster_visible_prior SET prior='other'",'publications'],
+  ['incorrect comparison source',"UPDATE roster_public_timetables SET content=json_set(content,'$.baselineSource','upload') WHERE date='2099-01-05'",'publications'],
+  ['comparison source on ordinary day',"UPDATE roster_public_timetables SET content=json_set(content,'$.baselineSource','working') WHERE date='2099-01-06'",'publications'],
   ['orphan timetable',"UPDATE roster_public_timetables SET date='2099-01-04'",'publications'],
   ['missing acknowledgement target',"UPDATE wa_ack SET publication='missing'",'publications'],
   ['baseline with a different first week',"UPDATE roster_baselines SET week='even'",'baseline and STAPLER'],

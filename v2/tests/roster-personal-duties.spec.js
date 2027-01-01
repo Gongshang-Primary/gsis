@@ -9,9 +9,10 @@ const shell = readFileSync(new URL('../public/roster.html',import.meta.url),'utf
   .replace('<script type="module" src="./suite.js"></script>','');
 const tables = page => page.locator('.ops-duty-table');
 
-async function open(page, waDuties) {
+async function open(page, waDuties, rollover=false) {
   await page.setViewportSize({width:390,height:820});
-  await page.clock.setFixedTime(new Date(saturday + 'T10:00:00+08:00'));
+  if (rollover) await page.clock.install({time:new Date('2027-01-03T23:59:00+08:00')});
+  else await page.clock.setFixedTime(new Date(saturday + 'T10:00:00+08:00'));
   await page.route('**/*',route=>{
     const url=new URL(route.request().url());
     if (url.origin!=='https://roster.test') return route.abort();
@@ -149,4 +150,28 @@ test('Unverified and changed hours stay distinct. Long instructions and warnings
     expect(limits.right).toBeLessThanOrEqual(width);
     if (width<=390) expect(limits.scroll).toBeGreaterThan(0);
   }
+});
+
+test('Midnight moves a duty from Upcoming to Today and keeps the open receipt for its original publication',async({page})=>{
+  const day=(publication,subject)=>({publication,periodTimes:{1:'07:30 to 08:00'},
+    periods:[{period:1,subject,className:'4A',venue:'Studio'}]});
+  await open(page,{'2027-01-03':day('sunday','Art'),[monday]:day('monday','Math')},true);
+  const today=page.getByRole('table',{name:/^Today/});
+  await expect(today).toContainText('Art');
+  await expect(page.getByRole('table',{name:'Upcoming'})).toContainText('Math');
+  await today.getByRole('button',{name:'Acknowledge my duties'}).click();
+  const modal=page.getByRole('dialog');
+  await expect(modal).toContainText('Art');
+  await page.clock.fastForward(65000);
+  await expect(modal).toContainText('2027-01-03');
+  await expect(modal).not.toContainText('Math');
+  await expect(page.locator('.ops-duty-section').filter({hasText:'Today ·'})).toContainText('Math');
+  await expect(page.locator('.ops-duty-section').filter({hasText:'Past duties'})).toContainText('Art');
+  expect(await page.evaluate(()=>window.sent)).toEqual([]);
+  await modal.getByRole('button',{name:'Acknowledge',exact:true}).click();
+  await expect(modal).toHaveCount(0);
+  expect(await page.evaluate(()=>window.sent.map(r=>r.body))).toEqual([{date:'2027-01-03',publication:'sunday'}]);
+  await expect(today).toContainText('Math');
+  await expect(page.getByRole('table',{name:'Past duties'})).toContainText('Art');
+  await expect(page.getByRole('table',{name:'Upcoming'})).toHaveCount(0);
 });

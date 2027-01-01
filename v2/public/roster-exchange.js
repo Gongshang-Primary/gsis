@@ -310,12 +310,11 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   if (noticeWarning) content.append(el('p',noticeWarning,'ops-warning'));
   if (selected && cancellation) content.append(cancellationCard(date,cancellation));
   if (selected && periods(date).length) duties('Selected duties · '+date,'',[date]);
-  if (selected && current && ctx.teacherPattern) {
-    const timetable=el('div');
-    content.append(timetable);
-    personalTimetable(timetable,ctx,date,current);
-  }
-  cancellationHistory(content,ctx,today,selected);
+  const timetable = ctx.teacherPattern && (!selected || current) && el('div');
+  if (selected && timetable) content.append(timetable);
+  const cancellations=el('div');
+  cancellationHistory(cancellations,ctx,today,selected);
+  content.append(cancellations);
   // V2 receipts cover one exact publication. Review each date separately,
   // including any instructions, even when several updates are waiting.
   function receipts(host, title, days, pending=false) {
@@ -354,17 +353,16 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     content.append(updates);
   }
   if (ctx.personalHistory && !ctx.brief) content.append(personalHistoryPanel(ctx));
-  const timetable = !selected && ctx.teacherPattern && el('div');
-  if (timetable) content.append(timetable);
-  function section(title, empty, items) {
+  if (!selected && timetable) content.append(timetable);
+  function section(title, empty, items, target=content) {
     const host = el('section');
     host.append(el('h3', title));
     if (!items.length) host.append(el('p', empty, 'hint'));
-    content.append(host);
+    target.append(host);
     return host;
   }
-  function duties(title, empty, days) {
-    const host = section(title, empty, days);
+  function duties(title, empty, days, target) {
+    const host = section(title, empty, days, target);
     host.className = 'ops-duty-section';
     if (!days.length) return;
     const releases = days.map(day => ({
@@ -375,9 +373,15 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     host.append(personalDutyTable(title, releases, personalDuties));
   }
   const other = dates.filter(day=>day!==selected);
-  if (today!==selected) duties('Today · ' + dateLabel(today), 'No published relief duties for today.', other.filter(day => day === today));
-  duties('Upcoming', selected ? 'No other published upcoming duties.' : 'No published upcoming duties.', other.filter(day => day > today));
-  duties('Past duties', selected ? 'No other past duties.' : 'No past duties.', other.filter(day => day < today).reverse());
+  const dated=el('div');
+  content.append(dated);
+  function renderDates() {
+    dated.replaceChildren();
+    if (today!==selected) duties('Today · ' + dateLabel(today), 'No published relief duties for today.', other.filter(day => day === today), dated);
+    duties('Upcoming', selected ? 'No other published upcoming duties.' : 'No published upcoming duties.', other.filter(day => day > today), dated);
+    duties('Past duties', selected ? 'No other past duties.' : 'No past duties.', other.filter(day => day < today).reverse(), dated);
+  }
+  renderDates();
   const records = Object.entries(ctx.exchange || {}).flatMap(([day, entry]) =>
     (entry.requests || []).filter(r => r.incoming || r.mine).map(r => ({...r, date:day})));
   records.sort((a,b) => Number(b.status === 'pending') - Number(a.status === 'pending') ||
@@ -400,9 +404,25 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   requests('Colleagues’ relief requests', 'No colleague requests.', records.filter(r => r.incoming));
   requests('Requests you sent', 'No requests sent.', records.filter(r => r.mine));
   ui.showContent(content);
-  if (timetable) personalTimetable(timetable, ctx, today);
+  function compareDay() {
+    if (!timetable) return;
+    timetable.replaceChildren();
+    if (selected) personalTimetable(timetable,ctx,date,current);
+    else personalTimetable(timetable,ctx,today);
+  }
+  compareDay();
   ctx.status(dates.length + ' dates with published duties · ' +
     records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
+  // Reclassify dated sections without closing a request, changing the
+  // working date, or navigating away from an explicitly selected notice.
+  return now=>{
+    if (today===now || !content.isConnected) return;
+    today=now;
+    cancellations.replaceChildren();
+    cancellationHistory(cancellations,ctx,today,selected);
+    renderDates();
+    compareDay();
+  };
 }
 
 export { personalTimetable };
