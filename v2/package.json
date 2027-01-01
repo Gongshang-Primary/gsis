@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --local --ip 127.0.0.1 --var LOCAL_EMAIL:admin@gsps.edu.sg --var ADMIN_EMAILS:admin@gsps.edu.sg,second@gsps.edu.sg --var KP_EMAILS:kp@gsps.edu.sg",
-    "assets": "cp node_modules/exceljs/dist/exceljs.min.js public/exceljs.min.js && node scripts/build-roster.mjs && node scripts/build-stapler.mjs && node scripts/deploy-build.mjs",
+    "assets": "cp node_modules/exceljs/dist/exceljs.min.js public/exceljs.min.js && node scripts/build-roster.mjs && node scripts/build-stapler.mjs && node scripts/build-classic.mjs && node scripts/deploy-build.mjs",
     "predev": "npm run assets",
     "build": "npm run assets && wrangler deploy --dry-run --outdir .wrangler/build",
     "test": "playwright test"

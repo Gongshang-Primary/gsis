@@ -1,0 +1,436 @@
+// Classic edits one teacher and period per tile. V2 saves the reviewed
+// day in blocks. Derive the correspondence from the authorised read,
+// never from an edited file's grouping index or a teacher display name.
+import {nativePlan} from './roster-stapler-native.js';
+import {guardCoverEdit} from './stapler-review.js';
+import {clock,planTiming} from './stapler-times.js';
+import {periods} from './roster-periods.js';
+import {membership,classNames,plannerClassNames,plannerClassMap,legacyClassKey,validMembership} from './roster-membership.js';
+import {changeClass,validClasses} from './stapler-classes.js';
+import {validFormLevels} from './stapler-cohorts.js';
+
+const check=(ok,message)=>{if (!ok) throw Error(message);};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const clone=value=>structuredClone(value);
+const stale='This plan has changed. Refresh the date before editing.';
+const setupIssue='Review the teacher and class setup in V2 before continuing.';
+const guestId=id=>typeof id==='string' && /^guest_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+const classId=name=>'form:'+legacyClassKey(name);
+// Match the class repair policy for labels accepted by earlier V2 builds.
+function namesIn(row,classes) {
+  return classNames(row).flatMap(name=>classes.has(classId(name)) ? [name] : plannerClassNames({className:name}));
+}
+const active=row=>!row.pit && !row.mat && !row.recess && !row.suspended;
+
+// A lesson removed from V2 has no Classic tile to retain in the Pit.
+// Keep its original cell for comparison without inventing an assignment.
+function reference(plan,groups,data) {
+  const starts=data.startLinksVerified===false ? [] : data.startLessons ?? data.lessons;
+  const classes=new Set(plan.classes.map(c=>c.id));
+  const staff=new Set(plan.teachers.map(t=>t.staffId));
+  const slot=t=>t.teacherId+'|'+t.period;
+  const tiles=new Map(plan.tiles.map(t=>[t.id,t]));
+  const activeSlots=new Map(plan.tiles.filter(t=>t.kind==='lesson' && t.location==='grid').map(t=>[slot(t),t]));
+  const retained=[], comparison=[], used=new Set(), pending=[];
+  let missing=false, clockChanged=false;
+  let initial=plan.periods;
+  if (data.initialTiming) {
+    try { initial=planTiming(data.initialTiming).periods; }
+    catch { initial=[]; }
+  }
+  function link(original,tile) {
+    used.add(tile.id);
+    original.id=tile.id;
+    tile.source=clone(original.source);
+    tile.baselineId=plan.baselineId;
+    retained.push(original);
+  }
+  for (const row of starts.filter(active)) {
+    const cards=(groups.get(row.id) || []).map(id=>tiles.get(id));
+    const exact=new Map(cards.map(t=>[slot(t.source),t]));
+    const classIds=namesIn(row,classes).map(classId);
+    const unmatched=[];
+    for (const teacherId of row.teachers) for (const period of periods(row.periods)) {
+      const current=plan.periods[period], prior=initial[period];
+      if (!staff.has(teacherId) || !current) {missing=true;continue;}
+      const source={teacherId,classIds,period,subject:row.subject,venue:row.venue || '',group:membership(row)[1]};
+      const original={...source,id:'start:'+comparison.length,kind:'lesson',
+        location:'grid',baselineId:plan.baselineId,source};
+      comparison.push(original);
+      if (current.startMinutes!==prior?.startMinutes || current.endMinutes!==prior.endMinutes) {
+        clockChanged=true;
+        continue;
+      }
+      // A split may have given an unchanged teammate a new V2 lesson ID.
+      // Reserve those exact cells before matching any moved cards.
+      const key=slot(source), placed=activeSlots.get(key);
+      const unchanged=placed && placed.subject===source.subject && placed.group===source.group &&
+        placed.venue===source.venue && same(placed.classIds,classIds);
+      const match=unchanged ? placed : exact.get(key);
+      if (match && !used.has(match.id)) link(original,match);
+      else unmatched.push(original);
+    }
+    if (unmatched.length) pending.push({cards,unmatched});
+  }
+  for (const {cards,unmatched} of pending) {
+    const rest=cards.filter(t=>!used.has(t.id));
+    const byTeacher=new Map();
+    for (const tile of rest) {
+      const list=byTeacher.get(tile.teacherId) || [];
+      list.push(tile);
+      byTeacher.set(tile.teacherId,list);
+    }
+    for (const original of unmatched) {
+      const match=byTeacher.get(original.teacherId)?.shift() ||
+        (unmatched.length===1 && rest.length===1 && rest[0].period===original.period ? rest[0] : null);
+      if (match) link(original,match);
+    }
+  }
+  if (clockChanged) plan.warnings.push('Period times changed. Use Compare to review the original hours.');
+  if (missing) plan.warnings.push('Some original periods or teachers are unavailable. Check Day start in V2.');
+  if (!clockChanged && comparison.length!==retained.length)
+    plan.warnings.push('Some original cards no longer match the saved blocks. Use Compare to review their original cells.');
+  plan.baseline.tiles=retained;
+  plan.v2ComparisonTiles=comparison;
+}
+
+// File interchange forbids ambiguous labels. A saved V2 catalogue can
+// identify them exactly. Substitute only known whole comma tokens while
+// constructing the grid and restore the labels before exposing the plan.
+function native(data) {
+  const {customClasses=[],emptyClasses=[],lessons,startLessons=[]}=data;
+  const catalogue=[...customClasses,...emptyClasses];
+  const literal=catalogue.filter(n=>/[;/]/.test(n));
+  if (!literal.length) return nativeGrid(data);
+  check(validClasses(catalogue,1000),setupIssue);
+  const known=plannerClassMap([...startLessons,...lessons],catalogue);
+  const aliases=new Map(), labels=new Map();
+  let serial=0;
+  for (const name of literal) {
+    let alias;
+    do { alias='~'+(++serial).toString(36); } while (known.has(legacyClassKey(alias)));
+    aliases.set(legacyClassKey(name),alias);
+    labels.set(alias,name);
+  }
+  const substitute=name=>aliases.get(legacyClassKey(name)) ?? name;
+  function rewrite(row) {
+    const members=classNames(row);
+    if (!members.some(n=>aliases.has(legacyClassKey(n)))) return row;
+    check(validMembership(row),setupIssue);
+    return {...row,className:[members.map(substitute).join(','),membership(row)[1]].filter(Boolean).join(' · ')};
+  }
+  const plan=nativeGrid({...data,customClasses:customClasses.map(substitute),emptyClasses:emptyClasses.map(substitute),
+    lessons:lessons.map(rewrite),startLessons:startLessons.map(rewrite)});
+  for (const c of plan.classes) c.name=labels.get(c.name) ?? c.name;
+  plan.warnings.push('Earlier class names contain a slash or semicolon. Rename them before transferring to a Classic file.');
+  return plan;
+}
+
+function nativeGrid(data) {
+  const {date,staff,lessons,emptyClasses=[],customClasses=[],formLevels}=data;
+  check(Array.isArray(staff) && Array.isArray(lessons) && new Set(staff.map(t=>t.id)).size===staff.length,stale);
+  const times=planTiming({...data,starts:data.starts ?? data.schoolPeriodStarts});
+  const known=plannerClassMap(data.startLessons || [],[...customClasses,...emptyClasses]);
+  const options={date,staff,lessons,customClasses,formLevels,emptyClasses:[...known.values()].slice(customClasses.length),
+    starts:times.periods.map(p=>clock(p.startMinutes)),ends:times.periods.map(p=>clock(p.endMinutes)),
+    endOfDayMinutes:times.endOfDayMinutes};
+  let plan;
+  try { plan=nativePlan(options); }
+  catch (error) {
+    // A Classic default requires every form at that level to have a
+    // matching break. Preserve individual V2 settings outside the grid.
+    if (!error.message.includes('individual or missing class breaks')) throw error;
+    plan=nativePlan({...options,formLevels:[]});
+    const grades=new Map(formLevels.map(f=>[legacyClassKey(f.name),f.level]));
+    for (const c of plan.classes) if (grades.has(legacyClassKey(c.name))) {
+      c.traditional=true;
+      c.level=grades.get(legacyClassKey(c.name));
+    }
+  }
+  return plan;
+}
+
+function projection(data,model) {
+  const {staff,lessons}=data;
+  const plan=native(data);
+  const teachers=new Map(plan.teachers.map((t,i)=>[t.staffId,staff[i].id]));
+  const classes=new Map(plan.classes.map(c=>[c.id,classId(c.name)]));
+  for (const teacher of plan.teachers) teacher.staffId=teachers.get(teacher.staffId);
+  for (const c of plan.classes) c.id=classes.get(c.id);
+  const groups=new Map(), tileIds=new Map();
+  for (const group of plan.v2Groups) {
+    const cards=group.cards.map((id,i)=>{
+      const key='block:'+group.id+':'+i;
+      tileIds.set(id,key);
+      return key;
+    });
+    groups.set(group.id,cards);
+  }
+  for (const tile of plan.tiles) {
+    const recess=tile.kind==='recess';
+    tile.classIds=tile.classIds.map(id=>classes.get(id));
+    tile.teacherId=recess ? null : teachers.get(tile.teacherId);
+    tile.id=recess ? 'recess:'+encodeURIComponent(tile.classIds[0]) : tileIds.get(tile.id);
+    tile.source={...tile.source,teacherId:tile.teacherId,classIds:tile.classIds.slice()};
+    if (tile.v2CoverFor) tile.v2CoverFor=teachers.get(tile.v2CoverFor);
+  }
+  for (const mat of plan.mats)
+    mat.targetId=(mat.target==='teacher' ? teachers : classes).get(mat.targetId);
+  plan.revision=plan.v2Version=data.version ?? 0;
+  plan.status=data.confirmedVersion===plan.v2Version ? 'confirmed' : 'draft';
+  plan.parity=data.parity || null;
+  for (const p of plan.periods) {
+    p.start=clock(p.startMinutes);
+    p.end=clock(p.endMinutes);
+  }
+  plan.baseline={...plan.baseline,parity:plan.parity,teachers:clone(plan.teachers),
+    classes:clone(plan.classes.filter(c=>!c.adhoc))};
+  if (plan.v2Recesses?.length || plan.v2Mats?.length)
+    plan.warnings.push('V2 keeps '+(plan.v2Recesses?.length || 0)+' individual breaks and '+
+      (plan.v2Mats?.length || 0)+' special suspension markers outside this grid. Review them in V2 before applying.');
+  if (plan.v2Recesses?.length && data.customClasses?.length)
+    plan.warnings.push('Deleting a custom class also removes its individual break in V2.');
+  if (lessons.some(row=>row.coverFor)) plan.warnings.push('Use Review existing relief in V2 to change linked cover.');
+  if (lessons.some(row=>row.suspended && !row.mat))
+    plan.warnings.push('Suspended lessons are shown in the Card Pit. Placing a suspended card restores it to the timetable.');
+  // Native recovery indexes describe an unedited file only. Regenerate
+  // recovery JSON from the checked V2 rows after making Classic edits.
+  for (const key of ['v2Groups','v2FormRows','v2ClassRows','v2Recesses','v2Mats']) delete plan[key];
+  reference(plan,groups,data);
+  model.validate(plan);
+  return {plan,groups};
+}
+
+export function toClassic(data,model) {
+  return projection(data,model).plan;
+}
+
+// Only an explicit manager edit can retire a previously saved label.
+// File imports still cannot implicitly remove or replace a custom class.
+function checkClassChanges(data,{customClasses,emptyClasses,classChanges},lessons) {
+  const original=data.customClasses || [];
+  if (classChanges===undefined) {
+    check(original.every(name=>customClasses.includes(name)),setupIssue);
+    return;
+  }
+  check(Array.isArray(classChanges) && classChanges.length && classChanges.length<=original.length,setupIssue);
+  const edited=new Map(), retired=new Set();
+  for (const change of classChanges) {
+    const {name,next,action}=change || {};
+    const rename=action==='rename';
+    check(original.includes(name) && !edited.has(name) && (rename || action==='delete') &&
+      Object.keys(change).every(k=>k==='action' || k==='name' || (rename && k==='next')) &&
+      (!rename || validClasses([next]) && next!==name && !/[;/]/.test(next)),setupIssue);
+    if (!rename || legacyClassKey(name)!==legacyClassKey(next)) retired.add(legacyClassKey(name));
+    edited.set(name,change);
+  }
+  const expected=original.flatMap(name=>edited.get(name)?.action==='delete' ? [] : [edited.get(name)?.next ?? name]);
+  check(expected.every((name,i)=>customClasses[i]===name),setupIssue);
+  check(![...customClasses,...emptyClasses,...lessons.flatMap(r=>[...classNames(r),...plannerClassNames(r)])].some(name=>retired.has(legacyClassKey(name))),
+    'This edit reuses a removed class name. Save the class change separately first.');
+}
+
+function reviewed(data,{lessons,setup}) {
+  if (!setup) return {...data,lessons};
+  const {customClasses,emptyClasses,guests=[],formLevels=data.formLevels}=setup;
+  check(data.canApply && validClasses(customClasses) && validClasses(emptyClasses,1000) &&
+    validClasses([...customClasses,...emptyClasses],1000) &&
+    customClasses.every(n=>!/[;/]/.test(n) || data.customClasses?.includes(n)) &&
+    emptyClasses.every(n=>!/[;/]/.test(n) || data.emptyClasses?.includes(n)) &&
+    (data.emptyClasses || []).every(n=>emptyClasses.includes(n)) &&
+    (formLevels===undefined || validFormLevels(formLevels,customClasses) && formLevels.every(f=>emptyClasses.includes(f.name))) &&
+    (data.formLevels || []).every(f=>formLevels.some(n=>n.name===f.name && n.level===f.level)),setupIssue);
+  checkClassChanges(data,setup,lessons);
+  check(Object.keys(setup).every(key=>['customClasses','emptyClasses','formLevels','classChanges','guests','starts','ends','endOfDayMinutes'].includes(key)) &&
+    Array.isArray(guests) && guests.every(g=>guestId(g.id) && typeof g.name==='string' && g.name.trim() &&
+    g.name.length<=100 && Object.keys(g).every(k=>k==='id'||k==='name')) && data.staff.length+guests.length<=400,setupIssue);
+  return {...data,...setup,lessons,staff:[...data.staff,...guests]};
+}
+
+// Only the locally reviewed V2 interchange candidate is attached to the
+// undoable plan. An uploaded Classic envelope is never a save authority.
+export function importClassic(data,model,lessons,classImport) {
+  const candidate=clone({lessons,...(classImport ? {setup:classImport} : {})});
+  const plan=toClassic(reviewed(data,candidate),model);
+  plan.v2Import=candidate;
+  return plan;
+}
+
+// Retaining a draft runs after every click. Reuse a private projection of
+// the exact input, never the editable plan or a projection from another tab.
+const bases=new WeakMap();
+function baseFor(data,source,model) {
+  const fingerprint=JSON.stringify([source.date,source.version,source.staff,source.lessons,
+    source.startLessons,source.initialTiming,source.startLinksVerified,source.starts ?? source.schoolPeriodStarts,
+    source.ends,source.endOfDayMinutes,source.parity,source.customClasses,source.emptyClasses,source.formLevels]);
+  const saved=bases.get(data.lessons);
+  if (saved?.model===model && saved.fingerprint===fingerprint) return saved.base;
+  const base=projection(source,model);
+  bases.set(data.lessons,{model,fingerprint,base});
+  return base;
+}
+
+function editedSetup(data,source,base,plan) {
+  const pending=plan.v2Import?.setup;
+  const known=new Map(base.classes.map(c=>[c.id,c]));
+  const current=new Map(plan.classes.map(c=>[c.id,c]));
+  let edited=source;
+  for (const c of known.values()) {
+    const value=current.get(c.id);
+    if (same(c,value)) continue;
+    check(data.canApply && c.adhoc && (!value || same({...c,name:value.name},value)),setupIssue);
+    const command=value ? {action:'rename',name:c.name,next:value.name} : {action:'delete',name:c.name};
+    if (!value) {
+      // A special V2 marker can refer to several forms. It is invisible
+      // to Classic, so deleting a class must not silently drop that mat.
+      const visible=new Set(base.mats.map(m=>m.id));
+      check(!edited.lessons.some(r=>r.mat && !visible.has(r.id) &&
+        namesIn(r,known).some(n=>classId(n)===c.id)),
+        'Review the shared suspension marker in V2 before deleting this class.');
+    }
+    edited=changeClass(edited,command);
+  }
+  const extra=plan.classes.filter(c=>!known.has(c.id));
+  check(extra.every(c=>c.adhoc && !c.traditional && !c.level && !c.venue && !/[;/]/.test(c.name)),setupIssue);
+  const existing=new Set(base.teachers.map(t=>t.staffId));
+  const guests=plan.teachers.filter(t=>!existing.has(t.staffId)).map(t=>{
+    check(t.adhoc && t.name===t.timetableName && guestId(t.staffId),setupIssue);
+    return {id:t.staffId,name:t.name};
+  });
+  if (edited===source && !extra.length && !guests.length) return {edited,setup:pending};
+  // Compose retained edits by the original class identity. A rename
+  // followed by deletion is one deletion. Undo never leaves an operation.
+  const {classChanges:prior=[],...rest}=pending || {};
+  const previous=new Map(prior.map(change=>[change.name,change]));
+  const classChanges=[];
+  for (const name of data.customClasses || []) {
+    const old=previous.get(name);
+    const next=old?.action==='delete' ? undefined : current.get(classId(old?.next ?? name))?.name;
+    if (!next) classChanges.push({action:'delete',name});
+    else if (next!==name) classChanges.push({action:'rename',name,next});
+  }
+  const customClasses=[...(edited.customClasses || []),...extra.map(c=>c.name)];
+  const all=[...(pending?.guests || []),...guests];
+  const setup={...rest,customClasses,emptyClasses:source.emptyClasses || [],
+    ...(classChanges.length ? {classChanges} : {}),...(all.length ? {guests:all} : {})};
+  if (!all.length && !classChanges.length && !setup.starts &&
+      same(setup.formLevels ?? data.formLevels,data.formLevels) &&
+      same(customClasses,data.customClasses || []) && same(setup.emptyClasses,data.emptyClasses || [])) return {edited};
+  return {edited,setup};
+}
+
+function content(tile,classes,row,before) {
+  const {subject,venue,group}=tile;
+  check(!group.includes(' · ') && group===group.trim(),'Use a single teaching group for each tile.');
+  const sameClasses=before && same(namesIn(row,classes).map(legacyClassKey),
+    tile.classIds.map(id=>legacyClassKey(classes.get(id))));
+  const label=sameClasses ? membership(row)[0] : tile.classIds.map(id=>classes.get(id)).join(', ');
+  const className=sameClasses && before.group===group ? row.className : [label,group].filter(Boolean).join(' · ');
+  return {className,...(!label && group ? {groupOnly:true} : {}),subject,venue};
+}
+
+// Partition a block by the resulting teacher team and content. Moving
+// one cell must not duplicate its former team, periods or suspension.
+function rebuild(row,ids,before,after,classes,nextId) {
+  const unchanged=(old,tile)=>old.teacherId===tile.teacherId && old.period===tile.period &&
+    old.location===tile.location && old.subject===tile.subject && old.venue===tile.venue &&
+    old.group===tile.group && same(old.classIds,tile.classIds);
+  if (ids.every(id=>unchanged(before.get(id),after.get(id)))) return [row];
+  const slots=periods(row.periods);
+  if (!slots.length) slots.push(null);
+  const teams=new Map();
+  for (const [index,id] of ids.entries()) {
+    const tile=after.get(id), old=before.get(id);
+    const pit=tile.location==='pit', suspended=pit && !!row.suspended;
+    const original=slots[index%slots.length], period=pit ? original : tile.period;
+    const fields={...content(tile,classes,row,old),suspended,
+      ...(pit && (!suspended || row.pit) ? {pit:true} : {})};
+    const key=JSON.stringify([original,period,fields]);
+    const entries=teams.get(key) || [];
+    let team=entries.find(item=>!item.fields.teachers.includes(tile.teacherId));
+    if (!team) entries.push(team={fields:{...fields,teachers:[]},period,unchanged:false});
+    team.fields.teachers.push(tile.teacherId);
+    if (unchanged(old,tile)) team.unchanged=true;
+    teams.set(key,entries);
+  }
+  const blocks=[];
+  for (const entries of teams.values()) for (const {fields,period,unchanged} of entries) {
+    const key=JSON.stringify(fields);
+    let block=blocks.find(b=>b.key===key && !b.slots.includes(period));
+    if (!block) blocks.push(block={key,fields,slots:[],unchanged:false});
+    block.slots.push(period);
+    block.unchanged ||= unchanged;
+  }
+  const retained=blocks.find(b=>b.unchanged) || blocks[0];
+  return blocks.map(b=>({id:b===retained ? row.id : nextId(),...b.fields,
+    periods:same(b.slots.sort((a,c)=>a-c),slots) ? row.periods : b.slots.join(',')}));
+}
+
+function breakRow(row,tile,model,plan) {
+  if (!tile) return clone(row); // An individual V2 break outside the Classic grid.
+  if (tile.location==='pit') return {...row,pit:true};
+  const slots=model.tilePeriods(plan,tile);
+  const result={...row,periods:same(periods(row.periods),slots) ? row.periods : slots.join(',')};
+  delete result.pit;
+  return result;
+}
+
+export function fromClassic(plan,data,model) {
+  check(plan?.date===data.date && plan.v2Version===(data.version ?? 0),stale);
+  const source=plan.v2Import ? reviewed(data,plan.v2Import) : data;
+  const {plan:base,groups}=baseFor(data,source,model);
+  check(plan.baselineId===base.baselineId,stale);
+  model.validate(plan,{baseline:base.baseline,previous:base});
+  const {setup,edited}=editedSetup(data,source,base,plan);
+  const classes=new Map(plan.classes.map(c=>[c.id,c.name]));
+  const before=new Map(base.tiles.map(t=>[t.id,t])), after=new Map(plan.tiles.map(t=>[t.id,t]));
+  for (const [id,prior] of before) {
+    const tile=after.get(id);
+    check(tile?.kind===prior.kind,stale);
+    check(!tile.offlineSource && !tile.importedRelief && tile.v2CoverFor===prior.v2CoverFor &&
+      same(tile.v2CoverRef,prior.v2CoverRef),'Use Review existing relief in V2 to change linked cover.');
+  }
+  const reserved=new Set(source.lessons.map(r=>r.id));
+  let serial=0;
+  function nextId() {
+    let id;
+    do { id='classic_'+(++serial); } while (reserved.has(id));
+    reserved.add(id);
+    return id;
+  }
+  const breaks=new Map(base.tiles.filter(t=>t.kind==='recess').map(t=>[t.v2Id,t.id]));
+  const markers=new Map(plan.mats.map(m=>[m.id,m]));
+  const originalMats=new Map(base.mats.map(m=>[m.id,m]));
+  check(markers.size===plan.mats.length,'Check duplicate suspension markers.');
+  const lessons=[];
+  for (const row of edited.lessons) {
+    if (row.mat) {
+      const prior=originalMats.get(row.id), mat=markers.get(row.id);
+      if (!prior) lessons.push(clone(row));
+      else if (mat) {
+        check(same({...prior,reason:mat.reason},mat),'Remove the suspension marker before changing its scope.');
+        lessons.push({...row,subject:mat.reason});
+      }
+    } else if (row.recess) lessons.push(breakRow(row,after.get(breaks.get(row.id)),model,plan));
+    else lessons.push(...rebuild(row,groups.get(row.id),before,after,classes,nextId));
+  }
+  for (const tile of plan.tiles) if (!before.has(tile.id)) {
+    check(tile.kind==='lesson' && !tile.importedRelief && !tile.offlineSource && !tile.v2CoverFor,
+      'Use V2 to import and review existing relief.');
+    const pit=tile.location==='pit';
+    lessons.push({id:nextId(),...content(tile,classes),teachers:[tile.teacherId],
+      periods:String((pit ? tile.source.period : tile.period) ?? ''),suspended:false,...(pit ? {pit:true} : {})});
+  }
+  for (const mat of plan.mats) if (!originalMats.has(mat.id)) {
+    const teacher=mat.target==='teacher';
+    lessons.push({id:nextId(),mat:mat.target,subject:mat.reason,
+      periods:mat.fromPeriod===mat.toPeriod ? String(mat.fromPeriod) : mat.fromPeriod+'-'+mat.toPeriod,
+      teachers:teacher ? [mat.targetId] : [],className:teacher ? '' : classes.get(mat.targetId),venue:'',suspended:true});
+  }
+  guardCoverEdit(source.lessons,lessons);
+  const result={lessons,...(setup ? {setup:clone(setup)} : {})};
+  // Recheck V2 field lengths, unique names, linked records and collisions
+  // with breaks that Classic cannot display. The server still validates.
+  native(reviewed(data,result));
+  return clone(result);
+}

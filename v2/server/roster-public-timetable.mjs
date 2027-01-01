@@ -7,7 +7,11 @@ import { display, periods } from '../public/suite-roster-policy.js';
 import { timetableClasses as classNames, timetableGroup } from '../public/roster-membership.js';
 import { classBreaks, recordedClasses } from '../public/roster-timetable-cells.js';
 import { Problem } from './classes.mjs';
-import { noticeRoster } from './suite-roster-storage.mjs';
+import { noticeRoster, publicationSnapshot } from './suite-roster-storage.mjs';
+import { personalDay } from '../public/roster-personal-day.js';
+import { publishedTimes } from './roster-duty-times.mjs';
+import { preferences } from './wa-settings.mjs';
+import { contacts } from './wa-directory.mjs';
 
 function checkDate(date) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
@@ -98,16 +102,18 @@ function personalLinks(sql, publication, day, aliases, baseline, prior) {
   }
 }
 
-function personalTimetable(sql,user,date,name) {
+function checkOwn(user,name) {
   if (name !== undefined || !['admin','power','user'].includes(user.role))
     throw new Problem('Open your own timetable without a teacher selection.',403);
+}
+
+function linkedDay(sql,user,date,staff,comparison=false) {
   const empty = {day:null};
+  if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
   const {day} = visibleDay(sql,date,data);
   if (!day || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
     return empty;
-  const staff = verifiedContacts(sql).get(user.email);
-  if (!staff) return empty;
   const publication = data.archive.findLast(row => row.date === date).id;
   const [saved] = sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
     publication,staff,user.email);
@@ -117,8 +123,33 @@ function personalTimetable(sql,user,date,name) {
     .map(({className,subject,venue,periods,suspended,groupOnly}) => ({
       className,subject,venue,periods,suspended,...(groupOnly ? {groupOnly:true} : {}),
     }));
-  return {publication, day:{date,absent,lessons:own(day,alias),
-    ...(day.baseline ? {baseline:own(day.baseline,baseline)} : {})}};
+  const lessons=own(day,alias);
+  // As in the weekly staff view, a regular frozen day precedes any
+  // published absence or cover. A STAPLER day needs its own original.
+  const regular=comparison && !day.staplerDate;
+  return {publication, day:{date,absent,lessons,
+    ...(day.baseline ? {baseline:own(day.baseline,baseline)} : regular ? {baseline:lessons} : {})}};
+}
+
+function personalTimetable(sql,user,date,name) {
+  checkOwn(user,name);
+  return linkedDay(sql,user,date,verifiedContacts(sql).get(user.email));
+}
+
+// This is a projection of an existing release, never a reconciliation or
+// an implicit publication. Withheld dates and missing links look identical.
+export function dailyTimetable(sql,user,date,name,revision) {
+  checkDate(date);
+  checkOwn(user,name);
+  const staff=verifiedContacts(sql).get(user.email);
+  const displayName=staff && contacts(sql).find(row=>row.id===staff)?.name;
+  const {publication,day}=linkedDay(sql,user,date,staff,true);
+  const duties=day ? publicationSnapshot(sql,date,publication).rows
+    .filter(row=>row.coverStaffId===staff) : [];
+  const periodTimes=publication && publishedTimes(sql,publication);
+  const starts=periodTimes ? undefined : preferences(sql).timing.periodStarts;
+  return {revision,...(publication && {publication}),
+    daily:personalDay({date,name:displayName,day,duties,periodTimes,starts})};
 }
 
 // Called after publication validation, inside the publication transaction.

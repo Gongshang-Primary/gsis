@@ -171,9 +171,10 @@ test('Duties groups current publications, keeps acknowledgements scoped and repl
   await section(/Today ·/).getByText(/Earlier receipt carried forward/).waitFor();
   const timetable=section(/Your timetable ·/);
   await timetable.getByText('Modified').waitFor();
-  assert.match(await timetable.innerText(),/P0[\s\S]*P16[\s\S]*Original[\s\S]*Absent[\s\S]*Modified[\s\S]*Current/);
+  assert.match(await timetable.innerText(),/P0[\s\S]*P16[\s\S]*Today’s published timetable[\s\S]*Absent[\s\S]*Modified[\s\S]*Current[\s\S]*Usual baseline[\s\S]*Original/);
+  assert.equal(await timetable.locator('tbody tr').count(),2);
   assert.doesNotMatch(await timetable.innerText(),/Unavailable/);
-  assert.match(await timetable.innerText(),/09:10 to 09:45/);
+  assert.match(await timetable.innerText(),/09:10\s+09:45/);
   const next=section('Upcoming');
   assert.match(await next.innerText(),/P0[\s\S]*06:55 to 07:25[\s\S]*TG Blue · English[\s\S]*Officer · Combined[\s\S]*SMC · Meet at gate[\s\S]*P3[\s\S]*Peer arrangement/);
   assert.match(await section('Past duties').innerText(),/Past subject[\s\S]*Older/);
@@ -184,7 +185,7 @@ test('Duties groups current publications, keeps acknowledgements scoped and repl
   assert.match(await dialog.innerText(),/SGT[\s\S]*Library[\s\S]*09:20 to 10:10/);
   await click('View timetable',dialog);
   await dialog.getByText('Earlier lesson').waitFor();
-  assert.match(await dialog.locator('table').innerText(),/09:20 to 10:10[\s\S]*Past subject · Library/);
+  assert.match(await dialog.locator('table').innerText(),/09:20\s+10:10[\s\S]*Published timetable[\s\S]*Past subject\s+Library/);
   await click('Cancel',dialog);
   await click('Review 2098-01-06');
   await click('View timetable',dialog);

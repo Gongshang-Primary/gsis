@@ -2,7 +2,7 @@ import { instructionDelivery, noteCounter } from './roster-note-field.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
-import { periods as lessonPeriods } from './suite-roster-policy.js';
+import { personalTimetable } from './roster-personal-timetable.js';
 import { schoolInterval } from './roster-period-time.js';
 import { publicationLabel } from './roster-publication-label.js';
 import { installTableScroll } from './table.js';
@@ -389,62 +389,4 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
 }
 
-export function personalTimetable(content, ctx, date, expected = ctx.waDuties?.[date]?.publication) {
-  const host = el('section'), body = el('div');
-  const revision = ctx.revision, owner = ctx.user?.email;
-  host.append(el('h3', 'Your timetable · ' + date), body);
-  content.prepend(host);
-  async function load() {
-    body.replaceChildren(el('p','Loading your published timetable…','hint'));
-    try {
-      const {day, publication} = await ctx.teacherPattern(date, undefined, 'mine');
-      if (!host.isConnected) return;
-      const duty = ctx.waDuties?.[date];
-      if (!day || day.date !== date)
-        return body.replaceChildren(el('p','No published timetable is linked to your account for this date.','hint'));
-      if (ctx.revision !== revision || ctx.user?.email !== owner ||
-          duty?.publication !== expected || (expected && publication !== expected))
-        return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
-      const wrap = el('div', null, 'table-scroll'), table = el('table', null, 'ops-record-table');
-      const header = table.createTHead().insertRow();
-      header.append(el('th', 'Period'));
-      const grid = table.createTBody();
-      function row(label) {
-        const tr = grid.insertRow();
-        tr.append(el('th',label));
-        return tr;
-      }
-      const baseline = day.baseline && row('Baseline');
-      const published = row('Published');
-      const relief = row('Relief');
-      const label = item => [item.suspended && 'Suspended',item.groupOnly && 'TG',item.className,
-        item.subject,item.venue,item.combined && 'Combined'].filter(Boolean).join(' · ');
-      function lessons(list) {
-        const slots = new Map();
-        for (const lesson of list || []) for (const n of lessonPeriods(lesson.periods)) {
-          if (!slots.has(n)) slots.set(n, []);
-          slots.get(n).push(label(lesson));
-        }
-        return slots;
-      }
-      const original = lessons(day.baseline), current = lessons(day.lessons);
-      const last = Math.max(16,...day.absent,...original.keys(),...current.keys(),...(duty?.periods || []).map(r=>r.period));
-      for (let n=0; n<=last; n++) {
-        const cell = el('th','P' + n);
-        cell.style.minWidth = '120px';
-        cell.append(el('br'),el('small',dutyTime(n,duty,ctx.periodStarts)));
-        header.append(cell);
-        if (baseline) baseline.insertCell().textContent = original.get(n)?.join(' / ') || '';
-        published.insertCell().textContent = day.absent.includes(n) ? 'Absent' : current.get(n)?.join(' / ') || '';
-        relief.insertCell().textContent = (duty?.periods || []).filter(r=>r.period===n).map(label).join(' / ');
-      }
-      wrap.append(table);
-      body.replaceChildren(wrap);
-      installTableScroll(wrap,table);
-    } catch {
-      if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
-        button('Retry timetable', load));
-    }
-  }
-  load();
-}
+export { personalTimetable };

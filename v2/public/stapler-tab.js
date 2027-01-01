@@ -59,7 +59,7 @@ const lessonFields=['id','className','groupOnly','subject','venue','periods','te
 const timing=['starts','ends','endOfDayMinutes'];
 const classes=['customClasses','emptyClasses'];
 const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes,
-  'setup','staff','guest','formLevels','level'];
+  'setup','staff','guest','formLevels','level','classChanges','action','next'];
 const copy=draft=>JSON.parse(JSON.stringify(draft,draftFields));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
@@ -76,6 +76,10 @@ export function draftSetup(online,imported,schoolStarts) {
 
 export function recoveryIssueFor(draft,online,schoolStarts) {
   if (!draft) return '';
+  // A class name can be reused on another revision. Never replay a
+  // destructive edit on a newer plan, even if the resulting lists match.
+  if (draft.classImport?.classChanges?.length && draft.version!==online.version)
+    return 'The plan changed. Download the draft and review class renames and deletions against the saved plan.';
   if (!draft.setup) return draft.version===online.version ? '' :
     'This older copy has no verified teacher list or period times. Start editing and review the saved version before deciding which copy to keep.';
   const proposed=draftSetup(online,draft.classImport,schoolStarts);

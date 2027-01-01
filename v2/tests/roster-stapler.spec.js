@@ -12,7 +12,7 @@ const duty = {email:'sponsor@gsps.edu.sg',role:'user'};
 const admin = {email:'admin@gsps.edu.sg',role:'admin'};
 
 // Use the real planning transactions. No network requests leave the fixture.
-function school(extraLessons=[],baseline=false) {
+function school(extraLessons=[],baseline=false,prepare) {
   const db = new DatabaseSync(':memory:');
   const sql = {exec(q,...values) {
     const rows = db.prepare(q).all(...values);
@@ -24,6 +24,7 @@ function school(extraLessons=[],baseline=false) {
   const day = emptyDay(date);
   day.staff = ['Alex','Beta'].map(name=>({id:'private_'+name,name,group:'EO',quota:'5',available:'0-16'}));
   day.lessons = [{id:'m',className:'4A',subject:'Math',periods:'0',venue:'Room',teachers:['private_Alex']},...extraLessons];
+  prepare?.(day);
   const days={[date]:day};
   if (baseline) {
     for (const [target,subject] of [['2099-01-06','Tuesday art'],['2099-01-12','Other week']])
@@ -1908,5 +1909,205 @@ test('Card Pit keyboard placement skips original only class rows in both grids',
     await page.keyboard.press('Space');
     await expect(pit.locator('[data-card]')).toHaveCount(1);
     expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER moves the same card through both grids and the Pit and confirms without Apply',async({page})=>{
+  const model=school([],true), errors=[];
+  model.writes=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',d=>d.accept());
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=(type,n)=>frame.locator('[data-pane="'+type+'"] tbody tr').first().locator('[data-period="'+n+'"]');
+    const tile=(type,n)=>cell(type,n).locator('[data-tile]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    await expect(tile('teacher',0)).toContainText('Math');
+    await expect(tile('class',0)).toContainText('Math');
+    await expect(frame.locator('[data-pane=pit]')).toBeVisible();
+    await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
+    await tile('teacher',0).click();
+    await cell('teacher',2).click();
+    await expect(tile('class',2)).toContainText('Math');
+    await expect(cell('teacher',0).locator('.ghost')).toHaveCount(1);
+    await action('Undo');
+    await expect(tile('class',0)).toContainText('Math');
+    await action('Redo');
+    await tile('class',2).dragTo(frame.locator('[data-pit-cards]'));
+    const parked=frame.locator('[data-pit-cards] [data-tile]');
+    await expect(parked).toContainText('Math');
+    await expect(parked).toHaveAttribute('aria-pressed','true');
+    await cell('class',3).click();
+    await expect(tile('teacher',3)).toContainText('Math');
+    await action('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft · Revision 1');
+    await action('Confirm');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Confirmed · Revision 2');
+    await action('Refresh online records');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed · Revision 2');
+    await expect(tile('class',3)).toContainText('Math');
+    await action('Plan management');
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(page.locator('main')).toContainText('Confirmed v2');
+    expect(model.writes).toEqual(['save','confirm']);
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER opens from suspension dates, saves a guest and mat and releases the lock on return',async({page})=>{
+  const model=school([],true);
+  page.on('dialog',d=>d.accept());
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Copy these lessons once');
+    await click('Back to dates');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    await expect(frame.locator('[data-pane=class]')).toBeVisible();
+    await action('Add teacher');
+    await frame.locator('[data-new-teacher]').click();
+    await frame.getByLabel('Guest name').fill('Visitor');
+    await action('Add guest teacher');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Visitor');
+    await frame.locator('[data-add-class]').click();
+    const dialog=frame.locator('dialog');
+    await dialog.getByLabel('Class name').fill('Dance');
+    await dialog.locator('button.primary').click();
+    await expect(frame.locator('[data-pane=class]')).toContainText('Dance');
+    await frame.locator('[data-suspend]').click();
+    await dialog.getByLabel('Through').selectOption('2');
+    await dialog.getByLabel('Reason').fill('Performance');
+    await action('Suspend in draft');
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Math');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Performance');
+    await action('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
+    await action('Suspension dates');
+    await expect(page.locator('.stapler-dates')).toContainText('Revision 1');
+    const online=model.request(admin,'stapler',{action:'read',date});
+    expect(online.lock).toBeNull();
+    expect(online.customClasses).toContain('Dance');
+    expect(online.staff.some(p=>p.guest && p.name==='Visitor')).toBe(true);
+    expect(online.lessons.find(row=>row.mat)).toMatchObject({subject:'Performance',mat:'teacher'});
+    expect(online.lessons.find(row=>row.subject==='Math').pit).toBe(true);
+    expect(online.appliedVersion).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a cohort at school scale',async({page})=>{
+  test.setTimeout(120000);
+  const model=school([],false,day=>{
+    day.staff=Array.from({length:100},(_,i)=>({...day.staff[0],name:'Teacher '+(i+1),id:'staff_'+i}));
+    day.formClasses=Array.from({length:40},(_,i)=>{
+      const level=1+Math.floor(i/8), name=level+String.fromCharCode(65+i%8);
+      return {id:name,name,level,traditional:true,venue:'Class '+name};
+    });
+    day.baselineRecess={1:[3],2:[4],3:[5],4:[6],5:[7]};
+    day.lessons=day.formClasses.flatMap(({name,level,venue},i)=>
+      Array.from({length:14},(_,p)=>p).filter(p=>p!==level+2 && p!==9).map(p=>({
+        id:'row_'+i+'_'+p,className:name,subject:['Form','English','Math','Art','Music'][p%5],
+        periods:String(p),venue,teachers:[day.staff[(i+7*p)%100].id],
+      })));
+  });
+  try {
+    await page.setViewportSize({width:1920,height:1080});
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-plan-meta]')).toContainText('100 teachers · 40 classes',{timeout:30000});
+    const upper=frame.locator('[data-scroll=teacher]'),lower=frame.locator('[data-scroll=class]');
+    await expect(upper.locator('tbody tr')).toHaveCount(100);
+    await expect(lower.locator('tbody tr')).toHaveCount(40);
+    await expect(lower.locator('[data-recess-group]')).toHaveCount(5);
+    await expect(frame.locator('[data-comparison-status]')).toContainText('available for comparison');
+    await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (0)');
+    await expect.poll(()=>upper.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
+    await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(1080);
+    await page.setViewportSize({width:1366,height:900});
+    await upper.evaluate(node=>node.scrollLeft=260);
+    await expect.poll(()=>lower.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
+    await expect.poll(()=>upper.evaluate(node=>node.scrollLeft)).toBe(await lower.evaluate(node=>node.scrollLeft));
+    await upper.evaluate(node=>node.scrollLeft=0);
+    const first=lower.locator('tbody tr').first();
+    await first.locator('[data-recess-group]').click();
+    await first.locator('[data-period="9"]').click();
+    await expect(first.locator('[data-period="9"] [data-recess-group]')).toContainText('All 8 classes');
+    await frame.locator('[data-undo]').click();
+    await expect(first.locator('[data-period="3"] [data-recess-group]')).toContainText('All 8 classes');
+    expect(model.read().days[date].baselineRecess[1]).toEqual([3]);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER reviews V2 linked relief and verifies an interrupted save without a second write',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  page.on('dialog',d=>d.accept());
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const lesson=plan.lessons[0], beta=plan.staff.find(p=>p.name==='Beta');
+    act('save',{version:0,token:plan.token,lessons:[
+      {...lesson,teachers:[beta.id],coverFor:lesson.teachers,coverRefs:[{period:0,displaced:'own'}]},
+      {...lesson,id:'own',teachers:[beta.id],pit:true,subject:'Art',className:'5B'},
+    ]});
+    act('release',{version:1,token:plan.token});
+    const {click}=await open(page,model,admin);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await frame.locator('[data-review-relief]').click();
+    const dialog=page.getByRole('dialog',{name:'Review existing relief'});
+    await expect(dialog).toContainText('Original lesson · Alex · P0 · 4A · Math');
+    await expect(dialog).toContainText('Displaced lesson in Card Pit · Beta · P0 · 5B · Art');
+    await dialog.getByRole('combobox').selectOption('remove');
+    await dialog.getByRole('button',{name:'Update draft'}).click();
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Math');
+    await expect(frame.locator('[data-scroll=teacher]')).toContainText('Art');
+    await frame.locator('[data-undo]').click();
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Art');
+    await frame.locator('[data-redo]').click();
+    model.dropNextSave=true;
+    await frame.locator('[data-save]').click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await click('Refresh plan');
+    await expect(page.locator('main')).toContainText('Version 2');
+    expect(model.writes).toEqual(['save']);
+    const saved=act('read');
+    expect(saved.lessons.find(l=>l.subject==='Art').pit).toBeFalsy();
+    expect(saved.lessons.find(l=>l.subject==='Math' && l.pit).coverRefs[0].period).toBe(0);
+    expect(saved.appliedVersion).toBeNull();
+  } finally { model.db.close(); }
+});
+
+test('Original STAPLER only offers approved controls and closes when a date sponsor revokes access',async({page})=>{
+  const model=school();
+  try {
+    const request=model.request(staff,'stapler',{date,action:'request',sponsor:duty.email}).requests[0];
+    const decide=decision=>model.request(duty,'stapler',{date,action:'decide',id:request.id,decision});
+    decide('approve');
+    const {click}=await open(page,model,staff);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-add-teacher]')).toBeDisabled();
+    await expect(frame.locator('[data-add-class]')).toBeDisabled();
+    await expect(frame.locator('[data-current-absences]')).toBeHidden();
+    await expect(frame.locator('[data-scroll=teacher]')).toContainText('Math');
+    decide('revoke');
+    await frame.locator('[data-refresh-lock]').click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('Math');
+    await expect(page.getByRole('button',{name:'Open STAPLER'})).toHaveCount(0);
+    expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
   } finally {model.db.close();}
 });

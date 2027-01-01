@@ -501,7 +501,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const seek=button('Seek SMC sponsor',()=>choose('sponsor'),'primary');
   const guidance=el('span',null,'hint');
   controls.append(label,add,blank,seek,guidance);
-  page.append(header,el('p','Open a date to review its plan or request planning access. Confirm a saved plan before applying it to Roster.'),
+  page.append(header,el('p','Choose Open STAPLER for the teacher and class grids. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
     controls,el('h3','Suspension dates'),notice,list);
   ui.tools.after(page);
   let active=true, freshness;
@@ -624,6 +624,8 @@ export function staplerDates(ui,ctx,date,openPlan) {
         tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
         tr.insertCell().textContent=pending ? '—' : row.editing ? 'In use' : 'Available';
         const actions=tr.insertCell();
+        if (!pending && row.initialised)
+          actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'));
         actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
         if (row.editing && ctx.user.role==='admin')
           actions.append(button('Release abandoned lock',()=>reviewLock(row)));
@@ -651,7 +653,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   return ()=>{active=false;clearTimeout(freshness);};
 }
 
-export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
+export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   const page = el('section'), notice = el('p'), host = el('div');
   page.dataset.staplerApp = '';
   const returnButton=back && button('Back to dates',async()=>{
@@ -678,6 +680,85 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   let undo = [], redo = [], recovery, recoveryIssue='', interrupted, outcome;
   const live = ()=>active && page.isConnected && tab.active() &&
     ctx.user.email===actor && ctx.user.role===role;
+  let classic, opening=false;
+  function closeClassic() {
+    classic?.close();
+    classic=null;
+  }
+  async function openClassic() {
+    if (!live() || busy || opening || classic || !state?.initialised) return;
+    opening=true;
+    try {
+      if (state.canEdit && !mine() && !state.lock &&
+        !await call('acquire',{version:state.version,revision:state.revision})) return;
+      if (!live() || !state) return;
+      const {editor}=await import('./classic-editor.js');
+      if (!live() || !state) return;
+      if (interrupted || cache.get(key)?.recovered || (changed() &&
+        (!mine() || cache.get(key).version!==state.version)))
+        throw Error('Check the recovered draft and current version in Plan management first.');
+      const read=()=>state && ({...state,starts:state.starts ?? schoolStarts(ctx),canEdit:mine()});
+      const panel=classic=editor({
+        page,live,admin:role==='admin',read,pending:()=>cache.get(key),
+        async absences(online) {
+          try {
+            return await ctx.stapler({action:'absences',date,version:online.version,
+              reviewedStarts:online.schoolPeriodStarts});
+          } catch (error) {
+            if (live() && panel===classic && [401,403].includes(error.status)) {
+              closeClassic();
+              stopLock();
+              clearDraft();
+              state=null;
+              draw();
+              tell('Planning access changed. Refresh the plan before continuing.',true);
+            }
+            throw error;
+          }
+        },
+        retain(lessons,setup) {
+          if(!live() || !mine() || interrupted) throw Error('Editing stopped. Check the current draft in Plan management.');
+          put(lessons,setup,false);
+          return recoveryIssue;
+        },
+        leave(where,day) {
+          if (busy) throw Error('Wait for the current check to finish.');
+          closeClassic();
+          draw();
+          if (where==='dates') returnButton?.click();
+          if (where==='date' && switchDate) switchDate(day);
+        },
+        async transact(action,edits) {
+          if (!live() || busy || interrupted || panel!==classic)
+            throw Error('Wait for the current result or check the saved revision in Plan management.');
+          if (action==='read') {
+            if (changed()) throw Error('Review your local draft first.');
+            if (!await call('read')) throw Error(notice.textContent);
+            return true;
+          }
+          if (!mine()) throw Error('Check editing access in Plan management.');
+          const guard=guarded();
+          if (action==='save') {
+            const {lessons,setup:classImport}=edits;
+            if(!await call('validate',{...guard,lessons,classImport}))
+              throw Error(notice.textContent || 'Check the draft.');
+            if (!mine() || classic!==panel || !checked || state.version!==guard.version)
+              throw Error('The saved plan changed. Review before saving.');
+            if (!confirm('Save '+checked.length+' records for '+date+' as a new draft? This does not confirm or apply the plan.')) return false;
+            if (!await call('save',{...guard,lessons:checked,classImport}))
+              throw Error(notice.textContent || 'Review the result in Plan management.');
+          } else if (action!=='confirm' || changed() || !await call('confirm',guard)) {
+            throw Error(notice.textContent || 'Check the saved plan before confirming.');
+          }
+          return true;
+        },
+      });
+      await panel.render();
+    } catch(error) {
+      closeClassic();
+      if (live()) tell(error.message,true);
+    } finally { opening=false; }
+  }
   function compareCopies(copies,index=0) {
     resetReview();
     markPlanPending(date,true);
@@ -757,7 +838,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     checked = restore = null;
   }
   const snapshot=()=>({lessons:current(),classImport:cache.get(key)?.classImport,clean:!changed()});
-  function put(lessons,classImport) {
+  function put(lessons,classImport,redraw=true) {
     resetReview();
     const draft={lessons,version:state.version,classImport,owner:recovery || tab,
       setup:draftSetup(state,classImport,schoolStarts(ctx))};
@@ -775,7 +856,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       }).finally(()=>{if (savingLocally===draft) savingLocally=undefined;});
     }
     tell('Unsaved changes. Preview before saving.');
-    draw();
+    if (redraw) draw();
   }
   function edit(lessons,classImport=cache.get(key)?.classImport) {
     if (!live() || !mine() || busy || (classImport && !state.canApply)) return false;
@@ -808,6 +889,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     stopLock();
     if (state) state.weeklyLoad=undefined;
     currentDialog?.close();
+    classic?.block('Editing expired. Review your local draft in Plan management.');
     tell('Editing expired. Refresh the plan and start editing again.',true);
     draw();
   }
@@ -831,6 +913,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       if (!result.token || !result.lock) throw Error('Editing lock was not verified.');
       token = result.token;
     }
+    if (!result.initialised || (action==='read' && state?.canEdit && !result.canEdit)) closeClassic();
     if (action === 'release' || !result.canEdit || result.lock?.owner !== actor) stopLock();
     if (['save','revert','confirm','configure'].includes(action)) {
       const receipt = result.history?.[0];
@@ -900,6 +983,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       if (quiet) {
         if (!token || !result.canEdit || !result.lock) return lostLock();
         if (result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
+          closeClassic();
           accept(result,action);
           draw();
           return;
@@ -947,7 +1031,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       };
       tell(messages[action] || '');
       draw();
-      if (['read','acquire','rename','release'].includes(action)) return true;
+      return true;
     } catch (error) {
       if (!live()) return;
       const denied = error.status === 403 || error.status === 401;
@@ -959,6 +1043,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         if (!live()) return;
       }
       if (denied || conflict || quiet || !error.status || error.status >= 500) {
+        closeClassic();
         const old = token;
         stopLock();
         currentDialog?.close();
@@ -1282,6 +1367,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
     const compact=window.matchMedia('(max-width: 700px)').matches;
     const editing = mine() && !conflict;
+    if (state.initialised && !conflict) tools.prepend(button('Open STAPLER',openClassic,'primary'));
     const lessons = conflict ? state.lessons : current();
     const source=classImport?.starts ? classImport : state;
     const {starts=schoolStarts(ctx),ends,endOfDayMinutes}=source;
@@ -1503,6 +1589,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   function canLeave() {
     if (!live()) return true;
+    if (classic && !classic.canLeave()) return false;
     if ((busy && !['read','renew'].includes(busy)) || (savingLocally && savingLocally===cache.get(key))) {
       tell('Wait for the current plan check or save before leaving this date.',true);
       return false;
@@ -1517,6 +1604,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   call('read').then(()=>{
     if (!live() || !state) return;
+    if (mode==='editor') return openClassic();
     if (mode==='rename' && back) {
       if (!state.canApply || !state.canEdit || !state.initialised || state.lock || changed())
         return tell('Check editing access and any recovered drafts before renaming this plan.',true);
@@ -1528,6 +1616,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   });
   function stop() {
     active = false;
+    closeClassic();
     absences.accept(null);
     const old = token;
     stopLock();

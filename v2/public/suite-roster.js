@@ -1340,7 +1340,7 @@ export function mount(root, ctx) {
       import('./roster-stapler.js').then(({sharedStapler,staplerDates}) => {
         if (destroyed || ui !== host) return;
         stopPlanning = mode
-          ? sharedStapler(ui,ctx,date,render,{mode,back:()=>render()})
+          ? sharedStapler(ui,ctx,date,render,{mode,back:()=>render(),switchDate:day=>changeDate(day,{staplerMode:'editor'})})
           : staplerDates(ui,ctx,date,(day,choice)=>changeDate(day,{staplerMode:choice}));
       }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
       return;

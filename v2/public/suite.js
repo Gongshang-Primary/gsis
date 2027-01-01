@@ -271,7 +271,8 @@ async function start() {
     ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
     ctx.schedulerArchive = (month,before,kind) => api('scheduler-archive',{month,before,kind,expectedActor:user.email,expectedRole:user.role});
-    ctx.teacherPattern = (date,teacher,type) => api('timetable',{date,teacher,type,weekly:true,expectedActor:user.email});
+    ctx.teacherPattern = (date,teacher,type) => api('timetable',{date,teacher,type,weekly:true,
+      ...(type==='mine' && {daily:true,expectedRole:user.role}),expectedActor:user.email});
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);

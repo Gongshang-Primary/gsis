@@ -268,3 +268,16 @@ Use synthetic copies. [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZ
 2. Check Approvals as an assigned Power User after a room leaves Deploy. A pending item can still be declined. It cannot be approved for a closed room. An unrelated Power User sees no request details.
 3. In Calendar, edit an event or series and open Delete. Cancel and Escape must retain the editor and the changed fields. Confirm removal only on an isolated copy.
 4. In OVERLORD and Venues, type the year one digit at a time. Clear a required date. Do not silently switch to year 0002 or keep results under an empty date. Check an unknown borrower and Clear filter independently of an empty inventory.
+
+## SRC 280 and 281 · Original STAPLER editor and daily comparison
+
+Candidate built from [the legacy workspace](../roster-update/public/roster-stapler-ui.js) and [V2 services](server/roster-stapler.mjs). The [workflow guide](ROSTER-WORKFLOWS.md#src-280-and-281--connecting-the-original-editor-and-daily-comparison) separates original controls from V2 account, lock, version and publication rules.
+
+1. Verify a dated plan under Shared STAPLER. Check both grids, lesson cards, search, teacher and class bulk changes, Pit, splitter, top and bottom period axes and individual and whole cohort breaks. Check unplaced cards after conflicts. Test a planned guest, custom class rename and deletion and an explicitly linked cover before saving. No planning action should change a published day.
+2. Test manager, approved planner, another tab and revoked access independently. Check an interrupted save with an actual receipt before continuing. Test a new teacher on only one period of a shared lesson. Check that team members, other periods and original identities survive save and reload. Check both exported worksheets and reimport one date. Review any records identified as requiring Plan management.
+3. Compare My Relief Duties with the original two row timetable for Singapore today. Select another date. Check P0 to P16, time alignment, missing links, ordinary lessons, original baseline, changed times, suspended lessons, reported absence and combined relief. Compare a verified empty Saturday with unavailable evidence.
+4. Authenticated acceptance remains open under Dot 381A. Use existing visible records only. Do not acquire a lock, edit, upload, publish or send a message for this check. Synthetic evidence is separate.
+
+Local evidence includes 1,759 service checks on an integration snapshot, the Roster and Google session scripts, 14 Chromium cases and two further browser checks including revoked access. One later test exposed ambiguity in historical custom class names with a slash. The correction passed 109 focused service checks. A school scale browser case verified 100 teachers, 40 classes, 480 lessons, five recess cohorts, aligned scrolling and undo. None of this establishes deployment or production acceptance.
+
+Rollback should remove the editor entry and daily projection together with their build integration while preserving stored plans and links. Retain support for explicit class changes when recovering pending encrypted drafts. Never roll back the school database to undo a screen change.
