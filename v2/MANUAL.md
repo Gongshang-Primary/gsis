@@ -6,7 +6,9 @@ Anyone can open the [user manual](https://gsis.gsps.edu.sg/v2/manual/), read all
 
 The owner approved all 34 current screenshots for public viewing. Open a chapter without signing in, enlarge a picture to read its markers and toggle the labels to see the original. Signing out leaves the approved pictures available.
 
-Keep other images private. Check the actual content of every new or replacement picture before including it in the public set. Reusing an approved filename does not confer approval. Apply the same restriction to the public image list and direct requests. Keep the Worker first setting and no store headers. Search runs within the manual. The route asks web search engines to omit these pages from their indexes.
+**Use a new filename for every replacement.** The Worker and build use the names in [manual-images.mjs](server/manual-images.mjs). Overwriting an approved file would expose its replacement immediately. Review the new content before adding its new name to the approved set. Update the chapter reference and remove the retired name. The build excludes unlisted images from the public index. Direct requests for unlisted pictures require school sign in.
+
+Keep the Worker first setting and no store headers. Search runs within the manual. The route asks web search engines to omit these pages from their indexes.
 
 The school image set contains 33 live crops from 31 December 2026 and a masked owner capture of concurrent editing. The graphics fallback is the actual response from the remote browser. A successful 3D render remains a separate hardware check.
 
@@ -20,4 +22,4 @@ The school image set contains 33 live crops from 31 December 2026 and a masked o
 
 ## Release safety
 
-The manual is read only. Reverting to revision `eeaa8d68` retains public text and requires school sign in for screenshots. Reverting further to the preceding release also restricts chapter text. A rollback cannot recall copies already downloaded. For a whole Worker rollback, inspect PAL overrides and indexed Roster reports first. A previous reader may need data restored into a compatible form. Preserve the current access lists and all receipts. See [Roster](ROSTER-UI.md) and [Deploy](README.md). No school writer transfer, destructive migration or message campaign is required to release this code.
+The manual is read only. Rolling back PR 369 to PR 367 restores the school sign in requirement for both chapters and images. A rollback cannot recall copies already downloaded. For a whole Worker rollback, inspect PAL overrides and indexed Roster reports first. A previous reader may need data restored into a compatible form. Preserve the current access lists and all receipts. See [Roster](ROSTER-UI.md) and [Deploy](README.md). No school writer transfer, destructive migration or message campaign is required to release this code.

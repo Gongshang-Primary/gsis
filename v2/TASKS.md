@@ -1,10 +1,12 @@
 # GSiS V2 task register
 
-## Public manual · 1 January 2027 SGT
+## Public manual · 1 January 2027 at 13:36:54 SGT
+
+Cloudflare routed 100% of traffic to [PR 369](https://github.com/Gongshang-Primary/gsis/pull/369), revision `1860c076`, version `29faeb73-e7dd-4733-8b7e-60eaf1d65c90`. Rollback is PR 367, version `5a812ff5-901a-4b13-9965-d4248f0abdce`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53093692827), including 886 service tests and 372 browser checks.
 
 [SRC 250](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.ulx54ffa0o1x). Open the [manual](https://gsis.gsps.edu.sg/v2/manual/) without signing in. Visitors can read and search every chapter. Module permissions stay unchanged. The owner verified the landing page.
 
-[SRC 251](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.k6ks82to1do5) supersedes the screenshot restriction in SRC 250. The owner reviewed and approved the current 34 screenshots for public access. Keep every other image private. [Manual acceptance](RECOVERY-UAT.md#public-manual-and-school-screenshots) and [school evidence](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.od0ywqmnvm7l) must distinguish test images from the live set.
+[SRC 251](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.k6ks82to1do5) supersedes the screenshot restriction in SRC 250. The owner reviewed and approved the current 34 screenshots for public access. Unlisted pictures require school sign in. Give every replacement a new filename before review. All 42 public files matched the release hashes. The live index listed exactly 34 unique approved filenames. [Production checks](RECOVERY-UAT.md#public-manual-and-school-screenshots) and [school evidence](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.j6opuxa6jmyb) are recorded. Dot 369A was requested.
 
 ## Production · 1 January 2027 at 10:44:02 SGT
 
