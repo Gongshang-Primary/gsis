@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 280 · Starting from a saved upload · 2 January 2027 SGT
+
+Model: Codex. Use the uploaded source and the working day as distinct starting points. The dated officer sees the chosen week, its reuse status, teacher, lesson and recess counts and whether the lessons differ from the working day. Preview upload opens the original grids without a plan or editing lock. A separate confirmation starts a dated plan from the verified source. The new action never applies or publishes the day.
+
+[Baseline service cases](tests/roster-baselines.test.mjs) cover both weeks, a reused source, a working edit, a missing upload, a concurrent start and a sponsored planner. Six focused [browser cases](tests/roster-stapler.spec.js) passed including both widths. 461 targeted checks passed and all 39 baseline cases passed again after retaining the original week on reopen.
+
+[PR 401](https://github.com/Gongshang-Primary/gsis/actions/runs/53199784798) passed 2,024 service checks, 786 browser cases and four regression groups. One Venues date label failed. PR 402 corrects the selector. Keep PRs 400 to 402 off traffic. [PR 403](https://github.com/Gongshang-Primary/gsis/actions/runs/53201530150) passed 1,870 local service checks. GitHub verification continues. Keep original uploads, plans, and private publication links during rollback. No migration or change to school authority. Dot 381A is still required.
+
 ## SRC 280 and 281 · Original lessons after Apply · 2 January 2027 SGT
 
 Model: Codex. Hold PRs 400 to 402. [PR 402](https://github.com/Gongshang-Primary/gsis/actions/runs/53200714948) tests the built editor and a day without publication. A separate full synthetic publication exposed an alias mismatch. The fixture that inserted the original lessons directly did not use planner aliases. It missed a blank lower row and a change to the intervals after planning.

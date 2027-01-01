@@ -283,8 +283,21 @@ export function sourceWeeks(sql,date,identity=false) {
   return null;
 }
 
-// Only publication and offline recovery open this source. No import means
-// a regular timetable. A broken import must not certify an amended lesson.
+// Validate the selected date and the original Deploy IDs once for both
+// personal publication and a new STAPLER start. No fallback weekday.
+export function checkedImportDay(source,date,saved) {
+  const selected=source.sources.filter(row=>row.date===date && !row.fallbackOriginal);
+  const {staffIds,days,maxPeriod}=saved;
+  const matches=days.filter(day=>day.date===date);
+  check(selected.length===1 && matches.length===1 && selected[0].week===matches[0].week &&
+    selected[0].count===matches[0].lessons.length,'Check the original timetable for this date.',409);
+  const day=buildBaseline({...matches[0],staffIds,maxPeriod},
+    staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));
+  return {day,staffIds};
+}
+
+// No import means a regular timetable. A broken import must not certify
+// an amended lesson.
 export function importedLessonsByTeacher(sql,date) {
   let source,saved;
   try {
@@ -297,15 +310,7 @@ export function importedLessonsByTeacher(sql,date) {
     throw error;
   }
   try {
-    const selected=source.sources.filter(row=>row.date===date && !row.fallbackOriginal);
-    const {staffIds,days,maxPeriod}=saved;
-    const matches=days.filter(day=>day.date===date);
-    if (selected.length!==1 || matches.length!==1 || selected[0].week!==matches[0].week ||
-        selected[0].count!==matches[0].lessons.length) return new Map();
-    // Revalidate each original lesson against the saved IDs. Display names
-    // and current Contacts are never evidence of who taught that lesson.
-    const {lessons}=buildBaseline({...matches[0],staffIds,maxPeriod},
-      staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));
+    const {day:{lessons},staffIds}=checkedImportDay(source,date,saved);
     const byTeacher=new Map(staffIds.map(id=>[id,[]]));
     for (const {teachers,subject,className,groupOnly,venue,periods} of lessons)
       byTeacher.get(teachers[0]).push({subject,className,...(groupOnly ? {groupOnly:true} : {}),venue,periods});

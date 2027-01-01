@@ -325,3 +325,10 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Use [an applied plan](tests/roster-personal-applied.mjs) to acquire the original day, move Math from P3 to P5, save, confirm, Apply and publish locally. Compare P5 above P3 in [My Relief Duties](tests/roster-personal-day.spec.js). Two Contacts share a name. The second account must remain empty.
 2. Move the P2 bell five minutes before Apply and separately before publishing. Only P1 and P2 lose their reference. Move the entire day 30 minutes. P0 must now compare with the original P1. An edit after publication cannot move any issued times. Reject altered original hours in [rehearsal](tests/roster-recovery.test.mjs).
 3. In [Preview STAPLER](tests/roster-stapler.spec.js) open a past day as a manager. Toggle the original card under both grids. Require a read without editing, Apply, live absences or a lock.
+
+## Starting from an uploaded week · 2 January 2027 SGT
+
+1. Use [an original and a reused date](tests/roster-baselines.test.mjs) in odd and even weeks. Keep the uploaded lesson and amend the working day separately. Check teacher and lesson totals, the week, reuse status and the difference notice.
+2. Test [Preview upload](tests/roster-stapler.spec.js) at 390 and 1366 pixels. Open and refresh the original teacher and class grids. Verify that the only calls are the dates list and three reads. Confirm there is no plan or lock. Cancel both starting choices. Verify again.
+3. Only in the synthetic school, choose Start from uploaded baseline, then Start STAPLER. Check a single acquisition, neither Apply nor publication, and both grids on reopening. Compare with Copy these lessons once in a separate school. The edited working day remains unchanged in both.
+4. A sponsored planner retains access to the dated plan. Only a manager can select the source upload. Missing or changed evidence and another planner starting the date must block the reviewed action. Do not switch to another source automatically.

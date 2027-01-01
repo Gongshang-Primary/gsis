@@ -1204,6 +1204,63 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       return call('acquire',fields);
     });
   }
+  let uploadPreview;
+  async function previewUpload(reviewed) {
+    if (!live() || busy || opening || classic || uploadPreview || state!==reviewed) return;
+    opening=true;
+    const close=()=>{uploadPreview?.close();uploadPreview=null;};
+    try {
+      const {previewPlan}=await import('./classic-preview.js');
+      if (!live() || state!==reviewed) return;
+      uploadPreview=previewPlan({page,ctx,day:date,live,close,
+        upload:{upload:reviewed.upload,revision:reviewed.revision,reviewedStarts:reviewed.schoolPeriodStarts},
+        fail:message=>tell(message,true)});
+      await uploadPreview.render();
+    } catch (error) {
+      close();
+      if (live()) tell(error.message,true);
+    } finally {opening=false;}
+  }
+  function startingPoints(host,tools) {
+    const {upload,version,revision,staff,lessons}=state;
+    const acquire=extra=>call('acquire',{version,revision,...extra});
+    if (upload) {
+      const panel=el('section',null,'stapler-source');
+      const heading=el('h3','Uploaded baseline · '+({single:'Single week',odd:'Odd week',even:'Even week'})[upload.week]);
+      const count=(n,label)=>n+' '+label+(n===1?'':'s');
+      const summary=[count(upload.teachers,'teacher'),count(upload.lessons,'lesson'),count(upload.breaks,'recess block')].join(' · ');
+      const note=el('div');
+      note.append(heading,el('p',date+' · '+summary+(upload.reused?' · Reused timetable':'')));
+      note.append(el('p',upload.changed ?
+        'The working day below differs from the upload. Choose which lessons to copy.' :
+        'The lessons below match this upload. Later edits will stay in this plan.','hint'));
+      const open=button('Start from uploaded baseline',()=>{
+        if (busy || state.upload!==upload) return;
+        ask('Start STAPLER','Copy the uploaded '+({single:'single week',odd:'odd week',even:'even week'})[upload.week]+
+          ' timetable for '+date+' into a new plan? '+summary+'. The working day stays unchanged until Apply.',async()=>{
+          if (await acquire({copyLessons:true,upload})) await openClassic();
+        });
+      },'primary');
+      const actions=el('div',null,'toolbar');
+      const reviewed=state;
+      actions.append(button('Preview upload',()=>previewUpload(reviewed)),open);
+      panel.append(note,actions);
+      host.append(panel);
+    } else if (state.uploadUnavailable) {
+      host.append(el('p','The upload for this date could not be verified. Check the baseline and teacher links before starting from the working day.','ops-warning'));
+    }
+    if (lessons.length) tools.append(button('Copy these lessons once',()=>acquire({copyLessons:true}),upload?'':'primary'));
+    if (staff.length) tools.append(button('Start blank',()=>{
+      const start=()=>acquire({blank:true});
+      if (!lessons.length && !upload) return start();
+      ask('Start blank plan','Keep the staff list for '+date+' without lessons or a starting comparison? '+
+        'This creates the plan immediately. You cannot choose a different starting point afterwards.',start);
+    }));
+    if (state.canApply) tools.append(button('New standalone plan',startStandalone));
+    if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
+    if (!state.canApply && !staff.length && !state.copies?.length)
+      host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
+  }
   function startCopy() {
     const d=dialog('Copy a confirmed day');
     const choices=state.copies;
@@ -1283,6 +1340,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     if (confirmedVersion) meta.push('Confirmed v'+confirmedVersion);
     if (appliedVersion) meta.push('Applied v'+appliedVersion);
     if (changed()) meta.push('Unsaved edits');
+    if (state.uploadedWeek) meta.push('Uploaded baseline · '+state.uploadedWeek+' week');
     if (state.name) meta.unshift(state.name);
     tools.classList.add('stapler-header');
     const heading=el('div',null,'stapler-title');
@@ -1344,18 +1402,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       } else if (state.initialised) {
         tools.append(button('Start editing',()=>call('acquire',{version,revision}),'primary'));
       } else {
-        if (state.staff.length) tools.append(button('Start blank',()=>
-          call('acquire',{version,revision,blank:true}),'primary'));
-        if (state.canApply) tools.append(button('New standalone plan',startStandalone));
-        if (state.lessons.length) tools.append(button('Copy these lessons once',()=>
-          call('acquire',{version,revision,copyLessons:true})));
-        if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
-        if (!state.canApply && !state.staff.length && !state.copies?.length)
-          host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
+        startingPoints(host,tools);
       }
       const about=el('p',state.initialised ?
         'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
-        'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint');
+        'Choose a starting point for '+date+'. '+(state.lessons.length ?
+          'The grids below show the working day. Choose Copy these lessons once to use it.' : 'No lessons on the working day.'),'hint');
       about.classList.add('stapler-about');
       heading.append(about);
       if (conflict) {
@@ -1706,6 +1758,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   });
   function stop() {
     active = false;
+    uploadPreview?.close();
     closeClassic();
     absences.accept(null);
     const old = token;

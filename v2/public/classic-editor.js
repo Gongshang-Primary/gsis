@@ -43,7 +43,9 @@ export function editor(options) {
     const plan=draft ? importClassic(state,model,draft.lessons,draft.classImport) : toClassic(state,model);
     snapshot=state.currentAbsences;
     unconverted='';
-    return {plan,preview:!!options.preview,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
+    return {plan,preview:!!options.preview,previewUpload:!!state.previewUpload,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
+      source:state.uploadedWeek ? 'Uploaded baseline · '+state.uploadedWeek+' week' :
+        state.fromDayTimetable ? 'Working day at start' : 'Independent plan',
       canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
       savedVersion:state.savedVersion ?? state.version,confirmedVersion:state.confirmedVersion,
       staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
