@@ -23,6 +23,7 @@ function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_requests(
     id TEXT PRIMARY KEY,day TEXT,email TEXT,sponsor TEXT,status TEXT,created INTEGER,decidedBy TEXT,decidedAt INTEGER)`);
   sql.exec('CREATE INDEX IF NOT EXISTS stapler_requests_day ON stapler_requests(day,email)');
+  sql.exec('CREATE TABLE IF NOT EXISTS stapler_names(day TEXT PRIMARY KEY,name TEXT,actor TEXT,at INTEGER)');
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_locks(day TEXT PRIMARY KEY,owner TEXT,token TEXT,expiresAt INTEGER)');
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_versions(
     day TEXT,version INTEGER,actor TEXT,at INTEGER,kind TEXT,source INTEGER,PRIMARY KEY(day,version))`);
@@ -216,7 +217,7 @@ function authority(sql,user,date,body,rights,now) {
   if (decision==='revoke') sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,row.email);
 }
 
-// Date summaries never include staff, locks, requesters or lesson content.
+// Date summaries never include staff, lock owners, requesters or lesson content.
 // Match the per-date access check, including sponsor expiry at Singapore midnight.
 function planningDates(sql,user,now) {
   const data=staplerIndex(sql,user);
@@ -243,21 +244,24 @@ function planningDates(sql,user,now) {
   const applied=new Map([...sql.exec('SELECT day,MAX(version) AS version FROM stapler_applied GROUP BY day')]
     .map(r=>[r.day,r.version]));
   const suspended=new Set(data.suspendedDates), staff=new Set(data.planningStaffDates);
+  const names=new Map([...sql.exec('SELECT day,name FROM stapler_names')].map(r=>[r.day,r.name]));
+  const locked=new Set([...sql.exec('SELECT day FROM stapler_locks WHERE expiresAt>?',now)].map(r=>r.day));
   const dates=[];
-  for (const date of [...new Set([...plans.keys(),...applied.keys(),...suspended,...requests])].sort()) {
+  for (const date of [...new Set([...plans.keys(),...applied.keys(),...suspended,...requests])].sort().reverse()) {
     const manager=manages(user,data,date);
     const requestStatus=requesters.get(date) || null;
     const permitted=manager || requestStatus==='approved';
     if (!permitted && !requestStatus) continue;
     const plan=permitted && plans.get(date);
     const canApply=manager && date>=today;
-    dates.push({date,version:plan?.version ?? 0,confirmedVersion:plan?.confirmedVersion ?? null,
+    dates.push({date,name:plan ? names.get(date) || '' : '',editing:!!plan && locked.has(date),
+      version:plan?.version ?? 0,confirmedVersion:plan?.confirmedVersion ?? null,
       appliedVersion:permitted ? applied.get(date) ?? null : null,initialised:!!plan,
       canEdit:canApply || (permitted && date>=today && (!!plan || staff.has(date))),canApply,
       operational:permitted && (suspended.has(date) || applied.has(date)),
       requestStatus,pendingCount:pending.get(date) || 0});
   }
-  return {dates};
+  return {dates,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
 }
 
 export function stapler(sql,user,body,revision,now=Date.now()) {
@@ -284,6 +288,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   let plan=state.version ? read(sql,date,state.version) : initial;
   if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,day,rights.canApply);
   let lock=held(sql,date,now);
+  let name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
   if (!['read','request','decide'].includes(action)) {
     check(rights.canEdit,'Editing unavailable for this date.',403);
     if (!['release','renew'].includes(action))
@@ -310,7 +315,14 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       sql.exec('INSERT OR REPLACE INTO stapler_locks VALUES(?,?,?,?)',date,user.email,output.token,now+lease);
     } else {
       requireLock(lock,user,body);
-      if (action==='release') sql.exec('DELETE FROM stapler_locks WHERE day=?',date);
+      if (action==='rename') {
+        check(rights.canApply && initial,'Only managers can name this plan.',403);
+        check(body.previousName===name,'The plan name changed. Refresh the plan.',409);
+        check(typeof body.name==='string' && body.name.trim() && body.name.length<=100 &&
+          !/[\x00-\x1f\x7f]/.test(body.name),'Enter a plan name of 1 to 100 characters.');
+        name=body.name.trim();
+        sql.exec('INSERT OR REPLACE INTO stapler_names VALUES(?,?,?,?)',date,name,user.email,now);
+      } else if (action==='release') sql.exec('DELETE FROM stapler_locks WHERE day=?',date);
       else if (action==='renew') sql.exec('UPDATE stapler_locks SET expiresAt=? WHERE day=?',now+lease,date);
       else {
         check(['save','validate','preview','revert','confirm'].includes(action),'Choose a planning action.');
@@ -347,6 +359,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
+    name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
     initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });

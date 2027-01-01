@@ -1197,7 +1197,8 @@ export function mount(root, ctx) {
       });
     }
     if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);
-    if (tab === 'Learn') return learn(ui, day, go);
+    if (tab === 'Learn') return learn(ui, day, go, !offline && ctx.allocationFolderId &&
+      link('Open verbose allocation audit folder', 'https://drive.google.com/drive/folders/' + ctx.allocationFolderId));
     if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
     if (tab === 'Baseline') {
       if (admin && !offline) {

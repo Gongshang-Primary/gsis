@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { emptyDay, schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, noticeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft, nextDraftAlarm } from '../server/suite-roster-scheduler.mjs';
+import { rosterHealth } from '../server/roster-operations.mjs';
+import { timetableStatus } from '../public/roster-health.js';
 const date = '2027-01-04',
   slot = Date.parse(date + 'T06:29:00+08:00');
 function fixture(t) {
@@ -90,4 +92,43 @@ test('Configured school day without lesson gaps records a successful empty revie
   const data = readRoster(sql);
   assert.match(data.runs[0].text, /No lessons need cover/);
   assert.deepEqual(data.days[date], day);
+});
+
+test('System Health distinguishes a missing Saturday from the following saved Monday', t=>{
+  const {sql,day,saved}=fixture(t);
+  const now=Date.parse('2027-01-01T16:01:00+08:00');
+  const saturday='2027-01-02';
+  const check=()=>rosterHealth(sql,{role:'admin'},8,now);
+  assert.equal(runScheduledDraft(sql,now),false);
+  const report=check();
+  assert.equal(report.target,saturday);
+  assert.equal(report.slots[0].outcome,'no timetable');
+  assert.deepEqual(report.timetable[saturday],{configured:false,nextSaved:date});
+  const label=timetableStatus(saturday,report.timetable[saturday],true);
+  assert.match(label,/No active timetable.*Sat.*2 Jan 2027.*weekend.*at check time/);
+  assert.match(label,/Next saved timetable.*Mon.*4 Jan 2027/);
+  assert.throws(()=>rosterHealth(sql,{role:'user'},8,now),{status:403});
+
+  saved.days[saturday]={...day,date:saturday};
+  writeRoster(sql,saved);
+  const updated=check();
+  assert.equal(updated.slots[0].outcome,'no timetable');
+  assert.match(timetableStatus(saturday,updated.timetable[saturday],true),/at check time.*now saved/);
+  assert.match(timetableStatus(saturday,updated.timetable[saturday]),/^Timetable saved.*weekend/);
+});
+
+test('System Health shows missing weekdays and skips closed or suspended dates when looking ahead', t=>{
+  const {sql,day}=fixture(t);
+  const now=Date.parse('2027-01-03T23:59:00+08:00');
+  const check=()=>rosterHealth(sql,{role:'admin'},8,now);
+  writeRoster(sql,{days:{
+    '2027-01-05':{...day,date:'2027-01-05',schoolDay:false},
+    '2027-01-06':{...day,date:'2027-01-06',lessons:day.lessons.map(l=>({...l,suspended:true}))},
+  }});
+  const report=check();
+  assert.equal(report.target,date);
+  assert.deepEqual(report.timetable[date],{configured:false,nextSaved:null});
+  const label=timetableStatus(date,report.timetable[date]);
+  assert.match(label,/No active timetable.*Mon.*4 Jan 2027.*No later active timetable/);
+  assert.doesNotMatch(label,/weekend/);
 });

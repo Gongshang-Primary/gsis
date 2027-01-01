@@ -94,7 +94,7 @@ test('View timetable uses original dates and filters lessons by the selected tea
   const dialog=page.locator('dialog[open]');
   await expect(dialog.getByLabel('Week beginning')).toHaveValue('2027-01-04');
   await expect(dialog).toContainText('=Math');
-  await dialog.getByLabel('Teacher',{exact:true}).selectOption('Teacher B');
+  await dialog.getByRole('combobox',{name:'Teacher',exact:true}).selectOption('Teacher B');
   await expect(dialog).not.toContainText('=Math');
   expect(await page.evaluate(()=>window.saves)).toEqual([]);
 });

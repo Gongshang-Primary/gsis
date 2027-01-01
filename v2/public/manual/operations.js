@@ -362,7 +362,9 @@ const roster = {
         'Open Workload on the relevant date. Compare the working duties with the publication. Check any combined lessons before counting extra relief.',
         'Open Statistics and select This week, Year to date or a shorter range. Check the teacher and date before comparing totals.',
         'In Allocation log, open the matching run and choose Download text where available. Look for the original choice and later manual decisions.',
-        'Use How relief works to explain the order of consideration. Raise unexplained totals with the duty team before changing balances.'
+        'Open How relief works and find Understand an allocation log. Choose Open allocation log, select the date and choose View log for the publication. Find your class and period.',
+        'Read the decisions in order. A manual override records who changed the assignment. Look for the duty officer’s name or school alias. A peer exchange is a separate agreement. Published by identifies who released the timetable. Older entries may lack a name.',
+        'Use Copy prompt for the current rules and questions only. A log may reflect earlier settings. Check the recorded decision first. Remove names and private details before sharing any extracts.'
       ], ['Keep private run reports with authorised staff. A staff facing reason must contain no absence details.']),
     chapter('archive', 'Compare published versions of one day', duty, 'Roster › Archive',
       'Use the archive to check what changed after the first release.', [
@@ -403,6 +405,7 @@ const roster = {
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
       'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [
         'Choose Check again. Check the roster date, latest draft outcome and next check. A report receipt and a draft run are separate records.',
+        'From 4 pm Singapore time the scheduler checks the next calendar day. For example, a Friday evening check can show no active timetable for Saturday even when Monday is saved. Check the next saved date. If a lesson is missing, open Baseline Timetable and inspect Roster days. An earlier check keeps its original result after a later upload.',
         'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
         'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',
         'Review Daily Notify and the published result. Check dispatch for actual message status.'

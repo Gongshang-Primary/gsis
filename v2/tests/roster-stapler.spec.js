@@ -323,7 +323,13 @@ test('Shared STAPLER lists suspension dates, copies one baseline and reopens the
     await expect(page.locator('main')).toContainText('Choose a starting point for '+date);
     await editor.click('Copy these lessons once');
     await expect(page.locator('main')).toContainText('This plan belongs to '+date);
+    await editor.click('Rename');
+    await page.getByLabel('Plan name').fill('Sports Day');
+    await editor.accept('Save name');
+    await expect(page.locator('main')).toContainText('Plan name saved.');
     await editor.click('Back to dates');
+    await expect(page.locator('.stapler-dates tbody strong')).toHaveText('Sports Day');
+    await expect(page.locator('main')).toContainText('Dates checked just now.');
     await expect(openPlan).toHaveCount(1);
     await expect(page.locator('main')).not.toContainText('Math');
     await openPlan.click();
@@ -383,6 +389,23 @@ test('Refresh dates picks up a plan made elsewhere without exposing lessons in t
     await expect(page.locator('main')).not.toContainText('Math');
     await openPlan.click();
     await expect(page.locator('main')).toContainText('Math');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Seek SMC sponsor opens the date specific request without sharing plan details',async ({page})=>{
+  const model=school();
+  try {
+    const teacher=await open(page,model,staff,date,true);
+    await expect(page.getByRole('button',{name:'Create blank standalone plan'})).toHaveCount(0);
+    await teacher.click('Seek SMC sponsor');
+    await page.getByLabel('SMC sponsor').selectOption(duty.email);
+    await teacher.click('Request planning access');
+    await expect(page.locator('main')).toContainText('pending');
+    await teacher.click('Back to dates');
+    await expect(page.locator('.stapler-dates tbody')).toContainText('Access requested');
+    await expect(page.getByRole('button',{name:'Seek SMC sponsor'})).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('Math');
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });
