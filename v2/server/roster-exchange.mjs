@@ -521,7 +521,7 @@ export function exchangeCurrent(data, job, starts, now, contacts = []) {
 
 // Confirmation keeps a dated review record. Sending a free period request
 // and combining classes each require a separate, explicit decision.
-export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now()){
+export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now(),sources=new Map()){
   if(!report?.plan?.length) return data;
   const {date}=report, day=data.days[date];
   const teacher=day.staff.find(p=>p.id===staffId);
@@ -537,7 +537,8 @@ export function prepareLessonRequests(data,report,staffId,contacts,starts,projec
     const block=proposalBlock(list,item);
     const matching=selected.includes(item.period) && block && matchesReviewedLesson(item,block.rows[0]);
     if(matching && item.text) notes.push({date,at,block:block.id,from:staffId,fromName:teacher.name,
-      label:block.label,rows:block.rows.map(d=>d.id),id:crypto.randomUUID(),text:item.text});
+      label:block.label,rows:block.rows.map(d=>d.id),id:crypto.randomUUID(),text:item.text,
+      ...(sources.has(item.period) ? {source:sources.get(item.period)} : {})});
     if(!item.staffId || proposals.some(p=>p.reportId===report.id && p.period===item.period &&
         (!selected.includes(item.period) || p.absenceId===absence.id))) continue;
     const {period,lessonId,lessonDetails,staffId:to,combine,combineDetails}=item;

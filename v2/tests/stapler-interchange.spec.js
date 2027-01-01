@@ -1,7 +1,7 @@
 import legacy from '../../shared/roster-stapler.js';
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { nativePlan } from '../public/roster-stapler-native.js';
+import { nativePlan, restorePlan } from '../public/roster-stapler-native.js';
 import { classicPlan } from '../public/roster-stapler-classic.js';
 
 const context={date:'2027-01-04',staff:['One','Two','Three'].map((name,i)=>({id:'p'+i,name})),
@@ -75,7 +75,7 @@ test('Reassigned native cover preserves the original teacher and warns on export
   const plan=legacy.importLegacy(base,file,{people:staff});
   const tileId=plan.tiles.find(t=>t.importedRelief).id;
   const moved=legacy.apply(plan,{type:'edit',tileId,patch:{teacherId:'p2'}});
-  const linked={...context,lessons:[{...context.lessons[0],teachers:['p2'],coverFor:['p0']}]};
+  const linked={...context,canConfigure:true,lessons:[{...context.lessons[0],teachers:['p2'],coverFor:['p0']}]};
   await open(page,moved,linked);
   await expect(page.getByText('Already converted · Cover · Three')).toBeVisible();
   await page.getByRole('combobox').selectOption({label:'Convert cover to a lesson for Three'});
@@ -88,4 +88,53 @@ test('Reassigned native cover preserves the original teacher and warns on export
   expect(lessons.find(r=>r.periods==='1')).toMatchObject({teachers:['p2'],coverFor:['p0']});
   await page.getByRole('button',{name:'Export Classic 4.3 JSON'}).click();
   await expect(page.getByText(/Classic drops original teacher links/)).toBeVisible();
+});
+
+test('Sponsored editors cannot import new custom classes',async({page})=>{
+  await open(page,nativePlan({...context,customClasses:['Band']}));
+  await expect(page.getByRole('alert')).toContainText('Only a plan manager');
+  await expect(page.getByRole('button',{name:'Replace draft'})).toBeDisabled();
+  await expect(page.locator('output')).toBeEmpty();
+});
+
+test('Importing just empty classes keeps current lessons',async({page})=>{
+  await open(page,nativePlan({...context,lessons:[],customClasses:['Band']}),{...context,canConfigure:true});
+  await expect(page.getByText(/only class names/)).toBeVisible();
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  expect(JSON.parse(await page.locator('output').textContent())).toEqual(context.lessons);
+});
+
+test('A regular class cannot silently become a custom class during import',async({page})=>{
+  await open(page,nativePlan(context),{...context,customClasses:['4A'],canConfigure:true});
+  await expect(page.getByRole('alert')).toContainText('regular class');
+  await expect(page.getByRole('button',{name:'Replace draft'})).toBeDisabled();
+});
+
+test('Review displaced periods and missing staff before a partial day can replace the draft',async({page})=>{
+  const file=nativePlan({...context,staff:context.staff.slice(0,1)});
+  await open(page,file,{...context,lessons:[...context.lessons,
+    {id:'extra',teachers:['p1'],className:'5B',subject:'Art',venue:'Studio',periods:'0,3'}]});
+  await expect(page.getByText(/No matching teacher entry in this file for Two/)).toBeVisible();
+  await expect(page.getByText('P0, P3 · Two · Art · 5B · Studio')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Replace draft'})).toBeDisabled();
+  await page.getByRole('button',{name:'Cancel'}).click();
+  await expect(page.locator('output')).toBeEmpty();
+});
+
+test('Group suspension can download V2 recovery and warns before Classic export',async({page})=>{
+  const className='4A,4B · Blue';
+  const lessons=[{...context.lessons[0],className,pit:true},
+    {id:'mat',className,mat:'class',subject:'Assembly',venue:'',periods:'1-2',teachers:[],suspended:true}];
+  await open(page,nativePlan(context),{...context,lessons});
+  await page.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('button',{name:'Download recovery JSON'}).click();
+  await expect(page.getByText(/Only V2 restores group/)).toBeVisible();
+  const event=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download JSON'}).click();
+  const saved=JSON.parse(await readFile(await (await event).path(),'utf8'));
+  expect(restorePlan(saved,context).lessons).toEqual(lessons);
+  await page.getByRole('button',{name:'Export Classic 4.3 JSON'}).click();
+  await expect(page.getByText(/Classic cannot retain suspension markers/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Download Classic JSON'})).toHaveCount(0);
 });

@@ -3,7 +3,7 @@ import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display } from '../public/suite-roster-policy.js';
-import { membership } from '../public/roster-membership.js';
+import { classNames, membership } from '../public/roster-membership.js';
 import { Problem } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 
@@ -129,9 +129,10 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     for (const p of day.staff) if (p.name) names.teacher.add(p.name);
     for (const lesson of day.lessons) {
       if (!operationalLesson(lesson)) continue;
-      const [className,group] = membership(lesson);
-      if (className) names.class.add(className);
-      if (group || className) names.tg.add(group || className);
+      const [,group] = membership(lesson);
+      const linked = classNames(lesson);
+      for (const name of linked) names.class.add(name);
+      for (const name of group ? [group] : linked) names.tg.add(name);
     }
   }
   if (directory) collect(current);
@@ -140,8 +141,8 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     if (all) return days.push({...projection(day,{includeImportStaff}),week});
     if (type!=='teacher') {
       const lessons = day.lessons.filter(lesson=>{
-        const [className,group] = membership(lesson);
-        return (type==='class' ? className : group || className)===name;
+        const [,group] = membership(lesson);
+        return type==='tg' && group ? group===name : classNames(lesson).includes(name);
       });
       // An available date with no matching lessons is a blank row. Hidden
       // dates never reach add() and remain unavailable.

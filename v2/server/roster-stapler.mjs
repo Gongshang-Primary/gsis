@@ -1,5 +1,7 @@
-import {changeClass} from '../public/stapler-classes.js';
-import {classKey} from '../public/roster-membership.js';
+import {currentAbsences} from './stapler-absences.mjs';
+import {weeklyLoad} from './stapler-workload.mjs';
+import {changeClass,validClasses} from '../public/stapler-classes.js';
+import {classKeys,classNames,validMembership} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
@@ -128,7 +130,8 @@ function validated(date,staff,rows) {
       Array.isArray(r.teachers) && r.teachers.length<=staff.length && new Set(r.teachers).size===r.teachers.length,
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
-    const group=classKey(r);
+    check(validMembership(r),'Check class membership. Use distinct classes, at most one group and one class per recess.');
+    const groups=classKeys(r),group=groups[0];
     const {coverFor}=r;
     if (coverFor!==undefined)
       check(!r.mat && !r.recess && Array.isArray(coverFor) && coverFor.length===r.teachers.length &&
@@ -137,11 +140,11 @@ function validated(date,staff,rows) {
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods);
       check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
-        group && !recessClasses.has(group) && r.subject==='Recess' && original.length===slots.length &&
+        groups.length===1 && !recessClasses.has(group) && r.subject==='Recess' && original.length===slots.length &&
         [original,slots].every(block=>block.at(-1)-block[0]+1===block.length),'Check the recess class and periods.');
       recessClasses.add(group);
     }
-    if (group && !r.pit && !r.suspended) for (const p of slots) {
+    if (!r.pit && !r.suspended) for (const group of groups) for (const p of slots) {
       const key=group+':'+p;
       check(!occupied.has(key) || (!occupied.get(key) && !r.recess),'Recess overlaps another card for this class at P'+p+'.');
       occupied.set(key,!!r.recess);
@@ -186,9 +189,10 @@ function requireLock(lock,user,command) {
 function previewSetup(current,selected,manager) {
   const staffChanged=!same(current.staff,selected.staff) || !same(current.members,selected.members);
   const timesChanged=!same(current.starts,selected.starts);
-  const classChange=!same(current.customClasses || [],selected.customClasses || []);
+  const classChange=!same(current.customClasses || [],selected.customClasses || []) ||
+    !same(current.emptyClasses || [],selected.emptyClasses || []);
   return {staff:selected.staff,starts:selected.starts ?? null,staffChanged,timesChanged,
-    ...(classChange ? {customClasses:selected.customClasses || []} : {}),
+    ...(classChange ? {customClasses:selected.customClasses || [],emptyClasses:selected.emptyClasses || []} : {}),
     canRestore:manager || !(staffChanged || timesChanged || classChange)};
 }
 // Retain all snapshots. No confirmation crosses a deletion, move or reset.
@@ -330,6 +334,7 @@ function independentPlan(sql,date,plan) {
   });
   if (plan.starts) snapshot.starts=plan.starts;
   if (plan.customClasses) snapshot.customClasses=plan.customClasses;
+  if (plan.emptyClasses) snapshot.emptyClasses=plan.emptyClasses;
   for (const guest of plan.members.filter(m=>m.guest)) {
     const entry=snapshot.members.find(m=>m.id===guest.id);
     entry.guest=true;
@@ -492,6 +497,12 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
   let plan=state.version ? read(sql,date,state.version) : initial;
+  if (action==='absences') {
+    check(rights.canApply,'Only a manager for this date may check absences.',403);
+    check(initial && body.version===state.version,'Refresh the plan before checking absences.',409);
+    try { return currentAbsences(sql,date,revision,state.version,now,plan,day); }
+    catch { throw new Problem('Current absences are unavailable. Retry the check.',503); }
+  }
   if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,day,rights.canApply);
   let lock=held(sql,date,now);
   let name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
@@ -560,12 +571,28 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           else check(setup.canRestore,'Only plan managers may restore different staff or period times.',403);
         }
         const lessons=validated(date,selected.staff,target || confirm ? selected.lessons : body.lessons);
+        // Import only validated class names in the same revision as the
+        // reviewed lessons. Never accept replacement staff or settings.
+        let imported;
+        if (body.classImport!==undefined) {
+          check(rights.canApply && ['save','validate'].includes(action),'Only plan managers may import class setup.',403);
+          const {customClasses,emptyClasses}=body.classImport || {};
+          check(validClasses(customClasses) && validClasses(emptyClasses,1000) &&
+            validClasses([...customClasses,...emptyClasses],1000),'Check imported class names.');
+          check((selected.customClasses || []).every(name=>customClasses.includes(name)) &&
+            (selected.emptyClasses || []).every(name=>emptyClasses.includes(name)),
+            'Class import cannot remove existing classes. Refresh the plan before importing.');
+          const catalogue=[...new Set([...customClasses,...emptyClasses,...lessons.flatMap(classNames)])];
+          check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
+          imported={...selected,customClasses,emptyClasses};
+          output.previewSetup=previewSetup(selected,imported,true);
+        }
         if (action==='preview' || action==='validate') {
           output.preview=lessons;
           output.validated=true;
         } else {
           if (confirm) check(lessons.some(operationalLesson),'Save at least one lesson before confirming.');
-          plan={...selected,lessons};
+          plan={...(imported || selected),lessons};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
           state=current(sql,date);
         }
@@ -581,12 +608,22 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     const operational=day ? source(sql,date,day,false,plan.members) : {lessons:[],staff:[]};
     output.operational=operational.lessons;
     output.operationalStaff=operational.staff;
+    // An unavailable reporting source must not discard a planning edit.
+    try { output.currentAbsences=currentAbsences(sql,date,revision,state.version,now,plan,day); }
+    catch { output.currentAbsences=null; }
+    if (initial) {
+      try { output.weeklyLoad=weeklyLoad(sql,user,date,data,plan); }
+      catch { output.weeklyLoad={date,reason:'Check the imported timetable and published Deploy settings.'}; }
+    }
     output.blocked=blocked(sql,data,date,now) || setupIssue(sql,plan);
   }
+  if (initial && state.version>=0)
+    output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
     ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
+    ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
     ...(plan.starts ? {starts:plan.starts} : {}),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });

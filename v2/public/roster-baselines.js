@@ -1,4 +1,4 @@
-import { membership } from './roster-membership.js';
+import { classNames, membership } from './roster-membership.js';
 import { baselineDates } from './roster-import.js';
 import { el, modal, button } from './ui.js';
 const add = (date,n) => new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
@@ -282,9 +282,8 @@ export async function showWeeks(host,days,starts) {
         for (const p of day.staff) names.add(p.name);
       } else {
         for (const lesson of day.lessons) {
-          const [cls,tg]=membership(lesson);
-          const key=type==='class'?cls:tg || cls;
-          if (key) names.add(key);
+          const [,tg]=membership(lesson);
+          for (const key of type==='tg' && tg ? [tg] : classNames(lesson)) names.add(key);
         }
       }
     }

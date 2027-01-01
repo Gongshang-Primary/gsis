@@ -68,6 +68,7 @@ export async function staplerTemplate() {
                 'setupRosterFolder',
                 'uploadRosterReport',
                 'pickAllocationFolder',
+                'pickOpeningCsv',
                 'uploadAllocationLog',
                 'connectDrive',
                 'hasDrive',

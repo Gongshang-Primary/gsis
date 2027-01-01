@@ -64,3 +64,30 @@ export function rosterHealth(sql,user,revision,now=Date.now()) {
   }]));
   return {revision, checked:now, next:Number.isFinite(next) ? next : null, target, timetable, ...size, receipts, slots};
 }
+
+// The slot is the scheduler's idempotency key. Keep the original row in
+// place. A monthly view gives administrators access without risking replay.
+export function schedulerArchive(sql,user,body,now=Date.now()) {
+  administrator(user);
+  const {month,before}=body;
+  if (month!==undefined && (typeof month!=='string' || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)))
+    throw new Problem('Choose an archive month.');
+  if (before!==undefined && (!month || !Number.isSafeInteger(before))) throw new Problem('Check the previous page.');
+  const cutoff=now-30*86400000;
+  const exists=[...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_slots'")].length;
+  if (!month) {
+    const months=exists ? [...sql.exec(`SELECT strftime('%Y-%m',slot/1000,'unixepoch','+8 hours') AS month,
+      count(*) AS total FROM roster_slots WHERE slot<? GROUP BY month ORDER BY month DESC`,cutoff)] : [];
+    return {cutoff,months};
+  }
+  const start=Date.parse(month+'-01T00:00:00+08:00');
+  const end=new Date(month+'-01T00:00:00Z');
+  end.setUTCMonth(end.getUTCMonth()+1);
+  const limit=Math.min(end.getTime()-8*3600000,cutoff);
+  if (before!==undefined && (before<start || before>limit)) throw new Problem('Check the previous page.');
+  const rows=exists ? [...sql.exec(`SELECT slot,target,outcome FROM roster_slots WHERE slot>=? AND slot<?
+    ORDER BY slot DESC LIMIT 51`,start,before??limit)] : [];
+  const more=rows.length>50;
+  if (more) rows.pop();
+  return {month,rows,next:more?rows.at(-1).slot:null};
+}

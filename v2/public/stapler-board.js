@@ -1,5 +1,5 @@
 import {changeTeam} from './stapler-review.js';
-import {classKey,membership} from './roster-membership.js';
+import {classKey,membership,classNames,classKeys,sharesClass} from './roster-membership.js';
 import {periods} from './suite-roster-policy.js';
 import {periodTime} from './roster-period-time.js';
 
@@ -35,14 +35,19 @@ export function moveCard(rows,card,from,teacher,target) {
       patch.teachers=card.teachers.map(id=>id===(teacher || card.teachers[0]) ? target.key : id);
       if (!teacher && card.teachers.includes(target.key)) patch.teachers=card.teachers;
       if (new Set(patch.teachers).size!==card.teachers.length) throw Error('That teacher is already on this card.');
-    } else patch.className=target.key;
+    } else {
+      const classes=classNames(card), group=membership(card)[1];
+      if (classes.length>1 && !classes.includes(target.key))
+        throw Error('Edit the shared lesson to change its class list.');
+      patch.className=classes.includes(target.key) ? card.className : [target.key,group].filter(Boolean).join(' · ');
+    }
     const next={...card,...patch};
     if (placed(next)) for (const row of rows) {
       if (!placed(row) || !periods(row.periods).some(n=>dest.includes(n) && (row!==card || !slots.includes(n)))) continue;
       if (shares(row,next)) throw Error('A teacher already has a lesson at that time.');
-      if (row.recess && classKey(row)===classKey(next)) throw Error('This class has recess at that time.');
+      if (row.recess && sharesClass(row,next)) throw Error('This class has recess at that time.');
     }
-    if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===target.key)) return rows;
+    if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===patch.className)) return rows;
   }
   const applyTeam=piece=>patch.teachers && card.coverFor ?
     {...changeTeam(card,piece.teachers),periods:piece.periods,pit:piece.pit,id:piece.id} : piece;
@@ -50,18 +55,20 @@ export function moveCard(rows,card,from,teacher,target) {
   return rows.flatMap(r=>r===card ? split(r,slots,patch).map(applyTeam) : [r]);
 }
 
+export function freePeriods(rows,template,slots) {
+  return slots.filter(n=>!rows.some(r=>!r.pit && (shares(r,template) ||
+    (template.className && sharesClass(r,template))) && periods(r.periods).includes(n)));
+}
 export function fillEmpty(rows,template,slots) {
-  const free=slots.filter(n=>!rows.some(r=>placed(r) && (shares(r,template) ||
-    (template.className && classKey(r)===classKey(template))) && periods(r.periods).includes(n)));
+  const free=freePeriods(rows,template,slots);
   if (!free.length) throw Error('No free periods match this selection.');
   return [...rows,...free.map(n=>({...template,id:uid(),periods:String(n)}))];
 }
 function clearRecessSlots(rows,markers) {
   return rows.flatMap(row=>{
     if (row.recess || !placed(row)) return [row];
-    const block=markers.find(m=>classKey(m)===classKey(row));
-    if (!block) return [row];
-    const overlap=periods(row.periods).filter(n=>periods(block.periods).includes(n));
+    const blocked=markers.filter(m=>sharesClass(m,row)).flatMap(m=>periods(m.periods));
+    const overlap=periods(row.periods).filter(n=>blocked.includes(n));
     return overlap.length ? split(row,overlap,{pit:true}) : [row];
   });
 }
@@ -102,9 +109,10 @@ export function moveRecess(rows,card,target,cohort,starts) {
     if (duration(added)!==duration(removed)) throw Error('Recess needs matching period lengths.');
     const moved=new Set();
     rows=rows.flatMap(row=>{
-      if (!placed(row) || !group.has(classKey(row))) return [row];
+      if (!placed(row) || !classKeys(row).some(c=>group.has(c))) return [row];
       if (row.recess) return [{...row,periods:original.map((_,i)=>n+step+i).join(',')}];
       if (!periods(row.periods).includes(added)) return [row];
+      if (classKeys(row).some(c=>!group.has(c))) return split(row,[added],{pit:true});
       const result=split(row,[added],{periods:String(removed)});
       moved.add(result.at(-1));
       return result;

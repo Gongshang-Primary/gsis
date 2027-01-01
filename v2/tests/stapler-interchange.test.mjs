@@ -108,6 +108,9 @@ test('V2 offline reads only the chosen date, resolves exact names and validates 
   assert.equal(result.relief[0].cover,'p1');
   assert.deepEqual(review.resolveRelief(result,['p2'],staff).find(r=>r.periods==='1').teachers,['p2']);
   assert.throws(()=>restorePlan(file,{...context,date:'2027-01-06'}),/date/);
+  const ambiguous=copy(file);
+  ambiguous.data.days[date].lessons[0].className='Band, 4A';
+  assert.throws(()=>restorePlan(ambiguous,context),/ambiguous class/);
   day.assignments[0].demandId='stale';
   assert.throws(()=>restorePlan(file,context),/match/);
 });
@@ -199,4 +202,138 @@ test('V2 cover links retain team order and isolated aliases through recovery, in
   assert.throws(()=>restorePlan(file,context),/cover/i);
   file.tiles[0].v2CoverFor='v2:99';
   assert.throws(()=>restorePlan(file,context),/cover/i);
+});
+
+test('Real legacy recovery keeps all class memberships, groups, ad hoc flags and empty classes',async()=>{
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  const {changeClass}=await import('../public/stapler-classes.js');
+  const {placeRecess,moveCard}=await import('../public/stapler-board.js');
+  const periods=starts.map((_,period)=>({period,startMinutes:420+30*period,endMinutes:450+30*period}));
+  let plan=legacy.createStandalone({date,periods,endOfDayMinutes:930});
+  for (const cmd of [{type:'addTeacher',teacher:{staffId:'a',name:'One'}},
+    ...['4A','Band','Empty'].map(name=>({type:'addClass',class:{id:name,name}})),
+    {type:'addTile',tile:{teacherId:'a',classIds:['4A','Band'],group:'Blue',subject:'Music',venue:'Hall'}}])
+    plan=legacy.apply(plan,cmd);
+  plan=legacy.apply(plan,{type:'move',tileId:plan.tiles[0].id,period:2});
+  const result=restorePlan({schema:2,date,plan:copy(plan)},context);
+  assert.deepEqual(result.customClasses,['4A','Band','Empty']);
+  const card=result.lessons[0];
+  assert.equal(card.className,'4A, Band · Blue');
+  for (const name of ['4A','Band']) {
+    assert.equal(suspendCards(result.lessons,'class',name,2,2,'Assembly')[0].pit,true);
+    assert.equal(placeRecess(result.lessons,[name],2,2)[0].pit,true);
+    assert.equal(moveCard(result.lessons,card,2,null,{axis:'class',key:name,period:4})[0].className,card.className);
+  }
+  assert.equal(changeClass(result,{action:'delete',name:'Band'}).lessons[0].className,'4A · Blue');
+  assert.equal(changeClass(result,{action:'rename',name:'Band',next:'Choir'}).lessons[0].className,'4A, Choir · Blue');
+  const file=nativePlan({...context,...result});
+  legacy.validate(copy(file));
+  assert.deepEqual(file.classes.map(c=>[c.name,c.adhoc]),[['4A',true],['Band',true],['Empty',true]]);
+  assert.deepEqual(file.tiles[0].classIds,file.classes.slice(0,2).map(c=>c.id));
+  assert.equal(file.tiles[0].group,'Blue');
+  assert.deepEqual(restorePlan(copy(file),context).lessons,result.lessons);
+  const ordinary=copy(plan);
+  ordinary.classes[2].adhoc=false;
+  const restored=restorePlan(ordinary,context);
+  assert.deepEqual(restored.emptyClasses,['Empty']);
+  assert.equal(nativePlan({...context,...restored}).baseline.classes[0].name,'Empty');
+  for (const name of ['4A, 4B','4A · Band','P4A']) {
+    const invalid=copy(plan);
+    invalid.classes[1].name=name;
+    assert.throws(()=>restorePlan(invalid,context),/class/i);
+  }
+});
+
+test('Empty class-only legacy plans retain classes and require native recovery',()=>{
+  const input={...context,customClasses:['Band'],emptyClasses:['5A'],lessons:[]};
+  const file=nativePlan(input);
+  legacy.validate(copy(file));
+  const result=restorePlan(file,context);
+  assert.deepEqual(result.customClasses,input.customClasses);
+  assert.deepEqual(result.emptyClasses,input.emptyClasses);
+  assert.deepEqual(result.lessons,[]);
+  assert.throws(()=>classicPlan(input),/at least one lesson/);
+});
+
+test('Workbook teacher mats require a unique staff match even on a day with no cards for that teacher',()=>{
+  const file=classicPlan(context);
+  delete file.dayFormat;
+  delete file.teachers;
+  delete file.v2Groups;
+  file.workbookBase64='opaque';
+  file.tiles.push({...file.tiles[0],id:'other',teacher:'Two',day:'Tuesday'});
+  file.teacherSuspensions=[{teacher:'Two',from:1,to:2}];
+  const restored=restoreClassic(file,context);
+  assert.deepEqual(restored.lessons.find(row=>row.mat==='teacher').teachers,['p1']);
+  assert.throws(()=>restoreClassic(file,{...context,staff:[staff[0]]}),/unique/);
+  file.customClasses=['Guitar, Red'];
+  assert.throws(()=>restoreClassic(file,context),/commas/);
+});
+
+test('Only separators in the Classic class list create memberships',async()=>{
+  const {classNames,matchesClass}=await import('../public/roster-membership.js');
+  const card={...lesson,className:'4A, Band · Blue, Green'};
+  const input={...context,lessons:[card],customClasses:['Band','Empty']};
+  const file=classicPlan(input);
+  assert.equal(file.tiles[0].className,'4A, Band');
+  assert.equal(file.tiles[0].group,'Blue, Green');
+  const result=restoreClassic(file,context);
+  assert.deepEqual(result.lessons,[card]);
+  assert.deepEqual(result.customClasses,input.customClasses);
+  assert.deepEqual(classNames(card),['4A','Band']);
+  assert.ok(matchesClass(card,'Band'));
+  assert.ok(matchesClass(card,card.className));
+  assert.equal(matchesClass(card,'Green'),false);
+  assert.equal(matchesClass(lesson,'4A, Band'),false);
+  assert.throws(()=>nativePlan({...context,lessons:[{...card,className:'Band · Red · Blue'}]}),/memberships/);
+});
+
+test('Group mats restore only their exact class list, group and periods. Comma spacing survives JSON.',async()=>{
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  for (const className of ['4A · Blue','4A, 4B · Blue','4A,4B · Blue','4A,4B']) {
+    const card={...lesson,className};
+    const other={...lesson,id:'red',className:'4A · Red',teachers:['p1']};
+    const lessons=suspendCards([card,other],'class',className,1,2,'Assembly');
+    assert.ok(lessons[0].pit);
+    assert.equal(lessons[1].pit,undefined);
+    const plan=nativePlan({...context,lessons});
+    legacy.validate(copy(plan));
+    assert.equal(plan.mats.length,0);
+    assert.equal(plan.v2Mats.length,1);
+    const result=restorePlan(copy(plan),context);
+    assert.deepEqual(result.lessons,lessons);
+    assert.match(result.warnings.join(' '),/V2 only/);
+    assert.throws(()=>classicPlan({...context,lessons}),/suspension markers/);
+    assert.deepEqual(restoreClassic(copy(classicPlan({...context,lessons:[card]})),context).lessons,[card]);
+    const corrupted=copy(plan);
+    corrupted.v2Mats[0].classIds=['invalid'];
+    assert.throws(()=>restorePlan(corrupted,context),/marker/);
+    if (className==='4A,4B') {
+      const changed=copy(plan);
+      changed.v2Groups[0].className='4A,4C';
+      assert.throws(()=>restorePlan(changed,context),/changed/);
+    }
+  }
+});
+
+test('V2 recovery remains available when legacy aliases collide, without exporting account data',async()=>{
+  const {recoveryPlan}=await import('../public/roster-stapler-native.js');
+  const lessons=[lesson,{...lesson,id:'p',className:'P4A',periods:'3',coverFor:['p1']}];
+  const options={...context,lessons,staff:staff.map(t=>({...t,email:'private@example.org'}))};
+  const {plan,reason}=recoveryPlan(options);
+  assert.match(reason,/aliases/);
+  assert.equal(plan.format,'gsis-stapler/recovery/1');
+  assert.doesNotMatch(JSON.stringify(plan),/private|"p[012]"/);
+  assert.deepEqual(restorePlan(copy(plan),{...context,staff:[...staff].reverse()}).lessons,lessons);
+  assert.throws(()=>restorePlan(plan,{...context,date:'2027-01-05'}),/date/);
+  assert.throws(()=>restorePlan(plan,{...context,staff:staff.slice(1)}),/unique/);
+  for (const patch of [{subject:'Absent — Medical'}, {note:'leave'}, {teachers:[-1]}, {suspended:'never'}, {mat:'class'}]) {
+    const altered=copy(plan);
+    Object.assign(altered.lessons[0],patch);
+    assert.throws(()=>restorePlan(altered,context));
+    assert.throws(()=>recoveryPlan({...options,lessons:[{...lesson,...patch}]}));
+  }
+  const interleaved=[{mat:'class',id:'mat',className:'4A · Blue',teachers:[],suspended:true,subject:'Event',periods:'1-2'},lesson];
+  assert.deepEqual(restorePlan(copy(recoveryPlan({...context,lessons:interleaved}).plan),context).lessons,interleaved);
+  assert.equal(recoveryPlan(context).plan.schema,1);
 });

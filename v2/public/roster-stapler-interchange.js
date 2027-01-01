@@ -1,8 +1,42 @@
+import {validClasses} from './stapler-classes.js';
+import {classNames} from './roster-membership.js';
 import { el, button } from './ui.js';
-import { nativePlan, restorePlan } from './roster-stapler-native.js';
+import { recoveryPlan, restorePlan } from './roster-stapler-native.js';
 import { classicPlan, restoreClassic } from './roster-stapler-classic.js';
 import { resolveRelief } from './roster-stapler-relief.js';
 import { periods } from './suite-roster-policy.js';
+
+// Include every displaced period, including unplaced cards and blocks.
+// Grouping and row identifiers can change on an otherwise identical import.
+function reviewDisplaced(host,current,incoming,names,represented) {
+  const counts=new Map();
+  function keys(row) {
+    const slots=periods(row.periods);
+    return (slots.length ? slots : [null]).map(n=>[n,JSON.stringify([n,row.subject,row.className,
+      row.venue||'',row.teachers,row.coverFor,!!row.suspended,!!row.pit,!!row.recess,row.mat])]);
+  }
+  for (const row of incoming) for (const [,key] of keys(row)) counts.set(key,(counts.get(key)||0)+1);
+  const list=el('ul'), missing=new Set(), known=new Set(represented);
+  for (const row of current) {
+    const absent=[];
+    for (const [n,key] of keys(row)) {
+      if (counts.get(key)) counts.set(key,counts.get(key)-1);
+      else absent.push(n===null?'No period':'P'+n);
+    }
+    if (!absent.length) continue;
+    for (const id of row.teachers) if (represented && !known.has(id)) missing.add(names.get(id));
+    list.append(el('li',[row.pit?'Card Pit':row.mat?'Suspension':row.recess?'Recess':'',
+      absent.join(', '),row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue]
+      .filter(Boolean).join(' · ')));
+  }
+  if (!list.childElementCount) return;
+  const review=el('details');
+  review.open=true;
+  review.append(el('summary','Current cards that change or disappear · '+list.childElementCount),list);
+  if (missing.size) host.append(el('p','No matching teacher entry in this file for '+[...missing].join(', ')+
+    '. Replacing the draft will remove their current cards. Check the source before continuing.','ops-warning'));
+  host.append(review);
+}
 
 function reviewRelief(host,candidate,names,update) {
   const choices=new Array(candidate.relief.length);
@@ -58,17 +92,28 @@ export function interchange(tools,options) {
     const d=dialog('Download recovery JSON');
     d.add(el('p','Save '+date+' with teacher names and lessons. Store this file securely. It contains no approval, access requests or relief assignments.'),
       el('p','Older STAPLER planners show team lessons as separate teacher cards and suspended lessons in the Card Pit. Individual recess defaults and ad hoc class recesses may only appear in V2. Staff identifiers are local to the file. Verify teacher links before using the old planner.'));
+    if (lessons.some(l=>l.mat))
+      d.add(el('p','Only V2 restores group, shared class and nonconsecutive suspension markers. Earlier versions omit these markers.','ops-warning'));
     if (lessons.some(l=>l.coverFor))
       d.add(el('p','This file includes original teacher links for converted cover. Only V2 restores these links.','ops-warning'));
-    d.submit('Download JSON',()=>{
-      save(nativePlan(options),'GSiS_Stapler_Recovery_'+date+'.json',1900000);
-    });
+    try {
+      const {plan,reason}=recoveryPlan(options);
+      if (reason) d.add(el('p','V2 recovery only. '+reason+' This backup keeps the original V2 cards. Older planners cannot open it.','ops-warning'));
+      d.submit('Download JSON',()=>save(plan,'GSiS_Stapler_Recovery_'+date+'.json',8*1024*1024));
+    } catch (error) { d.error.textContent=error.message; }
     d.show();
   }));
   tools.append(button('Export Classic 4.3 JSON',()=>{
     const d=dialog('Export Classic 4.3 JSON');
     d.add(el('p','Open this file in the GSiS Classic 4.3 download. It contains one weekday and teacher names. It excludes the source workbook and all relief records. Store it securely.'),
       el('p','Classic reads Class · Group as separate fields and shows suspended lessons in the Card Pit. Saving again in Classic splits team lessons into separate cards and removes V2 suspension flags. Keep the recovery JSON to retain the original groups and flags.'));
+    if (lessons.some(l=>l.mat || l.recess)) {
+      d.add(el('p','Classic cannot retain suspension markers or recess. Download recovery JSON to keep this plan.','ops-warning'));
+      d.show();
+      return;
+    }
+    if (options.emptyClasses?.length)
+      d.add(el('p','Classic drops empty regular classes. Download recovery JSON to keep them.','ops-warning'));
     if (lessons.some(l=>l.coverFor))
       d.add(el('p','Classic drops original teacher links for converted cover. Download recovery JSON to keep them.','ops-warning'));
     d.submit('Download Classic JSON',()=>{
@@ -90,12 +135,13 @@ export function interchange(tools,options) {
     confirm.append(agree,' Replace my current draft with the reviewed lessons and accept the listed differences.');
     d.add(preview,confirm);
     d.submit('Replace draft',()=>{
-      if (!result || !agree.checked || !isCurrent() || !edit(result.lessons))
+      if (!result || !agree.checked || !isCurrent() || !edit(result.lessons,result.classImport))
         throw Error('The plan is no longer current. Reopen it and review the file again.');
     });
     const submit=d.actions.lastElementChild;
     let ticket=0, result;
     submit.disabled=agree.disabled=true;
+    agree.onchange=()=>{submit.disabled=!result || !agree.checked;};
     input.onchange=async()=>{
       const pending=++ticket, file=input.files[0];
       result=null;
@@ -118,6 +164,32 @@ export function interchange(tools,options) {
           const restore=classic ? restoreClassic : restorePlan;
           const candidate=restore(payload,{...options,separateCards});
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
+          const incomingNames=new Set(candidate.lessons.flatMap(classNames));
+          if (!candidate.lessons.length) {
+            candidate.lessons=lessons;
+            preview.append(el('p','This file contains only class names. Your existing lessons will stay in the draft.','ops-warning'));
+          }
+          let classImport;
+          if (candidate.customClasses || candidate.emptyClasses || options.customClasses?.length || options.emptyClasses?.length) {
+            const current={customClasses:options.customClasses || [],emptyClasses:options.emptyClasses || []};
+            if (payload.format!=='gsis-stapler/2' && current.customClasses.some(name=>
+              incomingNames.has(name) && !candidate.customClasses?.includes(name)))
+              throw Error('A regular class in this file is a custom class here. Review the class list before importing.');
+            const customClasses=[...new Set([...current.customClasses,...(candidate.customClasses || [])])];
+            const emptyClasses=[...new Set([...current.emptyClasses,...(candidate.emptyClasses || [])])];
+            const all=[...new Set([...customClasses,...emptyClasses,...candidate.lessons.flatMap(classNames)])];
+            const changed=JSON.stringify(current)!==JSON.stringify({customClasses,emptyClasses});
+            if ((changed || payload.format!=='gsis-stapler/recovery/1') &&
+                (!validClasses(customClasses) || !validClasses([...customClasses,...emptyClasses],1000) || !validClasses(all,1000)))
+              throw Error('Imported class names conflict with this plan. Check aliases and custom classes first.');
+            preview.append(el('p','Custom classes · '+(customClasses.join(', ') || 'None')),
+              el('p','Additional class rows · '+(emptyClasses.join(', ') || 'None')));
+            if (changed) {
+              if (!options.canConfigure) throw Error('Only a plan manager can import a changed class list.');
+              classImport={customClasses,emptyClasses};
+              preview.append(el('p','Saving this draft also adds the new class names to this plan.','ops-warning'));
+            }
+          }
           const names=new Map(options.staff.map(p=>[p.id,p.name]));
           const incoming=el('section');
           function update(choices) {
@@ -139,9 +211,10 @@ export function interchange(tools,options) {
                 row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue,
                 row.coverFor && 'Original team · '+row.coverFor.map(id=>names.get(id)).join(', '),
               ].filter(Boolean).join(' · ')));
+              reviewDisplaced(incoming,lessons,rows,names,candidate.represented);
               incoming.append(details);
-              result={lessons:rows};
-              agree.disabled=submit.disabled=false;
+              result={lessons:rows,classImport};
+              agree.disabled=false;
             } catch(error) { d.error.textContent=error.message; }
           }
           if (candidate.relief) reviewRelief(preview,candidate,names,update);

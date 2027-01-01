@@ -11,7 +11,7 @@ import { lessonDetails, combinationDetails } from '../public/roster-arrangements
 
 const empty = message => ({name:'', lessons:[], colleagues:[], message});
 
-export function arrangementPreview(sql,user,{date,email,periods:requested}) {
+export function arrangementPreview(sql,user,{date,email,periods:requested,reportId}) {
   if (typeof date!=='string' || !/^20\d\d-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0,10)!==date || typeof email!=='string' ||
       !/^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/i.test(email) ||
@@ -21,6 +21,14 @@ export function arrangementPreview(sql,user,{date,email,periods:requested}) {
   const data=confirmationDay(sql,date)?.data ?? readRoster(sql);
   if (user.email!==email && !['admin','power'].includes(user.role) && !data.onDuty?.[date]?.includes(user.email))
     throw new Problem('You cannot review this report.',403);
+  const saved = reportId !== undefined;
+  if (saved) {
+    const report = data.absenceCalendar?.find(r => r.id === reportId && r.date === date && r.email === email);
+    if (!report || report.reliefRequired === false || !report.periods?.length ||
+        JSON.stringify(report.periods) !== JSON.stringify(requested))
+      throw new Problem('This report changed. Refresh before editing instructions.',409);
+  }
+  const locked = 'These periods are unavailable or already confirmed. Use Lesson cover for confirmed relief.';
   const day=data.days?.[date];
   if (!day?.lessons?.length || day.schoolDay===false) return empty('No active timetable for this date.');
   const profiles=contacts(sql);
@@ -31,8 +39,10 @@ export function arrangementPreview(sql,user,{date,email,periods:requested}) {
   try {
     preview=previewRelief({date,email,periods:requested},day,directory,starts);
   } catch {
-    return empty('No eligible lessons. Check the teacher, date and selected periods.');
+    return empty(saved ? locked : 'No eligible lessons. Check the teacher, date and selected periods.');
   }
+  if (saved && (preview.selected.length !== requested.length || data.visibility?.[date] ||
+      data.exchange?.proposals?.some(p => p.date === date && p.reportId === reportId))) return empty(locked);
   if (!preview.lessons.length) return empty('No lessons need relief for these periods.');
   const lessons=preview.lessons.map(d=>({id:d.lessonId,period:d.period,subject:d.subject,className:d.classId,venue:d.venueId || ''}));
   const state=schedule(project(preview.draft));

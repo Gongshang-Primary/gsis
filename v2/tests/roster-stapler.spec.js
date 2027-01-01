@@ -661,3 +661,142 @@ test('An empty custom class can receive a card, change name and return its card 
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Import a legacy class list, suspend one member of a shared lesson and reopen the saved draft',async({page})=>{
+  const {default:legacy}=await import('../../shared/roster-stapler.js');
+  const periods=Array.from({length:17},(_,period)=>({period,startMinutes:420+30*period,endMinutes:450+30*period}));
+  let plan=legacy.createStandalone({date,periods,endOfDayMinutes:930});
+  for (const command of [{type:'addTeacher',teacher:{staffId:'a',name:'Alex'}},
+    ...['4A','Band','Empty'].map(name=>({type:'addClass',class:{id:name,name}})),
+    {type:'addTile',tile:{teacherId:'a',classIds:['4A','Band'],group:'Blue',subject:'Music',venue:'Hall'}}])
+    plan=legacy.apply(plan,command);
+  plan=legacy.apply(plan,{type:'move',tileId:plan.tiles[0].id,period:2});
+  const model=school();
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await page.getByText('Files',{exact:true}).click();
+    await editor.click('Import JSON');
+    const dialog=page.getByRole('dialog');
+    const buffer=Buffer.from(JSON.stringify({schema:2,date,plan}));
+    await dialog.getByLabel('Recovery JSON').setInputFiles({name:'plan.json',mimeType:'application/json',buffer});
+    await expect(dialog).toContainText('Custom classes · 4A, Band, Empty');
+    await dialog.getByRole('checkbox').check();
+    await editor.accept('Replace draft');
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const cell=name=>classes.getByRole('cell',{name:name+' P2',exact:true});
+    for (const name of ['4A','Band']) await expect(cell(name)).toContainText('Blue');
+    await expect(cell('Empty')).toBeVisible();
+    await editor.click('Undo');
+    await expect(cell('Empty')).toHaveCount(0);
+    await editor.click('Redo');
+    await editor.click('Manage recess');
+    await expect(dialog.getByLabel('Empty')).toBeVisible();
+    await editor.accept('Cancel');
+    await editor.click('Suspend teacher or class');
+    await dialog.getByLabel('Target').selectOption('class');
+    await expect(dialog.getByLabel('Name').locator('option',{hasText:'Empty'})).toHaveCount(1);
+    await dialog.getByLabel('Name').selectOption('4A');
+    await dialog.getByLabel('From period').selectOption('2');
+    await dialog.getByLabel('Through period').selectOption('2');
+    await dialog.getByLabel('Reason').fill('Assembly');
+    await editor.accept('Suspend in draft');
+    await expect(cell('4A')).toContainText('Assembly');
+    await expect(cell('Band')).not.toContainText('Music');
+    await expect(page.locator('.stapler-bin')).toContainText('4A, Band · Blue');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    await editor.click('Refresh plan');
+    await editor.click('Both');
+    await expect(cell('Empty')).toBeVisible();
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.customClasses).toEqual(['4A','Band','Empty']);
+    expect(saved.lessons.find(l=>l.pit).className).toBe('4A, Band · Blue');
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Both grids mark original periods without creating active cards or changing the duty day',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const c=(type,name)=>page.getByRole('table',{name:type+' timetable'}).getByRole('cell',{name,exact:true});
+    await c('Teachers','Alex P0').getByRole('button').click();
+    await c('Teachers','Beta P1').click();
+    await editor.click('Compare day timetable');
+    for (const original of [c('Teachers','Alex P0'),c('Classes','4A P0')]) {
+      await expect(original).toContainText('Was · Math');
+      await expect(original.getByRole('button')).toHaveCount(0);
+    }
+    await expect(c('Classes','4A P1')).toContainText('Beta');
+    await editor.click('Expand grids');
+    await editor.click('Compare day timetable');
+    await expect(page.locator('.stapler-original')).toHaveCount(0);
+    await expect(page.getByRole('dialog',{name:'Expanded timetables'})).toBeVisible();
+    await editor.click('Return to plan');
+    await editor.click('Undo');
+    await editor.click('Compare day timetable');
+    await expect(page.getByText('No earlier periods replaced.')).toBeVisible();
+    expect(model.read().days[date].lessons[0].teachers).toEqual(['private_Alex']);
+  } finally { model.db.close(); }
+});
+
+test('edit selected periods, preview the count and undo as a single action',async({page})=>{
+  const model=school([{id:'range',teachers:['private_Alex'],className:'4A · Blue',subject:'Art',venue:'Lab',periods:'2-4'}]);
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await editor.click('Edit multiple cards');
+    const d=page.getByRole('dialog');
+    await d.getByLabel('Class / TG',{exact:true}).selectOption('4A');
+    await d.getByLabel('Period',{exact:true}).selectOption('several');
+    await d.getByLabel('Selected periods').fill('2,4');
+    await d.getByLabel('Action',{exact:true}).selectOption('update');
+    await d.getByLabel('New group').fill('Red');
+    await expect(d.getByRole('status')).toContainText('2 changed · 0 created');
+    await editor.accept('Update draft');
+    const cell=p=>page.getByRole('table',{name:'Classes timetable'}).getByRole('cell',{name:'4A P'+p,exact:true});
+    for (const p of [2,4]) await expect(cell(p)).toContainText('Red · Lab');
+    await expect(cell(3)).toContainText('Blue · Lab');
+    await editor.click('Undo');
+    for (const p of [2,3,4]) await expect(cell(p)).toContainText('Blue · Lab');
+    expect(model.read().days[date].lessons[1].periods).toBe('2-4');
+  } finally { model.db.close(); }
+});
+
+test('phone planner keeps the grid within reach and secondary controls accessible',async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    await expect(teachers).toBeVisible();
+    expect(await teachers.evaluate(t=>t.getBoundingClientRect().top+window.scrollY)).toBeLessThan(700);
+    for (const [menu,control] of [['Edit cards','Edit multiple cards'],['Grid and absences','Refresh absences'],
+        ['Plan tools','Refresh plan']]) {
+      const link=page.getByText(menu,{exact:true});
+      await link.click();
+      await expect(page.getByRole('button',{name:control,exact:true})).toBeVisible();
+      await link.click();
+    }
+    await editor.click('Expand grids');
+    await expect(page.getByRole('dialog',{name:'Expanded timetables'})).toBeVisible();
+    const original=teachers.getByRole('cell',{name:'Alex P0',exact:true});
+    await original.getByRole('button').click();
+    await expect(page.getByRole('button',{name:'Cancel move'})).toBeVisible();
+    await editor.click('Cancel move');
+    await editor.click('Return to plan');
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

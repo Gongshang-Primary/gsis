@@ -10,6 +10,9 @@
   border-radius:10px;
   overflow-wrap:anywhere;
 }
+dialog .report-review { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
+dialog .report-review label.check { display:flex; align-items:center; gap:8px; padding-block:8px; }
+dialog .report-review label.check input { width:auto; }
 .report-review :is(h3,p) { margin:0; }
 .report-review :is(p,div):empty { display:none; }
 .report-review .review-tools { display:flex; flex-wrap:wrap; align-items:end; gap:10px 14px; }
@@ -34,7 +37,7 @@
 .report-review .review-table thead th:nth-child(2) { width:26%; }
 .report-review .review-table tbody th { background:#eef5fb; color:#142e4d; }
 .report-review .review-table small { display:block; font-weight:400; line-height:1.45; }
-.ops-report-page .report-review textarea {
+:is(.ops-report-page,dialog) .report-review textarea {
   display:block;
   width:100%;
   max-width:100%;
@@ -55,5 +58,5 @@
   .report-review .review-table :is(th,td) { padding:5px; font-size:0.875rem; }
   .report-review .review-table th:first-child { width:4rem; }
   .report-review .review-table thead th:nth-child(2) { width:28%; }
-  .ops-report-page .report-review textarea { padding:5px; font-size:1rem; }
+  :is(.ops-report-page,dialog) .report-review textarea { padding:5px; font-size:1rem; }
 }

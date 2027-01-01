@@ -332,8 +332,14 @@ export function breadcrumb(ui, items, tab, go) {
     Lessons: ['Timetable', 'Staff', 'Relief periods'],
     'Relief periods': ['Relief', 'Timetable'],
   };
+  let related=ui.tabs;
+  if (tab==='Stapler' && window.matchMedia('(max-width: 700px)').matches) {
+    related=el('details',null,'stapler-related');
+    related.append(el('summary','Related pages'));
+    ui.tabs.append(related);
+  }
   for (const key of pairs[tab] || []) {
     const other = items.find((i) => i.key === key);
-    if (other) ui.tabs.append(button(other.label, () => go(key), 'roster-link'));
+    if (other) related.append(button(other.label, () => go(key), 'roster-link'));
   }
 }

@@ -331,3 +331,28 @@ test('Only administrators receive the SMC change history, with the recorded acto
   save(admin,{dutyPeriod:{before:row,after:null}},1);
   assert.deepEqual(command(admin,'state').dutyHistory.map(r=>r.revision),[2,1]);
 });
+
+test('Monthly storage keeps the scheduling receipt, pages oldest checks and uses Singapore month boundaries',t=>{
+  const {command,sql}=fixture(t);
+  const archive=options=>command(admin,'scheduler-archive',options);
+  assert.deepEqual(archive({}).months,[]);
+  sql.exec('CREATE TABLE roster_slots(slot INTEGER PRIMARY KEY,target TEXT,outcome TEXT)');
+  const start=Date.parse('2023-02-01T00:00:00+08:00');
+  for(let n=-1;n<52;n++) sql.exec('INSERT INTO roster_slots VALUES(?,?,?)',start+n*60000,'2023-02-01',n===7?'failed':'no timetable');
+  sql.exec('INSERT INTO roster_slots VALUES(?,?,?)',Date.now(),date,'draft');
+  const totals=archive({}).months;
+  assert.deepEqual(totals.map(r=>[r.month,r.total]),[['2023-02',52],['2023-01',1]]);
+  const page=archive({month:'2023-02'});
+  assert.equal(page.rows.length,50);
+  const end=archive({month:'2023-02',before:page.next});
+  assert.deepEqual(end.rows.map(r=>r.slot),[start+60000,start]);
+  assert.equal(end.next,null);
+  assert.equal(new Set(page.rows.concat(end.rows).map(r=>r.slot)).size,52);
+  assert.equal(page.rows.filter(r=>r.outcome==='failed').length,1);
+  assert.throws(()=>archive({month:'2023-13'}),/archive month/);
+  assert.throws(()=>archive({month:'2023-02',before:start-1}),/previous page/);
+  assert.throws(()=>command(duty,'scheduler-archive',{month:'2023-02'}),{status:403});
+  assert.throws(()=>archive({expectedActor:duty.email}),{status:403});
+  assert.equal([...sql.exec('SELECT COUNT(*) AS n FROM roster_slots')][0].n,54);
+  assert.equal(command(admin,'health').revision,0);
+});

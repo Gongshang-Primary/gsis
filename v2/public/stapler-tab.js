@@ -29,11 +29,11 @@ export function tabDraft(date,secret) {
       const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv)},await key(),decode(data));
       return JSON.parse(new TextDecoder().decode(plain));
     },
-    async write({lessons,version}) {
+    async write({lessons,version,classImport}) {
       const ticket={};
       writing.set(name,ticket);
       const iv=crypto.getRandomValues(new Uint8Array(12));
-      const plain=new TextEncoder().encode(JSON.stringify({version,lessons}));
+      const plain=new TextEncoder().encode(JSON.stringify({version,lessons,classImport}));
       try {
         const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(),plain);
         if (writing.get(name)===ticket) sessionStorage.setItem(name,encode(iv)+'.'+encode(new Uint8Array(sealed)));

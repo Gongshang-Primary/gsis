@@ -1,26 +1,57 @@
-import {membership,matchesClass} from './roster-membership.js';
+import {planPeriods,freePeriods} from './stapler-board.js';
+import {classNames,matchesClass,membership,validMembership} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 
-// Split multi period lessons only when the selection cuts through a block.
-export function changeCards(lessons, match, period, values) {
-  let count=0;
+// Select whole periods across one or more blocks. A partial edit preserves
+// the untouched periods and the original association with any relief duty.
+export function planBulkEdit(lessons,{teacher,group,slots,action,values={},create=false}) {
+  if (!teacher && !group && !slots) throw Error('Select a teacher, class or period.');
+  if (action==='update' && !Object.keys(values).length) throw Error('Enter at least one replacement value.');
+  if (create && (!teacher || !slots || !(values.className || group) || !values.subject))
+    throw Error('Choose a teacher, class, specific periods and new subject to fill empty cells.');
+  if (values.group && values.className?.includes(' · ')) throw Error('Enter the group once in New group.');
+  if (values.group?.includes(' · ')) throw Error('Use a single group name.');
+  let changed=0, matched=0;
+  function patch(row) {
+    if (action==='park') return {pit:true};
+    if (action!=='update') return {suspended:action==='suspend'};
+    const {group:nextGroup,...fields}=values;
+    if (nextGroup!==undefined) {
+      const label=membership({className:fields.className||row.className})[0];
+      if (!label) throw Error('Choose a class before changing its group.');
+      fields.className=nextGroup ? label+' · '+nextGroup : label;
+    }
+    if (fields.className!==undefined && !validMembership(fields))
+      throw Error('Enter distinct classes separated by commas and at most one teaching group.');
+    return fields;
+  }
   const rows=lessons.flatMap(row=>{
-    if (row.pit || row.mat || row.recess || !match(row)) return [row];
-    const slots=periods(row.periods);
-    if (period!==null && !slots.includes(period)) return [row];
-    count++;
-    if (period===null || slots.length===1) return [{...row,...values}];
-    return [
-      {...row,periods:slots.filter(n=>n!==period).join(',')},
-      {...row,...values,id:crypto.randomUUID(),periods:String(period)},
-    ];
+    if (row.pit || row.mat || row.recess || (teacher && !row.teachers.includes(teacher)) ||
+        (group && !matchesClass(row,group))) return [row];
+    const block=periods(row.periods);
+    const selected=slots ? block.filter(n=>slots.includes(n)) : block;
+    if (!selected.length) return [row];
+    const fields=patch(row);
+    matched+=selected.length;
+    if (Object.entries(fields).every(([name,value])=>row[name]===value ||
+        (name==='suspended' && !value && !row.suspended))) return [row];
+    changed+=selected.length;
+    if (selected.length===block.length) return [{...row,...fields}];
+    return [{...row,periods:block.filter(n=>!selected.includes(n)).join(',')},
+      {...row,...fields,id:crypto.randomUUID(),periods:selected.join(',')}];
   });
-  if (!count) throw Error('No placed cards match this selection.');
-  return rows;
+  let created=0;
+  if (create) {
+    const template={teachers:[teacher],venue:'',className:group,suspended:false,...patch({className:group})};
+    const free=freePeriods(rows,template,slots);
+    for (const n of free) rows.push({...template,id:crypto.randomUUID(),periods:String(n)});
+    created=free.length;
+  }
+  return {rows,changed,created,unchanged:matched-changed};
 }
 
-export function bulkCards(dialog,lessons,names,edit) {
+export function bulkCards(dialog,lessons,names,edit,extraClasses=[]) {
   const d=dialog('Edit multiple cards');
   function select(label,items) {
     const wrapper=el('label',label), input=el('select');
@@ -31,26 +62,40 @@ export function bulkCards(dialog,lessons,names,edit) {
     return input;
   }
   const teacher=select('Teacher',[['','All teachers'],...names]);
-  const groups=[...new Set(lessons.filter(l=>!l.pit).map(l=>l.className).filter(Boolean))].sort();
+  const groups=[...new Set([...extraClasses,...lessons.filter(l=>!l.pit).flatMap(l=>[...classNames(l),l.className]).filter(Boolean)])].sort();
   const group=select('Class / TG',[['','All classes'],...groups.map(g=>[g,g])]);
-  const period=select('Period',[['','All periods'],...Array.from({length:17},(_,p)=>[String(p),'P'+p])]);
+  const period=select('Period',[['','All periods'],['several','Choose several'],...Array.from({length:17},(_,p)=>[String(p),'P'+p])]);
+  const multiple=d.field('Selected periods','');
+  multiple.placeholder='2,4,6-8';
   const action=select('Action',[['suspend','Suspend'],['resume','Resume'],['park','Move to Card Pit'],['update','Change fields']]);
-  const fields=['Subject','Venue','Class / TG'].map(label=>d.field('New '+label,''));
-  function describe() {
-    for (const input of fields) input.closest('label').hidden=action.value!=='update';
+  const fields=['Subject','Venue','Class / TG','group'].map(label=>d.field('New '+label,''));
+  const clear=d.field('Clear group','','checkbox');
+  const create=d.field('Fill empty periods','','checkbox');
+  const review=el('p');
+  review.setAttribute('role','status');
+  d.add(el('p','Includes all co teachers. Blank fields keep their values. Fill skips occupied and suspended cells. Undo reverses the whole edit.'),review);
+  function proposal() {
+    const slots=period.value==='several' ? planPeriods(multiple.value) : period.value==='' ? null : [Number(period.value)];
+    const values=Object.fromEntries(fields.map((field,i)=>[['subject','venue','className','group'][i],field.value.trim()]).filter(([,v])=>v));
+    if (clear.checked) values.group='';
+    return planBulkEdit(lessons,{teacher:teacher.value,group:group.value,slots,action:action.value,
+      values:action.value==='update'?values:{},create:action.value==='update' && create.checked});
   }
-  action.onchange=describe;
+  function describe() {
+    multiple.closest('label').hidden=period.value!=='several';
+    for (const input of [...fields,clear,create]) input.closest('label').hidden=action.value!=='update';
+    fields[3].disabled=clear.checked;
+    try {
+      const result=proposal();
+      review.textContent='Lesson periods · '+result.changed+' changed · '+result.created+' created · '+result.unchanged+' unchanged';
+    } catch(error) {review.textContent=error.message;}
+  }
+  d.actions.closest('form').addEventListener('input',describe);
   describe();
-  d.add(el('p','Applies to matching lesson cards, including all co teachers. Blank fields keep their values. Undo reverses this edit.'));
   d.submit('Update draft',()=>{
-    if (!teacher.value && !group.value && !period.value) throw Error('Select a teacher, class or period.');
-    const values=action.value==='park' ? {pit:true} : action.value==='update' ?
-      Object.fromEntries(fields.map((input,i)=>[['subject','venue','className'][i],input.value.trim()]).filter(([,v])=>v)) :
-      {suspended:action.value==='suspend'};
-    if (!Object.keys(values).length) throw Error('Enter at least one replacement value.');
-    const rows=changeCards(lessons,l=>(!teacher.value || l.teachers.includes(teacher.value)) &&
-      (!group.value || l.className===group.value),period.value===''?null:Number(period.value),values);
-    if (!edit(rows)) throw Error('Refresh before editing.');
+    const result=proposal();
+    if (!(result.changed+result.created)) throw Error('No changes. Check your selection and the current cards.');
+    if (!edit(result.rows)) throw Error('Refresh before editing.');
   });
   d.show();
 }
@@ -107,7 +152,7 @@ export function suspendCards(rows,target,id,from,to,reason) {
   return next;
 }
 
-export function suspendDialog(dialog,rows,names,edit) {
+export function suspendDialog(dialog,rows,names,edit,extraClasses=[]) {
   const d=dialog('Suspend teacher or class');
   function selector(text,values) {
     const label=el('label',text), s=el('select');
@@ -119,7 +164,7 @@ export function suspendDialog(dialog,rows,names,edit) {
   const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
   const who=selector('Name',names);
   target.onchange=()=>{
-    const groups=[...new Set(rows.flatMap(row=>[membership(row)[0],row.className]).filter(Boolean))].sort();
+    const groups=[...new Set([...extraClasses,...rows.flatMap(row=>[...classNames(row),...(membership(row)[1] ? [row.className] : [])])])].sort();
     who.replaceChildren();
     for (const [key,label] of target.value==='teacher' ? names : groups.map(g=>[g,g])) who.add(new Option(label,key));
   };

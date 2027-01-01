@@ -228,24 +228,61 @@ export function readOpeningPaste(text, date) {
   });
 }
 
+// Exclusions stay visible until the administrator accepts the matched
+// subset. Never guess an identity from a partial or duplicate name.
+export function openingReview(rows, matrix) {
+  requireThat(matrix.length && matrix.length <= 512,'Enter 1 to 512 teachers.');
+  const counts = new Map(), matches = new Map(), accepted = [], excluded = [];
+  for (const row of rows) {
+    if (row.group === 'Daily ad hoc') continue;
+    const name = balanceName(row.name);
+    matches.set(name, matches.has(name) ? null : row);
+  }
+  for (const [teacher] of matrix) {
+    const name = balanceName(teacher);
+    counts.set(name,(counts.get(name) || 0)+1);
+  }
+  for (const [i,record] of matrix.entries()) {
+    const name = balanceName(record[0]), person = matches.get(name);
+    const reason = !name ? 'Missing name' : counts.get(name)>1 ? 'Duplicate in file' :
+      person===null ? 'Several staff share this name' : !person ? 'No matching teacher' :
+      record.rowId && record.rowId!==person.id ? 'Teacher ID changed' : '';
+    if (reason) excluded.push({row:i+1,name:record[0],reason});
+    else accepted.push({record,person});
+  }
+  return {accepted,excluded};
+}
+
+export function openingCsv(rows,date) {
+  const cutoff = plusDays(date,-1);
+  requireThat(cutoff.slice(0,4)===date.slice(0,4),'Use the Excel export for a new accounting year.');
+  const output = [['Teacher','Cumulative quota to date (periods)','Cumulative relief done to date (periods)','As of date']];
+  for (const p of rows) {
+    if (p.group === 'Daily ad hoc') continue;
+    const name = String(p.name || '').trim();
+    requireThat(name && !/^[=+@\-＝＋＠－]|[\r\n\t]/u.test(name),'Check teacher names before exporting CSV.');
+    const amounts = [p.entitlement,p.given].map(v=>String(v ?? '').trim());
+    requireThat(amounts.every(v=>/^\d{1,4}$/.test(v)), 'Check '+name+'. The earlier CSV needs both annual amounts in whole periods from 0 to 9999. Use Excel to preserve blanks or fractions.');
+    output.push([name,...amounts,cutoff]);
+  }
+  requireThat(output.length>1,'There are no balances to export.');
+  requireThat(new Set(output.slice(1).map(r=>balanceName(r[0]))).size===output.length-1,
+    'Use the Excel export to distinguish teachers who share a name.');
+  return '\uFEFF'+output.map(row=>row.map(value=>'"'+value.replaceAll('"','""')+'"').join(',')).join('\r\n');
+}
+
+
 // Fail the whole import on an unknown teacher, duplicate row or stale ID.
 // Empty cells preserve existing values. Zero is a valid explicit balance.
 export function openingChanges(rows, matrix) {
-  requireThat(matrix.length > 0 && matrix.length <= 512, 'Enter 1 to 512 teachers.');
-  const byName = new Map();
-  for (const person of rows) {
-    if (person.group === 'Daily ad hoc') continue;
-    const key = balanceName(person.name);
-    byName.set(key, byName.has(key) ? null : person);
+  const {accepted,excluded}=openingReview(rows,matrix);
+  if (excluded.length) {
+    const first=excluded[0];
+    throw Error(first.reason+' in row '+first.row+'. Check the teacher name or ID.');
   }
-  const seen = new Set(), edits = [];
-  for (const [i, values] of matrix.entries()) {
-    const person = byName.get(balanceName(values[0]));
-    const row = ' in row ' + (i+1) + '.';
-    requireThat(person && (!values.rowId || values.rowId === person.id),
-      'Check the teacher name or ID' + row);
-    requireThat(!seen.has(person.id), 'Duplicate teacher' + row);
-    seen.add(person.id);
+  const edits=[];
+  for (const [i,{person,record:values}] of accepted.entries()) {
+    const row=' in row '+(i+1)+'.';
     requireThat(values.length === 4, 'Check the number of columns' + row);
     for (const [j,[field,label,max]] of openingFields.entries()) {
       const value = String(values[j+1] ?? '').trim();
@@ -257,7 +294,7 @@ export function openingChanges(rows, matrix) {
   return edits;
 }
 
-export function openingBalances(ui, day, save) {
+export function openingBalances(ui, day, save, readCsv) {
   const rows = day.staff.filter(s => s.group !== 'Daily ad hoc');
   if (!save) {
     ui.tools.append(el('span', 'Opening balances before this day. Only admins can edit here.'));
@@ -306,15 +343,92 @@ export function openingBalances(ui, day, save) {
     draw();
     update();
   }
-  function paste() {
+  function paste(initial = '') {
     const dialog = modal('Paste opening balances', true);
-    dialog.add(el('p','Paste the earlier export or spreadsheet rows. Use teacher, annual quota, relief done and optional date through ' + plusDays(day.date,-1) + '. Weekly R stays unchanged.'));
-    const text = el('textarea');
+    dialog.add(el('p','Use teacher, annual quota, relief done and optional date through ' + plusDays(day.date,-1) + '. Weekly R stays unchanged.'));
+    const text = el('textarea'), preview = el('div',null,'opening-preview');
     text.setAttribute('aria-label','Pasted balances');
-    text.rows = 8;
+    text.rows = 5;
     text.required = true;
-    dialog.add(text);
-    dialog.submit('Apply to draft', () => applyImport(readOpeningPaste(text.value,day.date)));
+    text.value = initial;
+    const file = dialog.field('Open a CSV or tab separated file','','file');
+    file.accept='.csv,.tsv,.txt';
+    dialog.add(text,preview);
+    let current;
+    const matches = () => openingReview(rows,readOpeningPaste(text.value,day.date));
+    dialog.submit('Apply to draft', () => {
+      requireThat(current && !text.disabled,'Review the file first.');
+      const {accepted} = matches();
+      requireThat(JSON.stringify(accepted.map(snapshot)) === current,'The balances changed. Check the figures again.');
+      applyImport(accepted.map(({record})=>record));
+    });
+    const confirm = dialog.actions.lastElementChild;
+    function snapshot({person,record}) {
+      return [person.id,proposed(person,'entitlement'),proposed(person,'given'),...record];
+    }
+    function review() {
+      current = null;
+      confirm.disabled = true;
+      preview.replaceChildren();
+      dialog.error.textContent = '';
+      if (!text.value.trim()) return;
+      try {
+        const {accepted,excluded} = matches();
+        const status=el('p',accepted.length+' matched · '+excluded.length+' excluded. Nothing saved.');
+        status.setAttribute('role','status');
+        preview.append(status);
+        if (excluded.length) {
+          const list = el('ul',null,'ops-warning');
+          for (const row of excluded) list.append(el('li','Row '+row.row+' · '+row.name+' · '+row.reason));
+          preview.append(list);
+        }
+        if (!accepted.length) return;
+        const table=el('table'), header=table.createTHead().insertRow(), body=table.createTBody();
+        for (const name of ['Teacher','Annual quota','Relief done']) header.append(el('th',name));
+        const compare = (before,after) => (String(before) || 'Blank') + ' → ' + after;
+        for (const {record,person} of accepted) {
+          const tr=body.insertRow();
+          tr.append(el('th',person.name),
+            el('td',compare(proposed(person,'entitlement'),record[3])),
+            el('td',compare(proposed(person,'given'),record[2])));
+        }
+        preview.append(table);
+        current = JSON.stringify(accepted.map(snapshot));
+        confirm.textContent = excluded.length ? 'Apply '+accepted.length+' matched only' : 'Apply to draft';
+        confirm.disabled = false;
+      } catch (err) { dialog.error.textContent=err.message; }
+    }
+    text.oninput = review;
+    file.onchange = async () => {
+      const selected = file.files[0];
+      if (!selected) return;
+      file.disabled = text.disabled = confirm.disabled = true;
+      preview.replaceChildren();
+      current = null;
+      text.value = '';
+      try {
+        requireThat(selected.size<=600000,'Choose a CSV file up to 600 KB.');
+        text.value = new TextDecoder('utf-8',{fatal:true}).decode(await selected.arrayBuffer());
+        review();
+      } catch (err) {
+        dialog.error.textContent = err instanceof TypeError ? 'Choose a UTF 8 text file.' : err.message;
+      } finally { file.disabled = text.disabled = false; }
+    };
+    review();
+    dialog.show();
+  }
+  function exportCsv() {
+    const dialog=modal('Export opening balances');
+    dialog.add(el('p','Download annual values from this draft through '+plusDays(day.date,-1)+'. Keep the CSV private. Weekly R is excluded.'));
+    dialog.submit('Download CSV',()=>{
+      requireThat(!invalid.size,'Correct the highlighted cells before exporting.');
+      const text=openingCsv(rows.map(p=>({...p,entitlement:proposed(p,'entitlement'),given:proposed(p,'given')})),day.date);
+      const link=el('a');
+      link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
+      link.download='GSiS-opening-balances-'+day.date+'.csv';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    });
     dialog.show();
   }
   function draw() {
@@ -345,7 +459,24 @@ export function openingBalances(ui, day, save) {
   }
   update();
   ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown.'),
-    button('Paste balances',paste), apply, warning);
+    button('Paste balances',()=>paste()), button('Export opening CSV',exportCsv), apply, warning);
+  if (readCsv) {
+    const drive = button('Open CSV from Drive',async () => {
+      drive.disabled = true;
+      status.textContent = 'Choose a file exported from Opening balances.';
+      try {
+        const text = await readCsv();
+        if (drive.isConnected) {
+          status.textContent = '';
+          paste(text);
+        }
+      } catch (error) { status.textContent = error.message; }
+      finally { drive.disabled = false; }
+    });
+    const status=el('span');
+    status.setAttribute('role','status');
+    ui.tools.append(drive,status);
+  }
   draw();
 }
 

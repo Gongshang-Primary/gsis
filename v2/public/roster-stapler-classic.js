@@ -58,6 +58,10 @@ export function restoreClassic(file,options) {
   check(Array.isArray(roster) && roster.length<=500 && roster.every(text) && new Set(roster).size===roster.length,
     'Check the Classic teacher list. Use up to 500 distinct teacher names.');
   const names=new Set(roster);
+  if (!single) for (const mat of file.teacherSuspensions || []) {
+    check(text(mat?.teacher),'Check the suspended teacher name.');
+    names.add(mat.teacher);
+  }
   for (const name of file.addedTeachers || []) {
     check(text(name),'Check the added teacher names.');
     names.add(name);
@@ -65,6 +69,15 @@ export function restoreClassic(file,options) {
   const teachers=[...names].map((name,i)=>({staffId:'classic:'+i,name,timetableName:name}));
   const teacherIds=new Map(teachers.map(t=>[t.name,t.staffId]));
   const classes=[], classIds=new Map(), unknown=new Set();
+  function classId(name) {
+    if (!classIds.has(name)) {
+      const id='c'+classes.length;
+      classes.push({id,name,adhoc:!!file.customClasses?.includes(name)});
+      classIds.set(name,id);
+    }
+    return classIds.get(name);
+  }
+  for (const name of file.customClasses || []) classId(name);
   let groups=0;
   const valid=p=>Number.isInteger(p) && p>=0 && p<count;
   const tiles=selected.map(t=>{
@@ -74,16 +87,12 @@ export function restoreClassic(file,options) {
       (t.sourcePeriod===null || valid(t.sourcePeriod)), 'Check assigned and original Classic periods.');
     check(['subject','className','venue','group'].every(k=>typeof t[k]==='string'),'Check the Classic subject, class, venue and group.');
     for (const k of Object.keys(t)) if (!allowedCard.has(k)) unknown.add(k);
-    const name=[t.className,t.group].filter(Boolean).join(' · ');
+    // The 4.3 class grid reads this field with splitCsv. Each custom class is a single name.
+    const members=t.className ? t.className.split(',').map(name=>name.trim()) : [];
     if (t.group) groups++;
-    if (name && !classIds.has(name)) {
-      const id='c'+classes.length;
-      classes.push({id,name});
-      classIds.set(name,id);
-    }
     return {id:t.id,kind:'lesson',teacherId:teacherIds.get(t.teacher),location:t.location==='pit'?'pit':'grid',
-      period:t.assignedPeriod,source:{period:t.sourcePeriod},classIds:name ? [classIds.get(name)] : [],
-      subject:t.subject,venue:t.venue,group:''};
+      period:t.assignedPeriod,source:{period:t.sourcePeriod},classIds:members.map(classId),
+      subject:t.subject,venue:t.venue,group:t.group};
   });
   const endOfDayMinutes=periods.at(-1).endMinutes;
   const mats=[];
@@ -110,19 +119,20 @@ export function restoreClassic(file,options) {
   if (file.stateType==='relief' || file.reliefAbsences?.length || file.adHocTeachers?.length)
     warnings.push('Absences, relief assignments, swaps, settings and ad hoc staff stay in the file. You may convert reviewed cover to timetable lessons.');
   if (file.addedTeachers?.length || file.customClasses?.length)
-    warnings.push('Custom lists stay in the file. Teachers on cards must already match this plan. Class names on cards are retained.');
+    warnings.push('Teachers on cards must already match this plan. Review custom classes before saving.');
   if (extra.length || unknown.size)
     warnings.push('Additional Classic fields will not transfer: '+[...extra,...unknown].slice(0,8).join(', ')+'.');
-  return {lessons:result.lessons,warnings:[...warnings,...result.warnings],...(relief.length ? {relief,absent} : {})};
+  return {...result,warnings:[...warnings,...result.warnings],...(relief.length ? {relief,absent} : {})};
 }
 
 // Use the workbook-free dayFormat consumed by offline/classic-day.js.
 // An opaque card index allows an unchanged file to retain V2 lesson groups.
 // Classic itself writes one card per teacher and period on its next save.
 export function classicPlan(options) {
+  check(options.lessons.length,'Classic needs at least one lesson. Download recovery JSON instead.');
   check(!options.lessons.some(l=>l.recess),'Classic export cannot retain class recess. Download recovery JSON instead.');
   const day=dayOf(options.date), plan=nativePlan(options);
-  check(!plan.mats.length,'Classic export cannot retain suspension markers. Download recovery JSON instead.');
+  check(!plan.mats.length && !plan.v2Mats?.length,'Classic export cannot retain suspension markers. Download recovery JSON instead.');
   const {periods,teachers,classes}=plan;
   const duration=periods[0].endMinutes-periods[0].startMinutes;
   check(periods.every(p=>p.endMinutes-p.startMinutes===duration),
@@ -132,10 +142,7 @@ export function classicPlan(options) {
   const labels=new Map(classes.map(c=>[c.id,c.name]));
   const ids=new Map(plan.tiles.map((t,i)=>[t.id,'v2_'+i]));
   const tiles=plan.tiles.map(t=>{
-    const name=labels.get(t.classIds[0]) || '';
-    const [className,...parts]=name.split(' · ');
-    const group=parts.join(' · ');
-    check([className,group].filter(Boolean).join(' · ')===name,'Check the Class · Group separator before exporting.');
+    const className=t.classIds.map(id=>labels.get(id)).join(', '),group=t.group;
     const teacher=names.get(t.teacherId);
     return {id:ids.get(t.id),sheet:'Week',day,teacher,subject:t.subject,className,venue:t.venue,group,
       location:t.location==='pit' ? 'pit' : 'teacher',assignedPeriod:t.period,sourcePeriod:t.source.period,
@@ -145,7 +152,7 @@ export function classicPlan(options) {
   return {app:'Stapler',version:'4.3',stateType:'plan',dayFormat:1,eventName:options.name || 'Suspension '+options.date,
     selectedSheet:'Week',selectedDay:day,selectedDate:options.date,teachers:[...names.values()],
     startTime:options.starts[0],periodMinutes:duration,periodsPerDay:periods.length,planMode:'classes',tiles,
-    suspensions:[],teacherSuspensions:[],customClasses:[],selectedSuspClasses:[],selectedSuspTeachers:[],
+    suspensions:[],teacherSuspensions:[],customClasses:classes.filter(c=>c.adhoc).map(c=>c.name),selectedSuspClasses:[],selectedSuspTeachers:[],
     reliefAbsences:[],selectedAbsenceId:'',selectedReliefPeriod:null,reliefNeededSelection:true,adHocTeachers:[],addedTeachers:[],
     v2Groups:plan.v2Groups.map(g=>({...g,cards:g.cards.map(id=>ids.get(id))}))};
 }
