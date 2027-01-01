@@ -1,3 +1,5 @@
+import { sourceWeeks } from './roster-baselines.mjs';
+import { originalGrid } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display } from '../public/suite-roster-policy.js';
@@ -60,7 +62,13 @@ export function saveTimetable(sql, previous, data, release = false) {
   const day = data.days?.[date];
   if (day?.date !== date || JSON.stringify(display(day)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
-  const json = JSON.stringify(projection(day));
+  const snapshot = projection(day);
+  if (day.staplerDate === date) {
+    snapshot.staplerDate = date;
+    const original = originalGrid(sql,date);
+    if (original) snapshot.baseline = projection(original);
+  }
+  const json = JSON.stringify(snapshot);
   // Bound every SQLite row and keep Unicode pairs within one chunk.
   for (let from = 0, seq = 0; from < json.length; seq++) {
     let end = Math.min(json.length,from + 128 * 1024);
@@ -72,7 +80,10 @@ export function saveTimetable(sql, previous, data, release = false) {
 
 export function publishedTimetable(sql,date) {
   checkDate(date);
-  const data = noticeRoster(sql,date,date,true);
+  return visibleDay(sql,date,noticeRoster(sql,date,date,true));
+}
+
+function visibleDay(sql,date,data) {
   if (data.visibility?.[date] !== true) return {day:null};
   const latest = data.archive?.findLast(row=>row.date === date);
   if (!latest || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_public_timetables'")].length)
@@ -90,4 +101,38 @@ export function publishedTimetable(sql,date) {
   } catch {
     return {day:null};
   }
+}
+
+// Only administrators read the stored import. Other users see visible snapshots.
+export function teacherPattern(sql,user,date,name) {
+  checkDate(date);
+  if (typeof name !== 'string' || !name.trim()) throw new Problem('Choose a teacher.');
+  const admin = user.role === 'admin';
+  const headers = noticeRoster(sql,date,date,true);
+  const current = admin ? noticeRoster(sql,date,date).days?.[date] : visibleDay(sql,date,headers).day;
+  if (!current) return {days:[]};
+  const source = sourceWeeks(sql,date);
+  const saved = admin && source ? source.load() : null;
+  const people = saved?.staffIds.map((id,i)=>({id,name:saved.names?.[i] || current.staff.find(p=>p.id===id)?.name}));
+  const days = [];
+  function add(day,week) {
+    const matches = day.staff.filter(p=>p.name===name);
+    if (matches.length!==1) return;
+    const lessons = day.lessons.filter(l=>l.teachers.includes(matches[0].id))
+      .map(({subject,className,venue,periods})=>({subject,className,venue,periods,teachers:['teacher']}));
+    days.push({date:day.date,week,lessons,staff:[{id:'teacher',name}]});
+  }
+  const slots = new Set();
+  const distance = row => Math.abs(Date.parse(row.date)-Date.parse(date));
+  for (const row of (source?.sources || [{date}]).sort((a,b)=>distance(a)-distance(b))) {
+    const key = row.week + '/' + new Date(row.date).getUTCDay();
+    if (slots.has(key)) continue;
+    const day = row.date===date ? current : saved ? null : visibleDay(sql,row.date,headers).day;
+    const imported = saved?.days.find(d=>d.date===row.date);
+    const baseline = day?.staplerDate ? day.baseline || (admin && originalGrid(sql,row.date)) :
+      day || (imported && {...imported,staff:people});
+    if (baseline) add(baseline,row.week);
+    if (baseline || row.date===date) slots.add(key);
+  }
+  return {days,active:current.staplerDate===date,week:source?.sources.find(row=>row.date===date)?.week};
 }

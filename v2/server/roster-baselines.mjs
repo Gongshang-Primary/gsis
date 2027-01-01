@@ -132,3 +132,12 @@ export function reuseBaseline(sql,previous,user,command) {
     {date:input.date,through:input.through,week:input.week,weekParity:input.weekParity,staffIds,days:chosen,skipped};
   return importBaseline(sql,previous,user,{importBaseline:importInput,deployRevision:command.deployRevision});
 }
+
+export function sourceWeeks(sql,date) {
+  if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_baselines'")].length) return null;
+  for (const row of sql.exec('SELECT id,sources FROM roster_baselines WHERE start<=? AND finish>=? ORDER BY saved DESC,rowid DESC',date,date)) {
+    const sources=JSON.parse(row.sources);
+    if (sources.some(s=>s.date===date)) return {sources,load:()=>pattern(sql,row.id)};
+  }
+  return null;
+}

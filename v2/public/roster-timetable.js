@@ -275,28 +275,60 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       settings.chosen[type] = name;
       const { print, excel, rows, columns } = output(type, [name]);
       actions.append(print, excel);
-      body.replaceChildren(grid(rows[0], columns));
-      if (type === 'teacher') {
-        const weekPanel = el('div');
-        body.append(weekPanel);
-        const toggle = button('Weekly timetable', async () => {
-          if (toggle.getAttribute('aria-expanded') === 'true') {
-            toggle.setAttribute('aria-expanded', 'false');
-            weekPanel.replaceChildren();
-            return;
-          }
-          toggle.setAttribute('aria-expanded', 'true');
-          const status = el('p', 'Loading available dates…');
-          weekPanel.replaceChildren(status);
-          const days = await teacherWeek(ctx, day, readOnly);
-          if (!status.isConnected) return;
-          const week = days.length && days.every(d => d.week === days[0].week) ? days[0].week : null;
-          status.textContent = 'Only available weekdays for this teacher are shown. Print and Excel use the selected date.';
-          weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts));
-        });
-        toggle.setAttribute('aria-expanded', 'false');
-        actions.prepend(toggle);
+      if (type !== 'teacher' || !ctx.teacherPattern) {
+        body.replaceChildren(grid(rows[0], columns));
+        if (type === 'teacher') {
+          const weekPanel = el('div');
+          body.append(weekPanel);
+          const toggle = button('Weekly timetable', async () => {
+            if (toggle.getAttribute('aria-expanded') === 'true') {
+              toggle.setAttribute('aria-expanded', 'false');
+              weekPanel.replaceChildren();
+              return;
+            }
+            toggle.setAttribute('aria-expanded', 'true');
+            const status = el('p', 'Loading available dates…');
+            weekPanel.replaceChildren(status);
+            const days = await teacherWeek(ctx, day, readOnly);
+            if (!status.isConnected) return;
+            const week = days.length && days.every(d => d.week === days[0].week) ? days[0].week : null;
+            status.textContent = 'Only available weekdays for this teacher are shown. Print and Excel use the selected date.';
+            weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts));
+          });
+          toggle.setAttribute('aria-expanded', 'false');
+          actions.prepend(toggle);
+        }
+        return;
       }
+      const loading = el('p', 'Loading weekly timetable…', 'hint');
+      body.replaceChildren(loading);
+      ctx.teacherPattern(day.date,name).then(async ({days,week,active}) => {
+        if (!loading.isConnected) return;
+        const opts = {hidden, last:settings.last};
+        const panels = [];
+        if (active || day.staplerDate === day.date) {
+          const baseline = days.find(row=>row.date===day.date);
+          panels.push(weeklyGrid(name,null,[day,baseline || {date:day.date,missing:true}],ctx.periodStarts,
+            {...opts,comparison:true}));
+        }
+        if (week) {
+          for (const parity of week === 'single' ? ['single'] : ['odd','even']) {
+            const weekdays = Array.from({length:5}, (_,i) =>
+              days.find(row=>row.week===parity && new Date(row.date).getUTCDay()===i+1)
+                || {missing:true,weekday:i+1});
+            panels.push(weeklyGrid(name,parity,weekdays,ctx.periodStarts,opts));
+          }
+        }
+        if (!week && !panels.length) {
+          const available = await teacherWeek(ctx,day,readOnly);
+          if (!loading.isConnected) return;
+          panels.push(weeklyGrid(name,null,available,ctx.periodStarts,opts));
+        }
+        body.replaceChildren(...panels,el('p','Print and Excel use the selected date.', 'hint'));
+      }).catch(() => {
+        if (loading.isConnected) body.replaceChildren(grid(rows[0],columns),
+          el('p','Weekly timetable unavailable. Refresh to try again.', 'hint'));
+      });
     }
     show();
   }
@@ -326,17 +358,24 @@ async function teacherWeek(ctx, current, readOnly) {
 
 // Only show days supplied by the authorised view. A repeated weekday is a
 // separate dated row. Week parity comes from the plan, never the wall calendar.
-export function weeklyGrid(name, week, days, starts) {
+export function weeklyGrid(name, week, days, starts, options = {}) {
   const panel = el('section', null, 'roster-weekly');
   const parity = { odd: 'Odd week', even: 'Even week', single: 'Single week' }[week];
-  const title = ['Teacher: ' + name, parity].filter(Boolean).join(' · ');
-  panel.append(el('h3', title), el('p', 'Fields: Subject / Class / Venue / Group'));
+  const title = ['Teacher: ' + name, options.comparison ? 'Suspended timetable · ' + days[0].date : parity].filter(Boolean).join(' · ');
+  const visible = key => !options.hidden?.has(key);
+  const fields = [visible('subject') && 'Subject',visible('className') && 'Class',visible('venue') && 'Venue',
+    visible('className') && 'Group'].filter(Boolean);
+  panel.append(el('h3', title), el('p', 'Fields: ' + fields.join(' / ')));
   const rows = [];
   let last = 16;
-  for (const day of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+  for (const day of days) {
+    if (day.missing) {
+      rows.push(day);
+      continue;
+    }
     if (week && day.week && day.week !== week) continue;
     const weekday = new Date(day.date).getUTCDay();
-    if (!(weekday >= 1 && weekday <= 5)) continue;
+    if (!options.comparison && !(weekday >= 1 && weekday <= 5)) continue;
     const matches = day.staff.filter(person => person.name === name);
     if (matches.length !== 1) continue;
     const slots = new Map();
@@ -354,6 +393,7 @@ export function weeklyGrid(name, week, days, starts) {
     panel.append(el('p', 'No matching timetable dates for this teacher.'));
     return panel;
   }
+  last = options.last ?? last;
   const scroll = el('div', null, 'roster-weekly-scroll');
   scroll.tabIndex = 0;
   scroll.setAttribute('role', 'region');
@@ -374,21 +414,31 @@ export function weeklyGrid(name, week, days, starts) {
   }
   const body = grid.createTBody();
   const dayName = new Intl.DateTimeFormat('en-SG', { weekday: 'long', timeZone: 'UTC' });
-  for (const { date, slots } of rows) {
+  for (const { date, slots, weekday } of rows) {
     const row = body.insertRow();
-    const day = el('th', dayName.format(new Date(date)));
+    const label = weekday ? ['','Monday','Tuesday','Wednesday','Thursday','Friday'][weekday] : dayName.format(new Date(date));
+    const day = el('th', options.comparison ? (row.sectionRowIndex ? 'Baseline ' : 'Suspended ') + label : label);
+    row.append(day);
+    if (!slots) {
+      const empty = row.insertCell();
+      empty.colSpan = last + 1;
+      empty.textContent = 'Unavailable';
+      continue;
+    }
     day.scope = 'row';
     const stamp = el('time', date);
     stamp.dateTime = date;
     day.append(stamp);
-    row.append(day);
     for (let p = 0; p <= last; p++) {
       const cell = row.insertCell();
       for (const lesson of slots.get(p) || []) {
         const [className, ...group] = lesson.className.split(' · ');
         const item = el('div');
-        item.append(el('strong', lesson.subject || '—'), el('span', className || '—'),
-          el('span', lesson.venue || '—'), el('span', group.join(' · ') || '—'));
+        if (visible('subject')) item.append(el('strong', lesson.subject || ''));
+        if (visible('className')) item.append(el('span', className));
+        if (visible('venue')) item.append(el('span', lesson.venue || ''));
+        if (visible('className')) item.append(el('span', group.join(' · ')));
+        if (!item.textContent) item.append('Lesson');
         if (lesson.suspended) item.append(el('span', 'Suspended'));
         cell.append(item);
       }
