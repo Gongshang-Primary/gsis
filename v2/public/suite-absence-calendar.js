@@ -1295,7 +1295,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       else await command.save(input);
       if (entry.isConnected) {
         delete entry.dataset.reportEditing;
-        select(date, mergedReport ? {mergedReport} : undefined);
+        // Opening the brief Report page completes asynchronously. Show
+        // the saved date after its title has been restored.
+        await select(date, mergedReport ? {mergedReport} : undefined);
       }
       ctx.status('Absence saved · ' + date + (to.value > date ? ' to ' + to.value : ''));
     } catch (err) {

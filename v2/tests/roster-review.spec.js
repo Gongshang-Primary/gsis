@@ -42,6 +42,7 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false,
     email:'teacher@gsps.edu.sg',by:admin.email,at:'2098-01-01T00:00:00.000Z'}));
   writeRoster(sql,{days,absenceCalendar,runs:[],published:{},onDuty:{},archive:[],visibility:{}});
   const traffic=[],errors=[];
+  const firstReport=batch ? Promise.withResolvers() : null;
   await page.addInitScript(()=>{ delete window.WebSocket; });
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
@@ -62,6 +63,7 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false,
         const result=suite.run('roster',action,admin,body);
         db.exec('COMMIT');
         if (dropPublication && action==='save' && body.data?.archive?.length) return route.abort();
+        if (firstReport && action==='report') await firstReport.promise;
         return route.fulfill({json:result});
       } catch(e) {
         db.exec('ROLLBACK');
@@ -75,7 +77,8 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false,
     return route.fulfill({body,contentType:name.endsWith('.html')?'text/html':
       name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'image/png'});
   });
-  return {traffic,errors,read:()=>readRoster(sql),close:()=>db.close()};
+  return {traffic,errors,read:()=>readRoster(sql),releaseReport:firstReport?.resolve,
+    close(){firstReport?.resolve();db.close();}};
 }
 
 test('Dated Absences deep link confirms from one date, then loads the full editor before a date range',async({page})=>{
@@ -289,6 +292,12 @@ test('two teachers can review a shared class with separate instructions and a si
     expect(f.read().absenceCalendar).toHaveLength(0);
     await click('Submit absence');
     await expect.poll(()=>f.read().absenceCalendar.length).toBe(2);
+    // The Worker can have committed both rows while the browser is still
+    // protecting this form. Check the guard and wait for the actual receipt.
+    await expect(page.locator('[data-absence-form]')).toHaveJSProperty('inert',true);
+    f.releaseReport();
+    await expect(page.locator('#status')).toContainText('Absence saved · '+first);
+    await expect(page.getByText(/^Saved · receipt \d+$/)).toBeVisible();
     const [a,b]=f.read().absenceCalendar;
     expect(a.plan.map(p=>p.text)).toEqual(['Instructions from first','Instructions from first']);
     expect(b.plan.map(p=>p.text)).toEqual(['Instructions from second','Instructions from second']);
