@@ -19,7 +19,7 @@ import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { periods } from './suite-roster-policy.js';
 
-import {tabDraft,forgetTabDrafts,interruptedResult,matchesImport,matchesSavedDraft,draftSetup,localDraftOptions} from './stapler-tab.js';
+import {tabDraft,forgetTabDrafts,interruptedResult,matchesImport,matchesSavedDraft,draftSetup,localDraftOptions,recoveryIssueFor} from './stapler-tab.js';
 
 // Never retain a readable draft or editing token in browser storage.
 if (typeof window!=='undefined') window.addEventListener('gsis-session-ended',forgetTabDrafts);
@@ -143,12 +143,12 @@ function setupPreview(host,setup) {
   if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff, classes or times.'));
 }
 
-function comparison(host,before,after,names,title) {
+function comparison(host,before,after,names,title,afterNames=names) {
   const delta = differences(before,after);
   host.append(el('h3',title + ' · ' + delta.length));
   if (!delta.length) return;
   const body = table(host,['Before','After'],title);
-  const labels=comparisonLabels(before,after,names);
+  const labels=comparisonLabels(before,after,names,afterNames);
   for (const pair of delta) {
     const row = body.insertRow();
     for (const text of labels(pair)) row.append(el('td',text));
@@ -1032,7 +1032,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const collisions=guests.length && (draftNames.size!==draftStaff.length ||
       new Set(draftStaff.map(p=>normal(p.name))).size!==draftStaff.length);
     const needsManager=pending?.classImport && !state.canApply;
-    const conflict = pending && (pending.recovered || pending.version !== version || needsManager || collisions);
+    const mismatch=recoveryIssueFor(pending,state,schoolStarts(ctx));
+    const conflict = pending && (pending.recovered || pending.version !== version || needsManager || collisions || mismatch);
     const classImport=conflict ? undefined : pending?.classImport;
     const staff=conflict ? state.staff : draftStaff;
     const names=conflict ? new Map(staff.map(p=>[p.id,p.name])) : draftNames;
@@ -1084,12 +1085,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
           filename:'Local_v'+pending.version+'_'+(pending.index ? 'earlier_'+pending.index : 'latest'),
           verify:()=>verifyDownload(pending),
         }));
-        comparison(host,state.lessons,pending.lessons,collisions ? names : draftNames,'Online versus your draft');
+        const savedNames=pending.setup ? new Map(pending.setup.staff.map(p=>[p.id,p.name])) : draftNames;
+        comparison(host,state.lessons,pending.lessons,names,'Online versus your draft',savedNames);
         if (pending.classImport) setupPreview(host,{...pending.classImport,canRestore:state.canApply});
         const archived=pending.version>version || state.history?.some(row=>row.version>pending.version &&
           ['Deleted','Moved','Restored','Reset','Recovered'].includes(row.kind));
         if (archived) host.append(el('p','This copy belongs to a different plan history. Review History before making new edits.','ops-warning'));
         else if (needsManager) host.append(el('p','A plan manager must review the imported setup.'));
+        else if (mismatch) host.append(el('p',mismatch,'ops-warning'));
         else if (collisions || pending.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!draftNames.has(id))))
           host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
         else if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',

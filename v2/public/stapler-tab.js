@@ -38,6 +38,26 @@ export function draftSetup(online,imported,schoolStarts) {
   return {staff,customClasses,emptyClasses,starts,...(ends ? {ends,endOfDayMinutes} : {})};
 }
 
+export function recoveryIssueFor(draft,online,schoolStarts) {
+  if (!draft) return '';
+  if (!draft.setup) return draft.version===online.version ? '' :
+    'This older copy has no verified teacher list or period times. Review the matching version in History.';
+  const proposed=draftSetup(online,draft.classImport,schoolStarts);
+  const byId=staff=>new Map(staff.map(p=>[p.id,p]));
+  const saved=byId(draft.setup.staff), next=byId(proposed.staff);
+  const referenced=new Set(draft.lessons.flatMap(row=>[...row.teachers,...(row.coverFor || [])]));
+  for (const id of referenced) {
+    const previous=saved.get(id), current=next.get(id);
+    if (!previous || !current || previous.name!==current.name || !!previous.guest!==!!current.guest)
+      return 'A teacher name or link changed. Download the local draft and review its teachers before importing it.';
+  }
+  if (timing.some(k=>!same(draft.setup[k],proposed[k])))
+    return 'Period times changed. Download the local draft and review its hours before importing it.';
+  if (classes.some(k=>!same(draft.setup[k] || [],proposed[k] || [])))
+    return 'The class list changed. Download the local draft and review its classes before importing it.';
+  return '';
+}
+
 export function localDraftOptions(draft,online,schoolStarts) {
   // Older encrypted copies kept only the base version and imported changes.
   if (!draft.setup && draft.version!==online.version)

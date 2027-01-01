@@ -1338,3 +1338,30 @@ test('plan week export highlights a draft suspension and uses only the matching 
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('a recovered lesson cannot inherit a revised bell time even after taking the lock',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    const other={email:'second@gsps.edu.sg',role:'admin'};
+    const act=(action,data={})=>model.request(other,'stapler',{date,action,version:0,revision:0,...data});
+    const {token}=act('acquire');
+    act('configure',{token,starts:['09:00','11:00'],ends:['10:00','12:00'],endOfDayMinutes:720});
+    act('release',{token});
+    page.once('dialog',d=>d.accept());
+    const next=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Period times changed');
+    await next.click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Download local draft JSON'})).toBeVisible();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

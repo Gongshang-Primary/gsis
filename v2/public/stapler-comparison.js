@@ -76,10 +76,10 @@ export function cardStatus(before,clock) {
 
 // Compare the saved state, including the placement to which a parked or
 // linked card can return. No internal teacher or lesson IDs belong in labels.
-export function comparisonLabels(before,after,names) {
+export function comparisonLabels(before,after,names,afterNames=names) {
   const label=item=>item.groupOnly ? 'TG '+item.className : item.className;
-  const teacher=id=>names.get(id) || 'Unknown teacher';
-  function side(rows) {
+  function side(rows,people) {
+    const teacher=id=>people.get(id) || 'Unknown teacher';
     const cards=new Map(rows.map(r=>[r.id,r]));
     function linked(id) {
       const other=cards.get(id);
@@ -103,7 +103,7 @@ export function comparisonLabels(before,after,names) {
       return parts.filter(Boolean).join(' · ');
     };
   }
-  const earlier=side(before), current=side(after);
+  const earlier=side(before,names), current=side(after,afterNames);
   return ([a,b])=>{
     const left=earlier(a), right=current(b);
     if (!a || !b || left!==right) return [left,right];

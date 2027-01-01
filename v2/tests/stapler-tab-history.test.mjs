@@ -135,3 +135,27 @@ test('interrupted outcomes require a matching current receipt, team and setup, o
     assert.equal(items.size,0);
   }
 });
+
+test('changed links cannot transfer local lessons or cover to the same alias in another setup',async()=>{
+  const {draftSetup,recoveryIssueFor}=await import('../public/stapler-tab.js');
+  const {comparisonLabels}=await import('../public/stapler-comparison.js');
+  const starts=['09:00','11:00'];
+  const old={version:2,staff:[{id:'a',name:'Visiting artist',guest:true},{id:'b',name:'Beta'}],
+    starts,ends:['10:00','12:00'],endOfDayMinutes:730};
+  const current={...old,version:3,staff:[{id:'a',name:'Alex'},old.staff[1]]};
+  const art={id:'art',subject:'Art',className:'4A',teachers:['a'],periods:'0'};
+  const local={version:old.version,lessons:[art],setup:draftSetup(old,null,starts)};
+  assert.equal(recoveryIssueFor(local,old,starts),'');
+  assert.match(recoveryIssueFor(local,current,starts),/teacher name or link changed/);
+  const labels=rows=>new Map(rows.map(p=>[p.id,p.name]));
+  const describe=comparisonLabels([],local.lessons,labels(current.staff),labels(local.setup.staff));
+  assert.match(describe([null,art])[1],/Visiting artist/);
+  assert.doesNotMatch(describe([null,art])[1],/Alex/);
+  const cover={...art,teachers:['b'],coverFor:['a']};
+  assert.match(recoveryIssueFor({...local,lessons:[cover]},current,starts),/link changed/);
+  assert.match(recoveryIssueFor(local,{...old,staff:[{id:'a',name:'Visiting artist'}]},starts),/link changed/);
+  assert.equal(recoveryIssueFor(local,{...old,staff:[...old.staff,{id:'c',name:'New'}]},starts),'');
+  assert.match(recoveryIssueFor(local,{...old,ends:['10:05','12:00']},starts),/Period times changed/);
+  assert.match(recoveryIssueFor(local,{...old,customClasses:['4E']},starts),/class list changed/);
+  assert.match(recoveryIssueFor({...local,setup:null},current,starts),/no verified teacher list/);
+});
