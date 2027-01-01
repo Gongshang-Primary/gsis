@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
-import { register } from '../server/venue-source.mjs';
+import { register, cancelTimetableConflicts } from '../server/venue-source.mjs';
 import { writeRoster } from '../server/suite-roster-storage.mjs';
 const admin = {role:'admin',email:'admin@gsps.edu.sg'};
 const staff = {role:'user',email:'ordinary@gsps.edu.sg'};
@@ -372,4 +372,28 @@ test('Deploy publisher preserves plan and room identifiers across renames despit
   save('publish');
   roster([{venue:'OLD-101',periods:'2'},{venue:'Fake unit',periods:'3'}]);
   assert.deepEqual(timetableRows(state(staff).occupancy,date).map(r=>[r.room,r.to]),[[lab.id,'08:30']]);
+});
+
+test('Only new timetable conflicts cancel confirmed bookings. Respect linked spaces, buffers and Singapore end times',t=>{
+  const {sql,state,save}=fixture(t);
+  writeRoster(sql,{days:{}});
+  const initial=state();
+  Object.assign(initial.data.rooms[0],{enabled:true,link:hall.id,buffer:30});
+  initial.data.rooms[1].enabled=true;
+  save(admin,initial);
+  const draft=state(staff);
+  draft.data.bookings.push(request(lab.id));
+  save(staff,draft);
+  const plan=periods=>({days:{[date]:{date,lessons:[{periods,venue:'Indoor Hall'}]}}});
+  const notify=t.mock.fn();
+  const apply=(before,after,time)=>cancelTimetableConflicts(sql,before,after,[],admin.email,
+    Date.parse(date+'T'+time+':00+08:00'),notify);
+  apply(plan('2'),plan('2,8'),'07:00');
+  apply({},plan('2'),'09:00');
+  assert.equal(notify.mock.callCount(),0);
+  assert.equal(state().data.bookings[0].status,'Confirmed');
+  apply({},plan('4'),'07:00');
+  assert.equal(state().data.bookings[0].status,'Cancelled');
+  apply({},plan('4'),'07:00');
+  assert.equal(notify.mock.callCount(),1);
 });

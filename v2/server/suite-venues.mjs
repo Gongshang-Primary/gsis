@@ -22,6 +22,12 @@ function assignments(rooms, user, powerUsers) {
     ? rooms.filter(r => r.owners?.includes(user.email)).map(r => r.id)
     : []);
 }
+// A historical Power grant may no longer be current. Close the room in the
+// response without changing saved data or exposing its owners to other users.
+function availableRooms(rooms, powerUsers) {
+  return rooms.map(r => r.enabled && r.special && !hasCurrentOwner(r, powerUsers)
+    ? { ...r, enabled:false } : r);
+}
 function visibleRooms(rooms, user, assigned) {
   return rooms.map(r => r.owners
     ? { ...r, owners: assigned.has(r.id) ? [user.email] : [] }
@@ -30,8 +36,8 @@ function visibleRooms(rooms, user, assigned) {
 const readable = (b, user, assigned) => b.owner === user.email ||
   (active(b) && b.kind === 'Booking' && assigned.has(b.room));
 export function view(data, user, { powerUsers = [] } = {}) {
-  if (user.role === 'admin') return data;
-  const rooms = data?.rooms || [];
+  const rooms = availableRooms(data?.rooms || [], powerUsers);
+  if (user.role === 'admin') return { ...data, rooms };
   const assigned = assignments(rooms, user, powerUsers);
   return {
     rooms: visibleRooms(rooms, user, assigned),
@@ -89,12 +95,14 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
   const priorRooms = new Map(previousRooms.map(r => [r.id, r]));
   const assigned = assignments(previousRooms, user, powerUsers);
   if (!admin) {
-    const visible = visibleRooms(previousRooms, user, assigned);
+    const visible = visibleRooms(availableRooms(previousRooms, powerUsers), user, assigned);
     const denied = 'Administrator access required for room changes.';
     check(Array.isArray(next.rooms) && next.rooms.length === visible.length, denied);
     next.rooms = next.rooms.map((room, index) => {
       const prior = previousRooms[index];
       if (same(room, visible[index])) return prior;
+      if (prior.special && prior.enabled && !visible[index].enabled)
+        throw Error('This room has no current approver. Contact the Venues administrator.');
       check(assigned.has(prior.id) && !prior.special && typeof room.restricted === 'boolean' &&
         same(room, { ...visible[index], restricted: room.restricted }), denied);
       return { ...prior, restricted: room.restricted };
@@ -140,6 +148,14 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
   for (const b of next.bookings) {
     const prior = old.get(b.id),
       room = rooms.get(b.room);
+    // Only the timetable service may attach a cancellation reason. A later
+    // room deletion may add the historical room label below, never change it.
+    if (Object.hasOwn(b, 'timetableConflict') || (prior && Object.hasOwn(prior, 'timetableConflict'))) {
+      check(prior?.kind === 'Booking' && prior.status === 'Cancelled' &&
+        ['baseline', 'suspended'].includes(prior.timetableConflict) && same(b, prior),
+        'Timetable cancellation history cannot be changed.');
+      if (room && !prior.roomLabel) continue;
+    }
     if (prior?.roomLabel || !room) {
       // A retired venue remains only as a label on immutable history.
       check(!room && prior && !active(prior) && same(b, prior), 'A referenced venue cannot be removed or reused.');
@@ -182,11 +198,11 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
         check(decision || (prior && b.status === 'Cancelled' && same({ ...b, status: prior.status }, prior)),
           'Invalid cancellation or decision.');
       } else {
+        if (room.special && b.kind === 'Booking')
+          check(hasCurrentOwner(room, powerUsers),
+            'This room has no current approver. Contact the Venues administrator.');
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
         if (!decision && b.kind === 'Booking') {
-          if (room.special)
-            check(hasCurrentOwner(room, powerUsers),
-              'This room has no current approver. Contact the Venues administrator.');
           const from = period(b.from), to = period(b.to);
           check(Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to <= periodCount,
             'Choose whole periods between 07:00 and 18:00.');

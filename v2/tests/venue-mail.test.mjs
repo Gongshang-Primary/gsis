@@ -133,3 +133,33 @@ for (const retain of [true,false]) {
     assert.deepEqual(recipients.sort(),data.rooms[0].owners.slice().sort());
   });
 }
+
+for (const scenario of ['baseline','suspended','manual','pending','reinstated','recipient','reason','expired','outside school']) {
+  test('Only current automatic cancellations email the holder once without WhatsApp: '+scenario,async t=>{
+    const {claim,sql,data}=fixture(t);
+    const b=data.bookings[0];
+    if (scenario==='outside school') b.owner='outside@example.com';
+    if (scenario!=='pending') b.status='Confirmed';
+    const previous=structuredClone(data);
+    b.status='Cancelled';
+    if (scenario!=='manual') b.timetableConflict=scenario==='suspended'?'suspended':'baseline';
+    for(let i=0;i<2;i++) changeNotices(sql,'venues',data,previous,owner,2,Date.now(),env);
+    if (scenario==='reinstated') b.status='Confirmed';
+    if (scenario==='recipient') b.owner='other@gsps.edu.sg';
+    if (scenario==='reason') b.timetableConflict='suspended';
+    if (scenario==='expired') sql.exec('UPDATE venue_mail SET expires=0');
+    sql.exec('UPDATE suite_documents SET data=?',JSON.stringify(data));
+    if (['baseline','suspended'].includes(scenario)) {
+      const job=await claim();
+      assert.equal(job.to,b.owner);
+      assert.equal(job.text,`Your venue booking was cancelled because the ${scenario} timetable requires the room.
+Venue: Lab
+Date (Day): 1 Jan 2099 (Thu)
+Time: From P2 08:00 to P2 08:30
+
+Sign into GSiS Venue to review this booking.
+https://gsis.gsps.edu.sg/v2/venues/?booking=first`);
+    }
+    assert.equal(await claim(),null);
+  });
+}

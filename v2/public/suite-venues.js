@@ -30,6 +30,13 @@ function bookingDate(label, read, change) {
   return field;
 }
 const active = (b) => b.status === 'Pending' || b.status === 'Confirmed';
+function statusLabel(b) {
+  if (b.status === 'Cancelled' && b.timetableConflict) {
+    const type = b.timetableConflict === 'suspended' ? 'Suspended' : 'Baseline';
+    return 'Cancelled · ' + type + ' timetable conflict';
+  }
+  return b.status;
+}
 const order = (a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
 const roomLabel = (r) => r.unit + ' · ' + r.name;
 const roomOrder = (a, b) => a.unit.localeCompare(b.unit, 'en', { numeric: true });
@@ -175,7 +182,7 @@ export function mount(root, ctx) {
       () =>
         confirmAction(
           'Delete venue?',
-          roomLabel(r) + '. This removes the local room permanently.',
+          roomLabel(r) + '. This removes the local room permanently. Cancelled and declined bookings keep this room name.',
           'Delete permanently',
           () =>
             save(
@@ -831,7 +838,7 @@ export function mount(root, ctx) {
             detail.append(el('strong', b.purpose), el('div', b.owner, 'row-meta'));
           else detail.textContent = 'Occupied';
           if (conflict(b)) detail.append(clashBadge());
-          entry.append(venue, timing, detail, el('span', b.status, 'badge ' + b.status.toLowerCase()));
+          entry.append(venue, timing, detail, el('span', statusLabel(b), 'badge ' + b.status.toLowerCase()));
           list.append(entry);
         }
         if (limit < rows.length) {
@@ -944,7 +951,7 @@ export function mount(root, ctx) {
     details.style.overflowWrap = 'anywhere';
     details.append(
       el('strong', r ? roomLabel(r) : b.roomLabel || 'Deleted venue'),
-      el('p', b.date + ' · ' + periodRange(b) + ' · ' + b.status),
+      el('p', b.date + ' · ' + periodRange(b) + ' · ' + statusLabel(b)),
       el('p', 'Booked for ' + b.owner),
     );
     if (b.size) details.append(el('p', 'Group size ' + b.size));
@@ -1262,7 +1269,7 @@ export function mount(root, ctx) {
       ],
       ['from', 'From', null, (b) => display('from', b.from)],
       ['to', 'To', null, (b) => display('to', b.to)],
-      ['status', 'Status'],
+      ['status', 'Status', null, statusLabel],
       ['kind', 'Type'],
       ['purpose', 'Purpose'],
       ['size', 'Group size'],
@@ -1275,7 +1282,7 @@ export function mount(root, ctx) {
           const pending = canApprove(room(b.room)) && b.status === 'Pending';
           const editable = admin || b.owner === ctx.user.email;
           return actions(
-            pending && button('Approve', () => decide(b, 'Confirmed'), 'primary'),
+            pending && room(b.room)?.enabled && button('Approve', () => decide(b, 'Confirmed'), 'primary'),
             pending && button('Decline', () => decide(b, 'Declined')),
             editable && button('Amend', () => editBooking(null, b, b.kind)),
             editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),

@@ -190,7 +190,7 @@ const roster = {
   summary: 'Record absences, build daily timetables, assign relief and check what staff can see.',
   chapters: [
     chapter('roster-home', 'Run the morning relief check', duty, 'Roster › Home',
-      'These steps describe V2. Check which Roster the school is using before you enter live work. The earlier Roster has separate records.', [
+      'The current Roster remains official until the school owner approves the switch to V2. These instructions describe V2. Keep live duties in the official Roster.', [
         'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name. If Roster stays open past midnight in Singapore, a reminder shows both dates. Save unfinished work before changing the selected date.',
         'Open Absences by date. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
         'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
@@ -328,7 +328,7 @@ const roster = {
       'Confirmation records the agreed plan. Applying it changes the working Roster. The duty team publishes staff assignments separately.', [
         'Review each class, teacher and suspended period on the saved draft. Select Confirm plan and verify the version.',
         'As the Admin or duty officer, open the date for editing. Compare Changes to Roster, check the proposed replacement and choose Apply to Roster. Recheck the date before confirming.',
-        'Inspect the resulting timetable and existing absences. Check availability and weekly R for newly added staff. Allocate relief and use Daily Notify when ready.',
+        'Check Venues after applying a suspended timetable. A new lesson can displace a room booking. Inspect the resulting timetable and existing absences. Check availability and weekly R for newly added staff. Allocate relief and use Daily Notify when ready.',
         'To recover an earlier version, open History, review the version and choose Restore as draft. Check the result and confirm it again before any new application.'
       ], ['A started or published day, existing assignments or outstanding peer work can prevent application. Read the warning before changing any records.', 'Restoring a draft leaves the operational timetable in place.']),
     chapter('roster-offline', 'Work offline and reopen a backup', staff, 'Roster › Download STAPLER',
@@ -407,7 +407,7 @@ const venues = {
   summary: 'Find a room, request a booking, review clashes and manage room availability.',
   chapters: [
     chapter('book', 'Book one period or a weekly series', staff, 'Venues › Book a venue',
-      'Sign in with your school account. An ordinary room can confirm immediately. A pending request holds the time while you wait for a decision.', [
+      'Sign in with your school account. Ordinary rooms can open without an owner and can confirm immediately. A special room needs an assigned owner before it can open. A pending request holds the time while you wait for a decision.', [
         'Choose the date. Use Find a room to search by unit or name. Check capacity and booking conditions.',
         'Select the first and last periods in the same room. Each period lasts 30 minutes. The booking day runs from 07:00 to 18:00 Singapore time.',
         'For a weekly booking, choose Repeating and set Weeks. Include the first date in the count. For example, 3 means this date and the next two weeks.',
@@ -415,21 +415,22 @@ const venues = {
         'Select Save or Request approval. Check each date under My bookings before announcing the venue.'
       ], [
         'For an ordinary room with immediate booking, the first date confirms when free. Later dates in a series need approval. Special rooms and rooms set to Always require approval need a decision for every date.',
-        'If a special room has no current Power User assigned, new bookings and amendments pause. Ask an Admin to assign a room owner. You can still cancel existing bookings.',
+        'If a special room has no current owner, it stays closed. Ask a Venues Admin about access. You can still cancel an existing booking.',
         'If one date clashes with a lesson, closure or booking, split the series around that date. Naming a room in Calendar does not reserve it.'
       ]),
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
       'Decide whether to change one date or cancel the rest of a series.', [
         'Use Show to select the status. Set From date and To date, or choose Clear filters if the entry is missing.',
-        'After a timetable change, refresh My bookings. Timetable conflict beside the date means a lesson now clashes with your booking. Check linked rooms and buffers too. Check with the organiser before you amend the booking. The warning does not cancel it or send a message.',
+        'After a change to the baseline or applied suspended timetable, refresh My bookings and check Cancelled bookings. A new clash cancels the affected confirmed booking unless it has already ended. Shared spaces and buffers count. Other dates in a series stay booked if they do not clash.',
+        'Look for “Cancelled · Baseline timetable conflict” or “Cancelled · Suspended timetable conflict”. Book another available room. Email and WhatsApp notices explain which timetable changed. Check the website even if no notice arrives.',
         'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving.',
         'To release one date, choose Cancel and confirm with Cancel booking.',
         'To release this and later active bookings in the same series, choose Cancel remaining. Check the start date before selecting Cancel series.',
         'Check Cancelled bookings and the dates left in Upcoming. A cancelled or declined entry cannot be amended.'
       ], ['Older bookings may show exact times. You can cancel them without changing those times.']),
     chapter('venue-approval', 'Approve or decline a request', 'Admin or assigned room owner', 'Venues › Approvals',
-      'An Admin can decide any request. A Power User can decide requests only for their assigned rooms. Check Approvals even if no message arrives.', [
-        'When delivery is enabled, use the WhatsApp review button or email link for a special room. Sign in with your school account. Opening the request leaves it pending.',
+      'An Admin can review all requests. A Power User can decide requests only for their assigned rooms. Check Approvals even if no message arrives.', [
+        'WhatsApp and email are for notices only. Use the review link or open Venues and sign in with your school account. Approve or decline on the website. Opening a link or replying to a message does not decide the request.',
         'Open Approvals. If column filters hide all requests, clear them in the column headings. Check the requester, room, period, purpose and group size.',
         'Use Room dashboard to check lessons, setup time and nearby bookings. Review each date separately.',
         'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',
@@ -439,19 +440,19 @@ const venues = {
         'Only an Admin can amend a booking for someone else, set room owners, or change a closure or timetable block.'
       ]),
     chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
-      'Deploy supplies the published room register. Venues controls booking rules. New rooms start closed.', [
+      'Deploy supplies the published room register. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until an Admin assigns a current owner. Ordinary rooms do not require an owner.', [
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
         'After a rename, update Roster before you reuse an old room label. A current match takes priority. If a label is missing, Venues checks the previous eight Deploy publications and accepts only the same room in the same plan. Check the affected periods on Room dashboard.',
         'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
         'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
-        'Removing the last owner’s Venues Power User role closes the special room. Assign a current owner and reopen the room. If an open room lists an outdated owner, an Admin can still review earlier requests.',
+        'Removing the last owner or revoking that person’s Venues Power User role closes a special room. Assign a current owner and reopen the special room before approving a pending request.',
         'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions.',
         'If a new link or buffer would make an existing booking clash with the Roster timetable, the change cannot be saved. Check both rooms. You can shorten the buffer or remove a link to reduce an existing clash.',
-        'Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
+        'For a special room, check that at least one current room owner is selected. Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [
         'For Excel changes, match the unit number and use Yes or No for Open. Check owners and approval rules in Edit. Omitted rooms remain.',
-        'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Delete permanently preserves cancelled and declined booking history.'
+        'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Choose Delete venue, check the room name and select Delete permanently. Cancelled and declined bookings remain in history.'
       ]),
     chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',
       'Check the applied Roster timetable first. Add a manual timetable block only for use that is missing. Use a closure for maintenance.', [
@@ -465,7 +466,7 @@ const venues = {
       'Use the dashboard to distinguish an occupied room from a buffer, a timetable lesson or a closure.', [
         'Choose Today or select a date. Set From and To to cover the full time you need.',
         'Check Availability in the rooms table. If a room is Busy, compare Occupied times and the buffer. A different unit beside a time means a linked space is in use.',
-        'Refresh after a timetable change. Look for Timetable conflict in Occupied times or Room bookings. In All bookings, check beside the date. The person who booked, the assigned room owner and an Admin can see this warning on a confirmed booking.',
+        'After a timetable change, refresh Room dashboard. Check Occupied times and Room bookings for the new lesson. Select Include cancelled and declined to check which reservations the timetable displaced.',
         'Under Room bookings, set Through for the last date to check. Use Find rooms, then select rooms individually or choose Select filtered. Clear rooms removes all selections.',
         'Use Show more for further entries. The list covers the selected dates. From and To control availability for the first date only.',
         'Open Book a venue for the grid and its key. Pending and Booked both reserve time. Buffer protects the gap around a booking. Timetable and Closed mark unavailable periods.'

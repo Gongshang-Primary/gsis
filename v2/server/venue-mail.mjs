@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { uuid } from './classes.mjs';
 import { lseTeacher } from './wa-roster.mjs';
 import { contacts } from './wa-directory.mjs';
-import { approvalFields, approvalOwners, venueMembers } from './wa-venues.mjs';
+import { approvalFields, approvalOwners, cancellationReason, venueMembers } from './wa-venues.mjs';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const endpoint = 'https://gsis.gsps.edu.sg/v2/venue-mail';
@@ -99,7 +99,9 @@ function setup(sql) {
 }
 // Exclude purpose and contact details from the pending payload. A later booking
 // revision supersedes the old job even if only the private purpose changed.
-const slot = b => JSON.stringify([b.room,b.date,b.from,b.to,b.kind,b.status]);
+// Preserve the original snapshot format for pending approvals.
+const slot = b => JSON.stringify([b.room,b.date,b.from,b.to,b.kind,b.status,
+  ...(cancellationReason(b) ? [b.timetableConflict] : [])]);
 export function queueVenueMail(sql, booking, recipient, expires, revision, now, sender) {
   setup(sql);
   // A new co-owner must not cancel another current owner's pending notice.
@@ -118,17 +120,20 @@ function claimVenueMail(sql,now,sender) {
   for (const row of rows) {
     const b=data?.bookings.find(r=>r.id===row.booking);
     const room=b && data.rooms.find(r=>r.id===b.room);
+    const reason = b && cancellationReason(b);
     const valid = row.sender===sender && row.expires>now && room && row.snapshot===slot(b) &&
-      approvalOwners(b,room,members).includes(row.recipient);
+      (reason ? b.owner===row.recipient && /^[a-z0-9][a-z0-9._-]{0,63}@gsps\.edu\.sg$/.test(row.recipient)
+              : approvalOwners(b,room,members).includes(row.recipient));
     sql.exec("UPDATE venue_mail SET status=?,at=?,snapshot=NULL WHERE id=? AND status='queued'",
       valid ? 'claimed' : 'cancelled', now, row.id);
     if (!valid) continue;
     // Resolve the current display name at claim time. Email requires no mobile number.
-    const fields=approvalFields(b,room,lseTeacher(contacts(sql),b.owner)?.name);
+    const fields=approvalFields(b,room,reason ? undefined : lseTeacher(contacts(sql),b.owner)?.name);
     return {
       id:row.id, to:row.recipient, expiresAt:Math.min(row.expires,now+120000),
       text:[
-        fields.requester + ' wishes to book a venue requiring your approval:',
+        reason ? 'Your venue booking was cancelled because ' + reason + '.'
+          : fields.requester + ' wishes to book a venue requiring your approval:',
         'Venue: ' + fields.venue,
         'Date (Day): ' + fields.day,
         'Time: From ' + fields.start + ' to ' + fields.end,

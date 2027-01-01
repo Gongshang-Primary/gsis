@@ -517,3 +517,17 @@ The three revised instructions and eight related steps rendered at 320 and 1366 
 1. SRC 241. Import PD and BLK without a class or TG, a lesson without a subject and a lesson without a venue. Check the teacher, period and supplied labels after saving. A completely empty period must stay free. Check labels at 120 and 121 characters and with a control character.
 2. SRC 242. Save a valid timetable directly. Repeat with Preview lessons and compare results. Change a selection after preview, then save without another preview. Check that the result reflects the current selection and that a single save sends one import.
 3. Verify that the import still requires an Admin, a selected weekday, valid teacher links, resolved lesson clashes and the current published plan. Confirm that an occupied date stays protected.
+
+## Roster and Venues owner decisions
+
+1 January 2027 SGT. All five cases are pending verification. Use isolated records and simulated delivery. Treat the PR 364 warning checks as historical evidence.
+
+1. SRC 243. Check the official Roster link and the V2 guide. A V2 release or baseline import must not switch the official service. The owner has not approved a transfer.
+2. SRC 244. Create an isolated local room with a cancelled booking. Delete the room and reload. Check that it is absent from booking and settings lists while the cancelled booking still shows its original room, date and status. Confirm that unrelated rooms retain their bookings. A fixture pass cannot establish removal of UAT18.
+3. SRC 245. Open an ordinary room without an owner. Confirm it remains bookable when free. Keep a special room closed without a current owner. Check the form, import and server paths. Assign a current Power User, open the special room and check its approval policy. Remove the last owner or revoke that role. Ensure the special room closes again.
+4. SRC 246. Confirm a booking, then apply an overlapping baseline change. Repeat with a suspended timetable applied through STAPLER. Check the cancelled entry and the timetable change reason. Check email and WhatsApp separately against the booking holder. Repeat the same update and check for duplicate notices. Repeat with a shared space and a buffer. Verify that bookings already ended, a draft alone, a nonoverlapping period and unrelated dates in a series remain unaffected.
+5. SRC 247. Open each notice link while signed out. Sign in and check that the request remains pending until the user makes a decision on the website. Verify that an assigned owner or Admin can decide, another account cannot, and a reply by email or WhatsApp cannot change the booking.
+
+Local evidence. All 18 baseline and STAPLER checks passed, including rollback, retained history and unaffected dates in a series. All 64 simulated notice checks passed. They covered duplicate triggers, changed recipients and reasons, expired claims, reinstatement and unavailable WhatsApp configuration. No live provider checks or messages were involved. Production verification remains pending.
+
+All 32 synthetic Chromium cases passed, including deletion of a disabled test room with its cancelled history preserved. Confirm “Cancelled · Baseline timetable conflict” and “Cancelled · Suspended timetable conflict” in My bookings, All bookings, Room dashboard with history included and the booking holder link. A special room must have a current owner and be open before approval. The production UAT18 record was untouched by these checks.
