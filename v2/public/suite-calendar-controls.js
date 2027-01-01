@@ -61,6 +61,12 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     const m = modal('Review ' + r.label.toLowerCase() + ' · ' + year, true);
     const destination = { target: r.key, year };
     const state = el('p', 'Helper is reading Google Calendar. No changes sent.');
+    state.setAttribute('role', 'status');
+    const progress = el('progress');
+    progress.style.width = '100%';
+    progress.style.accentColor = '#00716b';
+    progress.setAttribute('aria-label', 'Reading ' + r.label);
+    const elapsed = el('small', null, 'hint');
     const wrap = el('div', null, 'sheet-scroll');
     wrap.style.maxHeight = '43vh';
     const remove = el('input');
@@ -76,7 +82,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     selection.append(scope);
     selection.hidden = true;
     scope.style.maxWidth = '100%';
-    m.add(state, label, selection, wrap);
+    m.add(state, progress, elapsed, label, selection, wrap);
     const check = el('input');
     check.type = 'checkbox';
     check.style.width = 'auto';
@@ -165,17 +171,37 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       send().hidden = true;
       submit.firstElementChild.textContent = 'Close';
       state.textContent = 'Helper is syncing ' + planned.length + ' changes to ' + r.label + '.';
+      progress.max = planned.length;
+      progress.setAttribute('aria-label', 'Syncing ' + r.label);
+      progress.hidden = false;
+      state.scrollIntoView({ block: 'nearest' });
+      const start = performance.now();
+      const tick = () => {
+        const seconds = Math.floor((performance.now() - start) / 1000);
+        elapsed.textContent = seconds + 's elapsed · Waiting for Google Calendar confirmation.';
+      };
+      tick();
+      const timer = setInterval(tick, 1000);
       let result;
       try {
         result = await ctx.helperSync(request);
       } catch (error) {
         state.textContent = 'Sync outcome unconfirmed. Refresh and review again before retrying.';
         throw error;
+      } finally {
+        clearInterval(timer);
+        elapsed.textContent = '';
+        progress.hidden = true;
       }
       draw();
-      const { completed, count, error } = result;
-      if (count !== planned.length || !Number.isInteger(completed) || completed < 0 || completed > count)
+      const { completed, count, error } = result || {};
+      if (count !== planned.length || !Number.isInteger(completed) || completed < 0 || completed > count) {
+        state.textContent = 'Sync outcome unconfirmed.';
         throw Error('Unexpected sync receipt. Refresh and review again.');
+      }
+      progress.setAttribute('aria-label', 'Confirmed changes for ' + r.label);
+      progress.value = completed;
+      progress.hidden = false;
       const receipt = completed + ' of ' + count + ' changes confirmed · ' + r.label + ' ' + year;
       ctx.status(receipt);
       state.textContent = receipt;
@@ -185,6 +211,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     m.show();
     ctx.helperSync({ operation: 'preview', ...destination })
       .then((result) => {
+        progress.hidden = true;
         if (!wrap.isConnected) return;
         if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
         reviewId = result.reviewId;
@@ -196,6 +223,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
         options();
       })
       .catch((err) => {
+        progress.hidden = true;
         state.textContent = err.message + ' No changes sent.';
       });
   }
