@@ -1,3 +1,4 @@
+import {changeClass} from '../public/stapler-classes.js';
 import {classKey} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
@@ -185,8 +186,10 @@ function requireLock(lock,user,command) {
 function previewSetup(current,selected,manager) {
   const staffChanged=!same(current.staff,selected.staff) || !same(current.members,selected.members);
   const timesChanged=!same(current.starts,selected.starts);
+  const classChange=!same(current.customClasses || [],selected.customClasses || []);
   return {staff:selected.staff,starts:selected.starts ?? null,staffChanged,timesChanged,
-    canRestore:manager || !(staffChanged || timesChanged)};
+    ...(classChange ? {customClasses:selected.customClasses || []} : {}),
+    canRestore:manager || !(staffChanged || timesChanged || classChange)};
 }
 // Retain all snapshots. No confirmation crosses a deletion, move or reset.
 const boundary = ['Deleted','Moved','Restored','Reset','Recovered'];
@@ -326,6 +329,7 @@ function independentPlan(sql,date,plan) {
     if (recess) Object.assign(row,{recess,defaultPeriods});
   });
   if (plan.starts) snapshot.starts=plan.starts;
+  if (plan.customClasses) snapshot.customClasses=plan.customClasses;
   for (const guest of plan.members.filter(m=>m.guest)) {
     const entry=snapshot.members.find(m=>m.id===guest.id);
     entry.guest=true;
@@ -524,7 +528,12 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       requireLock(lock,user,body);
       if (action==='configure') {
         check(rights.canApply && initial,'Only plan managers may change setup.',403);
-        plan=configure(sql,plan,body);
+        if (body.classEdit!==undefined) {
+          check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
+          try { plan=changeClass(plan,body.classEdit); }
+          catch (error) { throw new Problem(error.message); }
+          plan.lessons=validated(date,plan.staff,plan.lessons);
+        } else plan=configure(sql,plan,body);
         save(sql,date,state.version+1,user.email,now,'configure',null,plan);
         state=current(sql,date);
       } else if (action==='rename') {
@@ -577,6 +586,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
+    ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
     ...(plan.starts ? {starts:plan.starts} : {}),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });

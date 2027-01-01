@@ -1,3 +1,4 @@
+import {legacyClassKey,validClasses} from './stapler-classes.js';
 // v0.9.9y shared/roster-stapler.js uses schema 1. Its recovery file wraps
 // the current plan in schema 2 alongside private data and pending actions.
 // Never copy that envelope, staff credentials or confirmation into a draft.
@@ -78,7 +79,7 @@ function validateRows(rows,staff) {
 
 // Native cards have one teacher and one period. Keep V2 row boundaries in
 // an optional index. Never use it as a second source of lesson content.
-export function nativePlan({date,staff,lessons,starts}) {
+export function nativePlan({date,staff,lessons,starts,customClasses=[]}) {
   check(lessons.length,'Add a lesson before downloading recovery JSON.');
   validateRows(lessons,staff);
   const slots=timing(starts),endOfDayMinutes=slots.at(-1).endMinutes;
@@ -88,6 +89,12 @@ export function nativePlan({date,staff,lessons,starts}) {
     new Set(teachers.map(t=>key(t.name))).size===teachers.length,'Native recovery needs up to 500 unique timetable names.');
   const ids=new Map(staff.map((p,i)=>[p.id,teachers[i].staffId]));
   const classes=[], classIds=new Map(), tiles=[], groups=[], mats=[], recessDefaults=[], v2Recesses=[];
+  check(validClasses(customClasses),'Check custom class names before exporting.');
+  for (const name of customClasses) {
+    const id='class:'+classes.length;
+    classes.push({id,name,adhoc:true,traditional:false,level:null,venue:''});
+    classIds.set(name,id);
+  }
   for (const row of lessons) {
     check(Object.keys(row).every(k=>['id','teachers','periods','subject','venue','className','pit','suspended','mat','recess','defaultPeriods','coverFor'].includes(k)),
       'This lesson contains additional fields. Keep the original plan.');
@@ -139,11 +146,11 @@ export function nativePlan({date,staff,lessons,starts}) {
     }
     groups.push(group);
   }
-  const names=classes.map(c=>key(c.name).replace(/^(?:primary|pri|p)\s*(?=[1-6])/,'').replace(/\s+/g,''));
+  const names=classes.map(c=>legacyClassKey(c.name));
   check(classes.length<=1000 && new Set(names).size===names.length,'Native recovery requires distinct class names.');
-  const baseline={tiles:[],teachers,classes,periods:slots,venues:[...new Set(lessons.map(l=>l.venue).filter(Boolean))],
+  const baseline={tiles:[],teachers,classes:classes.filter(c=>!c.adhoc),periods:slots,venues:[...new Set(lessons.map(l=>l.venue).filter(Boolean))],
     endOfDayMinutes,parity:null,recessDefaults,subjectCategories:{}};
-  return {...baseline,schema:1,date,baselineId:'v2:'+date,id:'stapler:'+date,revision:0,nextId:1,
+  return {...baseline,classes,schema:1,date,baselineId:'v2:'+date,id:'stapler:'+date,revision:0,nextId:1,
     status:'draft',baseline,tiles,mats,warnings:[],v2Groups:groups,...(v2Recesses.length ? {v2Recesses} : {})};
 }
 

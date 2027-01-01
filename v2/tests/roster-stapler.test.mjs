@@ -866,3 +866,23 @@ test('Cover references are unique local aliases aligned to each teacher, with no
   assert.deepEqual(same.lessons,start.lessons);
   assert.deepEqual(f.call(officer).lessons,start.lessons);
 });
+
+test('Custom classes have protected revisions, retain group membership and copy independently',t=>{
+  const f=fixture(t), first=f.acquire();
+  const edit=(state,classEdit)=>f.call(officer,'configure',{...command(state,first.token),classEdit});
+  assert.throws(()=>edit(first,{action:'delete',name:'4A'}),/custom/);
+  const added=edit(first,{action:'add',name:'4B'});
+  assert.deepEqual(added.customClasses,['4B']);
+  const draft=f.call(officer,'save',{...command(added,first.token),lessons:added.lessons.map(l=>({...l,className:'4B · Group 1'}))});
+  const renamed=edit(draft,{action:'rename',name:'4B',next:'4C'});
+  assert.equal(renamed.lessons[0].className,'4C · Group 1');
+  const ready=f.call(officer,'confirm',command(renamed,first.token));
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  assert.deepEqual(copy.customClasses,['4C']);
+  const deleted=edit(ready,{action:'delete',name:'4C'});
+  assert.ok(deleted.lessons[0].pit);
+  assert.equal(deleted.lessons[0].periods,'');
+  const preview=f.call(officer,'preview',{...command(deleted,first.token),targetVersion:ready.version});
+  assert.deepEqual(preview.previewSetup.customClasses,['4C']);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});

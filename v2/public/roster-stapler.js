@@ -1,3 +1,4 @@
+import {classControls} from './stapler-classes.js';
 import {reviewCover} from './stapler-review.js';
 import {classKey} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
@@ -86,10 +87,12 @@ function setupPreview(host,setup) {
     host.append(el('p','Staff or links will change. Restored staff include '+
       setup.staff.map(s=>s.name+(s.guest?' (planning only)':'')).join(', ')+'.','ops-warning'));
   }
+  if (setup.customClasses) host.append(el('p','Restored custom classes · '+
+    (setup.customClasses.join(', ') || 'None'),'ops-warning'));
   if (setup.timesChanged) host.append(el('p',setup.starts ?
     'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+t).join(', ') :
     'Restore school period times.','ops-warning'));
-  if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff or times.'));
+  if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff, classes or times.'));
 }
 
 function comparison(host,before,after,names,title) {
@@ -109,7 +112,7 @@ function comparison(host,before,after,names,title) {
   }
 }
 
-function editLesson(dialog,lessons,names,original,apply) {
+function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   if (original?.mat) {
     const d=dialog('Suspension mat');
     d.add(el('p',original.subject+' · P'+original.periods),el('p','Removing this marker leaves the cards in the Pit.'));
@@ -138,6 +141,12 @@ function editLesson(dialog,lessons,names,original,apply) {
     field.maxLength = 120;
     field.required = key === 'periods';
   }
+  const choices=el('datalist');
+  choices.id='classes-'+crypto.randomUUID();
+  for (const value of new Set([...customClasses,...lessons.map(row=>row.className).filter(Boolean)]))
+    choices.append(new Option(value,value));
+  fields.className.setAttribute('list',choices.id);
+  d.add(choices);
   fields.periods.placeholder = '1-3,6';
   const mode=el('select');
   mode.setAttribute('aria-label','Placement');
@@ -206,6 +215,8 @@ function editLesson(dialog,lessons,names,original,apply) {
 function grid(host,lessons,names,view,edit,starts,board) {
   const teacher = view.tab === 'Teachers';
   const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{key:id,name,cells:new Map()}]) : []);
+  if (!teacher) for (const name of board.customClasses || [])
+    groups.set(name,{key:name,name,cells:new Map()});
   let last = 16;
   for (const item of lessons) {
     if (item.mat && item.mat!==(teacher?'teacher':'class')) continue;
@@ -847,7 +858,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const placed=lessons.filter(l=>!l.pit && !l.mat);
     if (state.initialised && placed.length)
       files.append(exportButton(placed,changed() && !conflict,starts));
-    if (state.initialised) interchange(files,{date,staff:state.staff,lessons,editing,dialog,edit,starts,
+    if (state.initialised) interchange(files,{date,customClasses:state.customClasses,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
     if (state.initialised && (editing || lessons.some(l=>l.coverFor))) {
       const review=button('Review existing relief',()=>reviewCover(dialog,lessons,names,
@@ -855,7 +866,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       (lessons.some(l=>l.coverFor)?tools:files).append(review);
     }
     groupActions(tools,'Files',files);
-    const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit);
+    const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit,state.customClasses);
     if (editing) {
       const actions = el('div',null,'toolbar');
       const step = (name,from,to)=>{
@@ -864,8 +875,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         return control;
       };
       const setup=el('div',null,'toolbar stapler-setup');
-      if (state.canApply && !changed()) setupControls(setup,dialog,state,starts,
-        fields=>call('configure',{...guarded(),...fields}));
+      if (state.canApply && !changed()) {
+        const configure=fields=>call('configure',{...guarded(),...fields});
+        setupControls(setup,dialog,state,starts,configure);
+        classControls(setup,dialog,state,configure);
+      }
       if (state.canApply) setup.append(button('Rename',()=>{
         const d=dialog('Rename plan'), previousName=state.name || '';
         const input=d.field('Plan name',previousName);
@@ -944,7 +958,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         }
       }
     } else {
-      workspace(host,{rows:lessons,names,view,edit:editing?edit:null,editCard,starts,grid});
+      workspace(host,{rows:lessons,customClasses:state.customClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
     }
   }
   const warn = event=>{

@@ -60,3 +60,11 @@ test('Wrong dates, staff ambiguity, custom timings, duplicate cards and mismatch
   assert.throws(()=>restorePlan(modified,context),/cards changed/);
   assert.throws(()=>nativePlan({...context,lessons:[row,{...row,id:'next'}]}),/more than one/);
 });
+
+test('Native export retains an empty custom class apart from baseline classes',()=>{
+  const saved=nativePlan({...context,customClasses:['4B']});
+  assert.ok(saved.classes.some(c=>c.name==='4B' && c.adhoc));
+  assert.ok(saved.baseline.classes.every(c=>c.name!=='4B'));
+  assert.deepEqual(restorePlan(saved,context).lessons,lessons);
+  assert.throws(()=>nativePlan({...context,customClasses:['P4A']}),/distinct/);
+});

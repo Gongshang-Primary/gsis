@@ -628,3 +628,36 @@ test('Reopen existing relief and restore the original without changing operation
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('An empty custom class can receive a card, change name and return its card to the Pit',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const manage=async(action,name)=>{
+      await page.getByText('Plan settings',{exact:true}).click();
+      await editor.click('Plan classes');
+      const dialog=page.getByRole('dialog');
+      await dialog.getByLabel('Class action').selectOption(action);
+      if (name) await dialog.getByLabel('Class name').fill(name);
+      await editor.accept('Save class revision');
+    };
+    await manage('add','4B');
+    const cell=label=>classes.getByRole('cell',{name:label,exact:true});
+    await expect(cell('4B P1')).toBeVisible();
+    await cell('4A P0').getByRole('button').click();
+    await cell('4B P1').click();
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Both');
+    await manage('rename','4C');
+    await expect(cell('4C P1')).toContainText('Math');
+    await manage('delete');
+    await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
+    await expect(cell('4C P1')).toHaveCount(0);
+    expect(model.read().days[date].lessons[0].className).toBe('4A');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

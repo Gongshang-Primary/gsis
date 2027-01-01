@@ -1,3 +1,4 @@
+import {validClasses} from '../public/stapler-classes.js';
 import { isDeepStrictEqual as same } from 'node:util';
 import { view } from '../server/suite-roster.mjs';
 import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js';
@@ -148,6 +149,7 @@ function plans(table,data) {
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
+    if (plan.customClasses!==undefined) check(validClasses(plan.customClasses));
     // Validate planning cards before excluding them from the applied grid.
     // Earlier plans without cards keep the original recovery checks.
     const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row ||
