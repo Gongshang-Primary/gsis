@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import ExcelJS from 'exceljs';
 import { classic, date, workbook } from './classic-history-fixture.mjs';
 
-async function open(page,{role='admin',opening=false}={}) {
+async function open(page,{role='admin',opening=false,renamed=false}={}) {
   const events=[];
   page.on('pageerror',error=>events.push(error.message));
   await page.route('**/*',async route=>{
@@ -21,7 +22,7 @@ async function open(page,{role='admin',opening=false}={}) {
       body:await readFile(new URL(file,import.meta.url))});
   });
   await page.goto('https://comparison.test/');
-  await page.evaluate(async({role,date,opening})=>{
+  await page.evaluate(async({role,date,opening,renamed})=>{
     const {panel}=await import('/suite-calendar-ui.js');
     const {statistics,openingBalances}=await import('/roster-tools.js');
     const staff=[{id:'T',name:'Example A',group:'EO',quota:'9'},{id:'B',name:'Example B'},
@@ -29,13 +30,17 @@ async function open(page,{role='admin',opening=false}={}) {
     const day={date,staff,absences:[]};
     const data={days:{[date]:day},published:{[date]:[1,2].map(period=>({
       cover:'Example A',coverStaffId:'T',period,charge:period===1 ? 1 : 0}))}};
+    if (renamed) {
+      data.published[date][0].cover='Earlier label';
+      day.absences.push({staff:'T',periods:'3',note:'Private timetable note'});
+    }
     const user={role,email:'example@test.dev'};
     const ui=panel(document.querySelector('main'),user.email);
     window.ctx={data,user,status(){}};
     window.writes=[];
     if (opening) openingBalances(ui,day,day=>window.writes.push(day));
     else statistics(ui,window.ctx,date,{});
-  },{role,date,opening});
+  },{role,date,opening,renamed});
   return events;
 }
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
@@ -83,6 +88,51 @@ test('An Admin can compare original Classic files locally and close without chan
 test('A Power user has no school wide comparison control',async({page})=>{
   await open(page,{role:'power'});
   await expect(button(page,'Compare Classic')).toHaveCount(0);
+});
+test('Admin can trace a changed label in Activity, Excel and Classic comparisons',async({page})=>{
+  await page.setViewportSize({width:360,height:790});
+  const events=await open(page,{renamed:true});
+  await button(page,'Example A').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Example A · Published as Earlier label');
+  await button(page,'Close').click();
+  await page.getByLabel('Group by').selectOption('activity');
+  await button(page,'Filter Published as (if different)').click();
+  await page.getByLabel('Filter by condition').selectOption('Is equal to');
+  await page.getByLabel('Condition value').fill('Earlier label');
+  await button(page,'OK').click();
+  await expect(page.locator('tbody tr:visible')).toHaveCount(1);
+  for (const choice of ['Export Visible','Export All']) {
+    await button(page,'Export Excel').click();
+    const downloaded=page.waitForEvent('download');
+    await button(page,choice).click();
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.load(await readFile(await (await downloaded).path()));
+    const rows=book.worksheets[0].getSheetValues().slice(2);
+    expect(rows).toHaveLength(choice==='Export Visible'?1:3);
+    expect(rows.find(r=>r[3]==='Earlier label')?.[2]).toBe('Example A');
+    expect(JSON.stringify(rows)).not.toContain('Private');
+  }
+  await button(page,'Compare Classic').click();
+  const send=(buffer,name='report.xlsx')=>page.getByLabel('Classic Statistics file')
+    .setInputFiles({name,buffer,mimeType:'application/octet-stream'});
+  await send(await workbook('matrix'));
+  await expect(dialog).toContainText('Check identities');
+  await dialog.getByText('Differences and ambiguous matches',{exact:false}).click();
+  await expect(dialog).toContainText('Example A · Published as Earlier label');
+  const {payload}=classic();
+  Object.assign(payload.absenceRows[0],{periods:[],name:'Historical label'});
+  await send(Buffer.from(JSON.stringify(payload)),'report.json');
+  await dialog.getByText('Reported periods by teacher ID',{exact:false}).click();
+  await expect(dialog).toContainText('Recorded as Historical label');
+  await expect(dialog).toContainText('None recorded');
+  await expect(dialog).toContainText('No Classic entry');
+  await expect(dialog).toContainText('Example A (T)');
+  await expect(dialog).not.toContainText('Private');
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+  await send(await workbook('rPercent'));
+  await expect(dialog.getByRole('cell',{name:'2026-10-26'})).toBeVisible();
+  expect(events).toEqual([]);
 });
 test('Classic opening proposals require matching IDs and leave weekly R untouched until explicit save',async({page})=>{
   const events=await open(page,{opening:true});

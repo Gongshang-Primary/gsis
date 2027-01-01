@@ -287,6 +287,91 @@ test('Normal first occurrence confirms, special and legacy require approval even
   }
 });
 
+function weeklyRequest() {
+  const first = request({series:id(),status:'Confirmed'});
+  const second = {...first,id:id(),date:'2027-04-16',status:'Pending'};
+  const stored = {rooms:[hall], bookings:[first,second]};
+  validate(stored,{rooms:[hall],bookings:[]},user);
+  return stored;
+}
+
+test('Amendments cannot switch the first date of a series, including in a single batch', () => {
+  const stored = weeklyRequest();
+  for (const [first,second] of [
+    ['2027-04-23','2027-04-16'],
+    ['2027-04-09','2027-04-02'],
+    ['2027-04-16','2027-04-09'],
+  ]) {
+    const edit = draft(stored,user);
+    edit.bookings[0].date = first;
+    edit.bookings[1].date = second;
+    edit.bookings.reverse();
+    assert.throws(()=>validate(edit,stored,user),/first occurrence/);
+  }
+  const safe = draft(stored,user);
+  safe.bookings[0].date = '2027-04-14';
+  safe.bookings.reverse();
+  validate(safe,stored,user);
+  const cancel = draft(safe,user);
+  cancel.bookings[1].status = 'Cancelled';
+  validate(cancel,safe,user);
+  const amend = draft(cancel,user);
+  amend.bookings[0].purpose = 'Still awaits approval';
+  validate(amend,cancel,user);
+  assert.equal(amend.bookings[0].status,'Pending');
+});
+
+test('A legacy reordered series keeps pending amendments separate from the actual decision', () => {
+  const legacy = weeklyRequest();
+  legacy.bookings[0].date = '2027-04-23';
+  for (const actor of [user,admin]) {
+    const edit = draft(legacy,actor);
+    Object.assign(edit.bookings[1],{purpose:'Different meeting',status:'Confirmed'});
+    assert.throws(()=>validate(edit,legacy,actor),/approval/);
+    edit.bookings[1].status = 'Pending';
+    validate(edit,legacy,actor);
+    const approved = draft(edit,admin);
+    approved.bookings[1].status = 'Confirmed';
+    validate(approved,edit,admin);
+  }
+  const decision = draft(legacy,user);
+  decision.bookings[1].status = 'Confirmed';
+  assert.throws(()=>validate(decision,legacy,user),/administrator/);
+});
+
+test('Admin reassignment and batch decisions keep each review scoped without exposing another holder', () => {
+  const stored = weeklyRequest();
+  stored.rooms = [{...hall,owners:[power.email]}];
+  stored.bookings.push({...stored.bookings[1],id:id(),date:'2027-04-23'});
+  const reassigned = draft(stored,admin);
+  reassigned.bookings[1].owner = other.email;
+  validate(reassigned,stored,admin,scope);
+  const decisions = draft(reassigned,power);
+  decisions.bookings[1].status = 'Confirmed';
+  decisions.bookings[2].status = 'Declined';
+  validate(decisions,reassigned,power,scope);
+  const holder = draft(decisions,other);
+  assert.deepEqual(holder.approvalOnAmend,[decisions.bookings[1].id]);
+  assert.doesNotMatch(JSON.stringify(holder), /b@gsps|Declined/);
+  assert.equal(holder.bookings[0].series,undefined);
+  delete holder.approvalOnAmend;
+  holder.bookings[1].purpose = 'New request';
+  assert.throws(()=>validate(structuredClone(holder),decisions,other,scope),/approval/);
+  const amended = draft(decisions,other);
+  Object.assign(amended.bookings[1],{purpose:'New request',status:'Pending'});
+  validate(amended,decisions,other,scope);
+  assert.equal(Object.hasOwn(amended,'approvalOnAmend'),false);
+  assert.deepEqual(amended.bookings[0],decisions.bookings[0]);
+});
+
+test('Moving a standalone request to an ordinary room still follows the destination policy', () => {
+  const ordinary = {...hall,id:id(),unit:'A2-03'};
+  const before = {rooms:[special,ordinary],bookings:[request()]};
+  const edit = draft(before,user);
+  Object.assign(edit.bookings[0],{room:ordinary.id,status:'Confirmed'});
+  validate(edit,before,user,scope);
+});
+
 test('Permanent local deletion retains immutable labels and does not permit reuse or removing active or deployed rooms', () => {
   for (const status of ['Cancelled','Declined']) {
     const stored = { rooms: [hall], bookings: [request({ status })] };

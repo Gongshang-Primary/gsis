@@ -87,6 +87,20 @@ test('timetable absence labels and exports exclude calendar reports and private 
   assert.equal(summary.entries[0].type,'Timetable absence');
 });
 
+test('Activity keeps the original published name for authorised comparison without merging identities',()=>{
+  const data=fixture();
+  data.published[date(1)]=[{coverStaffId:'a',cover:'Former name',period:0,charge:0}];
+  data.published[date(3)]=[{coverStaffId:'b',cover:'Sam',period:1}];
+  const activity=user=>statisticsTable(summariseRange(data,date(1),date(3),user),'activity');
+  const report=activity(admin);
+  const published=report.columns.find(c=>c.key==='publishedName');
+  assert.ok(published);
+  assert.deepEqual(report.rows.map(r=>[r.staff,r.name,published.excel(r)]),[
+    ['a','Sam',''],['a','Sam','Former name'],['b','Sam',''],['b','Sam','']]);
+  assert.equal(activity(officer).columns.some(c=>c.key==='publishedName'),false);
+  assert.doesNotMatch(JSON.stringify(activity(officer).rows),/Former name/);
+});
+
 test('daily activity uses latest publication, counts unique periods and keeps combined cover free', () => {
   const data = fixture(), before = structuredClone(data);
   const summary = summariseRange(data,date(1),date(9),admin);

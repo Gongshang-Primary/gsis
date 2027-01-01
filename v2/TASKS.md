@@ -1,5 +1,17 @@
 # GSiS V2 task register
 
+## SRC 275 to 277 · Planning and operational review · 2 January 2027 SGT
+
+Model: Codex. The [PR 393 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53180390427) passed on `ffbea2c4` after repeating the legacy Calendar venue picker group. Cloudflare version 152 took V2 traffic at 02:57:37 SGT with the same runtime and 24 bindings. Verified 45 public files, 42 manual media types, nine module responses, seven anonymous refusals and the STAPLER guide at 360 and 1280 pixels.
+
+[PR 394](https://github.com/Gongshang-Primary/gsis/pull/394) first failed two Calendar checks. The second attempt passed 1,757 service checks, 663 browser cases and four regression groups. The last case dismissed the new discard dialog. Reproduced it in two local Worker tabs. The corrected test cancelled the prompt, verified the draft, then accepted discard and reached System Health. [Current checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53186840780) are on `11126bee`.
+
+This review covers direct Rename, Card Pit focus, teacher and time changes, sign out safety, saved proposals, merged absences, reported hours, historical names and Classic evidence. Venues keeps pending approval on recurring amendments. Equipment keeps isolated tests out of Edit and preserves the borrower after a later collection declaration. See [acceptance steps](ROSTER-ACCEPTANCE.md) and [recovery notes](ROSTER-RECOVERY.md).
+
+A local snapshot passed 1,674 Node checks outside Chromium and both Roster and Google session scripts. Separate synthetic tests included 30 concurrent reports, 45 saved instruction cases, 11 history cases and 80 equipment and Venues cases. Independent review found two clock recovery problems. The correction passed 416 grouped checks and six independent probes. Use a compatible correction. An older writer can lose reported hours.
+
+Keep legacy Roster official and the uploaded baseline intact. Review exclusions and tie rotation before relying on new V2 assignments. No live notifications, migration or configuration changes. [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) is open for authenticated evidence.
+
 ## SRC 275 to 277 · Suite workflow review · 2 January 2027 SGT
 
 Model: Codex. Continue from [PR 393](https://github.com/Gongshang-Primary/gsis/pull/393). [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53178408804) passed 1,624 service checks, 648 browser cases and four regression groups. One teacher picker test timed out. [The next revision](https://github.com/Gongshang-Primary/gsis/actions/runs/53180390427) also guards concurrent splits and duplicate suspension mats. Check the run and Worker version separately.

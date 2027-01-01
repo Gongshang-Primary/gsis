@@ -1630,3 +1630,34 @@ test('Only an active planner gets published subject and venue labels for a blank
   assert.equal(f.call(another).lessonCatalogue,undefined);
   assert.equal(f.call(officer,'release',command(state)).lessonCatalogue,undefined);
 });
+
+test('Teacher impact verifies day start links privately and only for authorised editors',t=>{
+  const f=fixture(t),open=f.acquire();
+  assert.equal(open.startLinksVerified,true);
+  assert.equal(f.call(author).startLinksVerified,undefined);
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id,decision:'approve'});
+  const saved=f.call(officer,'save',{...command(open),lessons:open.lessons});
+  const approved=f.call(author);
+  assert.equal(approved.startLinksVerified,true);
+  assert.equal(approved.operational,undefined);
+  assert.equal(approved.operationalStaff,undefined);
+  assert.doesNotMatch(JSON.stringify(approved),/private_|medical|Private|members/);
+  assert.equal(saved.operationalStaff[0].id,open.staff[0].id);
+  const original=JSON.parse(f.sql.exec('SELECT content FROM stapler_chunks WHERE day=? AND version=0',date)[0].content);
+  for (const patch of [
+    {members:undefined},
+    {members:original.members.slice(1)},
+    {members:[...original.members,{...original.members[0],alias:'stale'}]},
+    {staff:[...original.staff,original.staff[0]]},
+    {members:original.members.map(m=>({...m,id:'changed_'+m.id}))},
+    {staff:original.staff.map(p=>({...p,name:'Prior name'}))},
+  ]) {
+    f.sql.exec('UPDATE stapler_chunks SET content=? WHERE day=? AND version=0',JSON.stringify({...original,...patch}),date);
+    const response=f.call(author);
+    assert.equal(response.startLinksVerified,false);
+    assert.doesNotMatch(JSON.stringify(response),/private_|Prior name|medical|Private|members/);
+  }
+  f.call(officer,'decide',{id,decision:'revoke'});
+  assert.equal(f.call(author).startLinksVerified,undefined);
+});

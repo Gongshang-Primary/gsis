@@ -1,10 +1,11 @@
 import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
 import {validReportNote,editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
 import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
-import { combinationDetails, canKeepArrangement, sameSavedLesson } from '../public/roster-arrangements.js';
+import { combinationDetails, canKeepArrangement, sameSavedLesson, sameProposal } from '../public/roster-arrangements.js';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { apply, view, checkReportDate, reportEditor } from './suite-roster.mjs';
+import { selectedHours } from '../public/roster-report-hours.js';
 import { preferences } from './wa-settings.mjs';
 import { changeNotices } from './wa.mjs';
 
@@ -63,10 +64,13 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem('Refresh the report form.',409);
   let data;
   try {
-    if (editsGeneralNote(input) || Object.hasOwn(input,'instructions')) {
+    if (Object.hasOwn(input,'proposals')) {
+      if (base!==revision) throw new Problem('The roster changed. Refresh and review the latest proposals.',409);
+      data=editProposals(sql,user,input,previous);
+    } else if (editsGeneralNote(input) || Object.hasOwn(input,'instructions')) {
       if (base !== revision) throw new Problem('The roster changed. Review the latest instructions.',409);
       data = editInstructions(sql,user,input,previous);
-    } else data = prepareReports(sql,user,input,previous);
+    } else data = prepareReports(sql,user,input,previous,body.reviewedHours);
   } catch (e) {
     if(e instanceof Problem) throw e;
     throw new Problem(e.message);
@@ -90,7 +94,7 @@ export function reportAbsence(sql, user, body, revision) {
       throw new Problem('Report too large. Nothing was saved for any teacher or date. Your entries remain in this form. '+
         'Shorten lesson instructions so this report can still be cancelled later.',413);
   }
-  if (input.plan?.length || input.instructions)
+  if (input.plan?.length || input.instructions || input.proposals)
     saveArrangementLinks(sql,expected,before,revision+1,input.instructions?.withdraw);
   index.save(data.absenceCalendar);
   sql.exec("INSERT OR REPLACE INTO suite_documents VALUES ('roster',?,'{}')",revision+1);
@@ -135,7 +139,7 @@ export function reportReceipts(sql, user, {pending}) {
   return {recent,matched:match?.revision ?? null};
 }
 
-function prepareReports(sql,user,input,previous) {
+function prepareReports(sql,user,input,previous,reviewedHours) {
   const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, instructionsNA, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
   if(editing && ['aliases','plan','generalNote','generalNotes','instructionsNA'].some(k=>Object.hasOwn(input,k)))
@@ -153,6 +157,11 @@ function prepareReports(sql,user,input,previous) {
         Object.keys(item).some(key=>!proposalFields.includes(key))))))
     throw new Problem('Remove the notes and lesson text before omitting instructions.');
   const starts=preferences(sql).timing.periodStarts;
+  // A bell edit does not advance the Roster revision. Compare the picker
+  // with current school times after receipt replay and before a new write.
+  if (reviewedHours !== undefined &&
+      JSON.stringify(reviewedHours) !== JSON.stringify(selectedHours(input.periods,starts)))
+    throw new Problem('School bell times changed. Refresh and review the selected periods before saving.',409);
   let data=previous;
   const offset=previous.absenceCalendar?.length || 0;
   for(const alias of aliases){
@@ -219,21 +228,75 @@ function prepareReports(sql,user,input,previous) {
   return data;
 }
 
+const only = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
+    Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj,key));
+
+function editableReport(previous,user,id) {
+  const row = view(previous,user).absenceCalendar?.find(r => r.id === id);
+  if (!row || !['admin','power','user'].includes(user.role) || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(user.email))
+    throw new Problem('Cannot edit this report.',403);
+  checkReportDate(row.date);
+  return row;
+}
+
+// Only the reviewed proposal command can replace a recipient. The saved
+// row supplies all instructions. Confirmation and peer consent stay separate.
+function editProposals(sql,user,input,previous) {
+  const invalid=()=>{throw new Problem('Check the changed periods and proposed colleagues.');};
+  if (!only(input,['id','proposals']) || !only(input.proposals,['review','changes'])) invalid();
+  const {review,changes}=input.proposals;
+  if (!uuid(review) || !Array.isArray(changes) || !changes.length || changes.length>17) invalid();
+  const row=editableReport(previous,user,input.id);
+  const current=arrangementPreview(sql,user,{reportId:row.id,email:row.email,date:row.date,
+    periods:row.periods,editProposals:true});
+  if (current.review!==review)
+    throw new Problem('The review expired or the timetable or school accounts changed. Reopen Edit own arrangements.',409);
+  const changed=new Set();
+  const plan=new Map((row.plan || []).map(item=>[item.period,item]));
+  for (const item of changes) {
+    const fields=['period','lessonId','lessonDetails'];
+    if (item?.remove===true) fields.push('remove');
+    else {
+      fields.push('staffId');
+      if (typeof item?.staffId!=='string' || !item.staffId) invalid();
+      if (item.combine===true) {
+        if (!Array.isArray(item.combineDetails)) invalid();
+        fields.push('combine','combineDetails');
+      }
+    }
+    if (!only(item,fields) || changed.has(item.period)) invalid();
+    if (!sameSavedLesson(current,item)) throw new Problem('The lesson changed. Review the timetable again.',409);
+    const prior=plan.get(item.period);
+    if (sameProposal(prior,item)) invalid();
+    changed.add(item.period);
+    const next={period:item.period,lessonId:item.lessonId,lessonDetails:item.lessonDetails};
+    if (prior?.text) next.text=prior.text;
+    if (!item.remove) {
+      next.staffId=item.staffId;
+      next.combine=item.combine===true;
+      if (next.combine) next.combineDetails=item.combineDetails;
+    }
+    if (next.staffId || next.text) plan.set(item.period,next);
+    else plan.delete(item.period);
+  }
+  checkPlan(current,changes);
+  const updated={...row,...reportEditor(user)};
+  if (plan.size) updated.plan=[...plan.values()].sort((a,b)=>a.period-b.period);
+  else delete updated.plan;
+  retainReview(updated,current,changed);
+  return {...previous,absenceCalendar:previous.absenceCalendar.map(r=>r.id===row.id ? updated : r)};
+}
+
 // Only the saved report can supply a colleague, combination or absence
 // identity. The editor submits reviewed text and explicit withdrawals.
 function editInstructions(sql,user,input,previous) {
-  const only = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
-    Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj,key));
   const invalid = () => { throw new Problem('Check the report instructions and withdrawals.'); };
   const noteOnly = only(input,['id','generalNote']);
   const status = input.instructions?.instructionsNA;
   const fields = ['staffId','generalNote','lessons','withdraw'];
   if (typeof status==='boolean') fields.push('instructionsNA');
   if (!noteOnly && (!only(input,['id','instructions']) || !only(input.instructions,fields))) invalid();
-  const row = view(previous,user).absenceCalendar?.find(r => r.id === input.id);
-  if (!row || !['admin','power','user'].includes(user.role) || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(user.email))
-    throw new Problem('Cannot edit this report.',403);
-  checkReportDate(row.date);
+  const row=editableReport(previous,user,input.id);
   // A private note can be edited without a timetable. This command has no
   // lesson fields and cannot alter confirmed instructions or peer requests.
   const generalNote = noteOnly ? input.generalNote : input.instructions.generalNote;

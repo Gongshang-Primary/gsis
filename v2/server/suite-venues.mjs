@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { dayMinutes, interval, venueConflict } from '../public/venue-time.js';
+import { dayMinutes, firstOccurrences, interval, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -39,9 +39,17 @@ export function view(data, user, { powerUsers = [] } = {}) {
   const rooms = availableRooms(data?.rooms || [], powerUsers);
   if (user.role === 'admin') return { ...data, rooms };
   const assigned = assignments(rooms, user, powerUsers);
+  // A reassigned holder may not see the first booking. Expose only the
+  // holder's own references that will require review, never the other row.
+  const bookings = data?.bookings || [];
+  const first = firstOccurrences(bookings);
+  const approvalOnAmend = bookings.filter(b => b.kind === 'Booking' && b.series &&
+    b.owner === user.email && b.status === 'Confirmed' && first.get(b.series).owner !== user.email)
+    .map(b => b.id);
   return {
+    ...(approvalOnAmend.length && { approvalOnAmend }),
     rooms: visibleRooms(rooms, user, assigned),
-    bookings: (data?.bookings || [])
+    bookings: bookings
       .filter((b) => active(b) || b.owner === user.email)
       .map((b) => (readable(b, user, assigned) ? b : occupancy(b))),
   };
@@ -89,6 +97,8 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
 }
 
 export function validate(next, previous, user, { powerUsers = [], deployedIds = [] } = {}) {
+  // Read-only projection. A tab can send it back, but it never grants a decision.
+  delete next.approvalOnAmend;
   keys(next, ['rooms', 'bookings']);
   const admin = user.role === 'admin';
   const previousRooms = previous?.rooms || [];
@@ -133,17 +143,11 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
   }
   const incoming = list(next.bookings, 5000);
   for (const b of before) check(incoming.has(b.id), 'Use Cancel to release an existing booking.');
-  // An amendment or cancellation cannot turn a later occurrence into the first
-  // occurrence. For new requests use dates, never the order of the submitted rows.
-  const first = new Map();
-  for (const b of next.bookings) {
-    const original = old.get(b.id) || b;
-    if (!original.series) continue;
-    const earliest = first.get(original.series);
-    if (!earliest || original.date < earliest.date ||
-      (original.date === earliest.date && original.from < earliest.from))
-      first.set(original.series, original);
-  }
+  // Check both complete snapshots, including amended siblings and private rows.
+  const first = firstOccurrences(next.bookings);
+  for (const [series, prior] of firstOccurrences(before))
+    check(first.get(series)?.id === prior.id,
+      'This would change the first occurrence in the series. Choose another date or time.');
   const intervals = new Map();
   for (const b of next.bookings) {
     const prior = old.get(b.id),
@@ -208,8 +212,10 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
           const from = period(b.from), to = period(b.to);
           check(Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to <= periodCount,
             'Choose whole periods between 07:00 and 18:00.');
+          // Older series can already be out of order. An amendment to a pending
+          // occurrence must never substitute for a separate approval.
           const pending = room.special || room.restricted !== false ||
-            (b.series && first.get(b.series)?.id !== b.id);
+            (b.series && (prior?.status === 'Pending' || first.get(b.series)?.id !== b.id));
           check(b.status === (pending ? 'Pending' : 'Confirmed'),
             pending ? 'This booking requires approval.' : 'This booking is confirmed immediately.');
         }

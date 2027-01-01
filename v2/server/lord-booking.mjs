@@ -62,7 +62,8 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
   if (original) {
     b.editedAt = b.updatedAt = now;
     if (original.declarations?.length) {
-      check(owner === original.owner, 'Resolve earlier declarations before changing the borrower.');
+      check(owner === original.owner,
+        'This booking has a declaration. To change the borrower, cancel it and make a new booking.');
       b.declarations = original.declarations;
     }
     b.updatedBy = user.email;

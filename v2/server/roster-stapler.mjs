@@ -111,6 +111,25 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
+// A planning alias can be kept when a guest is linked to a different
+// teacher. A comparison must not silently relabel that earlier lesson.
+function startLinksVerified(initial,plan) {
+  if (!Array.isArray(initial.lessons)) return false;
+  const links=snapshot=>{
+    if (!Array.isArray(snapshot.members) || !Array.isArray(snapshot.staff)) return;
+    const people=new Map(snapshot.staff.map(p=>[p.id,p]));
+    if (people.size!==snapshot.staff.length || new Set(snapshot.members.map(m=>m.id)).size!==snapshot.members.length) return;
+    return new Map(snapshot.members.map(m=>[m.alias,{member:m,person:people.get(m.alias)}]));
+  };
+  const before=links(initial),after=links(plan);
+  if (!before || !after || before.size!==initial.members.length || after.size!==plan.members.length) return false;
+  return initial.lessons.every(row=>!operationalLesson(row) || row.suspended ||
+    row.teachers.every(id=>{
+      const a=before.get(id),b=after.get(id);
+      return a?.member.id && a.member.id===b?.member.id && !!a.member.guest===!!b.member.guest &&
+        a.person?.name && a.person.name===b.person?.name && !!a.person.guest===!!b.person.guest;
+    }));
+}
 const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor','coverRefs'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
 // Imported cover describes the planning change only. Neither Apply nor
@@ -883,6 +902,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
     ...(initial && (initial.starts || initial.initialStarts) ?
       {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
+    ...(initial && rights.canEdit ? {startLinksVerified:startLinksVerified(initial,plan)} : {}),
     ...timing(plan),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });

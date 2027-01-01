@@ -256,7 +256,9 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
     ['percent','R used %'],['last','Last published R'],['evidence','Basis'],
   ]);
   if (group === 'activity') return report(entries,[
-    ['date','Date'],['name','Teacher'],['type','Activity'],['slots','Periods'],['className','Class / TG'],
+    ['date','Date'],['name','Teacher'],
+    ...(entries.some(e=>e.publishedName) ? [['publishedName','Published as (if different)']] : []),
+    ['type','Activity'],['slots','Periods'],['className','Class / TG'],
     ['subject','Subject'],['venue','Venue'],['status','Publication'],['evidence','Duty status'],
   ]);
   const daily = group === 'date', matrix = group === 'matrix', rows = daily ? details : totals;
@@ -291,7 +293,8 @@ function showDetails(summary, row, daily) {
   if (summary.onlyCompleted) dialog.add(el('p',unavailable));
   const list = el('ol');
   for (const e of items.slice(0,100)) {
-    list.append(el('li',[e.date,e.name,e.type,'Periods ' + e.slots,e.className,e.subject,e.venue,e.evidence]
+    list.append(el('li',[e.date,e.name,e.publishedName && 'Published as '+e.publishedName,
+      e.type,'Periods ' + e.slots,e.className,e.subject,e.venue,e.evidence]
       .filter(Boolean).join(' · ')));
   }
   dialog.add(list);

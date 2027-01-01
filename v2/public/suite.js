@@ -48,6 +48,7 @@ async function api(action, body) {
 logout.onclick = async () => {
   await api('logout', {});
   sessionChanged('logout');
+  if (roster) document.body.replaceChildren();
   location.replace('/v2/');
 };
 window.addEventListener('unhandledrejection', (e) => status(e.reason.message));
@@ -252,9 +253,10 @@ async function start() {
     ctx.arrangementPreview = values => api("arrangements",{...values,expectedActor:user.email});
     ctx.openingHistory = (date,before) => api('opening-history',{date,before,expectedActor:user.email,expectedRole:user.role});
     ctx.savedBaselines = (options={}) => api('saved-baselines',{action:'list',...options,expectedActor:user.email});
+    const {confirmPlanLogout} = await import('./stapler-tab.js');
     const signOut = logout.onclick;
     logout.onclick = async () => {
-      if (page?.leaveReport?.() === false) return;
+      if (page?.leaveReport?.('logout') === false || !confirmPlanLogout()) return;
       await signOut();
     };
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});

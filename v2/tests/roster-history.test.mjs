@@ -60,6 +60,10 @@ test('Original Classic workbook reports preserve separate weekly and fairness fi
   assert.equal(weekly.days.length,0);
   const annual=readHistorySheet(await sheet('rPercent'));
   assert.equal(annual.ranking[0].basis,'Annual');
+  assert.equal(annual.ranking[0].last,'2026-10-26');
+  const missing=await sheet('rPercent');
+  missing.worksheets[0].getCell('G2').value='';
+  assert.equal(readHistorySheet(missing).ranking[0].last,'');
   assert.equal(annual.days.length,0);
   const incorrect=await sheet('rPercent');
   incorrect.worksheets[0].getCell('D2').value=9;
@@ -174,8 +178,67 @@ test('Original lesson receipts and reported absence periods remain local, with u
   assert.equal(proofs.length,3);
   assert.equal(proofs[2].origin,'additional · preserved');
   assert.match(proofs[2].duty,/1A · Blue · Art/);
-  assert.deepEqual(reported,[{date,teacher:'Example B (B)',reported:'1, 2 + unknown',timetable:'1'}]);
+  assert.deepEqual(reported,[{date,teacher:'Example B (B)',reported:'1, 2 + unknown',
+    v2Teacher:'Example B (B)',timetable:'1'}]);
   assert.equal(weeklyEvidence(source)[0].staff,'T');
   assert.doesNotMatch(JSON.stringify([proofs,reported,weeklyEvidence(source)]),/Private/);
   assert.doesNotMatch(JSON.stringify(source),/Example|Private|Blue|additional/);
+});
+
+test('A matching matrix name cannot conceal a different name on the publication',async()=>{
+  const source=readHistorySheet(await sheet('matrix'));
+  const data={days:{[date]:{staff:structuredClone(staff),absences:[]}},
+    published:{[date]:[1,2].map(period=>({period,coverStaffId:'T',cover:'Example A',charge:period===2?0:1}))}};
+  const compare=()=>compareHistory(source,summariseRange(data,date,date,{role:'admin'}))[0];
+  assert.equal(compare().result,'Same counts');
+  data.published[date][0].cover='Earlier label';
+  assert.equal(compare().result,'Check identities');
+  assert.ok(compare().discrepancies.some(r=>/Example A.*Published as Earlier label/.test(r.v2)));
+  data.days[date].staff[0].name='Changed again';
+  assert.equal(compare().result,'Check identities');
+  assert.ok(compare().discrepancies.some(r=>/Changed again.*Published as Earlier label/.test(r.v2)));
+  data.published[date][0].cover='Example A';
+  const oldMatch=compare();
+  assert.equal(oldMatch.result,'Check identities');
+  assert.equal(oldMatch.discrepancies.length,1);
+  assert.match(oldMatch.discrepancies[0].classic,/Example A/);
+  assert.match(oldMatch.discrepancies[0].v2,/Changed again.*Published as Example A/);
+});
+
+test('Compare absences by date and ID with each source label and its recorded periods',async()=>{
+  const {absenceEvidence}=await import('../public/roster-history-evidence.js');
+  const {payload}=classic();
+  const row=payload.absenceRows[0];
+  row.name='Old label';
+  row.periods=[];
+  const data={days:{[date]:{staff:[{id:'T',name:'Old label'},{id:'B',name:'New label'}],
+    absences:[{staff:'T',periods:'2',note:'Private'}]}}};
+  const compare=async (v2=data)=>{
+    const source=await historyJson(JSON.stringify(payload));
+    assert.doesNotMatch(JSON.stringify(source),/Old label|Private/);
+    const rows=absenceEvidence(source,summariseRange(v2,date,date,{role:'admin'}));
+    assert.doesNotMatch(JSON.stringify(rows),/Private/);
+    return rows;
+  };
+  const [first,second]=await compare();
+  assert.equal(first.reported,'None recorded');
+  assert.match(first.teacher,/Example B \(B\).*Old label/);
+  assert.equal(first.timetable,'No timetable entry');
+  assert.equal(second.reported,'No Classic entry');
+  assert.equal(second.v2Teacher,'Old label (T)');
+  assert.equal(second.timetable,'2');
+  assert.equal((await compare({days:{}}))[0].timetable,'Date unavailable');
+  data.days[date].absences.push({staff:'B',periods:'0'});
+  payload.absenceRows.push({...row,id:'more',periods:[0,39]});
+  assert.equal((await compare())[0].reported,'0, 39');
+  assert.equal((await compare())[0].v2Teacher,'New label (B)');
+  row.periods=null;
+  assert.equal((await compare())[0].reported,'0, 39 + unknown');
+  payload.absenceRows.pop();
+  payload.coverage[0].status='partial';
+  const partial=await compare();
+  assert.equal(partial[0].reported,'Unknown');
+  assert.equal(partial[1].reported,'Classic coverage incomplete');
+  const daily=readHistorySheet(await sheet('daily'));
+  assert.deepEqual(absenceEvidence(daily,summariseRange(data,date,date,{role:'admin'})),[]);
 });

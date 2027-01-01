@@ -29,15 +29,26 @@ export function absenceEvidence(source,summary) {
   const current=new Map(),rows=[];
   for (const entry of summary.entries) if (entry.type==='Timetable absence') {
     if (!current.has(entry.date)) current.set(entry.date,new Map());
-    current.get(entry.date).set(entry.staff,entry.slots);
+    current.get(entry.date).set(entry.staff,entry);
   }
-  for (const [date,{absences}] of details) {
+  for (const {date,coverage} of source.days) {
+    const absences=details.get(date)?.absences;
+    // Only JSON has individual Classic records. A workbook total cannot
+    // establish that a particular teacher had no report.
     if (!absences) continue;
-    for (const [staff,record] of absences) {
-      const periods=[...record.periods].sort((a,b)=>a-b).join(', ');
-      rows.push({date,teacher:label(staff,record.name),
-        reported:record.unknown ? periods ? periods+' + unknown' : 'Unknown' : periods,
-        timetable:dates.has(date) ? current.get(date)?.get(staff) || 'No timetable entry' : 'Date unavailable'});
+    const saved=current.get(date) || new Map();
+    const missing=['tracked','preserved'].includes(coverage) ? 'No Classic entry' : 'Classic coverage incomplete';
+    for (const staff of new Set([...absences.keys(),...saved.keys()])) {
+      const record=absences.get(staff),entry=saved.get(staff);
+      let teacher='',reported=missing;
+      if (record) {
+        teacher=label(staff,record.name);
+        if (record.aliases.size) teacher+=' · Recorded as '+[...record.aliases].join(' / ');
+        const periods=[...record.periods].sort((a,b)=>a-b).join(', ');
+        reported=record.unknown ? periods ? periods+' + unknown' : 'Unknown' : periods || 'None recorded';
+      }
+      rows.push({date,teacher,reported,v2Teacher:entry ? label(staff,entry.name) : '',
+        timetable:dates.has(date) ? entry?.slots || 'No timetable entry' : 'Date unavailable'});
     }
   }
   return rows;
@@ -63,30 +74,43 @@ function compareSlots(classic,current) {
   return {rows,scope:'Teacher IDs, periods and relief type'};
 }
 
-function compareMatrix(classic,daily) {
-  const grouped=new Map();
-  for (const [id,name] of daily.labels) {
+function compareMatrix(classic,daily,duties) {
+  const grouped=new Map(),changed=new Map(),matched=new Set();
+  function index(id,name) {
     const k=key(name);
-    if (!grouped.has(k)) grouped.set(k,[]);
-    grouped.get(k).push(id);
+    if (!grouped.has(k)) grouped.set(k,new Set());
+    grouped.get(k).add(id);
   }
+  for (const [id,name] of daily.labels) index(id,name);
+  // Either label can appear in the matrix. Flag a change even when the
+  // counts agree. Never treat a match on either name as proof of identity.
+  for (const {staff,name,publishedName} of duties) {
+    if (!publishedName || key(name)===key(publishedName)) continue;
+    index(staff,publishedName);
+    if (!changed.has(staff)) changed.set(staff,new Set());
+    changed.get(staff).add(publishedName);
+  }
+  const names=id=>daily.labels.get(id)+' · Published as '+[...changed.get(id)].join(' / ');
   const rows=[];
   for (const [name,relief,combined] of classic) {
-    const ids=grouped.get(key(name)) || [];
-    grouped.delete(key(name));
+    const ids=[...(grouped.get(key(name)) || [])];
+    for (const id of ids) matched.add(id);
     const activity=ids.map(id=>daily.activity.get(id)).filter(Boolean);
     const covered=activity.reduce((sum,p)=>sum+p.relief,0);
     const both=activity.reduce((sum,p)=>sum+p.combined,0);
     if (!(covered || relief || combined)) continue;
     const reason=ids.length>1 ? 'Ambiguous name' : !ids.length ? 'No matching name' :
+      changed.has(ids[0]) ? 'Check published name' :
       covered!==relief+combined || both!==combined ? 'Teacher counts differ' : '';
     if (reason) rows.push({classic:name+' · '+amount(relief+combined,combined),
-      v2:ids.length>1 ? ids.length+' possible staff IDs' : ids.length ? amount(covered,both) : 'Unavailable',reason});
+      v2:ids.length>1 ? ids.length+' possible staff IDs' : !ids.length ? 'Unavailable' :
+        changed.has(ids[0]) ? names(ids[0]) : amount(covered,both),reason});
   }
-  for (const ids of grouped.values()) for (const id of ids) {
-    const p=daily.activity.get(id);
-    if (p?.relief) rows.push({classic:'No matching name',
-      v2:label(id,daily.labels.get(id))+' · '+amount(p.relief,p.combined),reason:'Only in V2'});
+  for (const [id,p] of daily.activity) {
+    if (!p.relief || matched.has(id)) continue;
+    rows.push({classic:'No matching name',
+      v2:(changed.has(id) ? names(id) : label(id,daily.labels.get(id)))+' · '+amount(p.relief,p.combined),
+      reason:changed.has(id) ? 'Check published name' : 'Only in V2'});
   }
   return {rows,scope:'Teacher names and counts only. IDs and periods unavailable.'};
 }
@@ -104,6 +128,7 @@ export function comparisonEvidence(source,summary) {
   return day=>{
     const proof=details?.get(day.date);
     if (!proof) return {scope:'Date totals only. Teacher IDs and periods unavailable.',rows:[]};
-    return proof.slots ? compareSlots(proof.slots,byDate.get(day.date) || []) : compareMatrix(proof.matrix,day);
+    const duties=byDate.get(day.date) || [];
+    return proof.slots ? compareSlots(proof.slots,duties) : compareMatrix(proof.matrix,day,duties);
   };
 }

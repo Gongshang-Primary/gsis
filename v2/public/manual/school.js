@@ -209,6 +209,7 @@ const lord = {
         'Find the loan reference and check the date, equipment and borrower. Confirm the status is Booked.',
         'To cancel your reservation, choose Cancel and review the confirmation before continuing.',
         'For a correction before collection, an Admin can find the reference under Bookings and choose Edit booking.',
+        'If the borrower has declared later collection, the booking must stay with that borrower. To change the borrower, check availability, cancel the old booking and make a new one. Isolated test loans have no Edit booking action.',
         'If you change the date after choosing only Start, the last complete range moves to the new date. Check both periods before saving.',
         'Changing Equipment keeps a pending Start if the new cart is available. Select End to finish. Check availability and choose Save booking changes.',
         'Reopen Manage Bookings and verify the new details or cancellation.'

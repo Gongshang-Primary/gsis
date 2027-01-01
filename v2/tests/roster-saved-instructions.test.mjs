@@ -392,3 +392,203 @@ test('a large receipt cannot strand one report that will exceed the later single
   assert.deepEqual(call(teacher,'report',remove).rows,[]);
   assert.equal(call(teacher,'report',remove).applied,4);
 });
+
+// A proposal edit is a separate reviewed command. The browser supplies only
+// the changed periods. Text, report shape and historical actors stay private.
+const proposalPreview=(f,user=teacher,row=f.row)=>f.call(user,'arrangements',{
+  reportId:row.id,date:row.date,email:row.email,periods:row.periods,editProposals:true,
+});
+const proposalChange=(period,proposal={staffId:'other'})=>({
+  period,lessonId:'math',lessonDetails:['Math','2A','Hall',''],...proposal,
+});
+const proposalRequest=(before,view,changes,revision=1)=>({
+  before,revision,requestId:crypto.randomUUID(),absenceEntry:{id:before.id,proposals:{review:view.review,changes}},
+});
+const combinePeer=()=>proposalChange(2,{staffId:'peer',combine:true,combineDetails:['art','Art','3B','','']});
+const manager=person('manager','power');
+
+for (const actor of [teacher,duty,manager,admin]) test('replace a saved proposal as '+actor.email+' with exact replay and no other effects',t=>{
+  const f=fixture(t,true,actor!==teacher);
+  const {call,row,sql}=f;
+  sql.exec("INSERT INTO module_members VALUES ('roster',?,'power')",manager.email);
+  const review=proposalPreview(f,actor);
+  assert.match(review.review,/^[a-f0-9-]{36}$/);
+  assert.doesNotMatch(JSON.stringify(review),/@gsps|Old [23]|Private|Old note/);
+  const previous=readRoster(sql);
+  const request=proposalRequest(row,review,[proposalChange(2),proposalChange(3,{remove:true})]);
+  const saved=call(actor,'report',request);
+  const next=saved.rows.find(r=>r.id===row.id);
+  assert.deepEqual(next.plan,[
+    {period:2,lessonId:'math',lessonDetails:lessons[0].lessonDetails,text:'Old 2',staffId:'other',combine:false},
+    {period:3,lessonId:'math',lessonDetails:lessons[1].lessonDetails,text:'Old 3'},
+  ]);
+  assert.deepEqual(next,{...row,editedBy:actor.email,editedAt:next.editedAt,plan:next.plan});
+  assert.equal(call(actor,'report',request).applied,2);
+  assert.equal(call(actor,'report-receipts',{pending:request.requestId}).matched,2);
+  assert.deepEqual(readRoster(sql),{...previous,absenceCalendar:previous.absenceCalendar.map(r=>r.id===row.id?next:r)});
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_instruction_versions')[0].n,2);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,2);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM wa_jobs')[0].n,0);
+  assert.doesNotMatch(JSON.stringify(call(peer,'state')),/Old [23]|Private reason|Old note/);
+  f.confirm(2);
+  const exchange=readRoster(sql).exchange;
+  assert.deepEqual(exchange.proposals.map(p=>[p.staffId,p.period,p.recipientEmail]),[['other',2,person('other').email]]);
+  assert.equal(exchange.requests.length,0);
+  assert.deepEqual(exchange.notes.map(n=>n.text),['Old 2','Old 3']);
+  assert.deepEqual(exchange.notes.map(n=>n.source.instructionRevision),[1,1]);
+});
+
+test('propose and remove a combination on a saved omission while leaving the instructions command narrow',t=>{
+  const f=fixture(t,false,false,()=>({generalNote:'',instructionsNA:true}));
+  const {call,row,sql}=f;
+  assert.equal(row.plan,undefined);
+  const review=proposalPreview(f);
+  const request=proposalRequest(row,review,[combinePeer()]);
+  const [saved]=call(teacher,'report',request).rows;
+  assert.equal(saved.instructionsNA,true);
+  assert.deepEqual(saved.plan,[combinePeer()]);
+  assert.equal(saved.generalNote,undefined);
+  const fresh=proposalPreview(f,teacher,saved);
+  const remove=proposalRequest(saved,fresh,[proposalChange(2,{remove:true})],2);
+  const [cleared]=call(teacher,'report',remove).rows;
+  assert.equal(cleared.plan,undefined);
+  assert.equal(cleared.instructionsNA,true);
+  assert.equal(readRoster(sql).exchange,undefined);
+  assert.throws(()=>call(teacher,'report',f.edit({...changed,lessons:[combinePeer(),lessons[1]]},
+    {before:cleared,revision:3})));
+});
+
+test('the same review is reusable across tabs, bound to the actor and invalid after another edit',t=>{
+  const f=fixture(t);
+  const {call,row,sql}=f;
+  assert.throws(()=>proposalPreview(f,peer),{status:403});
+  const one=proposalPreview(f), two=proposalPreview(f);
+  const first=proposalRequest(row,one,[proposalChange(2)]);
+  const second=proposalRequest(row,two,[proposalChange(3)]);
+  assert.throws(()=>call(duty,'report',first),{status:409});
+  assert.throws(()=>call(peer,'report',first));
+  assert.throws(()=>call(teacher,'report',{...first,expectedActor:duty.email}),{status:403});
+  assert.throws(()=>call(teacher,'report',{...first,expectedRole:'admin'}),{status:403});
+  const saved=call(teacher,'report',first);
+  assert.throws(()=>call(teacher,'report',second),{status:409});
+  assert.throws(()=>call(teacher,'report',{...second,before:saved.rows[0],revision:2}),{status:409});
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,2);
+});
+
+test('invalid proposal commands cannot change instructions, report fields, private links or another period',t=>{
+  const f=fixture(t);
+  const view=proposalPreview(f);
+  const {call,sql,row}=f;
+  for (const changes of [
+    [],[proposalChange(2),proposalChange(2)],
+    [proposalChange(4)],[proposalChange(2),proposalChange(3,{staffId:'teacher'})],
+    [proposalChange(2,{staffId:'absent'})],[proposalChange(2,{staffId:'peer'})],
+    [proposalChange(2,{staffId:'peer',combine:true})],
+    [{...combinePeer(),combineDetails:['art','Art','Other','','']}],
+    [proposalChange(2,{staffId:'other',text:'forged'})],
+    [proposalChange(2,{staffId:'other',remove:true})],
+    [proposalChange(3,{staffId:'peer'})],
+    [{...proposalChange(2),lessonId:'new'}],[{...proposalChange(2),lessonDetails:undefined}],
+  ]) assert.throws(()=>call(teacher,'report',proposalRequest(row,view,changes)));
+  const request=proposalRequest(row,view,[proposalChange(2)]);
+  const {absenceEntry:entry}=request;
+  for (const extra of [{cancel:true},{instructions:changed},{reliefRequired:false},{generalNote:'wrong'},
+      {aliases:['other']},{plan:[]},{periods:[2]},{proposals:{...entry.proposals,review:crypto.randomUUID()}}])
+    assert.throws(()=>call(teacher,'report',{...request,absenceEntry:{...entry,...extra}}));
+  assert.equal(readRoster(sql).absenceCalendar[0].plan[0].staffId,'peer');
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_arrangement_links')[0].n,2);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
+});
+
+for(const [label,mutate] of [
+  ['proposed login',f=>f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='other'")],
+  ['previous colleague',f=>f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='peer'")],
+  ['teacher',f=>f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='teacher'")],
+  ['duty membership',f=>f.mutate((day,data)=>{data.onDuty[date]=[];})],
+  ['target period',f=>f.mutate(day=>{day.started='2';})],
+  ['lesson',f=>f.mutate(day=>{day.lessons[0].venue='Studio';})],
+  ['teacher absence',f=>f.mutate(day=>{day.absences.push({id:'part',staff:'teacher',periods:'2'});})],
+  ['colleague absence',f=>f.mutate(day=>{day.absences.push({id:'other',staff:'other',periods:'2'});})],
+  ['calendar availability',f=>f.mutate((day,data)=>{data.absenceCalendar.push({date,email:person('other').email,id:'other',periods:[2]});})],
+  ['publication',f=>f.mutate((day,data)=>{data.visibility={[date]:true};})],
+]) test('a changed '+label+' prevents a saved proposal without changing the roster revision',t=>{
+  const f=fixture(t);
+  const request=proposalRequest(f.row,proposalPreview(f,duty),[proposalChange(2)]);
+  mutate(f);
+  assert.throws(()=>f.call(duty,'report',request));
+  assert.deepEqual(readRoster(f.sql).absenceCalendar[0],f.row);
+  assert.equal(f.call(admin,'state').revision,1);
+});
+
+test('locked instructions and a confirmed proposal survive editing another period',t=>{
+  const f=fixture(t);
+  const {call,row,mutate,sql}=f;
+  mutate(day=>day.absences.push({id:'part',staff:'teacher',periods:'2'}));
+  const view=proposalPreview(f);
+  assert.deepEqual(view.locked,[2]);
+  assert.deepEqual(view.lessons.map(l=>l.period),[3]);
+  assert.throws(()=>call(teacher,'report',proposalRequest(row,view,[proposalChange(2,{remove:true})])));
+  const [saved]=call(teacher,'report',proposalRequest(row,view,[proposalChange(3)])).rows;
+  assert.deepEqual(saved.plan[0],row.plan[0]);
+  assert.equal(saved.plan[1].staffId,'other');
+  assert.deepEqual(sql.exec('SELECT period FROM roster_arrangement_links WHERE revision=2').map(r=>r.period),[3]);
+});
+
+test('eligibility, Combination class and group evidence are checked on a fresh review',t=>{
+  const f=fixture(t,false);
+  const {call,row,mutate}=f;
+  const request=proposalRequest(row,proposalPreview(f),[combinePeer()]);
+  mutate(day=>{day.lessons[1].groupOnly=true;});
+  assert.throws(()=>call(teacher,'report',request),{status:409});
+  const fresh=proposalPreview(f);
+  const choice={...combinePeer(),combineDetails:[...combinePeer().combineDetails,'TG']};
+  const [saved]=call(teacher,'report',proposalRequest(row,fresh,[choice])).rows;
+  assert.deepEqual(saved.plan,[choice]);
+});
+
+test('a recreated SQL object discards a stale review only, then accepts a new preview and replays a saved request',t=>{
+  const f=fixture(t);
+  const request=proposalRequest(f.row,proposalPreview(f),[proposalChange(2)]);
+  const restart=()=>{
+    const suite=new Suite({exec:f.sql.exec},{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+    return (user,action,body)=>suite.run('roster',action,user,{expectedActor:user.email,expectedRole:user.role,...body});
+  };
+  const call=restart();
+  assert.throws(()=>call(teacher,'report',request),{status:409});
+  const review=proposalPreview({...f,call});
+  const accepted=proposalRequest(f.row,review,[proposalChange(2)]);
+  assert.equal(call(teacher,'report',accepted).applied,2);
+  assert.equal(restart()(teacher,'report',accepted).applied,2);
+});
+
+test('expired proposal reviews refresh together without invalidating already applied receipts',t=>{
+  const f=fixture(t);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const old=proposalPreview(f);
+  const request=proposalRequest(f.row,old,[proposalChange(2)]);
+  now+=16*60000;
+  assert.throws(()=>f.call(teacher,'report',request),{status:409});
+  const fresh=proposalPreview(f);
+  assert.notEqual(fresh.review,old.review);
+  const accepted=proposalRequest(f.row,fresh,[proposalChange(2)]);
+  assert.equal(f.call(teacher,'report',accepted).applied,2);
+  now+=16*60000;
+  assert.equal(f.call(teacher,'report',accepted).applied,2);
+});
+
+test('fresh proposal review uses the school bells without replacing the hours originally reported',async t=>{
+  const {preferences,savePreferences}=await import('../server/wa-settings.mjs');
+  const f=fixture(t);
+  const old=proposalPreview(f);
+  const prefs=preferences(f.sql);
+  prefs.timing.periodStarts[3]='08:40';
+  savePreferences(f.sql,prefs);
+  const stale=proposalRequest(f.row,old,[proposalChange(2)]);
+  assert.throws(()=>f.call(teacher,'report',stale),{status:409});
+  const fresh=proposalPreview(f);
+  assert.equal(fresh.periodStarts[3],'08:40');
+  const updated=f.call(teacher,'report',proposalRequest(f.row,fresh,[proposalChange(2)]));
+  assert.equal(updated.rows[0].periodTimes[2],'08:00 to 08:30');
+  assert.equal(updated.rows[0].periodTimes[3],'08:30 to 09:00');
+});

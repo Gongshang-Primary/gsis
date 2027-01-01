@@ -219,6 +219,67 @@ test('Staff can request a series, recover from rejection and see an approval aft
   expect(read().bookings[0]).toEqual(other);
 });
 
+test('A weekly booking keeps the original first date ahead and a reordered legacy request still needs approval', async ({ page }) => {
+  const { studio, read, as } = await fixture(page, 'user', [], { studio: { restricted: false } });
+  await cells(page, studio).nth(2).click();
+  await button(page, 'Repeating').click();
+  await button(page, 'Review booking').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'Save').click();
+  await expect(dialog).toHaveCount(0);
+  await button(page, 'My bookings').click();
+  await button(page, 'Amend').first().click();
+  const date = dialog.getByLabel('Date', { exact: true });
+  await date.fill('2027-02-15');
+  await button(dialog, 'Save').click();
+  await expect(dialog.getByRole('alert')).toContainText('first occurrence');
+  await expect(date).toHaveValue('2027-02-15');
+  expect(read().bookings[1].date).toBe(today);
+  await date.fill('2027-02-02');
+  await button(dialog, 'Save').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[1]).toMatchObject({ date: '2027-02-02', status: 'Confirmed' });
+
+  // Simulate a series saved out of order by the previous release.
+  read().bookings[1].date = '2027-02-15';
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await button(page, 'Amend').first().click();
+  await expect(date).toHaveValue('2027-02-08');
+  await expect(dialog).toContainText('Changes to this occurrence need approval');
+  await dialog.getByLabel('Purpose').fill('Rescheduled practice');
+  await button(dialog, 'Request approval').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[2]).toMatchObject({ purpose: 'Rescheduled practice', status: 'Pending' });
+  await as('power');
+  await button(page, 'Approvals').click();
+  await button(page, 'Approve').click();
+  await button(dialog, 'Approve').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[2].status).toBe('Confirmed');
+});
+
+test('A reassigned holder can amend an approved later occurrence without seeing the original holder', async ({ page }) => {
+  const { studio, read } = await fixture(page, 'user', [], { studio: { restricted: false } });
+  const original = read().bookings[0];
+  Object.assign(original, { room: studio.id, series: randomUUID() });
+  read().bookings.push({
+    ...original, id: randomUUID(), date: '2027-02-08', purpose: 'New holder', owner: person('user').email,
+  });
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody')).not.toContainText(original.purpose);
+  await button(page, 'Amend').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Purpose').fill('Revised by holder');
+  await button(dialog, 'Request approval').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[1]).toMatchObject({ status: 'Pending', purpose: 'Revised by holder' });
+  expect(read().bookings[0]).toEqual(original);
+  expect(read()).not.toHaveProperty('approvalOnAmend');
+});
+
 test('Admin can remove a closed local room but cannot delete a room with active bookings or a deployed venue', async ({
   page,
 }) => {

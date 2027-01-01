@@ -314,13 +314,28 @@ test('OVERLORD keyboard photo viewer skips unsafe and unrelated photos and retur
 });
 
 test('OVERLORD excludes bookings with an issue or marked for UAT from the edit dialog',async ({page}) => {
-  await open(page,'overlord','08:00:00',[{...booking(0),issue:true},{...booking(1),notifyV2:{uat:true}}]);
+  await open(page,'overlord','08:00:00',[
+    {...booking(0),issue:true}, {...booking(1),isolatedTest:true}, {...booking(2),notifyV2:{uat:true}},
+  ]);
+  await expect(page.locator('.movement.booking')).toHaveCount(3);
   for (const bar of await page.locator('.movement.booking').all()) {
     await bar.press('Enter');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.detail-panel')).toContainText('Synthetic');
     await expect(page.getByRole('button',{name:'Edit booking'})).toHaveCount(0);
   }
+});
+
+test('OVERLORD locks a declared borrower while keeping other booking fields editable',async ({page}) => {
+  const loan = { ...booking(0), to: '09:00', declarations: [{ outcome: 'later' }] };
+  await open(page, 'overlord', '08:40:00', [loan]);
+  await page.locator('.movement.booking').press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Edit booking' });
+  const borrower = dialog.getByLabel('Borrower', { exact: true });
+  await expect(borrower).toHaveValue(email);
+  await expect(borrower).not.toBeEditable();
+  await expect(dialog).toContainText(/cancel.*new booking/i);
+  await expect(dialog.getByLabel('Subject (public)')).toBeEditable();
 });
 
 for (const app of ['lord','overlord']) {

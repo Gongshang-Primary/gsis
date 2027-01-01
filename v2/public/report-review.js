@@ -353,7 +353,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
 
 // Compare the actor, dated access and the exact saved report before
 // preparing a new command. A pending receipt always retries its own body.
-function reportGuard(ctx,row) {
+export function reportGuard(ctx,row) {
   const {email,role}=ctx.user;
   const revision=ctx.revision, before=JSON.stringify(row);
   return ()=>revision===ctx.revision && email===ctx.user.email && role===ctx.user.role &&

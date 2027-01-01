@@ -280,6 +280,9 @@ export async function equipmentRequest(school, app, action, user, body, sessionI
     for (const b of result.bookings) {
       if (b.notifyV2?.whatsapp && b.notice && school.v2Workspace)
         b.notice.whatsapp = lordStatus(school, b, now, check) || b.notice.whatsapp;
+      // The two admin editors need the restriction, not the channel configuration.
+      if (role === 'admin' && (app === 'lord' || app === 'overlord') && b.status === 'Booked' && b.notifyV2?.uat)
+        b.isolatedTest = true;
       delete b.notifyV2;
       // Unrelated viewers only need the public loan reference.
       if (school.v2Workspace && (app === 'starlord' || (role === 'user' && b.owner !== email)))

@@ -81,14 +81,15 @@ export function readHistorySheet(book) {
   if (title===fairness) {
     const ranks=new Set();
     result.ranking=values.map(([rank,name,done,committed,quota,percent,last,basis])=>{
+      const lastDate=last==='' ? '' : day(last);
       requireThat(teacher(name) && count(rank) && rank>0 && rank<=values.length && !ranks.has(rank) &&
         [done,committed,quota,percent].every(n=>Number.isFinite(n) && n>=0) && quota>0 &&
-        (last==='' || (day(last)>=from && day(last)<=to)) && ['Annual','Weekly SRE'].includes(basis),
+        (!lastDate || (lastDate>=from && lastDate<=to)) && ['Annual','Weekly SRE'].includes(basis),
         'Check the Classic ranking and quota evidence.');
       if (basis==='Annual') requireThat(Math.abs(percent-100*(done+committed)/quota)<1e-8,
         'The annual percentage disagrees with the relief, commitments and entitlement.');
       ranks.add(rank);
-      return {rank,name,done,committed,quota,percent,basis};
+      return {rank,name,done,committed,quota,percent,last:lastDate,basis};
     }).sort((a,b)=>a.rank-b.rank);
     requireThat(result.ranking.every((r,i)=>!i || result.ranking[i-1].percent<=r.percent),
       'The Classic ranks disagree with the percentages.');

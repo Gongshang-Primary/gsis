@@ -668,3 +668,101 @@ test('offline recovery rehearses omission, long private notes, instruction histo
   assert.equal(result.rehearsalDispatchEnabled,false);
   assert.doesNotMatch(JSON.stringify(result),/課|學|@gsps|NEVER_PRINT_THIS_RECORD/);
 });
+
+for (const [label,change] of [
+  ['unselected period', hours=>{ hours[3]='08:30 to 09:00'; }],
+  ['modified but valid interval', hours=>{ hours[2]='08:05 to 08:30'; }],
+  ['reversed interval', hours=>{ hours[2]='08:35 to 08:30'; }],
+  ['missing snapshot', (_,row)=>{ delete row.periodTimes; }],
+]) test('Recovery rejects changed report hours with a matching witness · '+label,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const [receipt]=sql.exec('SELECT payload FROM roster_report_receipts WHERE revision=1');
+    const saved=JSON.parse(receipt.payload);
+    const [row]=saved.expected;
+    change(row.periodTimes,row);
+    sql.exec('UPDATE roster_report_receipts SET payload=? WHERE revision=1',JSON.stringify(saved));
+  });
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/stopped at report identities and receipts/);
+});
+
+test('offline recovery keeps proposal link revisions separate from the original teaching note',async t=>{
+  const f=fixture(t,2,(_db,sql)=>{
+    const roster=readRoster(sql);
+    roster.visibility[date]=false;
+    writeRoster(sql,roster);
+    reportWithInstructions(sql);
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)','t1',JSON.stringify({directoryName:'Second',email:'second@gsps.edu.sg'}));
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    for (const [revision,choice] of [[2,{staffId:'t1'}],[3,{remove:true}]]) {
+      const row=readRoster(sql).absenceCalendar.at(-1);
+      const {id,email,periods}=row;
+      const {review}=suite.run('roster','arrangements',admin,{
+        expectedActor:admin.email,date,email,periods,reportId:id,editProposals:true});
+      const {period,lessonId,lessonDetails}=row.plan[0];
+      const changes=[{period,lessonId,lessonDetails,...choice}];
+      suite.run('roster','report',admin,{expectedActor:admin.email,revision,requestId:crypto.randomUUID(),
+        before:row,absenceEntry:{id,proposals:{review,changes}}});
+    }
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  assert.equal(manifest.tables.roster_instruction_versions.count,1);
+  assert.equal(manifest.tables.roster_arrangement_links.count,3);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.receipts,4);
+  assert.equal(result.rehearsalDispatchEnabled,false);
+  assert.doesNotMatch(JSON.stringify(result),/@gsps|NEVER_PRINT_THIS_RECORD/);
+});
+
+test('Recovery accepts a report whose remaining and newly added periods use different original bells',async t=>{
+  const {preferences}=await import('../server/wa-settings.mjs');
+  const f=fixture(t,511,(_,sql)=>{
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    const before=readRoster(sql).absenceCalendar.at(-1);
+    assert.deepEqual(before.periodTimes,{2:'08:00 to 08:30'});
+    const settings=preferences(sql);
+    settings.timing.periodStarts[3]='08:45';
+    // Recovery jobs deliberately contain opaque markers. Change only the
+    // synthetic settings here, without asking dispatch to parse those jobs.
+    sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify(settings));
+    const saved=suite.run('roster','report',admin,{requestId:crypto.randomUUID(),revision:1,expectedActor:admin.email,
+      before,absenceEntry:{alias:before.email,date:before.date,id:before.id,periods:[2,3]}});
+    assert.deepEqual(saved.rows.at(-1).periodTimes,{2:'08:00 to 08:30',3:'08:45 to 09:00'});
+  });
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.currentRoundTrip,true);
+  assert.equal(result.restore.storage,'indexed');
+  assert.equal(result.restore.receipts,2);
+});
+
+for (const count of [2,511]) for (const route of ['full','full then report','missing'])
+  test('Recovery checks retained report hours across both save paths · '+route+' · '+count,async t=>{
+    const f=fixture(t,count,(_,sql)=>{
+      const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+      const before=readRoster(sql).absenceCalendar.at(-1);
+      const input={id:before.id,alias:before.email,date:before.date,periods:[2,3]};
+      const report=(revision,prior,absenceEntry)=>suite.run('roster','report',admin,{
+        expectedActor:admin.email,revision,requestId:crypto.randomUUID(),before:prior,absenceEntry,
+      });
+      if (route==='missing') {
+        report(1,before,input);
+        const data=readRoster(sql);
+        assert.ok(data.absenceCalendar.at(-1).periodTimes[2]);
+        delete data.absenceCalendar.at(-1).periodTimes;
+        writeRoster(sql,data);
+        sql.exec("UPDATE roster_report_receipts SET payload=json_remove(payload,'$.expected[0].periodTimes') WHERE revision=2");
+      } else {
+        suite.run('roster','save',admin,{expectedActor:admin.email,revision:1,data:{absenceEntry:input}});
+        const saved=readRoster(sql).absenceCalendar.at(-1);
+        assert.deepEqual(saved.periodTimes,{2:'08:00 to 08:30',3:'08:30 to 09:00'});
+        assert.equal(sql.exec('SELECT action FROM suite_history WHERE revision=2')[0].action,'save');
+        if (route==='full then report') report(2,saved,{...input,periods:[2,3,4]});
+      }
+    });
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const restore=runRecovery(['rehearse',f.copy,f.witness]);
+    if (route==='missing') await assert.rejects(restore,/stopped at report identities and receipts/);
+    else assert.equal((await restore).restore.currentRoundTrip,true);
+  });

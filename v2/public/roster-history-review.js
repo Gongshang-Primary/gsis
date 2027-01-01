@@ -60,8 +60,9 @@ function display(results,source,summary) {
         table(['Date','Classic absent','V2 absent','Classic completed cover'],rows.map(r=>
           [r.date,r.classicAbsent,r.v2Absent,r.recorded])));
       results.append(details);
-      detail(results,'Reported periods by teacher ID',['Date','Classic teacher','Classic reported periods','V2 timetable periods'],
-        absenceEvidence(source,summary).map(r=>[r.date,r.teacher,r.reported,r.timetable]));
+      detail(results,'Reported periods by teacher ID',
+        ['Date','Classic teacher','Classic reported periods','V2 teacher','V2 timetable periods'],
+        absenceEvidence(source,summary).map(r=>[r.date,r.teacher,r.reported,r.v2Teacher,r.timetable]));
     }
   }
   if (weeks.length) {
@@ -79,8 +80,8 @@ function display(results,source,summary) {
     weeklyEvidence(source).map(r=>[r.name || 'Unknown',r.staff || 'Not supplied',r.week,r.end,r.periods]));
   if (ranking) {
     results.append(el('p','Classic ranking only. Annual figures include commitments. Long term SRE uses weekly R. Classic may count elapsed duties as done. These figures cannot verify completion or predict a V2 assignment.'),
-      table(['Rank','Teacher','Done','Committed','Entitlement','R%','Basis'],ranking.map(row=>
-        [row.rank,row.name,row.done,row.committed,row.quota,Number(row.percent.toFixed(2)),row.basis])));
+      table(['Rank','Teacher','Done','Committed','Entitlement','R%','Last relief date','Basis'],ranking.map(row=>
+        [row.rank,row.name,row.done,row.committed,row.quota,Number(row.percent.toFixed(2)),row.last || 'Unavailable',row.basis])));
   }
 }
 

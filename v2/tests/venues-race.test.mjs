@@ -5,7 +5,7 @@ import { Suite, suiteRequest } from '../server/suite.mjs';
 
 // Use the Suite transaction and real role checks with a fresh in-memory school.
 // There is no notification provider, live storage or external fetch.
-test('Thirty staff requests for a shared room leave one booking and 29 stale revisions', async (t) => {
+function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const sql = {
@@ -62,6 +62,45 @@ test('Thirty staff requests for a shared room leave one booking and 29 stale rev
     notes: '',
   }));
   rooms[1].link = rooms[0].id;
+  return { admin, call, rooms };
+}
+
+test('A rejected reorder writes no revision or decision and only a fresh explicit approval is audited', async (t) => {
+  const { admin, call, rooms } = fixture(t);
+  const user = { role: 'user', email: 'requester@gsps.edu.sg' };
+  rooms[0].restricted = false;
+  await call(admin, 'save', { revision: 0, data: { rooms, bookings: [] } });
+  const first = {
+    id: crypto.randomUUID(), series: crypto.randomUUID(), owner: user.email, room: rooms[0].id,
+    kind: 'Booking', status: 'Confirmed', date: '2099-01-05', from: '08:00', to: '08:30', size: 4, purpose: 'Practice',
+  };
+  const later = { ...first, id: crypto.randomUUID(), date: '2099-01-12', status: 'Pending' };
+  const hold = await call(user, 'save', { revision: 1, data: { rooms, bookings: [first, later] } });
+  assert.equal(hold.revision, 2);
+  hold.data.bookings[0].date = '2099-01-19';
+  const blocked = await call(user, 'save', { revision: 2, data: hold.data });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.error, /first occurrence/);
+  const reviewed = await call(admin, 'state');
+  assert.equal(reviewed.revision, 2);
+  assert.deepEqual(reviewed.data.bookings, [first, later]);
+  assert.deepEqual(reviewed.history.map(entry => entry.action), ['save', 'save']);
+  const amended = { ...later, purpose: 'Updated practice' };
+  const change = await call(user, 'save', { revision: 2, data: { rooms, bookings: [first, amended] } });
+  assert.equal(change.revision, 3);
+  reviewed.data.bookings[1].status = 'Confirmed';
+  assert.equal((await call(admin, 'save', { revision: 2, data: reviewed.data })).status, 409);
+  const latest = await call(admin, 'state');
+  assert.deepEqual(latest.data.bookings[1], amended);
+  latest.data.bookings[1].status = 'Confirmed';
+  assert.equal((await call(admin, 'save', { revision: 3, data: latest.data })).revision, 4);
+  const final = await call(admin, 'state');
+  assert.equal(final.history[0].actor, admin.email);
+  assert.deepEqual(final.history.map(entry => entry.action), ['Confirmed ' + later.id, 'save', 'save', 'save']);
+});
+
+test('Thirty staff requests for a shared room leave one booking and 29 stale revisions', async (t) => {
+  const { admin, call, rooms } = fixture(t);
   const initial = await call(admin, 'save', {
     revision: 0,
     data: { rooms, bookings: [] },

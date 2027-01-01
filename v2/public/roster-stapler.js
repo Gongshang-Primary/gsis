@@ -1,4 +1,5 @@
 import {revisionBrowser,revisionTeachers} from './stapler-revision.js';
+import {teacherImpact} from './stapler-impact.js';
 import {reviewMerge} from './stapler-merge.js';
 import {editRange} from './stapler-range.js';
 import {placementIssue} from './stapler-placement.js';
@@ -21,10 +22,9 @@ import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { periods } from './suite-roster-policy.js';
 
-import {tabDraft,forgetTabDrafts,interruptedResult,matchesImport,matchesSavedDraft,draftSetup,localDraftOptions,recoveryIssueFor} from './stapler-tab.js';
+import {tabDraft,markPlanPending,interruptedResult,matchesImport,matchesSavedDraft,draftSetup,localDraftOptions,recoveryIssueFor} from './stapler-tab.js';
 
 // Never retain a readable draft or editing token in browser storage.
-if (typeof window!=='undefined') window.addEventListener('gsis-session-ended',forgetTabDrafts);
 const drafts = new WeakMap();
 const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
@@ -625,8 +625,9 @@ export function staplerDates(ui,ctx,date,openPlan) {
         actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
         if (row.editing && ctx.user.role==='admin')
           actions.append(button('Release abandoned lock',()=>reviewLock(row)));
-        if (row.canApply && row.initialised && !row.editing && !row.appliedVersion) {
-          for (const action of ['movePlan','resetPlan','deletePlan'])
+        if (row.canApply && row.initialised && !row.editing && !past) {
+          actions.append(button('Rename',()=>openPlan(row.date,'rename')));
+          if (!row.appliedVersion) for (const action of ['movePlan','resetPlan','deletePlan'])
             actions.append(button(descriptions[action][0],()=>manage(row,action)));
         }
         if (past || row.appliedVersion) actions.append(el('p','Published history must stay on its original date.','hint'));
@@ -652,7 +653,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const page = el('section'), notice = el('p'), host = el('div');
   page.dataset.staplerApp = '';
   const returnButton=back && button('Back to dates',async()=>{
-    if (busy) return;
+    if (busy || !canLeave()) return;
     if (mine()) await call('release',{token});
     if (live() && !mine()) back();
   });
@@ -671,12 +672,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
   let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
-  let refreshWeeklyLoad, refreshPlacement;
+  let refreshWeeklyLoad, refreshPlacement, savingLocally;
   let undo = [], redo = [], recovery, recoveryIssue='', interrupted, outcome;
   const live = ()=>active && page.isConnected && tab.active() &&
     ctx.user.email===actor && ctx.user.role===role;
   function compareCopies(copies,index=0) {
     resetReview();
+    markPlanPending(date,true);
     cache.set(key,{...copies[index],owner:recovery || tab,recovered:true,copies,index});
   }
   async function loadRecovery(result) {
@@ -684,6 +686,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const owner=cache.get(key)?.owner || recovery;
     if (owner && !owner.matches(result.tabKey)) {
       cache.delete(key);
+      markPlanPending(date,false);
       interrupted=outcome=undefined;
       undo=[]; redo=[];
       resetReview();
@@ -709,6 +712,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         if (pending.action==='save' && draft)
           compareCopies(interrupted?.draft && !book.pending ? [draft,...copies] : copies);
         interrupted=undefined;
+        markPlanPending(date,changed());
         if (book.pending) await recovery.finish().catch(()=>{
           recoveryIssue='The browser could not clear the interrupted request marker.';
         });
@@ -754,13 +758,17 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       setup:draftSetup(state,classImport,schoolStarts(ctx))};
     outcome=undefined;
     cache.set(key,draft);
+    markPlanPending(date,true);
     recoveryIssue=recovery ? '' : 'Recovery is unavailable in this session. Keep this tab open until your draft is saved.';
-    if (recovery) recovery.write(draft).catch(()=>{
-      if (live() && cache.get(key)===draft) {
-        recoveryIssue='Browser recovery is unavailable. Keep this tab open and save a draft before leaving.';
-        tell(recoveryIssue,true);
-      }
-    });
+    if (recovery) {
+      savingLocally=draft;
+      recovery.write(draft).catch(()=>{
+        if (live() && cache.get(key)===draft) {
+          recoveryIssue='Browser recovery is unavailable. Keep this tab open and save a draft before leaving.';
+          tell(recoveryIssue,true);
+        }
+      }).finally(()=>{if (savingLocally===draft) savingLocally=undefined;});
+    }
     tell('Unsaved changes. Preview before saving.');
     draw();
   }
@@ -774,6 +782,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   function clearDraft(keepHistory=false) {
     cache.delete(key);
+    markPlanPending(date,false);
     (recovery || tab).clear();
     interrupted=outcome=undefined;
     recoveryIssue='';
@@ -844,7 +853,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     if (!live() || busy) return;
     const locked = ['configure','rename','save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
     if (locked && !mine()) return lostLock();
-    busy = true;
+    busy = action;
     host.inert = true;
     const quiet = action === 'renew';
     if (!quiet) tell(action === 'read' ? 'Loading plan…' : 'Checking plan…');
@@ -855,6 +864,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         const draft=action==='save' ? {version,lessons:extra.lessons,classImport:extra.classImport,
           setup:cache.get(key)?.setup} : undefined;
         interrupted={action,version,draft};
+        markPlanPending(date,true);
         if (recovery) await recovery.begin({action,version},draft).catch(()=>{
           recoveryIssue='Browser recovery is unavailable. Keep this tab open until the result is verified.';
           tell(recoveryIssue,true);
@@ -862,6 +872,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         if (!live()) return;
         if (!mine()) {
           interrupted=undefined;
+          markPlanPending(date,changed());
           await recovery?.finish().catch(()=>{});
           return lostLock();
         }
@@ -930,13 +941,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       };
       tell(messages[action] || '');
       draw();
-      if (action==='read') return true;
+      if (['read','acquire','rename','release'].includes(action)) return true;
     } catch (error) {
       if (!live()) return;
       const denied = error.status === 403 || error.status === 401;
       const conflict = error.status === 409;
       if (tracked && error.status>=400 && error.status<500 && !denied) {
         interrupted=undefined;
+        markPlanPending(date,changed());
         await recovery?.finish().catch(()=>{});
         if (!live()) return;
       }
@@ -969,6 +981,39 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       busy = false;
       host.inert = false;
     }
+  }
+
+  function renamePlan(fromDates=false) {
+    const {version,revision,name:previousName=''}=state;
+    const d=dialog('Rename plan');
+    d.add(el('p',date+' · Revision '+version));
+    if (fromDates)
+      d.add(el('p','Saving takes the editing lock briefly, changes the name and returns to suspension dates. The timetable and confirmation stay unchanged.'));
+    const input=d.field('Plan name',previousName);
+    input.required=true;
+    input.maxLength=100;
+    d.submit('Save name',async()=>{
+      const name=input.value.trim();
+      if (!name || /[\x00-\x1f\x7f]/.test(name)) throw Error('Enter a plan name.');
+      if (name===previousName) throw Error('Enter a different plan name.');
+      if (!live() || busy || !state?.canApply || (state.name || '')!==previousName || state.version!==version ||
+          state.revision!==revision) throw Error('Refresh the plan before changing its name.');
+      if (!fromDates) return call('rename',{...guarded(),previousName,name});
+      if (changed() || !await call('acquire',{version,revision}) || !mine()) return;
+      if (changed() || !state.canApply || state.version!==version || state.revision!==revision ||
+          (state.name || '')!==previousName) {
+        await call('release',{token});
+        throw Error('Review the current plan and any recovered edits before renaming.');
+      }
+      const saved=await call('rename',{...guarded(),previousName,name});
+      if (!mine()) return;
+      const failure=notice.textContent;
+      if (await call('release',{token}) && live()) {
+        if (saved) back();
+        else throw Error(failure || 'Refresh the dates and verify the plan name.');
+      }
+    });
+    d.show();
   }
 
   function startStandalone() {
@@ -1059,7 +1104,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     if (changed()) meta.push('Unsaved edits');
     if (state.name) meta.unshift(state.name);
     tools.classList.add('stapler-header');
-    tools.prepend(el('strong',meta.join(' · ')));
+    const heading=el('div',null,'stapler-title');
+    heading.append(el('strong',meta.join(' · ')));
+    tools.prepend(heading);
     access(host,state,ctx.user,call,dialog);
     const fixedIssue=state.placementBlocked ? '' : state.blocked;
     if (fixedIssue && state.canApply) host.append(el('p',fixedIssue,'ops-warning'));
@@ -1112,7 +1159,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
         'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint');
       about.classList.add('stapler-about');
-      host.append(about);
+      heading.append(about);
       if (conflict) {
         if (pending.copies?.length>1) {
           const options=pending.copies.map((copy,i)=>[String(i),
@@ -1316,17 +1363,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         setupControls(setup,dialog,state,starts,configure);
         classControls(setup,dialog,state,configure);
       }
-      if (state.canApply) setup.append(button('Rename',()=>{
-        const d=dialog('Rename plan'), previousName=state.name || '';
-        const input=d.field('Plan name',previousName);
-        input.required=true;
-        input.maxLength=100;
-        d.submit('Save name',()=>{
-          if (!input.value.trim()) throw Error('Enter a plan name.');
-          return call('rename',{...guarded(),previousName,name:input.value.trim()});
-        });
-        d.show();
-      }));
+      if (state.canApply) setup.append(button('Rename',()=>renamePlan()));
       groupActions(menus,'Plan settings',setup);
       editTools=el('div',null,'stapler-edit-tools');
       const changes=compact ? el('div',null,'toolbar') : editTools;
@@ -1359,12 +1396,15 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       host.append(actions);
     }
     const tabs = el('div',null,'subnav stapler-tabs');
+    tabs.setAttribute('role','group');
+    tabs.setAttribute('aria-label','Plan view');
     const choices = ['Both','Teachers','Classes'];
     if (state.canEdit && state.initialised) choices.push('Changes','History');
     else if (state.canViewPast && state.initialised) choices.push('History');
     if (!choices.includes(view.tab)) view.tab = 'Teachers';
     for (const tab of choices) {
       const b = button(tab,()=>{
+        view.pitOnly=false;
         view.tab=tab;
         restore = null;
         draw();
@@ -1377,6 +1417,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       const proposed = checked || lessons;
       if (classImport) setupPreview(host,{...classImport,canRestore:state.canApply});
       reviewOverlaps(host,proposed,knownClasses);
+      // The grids can use a default clock. An impact count requires the
+      // recorded intervals on both sides, including the school timetable.
+      const school={starts:ctx.periodStarts,stale:revision!==ctx.revision};
+      teacherImpact(host,{state,lessons:proposed,staff,timing:source.starts ? timing : school,school},table);
       if (changed()) comparison(host,state.lessons,proposed,names,'Changes to the saved plan');
       comparison(host,state.startLessons,proposed,names,'Card changes since day start');
       if (intervals.changed) {
@@ -1433,24 +1477,38 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       workspace(host,{dialog,recessEdit:ordinaryEdit,editTools,compare,bulk,statusOf:cardStatus(state.startLessons || [],intervals,lessons),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid});
     }
   }
-  const warn = event=>{
-    if (!cache.size) return;
-    event.preventDefault();
-    event.returnValue = true;
-  };
-  window.addEventListener('beforeunload',warn);
+  function canLeave() {
+    if (!live()) return true;
+    if ((busy && !['read','renew'].includes(busy)) || (savingLocally && savingLocally===cache.get(key))) {
+      tell('Wait for the current plan check or save before leaving this date.',true);
+      return false;
+    }
+    // Do not let changing the date, page or account silently bypass a
+    // missing receipt or the only copy of a plan in a full browser tab.
+    const warning=interrupted ? 'Refresh plan to check the last '+interrupted.action+' before leaving this date.' :
+      changed() && recoveryIssue ? 'Save or download this draft first. Browser recovery is unavailable.' : '';
+    if (!warning) return true;
+    tell(warning,true);
+    return confirm(warning+' Leave anyway?');
+  }
   call('read').then(()=>{
-    if (!live() || !state || mode!=='blank') return;
+    if (!live() || !state) return;
+    if (mode==='rename' && back) {
+      if (!state.canApply || !state.canEdit || !state.initialised || state.lock || changed())
+        return tell('Check editing access and any recovered drafts before renaming this plan.',true);
+      return renamePlan(true);
+    }
+    if (mode!=='blank') return;
     if (state.initialised) return tell('This date already has a plan. No changes were made.');
     startStandalone();
   });
-  return ()=>{
+  function stop() {
     active = false;
     absences.accept(null);
-    window.removeEventListener('beforeunload',warn);
     const old = token;
     stopLock();
     currentDialog?.close();
     release(old);
-  };
+  }
+  return Object.assign(stop,{canLeave});
 }

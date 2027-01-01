@@ -521,3 +521,91 @@ test('8000 per teacher date overrides the common note and a rejected larger batc
   assert.equal(call(teacher,'state').data.absenceCalendar[0].generalNote,'課'.repeat(8000));
   assert.equal(call(second,'state').data.absenceCalendar[0].generalNote,individual);
 });
+
+for (const count of [0,512]) test('Report hours stay with the chosen periods across bell changes, retries and edits · '+count,async t=>{
+  const {preferences,savePreferences}=await import('../server/wa-settings.mjs');
+  const {sql,call}=fixture(t,count);
+  const entry={...add(teacher),absenceEntry:{alias:teacher.email,date,periods:[16,3,2,0]}};
+  const saved=call(teacher,'report',entry);
+  const row=saved.rows.at(-1);
+  const recorded={0:'07:00 to 07:30',2:'08:00 to 08:30',3:'08:30 to 09:00',16:'15:00 to 15:30'};
+  assert.deepEqual(row.periodTimes,recorded);
+  const prefs=preferences(sql);
+  Object.assign(prefs.timing.periodStarts,{1:'07:40',3:'08:45',4:'09:20',16:'23:50'});
+  savePreferences(sql,prefs);
+  assert.deepEqual(call(teacher,'report',entry).rows.at(-1),row);
+  assert.equal(call(teacher,'report-receipts',{pending:entry.requestId}).matched,1);
+  const edit={requestId:crypto.randomUUID(),revision:1,before:row,
+    absenceEntry:{id:row.id,date,alias:row.email,periods:[3,4,16]}};
+  const changed=call(teacher,'report',edit).rows.at(-1);
+  assert.deepEqual(changed.periods,[3,4,16]);
+  assert.deepEqual(changed.periodTimes,{3:recorded[3],4:'09:20 to 09:30',16:recorded[16]});
+  assert.deepEqual(call(teacher,'report',edit).rows.at(-1),changed);
+  const move={...edit,requestId:crypto.randomUUID(),revision:2,before:changed,
+    absenceEntry:{...edit.absenceEntry,date:otherDate}};
+  const moved=call(teacher,'report',move).rows.find(r=>r.id===row.id);
+  assert.deepEqual(moved.periodTimes,{3:'08:45 to 09:20',4:'09:20 to 09:30',16:'23:50 to 24:00'});
+  assert.deepEqual(readRoster(sql).absenceCalendar.find(r=>r.id===row.id),moved);
+  const cancel={requestId:crypto.randomUUID(),revision:3,before:moved,absenceEntry:{id:row.id,cancel:true}};
+  assert.equal(call(teacher,'report',cancel).rows.some(r=>r.id===row.id),false);
+  assert.equal(call(teacher,'report',cancel).applied,4);
+});
+
+test('Report hours never backfill older periods or convert all day or clock reports',t=>{
+  const {call,reports}=fixture(t,1);
+  const before=reports[0];
+  const saved=call(teacher,'report',{revision:0,requestId:crypto.randomUUID(),before,
+    absenceEntry:{id:before.id,date,alias:teacher.email,periods:[1,3]}}).rows[0];
+  assert.deepEqual(saved.periodTimes,{3:'08:30 to 09:00'});
+  assert.equal(saved.periodTimes[1],undefined);
+  const retained=call(teacher,'report',{revision:1,requestId:crypto.randomUUID(),before:saved,
+    absenceEntry:{id:saved.id,generalNote:'For the duty officer'}}).rows[0];
+  assert.deepEqual(retained.periodTimes,saved.periodTimes);
+  for (const [revision,change] of [[2,{start:'07:20',end:'08:30'}],[3,{}]]) {
+    const row=call(teacher,'report',{revision,requestId:crypto.randomUUID(),
+      absenceEntry:{alias:teacher.email,date:'2099-01-0'+(revision+4),...change}}).rows.at(-1);
+    assert.equal(row.periodTimes,undefined);
+  }
+});
+
+test('Only reviewed current hours can authorise a new report and school settings never rewrite its receipt',async t=>{
+  const {preferences,savePreferences}=await import('../server/wa-settings.mjs');
+  const {sql,call}=fixture(t,0);
+  const request={...add(teacher),reviewedHours:{2:'08:00 to 08:30'}};
+  const forged={...request,absenceEntry:{...request.absenceEntry,periodTimes:{2:'05:15 to 05:20'}}};
+  assert.throws(()=>call(teacher,'report',forged),/Invalid absence entry/);
+  const prefs=preferences(sql);
+  prefs.timing.periodStarts[3]='08:40';
+  savePreferences(sql,prefs);
+  assert.throws(()=>call(teacher,'report',request),e=>e.status===409 && /bell times/.test(e.message));
+  assert.equal(sql.exec('SELECT count(*) AS n FROM suite_history')[0].n,0);
+  const accepted={...request,reviewedHours:{2:'08:00 to 08:40'}};
+  const [row]=call(teacher,'report',accepted).rows;
+  assert.deepEqual(row.periodTimes,accepted.reviewedHours);
+  const current=preferences(sql);
+  current.timing.periodStarts[3]='08:45';
+  savePreferences(sql,current);
+  assert.equal(call(teacher,'report',accepted).applied,1);
+  assert.deepEqual(call(teacher,'report',accepted).rows[0],row);
+  const [receipt]=sql.exec('SELECT payload FROM roster_report_receipts');
+  assert.equal(JSON.parse(receipt.payload).payload,JSON.stringify([0,request.absenceEntry,null]));
+});
+
+test('Batch period evidence follows each authorised teacher and date without leaking to peers or receipts',t=>{
+  const {call}=fixture(t,512);
+  const aliases=['first','second'];
+  const batch={revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{alias:aliases[0],aliases,date,until:otherDate,periods:[0,16]}};
+  const expected={0:'07:00 to 07:30',16:'15:00 to 15:30'};
+  const rows=user=>(call(user,'start').data.absenceCalendar || []).filter(r=>r.periodTimes);
+  call(admin,'report',batch);
+  assert.equal(rows(admin).length,4);
+  assert.equal(rows(power).length,4);
+  assert.deepEqual(rows(duty).map(r=>r.date),[date,date]);
+  const first=rows(actor('first'));
+  assert.equal(first.length,2);
+  assert.ok(first.every(r=>r.email===actor('first').email));
+  for (const row of first) assert.deepEqual(row.periodTimes,expected);
+  assert.deepEqual(rows(actor('outsider')),[]);
+  assert.doesNotMatch(JSON.stringify(call(admin,'report-receipts',{pending:batch.requestId})),/periodTimes|07:00/);
+});

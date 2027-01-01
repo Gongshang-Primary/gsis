@@ -152,6 +152,11 @@ test('overlap compares relief and reason before offering a merge or claiming a d
   await page.getByLabel('Is relief required?').selectOption('No');
   await review();
   await merge.click();
+  const preview=page.getByRole('dialog',{name:'Review absence merge'});
+  await expect(preview).toContainText('After merge · P1, P2');
+  await expect(preview).not.toContainText('Workshop');
+  expect(writes).toHaveLength(0);
+  await click(preview,'Save merged absence');
   await expect(page.locator('tbody')).toContainText('P1, P2');
   expect(writes).toEqual([{date:day,alias:'tan@gsps.edu.sg',id:expect.any(String),periods:[1,2]}]);
 });
@@ -175,6 +180,11 @@ test('required reason details survive a renamed type, whitespace check and perio
   await detail.fill(' Workshop ');
   await click(page,"I'm not available during the above selected periods");
   await click(page,'Merge into existing');
+  const preview=page.getByRole('dialog',{name:'Review absence merge'});
+  await expect(preview).toContainText('After merge · P1, P2');
+  await expect(preview).not.toContainText('Workshop');
+  expect(writes).toHaveLength(0);
+  await click(preview,'Save merged absence');
   await expect(page.locator('tbody')).toContainText('P1, P2');
   await click(page,'Edit');
   await expect(page.getByRole('dialog').getByLabel('Please specify')).toHaveValue('Workshop');

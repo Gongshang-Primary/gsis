@@ -7,7 +7,7 @@ import {
   periodRange,
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
-import { interval, linkedRooms, timetableRows, venueConflict } from './venue-time.js';
+import { firstOccurrences, interval, linkedRooms, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -179,6 +179,7 @@ export function mount(root, ctx) {
       .map((r) => [r.id, roomLabel(r)]);
   async function save(edit, notice, onSaved) {
     const next = structuredClone(ctx.data);
+    delete next.approvalOnAmend;
     next.rooms ??= [];
     next.bookings ??= [];
     edit(next);
@@ -353,8 +354,9 @@ export function mount(root, ctx) {
       owner: ctx.user.email,
       ...draft,
     };
-    const later = b?.series && ctx.data.bookings.some((x) => x.series === b.series && order(x, b) < 0);
-    const pending = (id, n = 0) => regular && (approval(room(id)) || later || n > 0);
+    const review = regular && b?.series && (b.status === 'Pending' ||
+      ctx.data.approvalOnAmend?.includes(b.id) || firstOccurrences(ctx.data.bookings).get(b.series)?.id !== b.id);
+    const pending = (id, n = 0) => regular && (approval(room(id)) || review || n > 0);
     const action = (id) => (pending(id) ? 'Request approval' : 'Save');
     const inputs = form(
       b ? 'Amend ' + kind.toLowerCase() : regular ? 'Book venue' : 'Add ' + kind.toLowerCase(),
@@ -434,11 +436,14 @@ export function mount(root, ctx) {
       const update = () => {
         const count = Number(inputs.repeat?.value || 1);
         inputs.room.form.querySelector('button.primary').textContent = action(inputs.room.value);
-        result.textContent = pending(inputs.room.value)
-          ? 'Approval required for each date.'
-          : count > 1
-            ? 'The first date confirms immediately. Later dates require approval.'
-            : 'Confirms immediately if available.';
+        result.textContent = review
+          ? 'Changes to this occurrence need approval.'
+          : pending(inputs.room.value)
+            ? 'Approval required for each date.'
+            : count > 1
+              ? 'The first date confirms immediately. Later dates require approval.'
+              : 'Confirms immediately if available.';
+        if (b?.series) result.textContent += ' Keep the first occurrence ahead of all later dates.';
       };
       inputs.room.addEventListener('change', update);
       inputs.repeat?.addEventListener('input', update);

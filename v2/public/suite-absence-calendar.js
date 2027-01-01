@@ -3,8 +3,11 @@ import { pendingReceipt, pendingReceipts, clearReceipt, uncertainReport } from '
 import { button, el, modal } from './ui.js';
 import { form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap } from './absence-periods.js';
+import { reportClockPanel, selectedHours } from './roster-report-hours.js';
 import { periodTime } from './roster-period-time.js';
 import { reportReview, editReportInstructions, editGeneralNote, savedInstructions } from './report-review.js';
+import { editOwnArrangements } from './report-proposals.js';
+import { mergeImpact, reviewMerge } from './report-merge.js';
 import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief, reportedAway } from './roster-confirm.js';
@@ -192,15 +195,16 @@ export function reviewAbsence(entries, input, starts) {
   const alias = input.alias.trim().toLowerCase();
   const target = alias.includes('@') ? alias : alias + '@gsps.edu.sg';
   const until = input.until || input.date;
-  const conflicts = entries.filter(row => row.date >= input.date && row.date <= until &&
-    row.email === target && row.id !== input.id &&
-    (starts || !row.periods) && absenceOverlap(row, input, starts));
+  const related = entries.filter(row => row.date >= input.date && row.date <= until && row.email === target);
+  const overlaps = selection => related.filter(row => row.id !== selection.id &&
+    (starts || !row.periods) && absenceOverlap(row, selection, starts));
+  const conflicts = overlaps(input);
   const old = conflicts[0];
-  if (conflicts.length !== 1 || input.id || until !== input.date || old.typeId !== input.typeId ||
+  if (conflicts.length !== 1 || input.id || input.aliases || until !== input.date || old.typeId !== input.typeId ||
     !!old.periods !== !!input.periods || !sameDetails(old,input)) return { conflicts };
-  // A period or time edit retains these fields on the server. Omit them only
-  // after verifying that extending the saved record cannot change their meaning.
-  const { reliefRequired, otherReason, ...edit } = input;
+  // Extend only this calendar record. The server retains its private details
+  // and plan. Draft notes and colleague choices need a separate lesson review.
+  const edit = {alias:input.alias, date:input.date, ...(input.typeId ? {typeId:input.typeId} : {})};
   let duplicate, merge;
   if (old.periods) {
     duplicate = old.periods.length === input.periods.length && input.periods.every(p => old.periods.includes(p));
@@ -212,12 +216,21 @@ export function reviewAbsence(entries, input, starts) {
       merge = { ...edit, id:old.id, start:input.start < old.start ? input.start : old.start,
         end:!input.end || input.end > old.end ? input.end : old.end };
   }
+  if (merge) {
+    // A bell change can bring a previously saved period into conflict with
+    // another clock entry, even if the newly requested periods are clear.
+    const additional = overlaps(merge);
+    const unknown = starts ? [] : related.filter(row => row.periods);
+    if (unknown.length) return {conflicts:[old,...additional,...unknown],timingsUnavailable:true};
+    if (additional.length) return {conflicts:[old,...additional]};
+  }
   return {conflicts,duplicate,merge};
 }
 
 // Keep the original command only in memory. reporter() owns the request ID.
 // Changing a form must never silently replace a save of unknown outcome.
 export function reportSubmitter(ctx) {
+  const displayed=ctx.periodStarts && {...ctx.periodStarts};
   let original;
   async function send() {
     try {
@@ -237,6 +250,9 @@ export function reportSubmitter(ctx) {
       if (original) throw Error('Retry the same report before changing it.');
       if (input.date<today() || (input.id && ctx.data?.absenceCalendar?.find(row=>row.id===input.id)?.date<today()))
         throw Error('Past absence reports are view only. Review the date.');
+      if (displayed && input.periods &&
+          JSON.stringify(selectedHours(input.periods,displayed)) !== JSON.stringify(selectedHours(input.periods,ctx.periodStarts)))
+        throw Error('School bell times changed. Refresh and review the selected periods before saving.');
       original = structuredClone(input);
       await send();
     },
@@ -791,6 +807,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const missingPeriods = 'Select at least one period.';
   const calendarOnly = 'Timetable cover stays separate. Check Lesson cover before removing instructions. Confirmed duties and their instructions stay active until separately changed. Use Shorten or cancel to release confirmed periods.';
   function review(row) {
+    if (!currentReport(row) || !managesDraft(ctx,row.date))
+      return ctx.status('Access or the report changed. Refresh before reviewing relief.');
     const revision = ctx.revision;
     let preview;
     try {
@@ -810,6 +828,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       el('p', 'Mark unavailable for ' + selected.map((p) => 'P' + p).join(', ') + ', including free periods.'),
       el('p', 'Started and previously recorded periods are excluded. This updates the timetable draft. ' +
         'Assignments and publications stay unchanged.'),
+      reportClockPanel(row,starts,selected),
       el('strong', lessons.length + ' lesson periods requiring relief'),
     );
     if(row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
@@ -835,7 +854,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     for (const d of lessons)
       dialog.add(el('p', ['P' + d.period, lessonLabel(d), d.subject, d.venueId].filter(Boolean).join(' · ')));
     dialog.submit('Confirm relief periods', async () => {
-      if (revision !== ctx.revision) throw Error('The roster changed. Review the latest report.');
+      if (revision !== ctx.revision || !currentReport(row) || !managesDraft(ctx,row.date))
+        throw Error('The roster changed. Review the latest report.');
       await ctx.save({ confirmRelief: {
         id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
       } }, {reviewed});
@@ -980,6 +1000,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     inputs.date.closest('label').after(field('Is relief required?',required));
     if (row) {
       inputs.alias.closest('label').after(el('p', calendarOnly, 'hint'));
+      const hours=reportClockPanel(row,starts);
+      if (hours) inputs.date.closest('label').after(hours);
       inputs.alias.addEventListener('input',()=>{
         const alias=inputs.alias.value.trim().toLowerCase();
         required.value=[row.email,row.email.split('@')[0]].includes(alias) && !needsRelief(row) ? 'No' : 'Yes';
@@ -1039,13 +1061,15 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     for (const col of columns) dialog.add(el('p', col.label + ' · ' + col.value({...row,time:timeLabel(row)})));
     if (row.editedBy) dialog.add(el('p','Last edited by · '+row.editedBy+' · '+
       new Date(row.editedAt).toLocaleString('en-SG',{timeZone:'Asia/Singapore'})));
+    const hours=reportClockPanel(row,starts);
+    if (hours) dialog.add(hours);
     dialog.add(el('p','Relief required · '+(needsRelief(row)?'Yes':'No')));
     if (row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
     dialog.add(el('p','General note · '+(row.generalNote || 'None'),'report-note'));
     if (row.plan?.length || row.instructionsNA) dialog.add(savedInstructions(row));
     dialog.show();
   }
-  function actions(row) {
+  function actions(row, reviewOnly = false) {
     const choices = el('div');
     const {time,...saved}=row;
     choices.append(button('View',()=>viewReport(row)));
@@ -1057,12 +1081,15 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const editButton = button('Edit', () => edit(row)),
       remove = button('Delete', () => cancel([row]), 'ops-danger-text');
     remove.setAttribute('aria-label', 'Cancel absence');
-    if (row.periods?.length && row.reliefRequired !== false && ctx.arrangementPreview)
+    if (row.periods?.length && row.reliefRequired !== false && ctx.arrangementPreview) {
       choices.append(button('Edit relief instructions', () =>
         editReportInstructions(ctx, saved, starts, reportSubmitter(ctx), refresh)));
+      choices.append(button('Edit own arrangements', () =>
+        editOwnArrangements(ctx, saved, starts, reportSubmitter(ctx), refresh)));
+    }
     if (report) {
       choices.className = 'ops-actions';
-      choices.append(editButton, remove);
+      if (!reviewOnly) choices.append(editButton, remove);
       return choices;
     }
     const menu = el('details', null, 'ops-row-menu'),
@@ -1134,6 +1161,22 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     show(!!view.assignments);
     return;
   }
+  // After a confirmed merge, take the reporter to the currently authorised
+  // editors. Never carry text or proposals from the abandoned draft into them.
+  const merged = draft.mergedReport && rows.find(row => row.id === draft.mergedReport.id &&
+    row.email === draft.mergedReport.email && row.date === date);
+  delete draft.mergedReport;
+  if (merged) {
+    const panel = el('section',null,'report-review');
+    panel.setAttribute('aria-label','Review merged absence');
+    const title = el('h3','Review merged absence');
+    title.tabIndex = -1;
+    panel.append(title, el('strong',merged.email + ' · ' + date + ' · ' + merged.time),
+      el('p','The draft details were discarded. Review the saved report and add any new notes or proposals separately.'),
+      actions(merged,true));
+    body.append(panel);
+    requestAnimationFrame(() => title.focus());
+  }
   const entry = el('form');
   entry.dataset.absenceForm = '';
   const top = el('div', null, 'ops-form-top');
@@ -1173,8 +1216,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   entry.append(top, field('Is relief required?', relief), el('hr'));
   const choices = el('div', null, 'ops-actions');
   const reliefReview = reportReview(ctx, starts, dateText, draft.review ??= {});
-  view.resetReview = reliefReview.reset;
-  const clearError = () => { reliefReview.reset(); error.textContent = ''; choices.replaceChildren(); };
+  let mergeDialog;
+  const resetReview = () => {
+    mergeDialog?.close();
+    mergeDialog = undefined;
+    reliefReview.reset();
+  };
+  view.resetReview = resetReview;
+  const clearError = () => { resetReview(); error.textContent = ''; choices.replaceChildren(); };
   entry.append(typePicker(types, starts, draft, clearError, true));
   if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
   if (starts) entry.append(el('p', 'Select every period you are unavailable, including free periods. Unselected periods may be assigned for relief.', 'report-info'));
@@ -1234,8 +1283,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     endHint.textContent = to.value ? dateText(to.value) : '';
   };
   const command = reportSubmitter(ctx);
-  async function commit(input) {
+  let mergedReport;
+  async function commit(input, followUp) {
     if (submit.disabled) return;
+    if (!command.pending()) mergedReport = followUp;
     submit.disabled = true;
     entry.dataset.reportEditing ||= 'absence';
     entry.inert = true;
@@ -1244,7 +1295,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       else await command.save(input);
       if (entry.isConnected) {
         delete entry.dataset.reportEditing;
-        select(date);
+        select(date, mergedReport ? {mergedReport} : undefined);
       }
       ctx.status('Absence saved · ' + date + (to.value > date ? ' to ' + to.value : ''));
     } catch (err) {
@@ -1267,36 +1318,48 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const saved = conflicts[0];
     error.textContent = 'An absence already covers this time on ' + dateText(saved.date) + '. ' +
       (duplicate ? 'This report is already saved.' : 'No changes saved.');
-    if (conflicts.some(row => !sameDetails(row,input)))
+    if (plan.timingsUnavailable)
+      error.textContent += ' School times are unavailable. Refresh before comparing clock and period entries.';
+    else if (conflicts.some(row => !sameDetails(row,input)))
       error.textContent += ' The relief choice or reason differs. Edit the reports to keep the periods separate.';
     choices.replaceChildren(el('span', 'New report · ' + reportDetails(input)));
     for (const row of conflicts) {
       const line = el('div', null, 'ops-actions');
-      line.append(el('strong', row.date + ' · ' + timeLabel(row)),
+      line.append(el('strong', row.email + ' · ' + row.date + ' · ' + timeLabel(row)),
         el('span', 'Existing report · ' + reportDetails(row)),
         button('Edit existing', () => edit(row)));
       choices.append(line);
     }
+    const impact = mergeImpact(saved,draft.review);
     choices.append(button('Keep existing', () => {
+      if (impact.discard.length && !window.confirm('Keep the existing report and discard these drafts?\n' +
+          impact.discard.join('\n'))) return;
       delete entry.dataset.reportEditing;
       select(date);
       ctx.status('Existing report kept. No changes saved.');
     }), button('Edit new report', () => { clearError(); from.focus(); }));
     if (!merge) return;
     const preview = el('div', null, 'ops-actions');
+    const before = JSON.stringify(saved), revision = ctx.revision, timings = JSON.stringify(starts);
+    function checkMerge() {
+      const current = reviewAbsence((ctx.data.absenceCalendar || []).filter(authorized),
+        {...input,alias:merge.alias},ctx.periodStarts);
+      if (!preview.isConnected || command.pending() || date < today() || revision !== ctx.revision ||
+          timings !== JSON.stringify(ctx.periodStarts) || JSON.stringify(current.conflicts[0]) !== before ||
+          JSON.stringify(current.merge) !== JSON.stringify(merge))
+        throw Error('The report or timetable changed. Refresh before merging.');
+      validateAbsenceType(ctx.data.absenceTypes,{...merge,otherReason:saved.otherReason || ''},ctx.periodStarts);
+    }
     preview.append(el('span', 'Merged report · ' + timeLabel(merge)), button('Merge into existing', () => {
-      const current = ctx.data.absenceCalendar?.find(r => r.id === saved.id);
-      if (JSON.stringify(current) !== JSON.stringify(saved)) {
-        error.textContent = 'This absence changed. Refresh before merging.';
-        return;
-      }
       try {
-        validateAbsenceType(types,{...merge,otherReason:saved.otherReason || ''},starts);
+        checkMerge();
+        mergeDialog = reviewMerge({saved,input,merge,impact,timeLabel,starts,save:() => {
+          checkMerge();
+          return commit(merge,impact.discard.length ? {id:saved.id,email:saved.email} : undefined);
+        }});
       } catch (err) {
         error.textContent = err.message;
-        return;
       }
-      commit(merge);
     }, 'primary'));
     choices.append(preview);
   }

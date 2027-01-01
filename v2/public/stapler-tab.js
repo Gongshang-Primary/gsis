@@ -3,6 +3,41 @@
 const prefix='gsis.stapler.recovery.v1.';
 const writing=new Map();
 let session=0;
+const pendingDates=new Set();
+
+// Keep only dates here. A retained plan may outlive its editor, including
+// after returning to the list or opening the Users page in this tab.
+export function markPlanPending(date,value) {
+  if (value) pendingDates.add(date);
+  else pendingDates.delete(date);
+}
+
+export function hasPlanWork() {
+  if (pendingDates.size || writing.size) return true;
+  try {
+    for (let i=0;i<sessionStorage.length;i++)
+      if (sessionStorage.key(i)?.startsWith(prefix)) return true;
+  } catch { /* A memory-only draft is tracked above. */ }
+  return false;
+}
+
+export function confirmPlanLogout() {
+  return !hasPlanWork() || confirm('Sign out and clear all STAPLER recovery copies in this tab? Unsaved edits will be lost. Check any unconfirmed saves before signing out.');
+}
+
+if (typeof window!=='undefined') {
+  const warn=event=>{
+    if (!hasPlanWork()) return;
+    event.preventDefault();
+    event.returnValue=true;
+  };
+  window.addEventListener('beforeunload',warn);
+  window.addEventListener('gsis-session-ended',()=>{
+    window.removeEventListener('beforeunload',warn);
+    forgetTabDrafts();
+  });
+}
+
 const encoder=new TextEncoder();
 function decode(data) {
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
@@ -110,6 +145,7 @@ export function interruptedResult({action,version},draft,online,actor) {
 
 export function forgetTabDrafts() {
   session++;
+  pendingDates.clear();
   writing.clear();
   try {
     for (let i=sessionStorage.length-1;i>=0;i--) {
