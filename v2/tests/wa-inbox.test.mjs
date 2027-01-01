@@ -480,3 +480,90 @@ test('Duty access expires immediately when removed and never includes the testin
   );
   assert.deepEqual((await call('List', {}, power)).people, [admin.email, power.email]);
 });
+
+test('Receipt refresh correlates retry IDs and returns only outbound states in the authorised thread', async t=>{
+  const {call,post,school}=fixture(t);
+  const other='6582220000';
+  await post(payload([message(),{...message('other.in'),from:other}]));
+  const args={requestId:crypto.randomUUID(),text:'Private reply'};
+  const reply=await call('Reply',args,power,async()=>sent());
+  const second=await call('Reply',{...args,phone:other,requestId:crypto.randomUUID()},admin,async()=>sent('other.out'));
+  const [inbound,outbound]=(await call('Thread')).messages;
+  assert.equal(reply.id,outbound.id);
+  assert.deepEqual(await call('Reply',args,power),reply);
+  assert.equal(reply.status,'accepted');
+  const ids=[inbound.id,reply.id,second.id,999];
+  assert.deepEqual(structuredClone(await call('Receipts',{ids},duty)),{messages:[reply]});
+  const poll=async()=>structuredClone((await call('Receipts',{ids},power)).messages);
+  for (const [event,expected] of [['sent','sent'],['failed','failed'],['sent','failed'],['delivered','delivered'],
+    ['failed','delivered'],['read','read'],['read','read'],['delivered','read']]) {
+    await post(payload([], [status('out.a',event),status('out.a',event)]));
+    const detail=expected==='failed'?'Delivery failed (code 12345).':'Meta confirmed '+expected+'.';
+    assert.deepEqual(await poll(),[{id:reply.id,status:expected,detail}]);
+  }
+  assert.equal((await call('Reply',args,power)).status,'read');
+  assert.equal((await call('Thread')).thread.unread,1);
+  await assert.rejects(call('Receipts',{ids},viewer),{status:403});
+  await assert.rejects(call('Receipts',{ids,expectedActor:admin.email},power),{status:403});
+  await assert.rejects(call('Receipts',{ids,phone:'6583330000'}),{status:404});
+  await assert.rejects(call('Receipts',{ids,phone:'unspecified'}),{status:400});
+  for(const bad of [undefined,null,[],['1'],[0],[-1],[0.5],[2**53],Array.from({length:51},(_,i)=>i+1)])
+    await assert.rejects(call('Receipts',{ids:bad}),{status:400});
+  assert.equal((await call('Receipts',{ids:Array.from({length:50},(_,i)=>i+1)})).messages.length,1);
+  school.suite.role=()=>'user';
+  // Removing the role at the source must also revoke access on the next refresh.
+  await assert.rejects(call('Receipts',{ids},power),{status:403});
+});
+
+test('Late lower receipts cannot downgrade saved replies and jobs after transient event expiry',async t=>{
+  const {call,post,sql}=fixture(t);
+  await post(payload([message()]));
+  const args={requestId:crypto.randomUUID(),text:'Reply'};
+  await call('Reply',args,admin,async()=>sent());
+  sql.exec("INSERT INTO wa_jobs(id,status,receipt) VALUES('menu','accepted','out.a')");
+  await post(payload([], [status('out.a','read')]));
+  sql.exec("UPDATE wa_receipts SET at=0");
+  await post(payload([], [status('out.a','failed'),status('out.a','delivered')]));
+  assert.equal((await call('Thread')).messages.at(-1).status,'read');
+  assert.equal(sql.exec("SELECT status FROM wa_jobs WHERE id='menu'")[0].status,'read');
+});
+
+test('Roster API receipt poll performs no writes and expires with the session',async t=>{
+  const {suiteRequest}=await import('../server/suite.mjs');
+  const {school,sql,post,call}=fixture(t);
+  await post(payload([message()]));
+  const {id}=await call('Reply',{requestId:crypto.randomUUID(),text:'test'},admin,async()=>sent());
+  sql.exec("UPDATE wa_messages SET status='sending',at=0 WHERE id=?",id);
+  const poll=user=>suiteRequest(school,new Request(base.replace('/webhook',''),{
+    method:'POST',body:JSON.stringify({expectedActor:user.email,operation:'inboxReceipts',phone,ids:[id]}),
+  }),{user,sessionId:'session'},'roster','whatsapp');
+  sql.exec('PRAGMA query_only=ON');
+  for(const user of [admin,power,duty,viewer]){
+    school.lookupSession=()=>user;
+    const response=await poll(user);
+    assert.equal(response.status,user===viewer?403:200);
+    if(response.ok) assert.equal((await response.json()).messages[0].status,'uncertain');
+  }
+  school.lookupSession=()=>null;
+  assert.equal((await poll(admin)).status,401);
+});
+
+test('Receipt polling ages a stalled reply without writing and accepts later evidence',async t=>{
+  const {sql,post,call}=fixture(t);
+  await post(payload([message()]));
+  const {id}=await call('Reply',{requestId:crypto.randomUUID(),text:'test'},admin,async()=>sent());
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  sql.exec("UPDATE wa_messages SET status='sending',detail='Waiting',at=? WHERE id=?",now-60000,id);
+  const poll=async()=> (await call('Receipts',{ids:[id]})).messages[0];
+  assert.equal((await poll()).status,'sending');
+  sql.exec("UPDATE wa_messages SET at=? WHERE id=?",now-60001,id);
+  const aged=await poll();
+  assert.equal(aged.status,'uncertain');
+  assert.equal(sql.exec('SELECT status FROM wa_messages WHERE id=?',id)[0].status,'sending');
+  const full=(await call('Thread')).messages.find(row=>row.id===id);
+  assert.equal(full.status,aged.status);
+  assert.equal(full.detail,aged.detail);
+  await post(payload([], [status('out.a','delivered')]));
+  assert.equal((await poll()).status,'delivered');
+});

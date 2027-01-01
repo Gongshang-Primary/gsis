@@ -373,6 +373,10 @@ const roster = {
       'Replies go from the school number. Check the full recipient before sending any message.', [
         'Open WhatsApp Inbox. Find the conversation, check the number against Contacts and read the latest inbound message. Use Refresh conversation if needed.',
         'For an open reply window, enter the text and select Review reply. Check the number and message, then choose Send reply. After the reply window closes, use an approved template.',
+        'Sending means the request is in progress. After one minute without a result, check the conversation before retrying. Roster does not automatically resend. Accepted means Meta took the request. Sent means WhatsApp sent the message. Only Delivered confirms arrival on a device. Read means WhatsApp reported a read receipt.',
+        'Rejected means the request was refused. Failed means delivery failed. Uncertain means the outcome is unknown. Check before retrying to avoid sending twice.',
+        'Keep the conversation visible to see delivery updates. The Inbox checks pending replies up to eight times. Automatic checks leave your draft in place and never resend a reply.',
+        'If delivery still shows as pending, choose Refresh conversation. Check the latest status before sending again. A delay alone does not mean the reply failed.',
         'Mark the conversation read or choose Resolve after the work is complete. Choose Reopen if follow up is needed.',
         'As Admin or Power User, inspect WhatsApp dispatch for delivery status. A queued job can still fail. Investigate uncertain results before any retry.'
       ], ['Only an Admin can enable automatic dispatch. Review the sender, destinations, template links and message categories before making a live change.', 'Send test sends a real message. Use only the agreed test recipient.']),

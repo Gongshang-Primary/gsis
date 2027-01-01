@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-async function setup(t, role = 'admin', inbox = true, windowMs = 300000) {
+async function setup(t, role = 'admin', inbox = true, windowMs = 300000, receipts = false) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
   });
@@ -36,7 +36,24 @@ async function setup(t, role = 'admin', inbox = true, windowMs = 300000) {
           history:[{id:'retry-1',status:'rejected',actor:'Sample',name:'notice',retryable:true,recipient:'***9999'}]};
         async function whatsapp(op,p={}){
           window.calls.push([op,p]);
+          const other={...person,name:'Person B',phone:'6588888888',lastId:26};
+          if(op==='inboxList' && window.receipt)return {threads:[person,other],people:[],more:false,ready:true,configured:true};
+          if(op==='inboxThread' && p.phone===other.phone)return {thread:other,messages:[{id:26,at:Date.now(),direction:'in',type:'text',text:'Another thread'}],more:false};
           if(op==='inboxList')return {threads:person.removed?[]:[person],people:['staff@gsps.edu.sg'],more:false,ready:true,configured:true};
+          if(${receipts} && op==='inboxReply'){
+            person.lastId=25;
+            window.receipt={id:25,status:'accepted',detail:''};
+            return {...window.receipt};
+          }
+          if(${receipts} && op==='inboxReceipts'){
+            if(window.delayReceipt)await new Promise(resolve=>window.finishReceipt=resolve);
+            return {messages:[{...window.receipt}]};
+          }
+          if(${receipts} && op==='inboxThread'){
+            const messages=Array.from({length:24},(_,i)=>({id:i+1,at:person.lastAt,direction:'in',type:'text',text:'Incoming '+i}));
+            if(window.receipt)messages.push({...window.receipt,at:Date.now(),direction:'out',type:'text',text:'Please check',actor:'admin@gsps.edu.sg'});
+            return {thread:{...person},messages,more:false};
+          }
           if(op==='inboxThread')return {thread:person,messages:[{id:1,at:Date.now(),direction:'in',text:'<b>Hello</b>',type:'image',media:true}],more:false};
           if(op==='inboxRead')person.unread=0;
           if(op==='inboxArchive')person.archived=true;
@@ -64,6 +81,11 @@ async function setup(t, role = 'admin', inbox = true, windowMs = 300000) {
       body: await readFile(new URL('../public' + name, import.meta.url)),
     });
   });
+  if (receipts) {
+    const now = new Date('2027-01-04T00:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(+now + 10000));
+  }
   await page.goto('https://wa.test/');
   const btn = (name) => page.getByRole('button', { name, exact: true });
   const click = async (name) => {
@@ -246,5 +268,130 @@ test('Admin confirms archive, unarchive and removal for the selected unverified 
   await page.getByText('No conversations.').waitFor();
   assert.equal(await page.locator('.inbox-message').count(), 0);
   await noOverflow();
+  assert.deepEqual(errors, []);
+});
+
+async function sentReply(t) {
+  const ui = await setup(t, 'admin', true, 600000, true);
+  const { page, click, calls } = ui;
+  await click('WhatsApp Inbox');
+  await page.locator('.inbox-conversation').click();
+  const draft = page.getByLabel('Reply', { exact: true });
+  await draft.fill('Please check');
+  await click('Review reply');
+  await click('Send reply');
+  const receipt = page.locator('.inbox-delivery');
+  await receipt.filter({ hasText: 'accepted' }).waitFor();
+  const advance = async (ms, status, detail = '') => {
+    if (status)
+      await page.evaluate((data) => Object.assign(window.receipt, data), {
+        status,
+        detail,
+      });
+    await page.clock.runFor(ms);
+    return (await calls('inboxReceipts')).length;
+  };
+  return {
+    ...ui,
+    draft,
+    receipt,
+    advance,
+    banner: page.locator('.wa-panel [role="status"]').first(),
+  };
+}
+
+test('Reply receipts update in place without disturbing the draft, selection or history scroll', async (t) => {
+  const { page, calls, draft, receipt, advance, banner, errors } = await sentReply(t);
+  await draft.fill('Keep this draft');
+  await draft.evaluate((input) => input.setSelectionRange(2, 7));
+  const history = page.locator('.inbox-history');
+  await history.evaluate((box) => (box.scrollTop = 76));
+  const snapshot = () =>
+    draft.evaluate((input) => [
+      input === document.activeElement,
+      input.value,
+      input.selectionStart,
+      input.selectionEnd,
+      document.querySelector('.inbox-history').scrollTop,
+    ]);
+  const before = await snapshot();
+  assert.deepEqual(before, [true, 'Keep this draft', 2, 7, 76]);
+  assert.equal(await advance(1999, 'delivered'), 0);
+  assert.equal(await advance(1), 1);
+  assert.deepEqual(await calls('inboxReceipts'), [{ phone: '6599999999', ids: [25] }]);
+  assert.match(await receipt.textContent(), /delivered/i);
+  assert.equal(await banner.textContent(), 'Reply delivered.');
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(await advance(4000, 'read'), 2);
+  assert.match(await receipt.textContent(), /read/i);
+  assert.equal(await banner.textContent(), 'Reply read.');
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(await advance(60000), 2);
+  assert.equal((await calls('inboxReply')).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('Inbox stops after a failed receipt and never resends a reply', async (t) => {
+  const { receipt, banner, advance, calls, errors } = await sentReply(t);
+  assert.equal(await advance(2000, 'failed', 'Recipient unavailable'), 1);
+  assert.match(await receipt.textContent(), /failed.*Recipient unavailable/i);
+  assert.equal(await banner.textContent(), 'Delivery failed. Recipient unavailable');
+  assert.equal(await advance(60000), 1);
+  assert.equal((await calls('inboxReply')).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('Pending replies back off and stop after eight receipt checks', async (t) => {
+  const { advance, calls, errors } = await sentReply(t);
+  let count = 0;
+  for (const seconds of [2, 4, 8, 16, 30, 30, 30, 30]) {
+    assert.equal(await advance(seconds * 1000 - 1), count);
+    assert.equal(await advance(1), ++count);
+  }
+  assert.equal(await advance(60000), 8);
+  assert.equal((await calls('inboxReply')).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('No receipt checks while hidden or after leaving the conversation', async (t) => {
+  const { page, click, advance, errors } = await sentReply(t);
+  const hide = (hidden) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  assert.equal(await advance(10000), 0);
+  await hide(false);
+  assert.equal(await advance(2000, 'delivered'), 1);
+  assert.equal(await advance(60000), 2);
+  await click('Back to conversations');
+  assert.equal(await advance(60000), 2);
+  assert.deepEqual(errors, []);
+});
+
+test('A late receipt cannot overwrite another conversation', async (t) => {
+  const { page, click, advance, errors, draft, banner, receipt } = await sentReply(t);
+  await page.evaluate(() => {
+    window.delayReceipt = true;
+  });
+  assert.equal(await advance(2000, 'failed', 'Previous thread failure'), 1);
+  await click('Back to conversations');
+  await page.locator('.inbox-conversation').filter({ hasText: 'Person B' }).click();
+  await page.getByText('Another thread', { exact: true }).waitFor();
+  await draft.fill('Second draft');
+  await page.evaluate(() => window.finishReceipt());
+  assert.equal(await advance(60000), 1);
+  assert.equal(await draft.inputValue(), 'Second draft');
+  assert.equal(await receipt.count(), 0);
+  assert.doesNotMatch(await banner.textContent(), /failed|Previous thread failure/i);
+  assert.deepEqual(errors, []);
+});
+
+test('Leaving the inbox cancels the next pending receipt check', async (t) => {
+  const { page, click, advance, errors } = await sentReply(t);
+  await click('WhatsApp settings');
+  await page.locator('.inbox-layout').waitFor({ state: 'detached' });
+  assert.equal(await advance(60000), 0);
   assert.deepEqual(errors, []);
 });

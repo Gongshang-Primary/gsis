@@ -605,3 +605,13 @@
 .wa-connection summary {cursor:pointer;font-weight:600}
 .wa-connection details > :is(p,code,a) {display:block;margin-top:8px}
 .wa-connection code {font-size:14px;user-select:all}
+.wa-panel [role='status'][data-delivery='delivered'],
+.wa-panel [role='status'][data-delivery='read'] {
+  background: #e0f5ea;
+  color: #154a35;
+}
+.wa-panel [role='status'][data-delivery='failed'],
+.wa-panel [role='status'][data-delivery='rejected'] {
+  background: #fff0ee;
+  color: #942619;
+}
