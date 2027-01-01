@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 275 to 277 · Roster evidence and recovery · 2 January 2027 SGT
+
+Model: Codex. The V2 review continues from [PR 392](https://github.com/Gongshang-Primary/gsis/pull/392). Keep legacy Roster official and use synthetic fixtures for all writes. No change to role settings, school data, provider configuration or cutover authority.
+
+The signed in workflows now distinguish an original timetable from selected working days, a current absence from its earlier receipt, an opening balance from a verified charge, and a delivery request from its result. Test both versions of a saved report after a reason rule changes. Inspect the exact publication and account before relying on a receipt. [Acceptance evidence](ROSTER-ACCEPTANCE.md) and [Dot request 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) are separate checks.
+
+The original timetable cycle and opening history add optional private records. Keep these records and their request identifiers if a correction is required. An older build cannot verify all receipts or explain these records. Preserve current account checks and avoid repeating any uncertain send. A bell change alone still needs a change to acknowledgement renewal and reminder handling. No release is implied by this working revision.
+
 ## V2 candidate for account changes and timetable continuity · 2 January 2027 SGT
 
 [PR 391](https://github.com/Gongshang-Primary/gsis/pull/391) passed its automated checks. The independent review then reproduced a private instruction reaching a changed login in a synthetic school. Do not promote that revision. See [the reproduction and acceptance checks](ROSTER-ACCEPTANCE.md#account-changes-and-timetable-continuity-on-2-january-2027).

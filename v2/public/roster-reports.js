@@ -1,4 +1,4 @@
-import {reportPayload} from './roster-report-size.js';
+import {reportPayload,reportReceipt,reportSizeWarning} from './roster-report-size.js';
 
 // Store only opaque references. Keep a single UUID in the original format so
 // a pending report survives a release while this tab stays open.
@@ -49,9 +49,9 @@ export function reporter(ctx, api) {
         absenceEntry, before: absenceEntry.ids
           ? absenceEntry.ids.map(id => rows.get(id)) : rows.get(absenceEntry.id),
       });
-      if (reportPayload(request)===null) throw Object.assign(
-        Error('Report too large. Select fewer dates or teachers, or shorten the instructions. Nothing was sent.'),
-        {status:413});
+      const payload=reportPayload(request);
+      if (payload===null || reportReceipt(payload,[])===null)
+        throw Object.assign(Error(reportSizeWarning(absenceEntry,true)),{status:413});
       pending.set(signature, request);
     }
     try {

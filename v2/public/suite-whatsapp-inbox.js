@@ -1,3 +1,4 @@
+import { replySession } from './inbox-replies.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, pick } from './suite-calendar-ui.js';
@@ -14,6 +15,7 @@ const stamp = (at) =>
     : '';
 const contact = (t) => t.name || '+' + t.phone;
 const replyOpen = (t) => t.replyUntil > Date.now();
+const lostAccess = (error) => [401, 403].includes(error.status) || /Sign in again/i.test(error.message);
 
 async function media(ctx, phone, message) {
   const blob = await ctx.whatsapp('inboxMedia', { phone, id: message.id });
@@ -49,7 +51,19 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
   const status = el('p', null, 'wa-connection');
   const back = button('Back to conversations', close, 'inbox-back');
   const pane = el('div');
-  const drafts = new Map();
+  const replies = replySession(ctx);
+  const dialogs = new Set();
+  function inboxDialog(title) {
+    if (!active()) return;
+    const dialog = modal(title), node = dialog.actions.closest('dialog');
+    dialogs.add(node);
+    node.addEventListener('close', () => dialogs.delete(node), { once: true });
+    return dialog;
+  }
+  function closeDialogs() {
+    for (const dialog of dialogs) dialog.remove();
+    dialogs.clear();
+  }
   const urls = new Set();
   let rows = [],
     people = [],
@@ -64,7 +78,12 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     busy = false,
     delay,
     windowTimer;
-  const active = () => layout.isConnected;
+  function active() {
+    if (!layout.isConnected) return false;
+    if (replies.current()) return true;
+    denied();
+    return false;
+  }
   let replyId, receiptTimer, checks = 0, checking = false;
   const labels = new Map();
   const pending = new Set(['sending', 'accepted', 'sent', 'uncertain']);
@@ -126,8 +145,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       history.scrollTop = top;
     } catch (error) {
       // A failed read says nothing about delivery. Never repeat a send.
-      if (ticket === threadTicket && ([401, 403].includes(error.status) || /Sign in again/i.test(error.message)))
-        failed(error);
+      if (lostAccess(error)) failed(error);
     } finally {
       if (ticket === threadTicket) {
         checking = false;
@@ -148,14 +166,20 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     for (const url of urls) URL.revokeObjectURL(url);
     urls.clear();
   }
+  function denied() {
+    replies.clear();
+    release();
+    closeDialogs();
+    content.replaceChildren();
+    rows = messages = audit = [];
+    thread = null;
+    selection = '';
+    tell('Inbox access changed. Sign in again.');
+  }
   function failed(error) {
-    if (!active()) return;
-    tell(error.message);
-    if ([401, 403].includes(error.status) || /Sign in again/i.test(error.message)) {
-      drafts.clear();
-      release();
-      content.replaceChildren();
-    }
+    // A late 403 still ends this account's review, even after changing threads.
+    if (lostAccess(error) && replies.current()) denied();
+    else if (active()) tell(error.message);
   }
   function close() {
     selection = '';
@@ -170,6 +194,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     listBody.replaceChildren();
     for (const row of rows) {
       const b = button('', () => open(row.phone), 'inbox-conversation');
+      const draft = replies.drafts.get(row.phone);
       if (selection === row.phone) b.setAttribute('aria-current', 'true');
       const title = el('span', null, 'inbox-conversation-top');
       title.append(el('strong', contact(row)), el('time', stamp(row.lastAt)));
@@ -180,7 +205,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         [
           row.archived ? 'Archived' : row.resolved ? 'Resolved' : 'Open',
           row.assignedTo || 'Unassigned',
-          drafts.get(row.phone) ? 'Draft' : '',
+          replies.pending.has(row.phone) ? 'Review reply' :
+            draft?.text || draft?.template.key ? 'Draft' : '',
         ]
           .filter(Boolean)
           .join(' · '),
@@ -191,6 +217,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     if (!rows.length) listBody.append(el('p', 'No conversations.', 'inbox-empty'));
   }
   async function list(append = false) {
+    if (!active()) return;
     clearTimeout(delay);
     const ticket = ++listTicket;
     more.disabled = true;
@@ -222,12 +249,13 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       )
         tell('New messages. Refresh this conversation.');
     } catch (error) {
-      if (ticket === listTicket) failed(error);
+      if (ticket === listTicket || lostAccess(error)) failed(error);
     } finally {
       if (ticket === listTicket) more.disabled = false;
     }
   }
   async function open(phone, older = false) {
+    if (!active()) return;
     stopReceipts();
     checks = 0;
     const ticket = ++threadTicket;
@@ -251,6 +279,17 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       });
       if (!active() || ticket !== threadTicket) return;
       if (result.thread.phone !== phone) throw Error('Refresh this conversation.');
+      if (replies.enter(phone, result.firstId)) {
+        messages = [];
+        closeDialogs();
+        tell('This number has a new conversation. Earlier drafts were cleared.');
+        if (older) {
+          release();
+          thread = null;
+          pane.replaceChildren(el('p', 'Loading conversation…', 'inbox-empty'));
+          return open(phone);
+        }
+      }
       thread = result.thread;
       audit = result.audit || [];
       hasOlder = result.more;
@@ -260,23 +299,44 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       drawThread(older ? offset : 0);
       if (changed) pane.querySelector('h3').focus({ preventScroll: true });
     } catch (error) {
+      if (lostAccess(error)) return failed(error);
       if (ticket !== threadTicket) return;
+      if (error.status === 404 && active()) {
+        // A failed read cannot settle an outstanding send. A verified new
+        // first message will discard the old review if the number is reused.
+        if (!replies.pending.has(phone)) replies.forget(phone);
+        close();
+        tell('Conversation unavailable. Refresh the Inbox.');
+        return list();
+      }
       failed(error);
-      if (active() && changed) pane.replaceChildren(button('Retry conversation', () => open(phone)));
+      if (active() && !thread) pane.replaceChildren(button('Retry conversation', () => open(phone)));
     }
   }
-  async function change(operation, values) {
+  function sendReply(phone, values, preview) {
+    if (!active() || busy || selection !== phone || thread?.phone !== phone)
+      throw Error('Refresh this conversation first.');
+    const request = replies.start(phone, messages.at(-1)?.id, values, preview);
+    return change('inboxReply', request.payload, request);
+  }
+  async function change(operation, values, request) {
     if (!active() || busy || thread?.phone !== selection) throw Error('Refresh this conversation first.');
     const phone = selection;
+    const lookup = operation === 'inboxReplyStatus';
+    if (request) {
+      replies.require(request);
+      if (lookup && request.status === 'missing') request.status = undefined;
+      if (request.lookup.phone !== phone) throw Error('Refresh this conversation first.');
+    }
     stopReceipts();
     busy = layout.inert = true;
     threadTicket++;
     tell('');
     try {
-      const result = await ctx.whatsapp(operation, { phone, ...values });
+      const result = await ctx.whatsapp(operation, { ...structuredClone(values), phone });
       if (!active()) return;
       if (operation === 'inboxRemove') {
-        drafts.delete(phone);
+        replies.forget(phone);
         rows = rows.filter((row) => row.phone !== phone);
         messages = [];
         audit = [];
@@ -289,33 +349,95 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       if (operation === 'inboxArchive' || operation === 'inboxUnarchive') {
         tell(operation === 'inboxArchive' ? 'Conversation archived.' : 'Conversation unarchived.');
       }
-      if (operation === 'inboxReply') {
-        if (!['failed', 'rejected'].includes(result.status)) drafts.delete(phone);
-        replyId = result.id;
-        showOutcome(result);
+      if (request) {
+        replies.finish(request, result, lookup);
+        if (result.status === 'missing') tell('No saved outcome found. No new message was sent.');
+        else {
+          replyId = result.id;
+          showOutcome(result);
+        }
+        // A later failure to reload history must not leave a stale Send button.
+        drawThread();
       }
       await Promise.all([list(), open(phone)]);
     } catch (error) {
       failed(error);
       if (!active()) return;
-      if (error.status === 404) {
-        drafts.delete(phone);
+      if (!request && error.status === 404) {
+        if (!replies.pending.has(phone)) replies.forget(phone);
         close();
+        tell('The original conversation is no longer available.');
         await list();
         return;
       }
-      if (operation === 'inboxReply') {
-        // A lost response can follow provider acceptance. Never retry automatically.
-        tell(
-          error.status >= 400 && error.status < 500
-            ? error.message
-            : 'Delivery uncertain. Refresh this conversation before sending again.',
-        );
-      } else drawThread();
+      if (request) {
+        // A refused retry cannot prove that the original request failed.
+        const refused = !lookup && !request.retried && [400, 409].includes(error.status);
+        if (refused) replies.release(request, false);
+        else
+          tell(
+            lookup
+              ? 'Could not verify the reply. Check again before replying.'
+              : 'Delivery uncertain. Check the original reply before sending again.',
+          );
+        drawList();
+      }
+      drawThread();
     } finally {
       busy = layout.inert = false;
       scheduleReceipts();
     }
+  }
+  function recoveryPanel(phone, request) {
+    const box = el('div', null, 'inbox-compose');
+    const missing = request.status === 'missing';
+    const waiting = request.status === 'sending';
+    box.append(
+      el('strong', 'Review the original reply'),
+      el(
+        'p',
+        missing
+          ? 'No saved reply was found. A delayed request may still arrive.'
+          : waiting
+            ? 'The original request is still being processed.'
+            : 'Verify the original request before composing another reply. This check sends no message.',
+      ),
+      button('Check original reply', () => change('inboxReplyStatus', request.lookup, request)),
+    );
+    function confirm(retry) {
+      const dialog = inboxDialog(retry ? 'Retry the same reply?' : 'Finish review without resending?');
+      if (!dialog) return;
+      dialog.add(
+        el('strong', '+' + phone),
+        ...(request.payload.name ? [el('p', request.payload.name + ' · ' + request.payload.language)] : []),
+        el('div', request.preview, 'wa-preview'),
+        el(
+          'p',
+          retry
+            ? 'The school will reuse the original request. It may send one message if none is recorded.'
+            : 'The original message may still arrive. This clears its draft without sending it. Check the conversation before composing a new reply.',
+        ),
+      );
+      dialog.submit(retry ? 'Retry same reply' : 'Continue without resending', () => {
+        if (!active() || !box.isConnected || selection !== phone || busy)
+          throw Error('Refresh this conversation first.');
+        if (retry) {
+          if (!request.payload.name && !replyOpen(thread))
+            throw Error('Reply window closed. Close this review and refresh the conversation.');
+          return change('inboxReply', replies.retry(request), request);
+        }
+        replies.release(request, true);
+        drawThread();
+        drawList();
+        tell('Review closed. No new message was sent.');
+      });
+      dialog.show();
+    }
+    if (missing && config.ready && (request.payload.name || replyOpen(thread)))
+      box.append(button('Review retry', () => confirm(true)));
+    if (missing || request.status === 'uncertain')
+      box.append(button('Finish review', () => confirm(false)));
+    return box;
   }
   function messageNode(m) {
     const outbound = m.direction === 'out';
@@ -331,10 +453,11 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     if (m.media && ['audio', 'image'].includes(m.type)) {
       const phone = selection;
       const load = button(m.type === 'image' ? 'View image' : 'Load audio', async () => {
+        if (!active()) return;
         load.disabled = true;
         try {
           const data = await media(ctx, phone, m);
-          if (!load.isConnected) return;
+          if (!active() || !load.isConnected) return;
           const url = URL.createObjectURL(data);
           urls.add(url);
           const item = el(m.type === 'image' ? 'img' : 'audio');
@@ -343,7 +466,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
           item.src = url;
           load.replaceWith(item);
         } catch (error) {
-          if (load.isConnected) failed(error);
+          if (load.isConnected || lostAccess(error)) failed(error);
         } finally {
           load.disabled = false;
         }
@@ -401,7 +524,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     if (through && ctx.user.role === 'admin') {
       const archived = !!thread.archived;
       function confirm(action) {
-        const dialog = modal(action + ' conversation?');
+        const dialog = inboxDialog(action + ' conversation?');
+        if (!dialog) return;
         dialog.add(
           el('strong', '+' + phone),
           el(
@@ -421,10 +545,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         dialog.show();
       }
       const choice = archived ? 'Unarchive' : 'Archive';
-      routing.append(
-        button(choice, () => confirm(choice)),
-        button('Remove', () => confirm('Remove'), 'danger'),
-      );
+      routing.append(button(choice, () => confirm(choice)));
+      if (!replies.pending.has(phone)) routing.append(button('Remove', () => confirm('Remove'), 'danger'));
     }
     const history = el('div', null, 'inbox-history');
     if (hasOlder && messages.length) history.append(button('Load older messages', () => open(phone, true)));
@@ -441,10 +563,14 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     }
   }
   function composer(phone) {
+    const unresolved = replies.pending.get(phone);
+    if (unresolved) return recoveryPanel(phone, unresolved);
+    const draft = replies.draft(phone);
     const box = el('div', null, 'inbox-compose');
     const text = el('textarea');
     text.maxLength = 4096;
-    text.value = drafts.get(phone) || '';
+    text.value = draft.text;
+    text.autocomplete = 'off';
     text.setAttribute('aria-label', 'Reply');
     text.placeholder = 'Reply from the school number';
     const info = el('small');
@@ -453,57 +579,80 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       () => {
         if (!replyOpen(thread)) return update();
         const body = text.value.trim();
-        const dialog = modal('Confirm WhatsApp reply');
+        const dialog = inboxDialog('Confirm WhatsApp reply');
+        if (!dialog) return;
         dialog.add(
           el('strong', '+' + phone),
           el('small', thread.name ? thread.name + ' · Unverified profile' : ''),
           el('div', body, 'wa-preview'),
         );
         dialog.submit('Send reply', () => {
-          if (!box.isConnected || !replyOpen(thread))
+          if (!text.isConnected || !replyOpen(thread))
             throw Error('Reply window closed. Refresh and choose a template.');
-          return change('inboxReply', { text: body, requestId: crypto.randomUUID() });
+          return sendReply(phone, { text: body }, body);
         });
         dialog.show();
       },
       'primary',
     );
-    const template = button('Use approved template', async () => {
-      template.disabled = true;
+    const template = button('Use approved template', loadTemplate);
+    let loading = false;
+    async function loadTemplate() {
+      if (!active() || loading) return;
+      loading = true;
+      update();
       try {
         const result = await ctx.whatsapp('inboxTemplates', {});
-        if (!box.isConnected) return;
+        if (!active() || !box.isConnected || selection !== phone) return;
         const templates = result.templates.filter((t) => t.status === 'APPROVED' && !t.unsupported);
         if (!templates.length) throw Error('No approved templates available.');
-        const cancel = button('Back to text reply', () => box.replaceWith(composer(phone)));
+        draft.mode = 'template';
+        const cancel = button('Back to text reply', () => {
+          draft.mode = 'text';
+          box.replaceWith(composer(phone));
+        });
         box.replaceChildren(
           cancel,
           editor(
             { ...result, templates, ready: config.ready },
-            (payload) => change('inboxReply', payload),
+            (payload, preview) => sendReply(phone, payload, preview),
             phone,
+            draft.template,
+            inboxDialog,
           ),
         );
       } catch (error) {
-        if (box.isConnected) failed(error);
+        if (lostAccess(error)) return failed(error);
+        if (box.isConnected) {
+          failed(error);
+          if (active() && draft.mode === 'template') {
+            draft.mode = 'text';
+            box.replaceWith(composer(phone));
+          }
+        }
       } finally {
-        template.disabled = false;
+        loading = false;
+        if (text.isConnected) update();
       }
-    });
+    }
     function update() {
       const open = replyOpen(thread);
       text.hidden = review.hidden = !open;
-      review.disabled = !config.ready || !text.value.trim();
-      template.disabled = !config.ready;
+      review.disabled = loading || !config.ready || !text.value.trim();
+      template.disabled = loading || !config.ready;
       info.textContent = open
         ? 'Reply by ' + stamp(thread.replyUntil) + ' SGT · ' + text.value.length + '/4096'
         : 'Reply window closed. Use an approved template.';
     }
     text.oninput = () => {
-      if (text.value) drafts.set(phone, text.value);
-      else drafts.delete(phone);
+      draft.text = text.value;
       update();
     };
+    if (draft.mode === 'template') {
+      box.append(el('small', 'Checking approved templates…'));
+      loadTemplate();
+      return box;
+    }
     box.append(info, text, actions(review, template));
     update();
     if (replyOpen(thread))
@@ -542,14 +691,16 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       list();
   }, 45000);
   document.addEventListener('visibilitychange', scheduleReceipts);
+  window.addEventListener('gsis-session-ended', denied);
   const observer = new MutationObserver(() => {
     if (active()) return;
     observer.disconnect();
     document.removeEventListener('visibilitychange', scheduleReceipts);
+    window.removeEventListener('gsis-session-ended', denied);
     clearInterval(poll);
     clearTimeout(delay);
     release();
-    drafts.clear();
+    closeDialogs();
   });
   observer.observe(host.closest('main') || document.body, { childList: true, subtree: true });
   return list();

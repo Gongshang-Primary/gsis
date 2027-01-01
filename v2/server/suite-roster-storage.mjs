@@ -276,6 +276,17 @@ function manifest(sql) {
   return {index,write:writer(sql,records)};
 }
 
+// Use only current, visible release headers. A legacy manifest without
+// account-bound snapshots cannot establish a personal charge or opening.
+export function quotaPublications(sql) {
+  const {index} = manifest(sql);
+  const {visibility,quotaSettings} = index.other;
+  const latest = index.noticeIndex?.latest || {};
+  const publications = index.published.filter(d => visibility?.[d] === true && latest[d]?.date === d)
+    .map(d => latest[d]);
+  return {quotaSettings,publications};
+}
+
 // List planning dates without loading reports, lessons, or saved plan contents.
 // Older manifests need a bounded read of the relevant days until the next save.
 export function staplerIndex(sql,user) {

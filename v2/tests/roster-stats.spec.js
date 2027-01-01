@@ -30,11 +30,18 @@ async function open(page,role='admin',rosterTerms=[],unconfirmed=false) {
       })) : [];
       if (i===1) onDuty[date]=[user.email];
     }
-    if (unconfirmed) {
+    if (unconfirmed==='duplicate') {
+      const disputed=published['2027-01-01'][0];
+      published['2027-01-01'].push({...disputed,id:'other',charge:1});
+    } else if (unconfirmed) {
       published['2027-01-01'][0].accountingUnconfirmed=true;
       published['2027-01-02']=[{coverStaffId:'id2',cover:'Teacher 2',period:2,actualReviewRequired:true,reason:'Private'}];
     }
-    const ctx={user,rosterTerms,data:{days,published,onDuty},status:t=>document.querySelector('output').textContent=t};
+    const absenceCalendar=[
+      {date:'2027-01-03',email:'private@example.test',periods:[0,1],reason:'Private'},
+      {date:'2027-01-03',email:'private@example.test',start:'13:00',end:'14:00'},
+    ];
+    const ctx={user,rosterTerms,data:{days,published,onDuty,absenceCalendar},status:t=>document.querySelector('output').textContent=t};
     statistics(panel(document.querySelector('main'),user.email),ctx,'2027-01-09',{});
   },{role,rosterTerms,unconfirmed});
 }
@@ -141,6 +148,7 @@ test('A phone duty officer can inspect one authorised day without seeing other d
   await page.setViewportSize({width:360,height:740});
   await open(page,'user');
   await expect(page.getByLabel('Group by').locator('option[value="annual"]')).toHaveCount(0);
+  await expect(page.getByLabel('Group by').locator('option[value="reports"]')).toHaveCount(0);
   await page.getByLabel('Group by').selectOption('date');
   await click(page,'2027-01-01');
   await expect(page.getByRole('dialog')).toContainText('Teacher 0 · Timetable absence · Periods 1, 2, 3');
@@ -172,4 +180,30 @@ test('Released school presets use complete periods and display missing calendar 
   await expect(page.getByLabel('To date')).toHaveValue('2026-11-20');
   await page.getByLabel('Group by').selectOption('annual');
   await expect(page.getByLabel('Past ranges')).toBeDisabled();
+});
+
+test('A disputed duplicate is absent from bars and all totals and both receipts remain reviewable',async({page})=>{
+  await open(page,'admin',[],'duplicate');
+  await page.getByText(/Data coverage/).click();
+  await expect(page.locator('details')).toContainText('1 teacher period with conflicting claims');
+  const first=page.getByRole('row').filter({has:page.getByRole('button',{name:'Teacher 1',exact:true})});
+  await expect(first.getByText('Unavailable',{exact:true})).toHaveCount(3);
+  await click(page,'Show chart');
+  await expect(page.locator('section').getByRole('button',{name:/^Teacher 1\b/})).toHaveCount(0);
+  await click(page,'Teacher 1');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByText(/Duplicate teacher period/)).toHaveCount(2);
+  await click(page,'Close');
+  await page.getByLabel('Group by').selectOption('activity');
+  const activity=await download(page,'Export All');
+  expect(activity.filter(row=>row?.[2]==='Teacher 1' && row?.at(-1)?.includes('Duplicate teacher period'))).toHaveLength(2);
+});
+
+test('The report dates workbook keeps totals separate from timetable entries with no account or note',async({page})=>{
+  await open(page);
+  await page.getByLabel('Group by').selectOption('reports');
+  await expect(page.getByText(/Only dates with loaded calendar reports/)).toBeVisible();
+  const table=await download(page,'Export All');
+  expect(table[2].slice(1)).toEqual(['2027-01-03',2,1,'2 known',1,0,1]);
+  expect(JSON.stringify(table)).not.toMatch(/private|13:00|14:00/i);
 });

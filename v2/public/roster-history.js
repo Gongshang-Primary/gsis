@@ -1,5 +1,6 @@
 // Read only, in memory. Classic activity and V2 publications are different
 // records. Compare dates, never join by name or transfer a charge.
+import { comparisonEvidence, rememberEvidence } from './roster-history-evidence.js';
 import { daysBetween, plusDays } from './suite-calendar-ui.js';
 import { requireThat } from './suite-roster-policy.js';
 
@@ -68,10 +69,11 @@ export async function historyJson(text) {
   const {from,to,today,checkedAt,archive}=report, dates=historyDates(from,to);
   if (archive!==undefined) requireThat(archive?.readOnly===true && validId(archive.id) &&
     archive.throughDate===today && to<=today,'Check the archive cutoff and source.');
-  const people=new Set();
+  const people=new Map();
+  const details=new Map(dates.map(date=>[date,{slots:[],absences:new Map()}])),weekly=[];
   for (const row of report.people) {
     requireThat(validId(row?.id) && !people.has(row.id),'Missing or duplicate Classic teacher ID.');
-    people.add(row.id);
+    people.set(row.id,validId(row.name) ? row.name : '');
   }
   const days=new Map(dates.map(date=>[date,{date,relief:0,combined:0,unknown:0,absent:0,recorded:0}]));
   for (const row of report.coverage) {
@@ -90,50 +92,80 @@ export async function historyJson(text) {
       visit(row);
     }
   }
-  const absent=new Set(), slots=new Map(), weeks=new Map();
+  const slots=new Map(), weeks=new Map();
   each(report.absenceRows,row=>{
     const d=days.get(row.date);
     requireThat(d && (row.periods===null || (Array.isArray(row.periods) && row.periods.every(period))),
       'Check the Classic absence dates and periods.');
-    const key=JSON.stringify([row.date,row.staffId]);
-    if (!absent.has(key)) d.absent++;
-    absent.add(key);
+    const {absences}=details.get(row.date);
+    if (!absences.has(row.staffId)) {
+      d.absent++;
+      absences.set(row.staffId,{name:people.get(row.staffId),periods:new Set()});
+    }
+    const record=absences.get(row.staffId);
+    if (!row.periods?.length) record.unknown=true;
+    else for (const period of row.periods) record.periods.add(period);
   });
   each(report.activityRows,row=>{
     const d=days.get(row.date);
     requireThat(d && period(row.period) && ['relief','combine'].includes(row.kind) &&
       ['published','completed','unconfirmed'].includes(row.status),'Check the Classic duty date, period and status.');
     const key=JSON.stringify([row.date,row.staffId,row.period]);
-    const slot=slots.get(key) || {d,recorded:true};
+    const slot=slots.get(key) || {d,recorded:true,records:[]};
+    slot.records.push(row);
     slot.recorded &&= row.status==='completed';
     slot.combined ||= row.kind==='combine';
-    slot.unknown ||= row.status==='unconfirmed';
+    slot.unknown ||= row.status==='unconfirmed' || row.accountingUnconfirmed || row.actualReviewRequired;
     slots.set(key,slot);
   });
   for (const slot of slots.values()) {
+    // Classic can represent one combination with multiple lesson rows.
+    // Several ordinary relief records are disputed, even at equal charges.
+    if (slot.records.length>1 && !slot.combined) slot.unknown=true;
     slot.d[slot.unknown?'unknown':slot.combined?'combined':'relief']++;
-    if (slot.recorded) slot.d.recorded++;
+    if (!slot.unknown && slot.recorded) slot.d.recorded++;
+    const [first]=slot.records;
+    // A single combined period may have several original lesson receipts.
+    // Keep the safe fields of every row, distinct from the counted slot.
+    const records=slot.records.map(row=>{
+      const field=k=>validId(row[k]) ? row[k] : '';
+      return {staff:row.staffId,name:field('name') || people.get(row.staffId),period:row.period,kind:row.kind,
+        className:field('className'),groupName:field('groupName'),subject:field('subject'),venue:field('venue'),
+        status:row.status==='completed'?'Recorded complete':'Published',
+        origin:row.id+' · '+(['preserved','retained'].includes(row.source)?row.source:'Source unknown')};
+    });
+    details.get(slot.d.date).slots.push({...(records.length===1 ? records[0] : {}),
+      staff:first.staffId,name:people.get(first.staffId),period:first.period,
+      kind:slot.combined?'combine':'relief',unknown:!!slot.unknown,records});
   }
   each(report.importedWeekly,row=>{
     checkWeek(row.week,row.to,row.periods,from,to);
     const key=JSON.stringify([row.staffId,row.week]);
     requireThat(!weeks.has(key),'Duplicate weekly relief for a teacher.');
     weeks.set(key,{week:row.week,end:row.to,periods:row.periods});
+    weekly.push({staff:row.staffId,name:people.get(row.staffId),...weeks.get(key)});
   });
-  return {from,to,checkedAt,source:'Classic Statistics · Revision '+report.revision,
-    days:[...days.values()],weeks:[...weeks.values()]};
+  return rememberEvidence({from,to,checkedAt,source:'Classic Statistics · Revision '+report.revision+
+    (archive ? ' · Archive '+archive.id+' through '+archive.throughDate : ''),
+    warnings:Array.isArray(report.warnings) ? report.warnings.length : 0,
+    days:[...days.values()],weeks:[...weeks.values()]},details,weekly);
 }
 
 export function compareHistory(source,summary) {
   const online=new Map(summary.details.map(d=>[d.date,d]));
+  const compare=comparisonEvidence(source,summary);
   return source.days.map(row=>{
     const d=online.get(row.date);
     const available=Number.isInteger(d?.relief) && Number.isInteger(d?.combined);
     const full=['tracked','preserved','tracked or preserved'].includes(row.coverage) && !row.unknown;
     const count=row.relief+row.combined;
+    const proof=available && full ? compare(d) : {scope:'Comparison unavailable',rows:[]};
     const result=!full ? 'Check Classic coverage' : !available ? 'V2 unavailable' :
-      d.relief===count && d.combined===row.combined ? 'Same counts' : 'Different counts';
+      d.relief!==count || d.combined!==row.combined ? 'Different counts' :
+      proof.rows.some(r=>r.reason==='Ambiguous name' || r.reason.startsWith('Check')) ? 'Check identities' :
+      proof.rows.length ? 'Different duties' : 'Same counts';
     return {date:row.date,coverage:row.coverage,unknown:row.unknown,result,
+      scope:proof.scope,discrepancies:proof.rows,
       classic:full || count ? count+' / '+row.combined : 'Unknown',
       recorded:row.recorded===undefined || (!full && !row.recorded) ? 'Unknown' : row.recorded,
       v2:available ? d.relief+' / '+d.combined : 'Unavailable',

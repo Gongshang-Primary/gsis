@@ -1,6 +1,7 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { lessonLabel } from '../public/roster-arrangements.js';
+import { readTimes } from './roster-duty-times.mjs';
 import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent, setupPeerReplies } from './roster-exchange.mjs';
 import {
@@ -78,9 +79,13 @@ export function ownDuties(sql, data, email, directory) {
     for (const row of sql.exec(
       `WITH selected(publication) AS (VALUES ${marks}), target(staff) AS (VALUES (?))
        SELECT s.publication, d.rules, CASE WHEN l.shared=1 AND json_valid(l.detail) THEN json_extract(l.detail,'$.assignedBy') END AS authors,
+         CASE WHEN l.shared=1 AND json_valid(l.detail) THEN json_extract(l.detail,'$.publishedAt') END AS publishedAt,
+         CASE WHEN l.shared=1 AND json_valid(l.detail) THEN
+           CASE WHEN json_type(l.detail,'$.periodTimes')='array' THEN json_extract(l.detail,'$.periodTimes') END
+         END AS times,
          ${linkedPublication} AS linked, p.email AS linkedEmail, old.email AS legacyEmail,
          l.id IS NOT NULL OR EXISTS(SELECT 1 FROM contact_legacy_accounts) AS frozen,
-         a.publication IS NOT NULL AS acknowledged
+         a.publication IS NOT NULL AS acknowledged, a.at AS acknowledgedAt
        FROM selected s CROSS JOIN target
        LEFT JOIN roster_directions d ON d.publication=s.publication
        LEFT JOIN roster_logs l ON l.id=s.publication
@@ -107,7 +112,11 @@ export function ownDuties(sql, data, email, directory) {
           ...(assignedBy ? {assignedBy} : {}), ...(row.charge === 0 ? {combined:true} : {}),
           ...(instruction ? { instruction } : {}) };
       });
-      result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}) };
+      const periodTimes = readTimes(state.times);
+      result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}),
+        ...(periodTimes && {periodTimes}),
+        ...(Number.isSafeInteger(state.publishedAt) && {publishedAt:state.publishedAt}),
+        ...(Number.isSafeInteger(state.acknowledgedAt) && {acknowledgedAt:state.acknowledgedAt}) };
     }
   }
   return result;
@@ -123,7 +132,8 @@ function acknowledge(sql, email, body) {
     throw new Problem('Refresh and review your current published duties.', 409);
   const staff = uniqueAccounts(directory).get(email);
   sql.exec('INSERT OR IGNORE INTO wa_ack VALUES(?,?,?)', body.publication, staff, Date.now());
-  return { acknowledged: true };
+  const { at } = first(sql, 'SELECT at FROM wa_ack WHERE publication=? AND staff=?', body.publication, staff);
+  return { acknowledged: true, publication:body.publication, acknowledgedAt:at };
 }
 function log(sql, id, actor, name, recipient, status, detail = '', due = null, payload = null) {
   sql.exec(

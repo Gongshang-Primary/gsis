@@ -1,6 +1,6 @@
 // The screens, print and Excel share presentation cells. These projections
 // never change the stored teacher duties or the allocation model.
-import {membership,timetableClasses,timetableGroup} from './roster-membership.js';
+import {membership,timetableHeadings,sourceGroup} from './roster-membership.js';
 import {recessFormKey} from './roster-rules.js';
 import {periods} from './roster-periods.js';
 
@@ -59,35 +59,57 @@ export function cardLines(card,visible,type) {
 function teamCards(cells) {
   for (const slots of cells.values()) for (const [p,cards] of slots) {
     if (cards.length<2) continue;
+    // Collect a whole team before sorting. Large shared lessons can
+    // repeat for hundreds of teachers across both complete weeks.
     const byCard=new Map();
     for (const card of cards) {
       const key=JSON.stringify([card.subject,card.className,card.group,card.venue || '',!!card.suspended]);
-      const previous=byCard.get(key);
-      if (!previous) {byCard.set(key,card);continue;}
-      const people=[...new Set([...previous.people,...card.people])].sort(order.compare);
-      byCard.set(key,{...previous,people,teachers:people.join(', ')});
+      const team=byCard.get(key);
+      if (!team) { byCard.set(key,{card}); continue; }
+      team.people ??= new Set(team.card.people);
+      for (const name of card.people) team.people.add(name);
     }
-    slots.set(p,[...byCard.values()]);
+    slots.set(p,[...byCard.values()].map(team=>{
+      if (!team.people) return team.card;
+      const people=[...team.people].sort(order.compare);
+      return {...team.card,people,teachers:people.join(', ')};
+    }));
   }
 }
 
 export function indexDay(day) {
+  return index(day,membership);
+}
+
+// The complete import keeps the class and group in separate original
+// columns. A literal middle dot in either column is part of the label.
+export function indexSourceDay(day,scope) {
+  return index(day,row=>[row.label,row.group],scope);
+}
+
+function index(day,labels,scope) {
+  // Source sheets may span 400 teachers and 40 periods per weekday.
+  // Build only the requested sheets, retaining the full team on each.
+  const visible=(type,name)=>!scope || scope.type===type && scope.names.has(name);
   const names=new Map(day.staff.map(row=>[row.id,row.name]));
   const teachers=new Map(), ambiguous=new Set();
   for (const {name} of day.staff) {
-    if (!name) continue;
+    if (!name || !visible('teacher',name)) continue;
     if (teachers.has(name)) ambiguous.add(name);
     teachers.set(name,new Map());
   }
   for (const name of ambiguous) teachers.delete(name);
-  const classes=new Map(recordedClasses(day).map(name=>[name,new Map()]));
+  const classes=new Map(recordedClasses(day).filter(name=>visible('class',name)).map(name=>[name,new Map()]));
   const groups=new Map();
   let last=0;
   for (const lesson of day.lessons) {
-    const [className,group]=membership(lesson);
-    const linked=timetableClasses(lesson), tg=timetableGroup(lesson);
-    for (const name of linked) if (!classes.has(name)) classes.set(name,new Map());
-    if (tg && !groups.has(tg)) groups.set(tg,new Map());
+    if (scope?.type==='teacher' && !lesson.teachers.some(id=>teachers.has(names.get(id)))) continue;
+    const [className,group]=labels(lesson);
+    const linked=timetableHeadings(className), tg=sourceGroup(lesson.subject,linked,group);
+    if (scope?.type==='class' && !linked.some(name=>scope.names.has(name))) continue;
+    if (scope?.type==='tg' && !scope.names.has(tg)) continue;
+    for (const name of linked) if (visible('class',name) && !classes.has(name)) classes.set(name,new Map());
+    if (tg && visible('tg',tg) && !groups.has(tg)) groups.set(tg,new Map());
     const people=lesson.teachers.map(id=>names.get(id)).sort(order.compare);
     const card={
       subject:lesson.subject,className,sourceClass:className,

@@ -300,6 +300,17 @@ export function catalogue(host,ctx,today,render) {
         actions.append(el('small','Weekends have no timetable. Choose Reuse saved timetable for a weekday.'));
       } else activations.set(item.id,action('Activate today',trigger=>reuseDialog(ctx,today,render,trigger,item)));
     }
+    if (item.sourceSlots) {
+      action('View complete source',async()=>{
+        const data=await request('source');
+        const {showSource}=await import('./roster-source-view.js');
+        if (!row.isConnected) return;
+        const dialog=modal('Complete source · '+item.name,true), viewer=el('section');
+        dialog.add(viewer);
+        dialog.show();
+        showSource(viewer,data);
+      });
+    } else actions.append(el('small','Saved dates only.'));
     action('View timetable',async()=>{
       const data=await request('export');
       if (!row.isConnected) return;

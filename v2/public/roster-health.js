@@ -53,30 +53,54 @@ export async function health(ui,ctx,render) {
 
 function archive(ctx) {
   const d=modal('Storage and monthly checks',true);
-  const status=el('p','Loading earlier checks…'), months=el('div',null,'toolbar');
-  const title=el('h3'), records=el('ol');
+  const status=el('p'), months=el('div',null,'toolbar');
+  const title=el('h3'), records=el('ol'), explanation=el('p');
+  const sources={
+    checks:['Scheduled checks','Each check shows the outcome at the time the scheduler ran.'],
+    reports:['Absence report receipts','The receipt matches the Roster history at that revision. A later change may have replaced it.'],
+    mail:['Daily mail receipts','Only accepted or blocked mail linked to the original release is shown. Acceptance by the relay does not confirm delivery.'],
+  };
+  const picker=el('select'),label=el('label','Record type');
+  for (const [kind,[name]] of Object.entries(sources)) {
+    picker.add(new Option(name,kind));
+  }
+  label.append(picker);
+  picker.onchange=()=>load();
   status.setAttribute('role','status');
-  d.add(el('p','Scheduler checks older than 30 days are grouped by Singapore month. The full records stay in place to prevent duplicate runs. Opening a month changes no rosters, receipts or pending work.'),
-    months,title,status,records);
+  d.add(el('p','Records older than 30 days are grouped by Singapore month. The full records stay in place to prevent duplicate runs.'),
+    label,explanation,months,title,status,records);
   d.show();
   async function load(month,before) {
+    const kind=picker.value;
+    const [name,hint]=sources[kind];
     d.error.textContent='';
     months.inert=true;
-    if (!before) records.replaceChildren();
+    picker.disabled=true;
+    explanation.textContent=hint;
+    if (!month) months.replaceChildren();
+    if (!before) {
+      records.replaceChildren();
+      title.textContent='';
+    }
     status.textContent='Loading…';
     try {
-      const result=await ctx.schedulerArchive(month,before);
+      const result=await ctx.schedulerArchive(month,before,kind);
       if (!status.isConnected) return;
+      if (result.kind!==kind || result.month!==month || !Array.isArray(month?result.rows:result.months))
+        throw Error('The requested records could not be verified. Reload Roster and try again.');
       if (!month) {
-        status.textContent=result.months.length?'Choose a month.':'No checks older than 30 days.';
+        status.textContent=result.months.length?'Choose a month.':'No '+name.toLowerCase()+' older than 30 days.';
         for (const item of result.months)
           months.append(button(item.month+' · '+item.total,()=>load(item.month)));
         return;
       }
-      title.textContent=month+' · Scheduled checks';
-      for (const row of result.rows)
-        records.append(el('li',time(row.slot)+' SGT · Roster date '+row.target+' · '+row.outcome));
-      status.textContent=records.childElementCount+' checks shown.';
+      title.textContent=month+' · '+name;
+      for (const row of result.rows) {
+        const reference=kind==='reports'?'Revision '+row.revision:'Roster date '+row.target;
+        const audience=kind==='mail'?' · '+row.people+' '+(row.people===1?'recipient':'recipients'):'';
+        records.append(el('li',time(row.slot)+' SGT · '+reference+' · '+row.outcome+audience));
+      }
+      status.textContent=records.childElementCount+' records shown.';
       if (result.next) status.append(' ',button('More records',()=>load(month,result.next)));
     } catch(error) {
       records.replaceChildren();
@@ -84,7 +108,10 @@ function archive(ctx) {
       title.textContent='';
       d.error.textContent=error.message;
       status.replaceChildren(button('Retry',()=>load()));
-    } finally { months.inert=false; }
+    } finally {
+      picker.disabled=false;
+      months.inert=false;
+    }
   }
   load();
 }

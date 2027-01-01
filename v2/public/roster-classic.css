@@ -361,3 +361,27 @@ details.stapler-related {margin:0;padding:0;border:none;background:none;font-siz
 .stapler-bulk-options input {width:auto}
 .stapler-unmatched {min-width:0;max-width:100%;margin:0;padding:8px;overflow-wrap:anywhere}
 .stapler-unmatched ul {max-height:10rem;overflow:auto;margin:0;padding-left:1.2rem}
+.stapler-choice { min-inline-size:0; margin:12px 0; padding:8px; border:1px solid var(--border); border-radius:6px }
+.stapler-choice legend { font-weight:600; overflow-wrap:anywhere; max-width:100% }
+.stapler-choice label { display:grid; grid-template-columns:auto 1fr; align-items:center; column-gap:10px; padding:7px; min-height:48px; cursor:pointer; overflow-wrap:anywhere }
+.stapler-choice label:has(input:checked) { background:#edf6ff; border-radius:4px }
+.stapler-choice input { grid-row:1/3; width:20px; height:20px; margin:0 }
+.stapler-choice span { grid-column:2 }
+
+/* Keep each timetable search and row range on one line on small screens. */
+.stapler-pane .stapler-paging {display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.stapler-pane .stapler-page-select {display:none}
+.stapler-pane .stapler-paging [aria-pressed=true] {background:#184f75;color:white}
+.stapler-pane .toolbar > strong {color:#1d415c}
+.stapler-pane .toolbar > span {font-variant-numeric:tabular-nums}
+.stapler-pane:focus-within .toolbar > strong {color:#0059a7}
+.stapler-pane .timetable tr:focus-within th:first-child {background:#d5eaff}
+@media(max-width:850px) {
+  .stapler-pane .stapler-paging {display:none}
+  .stapler-pane .stapler-page-select {
+    display:block;width:auto;max-width:43%;min-width:0;min-height:44px;
+    font-size:.84rem;color:#183952;font-variant-numeric:tabular-nums;padding:6px 2px;
+  }
+  .stapler-board .stapler-pane .toolbar input[type=search] {flex:1 1 4em;padding-inline:7px;min-height:44px}
+  .stapler-pane .toolbar {flex-wrap:nowrap}
+}

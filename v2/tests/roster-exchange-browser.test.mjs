@@ -26,8 +26,8 @@ async function setup(t, hash = '', role = 'user', history = false) {
      <main id="content"></main><script type="module">
        import {mount} from './suite-roster.js';
        const date='${date}',label='P1 · 2A · English';
-       const lesson={id:'lesson',label,instruction:'',choices:[{id:'teacher',name:'Teacher'}]};
-       const request={id:'incoming',label,from:'Peer',to:'Me',incoming:true,status:'pending'};
+       const lesson={id:'lesson',label,venue:'Hall',time:'07:25 to 07:55',instruction:'',choices:[{id:'teacher',name:'Teacher'}]};
+       const request={id:'incoming',label,venue:'Lab',time:lesson.time,from:'Peer',to:'Me',incoming:true,status:'pending'};
        const record={blocks:[lesson],requests:[request]};
        const today=new Date(Date.now()+480*60000).toISOString().slice(0,10);
        window.saved=[];
@@ -39,8 +39,12 @@ async function setup(t, hash = '', role = 'user', history = false) {
            {...request,id:'team',from:'Other staff request',incoming:false,mine:false}]}
        } : {};
        if(more) request.status='expired';
-       mount(document.querySelector('main'),{data:{},exchange:{[date]:record,...extra},periodStarts:{0:"06:55",1:"07:25"},user:{role:'${role}',email:'test@gsps.edu.sg'},
+       mount(document.querySelector('main'),{data:{},exchange:{[date]:record,...extra},periodStarts:{0:"06:55",1:"07:25",4:"09:00",5:"09:30"},user:{role:'${role}',email:'test@gsps.edu.sg'},
        teacherPattern:more ? async (day,teacher,type)=>{
+         if(day==='2020-01-06' && !teacher && type==='mine') return {publication:'past',
+           day:{date:day,absent:[],lessons:[{subject:'Earlier lesson',periods:'2'}]}};
+         if(day===other && !teacher && type==='mine') return {publication:'later',
+           day:{date:day,absent:[],lessons:[{subject:'Later private lesson',periods:'2'}]}};
          if(day!==today || teacher || type!=='mine') throw Error('unexpected timetable request');
          return {publication:'today',day:{date:today,absent:[2],baseline:[{subject:'Original',periods:'3'}],
            lessons:[{subject:'Modified',periods:'3'},{subject:'Unavailable',periods:'2'}]}};
@@ -49,10 +53,12 @@ async function setup(t, hash = '', role = 'user', history = false) {
        waDuties:more ? {
          [other]:{publication:'future',periods:[{period:3,subject:'Art',assignedBy:'Peer arrangement'},
             {period:0,className:'TG Blue',subject:'English',instruction:'SMC · Meet at gate',assignedBy:'Officer',combined:true}]},
-         [today]:{publication:'today',periods:[{period:4,subject:'Current'}],acknowledged:true},
+         [today]:{publication:'today',periodTimes:{4:'09:10 to 09:45'},periods:[{period:4,subject:'Current'}],
+           publishedAt:Date.parse('2027-01-01T01:00:00Z'),acknowledged:true,acknowledgedAt:Date.parse('2027-01-01T00:00:00Z')},
          '2019-01-07':{publication:'old',periods:[{period:6,subject:'Older'}]},
-         '2020-01-06':{publication:'past',periods:[{period:5,subject:'Past subject'}]}
-       } : {[date]:{publication:'abc',periods:[{period:3,subject:'EL',instruction:'Read <b>Chapter 2</b>.'}]}},
+         '2020-01-06':{publication:'past',publishedAt:Date.parse('2020-01-05T10:00:00Z'),
+           periodTimes:{5:'09:20 to 10:10'},periods:[{period:5,subject:'Past subject',venue:'Library'}]}
+       } : {[date]:{publication:'abc',periodTimes:{3:'08:35 to 09:10'},periods:[{period:3,subject:'EL',instruction:'Read <b>Chapter 2</b>.'}]}},
        whatsapp:async (op,payload)=>{if(op==='ack'&&more){window.saved.push(payload);return {acknowledged:true}}if(op!=='rosterWarnings')throw Error('Unexpected operation');return {date:today,pending:[{name:'Test Staff',period:2,minutes:3}]};},status(){},save:async({lessonAction:a})=>{
          window.saved.push(a);
          if (a.action==='instruct')lesson.instruction=a.text;
@@ -79,7 +85,9 @@ async function setup(t, hash = '', role = 'user', history = false) {
 test('Peer requests open from the message link and require confirmation before changing cover', async (t) => {
   const { page, click, dialog, calls } = await setup(t, '#Requests');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await page.getByText('P1 · 2A · English · Lab · 07:25 to 07:55').waitFor();
   await click('Accept');
+  assert.match(await dialog.innerText(),/Relief cover.*P1 · 2A · English · Lab · 07:25 to 07:55/);
   assert.deepEqual(await calls(), []);
   await click('Accept', dialog);
   await dialog.waitFor({ state: 'detached' });
@@ -87,6 +95,7 @@ test('Peer requests open from the message link and require confirmation before c
   assert.equal(await page.getByRole('button', { name: 'Decline' }).count(), 0);
   await click('My lessons · 1');
   await click('Ask a colleague');
+  assert.match(await dialog.innerText(),/P1 · 2A · English · Hall · 07:25 to 07:55/);
   await dialog.getByLabel('Colleague', { exact: true }).click();
   await page.getByRole('combobox', { name: 'Search staff' }).fill('ACH');
   await page.locator('[data-staff-search]').getByRole('option', { name: 'Teacher' }).click();
@@ -119,7 +128,10 @@ test('Instructions can be added and cleared. Only personal duties and their ackn
   await page.getByText('Read <b>Chapter 2</b>.').waitFor();
   await click('Acknowledge my duties');
   await dialog.getByText('Read <b>Chapter 2</b>.').waitFor();
+  assert.match(await dialog.innerText(),/Venue not recorded[\s\S]*08:35 to 09:10/);
   await click('Cancel', dialog);
+  await click('View ' + date + ' as a table');
+  await page.getByText('08:35 to 09:10',{exact:true}).waitFor();
   await click('Daily Updates');
   assert.equal(await page.getByText('Read <b>Chapter 2</b>.').count(), 0);
 });
@@ -137,13 +149,33 @@ test('Duties groups current publications, keeps acknowledgements scoped and repl
   const {page,click,dialog,calls}=await setup(t,'#Duties','user',true);
   const section=name=>page.locator('section').filter({has:page.getByRole('heading',{name})});
   await section(/Today ·/).getByText('Current',{exact:true}).waitFor();
+  await section(/Today ·/).getByText(/Published hours differ/).waitFor();
+  await section(/Today ·/).getByText(/Earlier receipt carried forward/).waitFor();
   const timetable=section(/Your timetable ·/);
   await timetable.getByText('Modified').waitFor();
   assert.match(await timetable.innerText(),/P0[\s\S]*P16[\s\S]*Original[\s\S]*Absent[\s\S]*Modified[\s\S]*Current/);
   assert.doesNotMatch(await timetable.innerText(),/Unavailable/);
+  assert.match(await timetable.innerText(),/09:10 to 09:45/);
   const next=section('Upcoming');
   assert.match(await next.innerText(),/P0[\s\S]*06:55 to 07:25[\s\S]*TG Blue · English[\s\S]*Officer · Combined[\s\S]*SMC · Meet at gate[\s\S]*P3[\s\S]*Peer arrangement/);
   assert.match(await section('Past duties').innerText(),/Past subject[\s\S]*Older/);
+  assert.match(await next.innerText(),/06:55 to 07:25 · Current reference only/);
+  assert.match(await section('Past duties').innerText(),/09:20 to 10:10[\s\S]*Past subject · Library/);
+  await page.getByText('Updates to acknowledge · 3').click();
+  await click('Review 2020-01-06');
+  assert.match(await dialog.innerText(),/SGT[\s\S]*Library[\s\S]*09:20 to 10:10/);
+  await click('View timetable',dialog);
+  await dialog.getByText('Earlier lesson').waitFor();
+  assert.match(await dialog.locator('table').innerText(),/09:20 to 10:10[\s\S]*Past subject · Library/);
+  await click('Cancel',dialog);
+  await click('Review 2098-01-06');
+  await click('View timetable',dialog);
+  await dialog.getByText(/roster changed/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/Later private lesson/);
+  await click('Cancel',dialog);
+  await page.getByText('Acknowledgement history · 1').click();
+  await page.getByText(/Acknowledged .*SGT/).waitFor();
+  assert.deepEqual(await calls(),[]);
   assert.match(await section('Requests you sent').innerText(),/Private reply <i>text<\/i>/);
   assert.doesNotMatch(await page.locator('main').innerText(),/Other staff request/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
@@ -152,7 +184,10 @@ test('Duties groups current publications, keeps acknowledgements scoped and repl
   await click('Acknowledge',dialog);
   await dialog.waitFor({state:'detached'});
   assert.deepEqual(await calls(),[{date:'2098-01-06',publication:'future'}]);
+  await page.getByText('Updates to acknowledge · 2').waitFor();
+  await page.getByText('Acknowledgement history · 2').waitFor();
   await click('Decline');
+  assert.match(await dialog.innerText(),/P1 · 2A · English · Lab · 07:25 to 07:55/);
   await dialog.getByLabel('Reason for declining').fill('   ');
   await click('Decline',dialog);
   await dialog.getByText('Enter a reason for declining.').waitFor();

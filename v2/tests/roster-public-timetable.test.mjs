@@ -593,3 +593,48 @@ test('Removing the last lesson preserves only a published class break from the s
   assert.deepEqual(current.baseline.classBreaks,[{className:'4A',periods:[5]}]);
   assert.doesNotMatch(JSON.stringify(current),/4B|private|defaults/i);
 });
+
+test('Neither public nor working timetable reads open the private source, including skipped and hidden slots',async t=>{
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const {sql,save,read}=school(t);
+  const admin={role:'admin',email:'synthetic.admin@gsps.edu.sg'};
+  const reader={role:'user',email:'synthetic.user@gsps.edu.sg'};
+  const slots=['odd','even'].flatMap(week=>[1,2,3,4,5].map(weekday=>({week,weekday,runs:[]})));
+  slots[0].runs=[[0,1,1,'Music','4A','Hall','Red']];
+  slots[1].runs=[[0,1,1,'Hidden subject','4B','Lab','Blue']];
+  slots[5].runs=[[0,1,1,'Unselected subject','5C','Studio','Orange']];
+  const sourcePattern={version:1,teacherCount:1,maxPeriod:16,layoutMode:'odd-even',slots,
+    timing:{startMinutes:410,periodMinutes:25,endOfDayMinutes:810}};
+  const days=[{date,week:'odd'},{date:other,week:'odd'}];
+  let state={};
+  for (const [i,row] of days.entries()) {
+    const day=emptyDay(row.date);
+    day.staff=draft(row.date).staff.slice(0,1);
+    const [,,,subject,label,venue,group]=slots[i].runs[0];
+    day.lessons=[{id:'asc_0_1',subject,className:label+' · '+group,venue,teachers:['private_A'],periods:'1'}];
+    const next=publish(state,day,!i);
+    save(state,next);
+    state=next;
+  }
+  rememberBaseline(sql,admin,{date,through:other,week:'odd',days,staffIds:['private_A'],sourcePattern,maxPeriod:16},state.days);
+  const original=sql.exec;
+  sql.exec=(query,...args)=>{
+    assert.doesNotMatch(query,/roster_baseline_patterns/);
+    return original(query,...args);
+  };
+  for (const [type,name] of [['teacher','Name A'],['class','4A'],['tg','4A · Red']]) {
+    const weekly=teacherPattern(sql,reader,date,name,type);
+    assert.deepEqual(weekly.days.map(day=>day.date),[date]);
+    assert.equal(weekly.days[0].lessons[0].subject,'Music');
+    assert.doesNotMatch(JSON.stringify(weekly),/private_|Hidden subject|Unselected|sourcePattern|periodMinutes/);
+  }
+  for (const [type,name] of [['class','4B'],['class','5C'],['tg','4B · Blue'],['tg','5C · Orange']])
+    assert.deepEqual(teacherPattern(sql,reader,date,name,type).days,[]);
+  assert.deepEqual(teacherPattern(sql,reader,other,'Name A').days,[]);
+  assert.deepEqual(teacherPattern(sql,admin,'2099-01-12','Name A').days,[]);
+  assert.doesNotMatch(JSON.stringify([read(),teacherPattern(sql,reader,date,undefined,'directory')]),
+    /private_|Hidden subject|4B|5C|Unselected|sourcePattern|periodMinutes/);
+  const working=teacherPattern(sql,admin,date,undefined,'all');
+  assert.deepEqual(working.days.map(day=>day.date),[date,other]);
+  assert.doesNotMatch(JSON.stringify(working),/5C|Unselected|sourcePattern|periodMinutes/);
+});

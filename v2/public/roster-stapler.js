@@ -1,3 +1,4 @@
+import {reviewMerge} from './stapler-merge.js';
 import {editRange} from './stapler-range.js';
 import {placementIssue} from './stapler-placement.js';
 import {classControls,validClasses} from './stapler-classes.js';
@@ -307,20 +308,49 @@ function grid(host,lessons,names,view,edit,starts,board) {
   find.type = 'search';
   find.placeholder = teacher ? 'Find a teacher' : 'Find a class';
   find.setAttribute('aria-label',find.placeholder);
+  if (matchMedia('(max-width: 380px)').matches) find.placeholder='Find';
   find.value = view.query;
-  find.oninput = ()=>{ view.offset = 0; view.query = find.value; draw(); };
-  const back = button('Previous',()=>{ view.offset -= 15; draw(); });
-  const next = button('Next',()=>{ view.offset += 15; draw(); });
+  find.oninput = ()=>{ view.offset = 0; view.top=0; view.query = find.value; draw(); };
+  function page(offset) {
+    view.all=offset==='all';
+    view.offset=view.all?0:Number(offset);
+    view.top=0;
+    draw();
+  }
+  const back = button('Previous',()=>page(view.offset-15));
+  const next = button('Next',()=>page(view.offset+15));
+  const all=button('All rows',()=>page(view.all?0:'all'));
+  const picker=el('select',null,'stapler-page-select');
+  picker.setAttribute('aria-label','Rows shown · '+view.tab);
+  picker.onchange=()=>page(picker.value);
+  all.setAttribute('aria-label','All rows · '+view.tab);
+  label.setAttribute('aria-live','polite');
   tools.append(el('strong',view.tab),find);
-  if (rows.length>15) tools.append(back,label,next);
+  if (rows.length>15) {
+    const paging=el('div',null,'stapler-paging');
+    paging.append(back,label,next,all);
+    tools.append(paging,picker);
+  }
   else tools.append(label);
   host.append(tools,output);
   function draw() {
-    const matches = rows.filter(row=>row.name.toLowerCase().includes(view.query.trim().toLowerCase()) ||
-      !teacher && legacyClassKey(row.name).includes(legacyClassKey(view.query)));
-    if (view.offset >= matches.length) view.offset = 0;
-    const limit = Math.min(matches.length,view.offset+15);
+    const normal=value=>value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+    const query=normal(view.query), alias=legacyClassKey(query);
+    const matches = rows.filter(row=>normal(row.name).includes(query) ||
+      !teacher && legacyClassKey(row.name).includes(alias));
+    if (view.all || view.offset >= matches.length) view.offset = 0;
+    const limit = view.all ? matches.length : Math.min(matches.length,view.offset+15);
+    all.setAttribute('aria-pressed',String(!!view.all));
+    back.hidden=next.hidden=!!view.all;
     label.textContent = !matches.length ? 'No matches' : rows.length<=15 ? matches.length+' of '+rows.length : (view.offset+1)+' to '+limit+' of '+matches.length;
+    if (rows.length>15) {
+      picker.replaceChildren();
+      for (let start=0;start<matches.length;start+=15)
+        picker.add(new Option((start+1)+'–'+Math.min(start+15,matches.length)+' of '+matches.length,String(start)));
+      picker.add(new Option(matches.length?'All '+matches.length+' rows':'No matches','all'));
+      picker.value=matches.length && !view.all ? String(view.offset) : 'all';
+      picker.disabled=matches.length===0;
+    }
     back.disabled = !view.offset;
     next.disabled = limit === matches.length;
     output.replaceChildren();
@@ -377,6 +407,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
           card.setAttribute('aria-description',status);
           card.title=status+' · '+(text || 'Lesson');
           board.bind(card,item,n,teacher?row.key:null);
+          if (card.getAttribute('aria-pressed')==='true') cell.tabIndex=0;
           if (item.recess) card.classList.add('stapler-recess');
           card.style.whiteSpace = 'normal';
           if (item.suspended) card.classList.add('ops-warning-text');
@@ -1095,7 +1126,28 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         else if (mismatch) host.append(el('p',mismatch,'ops-warning'));
         else if (collisions || pending.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!draftNames.has(id))))
           host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
-        else if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
+        else if (mine()) {
+          if (pending.version<version && pending.setup && !pending.classImport) {
+            const merge=button('Merge changes',async()=>{
+              if (busy || !live() || !mine() || pending!==cache.get(key)) return;
+              const check=guarded();
+              const ready=()=>live() && merge.isConnected && mine() && check.token===token &&
+                state.version===version && state.revision===check.revision && cache.get(key)===pending;
+              merge.disabled=true;
+              try {
+                await reviewMerge({dialog,pending,state,check,ready,school:schoolStarts(ctx),
+                  request:input=>ctx.stapler(input),
+                  keep:lessons=>{
+                    undo=[]; redo=[];
+                    put(lessons);
+                  }});
+              } catch(error) {
+                if (live() && merge.isConnected) tell(error.message,true);
+              } finally { merge.disabled=false; }
+            });
+            tools.append(merge);
+          }
+          tools.append(button('Use my draft',()=>ask('Use my draft',
           'Replace the local view with your draft. Check every difference before saving over version '+version+'.',
           ()=>{
             if (!mine() || state.version!==version || pending!==cache.get(key))
@@ -1103,6 +1155,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
             undo=[]; redo=[];
             put(pending.lessons,pending.classImport);
           })));
+        }
       }
       if (pending) tools.append(button('Discard edits',()=>ask('Discard edits',
         'Remove all local draft copies for '+date+' from this tab? The online plan stays unchanged.',

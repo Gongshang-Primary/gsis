@@ -21,8 +21,9 @@ test('Roster links open the date and always acknowledge the signed in user’s c
         const date='2027-01-04',periods=[{period:3,className:'3P',subject:'Art',venue:'A1'}];
         window.received=[];
         const ctx={user:{role:'user',email:'sample@gsps.edu.sg'},data:{published:{[date]:periods},requests:[]},
-          waDuties:{[date]:{publication:'current',periods,acknowledged:false}},
-          whatsapp:async(action,payload)=>{window.received.push([action,payload]);return {acknowledged:window.received.length>1}},
+          waDuties:{[date]:{publication:'current',periods,acknowledged:false,periodTimes:{3:'08:35 to 09:10'}}},
+          whatsapp:async(action,payload)=>{window.received.push([action,payload]);return {
+            acknowledged:true,publication:window.received.length>1 ? 'current' : 'outdated'}},
           status(){}};
         mount(document.querySelector('main'),ctx);
       </script>`,
@@ -38,6 +39,8 @@ test('Roster links open the date and always acknowledge the signed in user’s c
   const dialog = page.locator('dialog[open]');
   assert.match(await dialog.innerText(), /earlier roster/);
   assert.match(await dialog.innerText(), /P3 · 3P · Art · A1/);
+  assert.match(await dialog.innerText(), /Publication current · Time unverified/);
+  assert.match(await dialog.innerText(), /08:35 to 09:10/);
   await dialog.getByRole('button', { name: 'Acknowledge' }).click();
   await dialog.getByText(/not saved/).waitFor();
   await dialog.getByRole('button', { name: 'Acknowledge' }).click();

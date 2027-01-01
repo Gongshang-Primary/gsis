@@ -251,6 +251,71 @@ function workedQuota(row, average) {
   return box;
 }
 
+function personalCalculation(ctx,date,expanded) {
+  const panel = el('details',null,'quota-guide');
+  const content = el('div');
+  const status = el('p');
+  status.setAttribute('role','status');
+  panel.append(el('summary','My calculations'),status,content);
+  const {revision} = ctx;
+  let started = false;
+  async function read() {
+    started = true;
+    status.textContent = 'Checking your published figures…';
+    content.replaceChildren();
+    try {
+      const result = await ctx.personalQuota(date);
+      if (!panel.isConnected) return;
+      if (result.date !== date || revision !== ctx.revision)
+        throw Error('Roster changed. Refresh to review the current figures.');
+      const {calculation,average,edition,week,coverage} = result;
+      status.textContent = '';
+      if (calculation) {
+        content.append(
+          el('h3','Current weekly relief quota · ' + calculation.quota + ' R'),
+          el('p','Published Deploy ' + edition.replace('edition:', 'edition ') + ' · Roster revision ' + revision +
+            '. Current workload and rates give a planning estimate. They may differ from the saved opening for a previous date.'),
+          workedQuota(calculation,average),
+        );
+      } else {
+        content.append(el('p','Your weekly quota is unavailable. Ask the duty team to check your account link and published workload.'));
+      }
+      const start = plusDays(date,-((new Date(date).getUTCDay()+6)%7));
+      content.append(el('h3','Published duties · ' + start + ' to ' + plusDays(start,6)));
+      const dates = el('dl');
+      for (const row of week) {
+        const opening = row.opening == null ? 'Opening unavailable' : 'Opening ' + row.opening + ' R';
+        const charges = row.charges == null ? 'Charges need review' :
+          row.duties + (row.duties === 1 ? ' duty' : ' duties') + ' · ' + row.charges + ' R charged';
+        const term = el('dt',row.date);
+        if (row.date === date) term.setAttribute('aria-current','date');
+        dates.append(term,el('dd',opening + ' · ' + charges));
+      }
+      if (week.length) {
+        content.append(dates);
+        const total = week.some(row => row.charges == null) ? 'Unavailable' :
+          week.reduce((n,row) => n + row.charges,0) + ' R';
+        content.append(el('strong','Charges on the dates shown · ' + total));
+      } else content.append(el('p','No linked publication is available for this week.'));
+      content.append(
+        el('p','Opening R is the saved balance before that day’s duties. Combined duties cost zero R. ' +
+          'Only visible dates linked to your account count. Completion is unavailable.'),
+        el('h3','Publication coverage · ' + date.slice(0,4)),
+        el('p',coverage ? coverage.from + ' to ' + coverage.through + ' · ' + coverage.dates + ' dates across ' +
+          coverage.weeks + ' weeks · ' + coverage.openings + ' saved openings.' : 'No linked dates available.'),
+        el('p','Choose another Roster date to review its week. Missing dates do not imply zero duties.'),
+      );
+    } catch (error) {
+      if (!panel.isConnected) return;
+      status.textContent = error.message;
+      content.replaceChildren(button('Retry my calculations',read));
+    }
+  }
+  panel.ontoggle = () => { if (panel.open && !started) read(); };
+  panel.open = expanded;
+  return panel;
+}
+
 export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
   const inputs = visible ? ctx.quotaInputs : null;
   const settings = ctx.data.quotaSettings || defaultQuotaSettings();
@@ -329,6 +394,7 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
     actions,
     feedback,
   );
+  if (!ctx.offline && ctx.personalQuota) wrap.append(personalCalculation(ctx,day.date,!visible));
   wrap.append(formulaGuide(), form);
   ui.tools.append(wrap);
   if (!inputs?.staff?.length) {
@@ -337,10 +403,10 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
         'p',
         visible
           ? 'No published Deploy workload is available.'
-          : 'Teacher calculations are visible to administrators and the SMC on duty.',
+          : 'Only administrators and the SMC on duty can see the team’s calculations.',
       ),
     );
-    ui.render('Relief calculations', [], [['name', 'Teacher']]);
+    if (visible || !ctx.personalQuota) ui.render('Relief calculations', [], [['name', 'Teacher']]);
     return;
   }
   const rows = calculateQuotas(inputs, settings);

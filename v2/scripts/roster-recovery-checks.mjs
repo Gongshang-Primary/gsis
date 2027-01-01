@@ -1,3 +1,5 @@
+import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
+import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
 import { isDeepStrictEqual as same } from 'node:util';
@@ -146,10 +148,13 @@ function timetable(grid) {
 
 function plans(table,data) {
   const baselines = chunks(table('roster_baseline_parts','id,seq'),r=>r.id);
+  const patterns=chunks(table('roster_baseline_patterns','id,seq'),r=>r.id);
+  check([...patterns.keys()].every(id=>baselines.has(id)));
   const saved = table('roster_baselines');
   check(baselines.size===saved.length);
   for (const row of saved) {
     const {staffIds,days,weekParity} = baselines.get(row.id);
+    validateSavedPattern(row.id,baselines.get(row.id),patterns.get(row.id));
     check(unique(staffIds) && days.length && unique(days.map(r=>r.date)));
     check(same(JSON.parse(row.sources),days.map(r=>({date:r.date,week:r.week,count:r.lessons.length}))));
     // Saved patterns retain dates, not the original closure list. Reconstruct
@@ -333,7 +338,8 @@ function personalLinks(table,projected) {
     claim(publication,'email',email);
     // Older published Roster dates can contain P17 to P39 even though new
     // STAPLER plans are limited to the configured P0 to P16 timetable.
-    check(link && Object.keys(link).every(k=>['alias','baseline','absent'].includes(k)) &&
+    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR'].includes(k)) &&
+      (!Object.hasOwn(link,'openingR') || (Number.isFinite(link.openingR) && link.openingR>=0 && link.openingR<=100)) &&
       Array.isArray(link.absent) && new Set(link.absent).size===link.absent.length &&
       link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
     for (const [field,grid] of [['alias',day],['baseline',day.baseline]]) {
@@ -343,6 +349,19 @@ function personalLinks(table,projected) {
       claim(publication,field,id);
     }
   }
+}
+
+function openingReceipts(table,audit) {
+  const prefix='Reviewed opening balances · ';
+  const expected=new Map();
+  for (const row of audit) if (row.action?.startsWith(prefix))
+    expected.set(row.revision,{actor:row.actor,dates:new Set(row.action.slice(prefix.length).split(', '))});
+  for (const row of table('roster_opening_history')) {
+    const action=expected.get(row.revision);
+    check(text(row.actor) && action?.actor===row.actor && action.dates.delete(row.date));
+    checkOpeningRecord(row);
+  }
+  for (const action of expected.values()) check(!action.dates.size);
 }
 
 function publications(table,data) {
@@ -429,6 +448,8 @@ export function verifyRestore(db,progress) {
   const assignments = days.reduce((n,day)=>n+schedule(day).assignments.length,0);
   progress('report identities and receipts');
   const reportState = reports(table,data,index,revision,new Map(audit.map(r=>[r.revision,r])));
+  progress('opening balance receipts');
+  openingReceipts(table,audit);
   progress('private peer replies');
   // Earlier backups have neither a table nor reasons. A restored reason
   // must resolve to exactly one declined request, never an unrelated reply.

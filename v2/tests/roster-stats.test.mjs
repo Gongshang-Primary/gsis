@@ -91,15 +91,15 @@ test('daily activity uses latest publication, counts unique periods and keeps co
   const data = fixture(), before = structuredClone(data);
   const summary = summariseRange(data,date(1),date(9),admin);
   assert.deepEqual(data,before);
-  assert.equal(summary.unknown,4);
+  assert.equal(summary.unknown,5);
   const daily = statisticsTable(summary,'date');
-  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,'2 known','1 known','1 known']);
+  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,'1 known','1 known','0 known']);
   assert.deepEqual(rowValues(daily,date(2)),[date(2),'Draft',1,2,'','','']);
   assert.deepEqual(rowValues(daily,date(3)),[date(3),'Hidden',0,0,0,0,0]);
   const teachers = statisticsTable(summary,'teacher');
   // A publication with a missing teacher ID cannot be assigned by display name.
   assert.deepEqual(rowValues(teachers,'a'),['New name',1,4,'1 known','0 known','1 known']);
-  assert.deepEqual(rowValues(teachers,'b'),['Sam',1,2,'2 known','1 known','1 known']);
+  assert.deepEqual(rowValues(teachers,'b'),['Sam',1,2,'1 known','1 known','0 known']);
   assert.doesNotMatch(JSON.stringify(summary),/private|draft-only/i);
 });
 
@@ -113,11 +113,11 @@ test('matrix pages seven dates, exports all, distinguishes unknown from zero and
   assert.deepEqual(first.columns.map(c=>c.label),last.columns.map(c=>c.label));
   assert.match(first.columns[3].label,/2027-01-02.*Draft/);
   assert.match(first.columns.at(-1).label,/2027-01-09.*Hidden/);
-  assert.deepEqual(rowValues(first,'b'),['Sam','1 known','1 known','',0,0,0,0,0,'',0]);
+  assert.deepEqual(rowValues(first,'b'),['Sam','0 known','0 known','',0,0,0,0,0,'',0]);
   assert.equal(rowValues(first,'a')[2],'Unavailable');
   assert.equal(rowValues(last,'a').at(-1),1);
   assert.deepEqual(rowValues(statisticsTable(summary,'matrix','combined'),'b').slice(1,4),['1 known','1 known','']);
-  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','relief'),'b').slice(1,4),['2 known','2 known','']);
+  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','relief'),'b').slice(1,4),['1 known','1 known','']);
   assert.deepEqual(rowValues(statisticsTable(summary,'matrix','absent'),'b').slice(1,4),[2,0,2]);
   const draft = summariseRange(fixture(),date(2),date(2),admin);
   assert.deepEqual(rowValues(statisticsTable(draft,'matrix','charged'),'b'),['Sam','','']);
@@ -147,8 +147,8 @@ test('conflicting R for the same staff period is excluded irrespective of input 
   for (const reverse of [false,true]) {
     if (reverse) data.published[date(1)].reverse();
     const summary = summariseRange(data,date(1),date(1),admin);
-    assert.equal(summary.unknown,6);
-    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,'1 known','0 known','1 known']);
+    assert.equal(summary.unknown,7);
+    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,'Unavailable','Unavailable','Unavailable']);
   }
 });
 
@@ -187,16 +187,17 @@ test('cumulative statistics count each teacher day once and retain gaps in the e
   data.days[date(2)].absences[0].periods = '';
   const summary = summariseRange(data,date(1),date(9),admin);
   const table = statisticsTable(summary,'running');
-  assert.deepEqual(rowValues(table,date(1)), [date(1),'Visible',1,4,0,'2 known','1 known','1 known']);
-  assert.deepEqual(rowValues(table,date(2)), [date(2),'Draft',2,4,1,'2 known','1 known','1 known']);
-  assert.deepEqual(rowValues(table,date(9)), [date(9),'Hidden',2,4,1,'3 known','1 known','2 known']);
+  assert.deepEqual(rowValues(table,date(1)), [date(1),'Visible',1,4,0,'1 known','1 known','0 known']);
+  assert.deepEqual(rowValues(table,date(2)), [date(2),'Draft',2,4,1,'1 known','1 known','0 known']);
+  assert.deepEqual(rowValues(table,date(9)), [date(9),'Hidden',2,4,1,'2 known','1 known','1 known']);
   const draft = summariseRange(data,date(2),date(2),admin);
   assert.deepEqual(rowValues(statisticsTable(draft,'running'),date(2)), [date(2),'Draft',1,0,1,'','','']);
   assert.equal(rowValues(statisticsTable(draft,'matrix','absent'),'b').at(-1),'');
   assert.deepEqual(statisticsTable(summary,'activity').rows.map(r=>[r.date,r.name,r.type,r.slots]),[
-    [date(1),'Sam','Timetable absence','0, 1, 2, 4'], [date(1),'Unknown','Unverified cover','2'],
-    [date(1),'Sam','Unverified cover','Unknown'], [date(1),'Sam','Combined','0'], [date(1),'Sam','Relief','1'],
-    [date(1),'Sam','Unverified cover','3'], [date(2),'Sam','Timetable absence','Unknown'], [date(9),'New name','Relief','4']
+    [date(1),'Sam','Timetable absence','0, 1, 2, 4'], [date(1),'Sam','Combined','0'],
+    [date(1),'Sam','Unverified cover','1'], [date(1),'Sam','Unverified cover','1'],
+    [date(1),'Unknown','Unverified cover','2'], [date(1),'Sam','Unverified cover','3'],
+    [date(1),'Sam','Unverified cover','Unknown'], [date(2),'Sam','Timetable absence','Unknown'], [date(9),'New name','Relief','4']
   ]);
 });
 
@@ -293,4 +294,19 @@ test('saved teachers without activity show zero on published dates and blanks on
   assert.deepEqual(rowValues(rows,'b'),['Sam',0,'',0]);
   assert.deepEqual(statisticsTable(summariseRange(data,'',date(3),admin),'teacher').rows,[]);
   assert.deepEqual(statisticsTable(summariseRange(data,date(3),'',admin),'annual').rows,[]);
+});
+
+test('Admin report dates are distinct from timetable figures and omit account identities and absence details',()=>{
+  const data=fixture();
+  const report={date:date(3),email:'private@example.org',reason:'Private reason',periods:[0,1],reliefRequired:false};
+  data.absenceCalendar=[report,{...report,periods:[1,2]},{...report,periods:undefined,start:'08:00',end:'10:00'},
+    {...report,date:date(10),periods:undefined},{...report,date:date(4),email:''},{...report,date:date(2)}];
+  const table=user=>statisticsTable(summariseRange(data,date(3),date(10),user),'reports');
+  const visible=table(admin);
+  assert.equal(visible.rows.length,3);
+  assert.deepEqual(rowValues(visible,date(3)),[date(3),3,1,'3 known',1,0,0]);
+  assert.deepEqual(rowValues(visible,date(4)),[date(4),1,'Unavailable','Unavailable',0,1,0]);
+  assert.deepEqual(rowValues(visible,date(10)),[date(10),1,1,'Unavailable',1,0,'No saved date']);
+  assert.doesNotMatch(JSON.stringify(visible.rows),/private|08:00|10:00/i);
+  for (const user of [officer,{role:'power'},undefined]) assert.deepEqual(table(user).rows,[]);
 });

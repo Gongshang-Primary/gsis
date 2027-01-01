@@ -567,3 +567,195 @@ test('Receipt polling ages a stalled reply without writing and accepts later evi
   await post(payload([], [status('out.a','delivered')]));
   assert.equal((await poll()).status,'delivered');
 });
+
+test('Read the exact lost reply receipt without submitting content again or exposing another actor or conversation', async (t) => {
+  const { call, post, school } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const requestId = crypto.randomUUID(),
+    lookup = { requestId, through };
+  let calls = 0;
+  const provider = async () => {
+    calls++;
+    return sent('private-receipt');
+  };
+  const check = () => call('ReplyStatus', lookup, power, provider);
+  assert.deepEqual(await check(), { status: 'missing' });
+  assert.equal(calls, 0);
+  const body = { ...lookup, text: 'Private reply' };
+  const sentReply = await call('Reply', body, power, provider);
+  assert.deepEqual(await check(), sentReply);
+  assert.deepEqual(await call('ReplyStatus', lookup, admin, provider), { status: 'missing' });
+  await assert.rejects(call('ReplyStatus', { ...lookup, expectedActor: admin.email }, power, provider), {
+    status: 403,
+  });
+  await assert.rejects(call('ReplyStatus', { ...lookup, requestId: 'wrong' }, power, provider), {
+    status: 400,
+  });
+  await assert.rejects(call('ReplyStatus', { ...lookup, through: null }, power, provider), { status: 400 });
+  const other = '6582220000';
+  await post(payload([{ ...message('other'), from: other }]));
+  const otherId = (await call('Thread', { phone: other })).thread.lastId;
+  await assert.rejects(call('ReplyStatus', { ...lookup, phone: other }, power, provider), { status: 404 });
+  assert.deepEqual(
+    await call('ReplyStatus', { ...lookup, phone: other, through: otherId }, power, provider),
+    { status: 'missing' },
+  );
+  await post(payload([], [status('private-receipt', 'delivered')]));
+  const receipt = await check();
+  assert.equal(receipt.id, sentReply.id);
+  assert.equal(receipt.status, 'delivered');
+  assert.deepEqual(Object.keys(receipt).sort(), ['detail', 'id', 'status']);
+  assert.doesNotMatch(JSON.stringify(receipt), /private|@|6581110000/i);
+  assert.deepEqual(await call('Reply', body, power, provider), receipt);
+  assert.equal(calls, 1);
+  school.rosterInbox = () => false;
+  await assert.rejects(check(), { status: 403 });
+});
+
+test('An unrecorded reply keeps its original ID and cannot cross a removal and recreation of the same number', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const lookup = { requestId: crypto.randomUUID(), through };
+  let sends = 0;
+  const provider = async () => {
+    sends++;
+    return sent();
+  };
+  assert.deepEqual(await call('ReplyStatus', lookup, admin, provider), { status: 'missing' });
+  await call('Remove', { through, confirmed: true, archived: false });
+  await post(payload([message('replacement')]));
+  await assert.rejects(call('ReplyStatus', lookup, admin, provider), { status: 404 });
+  await assert.rejects(call('Reply', { ...lookup, text: 'Original message' }, admin, provider), {
+    status: 404,
+  });
+  assert.equal(sends, 0);
+});
+
+test('Reply lookup ages only its own stalled result, never writes and never calls the provider', async (t) => {
+  const { call, post, sql } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const lookup = { requestId: crypto.randomUUID(), through };
+  const { id } = await call('Reply', { ...lookup, text: 'Uncertain' }, admin, async () => sent());
+  sql.exec("UPDATE wa_messages SET status='sending',at=? WHERE id=?", Date.now() - 61000, id);
+  assert.equal((await call('ReplyStatus', lookup)).status, 'uncertain');
+  assert.equal(sql.exec('SELECT status FROM wa_messages WHERE id=?', id)[0].status, 'sending');
+});
+
+test('An accepted reply with a lost browser response is reconciled by ID after navigation without calling the provider', async (t) => {
+  const { replySession } = await import('../public/inbox-replies.js');
+  const { call, post, sql } = fixture(t);
+  const ctx = { user: { ...power } };
+  const replies = replySession(ctx);
+  await post(payload([message()]));
+  const { firstId, thread } = await call('Thread');
+  replies.enter(phone, firstId);
+  const draft = replies.draft(phone);
+  draft.text = 'Private reply';
+  draft.template = { key: 'notice:en', values: { name: 'Private template' } };
+  const action = replies.start(phone, thread.lastId, { text: draft.text }, draft.text);
+  let calls = 0;
+  const provider = async () => {
+    calls++;
+    return sent('lost-response');
+  };
+  await call('Reply', action.payload, power, provider);
+  // Discard the response deliberately. No current message can be assumed
+  // to be ours, even if its display text is identical.
+  await post(payload([message('later', 'Private reply')]));
+  const reopened = replySession(ctx);
+  assert.equal(reopened.pending.get(phone), action);
+  assert.throws(
+    () => reopened.start(phone, thread.lastId, { text: 'different' }),
+    /Check the conversation/,
+  );
+  assert.throws(() => reopened.retry(action), /Check the original reply/);
+  assert.deepEqual(Object.keys(action.lookup).sort(), ['phone', 'requestId', 'through']);
+  await post(payload([], [status('lost-response', 'delivered')]));
+  sql.exec('PRAGMA query_only=ON');
+  const verified = await call('ReplyStatus', action.lookup, power, provider);
+  reopened.finish(action, verified, true);
+  assert.equal(verified.status, 'delivered');
+  assert.equal(calls, 1);
+  assert.equal(draft.text, '');
+  assert.equal(draft.template.values.name, 'Private template');
+  assert.equal(reopened.pending.size, 0);
+  assert.throws(() => reopened.retry(action), /expired/);
+});
+
+test('A delayed original template request racing the reviewed retry claims one send and one receipt', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const { templates, updatedAt } = await call('Templates', {}, duty);
+  const { name, language, components } = templates.find((t) => t.name === 'hello_world');
+  const lookup = { requestId: crypto.randomUUID(), through };
+  const request = { ...lookup, name, language, fields: {}, updatedAt };
+  let start, release;
+  const waiting = new Promise((resolve) => (start = resolve));
+  const resume = new Promise((resolve) => (release = resolve));
+  let sends = 0,
+    checks = 0;
+  const provider = async (url, opts) => {
+    if (!opts.method) {
+      if (!checks++) {
+        start();
+        await resume;
+      }
+      return Response.json({
+        data: [{ name, language, components, category: 'UTILITY', status: 'APPROVED' }],
+      });
+    }
+    sends++;
+    return sent();
+  };
+  const original = call('Reply', request, duty, provider);
+  await waiting;
+  assert.deepEqual(await call('ReplyStatus', lookup, duty), { status: 'missing' });
+  const retry = await call('Reply', request, duty, provider);
+  release();
+  assert.deepEqual(await original, retry);
+  assert.equal(retry.status, 'accepted');
+  assert.equal(sends, 1);
+  await post(payload([], [status('out.a', 'read')]));
+  const verified = await call('ReplyStatus', lookup, duty);
+  assert.equal(verified.id, retry.id);
+  assert.equal(verified.status, 'read');
+  assert.equal(checks, 2);
+});
+
+test('Roster API checks reply identity and current session with read only storage', async (t) => {
+  const { suiteRequest } = await import('../server/suite.mjs');
+  const { school, sql, post, call } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const args = { requestId: crypto.randomUUID(), through };
+  const stored = await call('Reply', { ...args, text: 'Private' }, admin, async () => sent());
+  const check = (user) =>
+    suiteRequest(
+      school,
+      new Request(base.replace('/webhook', ''), {
+        method: 'POST',
+        body: JSON.stringify({ expectedActor: user.email, operation: 'inboxReplyStatus', phone, ...args }),
+      }),
+      { user, sessionId: 'session' },
+      'roster',
+      'whatsapp',
+    );
+  t.mock.method(globalThis, 'fetch', () => {
+    throw Error('Unexpected network request.');
+  });
+  sql.exec('PRAGMA query_only=ON');
+  for (const user of [admin, power, duty, viewer]) {
+    school.lookupSession = () => user;
+    const response = await check(user);
+    assert.equal(response.status, user === viewer ? 403 : 200);
+    if (response.ok)
+      assert.deepEqual(await response.json(), user === admin ? stored : { status: 'missing' });
+  }
+  school.lookupSession = () => null;
+  assert.equal((await check(admin)).status, 401);
+  assert.equal(fetch.mock.calls.length, 0);
+});

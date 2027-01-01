@@ -80,12 +80,25 @@ function invalidMediaUrl(fields) {
   }
 }
 
-function editor(state, onSubmit, recipient = '') {
+function editor(state, onSubmit, recipient = '', draft, openDialog = modal) {
   const box = el('div', null, 'wa-editor'),
     form = el('div'),
     output = el('div');
   const templates = state.templates;
-  const chosen =
+  const saved = templates.find((t) => identity(t) === draft?.key);
+  const signature = (t) => JSON.stringify([t.parameters, t.components, t.bindings, t.body]);
+  // A new template definition must never inherit private fields from a
+  // template that changed or disappeared while the thread was refreshed.
+  if (draft?.key && (!saved || signature(saved) !== draft.signature)) {
+    box.append(el('p', 'The saved template changed or is no longer approved. Review a new template before replying.'),
+      button('Discard saved template', () => {
+        delete draft.key;
+        delete draft.values;
+        box.replaceWith(editor(state, onSubmit, recipient, draft, openDialog));
+      }));
+    return box;
+  }
+  const chosen = saved ||
     templates.find((t) => !blocked(t) && t.preferred) ||
     templates.find((t) => !blocked(t)) ||
     templates[0];
@@ -125,10 +138,19 @@ function editor(state, onSubmit, recipient = '') {
   function draw() {
     template = templates.find((t) => identity(t) === selector.value);
     inputs = template.parameters.map((name) => [name, input(name)]);
+    if (draft?.key === identity(template)) {
+      for (const [key, { field }] of inputs)
+        if (Object.hasOwn(draft.values, key)) field.value = draft.values[key];
+    }
     params.replaceChildren(...inputs.map(([, entry]) => entry.label));
     update();
   }
   function update() {
+    if (draft) {
+      draft.key = identity(template);
+      draft.signature = signature(template);
+      draft.values = Object.fromEntries(inputs.map(([key, { field }]) => [key, field.value]));
+    }
     fields = Object.fromEntries(
       inputs.map(([key, { field }]) => [key, field.value.trim().replace(/\s+/gu, ' ')]),
     );
@@ -156,7 +178,8 @@ function editor(state, onSubmit, recipient = '') {
       fields,
       ...(recipient ? { phone: recipient } : { mobile: phone(mobile.field.value) }),
     };
-    const dialog = modal(recipient ? 'Confirm template reply' : 'Confirm WhatsApp test');
+    const dialog = openDialog(recipient ? 'Confirm template reply' : 'Confirm WhatsApp test');
+    if (!dialog) return;
     dialog.add(
       el('strong', 'Send one real message to ' + (payload.mobile || '+' + recipient) + '?'),
       el('p', payload.name + ' · ' + payload.language),
@@ -168,7 +191,8 @@ function editor(state, onSubmit, recipient = '') {
     );
     dialog.submit(recipient ? 'Send reply' : 'Send test', async () => {
       if (!box.isConnected) throw Error('Preview expired. Review the message again.');
-      await onSubmit({ ...payload, requestId: crypto.randomUUID() });
+      if (recipient) await onSubmit(payload, preview.textContent);
+      else await onSubmit({ ...payload, requestId: crypto.randomUUID() });
     });
     dialog.show();
   }

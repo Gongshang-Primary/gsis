@@ -80,7 +80,7 @@ function grid(row, columns, printOnly = false) {
   return sheet;
 }
 
-function printPages(pages) {
+export function printPages(pages) {
   const output = el('div');
   output.id = 'rosterPrint';
   output.append(...pages);
@@ -450,8 +450,8 @@ function differs(index,baseline,type,name) {
   return false;
 }
 
-function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,comparison=false,
-    currentLabel='Suspended',comparisonSource='Baseline',patternSource,maxPeriod=0}={}) {
+export function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,comparison=false,
+    currentLabel='Suspended',comparisonSource='Baseline',patternSource,maxPeriod=0,sourceTimes}={}) {
   const parity = weekNames[week];
   const title = [views[type] + ': ' + name,
     comparison ? currentLabel+' timetable · '+days[0].date : parity,
@@ -479,13 +479,19 @@ function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,compar
       row.cells.set(p,lessons.map(card=>cardLines(card,visible,type)));
     }
   }
-  const times=Array.from({length:(last ?? end)+1},(_,p)=>periodTimeLabels(p,starts));
+  const times=sourceTimes ? sourceTimes.slice(0,(last ?? sourceTimes.length-1)+1) :
+    Array.from({length:(last ?? end)+1},(_,p)=>periodTimeLabels(p,starts));
   return {name,type,title,parity,comparison,patternSource,fields:visible.map(([,label])=>label).join(' / '),rows,times};
 }
 
-function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false) {
+export function renderWeekly({title,type,fields,rows,times,comparison,offset=0,sourceCaption},printOnly=false) {
   const panel=el('section',null,'roster-weekly');
-  panel.append(el('h3',title),el('p','Fields: '+(fields || 'Lesson status')));
+  panel.append(el('h3',title));
+  if (sourceCaption) {
+    panel.classList.add('source-print');
+    panel.append(el('p',sourceCaption));
+  }
+  panel.append(el('p','Fields: '+(fields || 'Lesson status')));
   if (!rows.length) {
     panel.append(el('p','No matching timetable dates.'));
     return panel;
@@ -505,7 +511,7 @@ function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false)
     const cell=el('th');
     for (const label of labels) cell.append(el('span',label));
     time.append(cell);
-    const number=el('th','P'+p);
+    const number=el('th','P'+(p+offset));
     number.scope='col';
     numbers.append(number);
   }
@@ -526,7 +532,7 @@ function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false)
       empty.textContent='Unavailable';
       continue;
     }
-    for (let p=0;p<times.length;p++) {
+    for (let p=offset;p<times.length+offset;p++) {
       const cell=row.insertCell();
       if (comparison && row.sectionRowIndex===0 && rows[1]?.cells &&
           rows[0].keys.get(p)!==rows[1].keys.get(p))

@@ -280,6 +280,7 @@ test('confirmation preserves combination and free proposals for specific decisio
   const {proposals:review,requests}=confirmed.exchange[date];
   assert.equal(requests.length,0);
   assert.deepEqual(review.map(p=>[p.period,p.outcome]),[[2,'review'],[3,'ready']]);
+  assert.deepEqual(review.map(p=>[p.venue,p.time]),[['Hall','08:00 to 08:30'],['Hall','08:30 to 09:00']]);
   assert.equal(review[0].demandId,'one_2:teacher');
   assert.equal(review[0].reportId,report.id);
   assert.equal(readRoster(sql).days[date].assignments.length,0);
@@ -292,6 +293,10 @@ test('confirmation preserves combination and free proposals for specific decisio
   const sent=act(user('duty'),'requestProposal',review[1].id);
   const [request]=sent.exchange[date].requests;
   assert.equal(request.status,'pending');
+  const [incoming]=state(user('peer')).exchange[date].requests;
+  assert.equal(incoming.venue,'Hall');
+  assert.equal(incoming.time,'08:30 to 09:00');
+  assert.doesNotMatch(JSON.stringify(incoming),/Private note|Private reason|one_3:teacher/);
   assert.equal(sent.exchange[date].proposals[1].outcome,'pending');
   assert.throws(()=>act(actor,'requestProposal',review[1].id),/available/);
   act(user('peer'),'decline',request.id,{reason:'Private reply'});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {instructionGroups} from '../public/report-review.js';
-import {reportPayload} from '../public/roster-report-size.js';
+import {reportPayload,reportReceipt} from '../public/roster-report-size.js';
 import {reporter,pendingReceipt} from '../public/roster-reports.js';
 import {reportSubmitter} from '../public/suite-absence-calendar.js';
 
@@ -47,4 +47,47 @@ test('an oversized batch stays editable and has no unconfirmed save or remote ef
   assert.equal(form.pending(),false);
   assert.equal(pendingReceipt(),null);
   assert.equal(calls,0);
+});
+
+test('a rejected receipt leaves the draft editable and the next smaller save gets a fresh request',async()=>{
+  const ctx={user:{email:'teacher@gsps.edu.sg',role:'user'},data:{},revision:1,status(){}};
+  const sent=[];
+  const deliver=reporter(ctx,async(path,command)=>{
+    sent.push(command);
+    if(sent.length===1) throw Object.assign(Error('Nothing was saved for any teacher or date.'),{status:413});
+    return {applied:2,revision:2,rows:[]};
+  });
+  ctx.save=({absenceEntry})=>deliver(absenceEntry);
+  const form=reportSubmitter(ctx);
+  const draft={date:'2099-02-02',alias:'teacher',periods:[3],generalNote:'Private'};
+  await assert.rejects(form.save(draft),{status:413});
+  assert.equal(form.pending(),false);
+  assert.equal(pendingReceipt(),null);
+  assert.deepEqual(draft,sent[0].absenceEntry);
+  await form.save({...draft,generalNote:'New'});
+  assert.notEqual(sent[0].requestId,sent[1].requestId);
+  assert.equal(pendingReceipt(),null);
+});
+
+test('preflight measures escaped receipt bytes as well as request characters before sending',async()=>{
+  const ctx={user:{email:'teacher@gsps.edu.sg',role:'user'},data:{},revision:1,status(){}};
+  let calls=0;
+  const deliver=reporter(ctx,async()=>{calls++;});
+  ctx.save=({absenceEntry})=>deliver(absenceEntry);
+  const form=reportSubmitter(ctx);
+  const draft={date:'2099-02-02',plan:Array.from({length:1010},()=>({text:'課'.repeat(500)}))};
+  assert.ok(reportPayload({revision:1,absenceEntry:draft}));
+  await assert.rejects(form.save(draft),e=>e.status===413 && /Nothing was sent/.test(e.message));
+  assert.equal(calls,0);
+  assert.equal(form.pending(),false);
+  assert.equal(pendingReceipt(),null);
+});
+
+test('the receipt limit includes multibyte text, escaped request characters and the resulting rows',()=>{
+  const payload='警告\n"\\📝';
+  const empty=reportReceipt(payload,[{note:''}]);
+  const remaining=1500000-Buffer.byteLength(empty);
+  const close=reportReceipt(payload,[{note:'x'.repeat(remaining)}]);
+  assert.equal(Buffer.byteLength(close),1500000);
+  assert.equal(reportReceipt(payload,[{note:'x'.repeat(remaining+1)}]),null);
 });

@@ -358,3 +358,57 @@ test('a clock report with a retired reason retains its snapshot but no invented 
   assert.equal(moved.generalNote,undefined);
   assert.equal(moved.otherReason,undefined);
 });
+
+test('a large multilingual receipt is refused before a partial save, then smaller submissions replay once',t=>{
+  const f=fixture(t,512);
+  const dates=Array.from({length:366},(_,i)=>new Date(Date.parse('2098-01-01')+i*86400000).toISOString().slice(0,10));
+  const batch=(days,revision)=>({requestId:crypto.randomUUID(),revision,absenceEntry:{
+    alias:'teacher',date:days[0],until:days.at(-1),periods:[3],otherReason:'私'.repeat(250),
+    generalNotes:days.map(date=>({date,email:teacher.email,text:'課'.repeat(1000)})),
+  }});
+  const request=batch(dates,0);
+  const json=JSON.stringify([0,request.absenceEntry,null]);
+  assert.ok(json.length<524288 && Buffer.byteLength(json)<1500000);
+  const check=()=>f.call(teacher,'report',request);
+  for (let attempt=0;attempt<2;attempt++)
+    assert.throws(check,e=>e.status===413 && /Nothing was saved.*teacher.*date/.test(e.message));
+  indexed(f,512);
+  assert.deepEqual(readRoster(f.sql).absenceCalendar,f.reports);
+  assert.equal(f.sql.exec("SELECT revision FROM suite_documents WHERE module='roster'")[0].revision,0);
+  assert.equal(f.sql.exec("SELECT COUNT(*) AS n FROM suite_history WHERE module='roster'")[0].n,0);
+  for (const [revision,days] of [dates.slice(0,183),dates.slice(183)].entries()) {
+    const smaller=batch(days,revision);
+    const saved=f.call(teacher,'report',smaller);
+    assert.equal(saved.applied,revision+1);
+    assert.equal(f.call(teacher,'report',smaller).applied,saved.applied);
+    assert.equal(saved.rows.find(r=>r.date===days[0]).generalNote,'課'.repeat(1000));
+  }
+  indexed(f,878);
+  const receipts=f.sql.exec('SELECT payload FROM roster_report_receipts');
+  assert.equal(receipts.length,2);
+  assert.ok(receipts.every(r=>Buffer.byteLength(r.payload)<=1500000));
+});
+
+test('a receipt above today’s byte budget still verifies a previously saved request without another write',t=>{
+  const f=fixture(t,0);
+  const days=Array.from({length:220},(_,i)=>new Date(Date.parse('2098-01-01')+i*86400000).toISOString().slice(0,10));
+  const input={alias:'teacher',date:days[0],until:days.at(-1),periods:[3],otherReason:'私'.repeat(250),
+    generalNotes:days.map(date=>({date,email:teacher.email,text:'課'.repeat(1000)}))};
+  const request={revision:0,requestId:crypto.randomUUID(),absenceEntry:input};
+  const saved=input.generalNotes.map(({date,email,text})=>({email,by:email,date,id:crypto.randomUUID(),
+    at:'2097-12-31T23:00:00.000Z',start:'',end:'',periods:[3],otherReason:input.otherReason,generalNote:text}));
+  const old=JSON.stringify({payload:JSON.stringify([0,input,null]),expected:saved});
+  assert.ok(Buffer.byteLength(old)>1500000);
+  writeRoster(f.sql,{...f.seed,absenceCalendar:saved});
+  f.sql.exec("UPDATE suite_documents SET revision=1 WHERE module='roster'");
+  f.sql.exec("INSERT INTO suite_history VALUES ('roster',1,?,?,?)",teacher.email,Date.now(),'Report absence');
+  f.sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
+  f.sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,1)',teacher.email,request.requestId,old);
+  const replay=f.call(teacher,'report',request);
+  assert.equal(replay.applied,1);
+  assert.equal(replay.revision,1);
+  assert.deepEqual(replay.rows,saved);
+  assert.equal(f.call(teacher,'report-receipts',{pending:request.requestId}).matched,1);
+  assert.equal(f.sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
+  assert.throws(()=>f.call(teacher,'report',{...request,absenceEntry:{...input,otherReason:'different'}}),{status:409});
+});

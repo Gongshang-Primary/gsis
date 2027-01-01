@@ -76,6 +76,10 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
   const dialog = page.getByRole('dialog');
   await expect(selected(dialog)).toHaveCount(3);
   await tile(dialog, 2).click();
+  page.once('dialog', async prompt => {
+    expect(prompt.message()).toContain('Periods removed from the original report · P2.');
+    await prompt.accept();
+  });
   await click(dialog, 'Save absence');
   await expect(page.locator('tbody')).toContainText('P0, P16');
   expect(writes[1]).toEqual({ id: expect.any(String), alias: 'tan', date: '2083-01-09', periods: [0, 16] });
@@ -357,4 +361,40 @@ test('Saving ordered absence rules updates the staff picker, hidden reasons and 
   await expect(tile(staff,2)).toBeEnabled();
   await expect(staff.getByLabel('Please specify')).toBeVisible();
   await staff.close();
+});
+
+test('a narrower rule keeps saved free periods marked until removal is explicitly reviewed',async ({page})=>{
+  const restricted={...detailType,requiresDetail:false,allowedPeriods:[3]};
+  const unrestricted={...restricted,id:'other',label:'Other duty',allowedPeriods:null};
+  const writes=await open(page,'School',{date:day,alias:'tan',typeId:restricted.id,periods:[3]},
+    {periods:[3,4],generalNote:'Private duty note'},{absenceTypes:[restricted,unrestricted]});
+  await page.locator('summary').click();
+  await click(page,'Edit');
+  const dialog=page.getByRole('dialog');
+  const type=dialog.getByLabel('Absence type');
+  await expect(dialog).toContainText('This reason no longer allows P4');
+  await expect(tile(dialog,4)).toBeDisabled();
+  await expect(tile(dialog,4)).toHaveAttribute('aria-pressed','true');
+  await type.selectOption('other');
+  await expect(tile(dialog,4)).toBeEnabled();
+  await expect(tile(dialog,4)).toHaveAttribute('aria-pressed','true');
+  await type.selectOption('training');
+  await click(dialog,'Clear periods');
+  await click(dialog,'Save absence');
+  await expect(dialog.getByRole('alert')).toContainText('Select at least one permitted period');
+  await click(dialog,'Select All');
+  const prompts=[];
+  page.on('dialog',async d=>{
+    prompts.push(d.message());
+    if(prompts.length===1) await d.dismiss(); else await d.accept();
+  });
+  await click(dialog,'Save absence');
+  expect(prompts[0]).toContain('Periods removed from the original report · P4.');
+  expect(prompts[0]).not.toContain('Private duty note');
+  await expect(dialog.getByRole('alert')).toContainText('Nothing saved');
+  await expect(tile(dialog,4)).toHaveAttribute('aria-pressed','true');
+  expect(writes).toHaveLength(0);
+  await click(dialog,'Save absence');
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([{alias:'tan',date:day,id:expect.any(String),typeId:'training',periods:[3]}]);
 });

@@ -73,7 +73,7 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data, choice, publication) => {
+    save: async (data, choice, publication, openingReason) => {
       if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
       if (roster) ctx.rosterSaving = true;
       try {
@@ -84,6 +84,7 @@ async function start() {
           throw Error('Open the full timetable before saving changes.');
         const submit = (revision,data) => api('save',{
           expectedActor:user.email,revision,data,
+          ...(roster && openingReason ? {openingReason} : {}),
           ...(roster ? {expectedRole:user.role,reviewDate} : {}),
           ...(roster && data.confirmRelief
             ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),
@@ -130,6 +131,11 @@ async function start() {
           if (!merged) throw Error('This duty or timetable changed. Refresh and compare before assigning.');
           saved = await send(fresh.revision,merged);
         }
+        if (roster && data.openingBalance &&
+            (saved.openingReceipt?.id!==data.openingBalance.requestId ||
+             !Number.isSafeInteger(saved.openingReceipt?.revision) ||
+             saved.openingReceipt.revision<1 || !(saved.openingReceipt.revision<=saved.revision)))
+          throw Error('Opening receipt unavailable. Retry the same review.');
         if (roster && saved.confirmedDate) {
           applyConfirmation(ctx,saved,data.confirmRelief?.date);
           status('Saved');
@@ -166,6 +172,7 @@ async function start() {
         }
         ctx.revision = saved.revision;
         status(saved.recovered ? saved.warning : 'Saved');
+        if (roster && saved.openingReceipt) return {openingReceipt:saved.openingReceipt,warning:saved.warning};
         if (saved.recovered) return {recovered:true};
       } catch (e) {
         status(e.message);
@@ -241,6 +248,7 @@ async function start() {
     root.addEventListener('click', keepForm, true);
     ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
     ctx.arrangementPreview = values => api("arrangements",{...values,expectedActor:user.email});
+    ctx.openingHistory = (date,before) => api('opening-history',{date,before,expectedActor:user.email,expectedRole:user.role});
     ctx.savedBaselines = (options={}) => api('saved-baselines',{action:'list',...options,expectedActor:user.email});
     const signOut = logout.onclick;
     logout.onclick = async () => {
@@ -248,9 +256,12 @@ async function start() {
       await signOut();
     };
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
+    ctx.personalQuota = date => api('personal-quota',{
+      date,revision:ctx.revision,expectedActor:user.email,expectedRole:user.role,
+    });
     ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
-    ctx.schedulerArchive = (month,before) => api('scheduler-archive',{month,before,expectedActor:user.email,expectedRole:user.role});
+    ctx.schedulerArchive = (month,before,kind) => api('scheduler-archive',{month,before,kind,expectedActor:user.email,expectedRole:user.role});
     ctx.teacherPattern = (date,teacher,type) => api('timetable',{date,teacher,type,weekly:true,expectedActor:user.email});
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');

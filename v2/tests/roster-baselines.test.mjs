@@ -541,3 +541,160 @@ test('An imported TG with the same name as its class has separate reviewed absen
   assert.deepEqual(rows(new Map()),[[0],[1,2],[3],[4],[5],[7,8]]);
   assert.deepEqual(rows(new Map([[2,'Different note']])),[[0],[1],[2],[3],[4],[5],[7,8]]);
 });
+
+function archivedCycle(original) {
+  const slots=['odd','even'].flatMap(week=>[1,2,3,4,5].map(weekday=>({week,weekday,runs:[]})));
+  slots[0].runs=[[0,0,0,'Unselected A','4A','Hall','4A']];
+  slots[4].runs=[[0,1,1,'Math','1A','','']];
+  slots[5].runs=[[0,1,1,'EL','1A','','']];
+  slots[9].runs=[[0,2,3,'Unselected B','5B','Library','CL1']];
+  const sourcePattern={version:1,layoutMode:'odd-even',teacherCount:1,maxPeriod:17,
+    timing:{startMinutes:420,periodMinutes:20,endOfDayMinutes:810},slots};
+  Object.assign(original.importBaseline,{sourcePattern,maxPeriod:17,requestId:crypto.randomUUID()});
+  return sourcePattern;
+}
+
+test('Only a manager can explicitly retrieve an undated cycle and reuse never creates an unselected date',t=>{
+  const {save,list,manage,original,reuse,sql,staff}=fixture(t);
+  const complete=archivedCycle(original);
+  const response=save(original,0);
+  const [item]=list();
+  assert.equal(item.sourceSlots,10);
+  const {id}=item;
+  const query={id,revision:0};
+  const source=manage('source',query);
+  assert.deepEqual(source.sourcePattern,complete);
+  assert.deepEqual(source.names,['School name']);
+  assert.equal(source.staffIds,undefined);
+  assert.equal(source.days,undefined);
+  assert.throws(()=>manage('source',query,staff),{status:403});
+  assert.throws(()=>manage('source',query,{...staff,role:'power'}),{status:403});
+  assert.throws(()=>manage('source',{...query,revision:1}),{status:409});
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  for (const value of [response,list(),readRoster(sql),manage('export',query),
+    teacherPattern(sql,admin,'2027-01-08',undefined,'all'),
+    teacherPattern(sql,admin,'2027-01-08',undefined,'directory')])
+    assert.doesNotMatch(JSON.stringify(value),/Unselected|sourcePattern|4A|5B/);
+  assert.deepEqual(Object.keys(readRoster(sql).days),['2027-01-08','2027-01-11']);
+  assert.deepEqual(teacherPattern(sql,admin,'2027-01-04','School name'),{days:[]});
+  assert.deepEqual(teacherPattern(sql,staff,'2027-01-08','School name'),{days:[]});
+  const command=reuse(id);
+  assert.throws(()=>save({...command,reuseBaseline:{...command.reuseBaseline,sourcePattern:complete}},1));
+  assert.throws(()=>save({...command,reuseBaseline:{...command.reuseBaseline,
+    links:[{date:'2027-01-22',source:'2027-01-15'}]}},1),/matching/);
+  save(command,1);
+  assert.deepEqual(Object.keys(readRoster(sql).days),['2027-01-08','2027-01-11','2027-01-22','2027-01-25']);
+  assert.doesNotMatch(JSON.stringify(teacherPattern(sql,admin,'2027-01-22',undefined,'all')),/Unselected/);
+  manage('prune',query);
+  assert.equal(list().length,0);
+  assert.deepEqual(manage('source',{id,revision:1}).sourcePattern,complete);
+  manage('restore',{id,revision:1});
+  assert.deepEqual(manage('source',{id,revision:2}).sourcePattern,complete);
+});
+
+test('An archive receipt verifies dates, staff and the exact unselected source. Damage leaves dated history usable',t=>{
+  const {save,manage,sql,original}=fixture(t);
+  const sourcePattern=archivedCycle(original);
+  save(original,0);
+  const {requestId,days,staffIds}=original.importBaseline;
+  const request={requestId,dates:days.map(d=>d.date)};
+  const full={...request,sourcePattern,sourceStaff:staffIds};
+  assert.deepEqual(manage('receipt',request),{verified:false});
+  assert.deepEqual(manage('receipt',full),{verified:true});
+  assert.deepEqual(manage('receipt',{...full,sourceStaff:['unknown']}),{verified:false});
+  const other=structuredClone(full);
+  other.sourcePattern.slots.at(-1).runs[0][3]='Unselected C';
+  assert.deepEqual(manage('receipt',other),{verified:false});
+  assert.deepEqual(manage('receipt',full,{role:'admin',email:'second@gsps.edu.sg'}),{verified:false});
+  const query={id:requestId,revision:0};
+  const [originalPart]=sql.exec('SELECT content FROM roster_baseline_patterns');
+  sql.exec("UPDATE roster_baseline_patterns SET content=replace(content,'Unselected B','Unselected C')");
+  assert.throws(()=>manage('source',query),{status:409});
+  assert.deepEqual(manage('receipt',full),{verified:false});
+  assert.equal(manage('export',query).days.length,2);
+  sql.exec('UPDATE roster_baseline_patterns SET content=?,seq=1',originalPart.content);
+  assert.throws(()=>manage('source',query),{status:409});
+  sql.exec('DELETE FROM roster_baseline_patterns');
+  assert.throws(()=>manage('source',query),{status:409});
+  assert.deepEqual(manage('receipt',full),{verified:false});
+});
+
+test('A complete source and its dates share a single transaction and old imports never acquire an invented pattern',t=>{
+  const {save,manage,list,db,sql,original}=fixture(t);
+  list();
+  db.exec("CREATE TRIGGER stop BEFORE INSERT ON roster_baseline_patterns BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  const withSource=structuredClone(original);
+  archivedCycle(withSource);
+  assert.throws(()=>save(withSource,0),/interrupted/);
+  assert.deepEqual(list(),[]);
+  assert.equal(sql.exec('SELECT * FROM roster_baseline_parts').length,0);
+  save(original,0);
+  const [item]=list();
+  assert.equal(item.sourceSlots,undefined);
+  assert.throws(()=>manage('source',{id:item.id,revision:0}),/source/i);
+  assert.equal(manage('export',{id:item.id,revision:0}).days.length,2);
+});
+
+test('A lost response and interrupted archive readback cause exactly one complete source write',async t=>{
+  const {baselineSave}=await import('../public/roster-import.js');
+  const {list,save,original,manage,sql}=fixture(t);
+  const source=archivedCycle(original);
+  let writes=0,checks=0;
+  const ctx={
+    async save(command) {
+      ++writes;
+      save(command,0);
+      throw Error('Response interrupted');
+    },
+    async savedBaselines(receipt) {
+      assert.deepEqual(receipt.sourcePattern,source);
+      assert.deepEqual(receipt.sourceStaff,['teacher']);
+      if (!checks++) throw Error('Read interrupted');
+      return manage('receipt',receipt);
+    },
+    async refreshRoster() {this.data=readRoster(sql);return true;},
+  };
+  const submit=baselineSave(ctx,{actions:{lastElementChild:{}}});
+  await assert.rejects(submit(original),/Save unverified/);
+  await submit({importBaseline:{date:'2099-01-01'}});
+  assert.equal(writes,1);
+  assert.equal(checks,2);
+  assert.equal(list().length,1);
+  assert.equal(sql.exec('SELECT * FROM roster_baseline_patterns').length,1);
+});
+
+test('Older archives reject a fabricated complete source receipt and stale Deploy never saves one',t=>{
+  const {save,original,publish,manage,list,sql,revision}=fixture(t);
+  const id=crypto.randomUUID();
+  const other=structuredClone(original), sourcePattern=archivedCycle(other);
+  original.importBaseline.requestId=id;
+  publish(4,'Changed staff name');
+  assert.throws(()=>save(other,0),/Deploy changed/);
+  assert.deepEqual(list(),[]);
+  assert.equal(sql.exec('SELECT * FROM roster_baseline_patterns').length,0);
+  original.deployRevision=revision();
+  save(original,0);
+  const receipt={requestId:id,dates:original.importBaseline.days.map(day=>day.date)};
+  assert.deepEqual(manage('receipt',receipt),{verified:true});
+  assert.deepEqual(manage('receipt',{...receipt,sourcePattern,sourceStaff:['teacher']}),{verified:false});
+});
+
+test('Multiple Unicode source parts round trip independently of dated lessons',t=>{
+  const {save,manage,sql,original}=fixture(t);
+  const sourcePattern=archivedCycle(original);
+  original.importBaseline.maxPeriod=sourcePattern.maxPeriod=39;
+  sourcePattern.reviewedLabels=true;
+  for (const slot of sourcePattern.slots) if (!slot.runs.length) {
+    slot.runs=Array.from({length:40},(_,p)=>[0,p,p,'🏫'.repeat(248)+p,'4A','演奏厅'.repeat(20),'Blue']);
+  }
+  save(original,0);
+  const query={id:original.importBaseline.requestId,revision:0};
+  const parts=sql.exec('SELECT seq,content FROM roster_baseline_patterns ORDER BY seq');
+  assert.ok(parts.length>1);
+  assert.ok(parts.every(row=>row.content.length<=131072 && !/[\uD800-\uDBFF]$/.test(row.content)));
+  assert.deepEqual(manage('source',query).sourcePattern,sourcePattern);
+  assert.equal(manage('export',query).days.length,2);
+  sql.exec('DELETE FROM roster_baseline_patterns WHERE seq=1');
+  assert.throws(()=>manage('source',query),{status:409});
+  assert.equal(manage('export',query).days.length,2);
+});

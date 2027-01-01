@@ -55,7 +55,7 @@ export function openingSource(text,date,file=false) {
     return [name, '', given, quota];
   });
   const source = classic ? 'Classic CSV' : file ? 'Dated file' : 'Manual entry';
-  return {matrix,caption:source + ' · ' + (rows.some(r=>!r[3]) ? 'Cutoff not supplied for every row' : 'Through '+through) +
+  return {matrix,source:file?'csv':'paste',dated:rows.every(r=>!!r[3]),reference:'',caption:source + ' · ' + (rows.some(r=>!r[3]) ? 'Cutoff not supplied for every row' : 'Through '+through) +
     ' · Matched by name only. Check each teacher.'};
 }
 
@@ -82,5 +82,5 @@ export function openingProposal(text,date) {
     seen.add(r.staffId);
     return Object.assign([r.name,'',String(r.cumulativeDone),String(r.cumulativeQuota)],{rowId:r.staffId});
   });
-  return {matrix,caption:'Classic archive proposal · Through '+through+' · Matched by teacher ID and name. The file does not verify completion.'};
+  return {matrix,source:'proposal',dated:true,reference:data.archive.id.trim(),caption:'Classic archive proposal · Through '+through+' · Matched by teacher ID and name. The file does not verify completion.'};
 }

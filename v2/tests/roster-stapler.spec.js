@@ -1365,3 +1365,123 @@ test('a recovered lesson cannot inherit a revised bell time even after taking th
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Merge a chosen subject with another planner’s room after an interrupted save',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await editor.click('Preview draft');
+    model.interruptBefore='save';
+    await editor.click('Save draft');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    const other={email:'second@gsps.edu.sg',role:'admin'};
+    const act=(action,data={})=>model.request(other,'stapler',{date,action,version:0,revision:0,...data});
+    const {token,lessons}=act('acquire');
+    act('save',{token,lessons:[{...lessons[0],subject:'Science',venue:'Hall'}]});
+    act('release',{token});
+    page.once('dialog',d=>d.accept());
+    const next=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Could not verify the interrupted save from version 0');
+    await next.click('Start editing');
+    await next.click('Merge changes');
+    const dialog=page.getByRole('dialog',{name:'Merge changes'});
+    await expect(dialog.getByRole('radio')).toHaveCount(3);
+    await expect(dialog).toContainText('Originally loadedMath');
+    await expect(dialog).toContainText('Current onlineScience');
+    await dialog.getByRole('radio',{name:/Your change.*Music/}).check();
+    await next.accept('Create merged draft');
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).toContainText('Music');
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).toContainText('Hall');
+    const read=()=>model.request(admin,'stapler',{date,action:'read'});
+    expect(read().lessons[0].subject).toBe('Science');
+    expect(model.writes).toEqual(['save']);
+    await next.click('Preview draft');
+    await next.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(read().lessons[0]).toMatchObject({subject:'Music',venue:'Hall'});
+    expect(model.writes).toEqual(['save','save']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('all teacher rows stay available for cross page moves and normalized name searches',async({page})=>{
+  const model=school();
+  try {
+    const data=model.read(),day=data.days[date];
+    for (let n=1;n<=16;n++) day.staff.push({...day.staff[0],id:'teach'+n,name:'Teacher '+n});
+    writeRoster({exec:(query,...values)=>model.db.prepare(query).all(...values)},data);
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const filter=page.getByLabel('Find a teacher');
+    const all=page.getByRole('button',{name:'All rows · Teachers'});
+    await expect(teachers.locator('tbody tr')).toHaveCount(15);
+    await filter.fill('Ｔｅａｃｈｅｒ　１６');
+    await expect(teachers.locator('tbody tr')).toHaveCount(1);
+    await expect(teachers).toContainText('Teacher 16');
+    await expect(classes).toContainText('Math');
+    await filter.clear();
+    await all.click();
+    await expect(teachers.locator('tbody tr')).toHaveCount(18);
+    await teachers.getByRole('cell',{name:'Alex P0',exact:true}).getByRole('button').click();
+    await filter.fill('Teacher 16');
+    await filter.clear();
+    const origin=teachers.getByRole('cell',{name:'Alex P0',exact:true});
+    await expect(origin.getByRole('button')).toHaveAttribute('aria-pressed','true');
+    await expect(origin).toHaveAttribute('tabindex','0');
+    const destination=teachers.getByRole('cell',{name:'Teacher 16 P2',exact:true});
+    await destination.click();
+    await expect(destination).toContainText('Math');
+    await expect(classes).toContainText('Teacher 16');
+    await expect(all).toHaveAttribute('aria-pressed','true');
+    await all.click();
+    await expect(teachers.locator('tbody tr')).toHaveCount(15);
+    await editor.click('Undo');
+    await expect(teachers.getByRole('cell',{name:'Alex P0',exact:true})).toContainText('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Narrow grids expose a single range picker per pane and keep the first two rows usable',async({page})=>{
+  const model=school();
+  try {
+    const data=model.read(),day=data.days[date];
+    for (let n=1;n<=18;n++) {
+      day.staff.push({...day.staff[0],id:'teach'+n,name:'Teacher '+n});
+      day.lessons.push({...day.lessons[0],id:'c'+n,teachers:['teach'+n],className:'Group '+n});
+    }
+    writeRoster({exec:(query,...values)=>model.db.prepare(query).all(...values)},data);
+    await page.setViewportSize({width:360,height:830});
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await editor.click('Expand grids');
+    const screen=page.getByRole('dialog',{name:'Expanded timetables'});
+    await expect(screen.locator('.stapler-pit')).toHaveJSProperty('open',false);
+    const teachers=screen.getByLabel('Rows shown · Teachers');
+    const classes=screen.getByLabel('Rows shown · Classes');
+    for (const pane of await screen.locator('.stapler-pane').all()) {
+      await expect(pane.locator('tbody tr').nth(1).locator('th').first()).toBeInViewport({ratio:0.95});
+      expect(await pane.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await teachers.selectOption('15');
+    await expect(screen.getByRole('table',{name:'Teachers timetable'}).locator('tbody tr')).toHaveCount(5);
+    await expect(classes).toHaveValue('0');
+    await classes.selectOption('all');
+    await expect(screen.getByRole('table',{name:'Classes timetable'}).locator('tbody tr')).toHaveCount(19);
+    await expect(teachers).toHaveValue('15');
+    await screen.getByLabel('Find a teacher').fill('nobody');
+    await expect(teachers).toBeDisabled();
+    await screen.getByLabel('Find a teacher').clear();
+    await expect(teachers).toHaveValue('0');
+    await expect(classes).toHaveValue('all');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

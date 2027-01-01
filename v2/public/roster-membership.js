@@ -17,7 +17,10 @@ export function classNames(lesson) {
 // aSc timetable headings split commas, line breaks and semicolons. A slash
 // can be part of a single source heading. Keep allocation identity separate.
 export function timetableClasses(lesson) {
-  return [...new Set(membership(lesson)[0].split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean))];
+  return timetableHeadings(membership(lesson)[0]);
+}
+export function timetableHeadings(label) {
+  return [...new Set(label.split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean))];
 }
 
 // Imported Classic class fields accept commas, slashes and semicolons.
@@ -60,10 +63,11 @@ export function plannerScope(row) {
 const groupOrder=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
 export function timetableGroup(lesson) {
   const [,group]=membership(lesson);
-  if (!group || /^(?:Form|PD|Duty|BLK|IMP)$/i.test(lesson.subject?.trim()) ||
+  return sourceGroup(lesson.subject,timetableClasses(lesson),group);
+}
+export function sourceGroup(subject,classes,group) {
+  if (!group || /^(?:Form|PD|Duty|BLK|IMP)$/i.test(subject?.trim()) ||
       /^(?:EL|MA|SC|whole class|all|entire class|hall,?\s*class|\.)$/i.test(group)) return '';
-  // Classic timetables also use line breaks or semicolons between classes.
-  const classes=timetableClasses(lesson);
   // Numbered language groups can draw from different classes on each day.
   if (/^(?:CL|ML|TL)\d+(?:\s|$)/i.test(group)) {
     const levels=new Set();
@@ -73,8 +77,8 @@ export function timetableGroup(lesson) {
     }
     if (levels.size) return [...levels].sort().join('/')+' · '+group;
   }
-  classes.sort((a,b)=>groupOrder.compare(a,b) || a.localeCompare(b,'en'));
-  return (classes.join('/') || 'Unspecified level')+' · '+group;
+  const sorted=[...classes].sort((a,b)=>groupOrder.compare(a,b) || a.localeCompare(b,'en'));
+  return (sorted.join('/') || 'Unspecified level')+' · '+group;
 }
 
 // Whitespace after a comma is optional. Keep the source spelling in

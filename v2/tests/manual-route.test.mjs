@@ -78,3 +78,23 @@ test('A session with a role still needs an exact school email address',async()=>
     }
   }
 });
+
+test('The guide serves each approved document as its intended media type when storage returns a path',async()=>{
+  const types={'':'text/html','guide.css':'text/css','guide.js':'text/javascript',
+    'chapters.js':'text/javascript','school.js':'text/javascript','operations.js':'text/javascript',
+    'pictures.js':'text/javascript','image-set.js':'text/javascript'};
+  const env={ASSETS:{fetch:async req=>new Response('example',{headers:{
+    'Content-Type':new URL(req.url).pathname.slice(1),
+  }})}};
+  for (const [file,type] of Object.entries(types)) for (const method of ['GET','HEAD']) {
+    const response=await manualFetch(request(file,method),env);
+    privateResponse(response);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Content-Type'),type+'; charset=utf-8',file);
+    assert.equal(response.headers.get('X-Content-Type-Options'),'nosniff');
+    assert.equal(await response.text(),method==='GET'?'example':'');
+  }
+  const missing=await manualFetch(request('unknown.js'),env);
+  assert.equal(missing.status,404);
+  assert.doesNotMatch(missing.headers.get('Content-Type'),/javascript/);
+});

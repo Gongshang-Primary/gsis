@@ -76,34 +76,35 @@ export function cardStatus(before,clock) {
 
 // Compare the saved state, including the placement to which a parked or
 // linked card can return. No internal teacher or lesson IDs belong in labels.
-export function comparisonLabels(before,after,names,afterNames=names) {
+export function describeCards(rows,people) {
   const label=item=>item.groupOnly ? 'TG '+item.className : item.className;
-  function side(rows,people) {
-    const teacher=id=>people.get(id) || 'Unknown teacher';
-    const cards=new Map(rows.map(r=>[r.id,r]));
-    function linked(id) {
-      const other=cards.get(id);
-      return other ? [label(other),other.subject,other.venue,other.teachers.map(teacher).join(', ')]
-        .filter(Boolean).join(' · ') : 'Card unavailable';
-    }
-    return item=>{
-      if (!item) return '—';
-      const parts=[item.pit ? 'Card Pit' : 'P'+item.periods,label(item),item.subject,item.venue,
-        item.teachers.map(teacher).join(', '),item.suspended && 'Suspended'];
-      if (item.mat) parts.push(item.mat==='class' ? 'Class suspension' : 'Teacher suspension');
-      if (item.recess) parts.push(item.defaultPeriods ? 'Reset to P'+item.defaultPeriods : 'No reset period');
-      if (item.pit) parts.push(item.periods ? 'From P'+item.periods : 'No previous period');
-      if (item.coverFor) parts.push('Original team · '+item.coverFor.map(teacher).join(', '));
-      item.coverRefs?.forEach((ref,i)=>{
-        if (!ref) return;
-        const who=teacher(item.teachers[i])+' P'+ref.period;
-        if (ref.original) parts.push(who+' covers '+linked(ref.original));
-        if (ref.displaced) parts.push(who+' displaces '+linked(ref.displaced));
-      });
-      return parts.filter(Boolean).join(' · ');
-    };
+  const teacher=id=>people.get(id) || 'Unknown teacher';
+  const cards=new Map(rows.map(r=>[r.id,r]));
+  function linked(id) {
+    const other=cards.get(id);
+    return other ? [label(other),other.subject,other.venue,other.teachers.map(teacher).join(', ')]
+      .filter(Boolean).join(' · ') : 'Card unavailable';
   }
-  const earlier=side(before,names), current=side(after,afterNames);
+  return item=>{
+    if (!item) return '—';
+    const parts=[item.pit ? 'Card Pit' : 'P'+item.periods,label(item),item.subject,item.venue,
+      item.teachers.map(teacher).join(', '),item.suspended && 'Suspended'];
+    if (item.mat) parts.push(item.mat==='class' ? 'Class suspension' : 'Teacher suspension');
+    if (item.recess) parts.push(item.defaultPeriods ? 'Reset to P'+item.defaultPeriods : 'No reset period');
+    if (item.pit) parts.push(item.periods ? 'From P'+item.periods : 'No previous period');
+    if (item.coverFor) parts.push('Original team · '+item.coverFor.map(teacher).join(', '));
+    item.coverRefs?.forEach((ref,i)=>{
+      if (!ref) return;
+      const who=teacher(item.teachers[i])+' P'+ref.period;
+      if (ref.original) parts.push(who+' covers '+linked(ref.original));
+      if (ref.displaced) parts.push(who+' displaces '+linked(ref.displaced));
+    });
+    return parts.filter(Boolean).join(' · ');
+  };
+}
+
+export function comparisonLabels(before,after,names,afterNames=names) {
+  const earlier=describeCards(before,names), current=describeCards(after,afterNames);
   return ([a,b])=>{
     const left=earlier(a), right=current(b);
     if (!a || !b || left!==right) return [left,right];

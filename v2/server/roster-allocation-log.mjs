@@ -1,6 +1,7 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
 import { contacts } from './wa-directory.mjs';
+import { publicationTimes } from './roster-duty-times.mjs';
 import { display, periods, schedule } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
@@ -203,27 +204,33 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     markVisible(sql, before, current);
     markVisible(sql, data, current);
   }
-  const stamp = signed(revision, Date.now());
+  const publishedAt = Date.now();
+  const stamp = signed(revision, publishedAt);
   const actor = user.email.split('@')[0] + stamp;
   const release = Object.hasOwn(command, 'releaseAbsence');
   captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
   if (record) {
     markVisible(sql, before, prior.get(record.date));
-    let decisions, assignedBy, accountLinks = !release;
+    let decisions, assignedBy, periodTimes, accountLinks = !release;
     if (release) {
       // A release republishes a subset of the previous snapshot. The current
       // draft may contain private edits and must never supply its evidence.
       const old = prior.get(record.date);
       const saved = old && stored(sql, old.id);
+      periodTimes = saved?.periodTimes;
       accountLinks = saved?.accountLinks === true;
       const byId = new Map(old?.rows.map((r, i) => [r.id, saved?.decisions[i]]) || []);
       decisions = record.rows.map((r) => byId.get(r.id) || 'Limited evidence.');
       const authors = new Map(saved?.assignedBy || []);
       assignedBy = record.rows.filter(r => authors.has(r.id)).map(r => [r.id, authors.get(r.id)]);
-    } else ({decisions, assignedBy} = explain(sql, data, record));
+    } else {
+      ({decisions, assignedBy} = explain(sql, data, record));
+      periodTimes = publicationTimes(sql);
+    }
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
-      header, decisions, assignedBy, revision, release, accountLinks, staffVisible:visible(data,record.date),
+      header, decisions, assignedBy, revision, release, accountLinks, publishedAt, periodTimes,
+      staffVisible:visible(data,record.date),
     }));
     markVisible(sql, data, record);
   }
@@ -263,19 +270,22 @@ function reviewerTrail(sql, data, user) {
     const saved = runs.get(run.id);
     const picks = new Map((run.selections || []).map(s => [s.demandId,clean(s.why)]));
     const recorded = saved?.date === run.date;
+    const alternatives = new Map((run.review?.rows || []).map(row => [row.id,clean(row.text)]));
+    const evidence = id => ' · ' + (alternatives.get(id) ||
+      (run.review ? 'Alternative evidence omitted at the review limit.' : 'Alternative evidence unavailable.'));
     const rows = recorded ? saved.rows.map(({id,lesson,result,status,filled}) => {
       const retained = status ? status === 'retained' : !picks.has(id) && (filled || result === 'No relief');
       const text = picks.has(id) ? 'Selected ' + result + ' · ' + (picks.get(id) || 'Reason unavailable.')
         : (retained ? 'Retained ' : status === 'reopened' ? 'Reopened · ' : '') + result;
-      return { id, lesson, retained, unchanged:status === 'open', text, ...(!saved.tracked && { unverified:true }) };
+      return { id, lesson, retained, unchanged:status === 'open', text:retained ? text : text + evidence(id), ...(!saved.tracked && { unverified:true }) };
     }) : (run.selections || []).map(s => ({
-      id:s.demandId, text:'Selected staff ID ' + clean(s.staffId) + ' · ' + (clean(s.why) || 'Reason unavailable.'),
+      id:s.demandId, text:'Selected staff ID ' + clean(s.staffId) + ' · ' + (clean(s.why) || 'Reason unavailable.') + evidence(s.demandId),
     }));
     trail[run.date].push({
       revision:recorded ? saved.revision : null,
       heading:({ 'fill-only':'Fill gaps', auto:'Automatic allocation' }[run.mode] || 'Allocation run') + ' · ' +
         (recorded ? saved.actor : 'Limited evidence. Operator and revision unavailable.'),
-      reference:'Run ' + clean(run.id), rows,
+      reference:'Run ' + clean(run.id) + (run.review ? ' · ' + clean(run.review.summary) : ''), rows,
     });
   }
   // Fetch only the headers for authorised publications. The staff log can
@@ -286,6 +296,7 @@ function reviewerTrail(sql, data, user) {
     const ids = records.slice(start,start+80).map(r=>r.id);
     const query = "SELECT id, json_extract(detail,'$.header') AS header, " +
       "json_extract(detail,'$.revision') AS revision, json_extract(detail,'$.release') AS released, " +
+      "json_extract(detail,'$.publishedAt') AS publishedAt, " +
       "json_extract(detail,'$.staffVisible') AS staffVisible FROM roster_logs WHERE id IN (" +
       ids.map(() => '?').join(',') + ')';
     for (const row of sql.exec(query,...ids)) headers.set(row.id,row);
@@ -298,7 +309,7 @@ function reviewerTrail(sql, data, user) {
     const removed = (previous.get(date) || []).filter(r => !current.has(r.id));
     previous.set(date,rows);
     trail[date].push({
-      publication:true, revision:saved.revision ?? null, heading:saved.header,
+      publication:true, id, publishedAt:saved.publishedAt, revision:saved.revision ?? null, heading:saved.header,
       reference:'Publication ' + clean(id) + ' · ' + (saved.staffVisible == null ?
         'Original visibility unknown' : saved.staffVisible ? 'Visible at publication' : 'Hidden at publication'),
       rows:[
@@ -324,10 +335,10 @@ export function allocationView(sql, data, user) {
     const { id, date, at, rows } = record;
     if (!visible(data, date)) continue;
     if (!shared.has(id) && current.get(date) !== record) continue;
-    const { header, decisions } = shared.has(id) ? JSON.parse(shared.get(id)) : legacy(record);
+    const { header, decisions, publishedAt } = shared.has(id) ? JSON.parse(shared.get(id)) : legacy(record);
     const lines = ['GSiS Roster | ' + date + ' | Publication ' + id, header];
     for (const [i, row] of rows.entries()) lines.push('', line(row), decisions[i]);
-    allocationLogs.push({ id, date, at, text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
+    allocationLogs.push({ id, date, at, ...(publishedAt && {publishedAt}), text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
   }
   return { allocationLogs: allocationLogs.reverse(), allocationFolderId: data.allocationFolderId || '',
     ...(user && { allocationTrail:reviewerTrail(sql,data,user) }) };

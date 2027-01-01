@@ -4,6 +4,8 @@ import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, daysBetween, today } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { requireThat } from './suite-roster-policy.js';
+import { ENGINE_VERSION, validatePolicy } from './suite-roster-engine.js';
+import { historyButton, reviewOpening } from './roster-opening-ui.js';
 import { openingEligible, openingHeader, openingSource, openingProposal } from './roster-opening-source.js';
 export { readOpeningPaste } from './roster-opening-source.js';
 
@@ -259,7 +261,7 @@ export function openingChanges(rows, matrix) {
   return edits;
 }
 
-export function openingBalances(ui, day, save, readCsv) {
+export function openingBalances(ui, day, save, readCsv, readHistory) {
   const rows = day.staff.filter(openingEligible);
   if (!save) {
     ui.tools.append(el('span', 'Opening balances before this day. Only admins can edit here.'));
@@ -267,31 +269,11 @@ export function openingBalances(ui, day, save, readCsv) {
       ...openingFields.map(([field, label]) => [field, label])]);
   }
   const edits = new Map(), invalid = new Set();
-  let sourceNote = '';
   const proposed = (person, field) => edits.get(person.id + '/' + field)?.value ?? person[field] ?? '';
   const warning = el('span', '', 'ops-warning');
   warning.setAttribute('role', 'status');
-  const apply = button('Save opening balances', () => {
-    const dialog = modal('Review balances · ' + day.date, true);
-    dialog.add(el('p', 'Only this date changes. Existing duties stay in place.'));
-    if (sourceNote) dialog.add(el('p','Last import · '+sourceNote));
-    const preview = el('ul');
-    for (const {person,field,value} of edits.values()) {
-      const [,label] = openingFields.find(([key]) => key === field);
-      preview.append(el('li', person.name + ' · ' + label + ' · ' +
-        (String(person[field] ?? '') || 'Blank') + ' → ' + (value || 'Blank')));
-    }
-    dialog.add(preview);
-    if (!warning.hidden) dialog.add(el('p', warning.textContent, 'ops-warning'));
-    dialog.submit('Save changes', async () => {
-      requireThat(apply.isConnected, 'Reopen Opening balances for the selected date.');
-      const next = structuredClone(day);
-      const staff = new Map(next.staff.map(p => [p.id,p]));
-      for (const edit of edits.values()) staff.get(edit.person.id)[edit.field] = edit.value;
-      await save(next);
-    });
-    dialog.show();
-  }, 'primary');
+  const apply = button('Save opening balances', () =>
+    reviewOpening(day,edits,save,apply,warning), 'primary');
   function update() {
     apply.disabled = !edits.size || !!invalid.size;
     const over = rows.filter(p => proposed(p,'entitlement') !== '' &&
@@ -305,9 +287,9 @@ export function openingBalances(ui, day, save, readCsv) {
     if (value === String(person[field] ?? '')) edits.delete(key);
     else edits.set(key,edit);
   }
-  function applyImport(matrix) {
+  function applyImport(matrix,proof={source:'workbook',dated:false,reference:''}) {
     requireThat(!invalid.size, 'Correct the highlighted cells before importing.');
-    for (const edit of openingChanges(rows,matrix)) stage(edit);
+    for (const edit of openingChanges(rows,matrix)) stage({...edit,...proof});
     draw();
     update();
   }
@@ -325,15 +307,14 @@ export function openingBalances(ui, day, save, readCsv) {
     dialog.add(preview);
     let current, loaded;
     const matches = () => {
-      const {caption,matrix}=loaded || openingSource(text.value,day.date);
-      return {caption,...openingReview(rows,matrix)};
+      const {caption,matrix,...proof}=loaded || openingSource(text.value,day.date);
+      return {caption,proof,...openingReview(rows,matrix)};
     };
     dialog.submit('Apply to draft', () => {
       requireThat(current && !text.disabled && apply.isConnected,'Review the balances again.');
-      const {accepted,caption} = matches();
+      const {accepted,proof} = matches();
       requireThat(JSON.stringify(accepted.map(snapshot)) === current,'The balances changed. Check the figures again.');
-      applyImport(accepted.map(({record})=>record));
-      sourceNote=caption;
+      applyImport(accepted.map(({record})=>record),proof);
     });
     const confirm = dialog.actions.lastElementChild;
     function snapshot({person,record}) {
@@ -397,7 +378,7 @@ export function openingBalances(ui, day, save, readCsv) {
       } finally { file.disabled = text.disabled = false; }
     };
     if (initial) {
-      try { loaded=openingSource(initial,day.date,true); }
+      try { loaded={...openingSource(initial,day.date,true),source:'drive'}; }
       catch(error) { dialog.error.textContent=error.message; }
     }
     if (dialog.error.textContent) confirm.disabled=true;
@@ -441,12 +422,13 @@ export function openingBalances(ui, day, save, readCsv) {
         const values = new Map(openingChanges(rows,matrix).map(e => [e.person.id + '/' + e.field,e.value]));
         return rows.map(p => [p.name,...openingFields.map(([k]) => values.get(p.id + '/' + k) ?? String(proposed(p,k)))]);
       },
-      onImport:applyImport,
+      onImport:matrix=>applyImport(matrix),
     });
   }
   update();
   ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown. Inactive, excluded and daily ad hoc teachers are omitted.'),
     button('Paste balances',()=>paste()), button('Export opening CSV',exportCsv), apply, warning);
+  if (readHistory) ui.tools.append(historyButton(day.date,readHistory));
   if (readCsv) {
     const drive = button('Open CSV from Drive',async () => {
       drive.disabled = true;
@@ -553,8 +535,27 @@ export function baseline(ui, data, choose, copy) {
 const ruleLabel = value => value === 'dailyAdhoc' ? 'Daily ad hoc' :
   value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
-export function allocationPrompt(policy) {
-  const list = items => items.map(item => typeof item === 'string' ? item : item.value).join(', ') || 'none';
+function ruleSource({source = 'Current rules', date, revision} = {}) {
+  return [source, date, Number.isSafeInteger(revision) && 'Roster revision ' + revision].filter(Boolean).join(' · ');
+}
+
+function appliedRules(policy) {
+  const restrictions = Object.entries(policy.employmentRestrictedPeriods)
+    .filter(([,ns]) => ns.length).map(([group, ns]) => group + ' ' + ns.map(n => 'P' + n).join(', '));
+  const list = items => items.map(item => {
+    if (typeof item === 'string') return item;
+    return item.value + (item.value.includes('*') && item.type !== 'wildcard' ? ' (exact)' : '');
+  }).join(', ') || 'none';
+  return [
+    'Employment restrictions: ' + (restrictions.join(' | ') || 'none') + '.',
+    'Subjects that break consecutive periods: ' + list(policy.consecutiveBreakSubjects) + '.',
+    'Search limit: ' + policy.maxComparisons + ' comparisons. A stopped search does not prove no other choice was possible.',
+    'No relief subjects: ' + list(policy.noReliefSubjects) + '. Shared cover subjects: ' + list(policy.sharedCoverSubjects) + '.',
+  ];
+}
+
+export function allocationPrompt(rawPolicy, context) {
+  const policy = validatePolicy(rawPolicy);
   const limits = value => value ?? 'unlimited';
   return [
     'Explain my relief allocation in plain English using only the supplied, anonymised log.',
@@ -564,8 +565,10 @@ export function allocationPrompt(policy) {
     'State any missing evidence. Never infer an editor or an exclusion from the duty list or from current rules alone.',
     '',
     'Current rules for comparison. The recorded run is the evidence for a past decision.',
-    'Keep started periods and protected, manual and peer choices. Fill gaps retains existing assignments.',
-    'No relief subjects: ' + list(policy.noReliefSubjects) + '. Shared cover subjects: ' + list(policy.sharedCoverSubjects) + '.',
+    ruleSource(context) + ' · Engine ' + ENGINE_VERSION + ' · Policy ' + policy.version,
+    ...appliedRules(policy),
+    'The priority group can be smaller than the eligible pool. Missing alternatives do not prove ineligibility.',
+    'Keep started periods and protected, manual and peer choices. Fill gaps retains existing assignments except future automatic choices affected by a new report.',
     'Check availability, absence, existing duties, pending peer requests, weekly relief balance and employment limits before preferences.',
     'Use the following layers in order. Limits apply to total periods, relief periods and consecutive periods each day.',
     ...policy.layers.map((layer, i) => {
@@ -585,34 +588,40 @@ export function allocationPrompt(policy) {
   ].join('\n');
 }
 
-export function learn(ui, day, go, folder) {
+export function learn(ui, day, go, folder, context) {
   const guide = el('section', null, 'roster-guide');
+  const policy = validatePolicy(day.policy);
   const layers = el('ol');
-  for (const layer of day.policy.layers) {
+  for (const layer of policy.layers) {
     const labels = layer.groups.map(g => g === 'dailyAdhoc' ? 'Daily ad hoc' : g);
     const rules = [[layer.maxTotal, 'total'], [layer.maxRelief, 'relief'], [layer.maxConsecutive, 'in a row']]
       .filter(([limit]) => limit != null).map(([limit, name]) => limit + ' ' + name);
     const entry = el('li');
     entry.append(el('strong', labels.join(', ') || 'Empty layer'), ' · ' + (rules.join(', ') || 'No period limits'));
+    entry.append(el('div','Preferences in order · ' + (layer.preferences.map(ruleLabel).join(', ') || 'none')));
     layers.append(entry);
   }
+  const details = el('details');
+  details.append(el('summary','Period and subject rules'),...appliedRules(policy).map(rule => el('p',rule)));
   guide.append(el('h3','Who gets picked?'),
+    el('p',ruleSource(context) + ' · Engine ' + ENGINE_VERSION + ' · Policy ' + policy.version),
     el('p', 'Check each group in order. Skip teachers who are absent, busy or outside their limits.'),
-    layers, el('p', day.policy.ranking === 'capacity'
+    layers, el('p', policy.ranking === 'capacity'
       ? 'Use each layer’s preferences. Spiral shares one round of duties before the next.'
       : 'Start with the most R left. Rotate between teachers who tie.'),
-    el('h3', 'When does it run?'),
+    details, el('h3', 'When does it run?'),
     el('p', 'On scheduled school days, fill gaps every 30 minutes from 4 pm the day before to 5.30 am. Then run at 5.45, 6, 6.15 and 6.29 am. From 6.30 am the duty team takes over.'),
     el('h3', 'Understand an allocation log'),
-    el('p', 'Choose the date, open the published log and find the class and period. Check who was eligible, which rule decided the duty and whether an officer changed it.'),
-    el('p', 'Read each change in order. Manual override shows the editor, the previous teacher and the new choice. Peer exchange records a colleague arrangement. Published by identifies who released the timetable.'),
+    el('p', 'Choose the date, open the published log and find the class and period. Look for the deciding rule and any recorded change. Only the duty team can review alternative candidates in Decision history.'),
+    el('p', 'The published log shows the final choice. Decision history shows previous choices and recorded edits. Peer exchange records a colleague arrangement. Published by identifies who released the timetable.'),
     button('Open allocation log', () => go('Runs')),
+    button('My calculations', () => go('Relief calculations')),
   );
   if (folder) guide.append(folder);
   const label = el('label', 'Explanation prompt');
   const prompt = el('textarea');
   prompt.rows = 12;
-  prompt.value = allocationPrompt(day.policy);
+  prompt.value = allocationPrompt(day.policy,context);
   label.append(prompt);
   const status = el('span');
   status.setAttribute('role','status');

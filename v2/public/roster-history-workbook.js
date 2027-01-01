@@ -1,3 +1,4 @@
+import { rememberEvidence } from './roster-history-evidence.js';
 import { excelLibrary } from './excel.js';
 import { requireThat } from './suite-roster-policy.js';
 import { checkWeek, coverageKinds, historyDates, validStamp } from './roster-history.js';
@@ -75,6 +76,7 @@ export function readHistorySheet(book) {
   const values=rows.slice(1,separator);
   requireThat(JSON.stringify(rows[0])===JSON.stringify(header) && values.every(row=>row.length===header.length),
     'The Classic report columns or dates changed.');
+  const details=new Map(),weeklyRows=[];
   const result={source:title,from,to,checkedAt,days:[],weeks:[],warnings:warnings.length};
   if (title===fairness) {
     const ranks=new Set();
@@ -90,7 +92,7 @@ export function readHistorySheet(book) {
     }).sort((a,b)=>a.rank-b.rank);
     requireThat(result.ranking.every((r,i)=>!i || result.ranking[i-1].percent<=r.percent),
       'The Classic ranks disagree with the percentages.');
-    return result;
+    return rememberEvidence(result,details,weeklyRows);
   }
   const counts=new Map();
   for (const term of coverage.split('; ')) {
@@ -107,8 +109,9 @@ export function readHistorySheet(book) {
       seen.add(key);
       checkWeek(week,end,periods,from,to);
       result.weeks.push({week,end,periods});
+      weeklyRows.push({name,week,end,periods});
     }
-    return result;
+    return rememberEvidence(result,details,weeklyRows);
   }
   // An Excel warning about unresolved duties has no per-day identifiers.
   // Never present those activity counts as a complete comparison.
@@ -128,6 +131,7 @@ export function readHistorySheet(book) {
       result.days.push({date,absent:row[1],relief:row[4],combined:row[5],recorded:row[6]+row[7],coverage:row[11],unknown});
     }
   } else {
+    for (const date of dates) details.set(date,{matrix:[]});
     const verified=[...counts.keys()].every(k=>k==='tracked' || k==='preserved');
     result.days=dates.map(date=>({date,relief:0,combined:0,coverage:verified?'tracked or preserved':'unknown',unknown}));
     const seen=new Set();
@@ -139,9 +143,10 @@ export function readHistorySheet(book) {
       for (const [i,row] of result.days.entries()) {
         relief+=pairs[2*i]; combined+=pairs[2*i+1];
         row.relief+=pairs[2*i]; row.combined+=pairs[2*i+1];
+        details.get(row.date).matrix.push([name,pairs[2*i],pairs[2*i+1]]);
       }
       requireThat(relief===total && combined===both,'The matrix totals disagree with the daily cells.');
     }
   }
-  return result;
+  return rememberEvidence(result,details,weeklyRows);
 }

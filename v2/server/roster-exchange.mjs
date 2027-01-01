@@ -2,7 +2,8 @@
 // Keep personal instructions out of public rows, run reports and Drive exports.
 import { periods, schedule, requireThat } from '../public/suite-roster-policy.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel, lessonScope } from '../public/roster-arrangements.js';
-import { startFor } from './wa-roster.mjs';
+import { startFor, defaultPeriodStarts } from './wa-roster.mjs';
+import { schoolInterval } from '../public/roster-period-time.js';
 import { absenceOwner } from './roster-duty-accounts.mjs';
 import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.mjs';
 import { newSharedSources } from './roster-shared-sources.mjs';
@@ -49,6 +50,7 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
     }
     block.rows.push(d);
     block.last = d.period;
+    block.time = schoolInterval(starts ?? defaultPeriodStarts, block.first, block.last);
     block.id = JSON.stringify([
       staffId,
       d.lessonId,
@@ -172,6 +174,7 @@ function status(data, r, now, starts, available, project, people) {
   }
   if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
   const b = (available || blocks(day, r.from, starts, null, project)).find((x) => sameBlock(r,x));
+  if (r.time !== undefined && r.time !== b?.time) return 'expired';
   return open(data, r.date, b, now) && eligible(b, r.to) ? 'pending' : 'expired';
 }
 
@@ -297,6 +300,18 @@ export function setupPeerReplies(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS roster_peer_replies(request TEXT PRIMARY KEY, reason TEXT NOT NULL)');
 }
 
+// The original room is part of the agreed identity, including older
+// requests. Do not substitute a room from a later draft or expose the key.
+function requestedVenue(request) {
+  if (typeof request.block !== 'string') return '';
+  try {
+    const key = JSON.parse(request.block);
+    if (Array.isArray(key) && key[0] === request.from && Array.isArray(key[5]) &&
+        typeof key[4] === 'string') return key[4].trim();
+  } catch { /* Older requests without a usable key have no verified room. */ }
+  return '';
+}
+
 function requestViews(data, user, me, people, starts, now, project, sql, onlyDate) {
   const byDate = new Map(), entitled = new Map(), today = currentDate(now);
   const proposals = new Map((data.exchange?.proposals || []).map(p => [p.id,p]));
@@ -315,6 +330,7 @@ function requestViews(data, user, me, people, starts, now, project, sql, onlyDat
     // response is not evidence that the assignment was ultimately published.
     const row = {
       id:r.id, label:r.label, from:r.fromName, to:r.toName, mine, incoming,
+      venue:requestedVenue(r), time:r.time || '',
       status:past ? (r.status === 'pending' ? 'expired' : r.status)
         : status(data, r, now, starts, null, project, people),
     };
@@ -362,6 +378,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
           return {
             id: b.id,
             label: b.label,
+            venue: b.rows[0].venueId || '', time:b.time,
             instruction: notes.find((n) => n.date === date && sameBlock(n,b))?.text || '',
             choices,
           };
@@ -381,6 +398,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
       proposals.push({
         id:item.id, reportId:item.reportId, period:item.period, combine:item.combine,
         fromName:item.fromName, toName:item.toName, label:item.label, at:item.at, atConfirmation:item.atConfirmation,
+        venue:requestedVenue(item), time:block && sameBlock(item,block) ? block.time : '',
         ...(item.combineDetails ? {colleagueLesson:combinationLabel(item.combineDetails)} : {}),
         ...(cell ? {from:item.from,demandId:item.demandId} : {}),
         ...proposalState(data,item,block,people,now,starts,project),
@@ -406,7 +424,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       'This proposal is unavailable. Refresh and review the period.');
     const request = {
       id:crypto.randomUUID(),proposalId:id,date,at:new Date(now).toISOString(),block:block.id,
-      label:block.label,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,
+      label:block.label,time:block.time,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,
       from:proposal.from,fromName:proposal.fromName,to:proposal.staffId,toName:proposal.toName,
     };
     return withPeerReservations({...data,exchange:{...data.exchange,
@@ -477,6 +495,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
           {
             ...record,
             status: 'pending',
+            time: b.time,
             ...(!record.proposalId ? {fromEmail:user.email, toEmail:people.get(recipientId).email} : {}),
             to: recipientId,
             toName: day.staff.find((p) => p.id === recipientId).name,
