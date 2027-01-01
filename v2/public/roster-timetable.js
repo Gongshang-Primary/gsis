@@ -277,11 +277,32 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       actions.append(print, excel);
       if (type !== 'teacher' || !ctx.teacherPattern) {
         body.replaceChildren(grid(rows[0], columns));
+        if (type === 'teacher') {
+          const weekPanel = el('div');
+          body.append(weekPanel);
+          const toggle = button('Weekly timetable', async () => {
+            if (toggle.getAttribute('aria-expanded') === 'true') {
+              toggle.setAttribute('aria-expanded', 'false');
+              weekPanel.replaceChildren();
+              return;
+            }
+            toggle.setAttribute('aria-expanded', 'true');
+            const status = el('p', 'Loading available dates…');
+            weekPanel.replaceChildren(status);
+            const days = await teacherWeek(ctx, day, readOnly);
+            if (!status.isConnected) return;
+            const week = days.length && days.every(d => d.week === days[0].week) ? days[0].week : null;
+            status.textContent = 'Only available weekdays for this teacher are shown. Print and Excel use the selected date.';
+            weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts));
+          });
+          toggle.setAttribute('aria-expanded', 'false');
+          actions.prepend(toggle);
+        }
         return;
       }
       const loading = el('p', 'Loading weekly timetable…', 'hint');
       body.replaceChildren(loading);
-      ctx.teacherPattern(day.date,name).then(({days,week,active}) => {
+      ctx.teacherPattern(day.date,name).then(async ({days,week,active}) => {
         if (!loading.isConnected) return;
         const opts = {hidden, last:settings.last};
         const panels = [];
@@ -298,7 +319,11 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
             panels.push(weeklyGrid(name,parity,weekdays,ctx.periodStarts,opts));
           }
         }
-        if (!panels.length) panels.push(grid(rows[0],columns));
+        if (!week && !panels.length) {
+          const available = await teacherWeek(ctx,day,readOnly);
+          if (!loading.isConnected) return;
+          panels.push(weeklyGrid(name,null,available,ctx.periodStarts,opts));
+        }
         body.replaceChildren(...panels,el('p','Print and Excel use the selected date.', 'hint'));
       }).catch(() => {
         if (loading.isConnected) body.replaceChildren(grid(rows[0],columns),
@@ -310,6 +335,29 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   draw();
 }
 
+async function teacherWeek(ctx, current, readOnly) {
+  const monday = new Date(current.date);
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  const days = await Promise.all(Array.from({ length: 5 }, async (_, i) => {
+    const date = new Date(+monday + i * 86400000).toISOString().slice(0, 10);
+    if (date === current.date) return current;
+    if (!readOnly && (ctx.user.role === 'admin' || ctx.data.onDuty?.[date]?.includes(ctx.user.email))) {
+      const working = ctx.data.days?.[date];
+      return working?.date === date ? working : null;
+    }
+    // Outside a user's duty dates, only an explicit publication is eligible.
+    try {
+      const result = await ctx.readTimetable?.(date);
+      return result?.day?.date === date ? result.day : null;
+    } catch {
+      return null;
+    }
+  }));
+  return days.filter(Boolean);
+}
+
+// Only show days supplied by the authorised view. A repeated weekday is a
+// separate dated row. Week parity comes from the plan, never the wall calendar.
 export function weeklyGrid(name, week, days, starts, options = {}) {
   const panel = el('section', null, 'roster-weekly');
   const parity = { odd: 'Odd week', even: 'Even week', single: 'Single week' }[week];

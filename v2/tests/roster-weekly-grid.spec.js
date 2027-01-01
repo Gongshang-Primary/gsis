@@ -35,9 +35,17 @@ async function week(page, role, readOnly = false) {
         return {day:null};
       },
     };
+    if (role==='pattern') {
+      day.staplerDate=day.date;
+      ctx.teacherPattern=async () => ({active:true,week:'even',days:[
+        {...make(day.date,'Original lesson'),week:'even'},
+        {...make('2027-01-12','Odd lesson'),week:'odd'},
+      ]});
+    }
     timetable({ui:panel(document.querySelector('main'),user.email),day,ctx,readOnly});
   },{role,readOnly});
   await page.getByLabel('Teacher',{exact:true}).fill('Casey');
+  if (role==='pattern') return;
   const toggle=page.getByRole('button',{name:'Weekly timetable'});
   await toggle.click();
   const table=page.getByRole('table',{name:'Teacher: Casey',exact:true});
@@ -69,4 +77,19 @@ test('An administrator sees the authorised working week, without assumed parity'
   await expect(table).toContainText('Private draft');
   await expect(table).not.toContainText('Next week');
   expect(await page.evaluate(()=>window.reads)).toEqual([]);
+});
+
+test('Teacher sees the applied day above the original and both weeks automatically',async ({page})=>{
+  await week(page,'pattern');
+  const tables=page.locator('.roster-weekly table');
+  await expect(tables).toHaveCount(3);
+  const comparison=tables.first().locator('tbody tr');
+  await expect(comparison).toHaveCount(2);
+  await expect(comparison.first()).toContainText('Tuesday class');
+  await expect(comparison.last()).toContainText('Original lesson');
+  await expect(tables.nth(1)).toContainText('Odd lesson');
+  await expect(tables.nth(2)).toContainText('Original lesson');
+  await expect(tables.nth(2)).not.toContainText('Tuesday class');
+  for (const i of [1,2]) await expect(tables.nth(i).locator('tbody tr')).toHaveCount(5);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });
