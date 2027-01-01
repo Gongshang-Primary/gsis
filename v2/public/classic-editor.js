@@ -1,0 +1,131 @@
+import {toClassic,fromClassic,importClassic} from './classic-plan.js';
+import {classicAbsences} from './classic-absences.js';
+import {classicComparison} from './classic-comparison.js';
+import {reviewCover} from './stapler-review.js';
+import {modal} from './ui.js';
+import {classicFiles} from './classic-files.js';
+
+// A fresh document isolates legacy layout, keyboard handling and drag state.
+// All assets come from the authenticated V2 origin. Nothing goes in a URL.
+function asset(doc,name) {
+  return new Promise((resolve,reject)=>{
+    const css=name.endsWith('.css');
+    const tag=doc.createElement(css?'link':'script');
+    if(css) tag.rel='stylesheet';
+    tag[css?'href':'src']=new URL(name,import.meta.url).href;
+    tag.onload=resolve;
+    tag.onerror=()=>reject(Error('Could not load STAPLER. Check the connection and try again.'));
+    doc.head.append(tag);
+  });
+}
+
+export function editor(options) {
+  const dialog=document.createElement('dialog');
+  const frame=document.createElement('iframe');
+  dialog.className='stapler-fullscreen';
+  dialog.setAttribute('aria-label','STAPLER workspace');
+  frame.title='Suspended Timetable Advance Planner';
+  dialog.append(frame);
+  options.page.append(dialog);
+  dialog.showModal();
+  let files,review,ui,model,unconverted='',snapshot;
+  const active=()=>dialog.open && dialog.isConnected && options.live();
+  const data=()=>active() ? options.read() : null;
+  const ready=()=>{
+    const state=data();
+    if(!state?.initialised) throw Error('Review this date in Plan management.');
+    return state;
+  };
+  function present() {
+    const state=ready(), draft=options.pending();
+    const plan=draft ? importClassic(state,model,draft.lessons,draft.classImport) : toClassic(state,model);
+    snapshot=state.currentAbsences;
+    unconverted='';
+    return {plan,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
+      canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
+      staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
+      published:state.appliedVersion ? {revision:state.appliedVersion} : null,
+      ...classicAbsences(state,plan)};
+  }
+  let preview;
+  function checkEdit(plan) {
+    preview={plan,edit:fromClassic(plan,ready(),model)};
+  }
+  function draft(plan) {
+    try {
+      const {lessons,setup}=preview?.plan===plan ? preview.edit : fromClassic(plan,ready(),model);
+      preview=undefined;
+      const warning=options.retain(lessons,setup);
+      unconverted='';
+      return warning;
+    } catch(error) {
+      unconverted=error.message;
+      throw error;
+    }
+  }
+  function canLeave() {
+    if(ui?.isBusy()) return false;
+    return !unconverted || window.confirm(unconverted+' This edit cannot be retained. Discard it and return to the last recoverable draft?');
+  }
+  function leave(where,date) {
+    if(canLeave()) options.leave(where,date);
+  }
+  function close() {
+    review?.close();
+    files?.close();
+    ui?.unmount();
+    dialog.close();
+    dialog.remove();
+  }
+  dialog.oncancel=event=>{
+    event.preventDefault();
+    leave('manage');
+  };
+  async function render() {
+    const doc=frame.contentDocument;
+    doc.documentElement.lang='en';
+    doc.body.append(doc.createElement('main'));
+    await Promise.all(['stapler-editor.css','stapler-editor.js'].map(name=>asset(doc,name)));
+    if(!active()) return;
+    ui=frame.contentWindow.RosterStaplerUI;
+    model=frame.contentWindow.GSISRosterStapler;
+    if(!ui || !model) throw Error('STAPLER did not load. Refresh before retrying.');
+    files=classicFiles({data,model,canMapTeachers:options.admin});
+    const container=doc.querySelector('main');
+    ui.render({container,files,checkEdit,draft,leave,status:()=>{},
+      relief(plan,replace) {
+        const state=ready();
+        const {lessons,setup}=fromClassic(plan,state,model);
+        if(!lessons.some(row=>row.coverFor)) return false;
+        const names=new Map(plan.teachers.map(t=>[t.staffId,t.name]));
+        reviewCover(title=>review=modal(title,true),lessons,names,rows=>{
+          const now=ready();
+          if(!now.canEdit || now.version!==state.version) return false;
+          return replace(importClassic(now,model,rows,setup));
+        });
+        return true;
+      },
+      compare:plan=>classicComparison(ready(),plan,model),
+      markers:plan=>classicAbsences({...ready(),currentAbsences:snapshot},plan),
+      async absences(plan,prior) {
+        const state=ready();
+        snapshot=null;
+        const currentAbsences=await options.absences(state);
+        const now=ready();
+        if(now.version!==state.version || now.revision!==state.revision)
+          throw Error('The plan changed. Refresh before checking absences.');
+        const result=classicAbsences({...now,currentAbsences},plan,prior);
+        if(result.currentAbsences) snapshot=currentAbsences;
+        return result;
+      },
+      async transact(action,plan,version) {
+        if(ready().version!==version) throw Error('Review the latest version in Plan management.');
+        const edits=action==='save' ? fromClassic(plan,ready(),model) : undefined;
+        if(!await options.transact(action,edits)) return;
+        if(active()) return present();
+      },
+    },present());
+    frame.focus();
+  }
+  return {render,close,canLeave,block:message=>ui?.blockAccess(message)};
+}

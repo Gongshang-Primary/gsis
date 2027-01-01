@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
+import model from '../../shared/roster-stapler.js';
+import {fromClassic,importClassic,toClassic} from '../public/classic-plan.js';
+import {emptyDay} from '../public/suite-roster-policy.js';
+import {readRoster,writeRoster} from '../server/suite-roster-storage.mjs';
+import {setupOptions} from '../server/wa-settings.mjs';
+import {defaultPeriodStarts} from '../server/wa-roster.mjs';
+import {stapler} from '../server/roster-stapler.mjs';
+
+const date='2099-01-05', schoolPeriodStarts=Object.values(defaultPeriodStarts);
+const staff=['One','Two','Three'].map((name,i)=>({name,id:'T'+i}));
+const card={id:'music',className:'4A/4B · Blue',subject:'Music',venue:'Hall',teachers:['T0','T1'],periods:'1-3',suspended:false};
+const lesson=(id,patch)=>({...card,id,...patch});
+const recess=(id,name)=>({id,subject:'Recess',venue:'Room',className:name,recess:true,teachers:[],
+  periods:'4,5',defaultPeriods:'4,5',suspended:false});
+const data={date,schoolPeriodStarts,staff,version:3,canApply:true,canEdit:true,startLessons:[card],lessons:[card]};
+const to=(value=data)=>toClassic(value,model);
+const save=(plan,value=data)=>fromClassic(plan,value,model);
+const apply=(plan,cmd)=>model.apply(plan,cmd);
+const move=(plan,tile,period,extra={})=>apply(plan,{type:'move',tileId:tile.id,period,...extra});
+const copy=value=>JSON.parse(JSON.stringify(value));
+
+test('The actual Classic model opens an independent plan with teacher aliases, times and exact original comparisons',()=>{
+  const original=structuredClone(data);
+  const plan=to({...data,parity:'odd',token:'private',currentAbsences:[{reason:'medical'}]});
+  assert.equal(model.validate(plan),plan);
+  assert.deepEqual(plan.teachers.map(t=>t.staffId),staff.map(t=>t.id));
+  assert.deepEqual(plan.classes.map(c=>c.name),['4A','4B']);
+  assert.equal(plan.tiles.length,6);
+  assert.equal(plan.v2ComparisonTiles.length,6);
+  assert.equal(plan.baseline.tiles.length,6);
+  assert.deepEqual(plan.periods[0],{period:0,startMinutes:420,endMinutes:450,start:'07:00',end:'07:30'});
+  assert.deepEqual(model.ghosts(plan),[]);
+  assert.deepEqual(model.changes(plan),[]);
+  assert.doesNotMatch(JSON.stringify(plan),/private|medical/);
+  assert.deepEqual(save(copy(plan),{...data,parity:'odd'}),{lessons:data.lessons});
+  assert.deepEqual(data,original);
+});
+
+test('Moving one card splits only the selected assignment and leaves the remaining team and original ID intact',()=>{
+  const plan=model.canonical(to());
+  const changed=move(plan,plan.tiles[0],8);
+  assert.deepEqual(model.ghosts(changed).map(t=>[t.teacherId,t.period]),[['T0',1]]);
+  const result=save(changed);
+  assert.deepEqual(save(changed),result);
+  assert.equal(new Set(result.lessons.map(r=>r.id)).size,3);
+  assert.deepEqual(result.lessons.find(r=>r.id===card.id),{...card,periods:'2,3'});
+  const reopened=to({...data,...result});
+  assert.equal(reopened.tiles.length,6);
+  assert.deepEqual(model.effectiveDay(reopened).teachers.map(t=>t.cells),model.effectiveDay(changed).teachers.map(t=>t.cells));
+  assert.ok(result.lessons.every(r=>r.className===card.className));
+});
+
+test('A group may become a standalone TG, then a new shared membership with the same name',()=>{
+  let plan=to();
+  const tileId=plan.tiles[0].id;
+  plan=apply(plan,{type:'edit',tileId,patch:{classIds:[],group:'4A',teacherId:'T2',subject:'Art'}});
+  let edited=save(plan).lessons.find(r=>r.subject==='Art');
+  assert.deepEqual(edited.teachers,['T2']);
+  assert.equal(edited.groupOnly,true);
+  assert.equal(edited.className,'4A');
+  plan=apply(plan,{type:'edit',tileId,patch:{classIds:['form:4b','form:4a'],group:'Green'}});
+  edited=save(plan).lessons.find(r=>r.subject==='Art');
+  assert.equal(edited.groupOnly,undefined);
+  assert.equal(edited.className,'4B, 4A · Green');
+});
+
+test('Existing Pit, plain suspension, grouped mats, custom breaks, unplaced cards and empty forms survive ordinary edits',()=>{
+  const pit=lesson('p',{teachers:['T2'],periods:'1,3',pit:true});
+  const suspended=lesson('s',{teachers:['T2'],periods:'5',suspended:true});
+  const mat=lesson('m',{teachers:[],periods:'2,4',mat:'class',suspended:true});
+  const extra=recess('custom','4 Dance');
+  const input={...data,lessons:[card,pit,mat,suspended,extra],customClasses:['4 Dance'],emptyClasses:['Orchid']};
+  const plan=to(input);
+  assert.match(plan.warnings.join(' '),/individual breaks/);
+  assert.match(plan.warnings.join(' '),/Suspended lessons/);
+  assert.deepEqual(save(copy(plan),input).lessons,input.lessons);
+  const moved=move(plan,plan.tiles.find(t=>t.id==='block:s:0'),7);
+  assert.deepEqual(save(moved,input).lessons,[card,pit,mat,{...suspended,suspended:false,periods:'7'},extra]);
+  const add=apply(plan,{type:'addTile',tile:{teacherId:'T0',subject:'Duty',classIds:[]},quantity:2});
+  const output=save(add,input).lessons;
+  assert.deepEqual(output.slice(0,5),input.lessons);
+  assert.deepEqual(output.slice(5).map(t=>[t.pit,t.periods]),[[true,''],[true,'']]);
+});
+
+test('A class mat parks the chosen cards, retains a stable marker and allows removal',()=>{
+  const mark={type:'suspend',target:'class',targetId:'form:4a',fromPeriod:1,toPeriod:2,reason:'Assembly'};
+  const plan=apply(to(),mark);
+  const result=save(plan);
+  assert.equal(result.lessons.filter(r=>r.pit).length,1);
+  assert.equal(result.lessons.find(r=>r.pit).periods,'1,2');
+  const marker=result.lessons.find(r=>r.mat);
+  assert.deepEqual([marker.className,marker.subject,marker.periods],['4A','Assembly','1-2']);
+  const input={...data,...result};
+  const changed=apply(to(input),{...mark,reason:'Changed'});
+  const updated=save(changed,input).lessons.find(r=>r.mat);
+  assert.deepEqual(updated,{...marker,subject:'Changed'});
+  const removed=apply(changed,{type:'removeMat',matId:marker.id});
+  assert.equal(save(removed,input).lessons.some(r=>r.mat),false);
+});
+
+test('Classic recess cohort moves respect explicit form records and preserve rooms, defaults and Pit state',()=>{
+  const input={...data,emptyClasses:['4A','Orchid'],formLevels:['4A','Orchid'].map(name=>({name,level:4})),
+    lessons:[card,recess('r1','4A'),recess('r2','Orchid')]};
+  const plan=to(input),[group]=model.recessGroups(plan);
+  assert.deepEqual(group.classIds,['form:4a','form:orchid']);
+  const changed=apply(plan,{type:'recessLevelMove',tileId:group.tileId,period:6});
+  const saved=save(changed,input);
+  assert.deepEqual(saved.lessons.slice(1),input.lessons.slice(1).map(r=>({...r,periods:'6,7'})));
+  const parked=apply(changed,{type:'pit',tileId:group.tileId});
+  assert.equal(save(parked,input).lessons.find(r=>r.id==='r1').pit,true);
+  const reset=apply(parked,{type:'resetRecesses'});
+  assert.deepEqual(save(reset,input).lessons,input.lessons);
+  const partial={...input,lessons:input.lessons.slice(0,2)};
+  const hidden=to(partial);
+  assert.match(hidden.warnings.join(' '),/individual breaks/);
+  assert.deepEqual(save(hidden,partial).lessons,partial.lessons);
+  assert.throws(()=>save(move(hidden,hidden.tiles[0],4),partial),/overlap/i);
+});
+
+test('A protected replacement, its original and its displaced card cannot be edited through ordinary Classic moves',()=>{
+  const original=lesson('old',{periods:'7',teachers:['T0']});
+  const cover=lesson('cover',{periods:'8',teachers:['T1'],coverFor:['T0'],coverRefs:[{period:7,original:'old'}]});
+  const displaced=lesson('displaced',{periods:'9',teachers:['T2'],pit:true});
+  const team=lesson('team',{periods:'9',teachers:['T2'],coverFor:['T0'],coverRefs:[{period:9,displaced:'displaced'}]});
+  const input={...data,lessons:[card,original,cover,displaced,team]};
+  const plan=to(input);
+  assert.deepEqual(save(copy(plan),input).lessons,input.lessons);
+  const moved=save(move(plan,plan.tiles[0],6),input);
+  assert.deepEqual(moved.lessons.slice(-4),input.lessons.slice(-4));
+  for (const id of ['old','cover','team','displaced']) {
+    const tile=plan.tiles.find(t=>t.id==='block:'+id+':0');
+    assert.throws(()=>save(move(plan,tile,11),input),/Review existing relief/);
+  }
+});
+
+test('Only plan managers add guests and manage custom classes in a draft',()=>{
+  const id='guest_'+crypto.randomUUID();
+  let plan=apply(to(),{type:'addTeacher',teacher:{name:'Guest',staffId:id}});
+  plan=apply(plan,{type:'addClass',class:{name:'Dance'}});
+  const cls=plan.classes.find(c=>c.name==='Dance');
+  plan=apply(plan,{type:'addTile',tile:{period:10,subject:'Art',teacherId:id,classIds:[cls.id]}});
+  const out=save(plan);
+  assert.deepEqual(out.setup,{customClasses:['Dance'],emptyClasses:[],guests:[{id,name:'Guest'}]});
+  assert.equal(out.lessons.at(-1).teachers[0],id);
+  assert.throws(()=>save(plan,{...data,canApply:false}),/setup/);
+  const stored={...data,lessons:out.lessons,customClasses:['Dance'],staff:[...data.staff,{id,name:'Guest',guest:true}]};
+  for (const type of ['renameClass','deleteClass']) {
+    const renamed=apply(to(stored),{type,classId:'form:dance',name:'Other'});
+    const result=save(renamed,stored);
+    const remove=type==='deleteClass';
+    assert.deepEqual(result.setup.classChanges,[remove ? {action:'delete',name:'Dance'} :
+      {action:'rename',name:'Dance',next:'Other'}]);
+    assert.deepEqual(result.setup.customClasses,remove ? [] : ['Other']);
+    assert.equal(result.lessons.at(-1).className,remove ? '' : 'Other');
+    assert.equal(!!result.lessons.at(-1).pit,remove);
+    assert.throws(()=>save(renamed,{...stored,canApply:false}),/setup/);
+  }
+  const unsafe=apply(to(),{type:'addTeacher',teacher:{name:'Fake',staffId:'unknown'}});
+  assert.throws(()=>save(unsafe),/setup/);
+});
+
+test('Reviewed JSON import, setup changes and subsequent native edits survive the same undo and save boundary',()=>{
+  const guests=[{id:'guest_'+crypto.randomUUID(),name:'Guest'}];
+  const setup={emptyClasses:['Orchid'],customClasses:['Dance'],formLevels:[{name:'Orchid',level:4}],guests};
+  const incoming=[lesson('imported',{teachers:[guests[0].id],periods:'2',className:'Dance'})];
+  const plan=importClassic(data,model,incoming,setup);
+  assert.deepEqual(save(copy(plan)),{lessons:incoming,setup});
+  const changed=move(plan,plan.tiles[0],4);
+  assert.deepEqual(save(changed),{lessons:[{...incoming[0],periods:'4'}],setup});
+  assert.throws(()=>importClassic({...data,canApply:false},model,incoming,setup),/setup/);
+  assert.throws(()=>importClassic(data,model,incoming,{...setup,token:'hidden'}),/setup/);
+});
+
+test('Removed original assignments stay as comparison evidence only. Different dates, revisions and changed evidence fail',()=>{
+  const empty={...data,lessons:[]};
+  const plan=to(empty);
+  assert.equal(plan.v2ComparisonTiles.length,6);
+  assert.deepEqual(plan.tiles,[]);
+  assert.deepEqual(save(plan,empty),{lessons:[]});
+  const active=to();
+  assert.throws(()=>save(active,{...data,version:4}),/changed/);
+  assert.throws(()=>save(active,{...data,date:'2099-01-06'}),/changed/);
+  active.baseline.tiles[0].venue='Changed';
+  assert.throws(()=>save(active),/baseline/i);
+  assert.equal(to({...data,startLinksVerified:false}).v2ComparisonTiles.length,0);
+});
+
+test('Custom clocks expose real gaps, P39 and end of day without widening school hours',()=>{
+  const label=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+  const input={...data,starts:Array.from({length:40},(_,i)=>label(420+15*i)),
+    ends:Array.from({length:40},(_,i)=>label(430+15*i)),endOfDayMinutes:1080};
+  const plan=to(input);
+  assert.equal(plan.endOfDayMinutes,1080);
+  assert.deepEqual(plan.periods.at(-1),{period:39,start:'16:45',end:'16:55',startMinutes:1005,endMinutes:1015});
+  assert.equal(save(move(plan,plan.tiles[0],39),input).lessons[0].periods,'39');
+  assert.throws(()=>save(plan),/baseline/i);
+});
+
+test('Real V2 acquire, Classic edit, validate, save, reopen and confirm never alter the working timetable',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql={exec(query,...parameters) {
+    const rows=db.prepare(query).all(...parameters);
+    rows.toArray=()=>rows.slice();
+    return rows;
+  }};
+  setupOptions(sql);
+  sql.exec('CREATE TABLE module_members(module TEXT,email TEXT,role TEXT, PRIMARY KEY(module,email))');
+  const admin={email:'example@gsps.edu.sg',role:'admin'};
+  sql.exec("INSERT INTO module_members VALUES('roster',?,?)",admin.email,admin.role);
+  const day=emptyDay(date);
+  day.staff=staff.map(({name},i)=>({id:'private_'+i,name,group:'EO',quota:'5',available:'0-16',mobile:'80000000'}));
+  day.lessons=[{...card,teachers:['private_0','private_1']}];
+  day.formClasses=[{name:'4A',level:4},{name:'Orchid',level:4}];
+  day.baselineRecess={4:[4,5]};
+  writeRoster(sql,{days:{[date]:day},runs:[],published:{},onDuty:{},archive:[]});
+  const before=readRoster(sql);
+  const call=(action,props={})=>stapler(sql,admin,{date,revision:1,version:0,action,...props},1,Date.parse('2099-01-04T12:00Z'));
+  const read=call('acquire',{copyLessons:true});
+  const context={...read,schoolPeriodStarts};
+  assert.equal(context.startLinksVerified,true);
+  const plan=to(context);
+  assert.deepEqual(save(copy(plan),context).lessons,read.lessons);
+  assert.doesNotMatch(JSON.stringify(plan),/private_|80000000|@gsps|token/);
+  assert.deepEqual(model.recessGroups(plan)[0].classIds,['form:4a','form:orchid']);
+  let changed=move(plan,plan.tiles[0],9);
+  const guest='guest_'+crypto.randomUUID();
+  changed=apply(changed,{type:'addTeacher',teacher:{name:'Visitor',staffId:guest}});
+  changed=apply(changed,{type:'addClass',class:{name:'Dance'}});
+  changed=apply(changed,{type:'addTile',tile:{teacherId:guest,subject:'Games',classIds:['class:Dance']}});
+  const {lessons,setup}=save(changed,context);
+  const request={lessons,classImport:setup,token:read.token};
+  const preview=call('validate',request);
+  assert.deepEqual(preview.preview,lessons);
+  assert.equal(preview.previewSetup.staff.at(-1).id,guest);
+  const saved=call('save',request);
+  assert.equal(saved.version,1);
+  assert.deepEqual(saved.formLevels,read.formLevels);
+  assert.deepEqual(saved.customClasses,['Dance']);
+  const latest={...call('read'),schoolPeriodStarts};
+  const reopened=to(latest);
+  assert.deepEqual(save(reopened,latest),{lessons:saved.lessons});
+  assert.deepEqual(model.effectiveDay(reopened).teachers.map(r=>r.cells),model.effectiveDay(changed).teachers.map(r=>r.cells));
+  const confirmed=call('confirm',{token:read.token,version:1});
+  assert.equal(to({...confirmed,schoolPeriodStarts}).status,'confirmed');
+  let working=confirmed;
+  for (const [from,toName] of [['Dance','Drama'],['Drama',null]]) {
+    const read={...working,schoolPeriodStarts};
+    const current=to(read);
+    const change=toName ? rename(current,'form:'+from.toLowerCase(),toName) : remove(current,'form:'+from.toLowerCase());
+    const next=save(change,read);
+    const patch={version:working.version,token:context.token,lessons:next.lessons,classImport:next.setup};
+    assert.deepEqual(call('validate',patch).preview,next.lessons);
+    assert.deepEqual(call('read').customClasses,[from]);
+    working=call('save',patch);
+    assert.deepEqual(working.customClasses,toName ? [toName] : []);
+    assert.equal(working.lessons.at(-1).className,toName || '');
+    assert.equal(working.lessons.at(-1).pit,true);
+    assert.equal(working.lessons.at(-1).teachers[0],guest);
+  }
+  assert.deepEqual(readRoster(sql),before);
+});
+
+test('A split block reopens without relabelling unchanged teammate slots as transfers',()=>{
+  const plan=to();
+  const result=save(move(plan,plan.tiles[0],8));
+  const reopened=to({...data,...result});
+  for (const t of reopened.tiles.filter(t=>t.period!==8)) {
+    assert.equal(t.source.teacherId,t.teacherId);
+    assert.equal(t.source.period,t.period);
+    assert.equal(model.tileState(reopened,t),'original');
+  }
+});
+
+test('A different school clock never paints an unchanged lesson as an original timed slot',()=>{
+  const initialTiming={starts:schoolPeriodStarts.map(t=>t.replace(/0$/,'5'))};
+  const plan=to({...data,initialTiming});
+  assert.equal(plan.v2ComparisonTiles.length,6);
+  assert.equal(plan.baseline.tiles.length,0);
+  assert.ok(plan.tiles.every(t=>model.tileState(plan,t)!=='original'));
+});
+
+const customPlan={...data,customClasses:['Dance','Singing'],emptyClasses:['Orchid'],lessons:[
+  card,
+  lesson('block',{periods:'6,8',className:'P4A, Dance · Dance'}),
+  lesson('parked',{periods:'9-11',className:'Dance · Blue',pit:true}),
+  lesson('group',{periods:'12',className:'Dance',groupOnly:true}),
+  lesson('mat',{periods:'13',teachers:[],mat:'class',className:'Dance',suspended:true}),
+  recess('break','Dance'),
+]};
+const rename=(plan,id,name)=>apply(plan,{type:'renameClass',classId:id,name});
+const remove=(plan,id)=>apply(plan,{type:'deleteClass',classId:id});
+
+test('A single atomic rename preserves memberships, aliases, TG, class markers, individual breaks, and the undo base',()=>{
+  const plan=model.canonical(to(customPlan));
+  const changed=rename(plan,'form:dance','Drama');
+  const out=save(changed,customPlan);
+  assert.deepEqual(out.setup,{customClasses:['Drama','Singing'],emptyClasses:['Orchid'],
+    classChanges:[{action:'rename',name:'Dance',next:'Drama'}]});
+  assert.deepEqual(out.lessons.map(r=>r.className),
+    ['4A/4B · Blue','P4A, Drama · Dance','Drama · Blue','Dance','Drama','Drama']);
+  assert.deepEqual(out.lessons.map(r=>r.id),customPlan.lessons.map(r=>r.id));
+  assert.deepEqual(save(plan,customPlan),{lessons:customPlan.lessons});
+  assert.deepEqual(save(rename(changed,'form:dance','Dance'),customPlan),{lessons:customPlan.lessons});
+});
+
+test('Custom class deletion parks complete blocks, keeps remaining class and TG and removes its class markers',()=>{
+  const out=save(remove(to(customPlan),'form:dance'),customPlan);
+  assert.deepEqual(out.setup,{customClasses:['Singing'],emptyClasses:['Orchid'],
+    classChanges:[{action:'delete',name:'Dance'}]});
+  assert.deepEqual(out.lessons.map(r=>r.id),['music','block','parked','group']);
+  assert.deepEqual(out.lessons[1],{...customPlan.lessons[1],className:'P4A · Dance',pit:true});
+  assert.deepEqual(out.lessons[2],{...customPlan.lessons[2],className:'Blue',groupOnly:true});
+  assert.deepEqual(out.lessons[3],customPlan.lessons[3]);
+  assert.equal(to({...customPlan,...out.setup,...out}).tiles.filter(t=>t.location==='pit').length,10);
+});
+
+test('A retained rename can be changed, deleted or undone by the original identity across a reviewed import',()=>{
+  const out=save(rename(to(customPlan),'form:dance','Drama'),customPlan);
+  const pending=importClassic(customPlan,model,out.lessons,out.setup);
+  assert.deepEqual(save(pending,customPlan),out);
+  const next=save(rename(pending,'form:drama','Film'),customPlan);
+  assert.deepEqual(next.setup.classChanges,[{action:'rename',name:'Dance',next:'Film'}]);
+  const deleted=save(remove(pending,'form:drama'),customPlan);
+  assert.deepEqual(deleted.setup.classChanges,[{action:'delete',name:'Dance'}]);
+  const reset=save(rename(pending,'form:drama','Dance'),customPlan);
+  assert.deepEqual(reset,{lessons:customPlan.lessons});
+  const unsafe={customClasses:['Singing'],emptyClasses:['Orchid']};
+  assert.throws(()=>importClassic(customPlan,model,[],unsafe),/setup/);
+  assert.throws(()=>importClassic(customPlan,model,customPlan.lessons,out.setup),/removed class/);
+});
+
+test('A rename never overwrites another class or deletes a hidden shared suspension',()=>{
+  const input={...customPlan,lessons:[...customPlan.lessons,
+    lesson('special',{mat:'class',teachers:[],periods:'9',className:'Dance, 4B',suspended:true})]};
+  assert.throws(()=>save(remove(to(input),'form:dance'),input),/shared suspension/);
+  const changed=rename(to(customPlan),'form:dance','Another');
+  assert.throws(()=>save(apply(changed,{type:'addClass',class:{name:'Dance'}}),customPlan),/removed class/);
+});
+
+test('Stored literal custom names stay distinct from slash memberships and group text throughout repair',()=>{
+  const lessons=[
+    lesson('l',{className:'P4A, Music/Theatre · Group;Red'}),
+    lesson('s',{className:'Science;Tech · Music/Theatre',periods:'4,6'}),
+    lesson('g',{className:'Music/Theatre',groupOnly:true,periods:'8'}),
+    lesson('z',{className:'4A/4B · Blue',periods:'9'}),
+  ];
+  const input={...data,customClasses:['Music/Theatre','Science;Tech'],lessons,startLessons:lessons};
+  const plan=to(input);
+  assert.deepEqual(plan.classes.map(c=>c.name),['Music/Theatre','Science;Tech','4A','4B']);
+  const members=['form:4a','form:music/theatre'];
+  assert.deepEqual(plan.tiles[0].classIds,members);
+  assert.deepEqual(plan.v2ComparisonTiles[0].classIds,members);
+  assert.deepEqual(save(plan,input),{lessons});
+  const moved=save(move(plan,plan.tiles[0],12),input);
+  assert.equal(moved.lessons.find(l=>l.periods==='12').className,lessons[0].className);
+  assert.throws(()=>importClassic(data,model,lessons,{customClasses:input.customClasses,emptyClasses:[]}),/setup/);
+  const next=rename(plan,'form:music/theatre','Drama');
+  const out=save(remove(next,'form:science;tech'),input);
+  assert.deepEqual(out.setup,{customClasses:['Drama'],emptyClasses:[],classChanges:[
+    {action:'rename',name:'Music/Theatre',next:'Drama'},{action:'delete',name:'Science;Tech'}]});
+  assert.deepEqual(out.lessons,[{...lessons[0],className:'P4A, Drama · Group;Red'},
+    {...lessons[1],pit:true,className:'Music/Theatre',groupOnly:true},...lessons.slice(2)]);
+  assert.throws(()=>save(apply(plan,{type:'addClass',class:{name:'New/Class'}}),input),/setup/);
+});

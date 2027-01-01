@@ -9,7 +9,7 @@ import {planTiming} from '../public/stapler-times.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
 import {changeClass,validClasses} from '../public/stapler-classes.js';
-import {plannerClasses,validMembership} from '../public/roster-membership.js';
+import {legacyClassKey,plannerClasses,validMembership} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
@@ -372,15 +372,35 @@ function configure(plan,body,{visitorAlias,directory}={}) {
   return next;
 }
 
+// Classic sends the final cards (including moves after a class edit). Replay
+// only the explicit catalogue edits against the locked revision. Include
+// original card labels in collision checks without rewriting each card for
+// every operation. Ordinary file imports have no authority to remove a row.
+function changedClasses(plan,changes) {
+  const remaining=new Set(plan.customClasses || []);
+  check(Array.isArray(changes) && changes.length && changes.length<=remaining.size,
+    'Choose changes to existing custom classes.');
+  let catalogue={customClasses:plan.customClasses,emptyClasses:plannerClasses(plan.lessons,plan.emptyClasses),lessons:[]};
+  for (const edit of changes) {
+    check(edit && ['rename','delete'].includes(edit.action) && remaining.delete(edit.name) &&
+      Object.keys(edit).every(key=>key==='action' || key==='name' || (key==='next' && edit.action==='rename')),
+      'Choose one change per existing custom class.');
+    try { catalogue=changeClass(catalogue,edit); }
+    catch (error) { throw new Problem(error.message); }
+  }
+  return catalogue.customClasses;
+}
+
 // Restore only reviewed planning fields. Existing staff links, the school
 // timetable and confirmation history remain under the server's control.
 function restoreSetup(plan,setup) {
   check(setup && typeof setup==='object' && Object.keys(setup).every(key=>
-    ['customClasses','emptyClasses','formLevels','starts','ends','endOfDayMinutes','guests'].includes(key)),'Check the imported plan settings.');
+    ['customClasses','emptyClasses','formLevels','starts','ends','endOfDayMinutes','guests','classChanges'].includes(key)),'Check the imported plan settings.');
   const {customClasses,emptyClasses,guests=[],starts}=setup;
   check(validClasses(customClasses) && validClasses(emptyClasses,1000) &&
     validClasses([...customClasses,...emptyClasses],1000),'Check imported class names.');
-  check((plan.customClasses || []).every(name=>customClasses.includes(name)) &&
+  const required=setup.classChanges===undefined ? plan.customClasses || [] : changedClasses(plan,setup.classChanges);
+  check(required.every((name,i)=>setup.classChanges ? customClasses[i]===name : customClasses.includes(name)) &&
     (plan.emptyClasses || []).every(name=>emptyClasses.includes(name)),
     'Class import cannot remove existing classes. Refresh the plan before importing.');
   check(Array.isArray(guests) && guests.length<=400 && starts!==null,'Check imported staff and times.');
@@ -850,6 +870,14 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         if (proposedSetup) {
           const catalogue=plannerClasses(lessons,[...setup.customClasses,...setup.emptyClasses]);
           check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
+          if (body.classImport.classChanges) {
+            // A stale card, marker or additional row would silently recreate
+            // the removed class, including aliases such as P4 A for 4A.
+            const present=new Set(catalogue.map(legacyClassKey));
+            for (const {name,next} of body.classImport.classChanges)
+              check(!present.has(legacyClassKey(name)) || (next && legacyClassKey(name)===legacyClassKey(next)),
+                'A removed class is still listed in the draft. Check its cards and markers.');
+          }
         }
         if (action==='preview' || action==='validate') {
           output.preview=lessons;

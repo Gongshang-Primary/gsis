@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Original planner and My Relief Duties · 2 January 2027 SGT
+
+Model: Codex. Open STAPLER now loads the original workspace through V2 in the candidate. My Relief Duties aligns the published day and usual baseline using Singapore today. See the [acceptance evidence](ROSTER-ACCEPTANCE.md#src-280-and-281--original-stapler-editor-and-daily-comparison). Use [PR 395 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53191327278) and [PR 396 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53191359374) for the two preceding candidates. The School test now waits for the school calendar. Legacy Roster remains official. No school data migration, notification or baseline import.
+
 ## SRC 280 · Reinstating STAPLER · 2 January 2027 SGT
 
 Prioritise the original v0.9 editor and connect its workflows to V2. Verify both grids, Card Pit and the dated plan lifecycle with synthetic fixtures before authenticated review. Legacy Roster stays official.

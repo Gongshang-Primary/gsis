@@ -1,0 +1,94 @@
+import { today } from './suite-calendar-ui.js';
+import { personalDay } from './roster-personal-day.js';
+import { button, el } from './ui.js';
+import { installTableScroll } from './table.js';
+
+const dateLabel = date => {
+  const day = new Date(date+'T12:00:00Z');
+  return day.toLocaleDateString('en-GB',{dateStyle:'medium',timeZone:'UTC'}) +
+    ' ('+day.toLocaleDateString('en-GB',{weekday:'short',timeZone:'UTC'})+')';
+};
+const currentRelease = (ctx,date) =>
+  ctx.waDuties?.[date]?.publication || ctx.waCancellations?.[date]?.publication;
+
+// The two rows share one set of period columns, as in Classic renderDaily.
+// Do not present an unknown baseline as a change to a free period.
+function render(body,daily) {
+  const {date,periods,baseline,modified,baselineKnown,linked} = daily;
+  const label = date===today() ? 'Today’s published timetable' : 'Published timetable';
+  const wrap = el('div',null,'table-scroll');
+  const table = el('table',null,'ops-teacher-overlay ops-daily-overlay');
+  table.append(el('caption',(daily.name || 'Your timetable')+' · '+date));
+  const header=table.createTHead().insertRow();
+  header.append(el('th','Timetable','timetable-day'));
+  for (const {period,start,end} of periods) {
+    const cell=el('th','P'+period);
+    cell.scope='col';
+    const hours=el('small');
+    if (start && end) hours.append(start,el('br'),end);
+    else hours.textContent='Time not recorded';
+    cell.append(hours);
+    header.append(cell);
+  }
+  const rows=table.createTBody();
+  const key=cell=>JSON.stringify(cell.map(value=>value.trim()));
+  for (const updated of [true,false]) {
+    const row=rows.insertRow();
+    const heading=el('th',updated?label:'Usual baseline','timetable-day');
+    heading.scope='row';
+    row.append(heading);
+    for (const {period} of periods) {
+      const details=(updated?modified:baseline).cells[period];
+      const cell=row.insertCell();
+      for (const text of details.filter(Boolean)) {
+        if (cell.childNodes.length) cell.append(el('br'));
+        cell.append(text);
+      }
+      if (updated && baselineKnown && key(details)!==key(baseline.cells[period])) {
+        cell.className='published-overlay';
+        cell.dataset.timetableChanged='true';
+        cell.append(el('small','Changed','ops-change-label'));
+      }
+    }
+  }
+  wrap.append(table);
+  body.replaceChildren(wrap,el('p',label+' includes suspended timetable, absence and relief changes. '+
+    'The usual baseline is aligned below for comparison.','hint'));
+  const hints=[];
+  if (!linked) hints.push('No verified publication for this account and date. Blank cells do not confirm availability.');
+  else if (!baselineKnown) hints.push('The original baseline was not recorded for this publication.');
+  else if (![...modified.cells,...baseline.cells].some(cell=>cell.some(Boolean)))
+    hints.push('This publication has no lessons, absences or relief for you.');
+  if (daily.clock==='reference') hints.push('Current school times are shown for reference.');
+  if (hints.length) body.append(el('p',hints.join(' '),'hint'));
+  installTableScroll(wrap,table);
+}
+
+export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,date)) {
+  const host=el('section'), body=el('div');
+  const revision=ctx.revision, owner=ctx.user?.email, role=ctx.user?.role;
+  host.append(el('h3','Your timetable · '+dateLabel(date)),body);
+  content.prepend(host);
+  async function load() {
+    body.replaceChildren(el('p','Loading your published timetable…','hint'));
+    try {
+      const reply=await ctx.teacherPattern(date,undefined,'mine');
+      if (!host.isConnected) return;
+      if (ctx.revision!==revision || ctx.user?.email!==owner || ctx.user?.role!==role ||
+          (reply.revision!==undefined && reply.revision!==revision) ||
+          currentRelease(ctx,date)!==expected || (expected && reply.publication!==expected) ||
+          (reply.daily && reply.daily.date!==date) || (reply.day && reply.day.date!==date))
+        return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
+      // Older servers return the same authorised personal view without a
+      // comparison. Do not infer an original row from a modified one.
+      const duty=ctx.waDuties?.[date];
+      const daily=reply.daily || personalDay({date,day:reply.day,duties:duty?.periods,
+        periodTimes:duty?.periodTimes,starts:ctx.periodStarts});
+      render(body,daily);
+    } catch {
+      if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
+        button('Retry timetable',load));
+    }
+  }
+  load();
+}

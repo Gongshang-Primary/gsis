@@ -14,3 +14,6 @@ public/deploy-build.json
 # Private school screenshots and the generated asset catalogue
 public/manual/images/
 public/manual/image-set.js
+
+public/stapler-editor.js
+public/stapler-editor.css

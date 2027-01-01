@@ -1,0 +1,116 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { personalFixture, user, monday, saturday } from './roster-personal-fixture.mjs';
+
+const shell=readFileSync(new URL('../public/roster.html',import.meta.url),'utf8')
+  .replace('<script type="module" src="./suite.js"></script>','');
+const source=readFileSync(new URL('../../roster-update/public/roster-operations-ui.js',import.meta.url),'utf8');
+const classic=runInNewContext(source.split('/* GSIS_ROSTER_TIMETABLE_VIEW_END */')[0]+'\nGSISRosterTimetableView');
+const table=page=>page.locator('table.ops-daily-overlay');
+async function open(page,{today=saturday,who=user,changed=false,retry=false,...options}={}) {
+  const fixture=personalFixture();
+  const calls=[];
+  let daily;
+  try {
+    fixture.publish(options);
+    daily=fixture.read(today,who);
+  } finally { fixture.db.close(); }
+  await page.setViewportSize({width:390,height:820});
+  await page.clock.setFixedTime(new Date(today+'T10:00:00+08:00'));
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!=='https://roster.test') return route.abort();
+    if (url.pathname==='/') return route.fulfill({contentType:'text/html',body:shell});
+    if (!/^\/[\w.-]+\.(js|css)$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
+  });
+  await page.exposeFunction('ownDay',(date,teacher,type)=>{
+    calls.push([date,teacher,type]);
+    if (retry && calls.length===1) throw Error('Offline');
+    return changed ? {...daily,revision:42} : daily;
+  });
+  await page.goto('https://roster.test/?date='+monday+'#Duties');
+  await page.evaluate(async who=>{
+    const {mount}=await import('./suite-roster.js');
+    mount(document.querySelector('main'),{data:{},user:who,exchange:{},revision:0,
+      teacherPattern:(...args)=>window.ownDay(...args),status(){}});
+  },who);
+  return {daily,calls};
+}
+
+// Compare labels, line breaks, changed markers and both rows to the real
+// v0.9 daily renderer. The current table also has keyboard scroll controls.
+async function compare(page,daily) {
+  const expected=classic.render(daily);
+  await expect(table(page)).toBeVisible();
+  const actual=await table(page).evaluate((table,expected)=>{
+    const legacy=new DOMParser().parseFromString(expected,'text/html').querySelector('table');
+    const cells=table=>[...table.rows].map(row=>[...row.cells].map(cell=>[
+      cell.innerHTML,cell.className.trim(),cell.dataset.timetableChanged]));
+    return {reference:cells(legacy),current:cells(table)};
+  },expected);
+  expect(actual.current).toEqual(actual.reference);
+}
+
+test('Saturday remains today with Monday selected and keeps both aligned rows across phone and desktop widths',async({page})=>{
+  const {daily,calls}=await open(page);
+  await expect(page.getByLabel('Roster date')).toHaveValue(monday);
+  await expect(page.getByRole('heading',{name:'Your timetable · 2 Jan 2027 (Sat)'})).toBeVisible();
+  await compare(page,daily);
+  expect(calls).toEqual([[saturday,undefined,'mine']]);
+  await expect(table(page).locator('caption')).toHaveText('Sam Lee · '+saturday);
+  await expect(table(page).locator('tbody td')).toHaveCount(34);
+  await expect(page.getByText('Today’s published timetable includes suspended timetable, absence and relief changes. The usual baseline is aligned below for comparison.')).toBeVisible();
+  await expect(page.locator('main')).toContainText('Blank cells do not confirm availability.');
+  await expect(page.locator('main')).not.toContainText(/Switched Science|Math|Private/);
+  for (const width of [320,390,1366]) {
+    await page.setViewportSize({width,height:800});
+    const layout=await table(page).evaluate(grid=>{
+      const host=grid.parentElement;
+      host.scrollLeft=host.scrollWidth;
+      return {screen:document.documentElement.scrollWidth,scrollable:host.scrollLeft>0,
+        blue:getComputedStyle(grid.tHead.rows[0].cells[1]).backgroundColor,
+        aligned:[...grid.rows[0].cells].every((cell,i)=>[1,2].every(n=>
+          Math.abs(cell.getBoundingClientRect().x-grid.rows[n].cells[i].getBoundingClientRect().x)<1))};
+    });
+    expect(layout.screen).toBe(width);
+    expect(layout.aligned).toBe(true);
+    expect(layout.blue).toBe('rgb(37, 95, 140)');
+    if (width<=390) expect(layout.scrollable).toBe(true);
+  }
+});
+
+test('A published STAPLER comparison is aligned to issued hours, with absence and relief changes in the upper row',async({page})=>{
+  const {daily}=await open(page,{today:monday,stapler:true});
+  await compare(page,daily);
+  await expect(table(page).locator('[data-timetable-changed]')).toHaveCount(4);
+  await expect(table(page).locator('tbody tr').first()).toContainText(/Absent.*Relief Art.*Switched Science/);
+  await expect(table(page).locator('tbody tr').last()).toContainText('Math');
+  await expect(table(page).locator('thead')).toContainText(/07:40.*23:50.*24:00/);
+  await expect(table(page)).not.toContainText(/Private|Never visible|Another teacher/);
+});
+
+test('A verified free day has different evidence from an unavailable original day',async({page})=>{
+  await open(page,{today:monday,who:{...user,email:'empty@gsps.edu.sg'}});
+  await expect(page.locator('main')).toContainText('This publication has no lessons, absences or relief for you.');
+  await expect(table(page).locator('tbody td')).toHaveCount(34);
+});
+
+test('A missing STAPLER original never marks every lesson changed. Retry keeps the date.',async({page})=>{
+  const {calls}=await open(page,{today:monday,stapler:true,original:false,clock:false,retry:true});
+  await page.getByRole('button',{name:'Retry timetable'}).click();
+  await expect(table(page)).toBeVisible();
+  await expect(table(page).locator('[data-timetable-changed]')).toHaveCount(0);
+  await expect(page.locator('main')).toContainText('The original baseline was not recorded');
+  await expect(page.locator('main')).toContainText('Current school times are shown for reference.');
+  expect(calls.map(row=>row[0])).toEqual([monday,monday]);
+});
+
+test('A stale comparison does not render any of the new lessons',async({page})=>{
+  await open(page,{today:monday,changed:true});
+  await expect(page.locator('main')).toContainText('The roster changed.');
+  await expect(page.locator('main')).not.toContainText('Math');
+  await expect(table(page)).toHaveCount(0);
+});
