@@ -1,4 +1,9 @@
 # GSiS V2 task register
+## SRC 280 · Original editor on every working day start · 2 January 2027 SGT
+
+Model: Codex. Copy these lessons once previously started a saved plan and acquired a lock immediately when working lessons matched or no upload existed. [The review](public/roster-stapler.js) now shows the date, staff and lesson counts, explains the one time copy and opens the original editor by default. Plan management remains available. Keep Apply, confirmation and publication distinct. Archive labels show original confirmation separately. Duty managers can preview the upload for their own past dates. No change of permission, data schema or school settings.
+
+Both new Chromium cases reproduced the missing review. All ten focused browser cases passed after correction. The 122 service checks include a teacher addition without a change of lessons, archive status, and an original class and recess after Apply. For rollback use PR 408 only after verification. Keep the PR 407 archive guard.
 ## SRC 280 · Read only comparison after a plan starts · 2 January 2027 SGT
 
 Model: Codex. A manager can inspect the [dated upload](public/classic-preview.js) from an existing date, independently of the saved plan or its frozen starting grid. The [service](server/roster-stapler.mjs) checks the date, role, version, Roster revision, selected week and teacher mapping. An existing plan cannot be seeded again. Show current school times for reference. Managers can inspect earlier revisions without taking the editing lock. No restore option in these views.

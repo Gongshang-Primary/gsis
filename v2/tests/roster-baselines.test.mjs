@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
-import { readRoster } from '../server/suite-roster-storage.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { startWeek } from '../public/roster-baselines.js';
 import { sourceWeeks } from '../server/roster-baselines.mjs';
 import { teacherPattern } from '../server/roster-public-timetable.mjs';
@@ -822,4 +822,22 @@ test('Approval to edit a date gives the planner working lessons only. Source sel
   assert.equal(run(admin,'read').initialised,false);
   run(admin,'acquire',{blank:true});
   assert.throws(()=>run(staff,'read',{previewSource:true}),{status:403});
+});
+
+test('A new working teacher without lessons still changes the choice of STAPLER starting point',t=>{
+  const {admin,sql,save,original}=fixture(t);
+  save(original,0);
+  const {date}=original.importBaseline;
+  const data=readRoster(sql);
+  const read=()=>stapler(sql,admin,{date,action:'read'},1,Date.parse('2027-01-02'));
+  assert.equal(read().upload.changed,false);
+  const day=data.days[date];
+  day.staff.push({...day.staff[0],id:'another',name:'Additional teacher'});
+  writeRoster(sql,data);
+  const result=read();
+  assert.equal(result.upload.changed,true);
+  assert.equal(result.upload.teachers,1);
+  assert.equal(result.staff.length,2);
+  assert.equal(result.initialised,false);
+  assert.equal(result.lock,null);
 });

@@ -508,7 +508,8 @@ function uploadedStart(sql,date,day,previewSource=false) {
     const fields=l=>[l.id,l.subject,l.className,!!l.groupOnly,l.venue||'',String(l.periods),l.teachers,!!l.suspended];
     const details={week:stamp.week,reused:!!stamp.reuseBatch,teachers:staff.length,
       lessons:original.lessons.length,breaks:seedBreaks(original,original.lessons).length-original.lessons.length,
-      changed:!same(original.lessons.map(fields),day.lessons.map(fields))};
+      changed:!same(original.lessons.map(fields),day.lessons.map(fields)) ||
+        !same(staffIds,day.staff.filter(person=>person.group!=='Daily ad hoc').map(person=>person.id))};
     return {stamp,details,day:{...original,staff}};
   } catch {
     // A missing or damaged upload cannot invalidate a working timetable.
@@ -767,7 +768,10 @@ function planningDates(sql,user,now) {
   const names=new Map([...sql.exec('SELECT day,name FROM stapler_names')].map(r=>[r.day,r.name]));
   const locked=new Set([...sql.exec('SELECT day FROM stapler_locks WHERE expiresAt>?',now)].map(r=>r.day));
   const dates=[], deleted=[], resets=[], events=new Map();
-  for (const row of sql.exec("SELECT day,version,kind,source,at FROM stapler_versions WHERE kind IN ('Deleted','Moved','Restored','Reset','Recovered') ORDER BY version DESC")) {
+  for (const row of sql.exec(`SELECT event.day,event.version,event.kind,event.source,event.at,
+      prior.kind AS sourceKind FROM stapler_versions event LEFT JOIN stapler_versions prior
+      ON prior.day=event.day AND prior.version=event.source
+      WHERE event.kind IN ('Deleted','Moved','Restored','Reset','Recovered') ORDER BY event.version DESC`)) {
     if (!events.has(row.day)) events.set(row.day,[]);
     events.get(row.day).push(row);
   }
@@ -783,7 +787,8 @@ function planningDates(sql,user,now) {
       }
       if (manager) for (const row of events.get(date)) {
         if (['Reset','Recovered'].includes(row.kind))
-          resets.push({...item,at:row.at,targetVersion:row.source,applied:applied.has(date)});
+          resets.push({...item,at:row.at,targetVersion:row.source,applied:applied.has(date),
+            ...(row.sourceKind ? {originallyConfirmed:row.sourceKind==='confirm'} : {})});
       }
     }
     const requestStatus=requesters.get(date) || null;
@@ -795,6 +800,7 @@ function planningDates(sql,user,now) {
       version:plan?.version ?? 0,confirmedVersion:plan?.confirmedVersion ?? null,
       appliedVersion:permitted ? applied.get(date) ?? null : null,initialised:!!plan,
       canEdit:canApply || (permitted && date>=today && (!!plan || staff.has(date))),canApply,
+      ...(manager && date<today && plan ? {canPreviewUpload:true} : {}),
       operational:permitted && (suspended.has(date) || applied.has(date)),
       requestStatus,pendingCount:pending.get(date) || 0});
   }

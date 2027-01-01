@@ -49,6 +49,13 @@ function school(extraLessons=[],baseline=false,prepare) {
   return {db,sql,request,read:()=>readRoster(sql),errors:[],dropNextSave:false};
 }
 
+async function startInManagement(page) {
+  await page.getByRole('button',{name:'Copy these lessons once',exact:true}).click();
+  const review=page.getByRole('dialog',{name:'Start from working day'});
+  await review.getByLabel('After starting').selectOption('management');
+  await review.getByRole('button',{name:'Start from working day'}).click();
+}
+
 async function open(page,model,user,day=date,fromHome=false) {
   page.on('pageerror',e=>model.errors.push(e.message));
   await page.route('**/*',async route=>{
@@ -154,7 +161,7 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await expect(other.locator('main')).toContainText('approved');
     await teacher.click('Refresh plan');
     await expect(page.locator('main')).toContainText('Check hall use');
-    await teacher.click('Copy these lessons once');
+    await startInManagement(page);
     await teacher.edit('Art');
     await teacher.click('Undo');
     await expect(page.getByRole('button',{name:'Math · 4A · Room'})).toBeVisible();
@@ -186,7 +193,7 @@ test('One editor per date, stale token recovery, review of previous lessons and 
   const model = school();
   try {
     const first = await open(page,model,admin);
-    await first.click('Copy these lessons once');
+    await startInManagement(page);
     await first.edit('Drama');
     const second = await context.newPage();
     await open(second,model,admin);
@@ -229,7 +236,7 @@ test('An interrupted save never claims success or blindly retries a committed dr
   const model = school();
   try {
     const editor = await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await editor.click('Preview draft');
     model.dropNextSave = true;
@@ -309,7 +316,7 @@ test('Shared STAPLER reviews matching class and room periods without blocking a 
   const model = school();
   try {
     const editor = await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Add lesson');
     const panel = page.getByRole('dialog');
     await panel.getByLabel('Add teacher').selectOption({label:'Beta'});
@@ -349,7 +356,7 @@ test('Team teaching, suspended lessons, split groups and blank rooms do not crea
   ]);
   try {
     const editor = await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Art');
     await editor.click('Preview draft');
     await expect(page.getByRole('button',{name:'Save draft'})).toBeVisible();
@@ -368,7 +375,7 @@ test('Shared STAPLER lists suspension dates, copies one baseline and reopens the
     await expect(openPlan).toHaveCount(0);
     await editor.click('Add new suspension date');
     await expect(page.locator('main')).toContainText('Choose a starting point for '+date);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.locator('main')).toContainText('This plan belongs to '+date);
     await page.getByText('Plan settings',{exact:true}).click();
     await editor.click('Rename');
@@ -463,7 +470,7 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Math · 4A · Room');
     await editor.click('Edit selected');
     await editor.accept('Move to Card Pit');
@@ -480,6 +487,7 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await editor.click('Reset plan');
     await editor.accept('Reset plan');
     await page.getByText('Reset history (1)',{exact:true}).click();
+    await expect(page.locator('main')).toContainText('Revision 1 · Draft');
     await editor.click('Preview revision 1');
     const revision=page.getByRole('dialog');
     await expect(revision).toContainText('Math');
@@ -537,7 +545,7 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     // Both grids also exist in the read only preview while the lease is in flight.
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
@@ -617,7 +625,7 @@ test('Editing the last parked lesson keeps its class row and allows a new period
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Math · 4A · Room');
     await editor.click('Send to Pit');
     const slot=page.getByRole('cell',{name:'4A P3',exact:true});
@@ -648,7 +656,7 @@ test('A reloaded planner compares unsaved work in a fresh view and must acquire 
   model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Private Arts');
     const retained=()=>page.evaluate(()=>JSON.stringify(sessionStorage));
     await expect.poll(retained).toContain('gsis.stapler.recovery');
@@ -757,7 +765,7 @@ test('An empty custom class can receive a card, change name and return its card 
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     const classes=page.getByRole('table',{name:'Classes timetable'});
     const manage=async(action,name)=>{
       await page.getByText('Plan settings',{exact:true}).click();
@@ -797,7 +805,7 @@ test('Import a legacy class list, suspend one member of a shared lesson and reop
   const model=school();
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await page.getByText('Files',{exact:true}).click();
     await editor.click('Import JSON');
     const dialog=page.getByRole('dialog');
@@ -846,7 +854,7 @@ test('Both grids mark original periods without creating active cards or changing
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const c=(type,name)=>page.getByRole('table',{name:type+' timetable'}).getByRole('cell',{name,exact:true});
     await c('Teachers','Alex P0').getByRole('button').click();
@@ -874,7 +882,7 @@ test('edit selected periods, preview the count and undo as a single action',asyn
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await editor.click('Edit multiple cards');
     const d=page.getByRole('dialog');
@@ -900,7 +908,7 @@ test('phone planner keeps the grid within reach and secondary controls accessibl
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     await expect(teachers).toBeVisible();
@@ -929,7 +937,7 @@ test('Editing a TG without a class keeps the group off the class grid through sa
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const classes=page.getByRole('table',{name:'Classes timetable'});
     const teachingGroup=classes.getByRole('cell',{name:'5B P2',exact:true});
@@ -962,7 +970,7 @@ test('Expanded grids keep editing controls, collapsed Card Pit and independent f
     await page.setViewportSize({width:1220,height:820});
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await editor.click('Expand grids');
     const screen=page.getByRole('dialog',{name:'Expanded timetables'});
@@ -1003,7 +1011,7 @@ test('Divider scrolls both grids horizontally and the bottom handle retains work
     await page.setViewportSize({width:1220,height:820});
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const bar=page.getByRole('separator',{name:/Resize teacher/});
     await bar.scrollIntoViewIfNeeded();
@@ -1037,7 +1045,7 @@ test('Shared lesson keeps its second teacher and both classes when one teacher i
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const cell=name=>page.getByRole('cell',{name:name+' P2',exact:true});
     await expect(cell('4B')).toContainText('Alex, Beta');
@@ -1075,7 +1083,7 @@ test('Recover interrupted save, confirmation and application from fresh online e
   model.writes=[];
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await editor.click('Preview draft');
     model.interruptAfter='save';
@@ -1119,7 +1127,7 @@ test('Compare earlier local drafts after an interrupted save and a later online 
   model.writes=[];
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await editor.click('Music · 4A · Room');
     await editor.click('Edit selected');
@@ -1165,7 +1173,7 @@ test('A replacement account cannot see another editor’s recovery, even when th
   model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Private Art');
     await editor.click('Finish editing');
     await expect(page.locator('main')).toContainText('Editing finished.');
@@ -1193,7 +1201,7 @@ test('Recover interrupted save without a receipt at the same version and prevent
   model.writes=[];
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await editor.click('Preview draft');
     model.interruptBefore='save';
@@ -1270,7 +1278,7 @@ test('Class period review counts hidden rows and excludes standalone groups thro
   ]);
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await page.getByRole('searchbox',{name:'Find a class'}).fill('4A');
     const classes=page.getByRole('table',{name:'Classes timetable'});
     await classes.getByRole('button',{name:'Edit period · P0',exact:true}).click();
@@ -1295,7 +1303,7 @@ test('Header edits preserve existing teams, fill missing lessons and undo as one
   const model=school();
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     const classes=page.getByRole('table',{name:'Classes timetable'});
     const d=page.getByRole('dialog');
@@ -1335,7 +1343,7 @@ test('Whole row can include a parked block and a single parked period fits P16',
   const model=school([{id:'lab',teachers:['private_Beta'],className:'4B',periods:'1-2',subject:'Lab',venue:'Room'}]);
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await page.getByRole('cell',{name:'Beta P1',exact:true}).getByRole('button').click();
     await editor.click('Edit selected');
     await editor.accept('Move to Card Pit');
@@ -1367,7 +1375,7 @@ test('comparison marks an edited end time and recovers its original status after
   const model=school();
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     const original=page.getByRole('table',{name:'Teachers timetable'})
       .getByRole('cell',{name:'Alex P0',exact:true}).locator('[data-origin]');
     await expect(original).toHaveAttribute('data-origin','Original');
@@ -1399,7 +1407,7 @@ test('plan week export rejects a stale source and keeps the independent dated fi
   try {
     const before=model.read();
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await page.getByText('Files',{exact:true}).click();
     const week=page.getByRole('button',{name:'Export plan week to Excel',exact:true});
     await expect(week).toBeVisible();
@@ -1428,7 +1436,7 @@ test('plan week export remains unavailable to a duty officer who can apply this 
   const model=school([],true);
   try {
     const editor=await open(page,model,duty);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await page.getByText('Files',{exact:true}).click();
     await expect(page.getByRole('button',{name:'Export day to Excel'})).toBeVisible();
     await expect(page.getByRole('button',{name:'Export plan week to Excel'})).toHaveCount(0);
@@ -1441,7 +1449,7 @@ test('plan week export highlights a draft suspension and uses only the matching 
   try {
     const before=model.read();
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Suspend teacher or class');
     const d=page.getByRole('dialog',{name:'Suspend teacher or class'});
     await d.getByRole('combobox',{name:'Name',exact:true}).selectOption({label:'Alex'});
@@ -1478,7 +1486,7 @@ test('a recovered lesson cannot inherit a revised bell time even after taking th
   model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
     await editor.click('Finish editing');
@@ -1514,7 +1522,7 @@ test('Merge a chosen subject with another planner’s room after an interrupted 
   model.writes=[];
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.edit('Music');
     await editor.click('Preview draft');
     model.interruptBefore='save';
@@ -1557,7 +1565,7 @@ test('all teacher rows stay available for cross page moves and normalized name s
     for (let n=1;n<=16;n++) day.staff.push({...day.staff[0],id:'teach'+n,name:'Teacher '+n});
     writeRoster({exec:(query,...values)=>model.db.prepare(query).all(...values)},data);
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     const classes=page.getByRole('table',{name:'Classes timetable'});
@@ -1602,7 +1610,7 @@ test('Narrow grids expose a single range picker per pane and keep the first two 
     await page.setViewportSize({width:360,height:830});
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await editor.click('Expand grids');
     const screen=page.getByRole('dialog',{name:'Expanded timetables'});
@@ -1632,7 +1640,7 @@ test('Selecting a shared lesson identifies the particular teacher before moving 
   const model=school([{id:'pair',className:'5B',subject:'Science',periods:'1',venue:'Lab',teachers:['private_Alex','private_Beta']}]);
   try {
     const editor=await open(page,model,admin);
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     const grid=page.getByRole('table',{name:'Teachers timetable'});
     const card=name=>grid.getByRole('cell',{name:name+' P1',exact:true}).getByRole('button');
     await card('Beta').click();
@@ -1700,7 +1708,7 @@ for (const width of [360,1250]) test('Card Pit focus preserves filters, collapse
     await page.setViewportSize({width,height:810});
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     if (width>700) await editor.click('Expand grids');
     const board=page.locator('.stapler-board');
@@ -1755,7 +1763,7 @@ test('Changing date waits for an outstanding save and checks the lost reply exac
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await editor.edit('Science');
     await editor.click('Preview draft');
@@ -1785,7 +1793,7 @@ test('Back to dates and the date picker protect a local draft when recovery stor
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};});
     await editor.edit('Science');
@@ -1847,7 +1855,7 @@ for (const unsaved of [false,true]) test('STAPLER sign out protects other dates 
     const click=name=>page.getByRole('button',{name,exact:true}).click({timeout:7000});
     await click('Add new suspension date');
     if (unsaved) {
-      await click('Copy these lessons once');
+      await startInManagement(page);
       await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
       await click('Math · 4A · Room');
       await click('Send to Pit');
@@ -1894,6 +1902,8 @@ test('Applied dates keep Rename without offering to move, reset or delete',async
     const editor=await open(page,model,admin,date,true);
     const dates=page.getByRole('table',{name:'Suspension dates'});
     await expect(dates.getByRole('button',{name:/Change date|Reset plan|Delete plan/})).toHaveCount(0);
+    await expect(dates).toContainText('Applied plans stay on their original date.');
+    await expect(dates).not.toContainText('Published history');
     await editor.click('Rename');
     await page.getByRole('dialog').getByLabel('Plan name').fill('Applied sports day');
     await editor.accept('Save name');
@@ -1955,7 +1965,7 @@ test('Original STAPLER moves the same card through both grids and the Pit and co
   page.on('dialog',d=>d.accept());
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const cell=(type,n)=>frame.locator('[data-pane="'+type+'"] tbody tr').first().locator('[data-period="'+n+'"]');
@@ -2009,7 +2019,7 @@ test('Original STAPLER opens from suspension dates, saves a guest and mat and re
   try {
     const {click}=await open(page,model,admin,date,true);
     await click('Add new suspension date');
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Back to dates');
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
@@ -2064,7 +2074,7 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
   try {
     await page.setViewportSize({width:1920,height:1080});
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(frame.locator('[data-plan-meta]')).toContainText('100 teachers · 40 classes',{timeout:30000});
@@ -2151,7 +2161,7 @@ test('Original STAPLER only offers approved controls and closes when a date spon
     const decide=decision=>model.request(duty,'stapler',{date,action:'decide',id:request.id,decision});
     decide('approve');
     const {click}=await open(page,model,staff);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(frame.locator('[data-add-teacher]')).toBeDisabled();
@@ -2172,7 +2182,7 @@ test('Original STAPLER preview reads saved grids without recovery, a lock or any
   try {
     const {click}=await open(page,model,admin,date,true);
     await click('Add new suspension date');
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Back to dates');
     const preview=page.getByRole('button',{name:'Preview STAPLER',exact:true});
     await expect(preview).toBeVisible();
@@ -2212,7 +2222,7 @@ test('Original STAPLER retains comparison on reopening edits and shows a failed 
   model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
@@ -2239,7 +2249,7 @@ test('Original STAPLER opens neither preview nor editing on a changed school clo
   try {
     const {click}=await open(page,model,admin,date,true);
     await click('Add new suspension date');
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Back to dates');
     await expect(page.getByRole('button',{name:'Preview STAPLER'})).toBeVisible();
     setupDispatch(model.sql);
@@ -2282,7 +2292,7 @@ test('Original STAPLER exports only the verified week and uses the unsaved plan 
   const model=school([],true);
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
@@ -2313,7 +2323,7 @@ test('Original STAPLER edits a custom class break through the grid, Pit and save
   page.on('dialog',d=>d.accept());
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const action=name=>frame.getByRole('button',{name,exact:true}).click();
@@ -2381,7 +2391,7 @@ test('Original STAPLER marks only the linked group and removes the mat independe
   page.on('dialog',d=>d.accept());
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const action=name=>frame.getByRole('button',{name,exact:true}).click();
@@ -2472,7 +2482,7 @@ test('A dropped move reply verifies only that date change and never resends it',
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Back to dates');
     await expect(page.getByRole('button',{name:'Change date'})).toBeEnabled();
     page.on('request',request=>{
@@ -2496,7 +2506,7 @@ test('An unsent reset never claims success and an in use plan explains why it ca
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
-    await editor.click('Copy these lessons once');
+    await startInManagement(page);
     await editor.click('Back to dates');
     model.interruptBefore='resetPlan';
     await editor.click('Reset plan');
@@ -2518,7 +2528,7 @@ test('Original STAPLER round trips an unsaved move through Classic 4.3 and recov
   model.writes=[];
   try {
     const {click}=await open(page,model,admin);
-    await click('Copy these lessons once');
+    await startInManagement(page);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const action=name=>frame.getByRole('button',{name,exact:true}).click();
@@ -2575,6 +2585,8 @@ test('Original STAPLER compares a past day in preview without reopening the save
     };
     const {click}=await open(page,model,admin,date,true);
     await expect(page.locator('.stapler-dates')).toContainText('Past date');
+    await expect(page.locator('.stapler-dates')).toContainText('Past dates are view only.');
+    await expect(page.locator('.stapler-dates')).not.toContainText('Published history');
     await click('Preview STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
@@ -2693,4 +2705,34 @@ test('Choosing an edited working day starts the reviewed lessons and leaves the 
     expect(sourceWeeks(model.sql,date).load().days[0].lessons[0].subject).toBe('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
+});
+
+for (const uploaded of [false,true]) test('Working day asks before taking a lock and opens the original grids · upload '+uploaded,async({page})=>{
+  const model=school([],uploaded);
+  try {
+    const calls=[];
+    page.on('request',r=>{
+      if (r.url().endsWith('/api/stapler')) calls.push(r.postDataJSON().action);
+    });
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Copy these lessons once');
+    const review=page.getByRole('dialog',{name:'Start from working day'});
+    await expect(review).toContainText(date);
+    await expect(review.getByLabel('After starting')).toHaveValue('planner');
+    await review.getByRole('button',{name:'Cancel'}).click();
+    expect(calls).toEqual(['dates','read']);
+    expect(model.request(admin,'stapler',{date,action:'read'}).initialised).toBe(false);
+    await click('Copy these lessons once');
+    await review.getByRole('button',{name:'Start from working day'}).click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    for (const pane of ['teacher','class'])
+      await expect(frame.locator('[data-pane='+pane+']')).toContainText('Math');
+    await expect(frame.locator('[data-source]')).toHaveText('Working day at start');
+    expect(calls).toEqual(['dates','read','acquire']);
+    await frame.getByRole('button',{name:'Suspension dates'}).click();
+    await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
 });
