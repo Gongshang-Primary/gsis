@@ -145,6 +145,7 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await expect(other.locator('main')).toContainText('Confirmed v2');
     await officer.click('Start editing');
     await officer.click('Apply to Roster');
+    await expect(other.locator('dialog[open]').getByText(/can cancel confirmed venue bookings/)).toBeVisible();
     await officer.accept('Apply to Roster');
     await expect(other.locator('main')).toContainText('Applied v2');
     expect(model.read().days[date].lessons[0].subject).toBe('Art');

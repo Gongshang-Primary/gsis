@@ -246,7 +246,7 @@ const roster = {
         'Review Link teachers. Roster links unique identical names automatically. Check amber rows where names differ. Red rows indicate missing or duplicate links. For each, choose the correct published Deploy teacher. Each teacher can be linked only once.',
         'Choose Review dates to return to Timetable validity. Changing a clash in the same file keeps your teacher links. Choosing a file again starts a new review.',
         'Leave missing Subject, Class or TG, and Venue fields blank. For example, a PD or BLK period can have no class. A completely empty period stays free. Keep each label within 120 characters and remove control characters.',
-        'Choose Save timetable to import directly. Preview lessons is optional. Use it to check a teacher’s week before you save. Saving uses your current choices and does not publish the timetable.'
+        'Choose Save timetable to import directly. Preview lessons is optional. Use it to check a teacher’s week before you save. Saving can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.'
       ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'Select at least one available weekday before saving.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
       'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
@@ -339,7 +339,7 @@ const roster = {
     chapter('stapler-review', 'Confirm, apply or recover a day plan', 'Approved planner and duty team', 'Roster › Shared STAPLER › Changes and History',
       'Confirmation records the agreed plan. Applying it changes the working Roster. The duty team publishes staff assignments separately.', [
         'Review each class, teacher and suspended period on the saved draft. Select Confirm plan and verify the version.',
-        'As the Admin or duty officer, open the date for editing. Compare Changes to Roster, check the proposed replacement and choose Apply to Roster. Recheck the date before confirming.',
+        'As the Admin or duty officer, open the date for editing. Compare Changes to Roster, check the proposed replacement and choose Apply to Roster. Recheck the date before confirming. Applying can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.',
         'Check Venues after applying a suspended timetable. A new lesson can displace a room booking. Inspect the resulting timetable and existing absences. Check availability and weekly R for newly added staff. Allocate relief and use Daily Notify when ready.',
         'To recover an earlier version, open History, review the version and choose Restore as draft. Check the result and confirm it again before any new application.'
       ], ['A started or published day, existing assignments or outstanding peer work can prevent application. Read the warning before changing any records.', 'Restoring a draft leaves the operational timetable in place.']),

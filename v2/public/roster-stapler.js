@@ -534,6 +534,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
       '? Existing absences stay. Staff publication stays separate.'),
       el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
+    d.add(el('p','Applying can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
     d.submit('Apply to Roster',()=>{
       if (busy || !mine()) throw Error('Refresh the plan and check this date again.');
       if (live()) call('apply');

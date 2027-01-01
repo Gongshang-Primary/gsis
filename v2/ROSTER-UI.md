@@ -80,3 +80,7 @@ From 512 reports, the next successful write moves the inline absence list into i
 Before reverting to an older Worker, freeze writes and take a verified backup. Include the manifest, report rows, private link state, timetable snapshots, saved timetable metadata and parts, shared plans and version chunks, sponsor decisions, aliases, application records, original daily reports, settings, activity records, visible predecessors, duty origins, notification jobs, receipts and audits. In a storage transaction use `restoreInlineReports(sql)` from `server/suite-roster-storage.mjs`. It reconstructs and rereads the ordered list before clearing the separate rows. Check the restored count and IDs. On any failure, abort the transaction and keep the current reader. Running the old reader first could hide saved reports.
 
 Keep production routing unchanged until workflow, migration, performance and authority checks pass. Roll back the code without dropping acknowledgement data, publication rules, delivery receipts or audit records. Reconcile any accepted changes before moving write authority.
+
+### Timetable and venue conflicts
+
+Show a warning immediately before Save timetable, Add timetable days and Apply to Roster. A new conflict can cancel a confirmed venue booking that has not ended, even before relief publication. Preview remains optional. The warning requires no extra request or confirmation.

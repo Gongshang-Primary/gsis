@@ -106,6 +106,7 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
   from.onchange=()=>{ if (through.value<from.value) through.value=from.value; draw(true); };
   through.onchange=week.onchange=()=>draw(false);
   draw(true);
+  dialog.add(el('p','Saving can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
   dialog.submit('Add timetable days',async()=>{
     if (!agree.checked || !selection().length) throw Error('Review the included days first.');
     if (ctx.revision!==revision || (ctx.quotaInputs?.revision ?? null)!==deployRevision)

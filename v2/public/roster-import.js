@@ -700,7 +700,7 @@ export function importRoster(ctx, date, render) {
       } catch (error) {
         dialog.error.textContent = error.message;
       }
-    }), el('p', 'Preview is optional. Set availability and weekly R before allocating relief. This import does not publish.', 'hint'));
+    }), el('p', 'Preview is optional. Set availability and weekly R before allocating relief.', 'hint'));
   }
   function prepareImport() {
     requireThat(modelForDates && selectedStaff, 'Choose a Teachers Summary file and resolve any lesson clashes.');
@@ -764,6 +764,7 @@ export function importRoster(ctx, date, render) {
       dialog.error.textContent = error.message;
     }
   };
+  dialog.add(el('p','Saving can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
   dialog.submit('Save timetable', async () => {
     requireThat(ctx.revision === revision, 'Roster changed. Refresh and review the timetable again.');
     requireThat((ctx.quotaInputs?.revision ?? null) === deployRevision,
