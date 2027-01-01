@@ -147,27 +147,31 @@ test('real Classic file controls export a single date and recover reviewed local
   assert.deepEqual(restorePlan(payload,data).lessons,rows);
   assert.deepEqual(await page.evaluate(()=>state.edits),[]);
   await page.evaluate(()=>window.reset());
+  // A closed dialog remains in the DOM until its close event is delivered.
+  const upload=page.getByRole('dialog',{name:'Import JSON',exact:true});
   const choose=async source=>{
     await run('importOffline');
-    await page.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',buffer:source});
+    await upload.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',buffer:source});
   };
-  const button=page.getByRole('button',{name:'Replace draft'});
-  const accept=page.getByRole('checkbox',{name:/Replace my current draft/});
+  const button=upload.getByRole('button',{name:'Replace draft'});
+  const accept=upload.getByRole('checkbox',{name:/Replace my current draft/});
   await choose(Buffer.from(JSON.stringify({...payload,date:'2099-01-06'})));
   await page.getByRole('alert').filter({hasText:/date/i}).waitFor();
   assert.equal(await button.isDisabled(),true);
-  await page.getByRole('button',{name:'Cancel'}).click();
+  await upload.getByRole('button',{name:'Cancel'}).click();
+  await upload.waitFor({state:'hidden'});
   await choose(bytes);
-  await page.getByText('Review incoming lessons').waitFor();
+  await upload.getByText('Review incoming lessons').waitFor();
   assert.equal(await button.isDisabled(),true);
   await accept.check();
   await page.evaluate(()=>state.loadTicket++);
   await button.click();
   await page.getByText(/plan is no longer current/).waitFor();
   assert.deepEqual(await page.evaluate(()=>state.edits),[]);
-  await page.getByRole('button',{name:'Cancel'}).click();
+  await upload.getByRole('button',{name:'Cancel'}).click();
+  await upload.waitFor({state:'hidden'});
   await choose(bytes);
-  await page.getByText('Review incoming lessons').waitFor();
+  await upload.getByText('Review incoming lessons').waitFor();
   await accept.check();
   await button.click();
   assert.deepEqual(await page.evaluate(()=>state.edits),[true]);
