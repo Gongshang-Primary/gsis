@@ -218,6 +218,7 @@ export async function showWeeks(host,days,starts) {
   const teacher=el('select'), week=el('select');
   for (const [label,select] of [['Teacher',teacher],['Week beginning',week]]) {
     const field=el('label',label);
+    select.setAttribute('aria-label',label);
     field.append(select);
     tools.append(field);
   }

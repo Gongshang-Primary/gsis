@@ -50,9 +50,9 @@ export const pictures = {
       [45.6,21,9,14,'Daily dates shows individual assignments.'])
   ],
   'roster/absence': [
-    pic('roster-absence','Absence periods from P0 to P16 and the Save absence button','Include free periods when you will be away. An absence report does not assign a relief teacher.',
+    pic('roster-absence','Absence periods from P0 to P16 and the Save absence button','This earlier form shows the period choices. Include free periods when you will be away.',
       [1,16,76,30,'Select the affected periods. Check the start times.'],
-      [1,77,10,14,'Save absence records the report. Check that it appears in your list.'])
+      [1,77,10,14,'In the current form, review your choices before submitting. Check for a receipt.'])
   ],
   'roster/assign': [
     pic('roster-assign','Assign Relief actions above the absence table','Review the date and any existing manual decisions before running the allocator.',

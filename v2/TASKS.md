@@ -339,3 +339,13 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 
 SRC254 to SRC258 • Roster V2 review candidate
 Shared STAPLER date list and blank plans, Manage school-wide absences, saved baseline catalogue, lesson clash cards and weekly timetable. Verify manager and teacher access, export and phone layouts before release. Pruning preserves files. Validity edits leave operational days intact. Legacy reset history and advanced editing remain open. Roll back the client and service together and retain catalogue metadata.
+
+## Roster review candidate · SRC 259 to 269
+
+Report Absence uses the start and end date fields. The month grid has been removed. Managers can report multiple teachers in one submission. Instructions are optional and grouped by consecutive matching lessons. Own arrangements selects a period, then a colleague in that column. Keep arrangements changes the form only. Duty confirmation prepares eligible requests. A proposed class combination still needs an SMC decision. Check missing links and stale availability before live use.
+
+STAPLER lists suspension dates, revisions, access and editing state. Staff can seek an SMC sponsor for a date. The allocation guide distinguishes recorded manual edits from automatic results. The task icons preserve the existing layout. See [nested workflow inventory](ROSTER-WORKFLOWS.md).
+
+After 4 pm Singapore time, System Health checks the following calendar date. The historical Saturday outcome is not evidence of a failed weekday import. Look for the next active saved date.
+
+[PR 376](https://github.com/Gongshang-Primary/gsis/pull/376) is pending integration and live verification. Keep the existing official roster. Revert application and service together while retaining report and STAPLER records. No live test writes.

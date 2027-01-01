@@ -71,7 +71,8 @@ test('school account without Contacts or a timetable reports its own separate pe
   await open(page, 'reportAbsence', { role:'user' });
   await expect(page.getByLabel('School alias or @gsps.edu.sg email')).toHaveAttribute('readonly', '');
   for (const p of [1, 3]) await page.locator('[data-period="' + p + '"]').click();
-  await page.getByRole('button', { name:'Save absence' }).click();
+  await page.getByRole('button', { name:"I'm not available during the above selected periods" }).click();
+  await page.getByRole('button', { name:'Submit absence' }).click();
   expect(await page.evaluate(() => window.saved)).toEqual({ absenceEntry:{ alias:'office', date, periods:[1,3] } });
 });
 

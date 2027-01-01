@@ -1,0 +1,87 @@
+.ops-report-page form[data-absence-form] {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+  padding:22px;
+  background:#fff;
+  color:#142e4d;
+  border:1px solid #d8e2ed;
+  border-radius:10px;
+}
+.ops-report-page [data-absence-form] .ops-form-top {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));
+  align-items:start;
+  gap:14px;
+}
+.ops-report-page [data-absence-form] .ops-form-top > [data-absence-teacher] { max-width:none; }
+.ops-report-page [data-absence-form] label:not([hidden]) { display:grid; gap:6px; min-width:0; font-weight:600; }
+.ops-report-page [data-absence-form] label[hidden] { display:none; }
+.ops-report-page [data-absence-form] :is(input:not([type=checkbox]), select) {
+  min-width:0;
+  width:100%;
+  max-width:100%;
+  box-sizing:border-box;
+  min-height:44px;
+  padding:8px 10px;
+  border:1px solid #a7bdd5;
+  border-radius:6px;
+  font-size:1rem;
+  font-weight:400;
+}
+.ops-report-page [data-absence-form] .hint { font-weight:400; overflow-wrap:anywhere; }
+.ops-report-page [data-absence-form] > label { width:min(100%,18rem); }
+.ops-report-page [data-absence-form] hr { margin:0; width:100%; border:none; border-top:1px solid #d8e2ed; }
+.report-teacher-picker { position:relative; }
+.ops-report-page [data-absence-form] .report-teacher-picker input:not([type=checkbox]) { padding-right:90px; }
+.report-teacher-actions { display:flex; position:absolute; right:1px; top:calc(1lh + 7px); }
+.ops-report-page .report-teacher-actions button {
+  display:grid;
+  place-items:center;
+  width:42px;
+  height:42px;
+  min-height:42px;
+  padding:0;
+  border:none;
+  background:transparent;
+  font-size:1.25rem;
+  color:#184f82;
+}
+.ops-report-page .report-teacher-actions button:hover { background:#eaf4ff; }
+.report-reason { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+.report-reason > label { width:min(100%,20rem); }
+.report-reason .ops-actions { flex-wrap:wrap; margin:0; }
+.ops-report-page [data-absence-form] .ops-periods { display:flex; flex-wrap:wrap; gap:5px; }
+.ops-report-page [data-absence-form] .ops-period {
+  flex:0 0 66px;
+  min-width:66px;
+  min-height:92px;
+  padding:6px 2px;
+  border-radius:6px;
+  line-height:1.25;
+}
+.ops-report-page [data-absence-form] .ops-period span { font-weight:700; font-size:1rem; }
+.ops-report-page [data-absence-form] .ops-period small { font-size:0.9rem; line-height:1.45; }
+.ops-report-page [data-absence-form] :is(.ops-period.selected,button.primary) {
+  color:#fff;
+  background:#0869c4;
+  border-color:#0869c4;
+}
+.ops-report-page [data-absence-form] button.primary { white-space:normal; min-height:44px; }
+.ops-report-page [data-absence-form] .report-info {
+  padding:12px 14px;
+  background:#eaf4ff;
+  color:#183f6a;
+  border-left:4px solid #0869c4;
+  border-radius:5px;
+  margin:0;
+}
+.ops-report-page [data-absence-form] > .ops-actions:empty { display:none; }
+@media (max-width:800px) {
+  .ops-report-page form[data-absence-form] { padding:12px; }
+  .ops-report-page [data-absence-form] .ops-form-top { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ops-report-page [data-absence-form] [data-absence-teacher] { grid-column:1/-1; }
+}
+@media (max-width:420px) {
+  .ops-report-page [data-absence-form] .ops-form-top { grid-template-columns:minmax(0,1fr); }
+}

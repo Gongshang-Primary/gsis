@@ -39,7 +39,7 @@ function fixture(t, legacy = false) {
     edit(data);
     return suite.run('roster', 'save', user, { revision, expectedActor: user.email, data });
   };
-  return { state, save };
+  return { state, save, sql };
 }
 
 function auto(data, mode = 'auto') {
@@ -145,4 +145,47 @@ test('Legacy logs disclose missing evidence and fabricated winners or private re
   }), /without email/);
   save(smc, publish);
   assert.deepEqual(state().allocationLogs[1], legacy);
+});
+
+test('Duty name comes from the unique contact at edit time, separate from publication', t=>{
+  const {sql,state,save}=fixture(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','duty',JSON.stringify({
+    directoryName:'Alex Tan',email:smc.email.toUpperCase(),mobile:'91234567'}));
+  save(smc,auto);
+  save(smc,reassign);
+  sql.exec('UPDATE contact_profiles SET data=?',JSON.stringify({directoryName:'New person',email:smc.email}));
+  assert.deepEqual(state().allocationLogs,[]);
+  save(admin,publish);
+  const {text}=state().allocationLogs[0];
+  assert.match(text,/Manual override by Alex Tan \(SMC duty\) \| revision 2/);
+  assert.match(text,/Published by admin/);
+  assert.doesNotMatch(text,/New person|@|91234567|forged actor|Personal note/);
+});
+
+test('Ambiguous contacts retain account evidence without guessing a name', t=>{
+  const {sql,state,save}=fixture(t);
+  for (const name of ['Person One','Person Two'])
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',name,JSON.stringify({directoryName:name,email:smc.email}));
+  save(smc,auto);
+  save(smc,reassign);
+  save(admin,publish);
+  const {text}=state().allocationLogs[0];
+  assert.match(text,/Manual override by duty\.smc/);
+  assert.doesNotMatch(text,/Person One|Person Two|SMC duty/);
+});
+
+test('Prompt follows configured layer and preference order without copying user records', async()=>{
+  const {allocationPrompt}=await import('../public/roster-tools.js');
+  const day=emptyDay(date);
+  day.policy.layers[0].preferences=['levelMatch','rotation'];
+  day.policy.layers[0].maxRelief=7;
+  day.policy.noReliefSubjects=[{value:'SCI*',type:'wildcard'}];
+  day.policy.private='never include';
+  const text=allocationPrompt(day.policy);
+  assert.match(text,/1\. Daily ad hoc.*7 relief.*level match.*rotation/i);
+  assert.match(text,/SCI\*/);
+  assert.match(text,/manual/i);
+  assert.match(text,/peer/i);
+  assert.match(text,/missing evidence/i);
+  assert.doesNotMatch(text,/never include|@gsps|Teacher A/);
 });

@@ -1,0 +1,59 @@
+.ops-report-page section.report-review {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:14px;
+  margin-block:16px;
+  padding:22px;
+  color:#142e4d;
+  background:white;
+  border:1px solid #d8e2ed;
+  border-radius:10px;
+  overflow-wrap:anywhere;
+}
+.report-review :is(h3,p) { margin:0; }
+.report-review :is(p,div):empty { display:none; }
+.report-review .review-tools { display:flex; flex-wrap:wrap; align-items:end; gap:10px 14px; }
+.report-review .review-tools h3 { margin:0 auto 0 0; align-self:center; }
+.report-review label { display:grid; gap:6px; min-width:0; font-weight:600; }
+.report-review .review-tools :is(select,button) { min-height:44px; max-width:100%; }
+.report-review .review-tools [hidden] { display:none; }
+.report-review .review-tools label { max-width:100%; }
+.report-review .review-tools select { min-width:0; width:100%; }
+.report-review .review-table { overflow-x:auto; }
+.report-review .review-table table { width:100%; table-layout:fixed; border-collapse:collapse; }
+.report-review .review-table :is(th,td) {
+  padding:10px;
+  border:1px solid #cbd9e7;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:left;
+  vertical-align:top;
+}
+.report-review .review-table thead th { background:#255f89; color:white; }
+.report-review .review-table th:first-child { width:8rem; }
+.report-review .review-table thead th:nth-child(2) { width:26%; }
+.report-review .review-table tbody th { background:#eef5fb; color:#142e4d; }
+.report-review .review-table small { display:block; font-weight:400; line-height:1.45; }
+.ops-report-page .report-review textarea {
+  display:block;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  box-sizing:border-box;
+  border:1px solid #a7bdd5;
+  border-radius:6px;
+  padding:8px;
+  resize:vertical;
+  font:inherit;
+  font-weight:400;
+}
+.report-review .review-summary { color:#185681; }
+.report-review > button.primary { justify-self:start; min-height:44px; background:#0869c4; color:white; }
+@media (max-width:620px) {
+  .ops-report-page section.report-review { padding:12px; }
+  .report-review .review-tools h3 { width:100%; }
+  .report-review .review-table :is(th,td) { padding:5px; font-size:0.875rem; }
+  .report-review .review-table th:first-child { width:4rem; }
+  .report-review .review-table thead th:nth-child(2) { width:28%; }
+  .ops-report-page .report-review textarea { padding:5px; font-size:1rem; }
+}

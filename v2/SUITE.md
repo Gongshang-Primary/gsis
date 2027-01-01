@@ -58,13 +58,19 @@ Configure REIGN_FOLDER_ID on the V2 Worker. The browser requests drive.file. If 
 
 ## Roster absence calendar
 
-Open **Report Absence** on the Roster home page and choose a date. Check the school alias and dates. Select the affected periods or all periods and save. A saved report has a receipt. If the reply is lost, choose **Retry same report**. A conflict needs a fresh review. Use **Manage my absences** to edit or cancel your own entries. **Manage school-wide absences** shows the records you can manage for a selected date or range. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
+Open **Report Absence** on Roster Home. Check the school account or search for the teacher if authorised. Choose the dates, whether relief is needed and the reason. Select the affected periods. Lesson instructions are optional. Review each lesson and use one note for consecutive periods of the same lesson. Use the general note for the whole report.
+
+In **Own arrangements**, select a period and choose an available colleague in its column. Filter by part of a name or refresh the list. Repeat for each period. **Keep arrangements** returns to the draft without sending anything. Review the details before submitting the report.
+
+A saved report has a receipt. If the reply is lost, choose **Retry same report**. A conflict needs a fresh review. Use **Manage my absences** to edit or cancel your own entries. **Manage school-wide absences** shows the records you can manage for a selected date or range. Administrators and Power Users can enter another school alias or full school email. An SMC officer can do so on duty dates only. Others can see and manage only their own entries. The calendar validates the school domain without a staff directory lookup. Check spelling before saving.
 
 The calendar works without a Deploy publication, staff list or timetable. It leaves relief, Google Calendar and GSiS Calendar unchanged. An administrator can flag an absence type as **Leave School Early**. With dispatch and that category enabled, a first report queues an information notice for duty SMC even without a timetable. Confirmation, edits and cancellation send no additional notice. Check delivery separately. **Relief periods** holds separate manual cover inputs, including previous period entries. Recording, editing or cancelling a calendar entry leaves existing cover unchanged. Review the cover separately. For a period report, the duty officer or administrator can confirm timetable cover after checking the staff match and eligible periods. Shortening confirmed cover requires a separate review.
 
 **Download STAPLER** offers two independent offline planners. See [offline instructions](offline/README.md) for starting blank and comparing a baseline without saving a link.
 
 ## Roster acceptance checks
+
+SRC 259 and 260 are in development and unverified. Test both relief choices. Check that interrupted lessons have separate notes. Verify that reviewing, filtering and keeping arrangements create no report, peer request or notification. Use a synthetic account and mocked delivery for any submission checks.
 
 Use a test school and synthetic identities. The [page review](ROSTER-UI.md) records development scope and outstanding live checks.
 

@@ -236,49 +236,74 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const header=el('div',null,'toolbar'), controls=el('div',null,'toolbar');
   const refresh=button('Refresh dates',load), notice=el('p',null,'hint'), list=el('div');
   notice.setAttribute('role','status');
-  header.append(el('h2','Suspended Timetable Advance PlannER'),refresh);
+  header.append(el('h2','Suspended Timetable Advance PLannER'),refresh);
   const label=el('label','Suspension date'), input=el('input');
   Object.assign(input,{type:'date',required:true,min:'2000-01-01',max:'2099-12-31',value:date});
   label.append(input);
   const choose=mode=>{ if (input.reportValidity()) openPlan(input.value,mode); };
-  controls.append(label,button('Add new suspension date',()=>choose('add'),'primary'),
-    button('Create blank standalone plan',()=>choose('blank')));
+  const add=button('Add new suspension date',()=>choose('add'),'primary');
+  const blank=button('Create blank standalone plan',()=>choose('blank'));
+  const seek=button('Seek SMC sponsor',()=>choose('sponsor'),'primary');
+  const guidance=el('span',null,'hint');
+  controls.append(label,add,blank,seek,guidance);
   page.append(header,el('p','Open a date to review its plan or request planning access. Confirm a saved plan before applying it to Roster.'),
     controls,el('h3','Suspension dates'),notice,list);
   ui.tools.after(page);
-  let active=true;
+  let active=true, freshness;
   const actor=ctx.user.email;
   const live=()=>active && page.isConnected && ctx.user.email===actor;
   const format=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',weekday:'short',day:'numeric',month:'short',year:'numeric'});
   async function load() {
     if (!live() || refresh.disabled) return;
     refresh.disabled=controls.inert=true;
+    add.hidden=blank.hidden=seek.hidden=true;
+    input.oninput=null;
+    guidance.textContent='';
+    clearTimeout(freshness);
     list.replaceChildren();
     notice.textContent='Loading suspension dates…';
     try {
-      const {dates}=await ctx.stapler({date,action:'dates'});
+      const {dates,today,managedDates=[]}=await ctx.stapler({date,action:'dates'});
       if (!live()) return;
       if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
-      notice.textContent=dates.length ? dates.length+' visible '+(dates.length===1?'date':'dates') :
-        'No suspension dates are available to you yet. Choose a date above to get started.';
-      if (!dates.length) return;
-      const body=table(list,['Date','Saved plan','Confirmation','Access','Editing'],'Suspension dates');
+      const byDate=new Map(dates.map(row=>[row.date,row]));
+      input.oninput=()=>{
+        const day=input.value, current=byDate.get(day);
+        const manage=ctx.user.role==='admin' || managedDates.includes(day);
+        const upcoming=day>=today;
+        add.hidden=blank.hidden=!manage || !upcoming;
+        seek.hidden=!upcoming || manage || !!current;
+        guidance.textContent=!day ? 'Choose a date.' : current && (!upcoming || !manage) ?
+          'See this date in the table below.' : !upcoming ? 'Past dates are view only.' : '';
+      };
+      input.oninput();
+      notice.textContent='Dates checked just now.';
+      const checked=time(Date.now());
+      freshness=setTimeout(()=>{ if (live()) notice.textContent='Dates checked '+checked+'.'; },60000);
+      if (!dates.length) {
+        list.append(el('p','No suspension dates are available to you yet. Choose a date above to get started.'));
+        return;
+      }
+      const body=table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
       for (const row of dates) {
-        const tr=body.insertRow();
+        const tr=body.insertRow(), past=row.date<today, pending=row.requestStatus==='pending';
         const day=el('time',format.format(new Date(row.date)));
         day.dateTime=row.date;
-        tr.insertCell().append(day);
-        tr.insertCell().textContent=row.version ? 'Version '+row.version : row.initialised ? 'Started' :
-          row.operational ? 'Suspended lessons' : 'No saved version';
+        const cell=tr.insertCell();
+        cell.append(day);
+        if (row.name) cell.append(el('br'),el('strong',row.name));
+        tr.insertCell().textContent=pending ? '—' : row.version ? 'Revision '+row.version :
+          row.initialised ? 'Started' : row.operational ? 'Suspended lessons' : 'No saved plan';
         const confirmation=[];
-        if (row.version && row.version!==row.confirmedVersion) confirmation.push('Draft');
-        if (row.confirmedVersion) confirmation.push('Confirmed v'+row.confirmedVersion);
-        if (row.appliedVersion) confirmation.push('Applied v'+row.appliedVersion);
-        tr.insertCell().textContent=confirmation.join(' · ') || 'Not confirmed';
-        const access=row.requestStatus==='pending' ? 'Access requested' : row.canApply ? 'Manage' :
-          row.canEdit ? 'Edit' : 'View only';
+        if (row.confirmedVersion) confirmation.push('Confirmed · revision '+row.confirmedVersion);
+        if (row.appliedVersion) confirmation.push('Applied · revision '+row.appliedVersion);
+        tr.insertCell().textContent=pending ? '—' : confirmation.join(' · ') || 'Not confirmed';
+        const access=past ? 'Past date' : pending ? 'Access requested' : row.canEdit ? 'Planning available' : 'View only';
         tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
-        tr.insertCell().append(button('Open plan',()=>openPlan(row.date,'open')));
+        tr.insertCell().textContent=pending ? '—' : row.editing ? 'In use' : 'Available';
+        const actions=tr.insertCell();
+        actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
+        if (past || row.appliedVersion) actions.append(el('p','Published history must stay on its original date.','hint'));
       }
     } catch(error) {
       if (!live()) return;
@@ -290,7 +315,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   }
   ctx.status('Shared STAPLER · Suspension dates');
   load();
-  return ()=>{active=false;};
+  return ()=>{active=false;clearTimeout(freshness);};
 }
 
 export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
@@ -407,7 +432,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   // Every saved or confirmed version must be acknowledged by the server.
   async function call(action,extra={}) {
     if (!live() || busy) return;
-    const locked = ['save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
+    const locked = ['rename','save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
     if (locked && !mine()) return lostLock();
     busy = true;
     host.inert = true;
@@ -440,6 +465,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       if (action === 'decide' && !result.requests?.some(r=>r.id === extra.id &&
           r.status === ({approve:'approved',reject:'rejected',revoke:'revoked'})[extra.decision]))
         throw Error('Decision not verified.');
+      if (action === 'rename' && result.name !== extra.name) throw Error('Name not verified.');
       accept(result,action);
       if (action === 'validate') {
         checked = result.preview;
@@ -451,7 +477,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         save:'Saved draft · Version '+state.version, confirm:'Confirmed · Version '+state.version,
         revert:'Restored as draft · Version '+state.version,
         validate:'Preview checked. Review the changes before saving.',
-        request:'Request submitted. Refresh to check the decision.',
+        rename:'Plan name saved.',request:'Request submitted. Refresh to check the decision.',
         decide:'Access updated.',release:'Editing finished.',
       };
       tell(messages[action] || '');
@@ -540,10 +566,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     if (confirmedVersion) meta.push('Confirmed v'+confirmedVersion);
     if (appliedVersion) meta.push('Applied v'+appliedVersion);
     if (changed()) meta.push('Unsaved edits');
+    if (state.name) meta.unshift(state.name);
     tools.prepend(el('strong',meta.join(' · ')));
     access(host,state,ctx.user,call,ask);
     if (state.blocked && state.canApply) host.append(el('p',state.blocked,'ops-warning'));
-    if (!state.canEdit) {
+    if (state.canViewPast) tools.prepend(el('span','Past date · View only'));
+    else if (!state.canEdit) {
       if (!state.lessons?.length || state.confirmedVersion !== version) {
         if (state.requests.some(r=>r.status==='approved' && r.email===actor))
           host.append(el('p','Ask the duty officer to start this date, then refresh the plan.'));
@@ -597,6 +625,17 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         control.disabled = !from.length;
         return control;
       };
+      if (state.canApply) actions.append(button('Rename',()=>{
+        const d=dialog('Rename plan'), previousName=state.name || '';
+        const input=d.field('Plan name',previousName);
+        input.required=true;
+        input.maxLength=100;
+        d.submit('Save name',()=>{
+          if (!input.value.trim()) throw Error('Enter a plan name.');
+          return call('rename',{...guarded(),previousName,name:input.value.trim()});
+        });
+        d.show();
+      }));
       actions.append(button('Add lesson',()=>editCard()),step('Undo',undo,redo),step('Redo',redo,undo));
       if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
@@ -616,6 +655,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const tabs = el('div',null,'subnav');
     const choices = ['Teachers','Classes'];
     if (state.canEdit && state.initialised) choices.push('Changes','History');
+    else if (state.canViewPast && state.initialised) choices.push('History');
     if (!choices.includes(view.tab)) view.tab = 'Teachers';
     for (const tab of choices) {
       const b = button(tab,()=>{

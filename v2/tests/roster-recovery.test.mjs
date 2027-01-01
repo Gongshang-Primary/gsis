@@ -198,6 +198,7 @@ for (const [name,query,step] of [
   ['changed saved teacher count',"UPDATE roster_baseline_versions SET teachers=3",'baseline and STAPLER'],
   ['invalid saved validity',"UPDATE roster_baseline_versions SET finish='2000-01-01'",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
+  ['unlinked STAPLER name',"INSERT INTO stapler_names VALUES('2080-12-25','Trial','admin',1)",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
   ['STAPLER drift',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].subject','Changed') WHERE version=2",'baseline and STAPLER'],

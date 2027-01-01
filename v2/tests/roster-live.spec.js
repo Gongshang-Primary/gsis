@@ -23,7 +23,8 @@ test('Two real Roster tabs receive a private update and keep an open form intact
     const tile=(page,n)=>page.locator('[data-period="'+n+'"]');
     await tile(writer,2).click();
     const update=reader.waitForResponse(r=>r.url().endsWith('/roster/api/updates'),{timeout:12000});
-    await writer.getByRole('button',{name:'Save absence',exact:true}).click();
+    await writer.getByRole('button',{name:"I'm not available during the above selected periods",exact:true}).click();
+    await writer.getByRole('button',{name:'Submit absence',exact:true}).click();
     const response=await update;
     expect(response.ok()).toBeTruthy();
     const state=await response.json();
@@ -33,7 +34,8 @@ test('Two real Roster tabs receive a private update and keep an open form intact
     await reader.goto(url+'#Report');
     await tile(reader,5).click();
     await tile(writer,4).click();
-    await writer.getByRole('button',{name:'Save absence',exact:true}).click();
+    await writer.getByRole('button',{name:"I'm not available during the above selected periods",exact:true}).click();
+    await writer.getByRole('button',{name:'Submit absence',exact:true}).click();
     await expect(reader.locator('#status')).toContainText('Refresh after editing',{timeout:10000});
     await expect(tile(reader,5)).toHaveAttribute('aria-pressed','true');
     await expect(tile(reader,4)).toHaveAttribute('aria-pressed','false');
@@ -81,7 +83,8 @@ test('A lost response can be checked after reload without saving report details 
   const path='/v2/roster/?date=2099-08-17#Report';
   await page.goto(path);
   await page.locator('[data-period="2"]').click();
-  await page.getByRole('button',{name:'Save absence',exact:true}).click();
+  await page.getByRole('button',{name:"I'm not available during the above selected periods",exact:true}).click();
+  await page.getByRole('button',{name:'Submit absence',exact:true}).click();
   await expect(page.getByRole('button',{name:'Retry same report'})).toBeVisible();
   expect(requests).toBe(2);
   expect(revision).toBeTruthy();

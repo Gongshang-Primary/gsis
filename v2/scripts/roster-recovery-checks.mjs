@@ -133,6 +133,11 @@ function plans(table,data) {
   const versions = table('stapler_versions','day,version');
   const records = chunks(table('stapler_chunks','day,version,seq'),r=>byDay(r.day,r.version));
   check(records.size===versions.length);
+  const savedDays=new Set(versions.map(r=>r.day));
+  for(const row of table('stapler_names')) {
+    check(savedDays.has(row.day) && text(row.name) && row.name.length<=100 &&
+      text(row.actor) && Number.isSafeInteger(row.at));
+  }
   const confirmed = new Map();
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);

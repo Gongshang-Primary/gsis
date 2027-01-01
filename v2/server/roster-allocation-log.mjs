@@ -1,5 +1,6 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
+import { contacts } from './wa-directory.mjs';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
     date TEXT, demand TEXT, revision INTEGER, detail TEXT, PRIMARY KEY(date,demand,revision))`);
@@ -20,7 +21,19 @@ const line = (r) =>
   ['P' + r.period, r.className, r.subject, r.venue, r.cover || 'Unfilled', r.origin]
     .filter(Boolean).map(clean).join(' | ');
 
-function captureEdits(sql, before, data, actor, revision, command) {
+function captureEdits(sql, before, data, actor, revision, command, email, stamp) {
+  let editor;
+  function editorFor(date) {
+    // Snapshot at the time of the change. A later publication may have a
+    // different duty team, directory or publisher.
+    if (editor === undefined) {
+      const found = contacts(sql).filter(p => p.email?.trim().toLowerCase() === email);
+      const name = found.length === 1 && found[0].name?.trim();
+      editor = name && !/[@|\x00-\x1f]|(?:\d[ -]?){8}/.test(name) ? name : '';
+    }
+    if (!editor) return actor;
+    return editor + (before.onDuty?.[date]?.includes(email) ? ' (SMC duty)' : '') + stamp;
+  }
   const peer = Object.hasOwn(command, 'lessonAction');
   const clear = command.overrideClear;
   const auto = data.runs?.[before.runs?.length || 0];
@@ -38,7 +51,7 @@ function captureEdits(sql, before, data, actor, revision, command) {
       const from = cover(old, a) + (a ? ' (' + a.origin + ')' : '');
       const to = cover(day, b) + (b ? ' (' + b.origin + ')' : '');
       const reason = clean(!b && clear?.date === date && clear.demandId === id ? clear.reason : b?.overrideReason).trim();
-      const text = action + ' by ' + actor + ' | ' + from + ' → ' + to +
+      const text = action + ' by ' + (peer ? actor : editorFor(date)) + ' | ' + from + ' → ' + to +
         (peer ? '' : ' | Reason: ' + (reason || 'not recorded'));
       sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', date, id, revision,
         JSON.stringify({ runCount: data.runs?.length || 0, text }));
@@ -100,9 +113,10 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     markVisible(sql, data, current);
   }
   const at = new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
-  const actor = user.email.split('@')[0] + ' | revision ' + revision + ' | ' + at + ' SGT';
+  const stamp = ' | revision ' + revision + ' | ' + at + ' SGT';
+  const actor = user.email.split('@')[0] + stamp;
   const release = Object.hasOwn(command, 'releaseAbsence');
-  if (!release) captureEdits(sql, before, data, actor, revision, command);
+  if (!release) captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
   if (record) {
     markVisible(sql, before, prior.get(record.date));
     let decisions;

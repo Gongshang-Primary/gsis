@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg">
-<symbol id="absence-report" viewBox="0 0 64 64" fill="none" stroke="#c33d4b" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><rect x="12" y="15" width="40" height="39" rx="2"/><path d="M12 25h40M22 9v13M42 9v13M32 32v15M25 40h14"/></symbol>
-<symbol id="absence-manage" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><rect x="13" y="10" width="38" height="45" rx="2"/><path d="M23 7v7h18V7M23 26h18M23 36h18M23 46h10"/></symbol>
+<symbol id="absence-report" viewBox="0 0 64 64" fill="none" stroke="#c33d4b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><rect x="12" y="15" width="40" height="39" rx="2"/><path d="M12 25h40M22 9v13M42 9v13M32 32v15M25 40h14"/></symbol>
+<symbol id="absence-manage" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><rect x="13" y="10" width="38" height="45" rx="2"/><path d="M23 7v7h18V7M23 26h18M23 36h18M23 46h10"/></symbol>
 <symbol id="assign-relief" viewBox="0 0 64 64"><rect x="7" y="9" width="50" height="46" rx="6" fill="#e5f3e9" stroke="#207747" stroke-width="3"/><path d="M8 23h48M24 23v31M8 39h48" fill="none" stroke="#207747" stroke-width="3"/><path d="m31 32 5 5 12-12" fill="none" stroke="#207747" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="daily-notify" viewBox="0 0 64 64"><path d="M8 28 56 8 43 56 29 38 8 28Z" fill="#5cc4d4"/><path d="m29 38 27-30-21 35-6 12V38Z" fill="#258598"/><path d="m29 38 27-30" fill="none" stroke="#fff" stroke-width="2"/></symbol>
-<symbol id="absences-date" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><rect x="8" y="13" width="48" height="43" rx="2"/><path d="M8 23h48M20 7v13M44 7v13M19 34h5M31 34h5M43 34h3M19 45h5M31 45h5"/></symbol>
-<symbol id="relief-adhoc" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><circle cx="24" cy="19" r="9"/><path d="M7 51v-7c0-9 8-14 17-14 5 0 9 1 13 4M45 31v25M33 44h24"/></symbol>
+<symbol id="absences-date" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="13" width="48" height="43" rx="2"/><path d="M8 23h48M20 7v13M44 7v13M19 34h5M31 34h5M43 34h3M19 45h5M31 45h5"/></symbol>
+<symbol id="relief-adhoc" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="19" r="9"/><path d="M7 51v-7c0-9 8-14 17-14 5 0 9 1 13 4M45 31v25M33 44h24"/></symbol>
 <symbol id="stapler" viewBox="0 0 64 64" fill="none" stroke="#99731c" stroke-width="4.5" stroke-linejoin="round"><path d="M9 42h44l4 10H9zM10 32 48 13l8 15-42 14z"/><path d="m16 31 32-15M13 47h35" stroke-linecap="round"/><path d="M14 40v-8"/></symbol>
 <symbol id="whatsapp-inbox" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M13 12h38v30H29L17 52V42h-4z" stroke="#1d526f" stroke-width="4"/><path d="M23 24h18M23 32h12" stroke="#26835e" stroke-width="4"/></symbol>
-<symbol id="availability" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round">
+<symbol id="availability" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
   <path d="M8 23v33h37"/>
   <rect x="18" y="12" width="38" height="34" rx="2"/>
   <path d="M18 20h38M26 7v10M48 7v10"/>
   <path d="M18 14h38v5H18z" fill="#12698a" stroke="none"/>
   <path d="m29 33 6 6 12-12"/>
 </symbol>
-<symbol id="timetable" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round">
+<symbol id="timetable" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
   <path d="M8 23v33h37"/>
   <rect x="18" y="12" width="38" height="34" rx="2"/>
   <path d="M18 20h38M26 7v10M48 7v10"/>
@@ -22,24 +22,39 @@
 </symbol>
 <symbol id="daily-employment" viewBox="0 0 64 64" fill="none" stroke="#174963" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M16 8h25l10 10v38H13V8h3Zm25 0v12h10M22 30h20M22 39h20M22 48h12"/><path d="M22 15h9"/></symbol>
 <symbol id="statistics" viewBox="0 0 64 64" fill="none" stroke="#174970" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10v44h46"/><path fill="#e8b33f" stroke="none" d="M19 34h8v15h-8zm14-12h8v27h-8zm14-10h8v37h-8z"/></symbol>
-<symbol id="baseline" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round">
+<symbol id="baseline" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round">
   <path d="M8 23v33h37"/>
   <rect x="18" y="12" width="38" height="34" rx="2"/>
   <path d="M18 20h38M26 7v10M48 7v10"/>
   <path d="M18 14h38v5H18z" fill="#12698a" stroke="none"/>
   <path d="M37 39V27m-7 7 7-7 7 7"/>
 </symbol>
-<symbol id="relief-duties" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><path d="M8 23v33h37"/><rect x="18" y="12" width="38" height="34" rx="2"/><path d="M18 21h38M26 7v10M48 7v10M27 33l6 6 13-12"/></symbol>
+<symbol id="relief-duties" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 23v33h37"/><rect x="18" y="12" width="38" height="34" rx="2"/><path d="M18 21h38M26 7v10M48 7v10M27 33l6 6 13-12"/></symbol>
 <symbol id="allocation-learning" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M32 16c-7-6-16-7-25-5v39c9-2 18-1 25 5 7-6 16-7 25-5V11c-9-2-18-1-25 5Zm0 0v39M14 22h10M14 30h10M14 38h10M40 22h10M40 30h10M40 38h10"/></symbol>
 <symbol id="smc-duty" viewBox="0 0 64 64" fill="none" stroke="#487487" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="22" cy="18" r="8"/><path d="M8 44v-6c0-10 28-10 28 0"/><circle cx="44" cy="43" r="14"/><path d="M44 35v9l6 3M13 52h12"/></symbol>
 <symbol id="system-config" viewBox="0 0 64 64" fill="none" stroke="#174963" stroke-width="3" stroke-linejoin="round"><path d="M27.993 11.386 L28.710 5.201 L35.290 5.201 L36.007 11.386 A21 21 0 0 1 43.743 14.590 L48.623 10.724 L53.276 15.377 L49.410 20.257 A21 21 0 0 1 52.614 27.993 L58.799 28.710 L58.799 35.290 L52.614 36.007 A21 21 0 0 1 49.410 43.743 L53.276 48.623 L48.623 53.276 L43.743 49.410 A21 21 0 0 1 36.007 52.614 L35.290 58.799 L28.710 58.799 L27.993 52.614 A21 21 0 0 1 20.257 49.410 L15.377 53.276 L10.724 48.623 L14.590 43.743 A21 21 0 0 1 11.386 36.007 L5.201 35.290 L5.201 28.710 L11.386 27.993 A21 21 0 0 1 14.590 20.257 L10.724 15.377 L15.377 10.724 L20.257 14.590 A21 21 0 0 1 27.993 11.386 Z"/><circle cx="32" cy="32" r="10"/></symbol>
-<symbol id="custom-notifications" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><path d="M8 23v33h37"/><rect x="18" y="12" width="38" height="34" rx="2"/><path d="M18 21h38M26 7v10M48 7v10M27 33l6 6 13-12"/></symbol>
-<symbol id="absence-types" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><path d="M24 16h31M24 32h31M24 48h31M8 16h3M8 32h3M8 48h3"/></symbol>
-<symbol id="records-prune" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="square" stroke-linejoin="round"><path d="M12 18h40M24 9h16v9M17 18l3 38h25l3-38M27 28v18M38 28v18"/></symbol>
+<symbol id="custom-notifications" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 23v33h37"/><rect x="18" y="12" width="38" height="34" rx="2"/><path d="M18 21h38M26 7v10M48 7v10M27 33l6 6 13-12"/></symbol>
+<symbol id="absence-types" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 16h31M24 32h31M24 48h31M8 16h3M8 32h3M8 48h3"/></symbol>
+<symbol id="records-prune" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18h40M24 9h16v9M17 18l3 38h25l3-38M27 28v18M38 28v18"/></symbol>
 <symbol id="whatsapp-readiness" viewBox="0 0 64 64" fill="none"><path d="M13 12h38v30H29L17 52V42h-4z" stroke="#1d526f" stroke-width="4" stroke-linejoin="round"/><path d="m24 27 6 6 12-13" stroke="#26835e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="recess-regression" viewBox="0 0 64 64" fill="none" stroke="#186680" stroke-width="4" stroke-linejoin="round">
   <rect x="6" y="8" width="52" height="31" rx="3" fill="#e4f3f6"/>
   <path d="M15 19h23M15 28h14M6 57a12 12 0 0 1 24 0M34 57a12 12 0 0 1 24 0"/>
   <circle cx="18" cy="40" r="7" fill="white"/><circle cx="46" cy="40" r="7" fill="white"/>
 </symbol>
+<symbol id="stapler-download" viewBox="0 0 64 64" fill="none" stroke="#99620b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 35V25L39 9l7 13-36 16M8 39h22v11H7zM47 31v23M37 44l10 10 10-10"/></symbol>
+<symbol id="workload" viewBox="0 0 64 64" fill="none" stroke="#7746ae" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M32 10v43M20 54h24M9 19l46-6M14 19L5 39h18l-9-20M50 14L41 34h18L50 14M5 39q9 14 18 0M41 34q9 14 18 0"/></symbol>
+<symbol id="staff" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M23 21a7 7 0 1 1-14 0 7 7 0 0 1 14 0M55 21a7 7 0 1 1-14 0 7 7 0 0 1 14 0M4 49v-4a12 12 0 0 1 24 0v4M36 49v-4a12 12 0 0 1 24 0v4"/></symbol>
+<symbol id="lesson-cover" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a7 7 0 1 1-14 0 7 7 0 0 1 14 0M55 32a7 7 0 1 1-14 0 7 7 0 0 1 14 0M5 41a11 11 0 0 1 22 0M37 54a11 11 0 0 1 22 0M31 12h17m-6-6 6 6-6 6M30 54H13l6-6M13 54l6 6"/></symbol>
+<symbol id="relief-calculator" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h40v52H12zM20 13h24v10H20zM21 34h1M32 34h1M43 34h1M21 44h1M32 44h1M43 44v7M21 52h11"/></symbol>
+<symbol id="relief-periods" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M56 32a24 24 0 1 1-48 0 24 24 0 0 1 48 0M32 17v15l10 6M32 8v4M32 52v4M8 32h4M52 32h4"/></symbol>
+<symbol id="requests" viewBox="0 0 64 64" fill="none" stroke="#7746ae" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9h50v35H30L16 55V44H7zM24 21a7 7 0 1 1 10 6l-3 2v2M31 37h1"/></symbol>
+<symbol id="allocation-log" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 56H9V7h39v14M18 18h20M18 28h10M57 42a14 14 0 1 1-28 0 14 14 0 1 1 28 0M43 34v9l7 4"/></symbol>
+<symbol id="opening-balances" viewBox="0 0 64 64" fill="none" stroke="#99620b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h52v39H6zM7 23h50M16 34h6M30 34h18M16 43h6M30 43h12"/></symbol>
+<symbol id="archive" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21v34h46V21M6 8h52v12H6zM24 31h16"/></symbol>
+<symbol id="health" viewBox="0 0 64 64" fill="none" stroke="#087c75" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h54v44H5zM10 33h11l6-14 9 27 6-13h12"/></symbol>
+<symbol id="class-view" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 27V6h50v21M23 35a6 6 0 1 1-12 0 6 6 0 0 1 12 0M53 35a6 6 0 1 1-12 0 6 6 0 0 1 12 0M5 56a12 10 0 0 1 24 0M35 56a12 10 0 0 1 24 0"/></symbol>
+<symbol id="edit-lessons" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 53H8V9h45v10M9 22h27M9 37h16M23 10v26M29 55l3-11 20-20 8 8-20 20-11 3zM47 29l8 8"/></symbol>
+<symbol id="whatsapp-settings" viewBox="0 0 64 64" fill="none" stroke="#087c75" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9h50v35H30L16 55V44H7zM15 20h6m8 0h18M15 33h17m8 0h7M29 20a4 4 0 1 1-8 0 4 4 0 1 1 8 0M40 33a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></symbol>
+<symbol id="whatsapp-dispatch" viewBox="0 0 64 64" fill="none" stroke="#087c75" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M24 48H6V12h47v14M8 15l21 16 20-16M31 45h26M47 35l10 10-10 10"/></symbol>
 </svg>

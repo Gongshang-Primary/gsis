@@ -50,19 +50,22 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
   await click(page, 'Select All');
   await expect(selected(page)).toHaveCount(17);
   await click(page, 'Clear periods');
-  await click(page, 'Save absence');
+  await click(page, "I'm not available during the above selected periods");
   await expect(page.getByRole('alert')).toHaveText('Select at least one period.');
   expect(writes).toHaveLength(0);
   for (const p of [16, 2, 0]) await tile(page, p).click();
-  await click(page, '2027-01-09 · 0 absences');
+  await expect(page.locator('.absence-month')).toHaveCount(0);
+  await page.getByLabel('Start date', { exact: true }).fill('2027-01-09');
   await expect(selected(page)).toHaveCount(3);
   await page.getByLabel('End date', { exact: true }).fill('2027-01-10');
   page.once('dialog', (dialog) => dialog.accept());
-  await click(page, 'Save absence');
+  await click(page, "I'm not available during the above selected periods");
+  expect(writes).toHaveLength(0);
+  await click(page, 'Submit absence');
   await expect(page.locator('tbody')).toContainText('P0, P2, P16');
   expect(writes).toEqual([{ alias: 'tan', date: '2027-01-09', until: '2027-01-10', periods: [0, 2, 16] }]);
   await tile(page, 2).click();
-  await click(page, 'Save absence');
+  await click(page, "I'm not available during the above selected periods");
   await expect(page.getByRole('alert')).toContainText('An absence already covers');
   expect(writes).toHaveLength(1);
   await click(page, 'Edit');
@@ -90,4 +93,24 @@ test('school entry uses period tiles and preserves historical clock entries', as
   await click(dialog, 'Save absence');
   await expect(page.locator('tbody')).toContainText('lim@gsps.edu.sg');
   expect(writes[1]).toEqual({ alias: 'lim', date: day, periods: Array.from({ length: 17 }, (_, p) => p) });
+});
+
+test('Report card shows the full school day and wraps the same periods on phones', async ({ page }) => {
+  await page.setViewportSize({width:1600,height:900});
+  const writes = await open(page);
+  const entry = page.locator('[data-absence-form]');
+  await expect(entry.getByText('8 Jan 2027 (Fri)',{exact:true})).toHaveCount(2);
+  await expect(entry.getByLabel('Is relief required?')).toHaveValue('Yes');
+  await expect(entry.getByLabel('Please specify')).toBeVisible();
+  const positions = () => entry.locator('[data-period]').evaluateAll(items =>
+    new Set(items.map(item=>item.offsetTop)).size);
+  expect(await positions()).toBe(1);
+  await tile(page,0).click();
+  await tile(page,16).click();
+  await expect(selected(page)).toHaveCount(2);
+  await page.setViewportSize({width:360,height:760});
+  expect(await positions()).toBeGreaterThan(1);
+  await expect(selected(page)).toHaveCount(2);
+  await expect(entry).toContainText('Unselected periods may be assigned for relief.');
+  expect(writes).toHaveLength(0);
 });
