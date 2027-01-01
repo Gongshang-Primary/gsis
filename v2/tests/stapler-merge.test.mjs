@@ -69,7 +69,7 @@ test('a changed cover identifies the correct displaced card in each version and 
   assert.match(values.original,/Alex P1 displaces 4A · Choir/);
   assert.match(values.draft,/Alex P1 displaces 4A · Basketball/);
   assert.match(values.latest,/Alex P1 displaces 4A · Dance/);
-  assert.throws(()=>choices(rows('other','Basketball')),/same label/);
+  assert.throws(()=>choices(rows('other','Ｂasketball')),/same label/);
 });
 
 test('same name teachers on different accounts cannot be chosen blindly',()=>{
@@ -79,4 +79,44 @@ test('same name teachers on different accounts cannot be chosen blindly',()=>{
   assert.throws(()=>mergeChoices(conflicts,base,local,online,names),/same label/);
   names.set('c','Casey');
   assert.deepEqual(mergeChoices(conflicts,base,local,online,names)[0].values,{original:'Alex',draft:'Bo',latest:'Casey'});
+});
+
+test('parallel splits cannot silently turn one period into two new lessons',async()=>{
+  const {moveCard}=await import('../public/stapler-board.js');
+  const base=[{...card,periods:'2,3'}];
+  const move=period=>moveCard(base,base[0],2,'a',{axis:'teacher',key:'a',period});
+  const first=move(5),second=move(6);
+  for (const other of [second,move(5),[],[{...base[0],subject:'French'}]]) {
+    assert.throws(()=>mergeCards(base,first,other),/split|same lesson/);
+    assert.throws(()=>mergeCards(base,other,first),/split|same lesson/);
+  }
+  assert.deepEqual(mergeCards(base,first,base).resolve(),first);
+  assert.deepEqual(mergeCards(base,first,first).resolve(),first);
+  const range=[{...card,periods:'2-3'}];
+  assert.throws(()=>mergeCards(range,first.slice(1),second.slice(1)),/split/);
+  const apart={...card,id:'other'};
+  const revised={...apart,subject:'French'};
+  assert.deepEqual(mergeCards([...base,apart],[...first,apart],[...base,revised]).resolve(),
+    [first[0],revised,first[1]]);
+});
+
+test('new suspension mats with different IDs cannot duplicate a target and interval',async()=>{
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  for (const [type,target] of [['teacher','a'],['class','4A']]) {
+    const first=suspendCards([card],type,target,1,2,'First reason');
+    const second=suspendCards([card],type,type==='class'?'4a':target,1,2,'Other reason');
+    second.at(-1).periods='1,2';
+    assert.throws(()=>mergeCards([card],first,second),/same suspension/);
+    assert.deepEqual(mergeCards([card],first,first).resolve(),first);
+    const later=suspendCards([card],type,target,3,4,'Later reason');
+    assert.equal(mergeCards([card],first,later).resolve().filter(row=>row.mat).length,2);
+  }
+});
+
+test('independently created matching cards need a complete copy, even in the Pit',()=>{
+  for (const pit of [true,false]) {
+    const first={...card,pit,periods:'1-2'},second={...first,id:'new',periods:'1,2'};
+    assert.throws(()=>mergeCards([],[first],[second]),/same lesson/);
+    assert.equal(mergeCards([],[first],[{...second,teachers:['b']}]).resolve().length,2);
+  }
 });

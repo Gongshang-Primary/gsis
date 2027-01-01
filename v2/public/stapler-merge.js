@@ -1,3 +1,5 @@
+import {plannerScope} from './roster-membership.js';
+import {periods} from './roster-periods.js';
 import {el} from './ui.js';
 import {describeCards} from './stapler-comparison.js';
 import {draftSetup} from './stapler-tab.js';
@@ -28,8 +30,38 @@ function keyed(rows) {
   return map;
 }
 
+// Fresh IDs do not show that both planners created the same suspension
+// or lesson. Use the same target and period equality as the board.
+function creationKey(row) {
+  const slots=periods(row.periods);
+  if (row.mat) return stable([row.mat,row.mat==='teacher' ? row.teachers[0] : plannerScope(row),slots]);
+  return stable(['lesson',plannerScope(row),slots,[...row.teachers].sort(),row.subject,row.venue || '',
+    !!row.pit,!!row.suspended,!!row.recess]);
+}
+
 export function mergeCards(base,local,online) {
   const [prior,mine,current]=[base,local,online].map(keyed);
+  // A split keeps the old ID on one piece and gives the rest fresh IDs.
+  // Those IDs carry no parent reference, so field choices on the remaining
+  // piece cannot safely reconcile both copies of the same moved period.
+  const additions=rows=>rows.filter(row=>!prior.has(row.id));
+  const splitPossible=(original,copy)=>!copy || original.periods!==copy.periods ||
+    (original.teachers?.length>1 && !equal(original.teachers,copy.teachers));
+  const localNew=additions(local),onlineNew=additions(online);
+  if (!equal(localNew,onlineNew)) {
+    const created=new Set(localNew.filter(row=>!current.has(row.id)).map(creationKey));
+    for (const row of onlineNew) {
+      if (!mine.has(row.id) && created.has(creationKey(row)))
+        throw Error('Both planners added the same '+(row.mat?'suspension':'lesson')+'. Compare the complete copies and choose one before editing.');
+    }
+    for (const [id,original] of prior) {
+      const a=mine.get(id),b=current.get(id);
+      if (equal(a,original) || equal(b,original)) continue;
+      if (!a && !b && periods(original.periods).length<2 && !(original.teachers?.length>1)) continue;
+      if ((localNew.length && splitPossible(original,a)) || (onlineNew.length && splitPossible(original,b)))
+        throw Error('Both copies changed the same lesson and one may have split it. Compare the complete copies and choose one before editing.');
+    }
+  }
   const ids=new Set([...current.keys(),...mine.keys()]);
   const rows=[],conflicts=[];
   function choose(field,card,original,draft,latest) {

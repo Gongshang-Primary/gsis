@@ -51,12 +51,14 @@ export function sourcePages(index,type,names,hidden,last) {
 export function sourcePrintPages(pages) {
   return pages.flatMap(page=>{
     const count=page.times.length;
-    const size=Math.ceil(count/Math.ceil(count/14));
-    if (count===size) return [page];
+    // The usual P0 to P16 week fits on one A4 landscape sheet.
+    const size=Math.ceil(count/Math.ceil(count/17));
     const parts=[];
     for (let offset=0;offset<count;offset+=size) {
       const times=page.times.slice(offset,offset+size);
-      parts.push({...page,times,offset,title:page.title+' · P'+offset+' to P'+(offset+times.length-1)});
+      const range='P'+offset+(times.length===1?'':' to P'+(offset+times.length-1));
+      const title=[types[page.type]+': '+page.name,page.parity,range].join(' · ');
+      parts.push({...page,times,offset,title,sourceCaption:page.patternSource});
     }
     return parts;
   });
@@ -75,7 +77,7 @@ export function sourceSheets(pages) {
     })]);
     return {name:tab,sourceTitle:title+' · Fields: '+(fields || 'Lesson status'),
       headers:['Day',...times.map((pair,p)=>'P'+p+' · '+pair.join(' to '))],
-      widths:[17,...times.map(()=>Math.max(26,Math.ceil(100/times.length)))],rows:values};
+      widths:[17,...times.map(()=>Math.max(14,Math.ceil(160/times.length)))],rows:values};
   });
 }
 

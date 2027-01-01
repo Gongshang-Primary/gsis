@@ -828,6 +828,7 @@ test('Source timings follow clashes and preserve manual teacher links through re
   const clashes=dialog.getByRole('radio');
   await clashes.nth(1).check();
   const link=dialog.getByLabel('Link Old Name');
+  await link.focus();
   await link.selectOption('id2');
   await dialog.getByLabel('Source timetable',{exact:true}).selectOption('complete');
   await dialog.getByLabel('Minutes per source period').fill('15');

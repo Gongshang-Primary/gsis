@@ -484,9 +484,14 @@ export function weeklyPage(name, week, days, starts, {type='teacher',hidden,last
   return {name,type,title,parity,comparison,patternSource,fields:visible.map(([,label])=>label).join(' / '),rows,times};
 }
 
-export function renderWeekly({title,type,fields,rows,times,comparison,offset=0},printOnly=false) {
+export function renderWeekly({title,type,fields,rows,times,comparison,offset=0,sourceCaption},printOnly=false) {
   const panel=el('section',null,'roster-weekly');
-  panel.append(el('h3',title),el('p','Fields: '+(fields || 'Lesson status')));
+  panel.append(el('h3',title));
+  if (sourceCaption) {
+    panel.classList.add('source-print');
+    panel.append(el('p',sourceCaption));
+  }
+  panel.append(el('p','Fields: '+(fields || 'Lesson status')));
   if (!rows.length) {
     panel.append(el('p','No matching timetable dates.'));
     return panel;

@@ -133,8 +133,9 @@ test('Source Excel freezes labels and exports each entity and parity on its own 
   expect(errors).toEqual([]);
 });
 
-test('Complete source print splits forty periods across readable A4 pages without dropping P39',async({page},info)=>{
+for (const [last,count] of [[16,2],[39,6]]) test('Complete source print keeps P0 to P'+last+' on '+count+' A4 pages',async({page},info)=>{
   const {dialog,errors}=await open(page);
+  await dialog.getByLabel('Last source period').selectOption(String(last));
   await button(dialog,'Save source PDF / Print').click();
   await page.evaluate(()=>{
     document.body.insertAdjacentHTML('beforeend',window.printed);
@@ -142,12 +143,13 @@ test('Complete source print splits forty periods across readable A4 pages withou
   });
   await page.emulateMedia({media:'print'});
   const grids=page.locator('#rosterPrint .roster-weekly');
-  await expect(grids).toHaveCount(6);
+  await expect(grids).toHaveCount(count);
   await expect(grids.first().locator('thead')).toContainText('P0');
-  await expect(grids.last().locator('thead')).toContainText('P39');
-  await expect(grids.last().locator('tbody tr').last().locator('td').last()).toContainText('Language');
+  await expect(grids.last().locator('thead')).toContainText('P'+last);
+  if (last===39) await expect(grids.last().locator('tbody tr').last().locator('td').last()).toContainText('Language');
+  else await expect(grids.last()).not.toContainText(/Language|P39/);
   const pdf=await page.pdf({path:info.outputPath('source.pdf'),preferCSSPageSize:true});
-  expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(6);
+  expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(count);
   expect(errors).toEqual([]);
 });
 

@@ -141,6 +141,11 @@ test('Source display and downloads use the exact undated axis, raw groups, linke
   assert.deepEqual(printed.flatMap(p=>p.times),pages[0].times);
   assert.ok(printed.every(p=>p.times.length<=14));
   assert.match(printed.at(-1).title,/P39/);
+  assert.match(printed.at(-1).sourceCaption,/Complete source.*20 minutes/);
+  const regular=sourcePrintPages(sourcePages(index,'class',['4A'],undefined,16));
+  assert.equal(regular.length,2);
+  assert.match(regular[0].title,/Odd week.*P0 to P16/);
+  assert.doesNotMatch(regular[1].sourceCaption,/P39/);
   const hidden=new Set(['teachers','venue','group']);
   const [filtered]=sourcePages(index,'class',['4A'],hidden,1);
   assert.deepEqual(filtered.rows[0].cells.get(0),[['Odd Monday']]);

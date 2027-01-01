@@ -90,3 +90,11 @@
 .source-config > label { display:grid; gap:5px; max-width:24rem; }
 .source-review-row { display:grid; gap:4px; padding-block:8px; border-top:1px solid #b3c4d1; overflow-wrap:anywhere; }
 .source-review-row span { white-space:pre-wrap; }
+
+@media print {
+  #rosterPrint .roster-weekly.source-print h3 { font-size:15pt; line-height:1.2; }
+  #rosterPrint .roster-weekly.source-print p { font-size:10pt; line-height:1.25; }
+  #rosterPrint .roster-weekly.source-print table { font-size:8.5pt; }
+  #rosterPrint .roster-weekly.source-print tbody tr { height:19mm; break-inside:avoid; }
+  #rosterPrint .roster-weekly.source-print :is(th,td) { padding:4px; }
+}

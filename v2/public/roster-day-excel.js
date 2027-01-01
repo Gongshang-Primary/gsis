@@ -155,7 +155,7 @@ async function download(kind,date,sheets,state) {
     if (sourceTitle) {
       sheet.pageSetup.printArea='A1:'+sheet.getColumn(headers.length).letter+(rows.length+2);
       sheet.pageSetup.printTitlesColumn='A:A';
-      sheet.pageSetup.fitToWidth=Math.ceil((headers.length-1)/14);
+      sheet.pageSetup.fitToWidth=Math.ceil((headers.length-1)/17);
     }
     sheet.mergeCells(1,1,1,headers.length);
     const heading=sheet.getCell(1,1);
@@ -170,18 +170,18 @@ async function download(kind,date,sheets,state) {
       sheet.getRow(1).height=Math.min(405,10+21*Math.ceil(sourceTitle.length*1.6/width));
     }
     const line=sheet.addRow(headers);
-    line.height=22;
+    line.height=sourceTitle ? 45 : 22;
     line.eachCell(c=>{
       c.font={bold:true,color:{argb:'FFFFFFFF'}};
       c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF076860'}};
-      c.alignment={vertical:'middle',indent:1};
+      c.alignment=sourceTitle ? {vertical:'middle',wrapText:true} : {vertical:'middle',indent:1};
     });
     for (const values of rows) {
       // Only scalar values enter Excel. Never interpret uploaded text as a formula.
       const row=sheet.addRow(values.map(v=>typeof v==='number'?v:String(v??'')));
       // Show the time range while keeping the period numeric for sorting.
       if (times) row.getCell(2).numFmt='"P"0" · '+times[values[1]]+'"';
-      let height=1;
+      let height=sourceTitle?4:1;
       row.eachCell((c,i)=>{
         c.alignment={wrapText:true,vertical:'middle'};
         const lines=String(c.value??'').split('\n');
