@@ -1,5 +1,6 @@
 import { el, button } from './ui.js';
 import { periodEnd } from './absence-periods.js';
+import { periods as lessonPeriods } from './suite-roster-policy.js';
 
 const periods=Array.from({length:17},(_,i)=>i);
 const describe=l=>[l.groupName,l.subject,l.className,l.venue].filter(Boolean).join(' · ') || 'Lesson';
@@ -15,6 +16,11 @@ export function matchesReviewedLesson(item,demand) {
 export function combinationDetails(colleague,period) {
   const lesson=colleague?.lessons.find(l=>l.period===period);
   return lesson && [lesson.id,...lessonDetails(lesson)];
+}
+export function combinationMatches(day,item) {
+  const current=day.lessons.find(l=>!l.suspended && l.teachers.includes(item.staffId) &&
+    lessonPeriods(l.periods).includes(item.period));
+  return !!current && JSON.stringify(item.combineDetails)===JSON.stringify([current.id,...lessonDetails(current)]);
 }
 export function validChoice(data,choice) {
   const colleague=data.colleagues.find(c=>c.id===choice.staffId);

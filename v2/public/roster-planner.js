@@ -257,7 +257,40 @@ function candidates(day, schedule, model, row, assign) {
   return panel;
 }
 
-function selectedDetails(row, model, assign) {
+function allocationHistory(date, events, selected) {
+  const title = selected ? ['P' + selected.period, selected.className, selected.subject].filter(Boolean).join(' · ') : 'All periods';
+  const dialog = modal('Decision history · ' + title, true);
+  dialog.add(el('p', date + ' · Editors only. Saved changes appear in revision order. A draft may differ from the published cover.'));
+  const ordered = el('ol');
+  const undated = el('ul');
+  for (const event of events) {
+    const rows = selected ? event.rows.filter(r => r.id === selected.id) : event.rows;
+    if (selected && !rows.length) continue;
+    const item = el('li');
+    item.style.overflowWrap = 'anywhere';
+    item.append(el('strong',event.heading));
+    if (event.reference) item.append(el('div',event.reference,'ops-assignment-provenance'));
+    let target = item;
+    if (!selected && rows.length > 1) {
+      target = el('details');
+      target.append(el('summary','Review ' + rows.length + ' periods'));
+      item.append(target);
+    }
+    for (const row of rows) {
+      const entry = el('p');
+      if (row.lesson) entry.append(el('strong',row.lesson),el('br'));
+      entry.append(el('span',row.text));
+      target.append(entry);
+    }
+    (event.revision == null ? undated : ordered).append(item);
+  }
+  if (ordered.childElementCount) dialog.add(ordered);
+  else dialog.add(el('p','No changes with a verified revision were found.'));
+  if (undated.childElementCount) dialog.add(el('h3','Records without verified order'),undated);
+  dialog.show();
+}
+
+function selectedDetails(row, model, assign, date, trail) {
   const actions = el('div', null, 'ops-period-actions');
   const others = el('section', null, 'ops-coteachers');
   others.append(el('h4', 'Other teachers in the same venue'));
@@ -290,12 +323,20 @@ function selectedDetails(row, model, assign) {
     el('strong', [row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
     el('span', row.cover ? row.cover + ' · ' + (row.charge === 0 ? 'Combined' : row.origin) : row.origin === 'No relief' ? row.origin : 'Unassigned'),
   );
+  if (trail) {
+    const last = trail.findLast(event => !event.publication && event.revision != null &&
+      event.rows.some(r => r.id === row.id && !r.retained && !r.unchanged));
+    info.append(
+      el('span',last ? 'Latest decision · ' + last.heading : 'No verified decision for this period.', 'ops-assignment-provenance'),
+      button('Decision history', () => allocationHistory(date, trail, row)),
+    );
+  }
   const group = document.createDocumentFragment();
   group.append(actions, info);
   return group;
 }
 
-export function planner({ ui, day, rows, reportColumns, schedule, state = {}, assign }) {
+export function planner({ ui, day, rows, reportColumns, schedule, state = {}, assign, allocationTrail }) {
   const teachers = indexTeachers(day, schedule, rows);
   const model = timetable(day, schedule);
   if (state.date !== day.date || (state.id !== null && !teachers.has(state.id))) {
@@ -330,6 +371,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
     enhanceStaffSelect(jump);
   }
   if (teachers.size) heading.append(all);
+  // A released lesson can disappear from the grid entirely.
+  if (allocationTrail?.length) heading.append(button('Day history', () => allocationHistory(day.date, allocationTrail)));
   const cards = el('div', null, 'ops-absence-cards');
   bank.append(heading, cards);
   if (!teachers.size) bank.append(el('p', 'No confirmed absences match this timetable. Check Manage school-wide absences for all reports.'));
@@ -440,7 +483,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       detail.replaceChildren();
       if (selected && assign)
         detail.append(
-          selectedDetails(selected, model, assign),
+          selectedDetails(selected, model, assign, day.date, allocationTrail),
           ...(['peer','No relief'].includes(selected.origin) ? [] : [candidates(day, schedule, model, selected, assign)]),
         );
       if (!selected) detail.append(el('p', 'No cover needed.'));

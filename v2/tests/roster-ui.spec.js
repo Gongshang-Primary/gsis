@@ -75,6 +75,15 @@ async function open(page, role, suffix, selected = date) {
         {id:'a',name:'Example A',teaching:10,form:2,pd:2,other:0,duties:0,offload:0,cap:14},
       ]};
     }
+    if (location.search.includes('reviewFixture')) {
+      day.staff.push({id:'peer',name:'Example B',available:'0-16',group:'EO',quota:'4'});
+      day.absences=[{id:'one',staff:'a',periods:'1-3'}];
+      day.lessons=[{id:'math',subject:'Math',className:'2A',teachers:['a'],periods:'1-3'},
+        {id:'art',subject:'Art',className:'3B',teachers:['peer'],periods:'2'}];
+      ctx.exchange[date].proposals=[{id:'review2',from:'a',demandId:'math_2:a',period:2,combine:true,
+        label:'P2 · 2A · Math',fromName:'Example A',toName:'Example B',outcome:'review',
+        reason:'SMC must review both classes in Assign Relief.'}];
+    }
     mount(document.querySelector('main'),ctx);
   },{date:selected,role});
   return errors;
@@ -349,5 +358,35 @@ test('A midnight reminder leaves the selected day and an unfinished balance edit
   await expect(quota).toHaveValue('17');
   await expect(page).toHaveURL(original);
   expect(await page.evaluate(() => window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Daily Notify can review working groups by either teacher without selecting recipients',async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const errors=await open(page,'admin','&reviewFixture#dailyNotify','2099-01-05');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Review by teacher');
+  const panel=page.getByRole('dialog');
+  await expect(panel.getByRole('heading',{name:'Unfilled'})).toBeVisible();
+  await click('By absent teacher');
+  await expect(panel.getByRole('heading',{name:'Example A'})).toBeVisible();
+  await expect(panel).toContainText('P2 · 2A · Math');
+  await panel.getByRole('searchbox').fill('3C');
+  await expect(panel).toContainText('No matches');
+  await panel.getByRole('searchbox').fill('2A');
+  await expect(panel.locator('article')).toHaveCount(1);
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await click('Close');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('The full Assign Relief route selects the proposed class and leaves the decision to SMC',async({page})=>{
+  const errors=await open(page,'admin','&reviewFixture&proposal=review2#assignRelief','2099-01-05');
+  await expect(page.getByRole('heading',{name:'Example A',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Assign Teacher · P2'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Combine Example B for P2'})).toBeVisible();
+  await expect(page).not.toHaveURL(/proposal=/);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

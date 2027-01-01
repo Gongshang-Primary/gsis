@@ -677,3 +677,9 @@ dialog .asc-clash-choice input[type=radio] {
 .asc-clash-options label:hover { border-color:#6796c5; }
 .asc-clash-options label:has(:checked) { border-color:#075aaa; background:#e6f2ff; color:#093968; }
 .asc-clash-options label:has(:focus-visible) { outline:3px solid #075aaa; outline-offset:2px; }
+
+.notify-groups {display:grid;gap:12px;margin-top:12px}
+.notify-groups article {border:1px solid #c9d8e1;border-radius:6px;overflow:hidden}
+.notify-groups h3 {background:#edf4fa;font-size:1rem;padding:10px 12px;margin:0}
+.notify-groups article>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:6px;padding:10px 12px;border-top:1px solid #dce5ed;overflow-wrap:anywhere}
+dialog button[data-group][aria-pressed=true] {background:#175b8b;border-color:#175b8b;color:white}

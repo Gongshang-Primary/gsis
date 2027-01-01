@@ -314,3 +314,20 @@ test('Only the submitting account can check receipt numbers after reconnecting. 
   }
   assert.equal(db.prepare("SELECT revision FROM suite_documents WHERE module='roster'").get().revision,2);
 });
+
+test('Only administrators receive the SMC change history, with the recorded actor and revision',t=>{
+  const {save,command,sql}=fixture(t);
+  sql.exec("INSERT INTO module_members(module,email,role) VALUES('roster','power@gsps.edu.sg','power')");
+  const from='2099-02-02';
+  const row={id:crypto.randomUUID(),from,to:from,emails:[duty.email],weekdays:false,exclude:''};
+  const saved=save(admin,{dutyPeriod:{before:null,after:row}});
+  const record=saved.dutyHistory[0];
+  assert.equal(record.revision,1);
+  assert.equal(record.actor,admin.email);
+  assert.match(record.action,/Added SMC duty period 2099-02-02/);
+  assert.deepEqual(command(admin,'review',{reviewDate:from,expectedRole:'admin'}).dutyHistory,[record]);
+  assert.equal(command(duty,'state').dutyHistory,undefined);
+  assert.equal(command(actor('power','power'),'review',{reviewDate:from,expectedRole:'power'}).dutyHistory,undefined);
+  save(admin,{dutyPeriod:{before:row,after:null}},1);
+  assert.deepEqual(command(admin,'state').dutyHistory.map(r=>r.revision),[2,1]);
+});

@@ -1,3 +1,4 @@
+import { recordScheduledAllocation } from './roster-allocation-log.mjs';
 import { startFor, defaultPeriodStarts } from './wa-roster.mjs';
 import { run, schedule, periods, reportedConflict } from '../public/suite-roster-policy.js';
 import { providerAvailability } from './roster-availability.mjs';
@@ -86,6 +87,7 @@ export function runScheduledDraft(sql, now = Date.now()) {
   // Future commitments affect eligibility only. Never store them as opening R.
   const { reportedAway, ...draft } = result.day;
   appendDraft(sql, { ...draft, staff:day.staff }, report);
+  recordScheduledAllocation(sql, draft, report, doc.revision + 1, now, day);
   sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
   sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,
     'Scheduled draft ' + label + ' SGT');

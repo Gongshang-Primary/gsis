@@ -148,6 +148,10 @@ test('A late report removes a conflicting unprotected automatic choice on the ne
   assert.throws(f.publish, conflict);
   f.wake();
   assert.deepEqual(f.read().days[date].assignments, []);
+  const latest=f.state(admin).allocationTrail[date].at(-1);
+  assert.match(latest.heading,/Scheduler/);
+  assert.equal(latest.rows[0].retained,false);
+  assert.match(latest.rows[0].text,/Reopened.*Unfilled/);
 });
 
 test('A late report leaves the last publication and protected duties intact', t => {

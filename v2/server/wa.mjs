@@ -509,7 +509,7 @@ function valid(sql, job, now) {
       source.name !== (job.fields.absent_teacher_name || job.fields.requesting_teacher_name)
     )
       return false;
-    return exchangeCurrent(readRoster(sql), job, prefs.timing.periodStarts, now);
+    return exchangeCurrent(readRoster(sql), job, prefs.timing.periodStarts, now, contacts(sql));
   }
   if (job.source) return false; // Retire legacy calendar and duty list notifications.
   if (job.senderId) {

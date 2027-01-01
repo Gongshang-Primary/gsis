@@ -5,10 +5,10 @@ import { defaultPeriodStarts } from '../server/wa-roster.mjs';
 
 const day = '2027-01-08';
 const periodStarts = { ...defaultPeriodStarts, 1: '07:45' };
-async function open(page, tab = 'Report', initial, savedDetails = {}) {
-  const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' ? 'user' : 'admin' };
+async function open(page, tab = 'Report', initial, savedDetails = {}, settings = {}, officer = false) {
+  const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' && !officer ? 'user' : 'admin' };
   const writes = [];
-  let data = initial ? apply({ absenceEntry: initial }, {}, user, periodStarts) : {};
+  let data = initial ? apply({ absenceEntry: initial }, settings, user, periodStarts) : settings;
   if (initial) Object.assign(data.absenceCalendar[0], savedDetails);
   await page.exposeFunction('saveRoster', (change) => {
     data = apply(change, data, user, periodStarts);
@@ -147,4 +147,88 @@ test('overlap compares relief and reason before offering a merge or claiming a d
   await merge.click();
   await expect(page.locator('tbody')).toContainText('P1, P2');
   expect(writes).toEqual([{date:day,alias:'tan@gsps.edu.sg',id:expect.any(String),periods:[1,2]}]);
+});
+
+const detailType={id:'training',label:'Staff development',requiresDetail:true,allowSelectAll:true,
+  todayOnly:false,allowedPeriods:null,afterMinutes:null,minStartMinutes:null};
+const settings={absenceTypes:[detailType,{...detailType,id:'retired',label:'Old reason',active:false}]};
+
+test('required reason details survive a renamed type, whitespace check and period merge',async({page})=>{
+  const writes=await open(page,'Report',{date:day,alias:'tan',typeId:'training',periods:[1],otherReason:'Workshop'},{},settings);
+  const type=page.getByLabel('Reason',{exact:true});
+  await expect(type.locator('option')).toHaveCount(2);
+  await type.selectOption('training');
+  const detail=page.getByLabel('Please specify');
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveAttribute('maxlength','250');
+  await detail.fill('    ');
+  for(const p of [1,2]) await tile(page,p).click();
+  await click(page,"I'm not available during the above selected periods");
+  await expect(page.getByRole('alert')).toContainText('Enter reason details');
+  await detail.fill(' Workshop ');
+  await click(page,"I'm not available during the above selected periods");
+  await click(page,'Merge into existing');
+  await expect(page.locator('tbody')).toContainText('P1, P2');
+  await click(page,'Edit');
+  await expect(page.getByRole('dialog').getByLabel('Please specify')).toHaveValue('Workshop');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).not.toHaveProperty('otherReason');
+});
+
+test('school record and edit prompts clear private details when the target changes',async({page})=>{
+  const writes=await open(page,'School',undefined,{},settings);
+  const dialog=page.getByRole('dialog');
+  await click(page,'Record absence');
+  await dialog.getByLabel(/School alias/).fill('teacher');
+  await dialog.getByLabel('Absence type').selectOption('training');
+  await tile(dialog,2).click();
+  const detail=dialog.getByLabel('Please specify');
+  await detail.fill('     ');
+  await click(dialog,'Save absence');
+  await expect(dialog).toContainText('Enter reason details');
+  await detail.fill('Private detail');
+  await click(dialog,'Save absence');
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  await page.locator('summary').click();
+  await click(page,'Edit');
+  await expect(detail).toHaveValue('Private detail');
+  await dialog.getByLabel(/School alias/).fill('someone');
+  await expect(detail).toHaveValue('');
+  await click(dialog,'Save absence');
+  expect(writes).toHaveLength(1);
+});
+
+test('administrator can rename legacy Others and deactivate it without losing its detail setting',async({page})=>{
+  await open(page);
+  await page.evaluate(async rule=>{
+    const {rosterRules}=await import('./roster-rules.js');
+    const {requiresDetail,...legacy}=rule;
+    rosterRules({ui:document.querySelector('main'),tab:'Manage Absence Type',admin:true,
+      absenceTypes:[{...legacy,label:'Others'}],save:change=>{window.saved=change;}});
+  },detailType);
+  await expect(page.getByLabel('Require reason details')).toBeChecked();
+  await page.getByLabel('Absence type',{exact:true}).fill('Updated reason');
+  await page.getByLabel('Available for new reports').uncheck();
+  await click(page,'Save absence types');
+  expect(await page.evaluate(()=>window.saved.absenceTypes[0])).toMatchObject({label:'Updated reason',requiresDetail:true,active:false});
+});
+
+test('report keeps private details while adding teachers and clears them on replacement or date change',async({page})=>{
+  const writes=await open(page,'Report',undefined,{},settings,true);
+  const input=page.getByPlaceholder('Search and add teachers');
+  await input.fill('first@gsps.edu.sg');
+  await click(page,'first@gsps.edu.sg');
+  await page.getByLabel('Reason',{exact:true}).selectOption('training');
+  const detail=page.getByLabel('Please specify');
+  await detail.fill('Private');
+  await input.fill('second@gsps.edu.sg');
+  await click(page,'second@gsps.edu.sg');
+  await expect(detail).toHaveValue('Private');
+  await click(page,'Remove first@gsps.edu.sg · first@gsps.edu.sg');
+  await expect(detail).toHaveValue('');
+  await detail.fill('Second only');
+  await page.getByLabel('Start date',{exact:true}).fill('2027-01-11');
+  await expect(detail.last()).toHaveValue('');
+  expect(writes).toHaveLength(0);
 });

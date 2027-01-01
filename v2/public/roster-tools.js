@@ -44,7 +44,7 @@ export function dutyEditor(ctx, date, render, before = undefined) {
   const names = new Map((ctx.absenceContacts || []).map(p => [p.email, p.name]));
   const schedule = ctx.data.onDuty || {};
   const emails = new Set(grouped ? before?.emails : schedule[date]);
-  dialog.add(el('p','Choose a team for this duty period. Officers can edit and publish relief on the selected dates.'));
+  dialog.add(el('p','Choose a team for this duty period. Saving grants access immediately. Officers can edit and publish relief on the selected dates.'));
   const start = dialog.field('Start date', date, 'date');
   const end = dialog.field('End date', before?.to || date, 'date');
   if (grouped) start.min = today();

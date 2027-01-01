@@ -61,8 +61,7 @@ export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
 export function providerAvailability(sql, reports, profiles) {
   const projected = new WeakMap();
   let lookup, starts;
-  return day => {
-    if (projected.has(day)) return projected.get(day);
+  function rowsFor(date) {
     if (!lookup && reports) {
       const dates = new Map();
       for (const row of reports) {
@@ -72,7 +71,11 @@ export function providerAvailability(sql, reports, profiles) {
       lookup = date => dates.get(date) || [];
     }
     lookup ??= datedReports(sql);
-    const rows = lookup(day.date);
+    return lookup(date);
+  }
+  function project(day) {
+    if (projected.has(day)) return projected.get(day);
+    const rows = rowsFor(day.date);
     let result = day;
     if (rows.length && day.staff?.length) {
       if (!starts && rows.some(row=>!row.periods && row.start))
@@ -84,5 +87,10 @@ export function providerAvailability(sql, reports, profiles) {
     }
     projected.set(day,result);
     return result;
-  };
+  }
+  // Peer views and scheduled drafts omit the original reporter's private
+  // calendar. Keep this lookup inside the transaction and off the day object.
+  project.profiles = () => profiles ??= contacts(sql);
+  project.reportFor = (date, id) => rowsFor(date).find(row => row.id === id);
+  return project;
 }

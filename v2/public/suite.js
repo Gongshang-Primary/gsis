@@ -60,7 +60,8 @@ async function start() {
   const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
-  let report, rebaseChoice, applyConfirmation;
+  let report, rebaseChoice, applyConfirmation, reviewInterruptedSave;
+  const unverifiedReleases=new Map();
   const ctx = {
     ...state,
     state,
@@ -72,7 +73,7 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data, choice) => {
+    save: async (data, choice, publication) => {
       if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
       if (roster) ctx.rosterSaving = true;
       try {
@@ -81,16 +82,48 @@ async function start() {
         if (ctx.brief && !(reviewDate && Object.keys(data).length===1 &&
             (data.dutyPeriod || data.onDuty || (data.confirmRelief?.date===reviewDate && choice?.reviewed))))
           throw Error('Open the full timetable before saving changes.');
-        const send = (revision,data) => api('save',{
+        const submit = (revision,data) => api('save',{
           expectedActor:user.email,revision,data,
           ...(roster ? {expectedRole:user.role,reviewDate} : {}),
           ...(roster && data.confirmRelief
             ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),
         });
+        async function checkRelease(attempt) {
+          try {
+            const verified=await reviewInterruptedSave({api,user,...attempt});
+            unverifiedReleases.delete(attempt.publication.date);
+            return verified;
+          } catch (error) {
+            error.publicationUnverified=true;
+            throw error;
+          }
+        }
+        async function send(revision,draft) {
+          // A second click checks the original receipt only. It never resubmits
+          // a publication when the first response or the fresh read was lost.
+          if (publication && unverifiedReleases.has(publication.date)) {
+            const previous=unverifiedReleases.get(publication.date);
+            const verified=await checkRelease(previous);
+            if (publication.id!==previous.publication.id)
+              verified.warning='The earlier publication was verified. This new release was not submitted. Review the updated day and WhatsApp status before publishing again.';
+            return verified;
+          }
+          try { return await submit(revision,draft); }
+          catch (error) {
+            if (!roster || ctx.brief || !(publication || choice?.id) || data.confirmRelief ||
+                (error.status && error.status<500)) throw error;
+            if (publication) {
+              const pending={publication,revision,draft:{archive:[draft.archive.at(-1)]}};
+              unverifiedReleases.set(publication.date,pending);
+              return checkRelease(pending);
+            }
+            return reviewInterruptedSave({api,user,choice,base:ctx.data,draft,revision,submit});
+          }
+        }
         let saved;
         try { saved = await send(ctx.revision,data); }
         catch (error) {
-          if (!roster || ctx.brief || !choice || data.confirmRelief || error.status !== 409) throw error;
+          if (!roster || ctx.brief || !choice || publication || data.confirmRelief || error.status !== 409) throw error;
           const fresh = await api('state');
           if (fresh.user.email!==user.email || fresh.user.role!==user.role) throw Error('Access changed. Refresh.');
           const merged = rebaseChoice(ctx.data,data,fresh.data,choice);
@@ -126,11 +159,14 @@ async function start() {
           ctx.adHocContacts = saved.adHocContacts || [];
           ctx.absenceContacts = saved.absenceContacts || [];
           ctx.periodStarts = saved.periodStarts ?? ctx.periodStarts;
+          ctx.dutyHistory = saved.dutyHistory ?? [];
           ctx.allocationLogs = saved.allocationLogs ?? [];
+          ctx.allocationTrail = saved.allocationTrail ?? {};
           ctx.allocationFolderId = saved.allocationFolderId ?? '';
         }
         ctx.revision = saved.revision;
-        status('Saved');
+        status(saved.recovered ? saved.warning : 'Saved');
+        if (saved.recovered) return {recovered:true};
       } catch (e) {
         status(e.message);
         throw e;
@@ -227,6 +263,7 @@ async function start() {
     }
     const live = await import('./roster-live.js');
     rebaseChoice = live.rebaseChoice;
+    reviewInterruptedSave = live.reviewInterruptedSave;
     applyConfirmation = live.applyConfirmation;
     if ('WebSocket' in window) live.liveRoster(ctx, api, () => page);
   }

@@ -129,7 +129,7 @@ test('unchanged IDs cannot transfer notes or combinations to changed lessons aft
   day.lessons[1].className='3B';
   writeRoster(sql,data);
   const saved=send().rows.find(r=>r.email===actor.email).plan;
-  assert.deepEqual(saved,[{period:2,lessonId:'one',lessonDetails:item.lessonDetails,text:'At the hall',staffId:'peer',combine:true}]);
+  assert.deepEqual(saved,[{period:2,lessonId:'one',lessonDetails:item.lessonDetails,combineDetails:item.combineDetails,text:'At the hall',staffId:'peer',combine:true}]);
 });
 
 for (const changed of [false,true]) test('SMC only forwards reviewed teaching text · changed class '+changed,t=>{
@@ -146,4 +146,287 @@ for (const changed of [false,true]) test('SMC only forwards reviewed teaching te
   suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
     data:{confirmRelief:{id:row.id,date,staffId:'teacher',periods:[2,3],confirmed:true}}});
   assert.deepEqual((readRoster(sql).exchange?.notes || []).map(n=>n.text),changed?[]:['Read chapter 2']);
+});
+
+function proposals(t,change=()=>{}) {
+  const {sql,day,suite}=fixture(t), actor=user('teacher'), admin=user('admin','admin');
+  const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',staffId:'peer',combine:period===2}));
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan,generalNote:'Private note',otherReason:'Private reason'}});
+  const report=saved.rows.find(r=>r.email===actor.email);
+  const data=readRoster(sql);
+  change(data.days[date],data);
+  writeRoster(sql,data);
+  const confirmed=suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
+    data:{confirmRelief:{id:report.id,date,staffId:'teacher',periods:[2,3],confirmed:true}}});
+  const state=person=>suite.run('roster','state',person);
+  const act=(person,action,id,values={})=>suite.run('roster','save',person,{expectedActor:person.email,
+    revision:state(person).revision,data:{lessonAction:{date,action,id,...values}}});
+  return {confirmed,actor,admin,state,act,report,sql,suite};
+}
+
+test('confirmation preserves combination and free proposals for specific decisions without sending or assigning',t=>{
+  const {confirmed,actor,state,act,report,sql}=proposals(t);
+  assert.deepEqual(report.plan[0].combineDetails,['two','Art','3B','','']);
+  const {proposals:review,requests}=confirmed.exchange[date];
+  assert.equal(requests.length,0);
+  assert.deepEqual(review.map(p=>[p.period,p.outcome]),[[2,'review'],[3,'ready']]);
+  assert.equal(review[0].demandId,'one_2:teacher');
+  assert.equal(review[0].reportId,report.id);
+  assert.equal(readRoster(sql).days[date].assignments.length,0);
+  assert.equal(state(user('peer')).exchange[date]?.proposals,undefined);
+  assert.doesNotMatch(JSON.stringify(state(user('duty')).exchange),/Private note|Private reason/);
+  assert.equal(state(actor).exchange[date].proposals[0].demandId,undefined);
+  assert.throws(()=>act(user('peer'),'requestProposal',review[1].id),/available/);
+  assert.throws(()=>act(actor,'requestProposal',review[0].id),/available/);
+  assert.equal(readRoster(sql).exchange.requests.length,0);
+  const sent=act(user('duty'),'requestProposal',review[1].id);
+  const [request]=sent.exchange[date].requests;
+  assert.equal(request.status,'pending');
+  assert.equal(sent.exchange[date].proposals[1].outcome,'pending');
+  assert.throws(()=>act(actor,'requestProposal',review[1].id),/available/);
+  act(user('peer'),'decline',request.id);
+  assert.equal(state(actor).exchange[date].proposals[1].outcome,'declined');
+  assert.equal(readRoster(sql).exchange.requests.length,1);
+  assert.equal(readRoster(sql).days[date].assignments.length,0);
+});
+
+test('a changed colleague lesson and an unavailable colleague remain visible after confirmation',t=>{
+  const {confirmed,actor,act,state,sql}=proposals(t,day=>{
+    day.lessons[1].className='4C';
+    day.staff[1].available='0-2';
+  });
+  const review=confirmed.exchange[date].proposals;
+  assert.deepEqual(review.map(p=>p.outcome),['changed','unavailable']);
+  assert.match(review[0].reason,/lesson changed/);
+  assert.match(review[1].reason,/unavailable/);
+  for(const item of review) assert.throws(()=>act(actor,'requestProposal',item.id),/available/);
+  const block=state(actor).exchange[date].blocks[0];
+  act(actor,'instruct',block.id,{text:'Teach chapter four'});
+  assert.deepEqual(state(actor).exchange[date].proposals.map(p=>p.outcome),['changed','unavailable']);
+  assert.equal(readRoster(sql).exchange.requests.length,0);
+});
+
+test('SMC combination decision is linked to only the proposed period',t=>{
+  const {sql,admin,state}=proposals(t);
+  const next=readRoster(sql);
+  next.days[date].assignments=[{demandId:'one_2:teacher',staffId:'peer',origin:'smc',charge:0,overrideReason:'Supervise together'}];
+  writeRoster(sql,next);
+  const outcomes=state(admin).exchange[date].proposals;
+  assert.deepEqual(outcomes.map(p=>p.outcome),['combined','ready']);
+});
+
+test('a reused demand cannot revive a proposal from a released absence',t=>{
+  const {sql,confirmed,state,actor,act}=proposals(t);
+  const item=confirmed.exchange[date].proposals[1];
+  const next=readRoster(sql);
+  next.days[date].absences[0].id='replacement';
+  writeRoster(sql,next);
+  const stale=state(user('duty')).exchange[date].proposals.find(p=>p.id===item.id);
+  assert.equal(stale.outcome,'changed');
+  assert.equal(stale.demandId,undefined);
+  assert.equal(stale.atConfirmation.outcome,'ready');
+  assert.throws(()=>act(actor,'requestProposal',item.id),/available/);
+  assert.equal(readRoster(sql).exchange.requests.length,0);
+});
+
+test('confirming the remaining period never links an older absence to this proposal or its instructions',t=>{
+  const {sql,suite,day,data}=fixture(t), actor=user('teacher'), admin=user('admin','admin');
+  const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',staffId:'peer',
+    text:'Read chapter '+period,combine:period===2}));
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan}});
+  const report=saved.rows.find(r=>r.email===actor.email);
+  day.absences.push({id:'previous',staff:'teacher',periods:'2',individualRequests:true});
+  writeRoster(sql,{...data,absenceCalendar:[report]});
+  const confirmed=suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
+    data:{confirmRelief:{id:report.id,date,staffId:'teacher',periods:[3],confirmed:true}}});
+  const [prior,current]=confirmed.exchange[date].proposals;
+  assert.equal(prior.outcome,'changed');
+  assert.equal(prior.demandId,undefined);
+  assert.equal(current.outcome,'ready');
+  assert.deepEqual(readRoster(sql).exchange.notes.map(n=>n.text),['Read chapter 3']);
+});
+
+test('a request from My lessons for the same colleague also tracks the proposal decision',t=>{
+  const {actor,act,state,sql}=proposals(t);
+  const block=state(actor).exchange[date].blocks.find(b=>b.label.startsWith('P3'));
+  const sent=act(actor,'ask',block.id,{recipientId:'peer'}).exchange[date];
+  assert.equal(sent.proposals[1].outcome,'pending');
+  assert.equal(sent.proposals[0].outcome,'review');
+  act(user('peer'),'accept',sent.requests[0].id);
+  assert.equal(state(actor).exchange[date].proposals[1].outcome,'accepted');
+  assert.deepEqual(readRoster(sql).days[date].assignments.map(a=>a.demandId),['one_3:teacher']);
+});
+
+test('fresh dated review exposes proposal links only to an authorised duty officer for that date',t=>{
+  const {admin,suite,confirmed}=proposals(t);
+  const read=(person,reviewDate=date)=>suite.run('roster','review',person,
+    {expectedActor:person.email,expectedRole:person.role,reviewDate});
+  for(const person of [admin,user('duty')]){
+    const {exchange,brief}=read(person);
+    assert.equal(brief,true);
+    assert.deepEqual(exchange[date],{proposals:confirmed.exchange[date].proposals});
+    assert.doesNotMatch(JSON.stringify(exchange),/Private reason|Private note/);
+    assert.deepEqual(read(person,'2099-01-06').exchange,{});
+  }
+  for(const person of [user('teacher'),user('peer'),user('other')]) assert.deepEqual(read(person).exchange,{});
+});
+
+test('direct save and report require the current reason detail without disclosing it on conflicts',t=>{
+  const {suite,sql,data}=fixture(t), actor=user('teacher'), peer=user('peer');
+  const type={id:'development',label:'Renamed reason',requiresDetail:true,allowSelectAll:true,
+    todayOnly:false,allowedPeriods:null,afterMinutes:null,minStartMinutes:null};
+  writeRoster(sql,{...data,absenceTypes:[type]});
+  const base={date,alias:actor.email,periods:[2],typeId:type.id};
+  function submit(person,action,entry,revision=0,before) {
+    const body=action==='save'?{data:{absenceEntry:entry}}:{absenceEntry:entry,before,requestId:crypto.randomUUID()};
+    return suite.run('roster',action,person,{expectedActor:person.email,revision,...body});
+  }
+  for(const action of ['save','report']) for(const extra of [{},{otherReason:'   '},{otherReason:'x'.repeat(251)}])
+    assert.throws(()=>submit(actor,action,{...base,...extra}),/detail/i);
+  const saved=submit(actor,'report',{...base,otherReason:'   confidential workshop   '});
+  const [row]=saved.rows;
+  assert.equal(row.otherReason,'confidential workshop');
+  const edit={...base,id:row.id,periods:[2,3]};
+  assert.throws(()=>submit(actor,'report',{...edit,otherReason:'   '},saved.revision,row),/detail/i);
+  const merged=submit(actor,'report',edit,saved.revision,row);
+  assert.equal(merged.rows[0].otherReason,row.otherReason);
+  const changed=submit(actor,'report',{...edit,otherReason:' New details '},merged.revision,merged.rows[0]);
+  assert.equal(changed.rows[0].otherReason,'New details');
+  for(const action of ['save','report']) {
+    assert.throws(()=>submit(peer,action,{...edit,otherReason:'attempt'},changed.revision),
+      error=>!/(confidential workshop|New details)/.test(error.message));
+    assert.throws(()=>submit(peer,action,{...base,otherReason:'attempt'},changed.revision),
+      error=>!/(confidential workshop|New details)/.test(error.message));
+  }
+  assert.doesNotMatch(JSON.stringify(suite.run('roster','state',peer)),/confidential workshop|New details/);
+  const own=submit(peer,'save',{...base,alias:peer.email,otherReason:'   Peer only   '},changed.revision);
+  assert.equal(own.data.absenceCalendar[0].otherReason,'Peer only');
+});
+
+import { contacts, dispatch } from '../server/wa.mjs';
+import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
+import { noticeRoster } from '../server/suite-roster-storage.mjs';
+import { providerAvailability } from '../server/roster-availability.mjs';
+import { exchangeCurrent, withPeerReservations } from '../server/roster-exchange.mjs';
+import { defaultPeriodStarts } from '../server/wa-roster.mjs';
+
+function pendingProposal(t,indexed=false,queue=false) {
+  const setup=proposals(t,(day,data)=>{
+    day.lessons[2].subject='Science';
+    if(indexed) for(let i=0;i<512;i++) data.absenceCalendar.push({
+      id:'old'+i,email:'other@gsps.edu.sg',date:'2024-01-02',periods:[2],
+    });
+  });
+  const {suite,sql,report,actor,state,act,confirmed}=setup;
+  if (queue) {
+    sql.exec("UPDATE wa_settings SET enabled=1");
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','8000000'||rowid)");
+  }
+  const sent=act(actor,'requestProposal',confirmed.exchange[date].proposals[1].id);
+  const id=sent.exchange[date].requests[0].id;
+  const peer=user('peer');
+  const change=patch=>suite.run('roster','report',actor,{
+    expectedActor:actor.email,requestId:crypto.randomUUID(),revision:state(actor).revision,before:report,
+    absenceEntry:{id:report.id,...patch},
+  });
+  const current=()=>exchangeCurrent(readRoster(sql),{date,recipient:{id:'peer'},exchangeId:id,templateKey:'mutual_request'},
+    defaultPeriodStarts,Date.now(),contacts(sql));
+  const reserved=()=>withPeerReservations(noticeRoster(sql,date,date),defaultPeriodStarts,
+    Date.now(),providerAvailability(sql)).days[date].peerReservations;
+  const available=()=>arrangementPreview(sql,user('other'),{date,email:user('other').email,periods:[3]})
+    .colleagues.some(c=>c.id==='peer' && c.available.includes(3));
+  return {...setup,peer,id,change,current,reserved,available};
+}
+
+for(const indexed of [false,true]) for(const cancel of [true,false])
+  test('pending proposal follows report cancellation or shortened periods · indexed '+indexed+' · cancel '+cancel,t=>{
+    const {state,act,id,sql,peer,actor,admin,change,current,reserved,available}=pendingProposal(t,indexed);
+    const claim=[{staffId:'peer',periods:[3],status:'pending'}];
+    assert.equal(state(peer).exchange[date].requests[0].status,'pending');
+    assert.equal(state(peer).data.absenceCalendar,undefined);
+    assert.doesNotMatch(JSON.stringify(state(peer)),/Private note|Private reason|teacher@gsps/);
+    assert.deepEqual(state(admin).data.days[date].peerReservations,claim);
+    assert.deepEqual(reserved(),claim);
+    assert.equal(current(),true);
+    assert.equal(available(),false);
+    change(cancel ? {cancel:true} : {date,alias:actor.email,periods:[2]});
+    assert.equal(state(peer).exchange[date].requests[0].status,'expired');
+    assert.equal(state(actor).exchange[date].proposals[1].outcome,'changed');
+    assert.equal(state(admin).data.days[date].peerReservations,undefined);
+    assert.equal(reserved(),undefined);
+    assert.equal(current(),false);
+    assert.equal(available(),true);
+    assert.throws(()=>act(peer,'accept',id),/expired/);
+    assert.deepEqual(readRoster(sql).days[date].assignments,[]);
+  });
+
+test('a changed report identity or changed P3 plan cannot approve an older pending proposal',t=>{
+  const {state,act,id,sql,peer,report}=pendingProposal(t);
+  const before=readRoster(sql);
+  for(const mutate of [
+    row=>row.email='different@gsps.edu.sg',row=>row.date='2099-01-06',row=>row.reliefRequired=false,
+    row=>row.periods=[2],row=>row.plan[1].lessonDetails[0]='New subject',row=>row.plan[1].staffId='other',
+    row=>row.plan[1].combine=true,row=>row.plan[1].lessonId='replacement',row=>row.plan[1].text='Different text',
+  ]){
+    const changed=structuredClone(before);
+    mutate(changed.absenceCalendar.find(r=>r.id===report.id));
+    writeRoster(sql,changed);
+    assert.equal(state(peer).exchange[date].requests[0].status,'expired',mutate.toString());
+    assert.throws(()=>act(peer,'accept',id),/expired/);
+  }
+});
+
+test('cancelling the original report preserves a previously accepted duty and its history',t=>{
+  const {state,act,id,sql,peer,actor,change}=pendingProposal(t);
+  act(peer,'accept',id);
+  const approved=readRoster(sql).days[date].assignments;
+  change({cancel:true});
+  assert.equal(state(peer).exchange[date].requests[0].status,'accepted');
+  assert.equal(state(actor).exchange[date].proposals[1].outcome,'accepted');
+  assert.deepEqual(readRoster(sql).days[date].assignments,approved);
+});
+
+for(const indexed of [false,true]) for(const staffId of ['teacher','peer'])
+  test('an account reassignment cannot inherit a proposal or decide pending cover · '+staffId+' · indexed '+indexed,t=>{
+    const {sql,peer,actor,admin,state,act,id,reserved,current}=pendingProposal(t,indexed);
+    const other=user('replacement');
+    const originalBlock=state(actor).exchange[date].blocks[0].id;
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff=?",other.email,staffId);
+    const replacement=state(other).exchange[date];
+    assert.equal(replacement?.proposals,undefined);
+    assert.deepEqual(replacement?.requests || [],[]);
+    assert.deepEqual(replacement?.blocks || [],[]);
+    if (staffId==='teacher') assert.throws(()=>act(other,'instruct',originalBlock,{text:'New text'}),/lesson blocks/);
+    const remaining=staffId==='teacher'?peer:actor;
+    assert.equal(state(remaining).exchange[date].requests[0].status,'expired');
+    assert.equal(state(admin).data.days[date].peerReservations,undefined);
+    assert.equal(reserved(),undefined);
+    assert.equal(current(),false);
+    for(const login of [other,peer]) assert.throws(()=>act(login,'accept',id),/expired|school account/);
+    assert.deepEqual(readRoster(sql).days[date].assignments,[]);
+  });
+
+for (const cancel of [true,false]) test('scheduled draft checks indexed source report · cancelled '+cancel,t=>{
+  const {sql,change}=pendingProposal(t,true);
+  if (cancel) change({cancel:true});
+  assert.equal(runScheduledDraft(sql,Date.parse(date+'T06:29:00+08:00')),true);
+  assert.deepEqual(readRoster(sql).days[date].peerReservations,
+    cancel ? undefined : [{staffId:'peer',periods:[3],status:'pending'}]);
+});
+
+for (const action of ['valid','cancel','reassign']) test('synthetic dispatch rechecks proposal source · '+action,async t=>{
+  const {sql,change}=pendingProposal(t,true,true);
+  if (action==='cancel') change({cancel:true});
+  if (action==='reassign')
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='teacher'");
+  const bodies=[];
+  await dispatch({sql,env:{WHATSAPP_ACCESS_TOKEN:'synthetic'},ctx:{storage:{transactionSync:f=>f()}}},
+    async (_,req)=>{
+      bodies.push(req.body);
+      return Response.json({messages:[{id:crypto.randomUUID()}]});
+    });
+  assert.equal(bodies.length,action==='valid'?1:0);
+  assert.doesNotMatch(JSON.stringify(bodies),/Private note|Private reason|teacher@gsps/);
 });
