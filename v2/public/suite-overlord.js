@@ -3,7 +3,7 @@ import { installTableScroll } from './table.js';
 import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
-import { today, dateControl } from './suite-calendar-ui.js';
+import { today, requiredDate } from './suite-calendar-ui.js';
 import { cartDirectory, loanReference, outstandingItems, awaitingCheck, loanStatus, editableBooking } from './suite-lord.js';
 import { reign } from './suite-reign.js';
 
@@ -140,7 +140,7 @@ function photoViewer(ctx, b) {
   dialog.show();
 }
 
-function timeline(view, day, items, rows, now, select, inventory) {
+function timeline(view, day, items, rows, now, select, inventory, clearFilter) {
   const start = utc(day),
     finish = start + 86400000;
   const resources = new Map();
@@ -174,7 +174,9 @@ function timeline(view, day, items, rows, now, select, inventory) {
       );
   }
   if (!resources.size) {
-    view.append(el('p', 'No equipment is available.', 'empty'), button('Open inventory', inventory));
+    if (clearFilter)
+      view.append(el('p', 'No matching loans or carts for this day.', 'empty'), button('Clear filter', clearFilter));
+    else view.append(el('p', 'No equipment is available.', 'empty'), button('Open inventory', inventory));
     return;
   }
   const running = [];
@@ -250,7 +252,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       'timeline-panel',
     );
     const field = el('label', 'Date ');
-    const date = dateControl('Date', day, change);
+    const date = requiredDate('Date', () => day, change);
     field.append(date);
     const advance = n => change(new Date(Date.parse(day) + n * 86400000).toISOString().slice(0,10));
     const tools = el('div',null,'toolbar');
@@ -265,8 +267,11 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       schedule.body.style.setProperty('--period',zoom + 'px');
     });
     const todayButton = button('Today',()=>change(today(),true));
-    tools.append(button('Previous day',()=>advance(-1)),field,button('Next day',()=>advance(1)),
-      todayButton,search,zoomButton);
+    const previous = button('Previous day', () => advance(-1));
+    const next = button('Next day', () => advance(1));
+    previous.disabled = day <= date.min;
+    next.disabled = day >= date.max;
+    tools.append(previous,field,next,todayButton,search,zoomButton);
     if (admin) {
       const book = el('a','Book in LORD');
       book.href = '/v2/lord/';
@@ -292,6 +297,11 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
         return editBooking(b);
       if (matchMedia('(max-width: 850px)').matches) details.node.scrollIntoView({ block: 'nearest' });
     };
+    function clearFilter() {
+      search.value = '';
+      search.focus();
+      refreshTimeline();
+    }
     function refreshTimeline() {
       filter = search.value;
       const q = filter.trim().toLowerCase();
@@ -302,7 +312,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       const { scrollLeft, scrollTop } = schedule.body;
       schedule.body.replaceChildren();
       schedule.body.style.setProperty('--period',zoom + 'px');
-      updateTimeline = timeline(schedule.body,day,assets,matches,Date.now(),select,inventory);
+      updateTimeline = timeline(schedule.body,day,assets,matches,Date.now(),select,inventory,q && clearFilter);
       schedule.body.scrollTo(scrollLeft, scrollTop);
       if (focused) {
         const target = focused.title

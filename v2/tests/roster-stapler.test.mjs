@@ -55,7 +55,7 @@ function fixture(t) {
   return {sql,data,call,acquire,activate,transaction};
 }
 function command(state,token=state.token) {
-  return {date:state.date,version:state.version,revision:state.revision,token};
+  return {date:state.date,version:state.version,revision:state.revision,token,reviewedStarts:state.schoolPeriodStarts};
 }
 function confirm(f,user=officer) {
   const start=f.acquire(user);
@@ -92,6 +92,8 @@ test('Apply checks the school clock reviewed with the confirmed plan',t=>{
   const settings=preferences(f.sql);
   settings.timing.periodStarts[2]='08:05';
   savePreferences(f.sql,settings);
+  const {reviewedStarts:omitted,...olderTab}=cmd;
+  assert.throws(()=>f.activate(admin,olderTab),/Refresh Roster/);
   assert.throws(()=>f.activate(admin,{...cmd,reviewedStarts}),/School times changed/);
   assert.equal(f.call(admin).appliedVersion,null);
 });
@@ -1138,7 +1140,7 @@ test('Custom classes have protected revisions, retain group membership and copy 
   assert.deepEqual(copy.customClasses,['4C']);
   const deleted=edit(ready,{action:'delete',name:'4C'});
   assert.ok(deleted.lessons[0].pit);
-  assert.equal(deleted.lessons[0].periods,'');
+  assert.equal(deleted.lessons[0].periods,'1-2');
   assert.equal(deleted.lessons[0].className,'Group 1');
   assert.equal(deleted.lessons[0].groupOnly,true);
   const preview=f.call(officer,'preview',{...command(deleted,first.token),targetVersion:ready.version});
@@ -1692,4 +1694,81 @@ test('Teacher impact verifies day start links privately and only for authorised 
   }
   f.call(officer,'decide',{id,decision:'revoke'});
   assert.equal(f.call(author).startLinksVerified,undefined);
+});
+
+test('A namesake class conversion survives save and deleting a shared custom class preserves the whole parked block',async t=>{
+  const {planBulkEdit}=await import('../public/roster-stapler-cards.js');
+  const {moveCard}=await import('../public/stapler-board.js');
+  const f=fixture(t), start=f.acquire();
+  const call=(state,action,body)=>f.call(officer,action,{...command(state,start.token),...body});
+  const added=call(start,'configure',{classEdit:{action:'add',name:'Band'}});
+  const base=added.lessons[0];
+  const original=call(added,'save',{lessons:[
+    {...base,periods:'0',groupOnly:true},
+    {...base,id:'shared',periods:'1,3,4',className:'Band, 4A · Red',teachers:added.staff.slice(0,2).map(t=>t.id)},
+  ]});
+  const changed=planBulkEdit(original.lessons,{action:'update',teacher:base.teachers[0],slots:[0],values:{className:'4A',group:''}});
+  const converted=call(original,'save',{lessons:changed.rows});
+  assert.equal(converted.lessons[0].groupOnly,undefined);
+  assert.equal(converted.lessons[0].className,'4A');
+  const deleted=call(converted,'configure',{classEdit:{action:'delete',name:'Band'}});
+  const rows=f.call(officer).lessons;
+  assert.deepEqual(rows[1],{...converted.lessons[1],pit:true,className:'4A · Red'});
+  const moved=moveCard(rows,rows[1],null,null,{axis:'class',key:'4A',period:5});
+  const saved=call(deleted,'save',{lessons:moved});
+  assert.equal(saved.lessons[1].periods,'5,7,8');
+  assert.equal(saved.lessons[1].teachers.length,2);
+  const preview=call(saved,'preview',{targetVersion:original.version});
+  assert.deepEqual(preview.previewSetup.customClasses,['Band']);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('A dated plan freezes form levels and keeps them in a confirmed copy',async t=>{
+  const {moveRecess}=await import('../public/stapler-board.js');
+  const f=fixture(t),day=f.data.days[date];
+  const formLevels=[{name:'4A',level:4},{name:'Orchid',level:4}];
+  day.formClasses=formLevels.map(f=>({...f,venue:'Private form room'}));
+  day.baselineRecess={4:[4,5]};
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  assert.deepEqual(start.formLevels,formLevels);
+  assert.equal(f.call(author).formLevels,undefined);
+  const marker=start.lessons.find(row=>row.className==='Orchid');
+  const lessons=moveRecess(start.lessons,marker,6,true,undefined,undefined,start);
+  assert.deepEqual(lessons.filter(row=>row.recess).map(row=>row.periods),['6,7','6,7']);
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  assert.deepEqual(saved.formLevels,formLevels);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:confirmed.version}});
+  assert.deepEqual(copy.formLevels,formLevels);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+  day.formClasses[1].level=6;
+  writeRoster(f.sql,f.data);
+  assert.deepEqual(f.call(officer).formLevels,formLevels);
+});
+
+test('Only reviewed setup can introduce form levels and it cannot replace or relabel an existing form',t=>{
+  const f=fixture(t),start=f.acquire();
+  const formLevels=[{name:'4A',level:4},{name:'Orchid',level:4}];
+  const classImport={emptyClasses:['4A','Orchid'],customClasses:['4 Dance'],formLevels};
+  const props={...command(start),lessons:start.lessons,classImport};
+  const preview=f.call(officer,'validate',props);
+  assert.deepEqual(preview.previewSetup.formLevels,formLevels);
+  assert.equal(f.call(officer).formLevels,undefined);
+  const saved=f.call(officer,'save',props);
+  assert.deepEqual(saved.formLevels,formLevels);
+  for (const forms of [null,[],[{name:'4A',level:4}], [{name:'4A',level:6},formLevels[1]],
+    [...formLevels,{name:'4 Dance',level:4}],[...formLevels,{name:'Hidden',level:7}],
+    [...formLevels,{name:'4B',level:4}],[...formLevels,{name:'P4A',level:4}],
+    [{...formLevels[0],private:'ignore'},formLevels[1]]])
+    assert.throws(()=>f.call(officer,'save',{...command(saved,start.token),lessons:saved.lessons,
+      classImport:{...classImport,formLevels:forms}}),/form level/i);
+  assert.equal(f.call(officer).version,saved.version);
+  f.call(officer,'release',command(saved,start.token));
+  const request=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id:request.id,decision:'approve'});
+  const editor=f.acquire(author,saved.version);
+  assert.equal(f.call(author,'preview',{...command(editor),targetVersion:0}).previewSetup.canRestore,false);
+  assert.throws(()=>f.call(author,'save',{...command(editor),lessons:saved.lessons,classImport}),denied);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });

@@ -3,7 +3,8 @@ import {lessonChoices,lessonLabel,toggleClass,addedClasses,limitLessonField} fro
 import {legacyClassKey,plannerClassNames,matchesClass,plannerClasses,lessonTextLimit,classListLimit} from './roster-membership.js';
 import {planBulkEdit} from './roster-stapler-cards.js';
 import {planPeriods} from './stapler-board.js';
-import {guardCoverEdit} from './stapler-review.js';
+import {checkLessonSlots,guardCoverEdit} from './stapler-review.js';
+import {recessClassKeys} from './roster-rules.js';
 import {enhanceStaffSelect} from './staff-picker.js';
 
 // A teacher chosen to fill empty cells never narrows the existing cards.
@@ -20,40 +21,40 @@ export function planRange(rows,{axis,key,slots,count,teachers,classes,values,cre
   const result=planBulkEdit(rows,{slots,action:'update',values,includePit:!!key && includePit,
     ...(byClass ? {group:key,classGridOnly:true} : {teacher:key})});
   guardCoverEdit(rows,result.rows);
-  if (result.rows.length>5000) throw Error('Use at most 5000 lesson cards.');
-  if (!create && !values.className) return result;
+  if (!create) return result;
   const staff=new Map(), occupied=new Map(), recess=new Map();
   function mark(map,id,n) {
     if (!map.has(id)) map.set(id,new Set());
     map.get(id).add(n);
   }
+  // Fill only cells that were empty when the dialog opened. Class
+  // replacement can vacate one row and occupy a previously empty row.
+  const beforeReplacement=byClass && values.className ? new Map() : null;
+  if (beforeReplacement) for (const card of rows) {
+    if (card.pit || card.mat || card.recess) continue;
+    for (const n of planPeriods(card.periods,count))
+      for (const name of plannerClassNames(card)) mark(beforeReplacement,legacyClassKey(name),n);
+  }
   for (const card of result.rows) {
     if (card.pit || card.mat) continue;
     for (const n of planPeriods(card.periods,count)) {
       for (const id of card.teachers) mark(staff,id,n);
-      for (const label of plannerClassNames(card)) mark(card.recess ? recess : occupied,legacyClassKey(label),n);
+      if (card.recess) for (const name of recessClassKeys(card)) mark(recess,name,n);
+      else for (const label of plannerClassNames(card)) mark(occupied,legacyClassKey(label),n);
     }
   }
-  if (values.className) for (const name of plannerClassNames(values)) {
-    const breaks=recess.get(legacyClassKey(name));
-    if (!breaks) continue;
-    for (const card of result.rows) {
-      if (card.pit || card.mat || card.suspended || card.recess || !matchesClass(card,name)) continue;
-      const clash=planPeriods(card.periods,count).find(n=>slots.includes(n) && breaks.has(n));
-      if (clash!==undefined) throw Error(name+' has recess at P'+clash+'. No changes applied.');
-    }
-  }
-  if (!create) return result;
+  const original=beforeReplacement || occupied;
   const targets=key ? [key] : ids;
   if (!targets.length) throw Error('Add a row before filling empty periods.');
   for (const id of targets) {
     const person=byClass ? teacher : id;
     const label=lessonLabel(byClass ? id : values.className || fillClass,values.group || '');
     const members=plannerClassNames(label).map(legacyClassKey);
+    const breakKeys=recessClassKeys(label);
     if (members.length!==new Set(members).size) throw Error('Choose each class once.');
     for (const n of slots) {
-      if (byClass ? occupied.get(legacyClassKey(id))?.has(n) : staff.get(id)?.has(n)) continue;
-      if (members.some(name=>recess.get(name)?.has(n))) continue;
+      if (byClass ? original.get(legacyClassKey(id))?.has(n) : staff.get(id)?.has(n)) continue;
+      if (breakKeys.some(name=>recess.get(name)?.has(n))) continue;
       if (staff.get(person)?.has(n)) throw Error('Teacher already has a lesson at P'+n+'. No changes applied.');
       if (members.some(name=>occupied.get(name)?.has(n))) throw Error('Class already covered at P'+n+'. No changes applied.');
       if (result.rows.length>=5000) throw Error('Use at most 5000 lesson cards.');
@@ -64,6 +65,7 @@ export function planRange(rows,{axis,key,slots,count,teachers,classes,values,cre
       for (const name of members) mark(occupied,name,n);
     }
   }
+  if (result.created) checkLessonSlots(result.rows);
   return result;
 }
 

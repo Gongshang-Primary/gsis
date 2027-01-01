@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { editOccurrences } from '../public/calendar-series.js';
 import { readFile } from 'node:fs/promises';
 import { calendarView } from './calendar-navigation.mjs';
 import { apply, view } from '../server/suite-calendar.mjs';
@@ -148,5 +149,37 @@ test('Category review rejects invalid drafts and requires a fresh removal decisi
   expect(Object.keys(changed.laneSchedule)).toEqual(['Clubs']);
   expect(changed.published).toEqual(saved.years[2027].published);
   expect(changed.events).toEqual(saved.years[2027].events);
+  expect(errors).toEqual([]);
+});
+
+for (const series of [false, true]) test('Calendar keeps event edits when backing out of deletion' +
+    (series ? ' for a series' : ''), async ({ page }) => {
+  const initial = base();
+  const event = { title: 'Staff briefing', start: '2027-01-04', end: '2027-01-04', lane: 'Day',
+    from: '09:00', to: '10:00', audience: 'Staff', venue: 'Hall', parentText: '', notes: '' };
+  initial.years[2027].events = editOccurrences([], '2027', null, event,
+    series ? { start: event.start, frequency: 'weekly', interval: 1, count: 2 } : null);
+  const { saves, errors } = await load(page, publish(initial, true), admin);
+  await page.setViewportSize(series ? { width: 1366, height: 820 } : { width: 360, height: 740 });
+  await calendarView(page, 'Events');
+  await action(page, 'Edit').first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit event' });
+  const confirmation = page.getByRole('dialog', { name: 'Delete Staff briefing?' });
+  if (series) await editor.getByLabel('Edit', { exact: true }).selectOption('all');
+  await editor.getByLabel('Event name').fill('Revised briefing');
+  await editor.getByPlaceholder('Type a custom venue').fill('Studio');
+  await action(editor, 'Delete').click();
+  await expect(confirmation).toBeVisible();
+  if (series) await page.keyboard.press('Escape');
+  else await action(confirmation, 'Cancel').click();
+  await expect(editor.getByLabel('Event name')).toHaveValue('Revised briefing');
+  await expect(editor.getByPlaceholder('Type a custom venue')).toHaveValue('Studio');
+  if (series) await expect(editor.getByLabel('Edit', { exact: true })).toHaveValue('all');
+  await action(editor, 'Delete').click();
+  await action(confirmation, 'Delete').click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(action(page, 'Edit')).toHaveCount(0);
+  await expect(action(page, 'Save')).toBeEnabled();
+  expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });

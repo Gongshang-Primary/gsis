@@ -1,3 +1,4 @@
+import {recessLevel} from './stapler-cohorts.js';
 import {guardCoverEdit,moveLinkedCover} from './stapler-review.js';
 import {membership,plannerClassNames as classNames,sharesClass,legacyClassKey} from './roster-membership.js';
 import {recessClassKeys,recessFormKey} from './roster-rules.js';
@@ -7,7 +8,6 @@ import {planTime,planCount,minute} from './stapler-times.js';
 const uid=()=>crypto.randomUUID();
 const placed=r=>!r.pit && !r.suspended && !r.mat;
 const shares=(a,b)=>a.teachers.some(id=>b.teachers.includes(id));
-const level=name=>name.trim().match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?=\D|$)/i)?.[1];
 const recessKey=marker=>recessFormKey(marker.className);
 const duringRecess=(marker,row)=>recessClassKeys(row).includes(recessKey(marker));
 function checkRange(slots,count) {
@@ -148,7 +148,7 @@ export function resetRecess(rows,count=17) {
 
 // Dialog destinations are start periods. For a grid drop keep the grabbed
 // tile anchored to the chosen cell, even at the end of a long timetable.
-export function moveRecess(rows,card,target,cohort,starts,ends,{from,key}={}) {
+export function moveRecess(rows,card,target,cohort,starts,ends,{from,key,formLevels,customClasses}={}) {
   const initial=rows;
   if (!card.recess || !rows.includes(card)) throw Error('The recess has changed.');
   const count=planCount(starts), original=planPeriods(card.periods,count);
@@ -158,6 +158,7 @@ export function moveRecess(rows,card,target,cohort,starts,ends,{from,key}={}) {
   if (!Number.isInteger(target) || target<offset || target-offset+original.length>count)
     throw Error('Recess must fit within P0 to P'+(count-1)+'.');
   target-=offset;
+  const level=recessLevel({formLevels,customClasses});
   const grade=level(card.className);
   const together=cohort && grade && !card.pit;
   const markers=rows.filter(r=>r===card || (together && r.recess && placed(r) &&

@@ -131,7 +131,7 @@ function reviewPlan(f,lessons) {
   const preview=f.call(duty,'validate',{version:0,token,lessons:lessons(start)});
   const saved=f.call(duty,'save',{version:0,token,lessons:preview.preview});
   const ready=f.call(duty,'confirm',{version:saved.version,token});
-  const apply=()=>applyStapler(f.sql,f.data,duty,{date,token,revision:5,version:ready.version},5,now);
+  const apply=()=>applyStapler(f.sql,f.data,duty,{date,token,revision:5,version:ready.version,reviewedStarts:ready.schoolPeriodStarts},5,now);
   return {start,preview,saved,ready,apply};
 }
 

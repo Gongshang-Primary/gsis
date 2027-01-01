@@ -1,4 +1,5 @@
 import {membership,classNames,plannerClassNames,legacyClassKey} from './roster-membership.js';
+import {periods} from './roster-periods.js';
 import {el,button} from './ui.js';
 
 export {legacyClassKey};
@@ -39,8 +40,13 @@ export function changeClass(plan,{action,name,next}={}) {
     const updated=remove ? members.filter(n=>!match(n)) : members.map(n=>match(n) ? next : n);
     const group=membership(row)[1];
     const className=[updated.join(', '),group].filter(Boolean).join(' · ');
-    if (remove) return row.mat || row.recess ? [] : [{...row,pit:true,className,periods:'',
-      ...(!updated.length && group ? {groupOnly:true} : {})}];
+    if (remove) {
+      if (row.mat || row.recess) return [];
+      // The Pit uses the old periods for the length and spacing of a block.
+      // Only a newly parked single lesson needs no placement information.
+      const block=row.pit || periods(row.periods).length>1 ? row.periods : '';
+      return [{...row,pit:true,className,periods:block,...(!updated.length && group ? {groupOnly:true} : {})}];
+    }
     return [{...row,className}];
   });
   return {...plan,customClasses,lessons};

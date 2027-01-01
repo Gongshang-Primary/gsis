@@ -45,15 +45,16 @@ function fixture(t,staff=[]) {
   const publish=()=>sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(plan));
   publish();
   const call=(user,action,body={})=>stapler(sql,user,{date,action,...body},1);
-  let version=0,token;
+  let version=0,token,reviewedStarts;
   const run=(action,fields={})=>{
     const result=call(officer,action,{version,token,revision:1,...fields});
     version=result.version;
     token=result.token || token;
+    reviewedStarts=result.schoolPeriodStarts;
     return result;
   };
   const link=(name,extra)=>run('configure',{teacher:name,link:true,...extra});
-  const apply=()=>applyStapler(sql,data,officer,{date,version,revision:1,token},1);
+  const apply=()=>applyStapler(sql,data,officer,{date,version,revision:1,token,reviewedStarts},1);
   return {call,run,link,apply,publish,profile,teacher,sql};
 }
 

@@ -3,7 +3,7 @@ import { equipmentBufferPeriods, locksStock, periodRange, watchClock } from './l
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
-import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
+import { today, form, panel, actions, confirmAction, requiredDate } from './suite-calendar-ui.js';
 import { cartDirectory, loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck, editableBooking } from './suite-lord.js';
 import { dashboard, records, movementState } from './suite-overlord.js';
 
@@ -104,7 +104,7 @@ function signage(root, ctx) {
     all = false;
   function draw() {
     ui.tools.replaceChildren(
-      dateControl('Day', day, (v) => {
+      requiredDate('Day', () => day, (v) => {
         day = v;
         all = false;
         draw();
@@ -479,7 +479,7 @@ export function mount(root, ctx) {
         ['detail', 'Details'],
       ]);
     ui.tools.append(
-      dateControl('Day', day, (v) => {
+      requiredDate('Day', () => day, (v) => {
         day = v;
         followToday = false;
         all = false;

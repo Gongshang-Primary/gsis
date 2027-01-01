@@ -696,8 +696,15 @@ for (const status of ['inactive','duplicate','missing']) test('free choices requ
   if (status==='missing') sql.exec("DELETE FROM contact_profiles WHERE staff='peer'");
   const view=arrangementPreview(sql,user('teacher'),report);
   const peer=view.colleagues.find(c=>c.id==='peer');
-  assert.deepEqual(peer.available,[]);
-  assert.deepEqual(peer.combine,[2]);
+  if (status==='inactive') {
+    // A known inactive colleague is not a new relief candidate, even
+    // for combining. A missing address alone still allows class review.
+    assert.equal(peer,undefined);
+    assert.throws(()=>checkPlan(view,[{period:2,lessonId:'one',staffId:'peer',combine:true}]),{status:409});
+  } else {
+    assert.deepEqual(peer.available,[]);
+    assert.deepEqual(peer.combine,[2]);
+  }
   assert.throws(()=>checkPlan(view,[{period:3,lessonId:'one',staffId:'peer'}]),{status:409});
 });
 

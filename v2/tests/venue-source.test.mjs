@@ -539,7 +539,7 @@ test('A confirmed suspension keeps the existing room and booking until Apply mov
     assert.doesNotMatch(JSON.stringify(view),/Private teacher|Private subject/);
   };
   check(hall.id,'baseline',booking);
-  run('save',{revision:0,data:{applyStapler:command(confirmed)}});
+  run('save',{revision:0,data:{applyStapler:{...command(confirmed),reviewedStarts:confirmed.schoolPeriodStarts}}});
   check(lab.id,'suspended',{...booking,status:'Cancelled',timetableConflict:'suspended'});
 });
 

@@ -1,3 +1,4 @@
+import {combinedForms} from './stapler-cohorts.js';
 import {planCount} from './stapler-times.js';
 import {teacherMatches,reviewTeacherMatches} from './stapler-teacher-matches.js';
 import {inspectNativeSetup,nativeScope,reviewNativeSetup} from './stapler-native-setup.js';
@@ -172,6 +173,8 @@ export function interchange(tools,options) {
     }
     if (lessons.some(l=>l.mat))
       d.add(el('p','Classic retains the suspended periods. Keep the recovery JSON for marker IDs and reasons.','ops-warning'));
+    if (options.formLevels!==undefined)
+      d.add(el('p','Classic drops form levels. Use recovery JSON to keep recess groups.','ops-warning'));
     if (options.emptyClasses?.length)
       d.add(el('p','Classic drops empty regular classes. Download recovery JSON to keep them.','ops-warning'));
     if (lessons.some(l=>l.coverFor))
@@ -244,7 +247,7 @@ export function interchange(tools,options) {
           if ([...(candidate.customClasses || []),...(candidate.emptyClasses || [])].some(name=>/[;/]/.test(name)))
             throw Error('Rename the single class containing a slash or semicolon in Plan classes before transferring this backup.');
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
-          const incomingNames=plannerClassMap(candidate.lessons);
+          const incomingNames=plannerClassMap(candidate.lessons,candidate.emptyClasses);
           if (!candidate.lessons.length) {
             const count=planCount(source.starts);
             if (lessons.some(row=>[...periods(row.periods),...periods(row.defaultPeriods)].some(p=>p>=count) ||
@@ -256,24 +259,29 @@ export function interchange(tools,options) {
             preview.append(el('p',text+' Your existing lessons will stay in the draft.','ops-warning'));
           }
           let classImport=source.classImport;
-          if (candidate.customClasses || candidate.emptyClasses || options.customClasses?.length || options.emptyClasses?.length) {
-            const current={customClasses:options.customClasses || [],emptyClasses:options.emptyClasses || []};
+          if (candidate.formLevels || candidate.customClasses || candidate.emptyClasses || options.customClasses?.length || options.emptyClasses?.length) {
+            const current={customClasses:options.customClasses || [],emptyClasses:options.emptyClasses || [],formLevels:options.formLevels};
             if (payload.format!=='gsis-stapler/2' && current.customClasses.some(name=>
               incomingNames.has(legacyClassKey(name)) && !candidate.customClasses?.some(label=>legacyClassKey(label)===legacyClassKey(name))))
               throw Error('A regular class in this file is a custom class here. Review the class list before importing.');
-            const mergeNames=key=>[...plannerClassMap([],[...current[key],...(candidate[key] || [])]).values()];
-            const customClasses=mergeNames('customClasses'), emptyClasses=mergeNames('emptyClasses');
+            const customClasses=[...plannerClassMap([],[...current.customClasses,...(candidate.customClasses || [])]).values()];
+            const forms=combinedForms(current.formLevels,candidate.formLevels,customClasses,incomingNames);
+            const regular=plannerClassMap([],[...current.emptyClasses,...(candidate.emptyClasses || []),...(forms || []).map(f=>f.name)]);
+            const emptyClasses=[...regular.values()];
+            const formLevels=forms?.map(f=>({name:regular.get(legacyClassKey(f.name)),level:f.level}));
             const all=[...plannerClassMap(candidate.lessons,[...customClasses,...emptyClasses]).values()];
-            const changed=JSON.stringify(current)!==JSON.stringify({customClasses,emptyClasses});
+            const changed=JSON.stringify(current)!==JSON.stringify({customClasses,emptyClasses,formLevels});
             if ((changed || payload.format!=='gsis-stapler/recovery/1') &&
                 (!validClasses(customClasses) || !validClasses([...customClasses,...emptyClasses],1000) || !validClasses(all,1000)))
               throw Error('Imported class names conflict with this plan. Check aliases and custom classes first.');
             preview.append(el('p','Custom classes · '+(customClasses.join(', ') || 'None')),
               el('p','Additional class rows · '+(emptyClasses.join(', ') || 'None')));
+            if (candidate.formLevels) preview.append(el('p','Planning form levels · '+
+              (formLevels.map(f=>f.name+' (P'+f.level+')').join(', ') || 'None')+'. This does not change supervision rules.'));
             if (changed) {
               if (!options.canConfigure) throw Error('Only a plan manager can import a changed class list.');
-              classImport={...classImport,customClasses,emptyClasses};
-              preview.append(el('p','Saving this draft also adds the new class names to this plan.','ops-warning'));
+              classImport={...classImport,customClasses,emptyClasses,...(formLevels ? {formLevels} : {})};
+              preview.append(el('p','Saving this draft also updates the planning class list.','ops-warning'));
             }
           }
           if (mode==='setup') preview.append(el('p','Saving adds the reviewed setup to this plan. The import remains a draft until you preview and save.','ops-warning'));

@@ -1,3 +1,4 @@
+import {validFormLevels} from '../public/stapler-cohorts.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
@@ -256,11 +257,13 @@ function previewSetup(current,selected,manager) {
     return old && (old.id!==m.id || !!old.guest!==!!m.guest);
   }).map(m=>m.alias);
   const timesChanged=!same(timing(current),timing(selected));
-  const classChange=!same(current.customClasses || [],selected.customClasses || []) ||
+  const formChange=!same(current.formLevels,selected.formLevels);
+  const classChange=formChange || !same(current.customClasses || [],selected.customClasses || []) ||
     !same(current.emptyClasses || [],selected.emptyClasses || []);
   return {staff:selected.staff,starts:null,...timing(selected),staffChanged,timesChanged,
     ...(changedLinks.length ? {changedLinks} : {}),
     ...(!current.members || !selected.members ? {linkReviewUnavailable:true} : {}),
+    ...(formChange ? {formLevels:selected.formLevels ?? null} : {}),
     ...(classChange ? {customClasses:selected.customClasses || [],emptyClasses:selected.emptyClasses || []} : {}),
     canRestore:manager || !(staffChanged || timesChanged || classChange)};
 }
@@ -373,7 +376,7 @@ function configure(plan,body,{visitorAlias,directory}={}) {
 // timetable and confirmation history remain under the server's control.
 function restoreSetup(plan,setup) {
   check(setup && typeof setup==='object' && Object.keys(setup).every(key=>
-    ['customClasses','emptyClasses','starts','ends','endOfDayMinutes','guests'].includes(key)),'Check the imported plan settings.');
+    ['customClasses','emptyClasses','formLevels','starts','ends','endOfDayMinutes','guests'].includes(key)),'Check the imported plan settings.');
   const {customClasses,emptyClasses,guests=[],starts}=setup;
   check(validClasses(customClasses) && validClasses(emptyClasses,1000) &&
     validClasses([...customClasses,...emptyClasses],1000),'Check imported class names.');
@@ -381,7 +384,16 @@ function restoreSetup(plan,setup) {
     (plan.emptyClasses || []).every(name=>emptyClasses.includes(name)),
     'Class import cannot remove existing classes. Refresh the plan before importing.');
   check(Array.isArray(guests) && guests.length<=400 && starts!==null,'Check imported staff and times.');
-  let next={...plan,customClasses,emptyClasses};
+  const {formLevels=plan.formLevels}=setup;
+  if (formLevels!==undefined) {
+    check(validFormLevels(formLevels,customClasses),'Check the form levels and custom classes.');
+    const retained=new Map(formLevels.map(f=>[f.name,f.level]));
+    const regular=new Set(emptyClasses);
+    check(formLevels.every(f=>regular.has(f.name)) &&
+      (plan.formLevels || []).every(f=>retained.get(f.name)===f.level),
+      'Keep existing form levels and include each form in the regular class list.');
+  }
+  let next={...plan,customClasses,emptyClasses,...(formLevels ? {formLevels} : {})};
   if (hasTiming(setup)) next=configure(next,setup);
   for (const guest of guests) {
     const id=guest?.id;
@@ -540,6 +552,7 @@ function independentPlan(sql,date,plan,initial) {
   Object.assign(snapshot,timing(plan));
   if (plan.customClasses) snapshot.customClasses=plan.customClasses;
   if (plan.emptyClasses) snapshot.emptyClasses=plan.emptyClasses;
+  if (plan.formLevels) snapshot.formLevels=plan.formLevels;
   for (const guest of plan.members.filter(m=>m.guest)) {
     const entry=snapshot.members.find(m=>m.id===guest.id);
     entry.guest=true;
@@ -774,6 +787,11 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           if (catalogue.length) {
             check(validClasses(catalogue,1000),'Check the form class names before copying.');
             initial.emptyClasses=catalogue;
+            // A teacher's lesson label cannot establish a form level. Freeze
+            // only dated records and leave historic plans untouched.
+            const verified=day.formClasses.filter(f=>!f.adhoc && f.traditional!==false && Number.isInteger(f.level));
+            initial.formLevels=recessForms({formClasses:verified}).map(({name,level})=>({name,level}));
+            check(validFormLevels(initial.formLevels),'Check the form names and levels before copying.');
           }
         }
         validated(date,initial.staff,initial.lessons,initial);
@@ -910,6 +928,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
     ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
     ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
+    ...(plan.formLevels ? {formLevels:plan.formLevels} : {}),
     ...(initial && (initial.starts || initial.initialStarts) ?
       {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
     ...(initial && rights.canEdit ? {startLinksVerified:startLinksVerified(initial,plan)} : {}),
@@ -930,6 +949,9 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     state.version===state.confirmedVersion && state.version!==state.appliedVersion,
     'Choose the latest confirmed plan and review it again.',409);
   requireLock(held(sql,date,now),user,command);
+  // A tab opened before clock review cannot show which bells the editor
+  // checked. Keep its confirmed version and ask the editor to refresh.
+  check(Array.isArray(command.reviewedStarts),'Refresh Roster and review the school times before applying.',409);
   reviewedClock(sql,command.reviewedStarts);
   const reason=blocked(sql,previous,date,now);
   check(!reason,reason,409);

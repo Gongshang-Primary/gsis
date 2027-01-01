@@ -407,7 +407,7 @@ for (const applied of [false,true]) test('New class and TG keep the verified emp
     const lessons=opened.lessons.map(l=>l.recess ? {...l,periods:'6'} : {...l,...change});
     const saved=call('save',{...command(opened),lessons});
     const confirmed=call('confirm',command(saved));
-    save({applyStapler:command(confirmed)},1);
+    save({applyStapler:{...command(confirmed),reviewedStarts:confirmed.schoolPeriodStarts}},1);
     assert.deepEqual(readRoster(sql).days[date].appliedRecess.breaks[0].periods,[6]);
   } else {
     const working=readRoster(sql);

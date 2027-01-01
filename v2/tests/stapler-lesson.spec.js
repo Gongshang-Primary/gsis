@@ -310,3 +310,70 @@ test('An overlong paste is refused as a whole and a 500 character lesson stays c
   const [row]=await submit();
   expect(row).toMatchObject({subject:'课'.repeat(500),venue:'V'.repeat(500),className:'4A/4B · '+'G'.repeat(500)});
 });
+
+test('Bulk dialog rejects whole overlong pastes and converts a namesake TG without requiring another change',async({page})=>{
+  const errors=await fixture(page);
+  await page.evaluate(async()=>{
+    const {bulkCards}=await import('./roster-stapler-cards.js');
+    const {modal}=await import('./ui.js');
+    const rows=[{id:'one',className:'4A',groupOnly:true,teachers:['T'],periods:'2',subject:'Art',venue:'Hall'}];
+    window.changes=[];
+    bulkCards(modal,rows,new Map([['T','One']]),next=>window.changes.push(next),['4A']);
+  });
+  const d=page.getByRole('dialog');
+  const field=name=>d.getByLabel(name,{exact:true});
+  await field('Teacher').selectOption('T');
+  await field('Period').selectOption('2');
+  await field('Action').selectOption('update');
+  for (const label of ['New Subject','New Venue','New group']) {
+    const input=field(label);
+    await input.fill('课'.repeat(500));
+    expect(await input.evaluate(node=>{
+      node.setSelectionRange(490,500);
+      const clipboardData=new DataTransfer();
+      clipboardData.setData('text/plain','12345678901');
+      return node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true,bubbles:true}));
+    })).toBe(false);
+    await expect(d.getByRole('alert')).toContainText(label+' accepts up to 500 characters');
+    await expect(input).toHaveValue('课'.repeat(500));
+    await input.fill('');
+  }
+  await field('New Class / TG').fill('4A');
+  await field('Clear group').check();
+  await expect(d.getByRole('status')).toContainText('1 changed');
+  await d.getByRole('button',{name:'Update draft'}).click();
+  await expect(d).toHaveCount(0);
+  expect(await page.evaluate(()=>window.changes)).toEqual([
+    [{id:'one',className:'4A',teachers:['T'],periods:'2',subject:'Art',venue:'Hall'}]
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('Class period dialog does not fill a row vacated during replacement',async({page})=>{
+  const errors=await fixture(page);
+  await page.evaluate(async()=>{
+    const {editRange}=await import('./stapler-range.js');
+    const {modal}=await import('./ui.js');
+    const rows=[{id:'one',className:'4A',teachers:['A'],periods:'2',subject:'Art',venue:'Hall'}];
+    window.changes=[];
+    editRange(modal,rows,new Map([['A','One'],['B','Two']]),['4A','4B'],next=>window.changes.push(next),
+      17,{axis:'class',period:2});
+  });
+  const d=page.getByRole('dialog');
+  await d.getByLabel('Replace classes on all selected lessons').fill('4B');
+  const create=d.getByLabel('Also fill empty periods');
+  await create.check();
+  await d.locator('select[aria-label="Teacher for new cards"]').selectOption('B');
+  await expect(d.getByRole('status')).toContainText('Class already covered at P2');
+  const apply=d.getByRole('button',{name:'Apply to periods'});
+  await apply.click();
+  await expect(d.getByRole('alert')).toContainText('No changes applied.');
+  expect(await page.evaluate(()=>window.changes)).toEqual([]);
+  await create.uncheck();
+  await apply.click();
+  await expect(d).toHaveCount(0);
+  expect(await page.evaluate(()=>window.changes)).toEqual([
+    [{id:'one',className:'4B',teachers:['A'],periods:'2',subject:'Art',venue:'Hall'}]
+  ]);
+  expect(errors).toEqual([]);
+});

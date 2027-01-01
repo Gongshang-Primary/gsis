@@ -506,10 +506,7 @@ export function mount(root, ctx) {
       inputs.title.closest('dialog').querySelector('h2').after(audit);
       const del = button(
         'Delete',
-        () => {
-          inputs.title.closest('dialog').close();
-          remove('events', row, repeat.scope.value);
-        },
+        () => remove('events', row, repeat.scope.value, inputs.title.closest('dialog')),
         'danger',
       );
       inputs.title.closest('form').querySelector('.buttons').prepend(del);
@@ -548,14 +545,19 @@ export function mount(root, ctx) {
       'Apply changes',
     );
   }
-  function remove(key, row, scope = 'one') {
+  function remove(key, row, scope = 'one', formDialog) {
+    // Keep the open form and its unsaved fields under the confirmation.
+    async function stageRemoval(edit) {
+      await save(edit);
+      formDialog?.close();
+    }
     if (key === 'events' && row.seriesId) {
       const count = ctx.data.years[year].events.filter((e) => e.seriesId === row.seriesId).length;
       form(
         'Delete ' + row.title + '?',
         [['scope', 'Delete', scopes.map(([id, label]) => [id, id === 'all' ? label + ' (' + count + ')' : label])]],
         { scope },
-        (v) => save((y) => {
+        (v) => stageRemoval((y) => {
           y.events = y.events.filter((e) => v.scope === 'all' ? e.seriesId !== row.seriesId : e.id !== row.id);
         }),
         'Delete',
@@ -563,7 +565,7 @@ export function mount(root, ctx) {
       return;
     }
     confirmAction('Delete ' + (row.name || row.title) + '?', 'This changes the draft only.', 'Delete', () =>
-      save((y) => {
+      stageRemoval((y) => {
         y[key] = y[key].filter((e) => e.id !== row.id);
       }),
     );

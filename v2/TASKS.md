@@ -1,5 +1,19 @@
 # GSiS V2 task register
 
+## SRC 280 · Reinstating STAPLER · 2 January 2027 SGT
+
+Prioritise the original v0.9 editor and connect its workflows to V2. Verify both grids, Card Pit and the dated plan lifecycle with synthetic fixtures before authenticated review. Legacy Roster stays official.
+
+## SRC 275 to 279 · Dated eligibility and planning checks · 2 January 2027 SGT
+
+Model: Codex. [PR 394](https://github.com/Gongshang-Primary/gsis/pull/394) passed [all seven jobs](https://github.com/Gongshang-Primary/gsis/actions/runs/53186840780). Cloudflare version 154 took all V2 traffic at 03:37:22 SGT with the same runtime and 24 bindings. Verified 45 public files, 42 manual media types, nine routes, seven anonymous refusals and the served guide in Chromium. Preserve report instructions, issued hours, acknowledgements and reminder holds if correcting this release.
+
+[PR 395](https://github.com/Gongshang-Primary/gsis/pull/395) added draft protection and clock checks. Independent review caught a startup warning gap and a stale comparison. At d03e1cb1, nine independent browser cases and 130 service cases passed. [The full run](https://github.com/Gongshang-Primary/gsis/actions/runs/53188400712) passed 1,829 service checks, 694 browser cases and four regression groups. Three checks found more than one table. Another left Report Absence before the browser had confirmation. Version 155 must not serve. Check the replacement revision and production traffic independently.
+
+The next work covers [eligibility and STAPLER](ROSTER-ACCEPTANCE.md), historical decision evidence, custom class blocks, verified form levels, date input, retained Calendar edits and Venues cancellation review. One local run passed 1,700 checks and failed a frozen day when candidate records were unavailable. Existing teaching and new relief now read separate projections. A later snapshot passed 1,716 Node checks outside Chromium plus the Roster and Google session scripts. Focused tests also cover older clients, explicit exclusions, same day booking order and recess aliases. Check exact CI before release.
+
+SRC 279 returns authenticated checks to [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit). The remote browser reached sign in only. Do not treat synthetic checks as authenticated evidence. Keep legacy Roster official, existing school data and the uploaded baseline intact. No authority, migration or provider changes.
+
 ## SRC 275 to 277 · Planning and operational review · 2 January 2027 SGT
 
 Model: Codex. The [PR 393 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53180390427) passed on `ffbea2c4` after repeating the legacy Calendar venue picker group. Cloudflare version 152 took V2 traffic at 02:57:37 SGT with the same runtime and 24 bindings. Verified 45 public files, 42 manual media types, nine module responses, seven anonymous refusals and the STAPLER guide at 360 and 1280 pixels.

@@ -67,3 +67,11 @@ Keep periodTimes with the selected period numbers, original report, receipt, ins
 Rehearse inline and indexed calendars separately. A full Suite save can legitimately change the entry between report receipts. Check those revisions against history. Reject missing or changed hours for a demonstrably continuous selection. Older generic saves may not prove how long a period was selected. Leave unknown times blank and keep the original receipts.
 
 Prefer a compatible correction. A prior writer may accept a row yet remove its recorded hours on edit. Stop report edits during a downgrade and verify the last known receipt before resuming. Never infer historical times from the current bells. Keep the longer field readers and held reminders from the preceding release.
+
+### Dated eligibility and preserved form levels
+
+Preserve original assignment rows, school publications, attendance evidence and plan history. A change of staff category affects new relief. It must not rewrite earlier teaching records. Inspect changed assignments on the original date. Review a conflicting future peer agreement before releasing it. Treat a saved score as evidence of ranking at the time of that decision.
+
+Use a reader and writer that retain the plan’s recorded form names, levels and explicit empty lists. A previous writer can discard those details or drop periods when removing a custom class. If a block was already shortened, compare earlier History entries, teacher membership and all periods. Restore only a reviewed draft. Confirm and Apply are separate decisions. A rejected Apply from an old tab preserves the confirmation. Download local edits, reload Roster and check the current bells and duties before retrying.
+
+For a booking series, compare every listed date and time with the saved result. Reopening the old dialog can include an earlier booking on the same date. Leave previous cancellation receipts intact. Never use a database rollback to correct a single booking.

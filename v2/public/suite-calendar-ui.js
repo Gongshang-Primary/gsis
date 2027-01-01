@@ -26,21 +26,24 @@ export function dateControl(label, value, change) {
   };
   return field;
 }
-export function weekControl(value, change) {
-  const field = dateControl('Week containing', value, change);
+export function requiredDate(label, read, change, onInvalid) {
+  const field = dateControl(label, read(), value => {
+    // Chromium emits change for each digit while typing a year. Redrawing
+    // on a partial year detaches the input before the next keystroke.
+    if (field.validity.valid) change(value);
+  });
   field.min = '2000-01-01';
   field.max = '2099-12-31';
-  field.onchange = () => {
-    // Chromium emits change for each digit while typing a year.
-    if (field.value && field.validity.valid) change(field.value);
-  };
   field.onblur = () => {
     if (field.value && field.validity.valid) return;
     const invalid = field.value;
-    field.value = value;
-    if (invalid) change(invalid);
+    field.value = read();
+    if (invalid) onInvalid?.(invalid);
   };
   return field;
+}
+export function weekControl(value, change) {
+  return requiredDate('Week containing', () => value, change, change);
 }
 export function form(title, fields, values, submit, action = 'Save changes', extraAction) {
   const dialog = modal(title);

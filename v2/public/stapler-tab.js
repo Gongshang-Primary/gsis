@@ -59,7 +59,7 @@ const lessonFields=['id','className','groupOnly','subject','venue','periods','te
 const timing=['starts','ends','endOfDayMinutes'];
 const classes=['customClasses','emptyClasses'];
 const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes,
-  'setup','staff','guest'];
+  'setup','staff','guest','formLevels','level'];
 const copy=draft=>JSON.parse(JSON.stringify(draft,draftFields));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
@@ -70,7 +70,8 @@ export function draftSetup(online,imported,schoolStarts) {
   const {customClasses=[],emptyClasses=[]}=imported || online;
   const staff=online.staff.map(({id,name,guest})=>({id,name,...(guest?{guest:true}:{})}));
   for (const {id,name} of imported?.guests || []) staff.push({id,name,guest:true});
-  return {staff,customClasses,emptyClasses,starts,...(ends ? {ends,endOfDayMinutes} : {})};
+  const formLevels=imported?.formLevels ?? online.formLevels;
+  return {staff,customClasses,emptyClasses,...(formLevels ? {formLevels} : {}),starts,...(ends ? {ends,endOfDayMinutes} : {})};
 }
 
 export function recoveryIssueFor(draft,online,schoolStarts) {
@@ -88,7 +89,7 @@ export function recoveryIssueFor(draft,online,schoolStarts) {
   }
   if (timing.some(k=>!same(draft.setup[k],proposed[k])))
     return 'Period times changed. Download the local draft and review its hours before importing it.';
-  if (classes.some(k=>!same(draft.setup[k] || [],proposed[k] || [])))
+  if (!same(draft.setup.formLevels,proposed.formLevels) || classes.some(k=>!same(draft.setup[k] || [],proposed[k] || [])))
     return 'The class list changed. Download the local draft and review its classes before importing it.';
   return '';
 }
@@ -111,6 +112,7 @@ export function matchesImport(expected,actual,previous={}) {
     actual.staff?.some(p=>p.guest && p.id===g.id && p.name===g.name)) &&
     (!timing.some(k=>expected[k]!==undefined) ||
       timing.every(k=>same(expected[k] ?? null,actual[k] ?? null))) &&
+    (expected.formLevels===undefined || same(expected.formLevels,actual.formLevels ?? previous.formLevels)) &&
     classes.every(k=>same(expected[k] || [],actual[k] ?? previous[k] ?? []));
 }
 

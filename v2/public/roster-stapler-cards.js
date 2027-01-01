@@ -1,8 +1,9 @@
-import {reliefLinks} from './stapler-review.js';
+import {checkLessonSlots,reliefLinks} from './stapler-review.js';
 import {planStaff} from './stapler-staff.js';
 import {timingEditor} from './stapler-timing-editor.js';
 import {planPeriods,freePeriods} from './stapler-board.js';
-import {classLabel,legacyClassKey,plannerClassNames,plannerClassMap,plannerScope,resolvedClassNames,matchesClass,membership,validMembership} from './roster-membership.js';
+import {limitLessonField} from './stapler-lesson.js';
+import {classLabel,legacyClassKey,plannerClassNames,plannerClassMap,plannerScope,resolvedClassNames,matchesClass,membership,validMembership,lessonTextLimit,combinedLabelLimit} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -11,6 +12,11 @@ import { periods } from './suite-roster-policy.js';
 export function planBulkEdit(lessons,{teacher,group,slots,action,values={},create=false,count=17,includePit=false,classGridOnly=false}) {
   if (!teacher && !group && !slots) throw Error('Select a teacher, class or period.');
   if (action==='update' && !Object.keys(values).length) throw Error('Enter at least one replacement value.');
+  if (action==='update') for (const [name,value] of Object.entries(values)) {
+    const limit=name==='className' ? combinedLabelLimit : lessonTextLimit;
+    if (typeof value!=='string' || value.length>limit || /[\x00-\x1f]/.test(value))
+      throw Error('Use up to '+limit+' characters without control characters for '+(name==='className'?'Class / TG':name)+'.');
+  }
   if (create && (!teacher || !slots || !(values.className || group) || !values.subject))
     throw Error('Choose a teacher, class, specific periods and new subject to fill empty cells.');
   if (values.group && values.className?.includes(' · ')) throw Error('Enter the group once in New group.');
@@ -56,11 +62,12 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     }
     const fields=patch(row);
     matched+=selected.length;
-    if (Object.entries(fields).every(([name,value])=>row[name]===value ||
+    const clearsStandalone=fields.className!==undefined && !fields.groupOnly && row.groupOnly;
+    if (!clearsStandalone && Object.entries(fields).every(([name,value])=>row[name]===value ||
         (name==='suspended' && !value && !row.suspended))) return [row];
     changed+=selected.length;
     const updated={...row,...fields};
-    if (fields.className!==undefined && !fields.groupOnly) delete updated.groupOnly;
+    if (clearsStandalone) delete updated.groupOnly;
     if (selected.length===block.length) return [updated];
     return [{...row,periods:block.filter(n=>!selected.includes(n)).join(',')},
       {...updated,id:crypto.randomUUID(),periods:selected.join(',')}];
@@ -72,6 +79,8 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     for (const n of free) rows.push({...template,id:crypto.randomUUID(),periods:String(n)});
     created=free.length;
   }
+  if (rows.length>5000) throw Error('Use at most 5000 lesson cards.');
+  if (created || (changed && (action==='resume' || values.className))) checkLessonSlots(rows);
   return {rows,changed,created,unchanged:matched-changed,withoutClass};
 }
 
@@ -107,7 +116,11 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
   const multiple=d.field('Selected periods','');
   multiple.placeholder='2,4,6-8';
   const action=select('Action',[['suspend','Suspend'],['resume','Resume'],['park','Move to Card Pit'],['update','Change fields']]);
-  const fields=['Subject','Venue','Class / TG','group'].map(label=>d.field('New '+label,''));
+  const fields=['Subject','Venue','Class / TG','group'].map(label=>{
+    const input=d.field('New '+label,'');
+    limitLessonField(input,'New '+label,label==='Class / TG'?combinedLabelLimit:lessonTextLimit,d.error);
+    return input;
+  });
   const clear=d.field('Clear group','','checkbox');
   const create=d.field('Fill empty periods','','checkbox');
   const review=el('p');

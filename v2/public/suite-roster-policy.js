@@ -56,7 +56,25 @@ export function timetableTeacher(day, staff) {
   return day.schoolDay !== false && staff.group !== 'Daily ad hoc' &&
     (staff.baseline !== false || day.staplerDate === day.date);
 }
+// Only intersect the published exclusions with identities on this date.
+// This temporary projection must never replace the teacher's saved group.
+export function withReliefExclusions(day,{blocked,datedOnly}) {
+  if (!blocked?.size || !day.staff?.length) return day;
+  const ids=day.staff.filter(p=>blocked.has(p.id) && !(datedOnly?.has(p.id) &&
+    p.group==='Daily ad hoc' && p.baseline===false && p.available?.trim())).map(p=>p.id);
+  return ids.length ? {...day,reliefExclusions:ids} : day;
+}
+
+export function excludedFromRelief(day,id,period) {
+  if (!id) return false;
+  if (day.reliefExclusions?.includes(id)) return true;
+  const person=day.staff?.find(p=>p.id===id);
+  return person?.active===false || person?.group==='Excluded' || (person?.group==='Daily ad hoc' &&
+    period != null && !periods(person.available).includes(period));
+}
+
 export function snapshot(day, runId = 'preview') {
+  const blocked=new Set(day.reliefExclusions);
   const { staff, lessons, absences, date, policy } = day;
   requireThat(
     /^20\d\d-\d\d-\d\d$/.test(date) && new Date(date).toISOString().slice(0, 10) === date,
@@ -144,12 +162,13 @@ export function snapshot(day, runId = 'preview') {
         [p.actualWeeklyCap, p.actualWeeklyOccupied].every(v => v == null || (Number.isFinite(v) && v >= 0)),
       'Check weekly employment cap and workload.',
     );
+    const active=p.active!==false && !blocked.has(p.id);
     const profile = {
       staffId: p.id,
-      active: true,
-      eo: p.group !== 'Excluded',
+      active,
+      eo: active && p.group !== 'Excluded',
       dailyAdhoc: adhoc,
-      adhocEligible: adhoc,
+      adhocEligible: active && adhoc,
       hasBaseline: !adhoc && p.baseline !== false,
       employment: p.group,
       occupied: occupied
@@ -311,7 +330,9 @@ export function schedule(day, runId) {
         !matches(base.subject, ['BLK*', 'BLOCK', 'PD*', 'DUTY*', 'IMP']),
       'Combine needs a timetabled lesson and a reason.');
     requireThat(
-      p.eo &&
+      // A later directory change must not make an existing day unreadable.
+      // New choices and publication are checked separately at save time.
+      p.employment !== 'Excluded' &&
         p.available.includes(d.period) &&
         (combined || !base) &&
         !s.absences.some((u) => u.staffId === a.staffId && u.periods.includes(d.period)) &&
@@ -589,9 +610,9 @@ export function run(day, id, mode, at, countsForDate) {
             (policy.ranking === 'gap' ? ' (largest eligible gap first)' : ''),
           ...(policy.ranking === 'gap'
             ? ['rotation ' + (c.turn || 'unused') + ' (least recently used first)']
-            : [c.occupied + ' occupied, capacity for ' + c.feasible,
+            : [c.occupied + ' occupied, capacity ranking score ' + c.feasible,
                 ...(rule.spiral ? ['Spiral round ' + (c.round + 1)] : [])]),
-          c.eligible + ' eligible in this priority group',
+          c.eligible + ' in the final comparison',
           c.blockJump + ' period(s)',
           ...(tie ? ['tie with next candidate decided by ' + tie] : []),
         ].join(' | ');
@@ -601,7 +622,7 @@ export function run(day, id, mode, at, countsForDate) {
         ' (' + rule.groups.join(', ') + ') | ' + why,
     };
   });
-  const review = decisionReview(day,s.demands,result,picks);
+  const review = decisionReview(day,s.demands,result,picks,policy);
   return { day: next, report: { id, at, date: day.date, mode, selections, review, text: lines.join('\n') + '\n' } };
 }
 export { inspectCapacity, PREFERENCES };
