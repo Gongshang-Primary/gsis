@@ -562,3 +562,40 @@ test('Plan names require an active manager lock, respect sponsorship and leave p
   assert.throws(()=>f.call(author,'request',{sponsor:officer.email},later),denied);
   assert.equal(f.call(author,'read',{},later).name,undefined);
 });
+
+test('STAPLER lifecycle retains revisions, invalidates confirmations and respects date locks',t=>{
+  const f=fixture(t), saved=confirm(f);
+  const input={version:saved.version,previousName:''};
+  assert.throws(()=>f.call(admin,'deletePlan',input),conflict);
+  f.call(officer,'release',saved);
+  assert.throws(()=>f.call(author,'deletePlan',input),denied);
+  assert.throws(()=>f.call(officer,'movePlan',{...input,destination:'2099-01-07'}),denied);
+  f.call(admin,'movePlan',{...input,destination:other});
+  assert.throws(()=>f.call(admin,'read'),conflict);
+  const list=f.call(admin,'dates');
+  assert.equal(list.deleted.length,1);
+  assert.equal(list.dates.find(r=>r.date===other).confirmedVersion,null);
+  assert.equal(f.call(admin,'read',{date:other}).lessons[0].venue,'Room B');
+  const restored=f.call(admin,'restorePlan',{...input,version:saved.version+1});
+  assert.equal(f.call(admin).confirmedVersion,null);
+  assert.throws(()=>f.call(admin,'resetPlan',input),conflict);
+  const reset=f.call(admin,'resetPlan',{...input,version:restored.version});
+  assert.equal(f.call(admin).lessons.length,0);
+  const review={previousName:'',targetVersion:restored.version,version:reset.version};
+  assert.equal(f.call(admin,'reviewReset',review).lessons[0].venue,'Room B');
+  f.call(admin,'recoverPlan',review);
+  assert.equal(f.call(admin).lessons[0].venue,'Room B');
+  assert.equal(f.call(admin,'dates').resets.length,2);
+  assert.equal(readRoster(f.sql).days[date].lessons[0].venue,'Hall');
+});
+
+test('Pit cards persist, reserve no periods and never enter operational lessons',t=>{
+  const f=fixture(t), start=f.acquire();
+  const pit={...start.lessons[0],id:'parked',pit:true,periods:''};
+  const saved=f.call(officer,'save',{...command(start),lessons:[...start.lessons,pit]});
+  assert.equal(saved.lessons[1].pit,true);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const applied=f.activate(officer,command(confirmed,start.token));
+  assert.equal(applied.days[date].lessons.length,1);
+  assert.throws(()=>f.call(admin,'deletePlan',{version:confirmed.version,previousName:''}),conflict);
+});

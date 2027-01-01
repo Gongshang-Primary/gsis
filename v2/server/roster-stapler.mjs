@@ -96,23 +96,26 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','subject','venue','periods','teachers','suspended'];
+const fields = ['id','className','subject','venue','periods','teachers','suspended','pit'];
 function validated(date,staff,rows) {
   check(Array.isArray(rows) && rows.length<=5000,'Use at most 5000 lessons.');
   const lessons=rows.map(r=>{
     check(r && typeof r==='object' && Object.keys(r).every(k=>fields.includes(k)) &&
       typeof r.periods==='string' && r.periods.length<=240 &&
       (r.venue===undefined || typeof r.venue==='string') &&
+      (r.pit===undefined || typeof r.pit==='boolean') &&
       (r.suspended===undefined || typeof r.suspended==='boolean') &&
       Array.isArray(r.teachers) && r.teachers.length<=staff.length && new Set(r.teachers).size===r.teachers.length,
       'Check lesson fields, periods and teachers.');
     return {id:r.id,className:r.className,subject:r.subject,venue:r.venue ?? '',periods:r.periods,
-      teachers:r.teachers,suspended:r.suspended===true};
+      teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {})};
   });
   // Validate the timetable alone. Planning users cannot infer availability
   // from errors about absences or operational assignments.
   const people=staff.map(p=>({...p,group:'EO',quota:'',available:''}));
-  try { schedule({...emptyDay(date),staff:people,lessons}); }
+  // Validate unplaced cards without reserving a teacher period.
+  const grid=lessons.map(row=>row.pit ? {...row,suspended:true,periods:row.periods || '0'} : row);
+  try { schedule({...emptyDay(date),staff:people,lessons:grid}); }
   catch (error) { throw new Problem(error.message); }
   return lessons;
 }
@@ -136,13 +139,59 @@ function requireLock(lock,user,command) {
   check(lock && lock.owner===user.email && uuid(command.token) && command.token===lock.token,
     'Editing access expired or moved. Reopen the plan.',409);
 }
+// Retain all snapshots. No confirmation crosses a deletion, move or reset.
+const boundary = ['Deleted','Moved','Restored','Reset','Recovered'];
+const removed = kind => kind==='Deleted' || kind==='Moved';
+function lifecycle(sql,user,body,now,data) {
+  const {date,action,version,destination}=body;
+  const today=new Date(now+8*3600000).toISOString().slice(0,10);
+  function guard(day,roster) {
+    check(manages(user,roster,day),'Manage this date before changing the plan.',403);
+    check(day>=today && !held(sql,day,now),'This date is past or being edited.',409);
+    check(!first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',day),'An applied plan must stay on its date.',409);
+    const reason=blocked(sql,roster,day,now);
+    check(!reason,reason,409);
+  }
+  guard(date,data);
+  const state=current(sql,date);
+  const name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
+  check(state.history.length && version===state.version && name===body.previousName,
+    'The plan changed. Refresh dates.',409);
+  check(removed(state.history[0].kind)===(action==='restorePlan'),'Refresh dates before continuing.',409);
+  const recovering=action==='recoverPlan' || action==='reviewReset';
+  const target=recovering ? body.targetVersion : version;
+  if (recovering) check(state.history.some(row=>row.source===target && ['Reset','Recovered'].includes(row.kind)),
+    'Choose an archived revision.',409);
+  const plan=read(sql,date,target);
+  if (action==='reviewReset') return {staff:plan.staff,lessons:plan.lessons};
+  if (action==='movePlan') {
+    checkUser(user,destination);
+    const dest=noticeRoster(sql,destination,destination);
+    guard(destination,dest);
+    check(destination!==date && !current(sql,destination).history.length &&
+      !dest.days?.[destination]?.lessons?.some(row=>row.suspended) &&
+      !first(sql,"SELECT 1 FROM stapler_requests WHERE day=? AND status IN ('pending','approved')",destination),
+      'Choose an empty destination without planning requests.',409);
+    const copy=independentPlan(sql,destination,plan);
+    validated(destination,copy.staff,copy.lessons);
+    save(sql,destination,0,user.email,now,'Moved draft',null,copy);
+    if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',destination,name,user.email,now);
+  }
+  const kind={deletePlan:'Deleted',movePlan:'Moved',restorePlan:'Restored',resetPlan:'Reset',recoverPlan:'Recovered'}[action];
+  if (removed(kind)) sql.exec("UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=? WHERE day=? AND status IN ('pending','approved')",now,user.email,date);
+  const next=action==='resetPlan' ? {...plan,lessons:[]} : plan;
+  save(sql,date,version+1,user.email,now,kind,version,next);
+  return {date,version:version+1,kind};
+}
+
 function current(sql,date) {
   const history=[...sql.exec(`SELECT version,actor AS "by",at,kind,source FROM stapler_versions
     WHERE day=? ORDER BY version DESC`,date)];
   const version=history[0]?.version || 0;
   const {appliedVersion,initialVersion}=first(sql,
     'SELECT MAX(version) AS appliedVersion, MIN(version) AS initialVersion FROM stapler_applied WHERE day=?',date);
-  const confirmedVersion=history.find(row=>row.kind==='confirm')?.version ?? null;
+  const last=history.find(row=>row.kind==='confirm' || boundary.includes(row.kind));
+  const confirmedVersion=last?.kind==='confirm' ? last.version : null;
   return {history,version,appliedVersion,initialVersion,confirmedVersion};
 }
 const manages = (user,data,date) => user.role==='admin' || !!data.onDuty?.[date]?.includes(user.email);
@@ -151,14 +200,16 @@ const manages = (user,data,date) => user.role==='admin' || !!data.onDuty?.[date]
 function copies(sql,user,date,data) {
   return [...sql.exec(`SELECT day AS date,MAX(version) AS version FROM stapler_versions
     WHERE kind='confirm' AND day<>? GROUP BY day ORDER BY day DESC`,date)]
-    .filter(row=>manages(user,data,row.date));
+    .filter(row=>manages(user,data,row.date) && current(sql,row.date).confirmedVersion===row.version);
 }
 function copyPlan(sql,user,date,data,copy) {
   checkUser(user,copy.date);
   check(manages(user,data,copy.date) && manages(user,data,date),'Manage both dates to copy a plan.',403);
   check(copy.date!==date && Number.isSafeInteger(copy.version) && copy.version>0 &&
     current(sql,copy.date).confirmedVersion===copy.version,'Check the confirmed date and version again.',409);
-  const plan=read(sql,copy.date,copy.version);
+  return independentPlan(sql,date,read(sql,copy.date,copy.version));
+}
+function independentPlan(sql,date,plan) {
   check(Array.isArray(plan.members),'Check the staff of this earlier version before copying.',409);
   const members=new Map(plan.members.map(m=>[m.alias,m]));
   const staff=plan.staff.map(p=>{
@@ -167,7 +218,9 @@ function copyPlan(sql,user,date,data,copy) {
     return {...member,name:p.name};
   });
   const lessons=plan.lessons.map(l=>({...l,id:crypto.randomUUID(),teachers:l.teachers.map(id=>members.get(id)?.id)}));
-  return source(sql,date,{staff,lessons},false);
+  const snapshot=source(sql,date,{staff,lessons},false);
+  snapshot.lessons.forEach((row,i)=>{if (lessons[i].pit) row.pit=true;});
+  return snapshot;
 }
 function sponsors(sql,data,date) {
   const admins=[...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")];
@@ -246,9 +299,26 @@ function planningDates(sql,user,now) {
   const suspended=new Set(data.suspendedDates), staff=new Set(data.planningStaffDates);
   const names=new Map([...sql.exec('SELECT day,name FROM stapler_names')].map(r=>[r.day,r.name]));
   const locked=new Set([...sql.exec('SELECT day FROM stapler_locks WHERE expiresAt>?',now)].map(r=>r.day));
-  const dates=[];
+  const dates=[], deleted=[], resets=[], events=new Map();
+  for (const row of sql.exec("SELECT day,version,kind,source,at FROM stapler_versions WHERE kind IN ('Deleted','Moved','Restored','Reset','Recovered') ORDER BY version DESC")) {
+    if (!events.has(row.day)) events.set(row.day,[]);
+    events.get(row.day).push(row);
+  }
   for (const date of [...new Set([...plans.keys(),...applied.keys(),...suspended,...requests])].sort().reverse()) {
     const manager=manages(user,data,date);
+    if (events.has(date)) {
+      const latest=events.get(date)[0];
+      if (latest.version>plans.get(date).confirmedVersion) plans.get(date).confirmedVersion=null;
+      const item={date,name:names.get(date)||'',version:plans.get(date).version,editing:locked.has(date)};
+      if (removed(latest.kind)) {
+        if (manager) deleted.push({...item,at:latest.at});
+        continue;
+      }
+      if (manager) for (const row of events.get(date)) {
+        if (['Reset','Recovered'].includes(row.kind))
+          resets.push({...item,at:row.at,targetVersion:row.source,applied:applied.has(date)});
+      }
+    }
     const requestStatus=requesters.get(date) || null;
     const permitted=manager || requestStatus==='approved';
     if (!permitted && !requestStatus) continue;
@@ -261,7 +331,7 @@ function planningDates(sql,user,now) {
       operational:permitted && (suspended.has(date) || applied.has(date)),
       requestStatus,pendingCount:pending.get(date) || 0});
   }
-  return {dates,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
+  return {dates,deleted,resets,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
 }
 
 export function stapler(sql,user,body,revision,now=Date.now()) {
@@ -270,6 +340,10 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   setup(sql);
   if (action==='dates') return planningDates(sql,user,now);
   const data=noticeRoster(sql,date,date);
+  if (['deletePlan','movePlan','restorePlan','resetPlan','reviewReset','recoverPlan'].includes(action))
+    return lifecycle(sql,user,body,now,data);
+  check(!removed(first(sql,'SELECT kind FROM stapler_versions WHERE day=? ORDER BY version DESC LIMIT 1',date)?.kind),
+    'Plan unavailable. Return to suspension dates.',409);
   let rights=access(sql,user,date,data,now);
   if (action==='request' || action==='decide') {
     authority(sql,user,date,body,rights,now);
@@ -338,7 +412,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           output.preview=lessons;
           output.validated=true;
         } else {
-          if (confirm) check(lessons.length,'Save at least one lesson before confirming.');
+          if (confirm) check(lessons.some(l=>!l.pit),'Save at least one lesson before confirming.');
           plan={staff:selected.staff,members:selected.members,lessons};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
           state=current(sql,date);
@@ -386,7 +460,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const plan=read(sql,date,state.version);
   const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
-  const lessons=validated(date,plan.staff,plan.lessons).map(row=>({...row,teachers:row.teachers.map(id=>{
+  const lessons=validated(date,plan.staff,plan.lessons).filter(row=>!row.pit).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
     return teachers.get(id);
   })}));

@@ -410,3 +410,39 @@ test('Seek SMC sponsor opens the date specific request without sharing plan deta
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });
+
+test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await editor.click('Math · 4A · Room');
+    await editor.accept('Move to Card Pit');
+    await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
+    await editor.click('Undo');
+    await expect(page.getByText('Card Pit (0)',{exact:true})).toBeVisible();
+    await editor.click('Edit multiple cards');
+    await page.getByRole('dialog').getByLabel('Period',{exact:true}).selectOption('0');
+    await editor.accept('Update draft');
+    await expect(page.getByRole('button',{name:/Math.*Suspended/})).toBeVisible();
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Back to dates');
+    await editor.click('Reset plan');
+    await editor.accept('Reset plan');
+    await page.getByText('Reset history (1)',{exact:true}).click();
+    await editor.click('Preview revision 1');
+    await expect(page.getByRole('dialog')).toContainText('Math');
+    await editor.accept('Restore revision');
+    await editor.click('Delete plan');
+    await editor.accept('Delete plan');
+    await page.getByText('Deleted plans (1)',{exact:true}).click();
+    await editor.click('Restore plan');
+    await editor.accept('Restore plan');
+    await editor.click('Open plan');
+    await expect(page.locator('main')).toContainText('Math');
+    expect(model.read().days[date].lessons[0].suspended).toBeFalsy();
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});

@@ -1,3 +1,5 @@
+import { bulkCards, cardPit } from './roster-stapler-cards.js';
+import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
@@ -11,7 +13,7 @@ const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
 });
 const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,
-  row.venue || '',row.teachers,!!row.suspended]);
+  row.venue || '',row.teachers,!!row.suspended,!!row.pit]);
 function differences(before,after) {
   const previous = new Map(before.map(row=>[row.id,row]));
   const result = [];
@@ -41,7 +43,7 @@ function table(host,headers,label) {
 function reviewOverlaps(host,lessons) {
   const slots = new Map();
   for (const lesson of lessons) {
-    if (lesson.suspended) continue;
+    if (lesson.pit || lesson.suspended) continue;
     const numbers = periods(lesson.periods);
     for (const [kind,value] of [['Class / TG',lesson.className],['Room',lesson.venue]]) {
       const label = value?.trim().replace(/\s+/g,' ');
@@ -79,7 +81,7 @@ function comparison(host,before,after,names,title) {
   for (const pair of delta) {
     const row = body.insertRow();
     for (const item of pair) {
-      const text = item ? ['P'+item.periods,item.className,item.subject,item.venue,
+      const text = item ? [item.pit ? 'Card Pit' : 'P'+item.periods,item.className,item.subject,item.venue,
         item.teachers.map(id=>names.get(id) || 'Unknown teacher').join(', '),
         item.suspended && 'Suspended'].filter(Boolean).join(' · ') : '—';
       row.append(el('td',text));
@@ -114,6 +116,9 @@ function editLesson(dialog,lessons,names,original,apply) {
   suspended.checked = !!original?.suspended;
   label.append(suspended,'Suspend lesson');
   d.add(label);
+  if (original && !original.pit) d.add(button('Move to Card Pit',()=>{
+    if (apply(lessons.map(row=>row===original ? {...row,pit:true} : row))) d.close();
+  }));
   if (original) d.add(button('Remove lesson',()=>{
     if (apply(lessons.filter(row=>row !== original))) d.close();
   }));
@@ -123,7 +128,7 @@ function editLesson(dialog,lessons,names,original,apply) {
     if (!values.className || !values.subject) throw Error('Enter the class and subject.');
     const slots = new Set(periods(values.periods,false));
     if (!suspended.checked) for (const row of lessons) {
-      if (row === original || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
+      if (row === original || row.pit || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
       const clash = periods(row.periods).find(p=>slots.has(p));
       if (clash !== undefined) throw Error('Teacher already has '+row.subject+' in P'+clash+'.');
     }
@@ -134,10 +139,10 @@ function editLesson(dialog,lessons,names,original,apply) {
 }
 
 // One teacher or class per row. Only draw a page of timetable cards.
-function grid(host,lessons,names,view,edit) {
+function grid(host,lessons,names,view,edit,starts) {
   const teacher = view.tab === 'Teachers';
   const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{name,cells:new Map()}]) : []);
-  let last = 0;
+  let last = 16;
   for (const item of lessons) {
     const slots = periods(item.periods);
     for (const key of teacher ? item.teachers : [item.className]) {
@@ -174,6 +179,11 @@ function grid(host,lessons,names,view,edit) {
       ...Array.from({length:last+1},(_,n)=>'P'+n)],view.tab+' timetable');
     const sheet = body.closest('table');
     sheet.className = 'timetable timetable-grid';
+    for (let i=0;i<=last;i++) {
+      const stamp=el('small',periodTime(i,starts).join(' – '));
+      stamp.style.display='block';
+      sheet.tHead.rows[0].cells[i+1].append(stamp);
+    }
     sheet.style.minWidth = Math.max(680,140+(last+1)*110)+'px';
     for (const row of matches.slice(view.offset,limit)) {
       const line = body.insertRow();
@@ -253,6 +263,54 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const actor=ctx.user.email;
   const live=()=>active && page.isConnected && ctx.user.email===actor;
   const format=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',weekday:'short',day:'numeric',month:'short',year:'numeric'});
+  const descriptions={
+    deletePlan:['Delete plan','Keep the plan in Deleted plans and expire its access requests.'],
+    movePlan:['Change date','Move to an empty date as a draft. Retain the original in Deleted plans and expire its access requests.'],
+    resetPlan:['Reset plan','Clear all cards. Keep the current revision in Reset history.'],
+    restorePlan:['Restore plan','Restore this plan on its original date as a draft.'],
+    recoverPlan:['Restore revision','Back up the current draft and restore the previewed revision.'],
+  };
+  async function manage(row,action) {
+    const [title,detail]=descriptions[action];
+    const d=modal(title,action==='recoverPlan');
+    const request={action,date:row.date,version:row.version,previousName:row.name,targetVersion:row.targetVersion};
+    d.add(el('p',[row.name,row.date,'Revision '+row.version].filter(Boolean).join(' · ')),
+      el('p',detail+' The baseline and absences stay unchanged. Review and confirm before applying.'));
+    const destination=action==='movePlan' && d.field('New suspension date','','date');
+    if (destination) destination.required=true;
+    if (action==='recoverPlan') {
+      try {
+        const snapshot=await ctx.stapler({...request,action:'reviewReset'});
+        if (!live()) return d.error.closest('dialog').remove();
+        const preview=el('div');
+        d.add(preview);
+        comparison(preview,[],snapshot.lessons,new Map(snapshot.staff.map(p=>[p.id,p.name])),
+          'Archived revision '+row.targetVersion);
+      } catch (error) { d.error.closest('dialog').remove(); notice.textContent=error.message; return; }
+    }
+    d.submit(title,async()=>{
+      if (!live()) throw Error('Reopen the suspension dates.');
+      if (destination) request.destination=destination.value;
+      const receipt=await ctx.stapler(request);
+      if (receipt.version!==row.version+1 || receipt.date!==row.date) throw Error('Refresh dates to verify this change.');
+      if (live()) await load();
+    });
+    d.show();
+  }
+  function archive(title,rows,action,today) {
+    const box=el('details');
+    box.append(el('summary',title+' ('+rows.length+')'));
+    for (const row of rows) {
+      const line=el('div',null,'toolbar');
+      line.append(el('strong',row.name || 'Untitled plan'),el('span',row.date+' · '+time(row.at)));
+      if (row.date>=today && !row.editing && !row.applied)
+        line.append(button(action==='recoverPlan' ? 'Preview revision '+row.targetVersion : 'Restore plan',()=>manage(row,action)));
+      else line.append(el('span',row.editing ? 'In use' : 'History only'));
+      box.append(line);
+    }
+    if (!rows.length) box.append(el('p','No entries.'));
+    list.append(box);
+  }
   async function load() {
     if (!live() || refresh.disabled) return;
     refresh.disabled=controls.inert=true;
@@ -263,7 +321,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
     list.replaceChildren();
     notice.textContent='Loading suspension dates…';
     try {
-      const {dates,today,managedDates=[]}=await ctx.stapler({date,action:'dates'});
+      const {dates,today,managedDates=[],deleted=[],resets=[]}=await ctx.stapler({date,action:'dates'});
       if (!live()) return;
       if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
       const byDate=new Map(dates.map(row=>[row.date,row]));
@@ -282,9 +340,8 @@ export function staplerDates(ui,ctx,date,openPlan) {
       freshness=setTimeout(()=>{ if (live()) notice.textContent='Dates checked '+checked+'.'; },60000);
       if (!dates.length) {
         list.append(el('p','No suspension dates are available to you yet. Choose a date above to get started.'));
-        return;
       }
-      const body=table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
+      const body=dates.length && table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
       for (const row of dates) {
         const tr=body.insertRow(), past=row.date<today, pending=row.requestStatus==='pending';
         const day=el('time',format.format(new Date(row.date)));
@@ -303,7 +360,15 @@ export function staplerDates(ui,ctx,date,openPlan) {
         tr.insertCell().textContent=pending ? '—' : row.editing ? 'In use' : 'Available';
         const actions=tr.insertCell();
         actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
+        if (row.canApply && row.initialised && !row.editing && !row.appliedVersion) {
+          for (const action of ['movePlan','resetPlan','deletePlan'])
+            actions.append(button(descriptions[action][0],()=>manage(row,action)));
+        }
         if (past || row.appliedVersion) actions.append(el('p','Published history must stay on its original date.','hint'));
+      }
+      if (ctx.user.role==='admin' || managedDates.length || deleted.length || resets.length) {
+        archive('Deleted plans',deleted,'restorePlan',today);
+        archive('Reset history',resets,'recoverPlan',today);
       }
     } catch(error) {
       if (!live()) return;
@@ -529,8 +594,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const d=dialog('Apply to Roster');
     const changes=el('div');
     const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
-    reviewOverlaps(changes,state.lessons);
-    comparison(changes,state.operational,state.lessons,labels,'Changes to Roster');
+    const placed=state.lessons.filter(l=>!l.pit);
+    reviewOverlaps(changes,placed);
+    comparison(changes,state.operational,placed,labels,'Changes to Roster');
     d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
       '? Existing absences stay. Staff publication stays separate.'),
       el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
@@ -616,8 +682,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
     const editing = mine() && !conflict;
     const lessons = conflict ? state.lessons : current();
-    if (state.initialised && lessons.length)
-      tools.append(exportButton(lessons,changed() && !conflict));
+    const placed=lessons.filter(l=>!l.pit);
+    if (state.initialised && placed.length)
+      tools.append(exportButton(placed,changed() && !conflict));
     const editCard = item=>editLesson(dialog,lessons,names,item,edit);
     if (editing) {
       const actions = el('div',null,'toolbar');
@@ -637,7 +704,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         });
         d.show();
       }));
-      actions.append(button('Add lesson',()=>editCard()),step('Undo',undo,redo),step('Redo',redo,undo));
+      actions.append(button('Add lesson',()=>editCard()),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,edit)),step('Undo',undo,redo),step('Redo',redo,undo));
       if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
           ()=>call('save',{...guarded(),lessons:checked}),'primary'));
@@ -699,7 +766,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
             call('preview',{...guarded(),targetVersion:entry.version})));
         }
       }
-    } else grid(host,lessons,names,view,editing ? editCard : null);
+    } else {
+      if (state.initialised) cardPit(host,lessons,names,editCard,editing ? edit : null);
+      grid(host,placed,names,view,editing ? editCard : null,ctx.periodStarts);
+    }
   }
   const warn = event=>{
     if (!cache.size) return;
