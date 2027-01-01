@@ -735,6 +735,17 @@ dialog:has(.cal-schedule) .buttons {
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
+.cal-sync .cal-sync-selected,
+.cal-sync .cal-sync-warning {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cal-sync .cal-sync-warning {
+  padding: 10px 12px;
+  border-left: 4px solid #975800;
+  color: #613b00;
+  background: #fff5da;
+}
 .cal-sync .buttons { flex-wrap: wrap; }
 .cal-sync .buttons button {
   max-width: 100%;

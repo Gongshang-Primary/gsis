@@ -4,13 +4,36 @@ import { actions } from './suite-calendar-ui.js';
 import { plannedChanges } from './suite-calendar-google.js';
 import { clearSession } from './session-guard.js';
 const labels = { school: 'School calendar', parent: 'Parent calendar' };
-const when = (time) =>
-  time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
-const details = (event, previous) =>
-  [event.summary, when(event.start), when(event.end), event.location,
-    event.description === '' && previous?.description ? 'Description will be cleared' : event.description]
-    .filter(Boolean)
-    .join(' · ');
+const reviewTime = new Intl.DateTimeFormat('en-SG', {
+  timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const when = (time) => time?.date || (time?.dateTime ? reviewTime.format(new Date(time.dateTime)) : '');
+function details(event, previous, protectedRow) {
+  const description = event.description === '' && previous?.description
+    ? 'Description will be cleared' : event.description;
+  return [event.summary, when(event.start), when(event.end), event.location, !protectedRow && description]
+    .filter(Boolean).join(' · ');
+}
+
+// A row number belongs to one Helper preview. Grouping here only flags
+// lookalike display fields. It never identifies, merges or filters events.
+export function reviewChoices(rows) {
+  const groups = new Map();
+  return rows.map(({ action, event, before }, index) => {
+    const item = action === 'Remove' ? before || event : event || before;
+    const start = when(item.start), end = when(item.end);
+    const key = JSON.stringify([item.summary, start, end, item.location].map(value =>
+      (value || '').trim().replace(/\s+/gu, ' ').toLowerCase()));
+    if (!groups.has(key)) groups.set(key, []);
+    const matches = groups.get(key);
+    matches.push(index + 1);
+    const row = 'Row ' + (index + 1);
+    const label = [row, action, item.summary, item.location, start, end && 'Ends ' + end]
+      .filter(Boolean).join(' · ');
+    return { row, label, matches };
+  });
+}
 
 export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   const { calendars, years, lastSync } = ctx.data;
@@ -65,8 +88,9 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     const dialog = m.actions.closest('dialog');
     dialog.classList.add('cal-sync');
     const revision = ctx.revision, actor = ctx.user.email, role = ctx.user.role;
+    const sameEditor = () => actor === ctx.user?.email && role === ctx.user?.role;
     const stale = () => !dialog.open || !board.tools.isConnected || ctx.calendarDraft?.dirty ||
-      ctx.revision !== revision || actor !== ctx.user.email || role !== ctx.user.role;
+      ctx.revision !== revision || !sameEditor();
     const destination = { target: r.key, year };
     const state = el('p', 'Preparing a preview for ' + r.label + '. No changes sent.');
     state.setAttribute('role', 'status');
@@ -90,6 +114,19 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       elapsed.textContent = '';
       progress.hidden = true;
     }
+    // The browser queues the close event. A second review or an account
+    // change can happen in the same turn, before that event removes the form.
+    function dismiss() {
+      stopWaiting();
+      dialog.close();
+      dialog.remove();
+    }
+    m.actions.firstElementChild.onclick = dismiss;
+    dialog.addEventListener('cancel', event => {
+      if (m.actions.firstElementChild.disabled) return;
+      event.preventDefault();
+      dismiss();
+    });
     dialog.addEventListener('close', stopWaiting, {once:true});
     const wrap = el('div', null, 'sheet-scroll');
     wrap.style.maxHeight = '43vh';
@@ -106,7 +143,12 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     selection.append(scope);
     selection.hidden = true;
     scope.style.maxWidth = '100%';
-    m.add(state, progress, elapsed, label, selection, wrap);
+    const selected = el('p', null, 'cal-sync-selected');
+    const warning = el('p', null, 'cal-sync-warning');
+    selected.hidden = warning.hidden = true;
+    warning.setAttribute('role', 'status');
+    warning.id = 'cal-sync-warning';
+    m.add(state, progress, elapsed, label, selection, selected, warning, wrap);
     const check = el('input');
     check.type = 'checkbox';
     check.style.width = 'auto';
@@ -115,12 +157,16 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     confirm.hidden = true;
     m.add(confirm);
     let changes = [],
+      choices = [],
       planned = [],
+      reviewedIndex,
+      reviewedRemoval,
       reviewId,
       name = '';
     const submit = m.actions;
     const send = () => submit.lastElementChild;
     check.onchange = () => {
+      if (!sameEditor()) return dismiss();
       send().disabled = !reviewId || !check.checked || !planned.length;
     };
     const selectionIndex = () => scope.value === '' ? undefined : Number(scope.value);
@@ -128,21 +174,32 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       const previous = scope.value;
       scope.replaceChildren(new Option('Next batch (up to 50 changes)', ''));
       changes.forEach((c, index) => {
-        if (plannedChanges([c], remove.checked).length) {
-          const item = c.event || c.before;
-          scope.add(new Option(c.action + ' · ' + when(item.start) + ' · ' + item.summary, String(index)));
-        }
+        if (plannedChanges([c], remove.checked).length)
+          scope.add(new Option(choices[index].label, String(index)));
       });
       if (previous && [...scope.options].some(o => o.value === previous)) scope.value = previous;
       selection.hidden = scope.options.length < 2;
       refresh();
     }
     function refresh() {
+      if (!sameEditor()) return dismiss();
       const syncable = changes.filter(
         (c) => c.action === 'Update' || c.action === 'Create' || (remove.checked && c.action === 'Remove'),
       );
       const index = selectionIndex();
+      reviewedIndex = index;
+      reviewedRemoval = remove.checked;
       const shown = index === undefined ? changes : [changes[index]];
+      const choice = choices[index];
+      selected.hidden = !choice;
+      selected.textContent = choice?.label || '';
+      warning.hidden = choice ? choice.matches.length < 2 : !choices.some(c => c.matches.length > 1);
+      if (warning.hidden) check.removeAttribute('aria-describedby');
+      else check.setAttribute('aria-describedby', warning.id);
+      warning.textContent = warning.hidden ? '' :
+        (choice ? 'Rows ' + choice.matches.join(', ') : 'Some rows') +
+        ' have the same title, start, end and location. They may be separate events. ' +
+        'Row numbers apply only to this preview. If unsure, cancel and check the original events and backup.';
       planned = plannedChanges(shown, remove.checked);
       state.textContent =
         r.label +
@@ -161,7 +218,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       const head = table.createTHead().insertRow();
       for (const title of ['Action', 'Google event now', 'Published event']) head.append(el('th', title));
       const body = table.createTBody();
-      for (const c of shown) {
+      for (const [position, c] of shown.entries()) {
+        const entry = choices[index ?? position];
         const tr = body.insertRow();
         const action = planned.includes(c)
           ? c.action
@@ -169,9 +227,9 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
             ? 'Skipped · ' + c.action
             : c.action;
         for (const text of [
-          action,
-          c.before ? details(c.before) : '',
-          c.action !== 'Remove' ? details(c.event, c.before) : '',
+          entry.row + ' · ' + action + (entry.matches.length > 1 ? ' · Check match' : ''),
+          c.before ? details(c.before, null, c.action === 'Protected') : '',
+          c.action !== 'Remove' ? details(c.event, c.before, c.action === 'Protected') : '',
         ])
           tr.append(el('td', text));
       }
@@ -184,10 +242,12 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     remove.onchange = options;
     scope.onchange = refresh;
     m.submit('Sync selected changes', async () => {
-      if (!check.checked || !planned.length || !reviewId)
+      if (!sameEditor()) return dismiss();
+      if (!check.checked || !planned.length || !reviewId ||
+          reviewedIndex !== selectionIndex() || reviewedRemoval !== remove.checked)
         throw Error('Review the changes and tick the confirmation box first.');
-      const request = { operation: 'apply', ...destination, reviewId, remove: remove.checked };
-      if (selectionIndex() !== undefined) request.only = selectionIndex();
+      const request = { operation: 'apply', ...destination, reviewId, remove: reviewedRemoval };
+      if (reviewedIndex !== undefined) request.only = reviewedIndex;
       scope.disabled = true;
       // Never retry a possibly applied batch without a fresh preview.
       reviewId = null;
@@ -208,6 +268,13 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       try {
         result = await ctx.helperSync(request);
       } catch (error) {
+        if (!sameEditor() || error.status === 401 || error.status === 403) {
+          dismiss();
+          // Close the review without repeating event or provider details.
+          if (board.tools.isConnected)
+            ctx.status('Calendar access changed. Check the sync outcome before trying again.');
+          return;
+        }
         state.textContent = error.notSent ? 'No changes sent.' :
           'Sync outcome unconfirmed. Refresh and review again before retrying.';
         throw error;
@@ -216,7 +283,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       }
       const { completed, count, error } = result || {};
       const confirmed = count === planned.length && Number.isInteger(completed) && completed >= 0 && completed <= count;
-      if (result?.accessChanged) {
+      if (result?.accessChanged || !sameEditor()) {
         // A 401 may already have cleared the page. Never redisplay the old review.
         if (!dialog.isConnected) return;
         document.body.replaceChildren();
@@ -243,6 +310,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       if (result.refreshFailed)
         throw Error((error ? error + ' ' : '') + 'The Calendar view could not refresh. Reload and review the remaining changes before syncing again.');
       if (error || completed !== count) throw Error((error || 'Incomplete batch.') + ' Review again.');
+      dismiss();
     });
     send().disabled = true;
     m.show();
@@ -251,19 +319,25 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       .then((result) => {
         stopWaiting();
         if (!dialog.open) return;
+        if (!sameEditor()) return dismiss();
         if (stale()) throw Error('The calendar changed. Close this preview and review again.');
         if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
         reviewId = result.reviewId;
         name = result.name || r.id;
-        changes = result.rows.sort(
-          (a, b) => Number(a.action === 'Unchanged') - Number(b.action === 'Unchanged'),
-        );
+        // Helper already orders these rows and verifies the original index on apply.
+        changes = result.rows;
+        choices = reviewChoices(changes);
         label.hidden = !changes.some((c) => c.action === 'Remove');
         options();
       })
       .catch((err) => {
         stopWaiting();
         if (!dialog.open) return;
+        if (!sameEditor() || err.status === 401 || err.status === 403) {
+          dismiss();
+          if (board.tools.isConnected) ctx.status('Calendar access changed. No changes sent.');
+          return;
+        }
         reviewId = null;
         send().hidden = true;
         submit.firstElementChild.textContent = 'Close';

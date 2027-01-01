@@ -1,5 +1,15 @@
 # GSiS V2 task register
 
+## SRC 275 to 277 · Suite workflow review · 2 January 2027 SGT
+
+Model: Codex. Continue from [PR 393](https://github.com/Gongshang-Primary/gsis/pull/393). [The second run](https://github.com/Gongshang-Primary/gsis/actions/runs/53178408804) passed 1,624 service checks, 648 browser cases and four regression groups. One teacher picker test timed out. [The next revision](https://github.com/Gongshang-Primary/gsis/actions/runs/53180390427) also guards concurrent splits and duplicate suspension mats. Check the run and Worker version separately.
+
+The next V2 review covers absence and lesson text, safe navigation, cancellation counts, changed relief hours, revision and recovery comparisons, classroom scope, Classic labels and week exports. See [acceptance steps](ROSTER-ACCEPTANCE.md#review-of-active-workflows--2-january-2027-sgt). In Calendar verify two events with the same name and start against their separate review rows. In Venues check a custom P1 overlapping two booking slots. Keep its source period and exact times. No recipient, booking rule or external provider change is authorised by these checks.
+
+Deploy compatible assets and Worker code together. Prior indexed readers preserve the records, but older writers may reject longer notes or lose explicit omission status. Older notice handlers may miss a pause after changed hours. Before rollback, stop edits and outbound dispatch, preserve a verified backup and reconcile pending receipts, hours and notification holds. Prefer a compatible correction. Keep the prior source records, indexed calendar, publication evidence and acknowledgement history. Never replay school commands to repair a display.
+
+Legacy Roster remains official. [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) remains the signed in check. Keep the uploaded school baseline. Do not infer absent weekdays, overwrite an upload, create school test bookings or dispatch a notice to prove this review.
+
 ## SRC 275 to 277 · Roster evidence and recovery · 2 January 2027 SGT
 
 Model: Codex. The V2 review continues from [PR 392](https://github.com/Gongshang-Primary/gsis/pull/392). Keep legacy Roster official and use synthetic fixtures for all writes. No change to role settings, school data, provider configuration or cutover authority.

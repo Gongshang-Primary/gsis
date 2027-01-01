@@ -305,3 +305,68 @@ for (const target of ['school', 'parent']) {
     assert.equal(items[0].description, 'Remote copy only');
   });
 }
+
+for (const target of ['school', 'parent']) {
+  test('Identical ' + target + ' choices keep the original identity and reject reordered reviews', async t => {
+    const { reviewChoices } = await import('../public/suite-calendar-controls.js');
+    const { call, connect, publication, items, writes } = example(t);
+    await connect();
+    const first = publication.events[0];
+    Object.assign(first, {
+      audience: 'Staff and parents', parentText: 'Parent assembly', title: 'Staff assembly',
+      venue: 'Staff room', staffVenueOnly: true, from: '09:00', to: '10:00',
+      description: 'Staff notes', parentDetails: 'Family description', notes: 'Private detail',
+    });
+    const second = { ...first, id: crypto.randomUUID() };
+    publication.events.push(second);
+    const preview = await call({ target });
+    const choices = reviewChoices(preview.rows);
+    assert.equal(choices.length, 2);
+    assert.deepEqual(choices[1].matches, [1, 2]);
+    assert.match(choices[0].label, /^Row 1\b.*10:00/);
+    assert.match(choices[1].label, /^Row 2\b.*10:00/);
+    assert.doesNotMatch(JSON.stringify(choices), /Staff notes|Family description|Private detail/);
+    for (const event of [first, second])
+      assert.ok(!JSON.stringify(choices).includes(event.id));
+    if (target === 'parent') {
+      assert.match(choices[0].label, /Parent assembly/);
+      assert.doesNotMatch(JSON.stringify(choices), /Staff/);
+    } else assert.match(choices[0].label, /Staff assembly.*Staff room/);
+
+    // The two rows still look identical after reversing. Their identities changed.
+    const applyOne = reviewId => call({ operation: 'apply', reviewId, target, remove: false, only: 1 });
+    publication.events.reverse();
+    await assert.rejects(applyOne(preview.reviewId), { status: 409 });
+    assert.deepEqual(writes, []);
+    const fresh = await call({ target });
+    assert.deepEqual(reviewChoices(fresh.rows), choices);
+    assert.equal((await applyOne(fresh.reviewId)).completed, 1);
+    assert.deepEqual(writes, ['POST']);
+    assert.equal(items[0].extendedProperties.private.gsisKey, first.id);
+    assert.deepEqual(publication.events.map(e => e.id), [second.id, first.id]);
+  });
+}
+
+test('Review labels compare only visible Singapore dates, times, titles and locations without renumbering rows', async () => {
+  const { reviewChoices } = await import('../public/suite-calendar-controls.js');
+  const event = {
+    id: 'protected-id', summary: 'Class visit', location: 'Hall', description: 'Secret',
+    start: { dateTime: '2027-02-01T09:00:00+08:00' }, end: { dateTime: '2027-02-01T10:00:00+08:00' },
+  };
+  const rows = [
+    { action: 'Unchanged', event: { ...event, location: 'Library' } },
+    { action: 'Protected', event: { ...event, end: { dateTime: '2027-02-01T10:30:00+08:00' } } },
+    { action: 'Remove', before: { ...event, start: { dateTime: '2027-02-01T01:00:00Z' } } },
+    { action: 'Create', event: { ...event, summary: '  CLASS   visit ' } },
+    { action: 'Update', before: event, event: {
+      summary: 'Class visit', start: { date: '2027-02-01' }, end: { date: '2027-02-02' },
+    } },
+  ];
+  const saved = structuredClone(rows);
+  const choices = reviewChoices(rows);
+  assert.deepEqual(choices.map(c => c.matches), [[1], [2], [3, 4], [3, 4], [5]]);
+  assert.match(choices[2].label, /^Row 3\b.*Remove.*Class visit.*Hall.*9:00.*10:00/);
+  assert.match(choices[4].label, /^Row 5\b.*Update.*2027-02-01.*2027-02-02/);
+  assert.doesNotMatch(JSON.stringify(choices), /Secret|protected-id/);
+  assert.deepEqual(rows, saved);
+});

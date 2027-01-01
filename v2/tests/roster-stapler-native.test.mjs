@@ -103,3 +103,56 @@ test('Offline snapshot preserves a group without a class and strips unrelated pr
   assert.equal(restored.lessons[0].groupOnly,true);
   assert.equal(restored.lessons[0].className,row.className);
 });
+
+test('Legacy maximum sized subjects, venues and groups survive native recovery and the school day validator',async()=>{
+  const {validatedStaplerLessons}=await import('../server/roster-stapler.mjs');
+  const {schedule,emptyDay}=await import('../public/suite-roster-policy.js');
+  for (const size of [120,121,500]) for (const standalone of [false,true]) {
+    const original=nativeFixture();
+    const values={subject:'课'.repeat(size),venue:'v'.repeat(size),group:'g'.repeat(size)};
+    Object.assign(original.tiles[0],values,standalone?{classIds:[]}:{});
+    const {lessons}=restorePlan(original,context);
+    assert.equal(lessons[0].subject,values.subject);
+    assert.equal(lessons[0].venue,values.venue);
+    assert.equal(lessons[0].className,(standalone?'':'4A · ')+values.group);
+    assert.equal(!!lessons[0].groupOnly,standalone);
+    const validated=validatedStaplerLessons(date,staff,lessons);
+    assert.deepEqual(restorePlan(clone(nativePlan({...context,lessons:validated})),context).lessons,validated);
+    schedule({...emptyDay(date),staff:staff.map(p=>({...p,group:'EO',available:'0-16',quota:'5'})),lessons:validated});
+  }
+});
+
+test('Reject invalid native text with a card position and field, leaving the source intact',async()=>{
+  const {validatedStaplerLessons}=await import('../server/roster-stapler.mjs');
+  for (const name of ['subject','venue','group']) {
+    const original=nativeFixture();
+    original.tiles[0][name]='x'.repeat(501);
+    const copy=clone(original);
+    assert.throws(()=>restorePlan(original,context),new RegExp('card 1.*'+name+'.*500','i'));
+    assert.deepEqual(original,copy);
+    const override=name==='group'?{className:'4A · '+'x'.repeat(501)}:{[name]:'x'.repeat(501)};
+    assert.throws(()=>validatedStaplerLessons(date,staff,[{...row,...override}]));
+  }
+  assert.throws(()=>validatedStaplerLessons(date,staff,[{...row,className:'A'.repeat(121)}]));
+});
+
+test('compact V2 recovery fits a school day with long multilingual labels without enlarging other formats',async()=>{
+  const {recoveryPlan,recoveryBlob,checkRecoverySize,maxRecoveryBytes}=await import('../public/roster-stapler-native.js');
+  const staff=Array.from({length:140},(_,i)=>({id:'private_'+i,name:'Teacher '+i}));
+  const lessons=staff.flatMap(({id},i)=>Array.from({length:14},(_,p)=>({
+    id:'lesson'+i+'_'+p,periods:String(p),teachers:[id],subject:'文'.repeat(500),
+    venue:'室'.repeat(500),className:'4A · '+'語'.repeat(500),suspended:false
+  })));
+  const options={date,starts,staff,lessons};
+  const {plan,reason}=recoveryPlan(options);
+  assert.ok(reason);
+  const file=recoveryBlob(plan);
+  assert.ok(file.size>8*1024*1024 && file.size<maxRecoveryBytes);
+  const raw=await file.text();
+  assert.ok(!raw.includes('private_'));
+  const payload=JSON.parse(raw);
+  checkRecoverySize(payload,file.size);
+  assert.deepEqual(restorePlan(payload,options).lessons,lessons);
+  assert.throws(()=>checkRecoverySize(payload,maxRecoveryBytes+1),/32 MiB/);
+  assert.throws(()=>checkRecoverySize({format:'other'},file.size),/8 MiB/);
+});

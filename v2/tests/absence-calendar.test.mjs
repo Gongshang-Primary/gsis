@@ -240,5 +240,32 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await click("I'm not available during the above selected periods");
   await page.getByText(/only report your own absence/).waitFor();
   assert.equal(state.absenceCalendar.length, 2);
+
+  user = teacher;
+  const bulk = Array.from({length:367}, (_,i)=>({
+    id:crypto.randomUUID(), email:teacher.email, by:teacher.email,
+    date:new Date(Date.UTC(2084,0,i+1)).toISOString().slice(0,10)
+  }));
+  state = {absenceCalendar:[...bulk,{...bulk[0],id:crypto.randomUUID(),email:other.email}]};
+  await page.goto('https://roster.test/?date='+date);
+  await click('Manage my absences');
+  await click('Select all matching entries');
+  const del = page.getByRole('button',{name:'Delete selected',exact:true});
+  assert.equal(await del.isDisabled(),true);
+  assert.match(await page.locator('.ops-selection-bar [role=status]').innerText(),/367 selected.*366/);
+  const excluded=page.locator('tbody input[type=checkbox]').first();
+  const skipped=(await excluded.getAttribute('aria-label')).split(' ')[1];
+  await excluded.uncheck();
+  await del.click();
+  const list=dialog.getByRole('list',{name:'Absences to cancel'});
+  assert.equal(await list.getByRole('listitem').count(),366);
+  const details = await list.innerText();
+  assert.ok(!details.includes(other.email) && !details.includes(skipped));
+  for (const row of bulk.filter(row=>row.date!==skipped)) assert.ok(details.includes(row.date+' · '+teacher.email));
+  assert.equal(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+  await submit('Delete selected');
+  assert.equal(state.absenceCalendar.length,2);
+  assert.equal(state.absenceCalendar[0].date,skipped);
+  assert.equal(state.absenceCalendar[1].email,other.email);
   assert.deepEqual(errors, []);
 });

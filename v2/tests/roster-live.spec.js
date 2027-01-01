@@ -39,7 +39,21 @@ test('Two real Roster tabs receive a private update and keep an open form intact
     await expect(reader.locator('#status')).toContainText('Refresh after editing',{timeout:10000});
     await expect(tile(reader,5)).toHaveAttribute('aria-pressed','true');
     await expect(tile(reader,4)).toHaveAttribute('aria-pressed','false');
+    // This navigation is within the same document. Dismissing the
+    // draft warning must stay on Report. Only an explicit discard leaves.
+    const prompts=[];
+    reader.on('dialog',async dialog=>{
+      prompts.push([dialog.type(),dialog.message()]);
+      if (prompts.length===2) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    const warning=['confirm','Discard this unsaved absence report, including instructions and arrangements?'];
     await reader.goto(url+'#systemHealth');
+    await expect.poll(()=>prompts).toEqual([warning]);
+    await expect(reader).toHaveURL(url+'#Report');
+    await expect(tile(reader,5)).toHaveAttribute('aria-pressed','true');
+    await reader.goto(url+'#systemHealth');
+    await expect.poll(()=>prompts).toEqual([warning,warning]);
     await expect(reader.getByText(/Checked .*SGT .*Revision/)).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await Promise.all(contexts.map(c=>c.close())); }

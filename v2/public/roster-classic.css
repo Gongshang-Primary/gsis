@@ -385,3 +385,14 @@ details.stapler-related {margin:0;padding:0;border:none;background:none;font-siz
   .stapler-board .stapler-pane .toolbar input[type=search] {flex:1 1 4em;padding-inline:7px;min-height:44px}
   .stapler-pane .toolbar {flex-wrap:nowrap}
 }
+
+.stapler-revision { margin-block: 1rem; min-width: 0; }
+.stapler-revision > summary { color: #17548b; font-weight: 600; cursor: pointer; padding-block: .7rem; }
+.stapler-revision .ops-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .4rem; }
+.stapler-revision input { flex: 1 1 12rem; min-width: 0; max-width: 100%; }
+.stapler-revision .table-scroll { max-height: 45vh; }
+.stapler-revision table :is(th,td) { vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
+.stapler-revision table tr > :first-child:not(:only-child) { position: sticky; left: 0; z-index: 1; min-width: 7rem; max-width: 10rem; }
+.stapler-revision table tbody th { background: #e9f2f8; }
+.stapler-revision table td { min-width: 9rem; }
+.stapler-revision table td div + div { margin-top: .4rem; border-top: 1px solid #cad8e4; }

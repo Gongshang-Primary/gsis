@@ -11,7 +11,7 @@ const teacher=person('teacher'), admin=person('admin','admin'), duty=person('dut
 const lessons=[2,3].map(period=>({period,lessonId:'math',lessonDetails:['Math','2A','Hall',''],text:'Teach chapter '+period}));
 const changed={staffId:'teacher',generalNote:'Private for duty',lessons,withdraw:[]};
 
-function fixture(t,withPlan=true,indexed=false) {
+function fixture(t,withPlan=true,indexed=false,create=()=>({})) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   const sql={exec(query,...args){
@@ -32,7 +32,7 @@ function fixture(t,withPlan=true,indexed=false) {
   const call=(user,action,body)=>suite.run('roster',action,user,body && {expectedActor:user.email,expectedRole:user.role,...body});
   const plan=withPlan ? lessons.map(item=>({...item,date,email:teacher.email,staffId:'peer',combine:item.period===2,text:'Old '+item.period})) : [];
   const initial=call(teacher,'report',{revision:0,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:teacher.email,periods:[2,3],plan,otherReason:'Private reason',generalNote:'Old note'}});
+    absenceEntry:{date,alias:teacher.email,periods:[2,3],plan,otherReason:'Private reason',generalNote:'Old note',...create(plan)}});
   const [row]=initial.rows;
   const edit=(instructions=changed,extra={})=>({requestId:crypto.randomUUID(),revision:1,before:row,
     absenceEntry:{id:row.id,instructions},...extra});
@@ -90,8 +90,8 @@ test('reject unauthorized, stale, mixed and forged instruction writes without ch
   assert.throws(()=>call(teacher,'report',edit(changed,{revision:0})),{status:409});
   for(const patch of [{periods:[2]},{alias:peer.email},{cancel:true},{otherReason:'new'},{plan:[]}])
     assert.throws(()=>call(teacher,'report',edit(changed,{absenceEntry:{id:row.id,instructions:changed,...patch}})));
-  for(const patch of [{staffId:'peer'},{generalNote:'x'.repeat(1001)},{withdraw:[2,2]},{withdraw:[9]},
-    {lessons:[lessons[0]]},{lessons:[lessons[0],lessons[0]]},{lessons:lessons.map(l=>({...l,text:'x'.repeat(501)}))},
+  for(const patch of [{staffId:'peer'},{generalNote:'x'.repeat(8001)},{withdraw:[2,2]},{withdraw:[9]},
+    {lessons:[lessons[0]]},{lessons:[lessons[0],lessons[0]]},{lessons:lessons.map(l=>({...l,text:'x'.repeat(8001)}))},
     {lessons:lessons.map(l=>({...l,staffId:'other'}))},{lessons:lessons.map(l=>({...l,lessonDetails:undefined}))}])
     assert.throws(()=>call(teacher,'report',edit({...changed,...patch})));
   mutate((day,data)=>{data.onDuty[date]=[];});
@@ -248,7 +248,7 @@ test('general note updates never change teaching text, existing proposals or pub
   const {call,sql,row,confirm}=fixture(t);
   const request=(revision,patch={})=>({revision,requestId:crypto.randomUUID(),before:row,
     absenceEntry:{id:row.id,generalNote:'Private',...patch}});
-  for (const patch of [{generalNote:null},{generalNote:'x'.repeat(1001)},{cancel:true},{aliases:[]},
+  for (const patch of [{generalNote:null},{generalNote:'x'.repeat(8001)},{cancel:true},{aliases:[]},
     {plan:[]},{periods:[2]},{instructions:changed},{reliefRequired:false},{otherReason:'new'}])
     assert.throws(()=>call(teacher,'report',request(1,patch)));
   const confirmed=confirm();
@@ -286,4 +286,109 @@ for (const missing of [false,true]) test('unverified staff links require withdra
   assert.throws(()=>call(teacher,'report',edit()),{status:409});
   const [saved]=call(teacher,'report',edit({...changed,withdraw:[2,3]})).rows;
   assert.deepEqual(saved.plan,lessons);
+});
+
+const longText='教'.repeat(7996)+'\n"📚';
+const longNote='Private '.padEnd(8000,'書');
+for (const indexed of [false,true]) test('8000 character lesson and duty notes retain exact private receipts and attribution · indexed '+indexed,t=>{
+  const {call,sql,row,edit,confirm}=fixture(t,true,indexed,plan=>({
+    plan:plan.map(item=>({...item,text:longText})),generalNote:longNote,
+  }));
+  assert.equal(longText.length,8000);
+  assert.equal(row.generalNote,longNote);
+  assert.deepEqual(row.plan.map(i=>i.text),[longText,longText]);
+  const text='課'.repeat(7999);
+  const request=edit({...changed,generalNote:longNote,lessons:lessons.map(item=>({...item,text}))});
+  const result=call(duty,'report',request);
+  assert.equal(call(duty,'report',request).applied,result.applied);
+  assert.deepEqual(result.rows[0].plan.map(i=>i.text),[text,text]);
+  assert.deepEqual(sql.exec('SELECT editor, action FROM roster_instruction_versions ORDER BY revision,period')
+    .map(r=>[r.editor,r.action]),[[teacher.email,'added'],[teacher.email,'added'],[duty.email,'revised'],[duty.email,'revised']]);
+  confirm(result.revision);
+  const exchange=readRoster(sql).exchange;
+  assert.deepEqual(exchange.notes.map(n=>n.text),[text,text]);
+  assert.doesNotMatch(JSON.stringify(exchange),/Private|書|教/);
+  assert.doesNotMatch(JSON.stringify(exchange.notes),/@gsps/);
+  assert.doesNotMatch(JSON.stringify(call(peer,'state')),/Private|書|教|課/);
+});
+
+test('explicit omission keeps proposals but no lesson or duty text, including after a retry',t=>{
+  const {call,row,edit,confirm,sql}=fixture(t);
+  const blank={...changed,instructionsNA:true,generalNote:'',lessons:lessons.map(l=>({...l,text:''}))};
+  for (const patch of [{generalNote:' '},{lessons},{instructionsNA:'yes'},{instructionsNA:1}])
+    assert.throws(()=>call(teacher,'report',edit({...blank,...patch})));
+  const command=edit(blank);
+  const result=call(teacher,'report',command);
+  assert.equal(call(teacher,'report',command).applied,result.applied);
+  const saved=result.rows[0];
+  assert.equal(saved.instructionsNA,true);
+  assert.equal(saved.generalNote,undefined);
+  assert.deepEqual(saved.plan,row.plan.map(({text,...proposal})=>proposal));
+  assert.deepEqual(sql.exec('SELECT action FROM roster_instruction_versions WHERE revision=2').map(r=>r.action),['cleared','cleared']);
+  confirm(result.revision);
+  const exchange=readRoster(sql).exchange;
+  assert.equal(exchange.proposals.length,2);
+  assert.equal(exchange.notes?.length||0,0);
+  assert.doesNotMatch(JSON.stringify(exchange),/instructionsNA|Old note|Old 2/);
+});
+
+test('a locked saved instruction cannot be suppressed through the omission control',t=>{
+  const {call,row,edit,mutate,sql}=fixture(t);
+  mutate(day=>{day.started='2';});
+  assert.throws(()=>call(teacher,'report',edit({...changed,instructionsNA:true,generalNote:'',
+    lessons:[{...lessons[1],text:''}]})));
+  assert.deepEqual(readRoster(sql).absenceCalendar,[row]);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
+});
+
+test('a new omission carries only reviewed proposals and can be replaced through reviewed edits',t=>{
+  const {call,row,edit,sql}=fixture(t,true,false,plan=>({instructionsNA:true,generalNote:undefined,
+    plan:plan.map(({text,...i})=>i)}));
+  assert.equal(row.instructionsNA,true);
+  assert.ok(row.plan.every(i=>!Object.hasOwn(i,'text')));
+  assert.doesNotMatch(sql.exec('SELECT payload FROM roster_report_receipts')[0].payload,/Old note|Old [23]/);
+  const [next]=call(teacher,'report',edit({...changed,instructionsNA:false})).rows;
+  assert.notEqual(next.instructionsNA,true);
+  assert.equal(next.generalNote,changed.generalNote);
+  assert.equal(next.plan[0].text,lessons[0].text);
+});
+
+test('a new 8001 character teaching field fails before receipt, even in the last period',t=>{
+  const {call,row,sql}=fixture(t,false);
+  const request={requestId:crypto.randomUUID(),revision:1,before:row,absenceEntry:{id:row.id,cancel:true}};
+  call(teacher,'report',request);
+  const another={requestId:crypto.randomUUID(),revision:2,absenceEntry:{date,alias:teacher.email,periods:[2,3],
+    plan:lessons.map(item=>({...item,date,email:teacher.email,text:item.period===2 ? longText : longText+'!'}))}};
+  assert.throws(()=>call(teacher,'report',another),/lesson instructions/);
+  assert.equal(call(teacher,'state').revision,2);
+  assert.equal(call(teacher,'report-receipts',{pending:another.requestId}).matched,null);
+  assert.deepEqual(readRoster(sql).absenceCalendar,[]);
+  another.absenceEntry.plan[1].text=longText;
+  const saved=call(teacher,'report',another);
+  assert.equal(saved.applied,3);
+  assert.deepEqual(saved.rows[0].plan.map(l=>l.text),[longText,longText]);
+});
+
+test('a large receipt cannot strand one report that will exceed the later single cancellation cap',t=>{
+  const {call,row,mutate,sql}=fixture(t,false);
+  call(teacher,'report',{requestId:crypto.randomUUID(),revision:1,before:row,absenceEntry:{id:row.id,cancel:true}});
+  mutate(day=>Object.assign(day.lessons[0],{periods:'1-12',subject:'Math'.padEnd(100,'M')}));
+  const periods=Array.from({length:12},(_,i)=>i+1);
+  const plan=periods.map(period=>({date,email:teacher.email,period,lessonId:'math',text:''}));
+  const absenceEntry={date,alias:teacher.email,periods,plan};
+  const request={requestId:crypto.randomUUID(),revision:2,absenceEntry};
+  // An older client has no lessonDetails. The service adds the original
+  // teaching fields, so the row is larger than the incoming report.
+  const length=()=>JSON.stringify([2,absenceEntry,null]).length;
+  const text='\u0001'.repeat(Math.floor((524288-length())/(6*periods.length)));
+  for(const item of plan) item.text=text;
+  assert.ok(length()<=524288);
+  assert.throws(()=>call(teacher,'report',request),{status:413});
+  assert.equal(call(teacher,'state').revision,2);
+  assert.deepEqual(readRoster(sql).absenceCalendar,[]);
+  for(const item of plan) item.text=text.slice(0,-100);
+  const [before]=call(teacher,'report',request).rows;
+  const remove={requestId:crypto.randomUUID(),revision:3,before,absenceEntry:{id:before.id,cancel:true}};
+  assert.deepEqual(call(teacher,'report',remove).rows,[]);
+  assert.equal(call(teacher,'report',remove).applied,4);
 });

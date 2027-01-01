@@ -225,7 +225,7 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
       assignedBy = record.rows.filter(r => authors.has(r.id)).map(r => [r.id, authors.get(r.id)]);
     } else {
       ({decisions, assignedBy} = explain(sql, data, record));
-      periodTimes = publicationTimes(sql);
+      periodTimes = publicationTimes(sql,before,record,publishedAt);
     }
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({

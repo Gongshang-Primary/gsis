@@ -188,12 +188,16 @@ export function visiblePredecessor(sql,date,publication) {
 }
 
 export function publicationRows(sql,date,id) {
+  return publicationSnapshot(sql,date,id).rows;
+}
+
+export function publicationSnapshot(sql,date,id) {
   const rows = new Map(), key = 'snapshot/' + id;
   readChunks(sql, rows, [key]);
   const prior = JSON.parse(rows.get(key)?.join('') || 'null');
   if (prior?.id !== id || prior.date !== date || !Array.isArray(prior.rows))
     throw Error('Check the previous visible publication before messaging.');
-  return prior.rows;
+  return prior;
 }
 
 // Alarms only need the current day, the next configured day and publication identity.

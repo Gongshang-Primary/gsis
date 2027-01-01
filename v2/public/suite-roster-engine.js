@@ -1,3 +1,5 @@
+import {lessonTextLimit} from './roster-membership.js';
+
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
 export const ENGINE_VERSION = 'gsis-layered/7';
@@ -137,8 +139,8 @@ export function validatePolicy(value) {
       p[k].length > 500 ||
       p[k].some((x) =>
         typeof x === 'string'
-          ? !x.trim() || x.length > 120
-          : !x || typeof x.value !== 'string' || !x.value.trim() || x.value.length > 120,
+          ? !x.trim() || x.length > lessonTextLimit
+          : !x || typeof x.value !== 'string' || !x.value.trim() || x.value.length > lessonTextLimit,
       )
     )
       fail('Invalid subject rules.');

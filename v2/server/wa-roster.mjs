@@ -21,6 +21,20 @@ const clean = (value) =>
     .replace(/[\s\u0000-\u001f]+/gu, ' ')
     .trim();
 const email = (value) => clean(value).toLowerCase();
+// Decide before normalization. Even whitespace-heavy long notes must never
+// cross into a provider field, a preview, or a queue payload as an excerpt.
+export const instructionForNotice = value =>
+  typeof value === 'string' && value.length > 750 && value.trim()
+    ? 'Sign in to My Relief Duties to read the full lesson instructions.'
+    : clean(value);
+const rosterUrl = 'https://gsis.gsps.edu.sg/v2/roster/';
+export function currentDutiesLink(date,publication) {
+  const url = new URL(rosterUrl);
+  url.searchParams.set('date',date);
+  url.searchParams.set('publication',publication);
+  url.hash = 'Duties';
+  return url.href;
+}
 const dateText = (date) =>
   new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Singapore',
@@ -49,8 +63,8 @@ export function startFor(r, date, starts) {
 const time = (at) => local(at).slice(11, 16);
 const sorted = (rows) =>
   rows.slice().sort((a, b) => a.period - b.period || String(a.id).localeCompare(String(b.id)));
-function line(r, date, starts) {
-  const at = startFor(r, date, starts);
+function line(r, date, starts, includeTime = true) {
+  const at = includeTime ? startFor(r, date, starts) : null;
   return clean(
     [
       'P' + r.period,
@@ -69,10 +83,23 @@ function summary(values) {
   return text.slice(0, 710) + '… See Roster for the full list.';
 }
 // A renamed teacher or an operational note does not change an assignment.
-// A new class, time, subject, venue or teacher does.
+// A new class, period, subject, venue or teacher does. Bell changes are
+// compared separately so they never masquerade as a cancelled lesson.
 export const rowKey = (r) =>
   JSON.stringify([r.period, r.subject, r.className, r.venue || '', r.coverStaffId]);
 const keyFor = (...parts) => parts.map((x) => encodeURIComponent(String(x))).join(':');
+// The existing queue key binds a scheduled message to one teacher, period
+// and release. Reuse it for pre-upgrade jobs without rewriting the queue.
+export function reminderPeriod(job) {
+  const kind = job.ruleKey === 'relief_reminder' ? 'reminder'
+    : job.ruleKey === 'relief_unacknowledged' ? 'escalation' : '';
+  if (!kind) return;
+  const {date,dutyOrigin,ackStaffId,recipient} = job;
+  const period = Number(job.key?.split(':')[2]?.split('%3A')[2]);
+  if (!Number.isInteger(period) || period < 0 || period > 39) return null;
+  const identity = [kind,dutyOrigin,period,ackStaffId].join(':');
+  return job.key === keyFor('roster',date,identity,recipient.id) ? period : null;
+}
 // The report command appends new rows, edits in place and removes cancellations.
 // Only a new report can trigger the information notice.
 function addedLse(data, previous) {
@@ -181,7 +208,7 @@ function context(o) {
     now = Date.now(),
     data = {},
     previous = {},
-    baseUrl = 'https://gsis.gsps.edu.sg/v2/roster/',
+    baseUrl = rosterUrl,
     periodStarts,
     reminderMinutes = 20,
     escalationMinutes = 10,
@@ -261,6 +288,7 @@ function context(o) {
       ...(options.lse ? { lse: options.lse } : {}),
 
       ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
+      ...(options.timingUpdate ? {timingUpdate:true} : {}),
       ...(options.ackStaffId
         ? { ackStaffId: options.ackStaffId, dutyOrigin: options.dutyOrigin }
         : {}),
@@ -294,7 +322,8 @@ function context(o) {
 }
 
 function publication(c, o) {
-  const { date, now, data, previous, starts, emit, latest, link, records } = c;
+  const { date, now, data, previous, emit, latest, link, records } = c;
+  const starts = o.dutyStarts || c.starts;
   if (!data.visibility?.[date] || !latest || !data.published?.[date]) return;
   const previousRecord = records.at(-2);
   const old = o.mode === 'resend' ? [] : previous.published?.[date] || previousRecord?.rows || [];
@@ -305,7 +334,8 @@ function publication(c, o) {
     const after = sorted(rows.filter((r) => r.coverStaffId === id));
     const removed = before.filter((r) => !after.some((b) => rowKey(b) === rowKey(r)));
     const added = after.filter((r) => !before.some((b) => rowKey(b) === rowKey(r)));
-    if (!removed.length && !added.length) {
+    const updates = o.timingChanges?.get(id) || [];
+    if (!removed.length && !added.length && !updates.length) {
       if (!o.includeUnchanged?.has(id)) continue;
       added.push(...after);
     }
@@ -313,12 +343,14 @@ function publication(c, o) {
       .map((r) => startFor(r, date, starts))
       .filter((at) => at > now)
       .sort((a, b) => a - b)[0];
-    const changed = removed.length > 0;
+    const changed = removed.length > 0 || updates.length > 0;
     const peer = removed.some((r) => r.origin === 'peer');
     const urgent = !changed && first > now && minutes(now, first) <= c.reminderMinutes;
     const text = summary([
-      ...removed.map((r) => 'Cancelled ' + line(r, date, starts)),
+      ...removed.map((r) => 'Cancelled ' + line(r, date, o.priorStarts || starts)),
       ...added.map((r) => (changed ? 'Added ' : '') + line(r, date, starts)),
+      ...updates.map(change => line(after.find(row=>row.period===change.period),date,starts,false) +
+        ' · Earlier ' + (change.before || 'time unverified') + ' · Now ' + change.after),
     ]);
     const key = peer
       ? 'mutual_override'
@@ -339,6 +371,7 @@ function publication(c, o) {
         };
     emit(key, id, fields, 'publication:' + latest.id, {
       urgent: true,
+      timingUpdate:updates.length > 0,
       expiresAt: urgent ? first : undefined,
     });
   }
@@ -353,7 +386,7 @@ export function directionNotices(options, rules, priorRules) {
   const prior = new Map((previous.published?.[date] || []).map(r => [rowKey(r), r]));
   const changes = new Map();
   for (const row of data.published?.[date] || []) {
-    const start = startFor(row, date, starts);
+    const start = startFor(row, date, options.dutyStarts || starts);
     if (!row.coverStaffId || start === null || start <= now) continue;
     const old = prior.get(rowKey(row));
     const before = old ? directions(priorRules, old) : [];
@@ -517,22 +550,26 @@ function scheduled(c, o) {
         Number.isFinite(Date.parse(ack[id]))
       )
         continue;
-      const at = startFor(row, date, starts);
+      const bells = o.dutyStarts || starts;
+      const at = startFor(row, date, bells);
       if (
         at === null ||
         at <= now ||
         at - now > Math.max(reminderMinutes, escalationMinutes) * minute
       )
         continue;
+      const basis = o.origins?.get(id) || latest;
+      if (basis.held && basis.hours.some(item=>item.period===row.period)) continue;
+      const origin = basis.inherited?.[row.period] || basis;
+      if (origin.acknowledged) continue;
       const left = minutes(now, at),
-        detail = line(row, date, starts),
-        origin = o.origins?.get(id) || latest,
+        detail = line(row, date, bells),
         identity = origin.id + ':' + row.period + ':' + id;
       // Keep one deduplication key across the normal and urgent windows.
       // The first publication itself may already have been an urgent alert.
       // Approved fixed templates say "20 minutes" and "10 minutes" literally.
       // Other times need the dynamic template under the same reminder setting.
-      if (left <= reminderMinutes && Date.parse(origin.at) < at - reminderMinutes * minute)
+      if (left <= reminderMinutes && Date.parse(origin.reviewedAt || origin.at) < at - reminderMinutes * minute)
         emit(
           left === 20 ? 'relief_reminder' : 'relief_urgent',
           id,
@@ -645,7 +682,7 @@ function eventNotice(c, o) {
   const { emit, smc, link, date, data, latest, starts, resolver } = c;
   const key = 'event:' + e.type + ':' + e.id;
   const text = (field) => {
-    const v = clean(e[field]);
+    const v = field === 'instruction' ? instructionForNotice(e[field]) : clean(e[field]);
     if (!v || v.length > 750) throw Error('Check WhatsApp event field ' + field + '.');
     return v;
   };

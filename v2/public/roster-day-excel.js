@@ -1,5 +1,5 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
-import { classLabel, classNames, membership, plannerClassNames, plannerClassMap, resolvedClassNames, timetableGroup, validMembership } from './roster-membership.js';
+import { classLabel, classNames, membership, plannerClassNames, plannerClassMap, resolvedClassNames, timetableGroup, validMembership, lessonTextLimit } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
 import {cardStatus, originalSlots} from './stapler-comparison.js';
@@ -65,7 +65,7 @@ export function staplerSheets(input) {
   const classes=new Map([...customClasses,...emptyClasses].map(name=>[name,new Map()]));
   const groups=new Map(), rows=[];
   const {before,intervals}=input;
-  const status=before?.length ? cardStatus(before,intervals) : null;
+  const status=before?.length ? cardStatus(before,intervals,lessons) : null;
   const times=starts && planTiming(input).periods.map(p=>clock(p.startMinutes)+' to '+clock(p.endMinutes));
   let last=(times?.length ?? 17)-1;
   for(const l of lessons) {
@@ -88,7 +88,7 @@ export function staplerSheets(input) {
       // Classic uses the form room for an unstaffed class recess.
       const room=l.venue===undefined ? '' : l.venue;
       if (people.length || !validMembership(l) || plannerClassNames(l).length!==1 || l.subject!=='Recess' || l.suspended ||
-          typeof room!=='string' || room.length>120 || (room && !room.trim()) || /[\x00-\x1f]/.test(room))
+          typeof room!=='string' || room.length>lessonTextLimit || (room && !room.trim()) || /[\x00-\x1f]/.test(room))
         throw Error('Check the recess class, room and periods.');
     } else if(!people.length || people.some(name=>!name)) throw Error('Check the teacher for each lesson.');
     const team=people.join(', ');
@@ -112,7 +112,12 @@ export function staplerSheets(input) {
         cell(grid,key,p,'Moved or removed');
     };
     for (const [id,ps] of previous.teacher) markEmpty(teachers,names.get(id),ps);
-    for (const [name,ps] of previous.class) markEmpty(classes,name,ps);
+    // A class can lose its last lesson. Only the prior grid supplies these
+    // empty rows. A new label found solely in the Card Pit stays private.
+    for (const [name,ps] of previous.class) {
+      if (!classes.has(name)) classes.set(name,new Map());
+      markEmpty(classes,name,ps);
+    }
   }
   return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
     widths:[15,times?26:10,22,20,19,35,16],rows:rows.sort(sorted),times},
@@ -141,21 +146,46 @@ export function reliefSheets({date,rows}) {
     grid('Absent teachers','Absent teacher',date,absent,last)];
 }
 
-async function download(kind,date,sheets,state) {
-  const ExcelJS=await excelLibrary();
+// Preserve the exact text when one projected cell exceeds Excel's text
+// or row height limit. Use scalar parts and keep line breaks and Unicode.
+function fullText(rows,cell,value) {
+  let chunk='',lines=1,part=1;
+  function write() {
+    if (rows.length>=25000) throw Error('Too much text for one workbook. Export a smaller selection or save the recovery JSON.');
+    rows.push([cell.worksheet.name,cell.address,part++,chunk]);
+    chunk='';
+    lines=1;
+  }
+  for (const letter of value) {
+    if (chunk.length+letter.length>320 || lines>=8) write();
+    chunk+=letter;
+    if (letter==='\n') lines++;
+  }
+  if (chunk) write();
+}
+
+export function buildWorkbook(ExcelJS,kind,date,sheets,state) {
   const book=new ExcelJS.Workbook();
+  const extra=[];
+  const pages=[...sheets];
   book.creator='GSiS';
   book.title=kind+' '+date;
-  for (const {name,headers,widths,rows,times,sourceTitle} of sheets) {
+  for (const {name,headers,widths:original,rows,times,sourceTitle} of pages) {
+    const isPlan=kind==='STAPLER' || kind==='STAPLER week';
+    const appendix=name==='Full text';
+    const fixed=sourceTitle ? 1 : kind==='STAPLER week' && !appendix ? 4 : 2;
+    const planGrid=isPlan && !appendix && name!=='Plan';
+    const widths=planGrid ? original.map((width,i)=>i<fixed?width:Math.min(width,14)) : original;
+    const firstExtra=extra.length;
     const sheet=book.addWorksheet(name,{
-      views:[{state:'frozen',xSplit:sourceTitle?1:2,ySplit:2}],
+      views:[{state:'frozen',xSplit:fixed,ySplit:2}],
       pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:2'},
     });
     sheet.columns=widths.map(width=>({width}));
-    if (sourceTitle) {
+    if (sourceTitle || isPlan || appendix) {
       sheet.pageSetup.printArea='A1:'+sheet.getColumn(headers.length).letter+(rows.length+2);
-      sheet.pageSetup.printTitlesColumn='A:A';
-      sheet.pageSetup.fitToWidth=Math.ceil((headers.length-1)/17);
+      sheet.pageSetup.printTitlesColumn='A:'+sheet.getColumn(fixed).letter;
+      if (planGrid || sourceTitle) sheet.pageSetup.fitToWidth=Math.ceil((headers.length-fixed)/17);
     }
     sheet.mergeCells(1,1,1,headers.length);
     const heading=sheet.getCell(1,1);
@@ -170,11 +200,11 @@ async function download(kind,date,sheets,state) {
       sheet.getRow(1).height=Math.min(405,10+21*Math.ceil(sourceTitle.length*1.6/width));
     }
     const line=sheet.addRow(headers);
-    line.height=sourceTitle ? 45 : 22;
+    line.height=sourceTitle || planGrid ? 45 : 22;
     line.eachCell(c=>{
       c.font={bold:true,color:{argb:'FFFFFFFF'}};
       c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF076860'}};
-      c.alignment=sourceTitle ? {vertical:'middle',wrapText:true} : {vertical:'middle',indent:1};
+      c.alignment=sourceTitle || planGrid ? {vertical:'middle',wrapText:true} : {vertical:'middle',indent:1};
     });
     for (const values of rows) {
       // Only scalar values enter Excel. Never interpret uploaded text as a formula.
@@ -185,7 +215,12 @@ async function download(kind,date,sheets,state) {
       row.eachCell((c,i)=>{
         c.alignment={wrapText:true,vertical:'middle'};
         const lines=String(c.value??'').split('\n');
-        height=Math.max(height,lines.reduce((n,s)=>n+Math.max(1,Math.ceil(s.length/(widths[i-1]-2))),0));
+        const span=lines.reduce((n,s)=>n+Math.max(1,Math.ceil(s.length/(widths[i-1]-2))),0);
+        if (!appendix && typeof c.value==='string' && (span>18 || c.value.length>32767)) {
+          fullText(extra,c,c.value);
+          if (c.value.length>32767) c.value='See Full text · '+name+' '+c.address;
+        }
+        height=Math.max(height,appendix?span+4:span);
         const planCell=kind==='STAPLER' && name!=='Plan' && i>2 ||
           kind==='STAPLER week' && values[2]==='Plan' && i>4;
         const warning=['Unfilled','Suspended'].includes(c.value) ||
@@ -197,8 +232,19 @@ async function download(kind,date,sheets,state) {
       });
       row.height=Math.min(405,7+height*15);
     }
+    if (extra.length>firstExtra) {
+      heading.value+=' · See Full text for long entries';
+      heading.alignment={vertical:'middle',wrapText:true};
+      sheet.getRow(1).height=Math.min(405,sheet.getRow(1).height+21);
+      if (!firstExtra) pages.push({name:'Full text',headers:['Sheet','Cell','Part','Text'],widths:[26,14,10,85],rows:extra});
+    }
     if (!sourceTitle) sheet.autoFilter={from:{row:2,column:1},to:{row:2,column:headers.length}};
   }
+  return book;
+}
+
+async function download(kind,date,sheets,state) {
+  const book=buildWorkbook(await excelLibrary(),kind,date,sheets,state);
   const blob=new Blob([await book.xlsx.writeBuffer()],{
     type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

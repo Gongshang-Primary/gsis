@@ -14,6 +14,7 @@ import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.
 import { openingHistory, openingReplay, prepareOpening, recordOpening } from './roster-opening-ledger.mjs';
 import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
 import { guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
+import { planningClock } from './roster-duty-times.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
@@ -153,6 +154,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     absenceContacts,
     ...rosterCalendar(sql),
     periodStarts,
+    issuedClock: planningClock(sql,state,Date.now(),user),
     quotaInputs: {
       ...inputs,
       weeklyGivenByDate,
@@ -491,7 +493,8 @@ export class Suite {
             allowed ? absenceDirectory(this.sql, profiles, [day]) : [],
             preferences(this.sql).timing.periodStarts,Date.now(),body.reviewed);
         } else if (app === 'roster') {
-          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project);
+          data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project,
+            planningClock(this.sql,previous));
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else {
           handler.validate(data, previous, user, context);

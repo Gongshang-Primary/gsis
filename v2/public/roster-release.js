@@ -33,6 +33,7 @@ function choose(ctx, row, render) {
   dialog.add(
     el('strong', row.name + ' · ' + row.date),
     el('p', 'Started periods and calendar entries stay unchanged. Published relief updates immediately.'),
+    el('p', 'Older rosters may lack saved times. Check the current bell times with the duty officer before releasing cover.', 'hint'),
     actions(
       button('All remaining periods', () => chooseAll(true)),
       button('Clear selection', () => chooseAll(false)),

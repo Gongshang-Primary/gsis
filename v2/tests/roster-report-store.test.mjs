@@ -412,3 +412,112 @@ test('a receipt above today’s byte budget still verifies a previously saved re
   assert.equal(f.sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
   assert.throws(()=>f.call(teacher,'report',{...request,absenceEntry:{...input,otherReason:'different'}}),{status:409});
 });
+
+test('a full private note supports new, edited and cancelled reports and exact retries on both sides',t=>{
+  const {call,sql}=fixture(t,0);
+  const first=add(teacher);
+  first.absenceEntry.generalNote='課'.repeat(7998)+'📚';
+  const submit=(request,revision)=>{
+    const result=call(teacher,'report',request);
+    assert.equal(result.applied,revision);
+    assert.equal(call(teacher,'report',request).applied,revision);
+    return result.rows[0];
+  };
+  const before=submit(first,1);
+  assert.equal(before.generalNote,first.absenceEntry.generalNote);
+  const note={requestId:crypto.randomUUID(),revision:1,before,
+    absenceEntry:{id:before.id,generalNote:'Private'.padEnd(8000,'\n')+'!'}};
+  assert.throws(()=>call(teacher,'report',note));
+  note.absenceEntry.generalNote='Private'.padEnd(7999,'\n')+'!';
+  const changed=submit(note,2);
+  assert.equal(changed.generalNote,note.absenceEntry.generalNote);
+  const moved=submit({requestId:crypto.randomUUID(),revision:2,before:changed,
+    absenceEntry:{id:before.id,date:otherDate,periods:[3],alias:teacher.email}},3);
+  assert.equal(moved.generalNote,note.absenceEntry.generalNote);
+  assert.equal(submit({requestId:crypto.randomUUID(),revision:3,before:moved,
+    absenceEntry:{id:moved.id,cancel:true}},4),undefined);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,4);
+});
+
+test('a common omission cannot store new text and follows only the same teacher and date',t=>{
+  const {call,sql}=fixture(t,0);
+  const create=add(teacher);
+  const entry={...create.absenceEntry,instructionsNA:true};
+  const note={email:teacher.email,date,text:'Omitted'};
+  for (const patch of [{generalNote:'Omitted'},{generalNotes:[note]},{instructionsNA:'yes'},
+      {plan:[{...note,period:2,lessonId:'old',staffId:'other'}]}]) {
+    assert.throws(()=>call(teacher,'report',{...create,absenceEntry:{...entry,...patch}}));
+  }
+  const [before]=call(teacher,'report',{...create,absenceEntry:entry}).rows;
+  assert.equal(before.instructionsNA,true);
+  assert.equal(call(teacher,'report',{...create,absenceEntry:entry}).applied,1);
+  assert.doesNotMatch(sql.exec('SELECT payload FROM roster_report_receipts')[0].payload,/Omitted/);
+  const [corrected]=call(teacher,'report',{requestId:crypto.randomUUID(),revision:1,before,
+    absenceEntry:{...create.absenceEntry,id:before.id,periods:[2,3]}}).rows;
+  assert.equal(corrected.instructionsNA,true);
+  const [moved]=call(teacher,'report',{requestId:crypto.randomUUID(),revision:2,before:corrected,
+    absenceEntry:{...create.absenceEntry,id:before.id,date:otherDate}}).rows;
+  assert.equal(moved.instructionsNA,undefined);
+});
+
+test('long notes index a short calendar atomically and preserve scope through rollback and replay',t=>{
+  const f=fixture(t,0);
+  const {db,sql,call,manifest,transaction}=f;
+  const other=actor('other');
+  const submit=person=>{
+    const request=add(person);
+    Object.assign(request.absenceEntry,{until:'2099-02-05',generalNote:person.email.padEnd(8000,'學')});
+    return ()=>call(person,'report',request);
+  };
+  const first=submit(teacher), second=submit(other);
+  const initial=first();
+  assert.equal(initial.rows.length,32);
+  assert.equal(manifest().reportCount,undefined);
+  db.exec("CREATE TRIGGER fail_index BEFORE INSERT ON suite_history BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  assert.throws(second,/interrupted/);
+  assert.deepEqual(manifest().other.absenceCalendar,initial.rows);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
+  db.exec('DROP TRIGGER fail_index');
+  const latest=second();
+  indexed(f,64);
+  const all=[...initial.rows,...latest.rows];
+  assert.equal(first().applied,1);
+  assert.equal(second().applied,2);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,2);
+  assert.deepEqual(call(teacher,'start').data.absenceCalendar,initial.rows);
+  assert.deepEqual(call(other,'state').data.absenceCalendar,latest.rows);
+  assert.deepEqual(call(duty,'state').data.absenceCalendar,all.filter(row=>row.date===date));
+  assert.equal(call(actor('outsider'),'state').data.absenceCalendar,undefined);
+  assert.deepEqual(call(admin,'state').data.absenceCalendar,all);
+  assert.deepEqual(call(power,'state').data.absenceCalendar,all);
+  assert.equal(transaction(()=>restoreInlineReports(sql)),64);
+  assert.deepEqual(manifest().other.absenceCalendar,all);
+  assert.equal(first().applied,1);
+  transaction(()=>writeRoster(sql,readRoster(sql)));
+  indexed(f,64);
+  assert.equal(second().applied,2);
+  assert.deepEqual(readRoster(sql).absenceCalendar,all);
+});
+
+test('8000 per teacher date overrides the common note and a rejected larger batch has no partial effects',t=>{
+  const {call,sql}=fixture(t,0);
+  const second=actor('secondteacher');
+  const make=(text,until)=>({requestId:crypto.randomUUID(),revision:0,absenceEntry:{
+    alias:teacher.email,aliases:[teacher.email,second.email],periods:[2],date,until,
+    generalNote:'課'.repeat(8000),generalNotes:[{date,email:second.email,text}]}});
+  const individual='📚'.repeat(4000);
+  assert.throws(()=>call(admin,'report',make(individual+'!',date)),/general notes/);
+  assert.throws(()=>call(admin,'report',make(individual,'2099-08-01')),/366/);
+  assert.throws(()=>call(admin,'report',make(individual,'2099-04-01')),{status:413});
+  assert.equal(call(admin,'state').revision,0);
+  assert.deepEqual(readRoster(sql).absenceCalendar,[]);
+  const accepted=make(individual,date);
+  const result=call(admin,'report',accepted);
+  assert.equal(result.applied,1);
+  assert.equal(call(admin,'report',accepted).applied,1);
+  assert.equal(result.rows[0].generalNote,'課'.repeat(8000));
+  assert.equal(result.rows[1].generalNote,individual);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_report_receipts')[0].n,1);
+  assert.equal(call(teacher,'state').data.absenceCalendar[0].generalNote,'課'.repeat(8000));
+  assert.equal(call(second,'state').data.absenceCalendar[0].generalNote,individual);
+});

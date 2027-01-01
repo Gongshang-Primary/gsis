@@ -403,3 +403,25 @@ test('A late whole day report reopens automatic P17 before publication and cover
   f.publish();
   assert.equal(f.read().published[date][0].coverStaffId,null);
 });
+
+test('Later cover checks timed reports against the complete retained publication clock',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(date+'T06:00:00+08:00')});
+  const f=morning(t,true);
+  f.manual();
+  f.publish();
+  const {periodStarts}=f.state(admin);
+  assert.equal(periodStarts[6],'10:00');
+  f.timetable({3:'08:45',6:'10:10'});
+  t.mock.timers.setTime(Date.parse(date+'T08:35:00+08:00'));
+  f.legacy('10:00','10:05');
+  const data=f.read(), day=data.days[date];
+  const later=schedule(day).demands.find(d=>d.period===6).id;
+  updateChoice(day,later,'B','','assign');
+  f.save(admin,data);
+  assert.throws(f.publish,conflict);
+  assert.equal(f.read().archive.length,1);
+  updateChoice(day,later,'C','','assign');
+  f.save(admin,data);
+  f.publish();
+  assert.equal(f.read().published[date].find(row=>row.period===6).coverStaffId,'C');
+});

@@ -33,6 +33,8 @@ async function setup(t, hash = '', role = 'user', history = false) {
        window.saved=[];
        const other='2098-01-06';
        const more=${history};
+       const sample='Read <b>Chapter 2</b>.';
+       const instruction=location.search.includes('publication=abc') ? sample.padEnd(7990,'X')+' END NOTES' : sample;
        const extra=more ? {
          [other]:{requests:[{...request,id:'different',from:'Future peer'},
            {...request,id:'sent',to:'Recipient',mine:true,incoming:false,status:'declined',reason:'Private reply <i>text</i>'},
@@ -58,7 +60,7 @@ async function setup(t, hash = '', role = 'user', history = false) {
          '2019-01-07':{publication:'old',periods:[{period:6,subject:'Older'}]},
          '2020-01-06':{publication:'past',publishedAt:Date.parse('2020-01-05T10:00:00Z'),
            periodTimes:{5:'09:20 to 10:10'},periods:[{period:5,subject:'Past subject',venue:'Library'}]}
-       } : {[date]:{publication:'abc',periodTimes:{3:'08:35 to 09:10'},periods:[{period:3,subject:'EL',instruction:'Read <b>Chapter 2</b>.'}]}},
+       } : {[date]:{publication:'abc',periodTimes:{3:'08:35 to 09:10'},earlierHours:{3:'08:30 to 09:00'},periods:[{period:3,subject:'EL',instruction}]}},
        whatsapp:async (op,payload)=>{if(op==='ack'&&more){window.saved.push(payload);return {acknowledged:true}}if(op!=='rosterWarnings')throw Error('Unexpected operation');return {date:today,pending:[{name:'Test Staff',period:2,minutes:3}]};},status(){},save:async({lessonAction:a})=>{
          window.saved.push(a);
          if (a.action==='instruct')lesson.instruction=a.text;
@@ -113,27 +115,43 @@ test('Instructions can be added and cleared. Only personal duties and their ackn
   await click('Lesson cover');
   await click('My lessons · 1');
   await click('Add instructions');
-  assert.equal(await dialog.locator('textarea').getAttribute('maxlength'), '500');
-  await dialog.locator('textarea').fill('Check page 3');
+  assert.equal(await dialog.locator('textarea').getAttribute('maxlength'), '8000');
+  const text='Check page 3'.padEnd(8000,'課');
+  await dialog.locator('textarea').fill(text);
+  assert.equal(await dialog.locator('.note-counter').innerText(),'8000 / 8000 characters');
   await click('Save instructions', dialog);
   await click('Edit instructions');
   await dialog.locator('textarea').fill('');
   await click('Save instructions', dialog);
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await calls(), [
-    { date, id: 'lesson', action: 'instruct', text: 'Check page 3' },
+    { date, id: 'lesson', action: 'instruct', text },
     { date, id: 'lesson', action: 'instruct', text: '' },
   ]);
   await click('My Relief Duties');
   await page.getByText('Read <b>Chapter 2</b>.').waitFor();
   await click('Acknowledge my duties');
   await dialog.getByText('Read <b>Chapter 2</b>.').waitFor();
-  assert.match(await dialog.innerText(),/Venue not recorded[\s\S]*08:35 to 09:10/);
+  assert.match(await dialog.innerText(),/Venue not recorded[\s\S]*Now 08:35 to 09:10 · Earlier 08:30 to 09:00/);
   await click('Cancel', dialog);
   await click('View ' + date + ' as a table');
-  await page.getByText('08:35 to 09:10',{exact:true}).waitFor();
+  await page.getByText('Now 08:35 to 09:10 · Earlier 08:30 to 09:00',{exact:true}).waitFor();
   await click('Daily Updates');
   assert.equal(await page.getByText('Read <b>Chapter 2</b>.').count(), 0);
+});
+
+test('The private duty link shows all 8000 characters on mobile before acknowledgement',async t=>{
+  const {page,click,dialog,calls}=await setup(t,'&publication=abc#Duties');
+  const body='Read <b>Chapter 2</b>.'.padEnd(7990,'X')+' END NOTES';
+  assert.equal((await page.locator('main').textContent()).includes(body),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
+  await click('Acknowledge my duties');
+  assert.equal((await dialog.textContent()).includes(body),true);
+  assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+  await click('Cancel',dialog);
+  await click('Daily Updates');
+  assert.doesNotMatch(await page.locator('main').innerText(),/END NOTES/);
+  assert.deepEqual(await calls(),[]);
 });
 
 test('Power users see urgent visible duties and the selected school day warning with an SMC shortcut', async (t) => {

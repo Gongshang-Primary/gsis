@@ -1,10 +1,15 @@
+// HTML maxlength and JavaScript string length both count UTF16 units.
+// This field limit is independent of the aggregate command and receipt limits.
+export const reportNoteLimit=8000;
+export const reportStorageBytes=1500000;
+export const validReportNote=value=>typeof value==='string' && value.length<=reportNoteLimit;
+
 // Preserve the original request format so existing receipt IDs can replay.
 // Do this before allocating a pending receipt or running any write.
 export function reportPayload({revision,absenceEntry:input,before}) {
   const payload=JSON.stringify([revision,input,before]);
-  const noteEdit=editsGeneralNote(input);
   const extended=Array.isArray(input.ids) || input.plan || input.aliases ||
-    input.generalNotes || input.instructions || noteEdit || before?.plan;
+    input.generalNotes || input.instructions || Object.hasOwn(input,'generalNote') || before?.generalNote || before?.plan;
   return payload.length <= (extended ? 524288 : 4096) ? payload : null;
 }
 
@@ -14,8 +19,21 @@ export const editsGeneralNote=input=>Object.hasOwn(input,'id') && Object.hasOwn(
 // resulting records. An empty result is a lower bound for local preflight.
 // Measure the stored UTF8 bytes, including escaping and repeated notes.
 export function reportReceipt(payload, expected) {
-  const receipt=JSON.stringify({payload,expected});
-  return new TextEncoder().encode(receipt).length<=1500000 ? receipt : null;
+  // One common note can expand to 366 escaped copies. Stop measuring at
+  // the byte budget and retain the exact original JSON format for retries.
+  const encoder=new TextEncoder();
+  const empty=JSON.stringify({payload,expected:[]});
+  let bytes=encoder.encode(empty).length;
+  if (bytes>reportStorageBytes) return null;
+  if (!expected.length) return empty;
+  const rows=[];
+  for (const row of expected) {
+    const text=JSON.stringify(row);
+    bytes+=encoder.encode(text).length+(rows.length ? 1 : 0);
+    if (bytes>reportStorageBytes) return null;
+    rows.push(text);
+  }
+  return empty.slice(0,-2)+rows.join(',')+']}';
 }
 
 export function reportSizeWarning(input, local=false) {

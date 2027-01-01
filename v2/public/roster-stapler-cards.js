@@ -1,3 +1,4 @@
+import {reliefLinks} from './stapler-review.js';
 import {planStaff} from './stapler-staff.js';
 import {timingEditor} from './stapler-timing-editor.js';
 import {planPeriods,freePeriods} from './stapler-board.js';
@@ -7,14 +8,14 @@ import { periods } from './suite-roster-policy.js';
 
 // Select whole periods across one or more blocks. A partial edit preserves
 // the untouched periods and the original association with any relief duty.
-export function planBulkEdit(lessons,{teacher,group,slots,action,values={},create=false,count=17,includePit=false}) {
+export function planBulkEdit(lessons,{teacher,group,slots,action,values={},create=false,count=17,includePit=false,classGridOnly=false}) {
   if (!teacher && !group && !slots) throw Error('Select a teacher, class or period.');
   if (action==='update' && !Object.keys(values).length) throw Error('Enter at least one replacement value.');
   if (create && (!teacher || !slots || !(values.className || group) || !values.subject))
     throw Error('Choose a teacher, class, specific periods and new subject to fill empty cells.');
   if (values.group && values.className?.includes(' · ')) throw Error('Enter the group once in New group.');
   if (values.group?.includes(' · ')) throw Error('Use a single group name.');
-  let changed=0, matched=0;
+  let changed=0, matched=0, withoutClass=0;
   function patch(row,empty=false) {
     if (action==='park') return {pit:true};
     if (action!=='update') return {suspended:action==='suspend'};
@@ -47,6 +48,12 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     const block=row.pit ? [null] : periods(row.periods);
     const selected=slots && !row.pit ? block.filter(n=>slots.includes(n)) : block;
     if (!selected.length) return [row];
+    // Class headers cover only cards represented by a class row. Keep other
+    // cards in the result so their teachers still block conflicting fills.
+    if (classGridOnly && !plannerClassNames(row).length) {
+      withoutClass+=selected.length;
+      return [row];
+    }
     const fields=patch(row);
     matched+=selected.length;
     if (Object.entries(fields).every(([name,value])=>row[name]===value ||
@@ -65,7 +72,7 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
     for (const n of free) rows.push({...template,id:crypto.randomUUID(),periods:String(n)});
     created=free.length;
   }
-  return {rows,changed,created,unchanged:matched-changed};
+  return {rows,changed,created,unchanged:matched-changed,withoutClass};
 }
 
 // Match grid labels, including those chosen from lessons in the Pit. A
@@ -95,7 +102,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
   }
   const teacher=select('Teacher',[['','All teachers'],...names]);
   const groups=classTargets(lessons,extraClasses,true);
-  const group=select('Class / TG',[['','All classes'],...groups.map(g=>[g,g])]);
+  const group=select('Class / TG',[['','All lessons'],...groups.map(g=>[g,g])]);
   const period=select('Period',[['','All periods'],['several','Choose several'],...Array.from({length:count},(_,p)=>[String(p),'P'+p])]);
   const multiple=d.field('Selected periods','');
   multiple.placeholder='2,4,6-8';
@@ -105,7 +112,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
   const create=d.field('Fill empty periods','','checkbox');
   const review=el('p');
   review.setAttribute('role','status');
-  d.add(el('p','Includes all co teachers. Blank fields keep their values. With Fill, New Class / TG applies only to empty periods. Other values also update matching cards. Undo reverses the whole edit.'),review);
+  d.add(el('p','Choose All lessons to include standalone groups and lessons without a class. Shared lessons include the whole team. Blank fields keep their values. With Fill, New Class / TG applies only to empty periods. Other values also update matching cards. Undo reverses the whole edit.'),review);
   function proposal() {
     const slots=period.value==='several' ? planPeriods(multiple.value,count) : period.value==='' ? null : [Number(period.value)];
     const values=Object.fromEntries(fields.map((field,i)=>[['subject','venue','className','group'][i],field.value.trim()]).filter(([,v])=>v));
@@ -135,6 +142,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
 export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
   const labels=plannerClassMap(lessons,known);
   const cards=lessons.filter(l=>l.pit);
+  const links=reliefLinks(lessons,names);
   const panel=el('details',null,'stapler-pit');
   panel.open=view.pitClosed===undefined ? cards.length>0 || !matchMedia('(max-width: 850px)').matches : !view.pitClosed;
   panel.ontoggle=()=>{if (panel.isConnected) view.pitClosed=!panel.open;};
@@ -151,7 +159,7 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
     list.replaceChildren();
     for (const card of cards) {
       const label=[card.subject,card.groupOnly?'TG '+card.className:classLabel(card,labels),card.venue,card.teachers.map(id=>names.get(id)).join(', '),
-        card.periods && 'P'+card.periods].filter(Boolean).join(' · ');
+        card.periods && 'P'+card.periods,...(links.get(card.id) || [])].filter(Boolean).join(' · ');
       if (label.toLowerCase().includes(query) || card.className?.toLowerCase().includes(query) ||
           plannerClassNames(card).some(name=>legacyClassKey(name).includes(key))) {
         const control=edit ? button(label,()=>editCard(card)) : el('span',label);
@@ -164,6 +172,8 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
   if (cards.length) { panel.append(search,list); search.oninput=draw; draw(); }
   if (edit) panel.append(button('Move selection here',()=>host.click(),'stapler-drop'));
   host.append(panel);
+  if (view.pitTop && panel.open) host.scrollTop=view.pitTop;
+  host.onscroll=()=>{ if (host.isConnected && panel.open) view.pitTop=host.scrollTop; };
 }
 
 export function suspendCards(rows,target,id,from,to,reason) {
@@ -209,7 +219,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[],count=17) {
     d.add(label);
     return s;
   }
-  const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
+  const target=selector('Target',[['teacher','Teacher'],['class','Class or linked group']]);
   const who=selector('Name',names);
   target.onchange=()=>{
     const groups=classTargets(rows,extraClasses);
@@ -222,7 +232,9 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[],count=17) {
   const reason=d.field('Reason');
   reason.required=true;
   reason.maxLength=240;
-  d.add(el('p','A teacher suspension moves only that teacher to the Card Pit. A class suspension moves the whole shared lesson and any overlapping recess to the Card Pit. The grey mat keeps the reason. You can place cards over it.'));
+  d.add(el('p','A teacher suspension moves only that teacher to the Card Pit. A class suspension moves the whole shared lesson and any overlapping recess to the Card Pit. Selecting a linked group moves only its matching lessons. The grey mat keeps the reason. You can place cards over it.'));
+  if (rows.some(row=>row.groupOnly))
+    d.add(el('p','Standalone teaching groups have no class row. To suspend one lesson, open it in Teachers and select Suspend lesson.','hint'));
   d.submit('Suspend in draft',()=>{
     if (!edit(suspendCards(rows,target.value,who.value,Number(from.value),Number(to.value),reason.value)))
       throw Error('Refresh before editing.');

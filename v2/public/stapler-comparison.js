@@ -14,6 +14,7 @@ export function alignIntervals(start,current,fallback) {
   return {before,after,shifted,inferred:!start,changed:JSON.stringify(before)!==JSON.stringify(after)};
 }
 const match=(clock,n)=>clock ? clock.shifted[n] ?? -1 : n;
+const active=row=>!(row.pit || row.mat || row.recess || row.suspended);
 
 // Compare individual occupied periods. A split block, new row ID or a
 // reordered team does not change the timetable by itself.
@@ -21,7 +22,6 @@ export function originalSlots(before,after,names,clock,known=[]) {
   const labels=plannerClassMap(before,plannerClasses(after,known));
   const slots={teacher:new Map(),class:new Map(),count:0,unmatched:[]};
   const current=new Map();
-  const active=row=>!(row.pit || row.mat || row.recess || row.suspended);
   const key=(row,n)=>JSON.stringify([n,row.subject,plannerScope(row),row.venue||'',[...row.teachers].sort()]);
   for (const row of after.filter(active)) for (const n of periods(row.periods)) {
     const id=key(row,n);
@@ -51,13 +51,54 @@ export function originalSlots(before,after,names,clock,known=[]) {
   return slots;
 }
 
+// Moving one period gives the moved piece a new ID. Recognise one teacher
+// substitution only when the original block kept every other slot and the
+// lesson is unique on both sides at the same time.
+function splitTransfers(before,after,clock) {
+  const transfers=new Map();
+  const known=new Set(before.map(row=>row.id));
+  const current=new Map(after.map(row=>[row.id,row]));
+  const label=row=>JSON.stringify([row.subject,plannerScope(row),row.venue || '']);
+  const slots=new Map();
+  for (const row of after) {
+    if (!active(row) || !row.id || known.has(row.id) || !row.className || row.coverFor) continue;
+    const ps=periods(row.periods);
+    if (ps.length!==1) continue;
+    const key=label(row);
+    if (!slots.has(key)) slots.set(key,new Map());
+    slots.get(key).set(ps[0],{row,old:[],now:[]});
+  }
+  if (!slots.size) return transfers;
+  function index(rows,side,intervals) {
+    for (const row of rows) {
+      if (!active(row)) continue;
+      const group=slots.get(label(row));
+      if (!group) continue;
+      for (const n of periods(row.periods)) group.get(match(intervals,n))?.[side].push(row);
+    }
+  }
+  index(before,'old',clock);
+  index(after,'now');
+  for (const [key,group] of slots) for (const [n,{row,old,now}] of group) {
+    if (old.length!==1 || now.length!==1) continue;
+    const prior=old[0], rest=current.get(prior.id);
+    if (!prior.id || prior.coverFor || !rest || !active(rest) || rest.coverFor || label(rest)!==key ||
+        JSON.stringify(prior.teachers)!==JSON.stringify(rest.teachers) ||
+        prior.teachers.length!==row.teachers.length || row.teachers.filter(id=>!prior.teachers.includes(id)).length!==1) continue;
+    const remaining=periods(prior.periods).map(p=>match(clock,p)).filter(p=>p!==n);
+    if (remaining.length && remaining.join()===periods(rest.periods).join()) transfers.set(row.id,n);
+  }
+  return transfers;
+}
+
 // Match content per occupied period so a split block keeps its unchanged
 // cells. A known teacher change is distinct from an ordinary lesson edit.
-export function cardStatus(before,clock) {
+export function cardStatus(before,clock,after) {
   const byId=new Map(), cells=new Map();
+  const split=after && before.length ? splitTransfers(before,after,clock) : null;
   const key=row=>JSON.stringify([row.subject,plannerScope(row),row.venue || '',[...row.teachers].sort()]);
   for (const row of before) {
-    if (row.mat || row.pit || row.recess || row.suspended) continue;
+    if (!active(row)) continue;
     byId.set(row.id,row);
     const label=key(row);
     if (!cells.has(label)) cells.set(label,new Set());
@@ -69,6 +110,7 @@ export function cardStatus(before,clock) {
     if (row.suspended) return 'Suspended';
     if (row.coverFor?.some((id,i)=>id!==row.teachers[i])) return 'Relief';
     if (cells.get(key(row))?.has(period)) return 'Original';
+    if (split?.get(row.id)===period) return 'Transferred';
     const prior=byId.get(row.id);
     return prior && row.teachers.some(id=>!prior.teachers.includes(id)) ? 'Transferred' : 'Edited';
   };

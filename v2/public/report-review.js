@@ -1,6 +1,7 @@
+import { instructionDelivery, noteCounter } from './roster-note-field.js';
 import { el, button, modal } from './ui.js';
 import { periodTime } from './roster-period-time.js';
-import { arrangements, lessonDetails, lessonLabel, validChoice, sameSavedLesson, canKeepArrangement } from './roster-arrangements.js';
+import { arrangements, lessonDetails, lessonLabel, savedLessonLabel, validChoice, sameSavedLesson, canKeepArrangement } from './roster-arrangements.js';
 
 function lessonGroup(row) {
   const values = lessonDetails(row).map(value => value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase());
@@ -19,30 +20,6 @@ export function instructionGroups(lessons, notes) {
     } else result.push([row]);
   }
   return result;
-}
-
-function noteCounter(field) {
-  const counter=el('small',null,'note-counter');
-  function update() {
-    counter.classList.remove('ops-warning');
-    counter.removeAttribute('role');
-    counter.textContent=field.value.length+' / '+field.maxLength+' characters';
-  }
-  function check(event, inserted) {
-    if (field.readOnly || !inserted) return;
-    const retained=field.value.length-(field.selectionEnd-field.selectionStart);
-    if (retained+inserted.replace(/\r\n?/g,'\n').length<=field.maxLength) return;
-    event.preventDefault();
-    counter.classList.add('ops-warning');
-    counter.setAttribute('role','alert');
-    counter.textContent='Text exceeds '+field.maxLength+' characters. No text added. '+
-      (field.maxLength-retained)+' characters available.';
-  }
-  field.addEventListener('paste',event=>check(event,event.clipboardData?.getData('text/plain')));
-  field.addEventListener('beforeinput',event=>check(event,event.data));
-  field.addEventListener('input',update);
-  update();
-  return {counter,update};
 }
 
 function instructionTable(draft, starts, changed) {
@@ -72,7 +49,6 @@ function instructionTable(draft, starts, changed) {
       cell.rowSpan = group.length;
       const text = el('textarea');
       text.rows = Math.max(3, group.length * 2);
-      text.maxLength = 500;
       text.setAttribute('aria-label', 'Instructions for P' + lesson.period +
         (group.length > 1 ? ' to P' + group.at(-1).period : ''));
       text.value = draft.notes.get(lesson.period) || '';
@@ -83,7 +59,7 @@ function instructionTable(draft, starts, changed) {
       cell.append(text,noteCounter(text).counter);
     }
   }
-  wrap.append(table);
+  wrap.append(table,el('p',instructionDelivery,'hint'));
   return wrap;
 }
 
@@ -170,6 +146,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
           '? Your text stays in this form. Relief arrangements are unchanged.')) return;
       memory.omit = !memory.omit;
       describe();
+      panel.dispatchEvent(new Event('input',{bubbles:true}));
     });
     const own = button('Own arrangements', choose);
     toolbar.append(skip, own);
@@ -181,7 +158,6 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const submit = button('Submit absence', save, 'primary');
     const note = el('label', 'General note for this absence');
     const general = el('textarea');
-    general.maxLength = 1000;
     general.rows = 3;
     general.value = memory.general;
     general.oninput = () => { memory.general = general.value; };
@@ -192,7 +168,6 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     note.append(general,noteCounter(general).counter);
     const override = el('label','Note for this teacher and date');
     const individual = el('textarea');
-    individual.maxLength = 1000;
     individual.rows = 2;
     individual.setAttribute('aria-label','Note for this teacher and date');
     const individualCount=noteCounter(individual);
@@ -325,6 +300,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         onKeep: picks => {
           if (ticket !== current || !panel.isConnected) throw Error('Review the absence again.');
           draft.selected = picks;
+          panel.dispatchEvent(new Event('input',{bubbles:true}));
           for (const row of draft.lessons) {
             const id = lessonKey(date,email,row);
             const pick = picks.find(pick=>pick.period===row.period);
@@ -361,7 +337,8 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       const generalNotes = memory.omit ? [] : [...personal.values()].filter(row=>included(row.date,row.email));
       panel.inert = submit.disabled = true;
       try {
-        await commit({...input, ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {}),
+        await commit({...input, ...(memory.omit ? {instructionsNA:true} : {}),
+          ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {}),
           ...(generalNotes.length ? {generalNotes} : {})});
       } catch (error) {
         status.textContent = error.message;
@@ -386,10 +363,23 @@ function reportGuard(ctx,row) {
 }
 const staleReport='The report or timetable changed. Refresh before editing instructions.';
 
+export function savedInstructions(row) {
+  const content=el('section',null,'report-saved-notes');
+  if (row.instructionsNA) content.append(el('p','No relief instructions selected. No teaching text or general note was saved.'));
+  if (!row.plan?.length) return content;
+  content.append(el('h3','Saved relief instructions'));
+  for (const item of row.plan) {
+    content.append(el('strong','P'+item.period+' · '+savedLessonLabel(item.lessonDetails)));
+    if (item.text) content.append(el('p',item.text,'report-note'));
+    if (item.staffId) content.append(el('p',item.combine?'Combination proposed':'Cover proposed'));
+  }
+  content.append(el('p','Check Lesson cover for the current status of any requests.','hint'));
+  return content;
+}
+
 function generalField(row) {
   const general=el('textarea');
   general.rows=3;
-  general.maxLength=1000;
   general.value=row.generalNote || '';
   const label=el('label','General note for this absence');
   general.setAttribute('aria-label','General note for this absence');
@@ -399,6 +389,7 @@ function generalField(row) {
 
 function noteOnly(dialog,panel,ctx,row,command,refresh,unchanged) {
   const {general,label}=generalField(row);
+  if (row.instructionsNA) panel.append(el('p','No relief instructions selected. Adding a general note will clear that choice.'));
   panel.append(label,el('p','For duty review only. Saving does not change lesson instructions, cover or arrangements. Leave blank to clear the note.','hint'));
   dialog.submit('Save general note',async()=>{
     panel.inert=true;
@@ -430,11 +421,12 @@ export function editGeneralNote(ctx,row,command,refresh) {
 // Edit a single saved report. Only the server may carry forward a proposal.
 // After confirmation the separate Lesson cover workflow owns the instructions.
 export async function editReportInstructions(ctx, row, starts, command, refresh) {
+  const unchanged=reportGuard(ctx,row);
+  if (!unchanged()) return ctx.status(staleReport);
   const dialog = modal('Edit relief instructions', true);
   const {id, date, email, periods} = row;
   const panel = el('div', null, 'report-review');
-  const unchanged=reportGuard(ctx,row);
-  dialog.add(el('strong', email + ' · ' + date), panel);
+  dialog.add(el('strong', email + ' · ' + date),panel);
   dialog.show();
   async function load() {
     panel.textContent='Checking the current timetable…';
@@ -449,6 +441,16 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
       panel.textContent = unchanged() ? error.message : staleReport;
       if (unchanged() && (!error.status || error.status>=500)) panel.append(button('Retry',load));
       return;
+    }
+    if (row.plan?.length) {
+      const original=el('details');
+      const preview=el('div');
+      original.append(el('summary','Review saved lessons and proposals'),preview);
+      original.ontoggle=()=>{
+        preview.replaceChildren();
+        if (original.open) preview.append(unchanged() ? savedInstructions(row) : staleReport);
+      };
+      panel.before(original);
     }
     if (!view.lessons.length) {
       panel.replaceChildren(el('p', view.message || 'No eligible lessons.'));
@@ -490,6 +492,27 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
       instructionTable({lessons:view.lessons,notes}, starts, () => {}), label,
       el('p', 'The general note stays with the absence report. Saving does not send a request or confirm relief.'),
       choices);
+    // A report-wide omission cannot override started or confirmed periods.
+    // Leave these fields editable for the other lessons in a partial review.
+    let omit=!locked.size && row.instructionsNA===true;
+    if (!locked.size) {
+      const skip=button('No relief instructions',()=>{
+        if (!omit && (general.value.trim() || [...notes.values()].some(text=>text.trim()) ||
+            row.generalNote || row.plan?.some(item=>item.text)) && !window.confirm(
+          'Omit all teaching instructions and the general note for this absence? Saving removes the text from this report. Earlier versions stay in the private audit.')) return;
+        omit=!omit;
+        describe();
+      });
+      const status=el('p',null,'hint');
+      status.setAttribute('role','status');
+      panel.prepend(skip,status);
+      function describe() {
+        skip.setAttribute('aria-pressed',String(omit));
+        for (const text of panel.querySelectorAll('textarea')) text.readOnly=omit;
+        status.textContent=omit ? 'Teaching text and the general note will be excluded when you save. Proposals stay unless withdrawn below.' : '';
+      }
+      describe();
+    }
     if (view.lessons.some(l=>l.shared))
       panel.prepend(el('p','Shared lessons need cover only when all their teachers are confirmed absent.'));
     if (locked.size) {
@@ -509,8 +532,9 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
           for (const p of required) if (!withdraw.has(p))
             throw Error('Withdraw the outdated choice for P' + p + ' before saving.');
           const lessons = view.lessons.map(l => ({period:l.period, lessonId:l.id,
-            lessonDetails:lessonDetails(l), text:(notes.get(l.period) || '').trim()}));
-          await command.save({id, instructions:{staffId:view.staffId, generalNote:general.value.trim(),
+            lessonDetails:lessonDetails(l), text:omit ? '' : (notes.get(l.period) || '').trim()}));
+          await command.save({id, instructions:{staffId:view.staffId, generalNote:omit ? '' : general.value.trim(),
+            ...(!locked.size && (omit || row.instructionsNA) ? {instructionsNA:omit} : {}),
             lessons, withdraw:[...withdraw]}});
         }
       } finally {

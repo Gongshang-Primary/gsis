@@ -1,3 +1,4 @@
+import { instructionDelivery, noteCounter } from './roster-note-field.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
@@ -11,7 +12,8 @@ function coverLabel(row) {
 }
 
 export function dutyTime(period, duty, starts) {
-  if (duty?.periodTimes?.[period]) return duty.periodTimes[period];
+  const published = duty?.periodTimes?.[period], earlier = duty?.earlierHours?.[period];
+  if (published) return earlier && !duty.acknowledged ? 'Now ' + published + ' · Earlier ' + earlier : published;
   const current = !duty?.periodTimes && schoolInterval(starts,period);
   return current ? current + ' · Current reference only' : 'Time not recorded';
 }
@@ -203,20 +205,14 @@ export function lessonCover({ ui, ctx, date, state, render }) {
     const label = el('label', 'Instructions');
     const text = el('textarea');
     text.rows = 5;
-    text.maxLength = 500;
     text.value = block.instruction || '';
-    const count = el('small');
-    text.oninput = () => {
-      count.textContent = text.value.length + ' / 500';
-    };
-    text.oninput();
-    label.append(text, count);
+    label.append(text, noteCounter(text).counter);
     dialog.add(
       el('strong', coverLabel(block)),
       label,
       el(
         'p',
-        'The published relief teacher can read this in Roster and may receive it by WhatsApp. Leave blank to clear.',
+        'The published relief teacher can read this in Roster and may receive it by WhatsApp. '+instructionDelivery+' Leave blank to clear.',
       ),
     );
     dialog.submit('Save instructions', () =>

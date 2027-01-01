@@ -11,6 +11,7 @@ import { openingCap } from './roster-quota.js';
 import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, availabilityPeriods, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
+import { receiptStarts, lockStarts, clockReview } from './roster-issued-hours.js';
 import { freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
 import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
@@ -341,7 +342,7 @@ export function mount(root, ctx) {
       if (!reportedConflict(current, a.staffId, a.period)) continue;
       const saved = prior?.get(a.demandId);
       const carried = publication && sameVisibleStartedRow(day.date,
-        releaseRows.find(r => r.id === a.demandId), previousRows, ctx.periodStarts);
+        releaseRows.find(r => r.id === a.demandId), previousRows, receiptStarts(day.date, ctx.periodStarts, ctx.issuedClock));
       requireThat((!publication || carried) && saved?.staffId === a.staffId && saved.period === a.period,
         'This teacher reported an absence in P' + a.period + '. Choose another teacher before publishing.');
     }
@@ -915,7 +916,7 @@ export function mount(root, ctx) {
       hint.textContent = {
         changed:'Compare with the last roster staff could see. Include teachers who lost all cover.',
         all:'Include unchanged duties with no notice recorded. Review resends individually in Daily Notify.',
-        quiet:'Staff can see the roster. Scheduled reminders and other alerts keep their settings.',
+        quiet:'Staff can see the roster. Bell changes alone pause reminders for those periods until you review the messages in Daily Notify. Other alerts keep their settings.',
       }[mode];
     };
     const label = el('label', 'WhatsApp for this publication');
@@ -939,6 +940,9 @@ export function mount(root, ctx) {
         el('p','Staff will see the timetable, cover and allocation log, including editor names and reasons. Shared files remain accessible after hiding the roster.'),
         el('strong', count ? count + (count === 1 ? ' WhatsApp message' : ' WhatsApp messages') : 'No WhatsApp notices for this release.'),
       );
+      const clockNotice = clockReview(target,ctx.periodStarts,ctx.issuedClock);
+      if (clockNotice) review.add(el('p',clockNotice,'ops-warning'));
+      if (mode === 'quiet') review.add(el('p','If only the bell times changed, review the affected teachers in Daily Notify before reminders resume.'));
       if (count || skipped.length) {
         const list = el('div',null,'daily-messages');
         for (const item of messages) {
@@ -956,6 +960,8 @@ export function mount(root, ctx) {
       }
       review.submit(count ? 'Publish and queue ' + count : 'Publish quietly', async () => {
         check();
+        requireThat(clockNotice === clockReview(target,ctx.periodStarts,ctx.issuedClock),
+          'The clock changed during review. Check the published hours again.');
         let receipt;
         try { receipt=await save(day,null,release); }
         catch (error) {
@@ -990,6 +996,8 @@ export function mount(root, ctx) {
         dialog.add(el('p','Delivery is uncertain. Check with the provider before contacting that teacher again.', 'hint'));
       if (messages.some(item=>item.status === 'cancelled'))
         dialog.add(el('p','Cancelled notices stay off. Review the teacher and current duties before sending an individual message.', 'hint'));
+      if (messages.some(item=>item.timingHeld))
+        dialog.add(el('p','Bell times changed. Reminders and escalation for the changed periods are paused. Review and queue the update to resume them, or ask the teacher to acknowledge in My Relief Duties.', 'ops-warning'));
       const reviews = messages.flatMap(item => item.review ? [item.review] : []);
       if (reviews.length) {
         dialog.add(button('Review unsent changes (' + reviews.length + ')', () => {
@@ -1002,6 +1010,8 @@ export function mount(root, ctx) {
             details.append(item);
           }
           confirm.add(el('p', targetDate + ' · Only unsent changes. Check each recipient and cancellation.'), details);
+          if (messages.some(item=>item.timingHeld && item.review))
+            confirm.add(el('p','Queuing these updates resumes scheduled reminders for the changed periods.'));
           confirm.submit('Queue ' + reviews.length + ' WhatsApp ' + (reviews.length === 1 ? 'message' : 'messages'), async () => {
             const result = await ctx.whatsapp('dailyBatch', { date:targetDate, publication, reviews, requestId });
             dialog.close();
@@ -1036,6 +1046,7 @@ export function mount(root, ctx) {
           el('span', detail),
           el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
         );
+        if (item.timingHeld) row.append(el('strong','Bell change · Reminders paused'));
         if (item.needsPrivateLink && targetDate === today()) {
           const person = ctx.data.days?.[targetDate]?.staff.find(p=>p.id === item.id);
           const latest = ctx.data.archive?.findLast(r=>r.date===targetDate);
@@ -1047,6 +1058,7 @@ export function mount(root, ctx) {
             button('Review message', () => {
               const confirm = modal('Send published relief?');
               const requestId = id();
+              if (item.timingHeld) confirm.add(el('p','Queuing this update resumes scheduled reminders for the changed periods.'));
               confirm.add(
                 el('p', item.name + ' · ' + item.recipient),
                 el('p', targetDate + ' · ' + detail),
@@ -1118,10 +1130,39 @@ export function mount(root, ctx) {
       target.tools.append(button('Try again',()=>render()));
     }
   }
+  let activeReport;
+  function markReport(event) {
+    if (tab !== 'Report' || !event.target.closest('[data-absence-form], .report-review')) return;
+    if (event.type === 'click' && !event.target.closest('[data-period], .report-reason .ops-actions button')) return;
+    if (event.target.matches('.report-review select, [aria-label="Start date"]')) return;
+    const entry = root.querySelector('[data-absence-form]');
+    if (entry) entry.dataset.reportEditing = 'absence';
+  }
+  function forgetReport() {
+    if (!activeReport) return;
+    ctx.cancelRosterOpen?.();
+    reportView.resetReview?.();
+    delete reportView.resetReview;
+    for (const key of Object.keys(activeReport)) delete activeReport[key];
+    activeReport = undefined;
+    root.querySelector('.ops-report-page')?.replaceChildren();
+  }
   const reportDirty = () => root.querySelector('[data-report-editing]');
   function leaveReport() {
     const edited = reportDirty();
     if (!edited) return true;
+    if (edited.hasAttribute('data-absence-form')) {
+      ctx.cancelRosterOpen?.();
+      if (ctx.rosterSaving) {
+        ctx.status('Wait for the current save.');
+        return false;
+      }
+      // Keep the marker until navigation actually succeeds. A failed or
+      // interrupted load must leave this private draft protected.
+      return confirm(edited.dataset.reportEditing === 'pending'
+        ? 'Leave this unconfirmed report? Only the receipt reference will remain. Check the last save before submitting again.'
+        : 'Discard this unsaved absence report, including instructions and arrangements?');
+    }
     if (!confirm('Discard unsaved report settings?')) return false;
     edited.removeAttribute('data-report-editing');
     return true;
@@ -1140,7 +1181,12 @@ export function mount(root, ctx) {
     const priorDate = new URLSearchParams(location.search).get('date');
     const selected = priorDate && /^20\d\d-\d\d-\d\d$/.test(priorDate) && Number.isFinite(Date.parse(priorDate)) &&
       new Date(priorDate).toISOString().slice(0,10)===priorDate ? priorDate : today();
-    if (ctx.brief && (!(await prepare(initialPage(location,ctx,selected,{}),selected)) || destroyed)) return;
+    if (ctx.brief && !await prepare(initialPage(location,ctx,selected,{}),selected)) {
+      if (!destroyed && location.href === event.newURL) history.replaceState(null, '', event.oldURL);
+      return;
+    }
+    if (destroyed) return;
+    forgetReport();
     date = selected;
     tab = initialPage(location, ctx, date, coverState);
     render();
@@ -1163,6 +1209,7 @@ export function mount(root, ctx) {
         admin ? (current, defaults) => save(current, null, false, defaults) : null,
         !canPublish(),
       );
+    forgetReport();
     tab = key;
     if (!offline) {
       const url = new URL(location.href);
@@ -1174,12 +1221,27 @@ export function mount(root, ctx) {
     window.scrollTo(0, 0);
   }
   async function changeDate(value, draft) {
-    if (!leaveReport()) {
-      ui.tools.querySelector('[aria-label="Roster date"]').value = date;
+    const continuing = tab === 'Report' && draft && draft === activeReport;
+    const marker = continuing && reportDirty()?.dataset.reportEditing;
+    if (!continuing && !leaveReport()) {
+      const field = ui.tools.querySelector('[aria-label="Roster date"]');
+      if (field) field.value = date;
       return;
     }
     ctx.cancelRosterOpen?.();
     if (ctx.brief && (!(await prepare(tab,value,draft?.until)) || destroyed)) return;
+    if (!continuing) forgetReport();
+    if (continuing && value !== date) {
+      // Periods can follow the form. A private review cannot move to a
+      // different date or survive the loss of authority over other staff.
+      delete draft.review;
+      if (!power && !canPublish(value)) {
+        delete draft.alias;
+        delete draft.teachers;
+        delete draft.otherReason;
+        delete draft.reasonTargets;
+      }
+    }
     date = value;
     if (!offline) {
       const address = new URL(location.href);
@@ -1189,9 +1251,18 @@ export function mount(root, ctx) {
       history.replaceState(null, '', address);
     }
     render(draft);
+    if (marker) {
+      const entry = root.querySelector('[data-absence-form]');
+      if (entry) entry.dataset.reportEditing = marker;
+    }
   }
   let reportView = {}, stopPlanning;
   function render(draft = {}) {
+    // A background redraw has no authority to discard an open draft.
+    if (activeReport && draft !== activeReport) {
+      if (reportDirty()) return;
+      forgetReport();
+    }
     stopPlanning?.();
     stopPlanning = null;
     ctx.checkRoster?.();
@@ -1243,6 +1314,7 @@ export function mount(root, ctx) {
     }
     if (!offline && ['Report', 'Mine', 'Absences'].includes(tab)) {
       if (tab === 'Absences' && draft.until) reportView.until = draft.until;
+      if (tab === 'Report') activeReport = draft;
       absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
       if (tab === 'Mine') myReleases(ctx, ui, render);
       return;
@@ -1646,7 +1718,7 @@ export function mount(root, ctx) {
         timing.ontoggle=()=>{timing.firstChild.textContent='Scheduled drafts · '+draftStatus(day);};
         ui.tools.append(timing);
         proposalPanel(ui.tools,ctx,date,{schedule:s,state:plannerState});
-        const started = new Set(periods(freezeStarted(day,ctx.periodStarts).started));
+        const started = new Set(periods(freezeStarted(day,lockStarts(day.date,ctx.periodStarts,ctx.issuedClock)).started));
         for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
           const label = r.cover + ' · P' + r.period + ' · ' + lessonLabel(r);
           ui.tools.append(button('Release peer cover · ' + label, () => confirmAction(
@@ -1846,7 +1918,8 @@ export function mount(root, ctx) {
                   : 'Keep all assignments and cover open periods?',
                 title,
                 async () => {
-                  const result = run(freezeStarted(planning,ctx.periodStarts), id(), mode, new Date().toISOString(),
+                  const locks = lockStarts(planning.date,ctx.periodStarts,ctx.issuedClock);
+                  const result = run(freezeStarted(planning,locks), id(), mode, new Date().toISOString(),
                     date=>ctx.quotaInputs?.weeklyGivenByDate?.[date]);
                   await save(result.day, result.report);
                 },
@@ -1908,6 +1981,8 @@ export function mount(root, ctx) {
     window.addEventListener('focus', checkDay);
     window.addEventListener('hashchange', navigate);
     window.addEventListener('beforeunload', warnReport);
+    window.addEventListener('gsis-session-ended', forgetReport);
+    for (const name of ['input', 'change', 'click']) root.addEventListener(name, markReport, true);
   }
   render();
   return {
@@ -1928,6 +2003,9 @@ export function mount(root, ctx) {
       window.removeEventListener('focus', checkDay);
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('beforeunload', warnReport);
+      window.removeEventListener('gsis-session-ended', forgetReport);
+      for (const name of ['input', 'change', 'click']) root.removeEventListener(name, markReport, true);
+      forgetReport();
       destroyed = true;
       clearTimeout(warningTimer);
       clearTimeout(retry);

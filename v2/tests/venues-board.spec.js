@@ -60,8 +60,8 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
     occupancy: setup.roster
       ? {
           rooms: [studio.id],
-          times: Array.from({ length: periodCount }, (_, i) => [clock(i), clock(i + 1)]),
-          days: { [today]: { 0: 1 << 4 } },
+          times: setup.periodTimes ?? Array.from({ length: periodCount }, (_, i) => [clock(i), clock(i + 1)]),
+          days: { [today]: { 0: setup.periodMask ?? (1 << 4) } },
           sources: { [today]: setup.source },
         }
       : [],
@@ -739,6 +739,35 @@ test('A room restored by Deploy leaves the old label on the booking history and 
 });
 
 for (const source of ['baseline','suspended']) {
+  test('Room dashboard keeps custom ' + source + ' period numbers separate from booking slots', async ({page}) => {
+    const {studio,linked,read}=await fixture(page,'user',[],{
+      roster:true,source,
+      periodTimes:[['07:00','08:00'],['08:00','08:30'],['08:30','09:00'],['09:00','09:40'],['09:40','09:50']],
+      periodMask:(1<<1) | (1<<3) | (1<<4),
+    });
+    linked.link=studio.id;
+    await page.reload();
+    await expect(cells(page,studio).nth(1)).toBeEnabled();
+    await expect(cells(page,studio).nth(2)).toHaveText('Timetable');
+    await expect(cells(page,linked).nth(1)).toHaveText('Buffer');
+    await expect(cells(page,linked).nth(2)).toHaveText('Timetable');
+    await expect(cells(page,linked).nth(6)).toBeEnabled();
+    await button(page,'Room dashboard').click();
+    await expect(page.getByLabel('From',{exact:true}).locator('option:checked')).toHaveText('P2 · 08:00');
+    const label=source==='baseline'?'Baseline timetable':'Suspended timetable';
+    const periods=['P1 (08:00 to 08:30)','P3 to P4 (09:00 to 09:50)'];
+    for (const text of periods) {
+      await expect(page.getByRole('row').filter({hasText:'Studio'})).toContainText(label+' · '+text);
+      await expect(page.getByRole('row').filter({hasText:'Annex'})).toContainText(label+' · '+text+' · B1');
+    }
+    await page.getByLabel('Find rooms').fill('Studio');
+    await button(page,'Select filtered').click();
+    await expect(page.locator('.booking-row .period-list span')).toHaveText(periods);
+    await expect(page.locator('.booking-row .booking-content')).toHaveText([label,label]);
+    await expect(page.locator('body')).not.toContainText('Private meeting');
+    expect(read().bookings).toHaveLength(1);
+  });
+
   test('Room dashboard distinguishes the ' + source + ' timetable in both views', async ({page}) => {
     await fixture(page,'user',[],{roster:true,source});
     await button(page,'Room dashboard').click();

@@ -73,7 +73,7 @@ export function providerAvailability(sql, reports, profiles) {
     lookup ??= datedReports(sql);
     return lookup(date);
   }
-  function project(day, released) {
+  function project(day, released, issuedStarts) {
     if (!released && projected.has(day)) return projected.get(day);
     const rows = rowsFor(day.date);
     let result = day;
@@ -82,7 +82,7 @@ export function providerAvailability(sql, reports, profiles) {
         starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
           ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
       const directory = absenceDirectory(sql, profiles ??= contacts(sql), [day]);
-      const away = reportedAway(day, rows, directory, starts, released);
+      const away = reportedAway(day, rows, directory, issuedStarts ?? starts, released);
       if (away.length) result = {...day, reportedAway:away};
     }
     if (!released) projected.set(day,result);

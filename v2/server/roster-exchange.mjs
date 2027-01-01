@@ -1,8 +1,9 @@
+import { reportNoteLimit, validReportNote } from '../public/roster-report-size.js';
 // Only school accounts uniquely linked to a roster staff ID can act for it.
 // Keep personal instructions out of public rows, run reports and Drive exports.
 import { periods, schedule, requireThat } from '../public/suite-roster-policy.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel, lessonScope } from '../public/roster-arrangements.js';
-import { startFor, defaultPeriodStarts } from './wa-roster.mjs';
+import { startFor, defaultPeriodStarts, instructionForNotice } from './wa-roster.mjs';
 import { schoolInterval } from '../public/roster-period-time.js';
 import { absenceOwner } from './roster-duty-accounts.mjs';
 import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.mjs';
@@ -455,7 +456,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     if (action === 'instruct') {
       requireThat(Number.isFinite(b.at) && now<b.at && b.rows.every(row=>!b.state.startedPeriods.includes(row.period)),
         'This lesson has started or has no confirmed start time.');
-      requireThat(typeof text === 'string' && text.length <= 500, 'Use up to 500 characters.');
+      requireThat(validReportNote(text), 'Use up to '+reportNoteLimit+' characters.');
       const next = notes.filter((n) => n.block !== id || n.date !== date);
       if (text.trim()) {
         if (sql) {
@@ -580,7 +581,7 @@ export function instructions(data, date, row) {
       ),
   );
 }
-export function exchangeEvents(data, previous, starts, now) {
+export function exchangeEvents(data, previous, starts, now, publishedStarts) {
   const out = [];
   for (const r of data.exchange?.requests || []) {
     if (
@@ -612,13 +613,14 @@ export function exchangeEvents(data, previous, starts, now) {
       continue;
     const pub = data.archive?.findLast((p) => p.date === n.date);
     if (!pub) continue;
+    const hours = publishedStarts?.(pub.id) || starts;
     const targets = new Map();
     for (const row of pub.rows) {
       if (
         !row.coverStaffId ||
         !n.rows.includes(row.id) ||
         !instructions(data, n.date, row).includes(n) ||
-        startFor(row, n.date, starts) <= now
+        startFor(row, n.date, hours) <= now
       )
         continue;
       if (!targets.has(row.coverStaffId)) targets.set(row.coverStaffId, []);
@@ -641,7 +643,7 @@ export function exchangeEvents(data, previous, starts, now) {
         publicationId: pub.id,
         rowId: rows[0].id,
         rowIds: rows.map((r) => r.id),
-        instruction: n.text,
+        instruction: instructionForNotice(n.text),
       });
     }
   }

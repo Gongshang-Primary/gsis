@@ -60,7 +60,11 @@ test('An existing exact-label rule stays exact. Only administrators can save val
   assert.deepEqual(apply(command,{},admin),command);
   assert.equal(Object.hasOwn(exact,'groups'),false);
   for (const role of ['user','power']) assert.throws(()=>apply(command,{},{role}),/administrators/);
-  for (const groups of [null,{},'Blue',[''],[' TG'],['Blue','Blue'],['x'.repeat(121)],
+  const long='G'.repeat(500);
+  const longRule=rule({groups:[long],classes:[],levels:[]});
+  validateCustomInstructions([longRule]);
+  assert.equal(applies(longRule,{...lesson,className:'4A · '+long}),true);
+  for (const groups of [null,{},'Blue',[''],[' TG'],['Blue','Blue'],['x'.repeat(501)],
     Array.from({length:101},(_,i)=>String(i)),['Two\nlines']])
     assert.throws(()=>validateCustomInstructions([rule({groups})]),/Check/);
   assert.throws(()=>validateCustomInstructions([rule({groupIds:['Blue']})]),/Check/);

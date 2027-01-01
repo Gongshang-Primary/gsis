@@ -99,7 +99,7 @@ export function liveRoster(ctx,api,current) {
         return;
       }
       Object.assign(ctx,{
-        staff:[], absenceContacts:[], adHocContacts:[], quotaInputs:undefined,
+        staff:[], absenceContacts:[], adHocContacts:[], quotaInputs:undefined, issuedClock:undefined,
         allocationFolderId:'', allocationLogs:[], allocationTrail:{}, dutyHistory:[], exchange:{}, waDuties:{}, timetableAbsences:[],
       },state);
       ctx.state=state;

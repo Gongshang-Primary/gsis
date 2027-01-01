@@ -66,7 +66,7 @@ test('a changed lesson warns on a visited date and never inherits the old note',
   await submit.click();
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain('all selected teachers and dates');
-  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2,3]});
+  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2,3],instructionsNA:true});
 });
 
 test('deselecting a period omits its note without warning',async ({page})=>{
@@ -107,7 +107,7 @@ test('instruction opt out retains private drafts, including general notes, witho
   await skip.click();
   expect(prompts).toHaveLength(2);
   await page.getByRole('button',{name:'Submit absence'}).click();
-  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2]});
+  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2],instructionsNA:true});
 });
 
 test('matching adjacent lessons share one field but a changed group, venue or gap splits them',async({page})=>{
@@ -224,5 +224,48 @@ test('empty, whitespace, deselected periods and removed teachers do not trigger 
   await page.getByRole('button',{name:'No relief instructions'}).click();
   await page.getByRole('button',{name:'Submit absence'}).click();
   expect(prompts).toEqual([]);
-  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[3]});
+  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[3],instructionsNA:true});
+});
+
+test('full length notes stay scoped and materialise once per reviewed lesson',async({page})=>{
+  await openReview(page);
+  await page.evaluate(()=>{window.singleDay=true;return window.reopen();});
+  const note='課'.repeat(7996)+'\n"📚', common='Common'.padEnd(8000,'中'), individual='Amy'.padEnd(8000,'個');
+  for (const [label,value] of [['Instructions for P1 to P2',note],['General note for this absence',common],
+    ['Note for this teacher and date',individual]]) {
+    const field=page.getByLabel(label,{exact:true});
+    await expect(field).toHaveAttribute('maxlength','8000');
+    await field.fill(value);
+    await expect(field.locator('+ .note-counter')).toHaveText('8000 / 8000 characters');
+  }
+  await page.getByLabel('Absent teacher').selectOption({label:'Ben'});
+  await expect(page.getByLabel('Instructions for P1 to P2')).toHaveValue('');
+  await expect(page.getByLabel('Note for this teacher and date')).toHaveValue('');
+  await expect(page.getByLabel('General note for this absence')).toHaveValue(common);
+  await page.getByRole('button',{name:'Submit absence'}).click();
+  const sent=await page.evaluate(()=>window.receipt);
+  expect(sent.generalNote).toBe(common);
+  expect(sent.generalNotes).toEqual([{date:'2027-01-04',email:'Amy@gsps.edu.sg',text:individual}]);
+  expect(sent.plan.map(p=>[p.email,p.period,p.text])).toEqual([1,2].map(p=>['Amy@gsps.edu.sg',p,note]));
+  expect(sent.instructionsNA).toBeUndefined();
+});
+
+test('omission sends the teacher’s proposal without any general, individual or teaching draft',async({page})=>{
+  await openReview(page);
+  await page.evaluate(()=>{window.singleDay=true;return window.reopen();});
+  for (const label of ['General note for this absence','Note for this teacher and date','Instructions for P1 to P2'])
+    await page.getByLabel(label,{exact:true}).fill('Private draft '+label);
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Own arrangements');
+  await click('P1 · Form · 3A · Hall');
+  await click('Cover by Tim · P1');
+  await click('Keep arrangements');
+  page.once('dialog',dialog=>dialog.accept());
+  await click('No relief instructions');
+  await click('Submit absence');
+  const sent=await page.evaluate(()=>window.receipt);
+  expect(sent.instructionsNA).toBe(true);
+  expect(sent.plan).toEqual([{email:'Amy@gsps.edu.sg',date:'2027-01-04',period:1,lessonId:'form',
+    lessonDetails:['Form','3A','Hall',''],staffId:'tim'}]);
+  expect(JSON.stringify(sent)).not.toMatch(/Private draft|generalNote/);
 });

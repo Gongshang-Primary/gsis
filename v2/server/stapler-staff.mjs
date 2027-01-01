@@ -39,6 +39,21 @@ export function staffDirectory(sql,day) {
     } catch { throw new Problem('Staff verification is unavailable. Refresh before applying.',503); }
   };
 }
+// Published labels are suggestions only. Never include staff, responsible
+// officers, source IDs or other publication details in the planner.
+function catalogueLabels(entries) {
+  const names=new Set();
+  for (const row of Array.isArray(entries)?entries:[]) {
+    for (const text of [row?.name,row?.short]) {
+      if (typeof text!=='string' || !text.trim() || text.length>120 ||
+          /[\x00-\x1f\x7f@]|(?:\d[ .-]*){8}/.test(text)) continue;
+      names.add(text.trim());
+      if (names.size===1000) return [...names];
+    }
+  }
+  return [...names];
+}
+
 function published(sql,day) {
   if (!exists(sql,'publications')) return null;
   const [record]=sql.exec('SELECT rowid AS edition,data FROM publications ORDER BY rowid DESC LIMIT 1');
@@ -78,7 +93,8 @@ function published(sql,day) {
   const rows=quotaInputs(plan).staff.filter(r=>eligible.has(r.id)).map(r=>({
     id:r.id,name:r.name.trim(),group:rosterGroup(r),...openingCap(r),fromDeploy:true,
   }));
-  return {edition,rows,byId:new Map(rows.map(row=>[row.id,row]))};
+  return {edition,rows,byId:new Map(rows.map(row=>[row.id,row])),
+    lessonCatalogue:()=>({subjects:catalogueLabels(plan.subjects),venues:catalogueLabels(plan.venues)})};
 }
 
 export function staffChoices(directory,plan) {

@@ -12,10 +12,45 @@ const order=new Intl.Collator('en-SG',{numeric:true});
 const unavailable='No matching baseline week. Export the day instead.';
 const weekNames=new Map([['odd','Odd week'],['even','Even week'],['single','Single week']]);
 
-function distinct(entries,type) {
+const teacherKey=name=>String(name || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
+
+// Dated workbook cells have display labels. Join them only after every
+// weekday has proved the same workbook aliases. An unsaved import can add
+// guests locally, so check these labels in the browser as well.
+function verifiedTeachers(staff,days) {
+  const byName=new Map(),byId=new Map();
+  const conflict='A teacher name or identity conflicts with the baseline. Export the day instead.';
+  function register(people,baseline) {
+    const ids=new Set(),names=new Set();
+    for (const {name,id,guest} of people) {
+      const key=teacherKey(name);
+      if (!key || !id || names.has(key) || ids.has(id))
+        throw Error('Review duplicate or blank teacher names before exporting a week.');
+      if ((baseline && guest) || (guest && byName.has(key)) ||
+          (byName.has(key) && byName.get(key)!==id) || (byId.has(id) && byId.get(id)!==key))
+        throw Error(conflict);
+      ids.add(id);
+      names.add(key);
+      byName.set(key,id);
+      byId.set(id,key);
+    }
+    return ids;
+  }
+  let roster;
+  for (const day of days) {
+    const ids=register(day.staff,true);
+    if (roster && (roster.size!==ids.size || [...roster].some(id=>!ids.has(id)))) throw Error(conflict);
+    if (day.lessons.some(row=>row.teachers.some(id=>!ids.has(id)))) throw Error(conflict);
+    roster=ids;
+  }
+  register(staff,false);
+  return byName;
+}
+
+function distinct(entries,type,teachers) {
   const rows=new Map();
   for (const [name,value] of entries) {
-    const key=type==='class' ? legacyClassKey(name) : name;
+    const key=type==='teacher' ? teachers.get(teacherKey(name)) : type==='class' ? legacyClassKey(name) : name;
     const prior=rows.get(key);
     if (prior && type==='class' && value instanceof Map) {
       // Older imports can spell the same form in two ways. Keep both
@@ -41,33 +76,34 @@ export function planWeekSheets(input,source) {
   const {date,staff}=input;
   const target=weekday(date);
   const week=source?.week;
-  if (!weekNames.has(week) || source.patternSource!=='Original import' ||
-      !(target>=1 && target<=5) || !source.days?.some(d=>d.week===week && d.date===date))
-    throw Error(unavailable);
-  const times=planTiming(input).periods;
-  if (times.length!==17) throw Error('Export custom hours as a single day.');
-  const days=new Map();
-  for (const day of source.days) {
-    if (day.week!==week) continue;
+  const selected=source?.days?.filter(d=>d.week===week);
+  if (!weekNames.has(week) || source.patternSource!=='Original import' || source.date!==date ||
+      !Number.isSafeInteger(input.version) || source.planVersion!==input.version || !Array.isArray(source.starts) ||
+      !(target>=1 && target<=5) || !selected?.some(d=>d.date===date)) throw Error(unavailable);
+  const timing=planTiming(input),times=timing.periods;
+  if (times.length!==17 || JSON.stringify(timing)!==JSON.stringify(planTiming({starts:source.starts})))
+    throw Error('The period times do not match the baseline. Export the day instead.');
+  const teachers=verifiedTeachers(staff,selected);
+  const days=new Map(),weekdaysSeen=new Set();
+  for (const day of selected) {
     const n=weekday(day.date);
-    if (n===target || !(n>=1 && n<=5)) continue;
-    if (days.has(n)) throw Error(unavailable);
+    if (!(n>=1 && n<=5) || weekdaysSeen.has(n)) throw Error(unavailable);
+    weekdaysSeen.add(n);
+    if (n===target) continue;
     const index=indexDay(day);
-    if (index.ambiguous.size) throw Error('Review duplicate baseline teacher names before exporting a week.');
     if (index.last>=times.length) throw Error('The baseline has extra periods. Export the day instead.');
     days.set(n,{date:day.date,index});
   }
   if (!days.size) throw Error(unavailable);
-  distinct(staff.map(p=>[p.name,p.id]),'teacher');
   const current=staplerSheets(input);
   const sheets=[];
   for (const [type,name,heading] of grids) {
     const cells=current.find(sheet=>sheet.name===name)?.rows || [];
-    const plan=distinct(cells.map(([,label,...periods])=>[label,periods]),type);
+    const plan=distinct(cells.map(([,label,...periods])=>[label,periods]),type,teachers);
     const weekdays=new Map();
     const names=new Map();
     for (const [n,day] of days) {
-      const entries=distinct(day.index[type],type);
+      const entries=distinct(day.index[type],type,teachers);
       weekdays.set(n,entries);
       for (const [key,{name}] of entries) names.set(key,name);
     }

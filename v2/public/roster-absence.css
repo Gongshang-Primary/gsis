@@ -86,3 +86,14 @@
 .roster-absence .ops-record-table thead th:first-child {
   white-space: nowrap;
 }
+
+.absence-cancel-list {
+  max-height: min(35vh, 18rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: .5rem .75rem .5rem 2.75rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.absence-cancel-list li { padding-block: .35rem }
+.absence-cancel-list li + li { border-top: 1px solid var(--border) }

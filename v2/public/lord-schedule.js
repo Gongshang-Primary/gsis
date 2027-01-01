@@ -20,9 +20,13 @@ export function locksStock(booking, item, inventory = []) {
   return booking.items.length !== 1 ||
     !inventory.some(i => i.id === booking.items[0].id && !i.cart && i.name === booking.name);
 }
-export function periodRange({from, to}) {
-  const a = period(from), b = period(to) - 1;
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b >= periodCount || b < a) return from + ' to ' + to;
+export function periodRange({from, to, source, firstPeriod, lastPeriod}) {
+  // Roster uses its own bells and can occupy rooms past the last booking slot.
+  const roster = source === 'Roster' && Number.isInteger(firstPeriod) && Number.isInteger(lastPeriod);
+  const a = roster ? firstPeriod : period(from);
+  const b = roster ? lastPeriod : period(to) - 1;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || (!roster && b >= periodCount) || b < a)
+    return from + ' to ' + to;
   return 'P' + a + (b > a ? ' to P' + b : '') + ' (' + from + ' to ' + to + ')';
 }
 

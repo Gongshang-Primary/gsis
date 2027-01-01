@@ -199,7 +199,7 @@ function visibleDay(sql,date,data) {
 }
 
 // Only administrators read the stored import. Other users see visible snapshots.
-export function teacherPattern(sql,user,date,name,type='teacher') {
+export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource) {
   checkDate(date);
   if (type === 'mine') return personalTimetable(sql,user,date,name);
   const directory = type==='directory', all = type==='all';
@@ -210,7 +210,9 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
   const headers = noticeRoster(sql,date,date,true);
   const current = admin ? noticeRoster(sql,date,date).days?.[date] : visibleDay(sql,date,headers).day;
   if (!current) return directory ? {names:{teacher:[],class:[],tg:[]}} : {days:[]};
-  const source = sourceWeeks(sql,date);
+  // The administrator STAPLER export verifies the immutable import first.
+  // Its cached loader is private to the same transaction, never a request field.
+  const source = admin && all && verifiedSource ? verifiedSource : sourceWeeks(sql,date);
   const saved = admin && source ? source.load() : null;
   const people = saved?.staffIds.map((id,i)=>({id,name:saved.names?.[i] || current.staff.find(p=>p.id===id)?.name}));
   const days = [];

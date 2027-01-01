@@ -10,7 +10,7 @@ import {
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
 import { decisionReview } from './roster-allocation-review.js';
-import { classNames, validMembership } from './roster-membership.js';
+import { classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
 import { periods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
 export { periods };
@@ -43,7 +43,8 @@ export function requireThat(ok, message) {
   if (!ok) throw Error(message);
 }
 const code = (v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,54}$/.test(v);
-const label = (v) => typeof v === 'string' && !!v.trim() && v.length <= 120 && !/[\x00-\x1F]/.test(v);
+const textFits = (v,limit) => typeof v === 'string' && !!v.trim() && v.length <= limit && !/[\x00-\x1F]/.test(v);
+const label = (v) => textFits(v,120);
 const number = (v, max) =>
   v === '' || (v != null && /^\d+(\.\d+)?$/.test(String(v)) && +v >= 0 && +v <= max);
 const titleKey = (s) => s.trim().toLowerCase();
@@ -72,7 +73,7 @@ export function snapshot(day, runId = 'preview') {
   );
   validatePolicy(policy);
   requireThat(
-    policy.layers.every((l) => Object.keys(l.continuity).every(label)),
+    policy.layers.every((l) => Object.keys(l.continuity).every(key=>textFits(key,lessonTextLimit))),
     'Invalid continuity subjects.',
   );
   const staffIds = new Set(staff.map((r) => r.id));
@@ -83,10 +84,10 @@ export function snapshot(day, runId = 'preview') {
   const names = new Set();
   for (const l of lessons) {
     requireThat(
-      (l.subject === '' || label(l.subject)) &&
-        (l.className === '' || label(l.className)) &&
-        (l.groupOnly === undefined || validMembership(l)) &&
-        (l.venue === undefined || l.venue === '' || label(l.venue)) &&
+      (l.subject === '' || textFits(l.subject,lessonTextLimit)) &&
+        (l.className === '' || textFits(l.className,combinedLabelLimit)) &&
+        ((l.groupOnly === undefined && l.className.length<=classListLimit) || validMembership(l)) &&
+        (l.venue === undefined || l.venue === '' || textFits(l.venue,lessonTextLimit)) &&
         Array.isArray(l.teachers) &&
         l.teachers.length &&
         l.teachers.every((id) => staffIds.has(id)),

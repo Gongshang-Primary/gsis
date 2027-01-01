@@ -165,6 +165,7 @@ async function start() {
           ctx.adHocContacts = saved.adHocContacts || [];
           ctx.absenceContacts = saved.absenceContacts || [];
           ctx.periodStarts = saved.periodStarts ?? ctx.periodStarts;
+          ctx.issuedClock = saved.issuedClock;
           ctx.dutyHistory = saved.dutyHistory ?? [];
           ctx.allocationLogs = saved.allocationLogs ?? [];
           ctx.allocationTrail = saved.allocationTrail ?? {};
@@ -222,8 +223,8 @@ async function start() {
           loading.set(reviewDate, read.finally(()=>loading.delete(reviewDate)));
         }
         const fresh = await loading.get(reviewDate);
-        if (target !== navigation) return false;
         if (user.email!==fresh.user.email || user.role!==fresh.user.role) { clearSession(); return false; }
+        if (target !== navigation) return false;
         if (ctx.rosterSaving || fresh.revision<ctx.revision || !!fresh.brief!==!!reviewDate ||
             (reviewDate && fresh.data?.reviewDate!==reviewDate)) {
           status('Roster changed. Open the page again.');
@@ -239,12 +240,13 @@ async function start() {
     };
     // A teacher may resume editing before the timetable finishes loading.
     const keepForm = event => {
-      if (loading.size && event.target.closest('[data-absence-form]')) {
+      if (loading.size && event.target.closest('[data-absence-form], .report-review')) {
         ctx.cancelRosterOpen();
         status('Report Absence');
       }
     };
     root.addEventListener('input', keepForm);
+    root.addEventListener('change', keepForm, true);
     root.addEventListener('click', keepForm, true);
     ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
     ctx.arrangementPreview = values => api("arrangements",{...values,expectedActor:user.email});

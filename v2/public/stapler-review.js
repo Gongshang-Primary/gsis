@@ -9,6 +9,26 @@ export function planningLinks(lessons) {
   return lessons.flatMap(row=>(row.coverFor || []).flatMap((original,index)=>
     original===row.teachers[index] ? [] : [{row,index,original,current:row.teachers[index]}]));
 }
+// The original, replacement and displaced cards are one decision. The
+// same map drives Pit labels and the route into the relief review.
+export function reliefLinks(lessons,names) {
+  const links=new Map();
+  const add=(id,label)=>{
+    if (!id) return;
+    if (!links.has(id)) links.set(id,new Set());
+    links.get(id).add(label);
+  };
+  for (const {row,index,original,current} of planningLinks(lessons)) {
+    const ref=row.coverRefs?.[index];
+    const name=names.get(original) || 'previous teacher';
+    const who=names.get(current) || 'replacement';
+    add(row.id,'Cover for '+name);
+    add(ref?.original,'Original lesson · Cover by '+who);
+    add(ref?.displaced,'Displaced by cover for '+name+' · '+row.subject);
+  }
+  return links;
+}
+
 const reviewFirst='Use Review existing relief before editing this cover or its linked lesson.';
 export function guardCoverEdit(before,after) {
   const protectedIds=new Set();

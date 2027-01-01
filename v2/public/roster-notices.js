@@ -2,7 +2,7 @@
 // use the same projection and matching rules as publication and acknowledgement.
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction } from './suite-calendar-ui.js';
-import { classNames, membership, validMembership } from './roster-membership.js';
+import { classNames, membership, validMembership, lessonTextLimit } from './roster-membership.js';
 import { display } from './suite-roster-policy.js';
 
 const choices = (values, max, valid) => Array.isArray(values) &&
@@ -22,7 +22,7 @@ export function validateCustomInstructions(rows) {
       !choices(r.levels, 6, n => Number.isInteger(n) && n >= 1 && n <= 6) ||
       !choices(r.periods, 17, n => Number.isInteger(n) && n >= 0 && n <= 16) ||
       !choices(r.classes, 100, value => plain(value, 120)) ||
-      (Object.hasOwn(r,'groups') && !choices(r.groups,100,value=>plain(value,120))))
+      (Object.hasOwn(r,'groups') && !choices(r.groups,100,value=>plain(value,lessonTextLimit))))
       throw Error('Check the levels, periods, classes, teaching groups and message.');
     ids.add(r.id);
   }

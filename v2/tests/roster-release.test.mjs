@@ -306,3 +306,26 @@ test('Releasing P6 for staff ID 6 retains unrelated recess supervision in the dr
   assert.deepEqual(result.published[date],wanted);
   assert.deepEqual(display(result.days[date]),wanted);
 });
+
+test('A retimed shared duty follows issued members, ignoring the draft and unrelated absences',async t=>{
+  const {day,data,sql}=fixture(t);
+  const {publicationTimes}=await import('../server/roster-duty-times.mjs');
+  const {preferences,savePreferences}=await import('../server/wa-settings.mjs');
+  day.lessons=[{id:'form',className:'1P',subject:'Form',venue:'A',teachers:['A','B'],periods:'2'}];
+  day.absences.push({id:'other',staff:'E',periods:'2'});
+  day.assignments=[{demandId:'form_2:shared',staffId:'C',origin:'manual'}];
+  data.published[date]=data.archive[0].rows=display(day);
+  protectAbsences({},data);
+  sql.exec('INSERT INTO roster_logs VALUES(?,1,?)',data.archive[0].id,
+    JSON.stringify({periodTimes:publicationTimes(sql)}));
+  const settings=preferences(sql);
+  settings.timing.periodStarts[2]='08:20';
+  savePreferences(sql,settings);
+  day.lessons[0].teachers=['E','B'];
+  const at=Date.parse(date+'T08:00:00+08:00');
+  assert.throws(()=>releaseAbsence(sql,action(),data,admin,at),/unstarted/);
+  assert.throws(()=>releaseAbsence(sql,action([2],'b1'),data,admin,at),/unstarted/);
+  const remaining=releaseAbsence(sql,action([2],'other'),data,admin,at);
+  assert.deepEqual(remaining.published,data.published);
+  assert.deepEqual(remaining.archive,data.archive);
+});

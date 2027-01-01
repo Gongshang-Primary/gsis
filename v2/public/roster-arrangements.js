@@ -1,3 +1,4 @@
+import { membership } from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periodEnd } from './absence-periods.js';
 import { periods as lessonPeriods } from './suite-roster-policy.js';
@@ -23,6 +24,26 @@ export function lessonDetails(l) {
   const scope=lessonScope(l);
   if (scope) fields.push(scope);
   return fields;
+}
+// Describe the verified snapshot only. A timetable can reuse the same
+// lesson ID, period and even class label after the report was submitted.
+export function savedLessonLabel(details) {
+  const unknown='Original lesson details unavailable';
+  if (!Array.isArray(details) || ![4,5].includes(details.length) ||
+      !details.every(value=>typeof value==='string')) return unknown;
+  const [subject,className,venue,groupName,scope]=details;
+  let members=[[className,scope==='TG']];
+  if (scope && scope!=='TG') {
+    try { members=JSON.parse(scope); } catch { return unknown; }
+    if (!Array.isArray(members) || !members.length || !members.every(pair=>Array.isArray(pair) &&
+        pair.length===2 && typeof pair[0]==='string' && typeof pair[1]==='boolean')) return unknown;
+  }
+  const labels=members.map(([className,groupOnly])=>{
+    const [name,group]=membership({className,groupOnly});
+    return [name && 'Class '+name,group && 'TG '+group].filter(Boolean).join(' · ');
+  });
+  return [subject,labels.filter(Boolean).join(' + '),groupName && 'TG '+groupName,venue && 'Venue '+venue]
+    .filter(Boolean).join(' · ') || unknown;
 }
 export function matchesReviewedLesson(item,demand) {
   return !!demand && demand.period===item.period && demand.lessonId===item.lessonId &&

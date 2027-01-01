@@ -28,9 +28,12 @@ export function timetableRows(index, from, through = from) {
       for (let p=0; p<index.times.length; p++) {
         if (!(mask & (1 << p))) continue;
         const [start,end] = index.times[p];
-        if (prior && prior.to === start) prior.to = end;
-        else {
+        if (prior && prior.lastPeriod + 1 === p && prior.to === start) {
+          prior.lastPeriod = p;
+          prior.to = end;
+        } else {
           prior = {id:'roster:'+date+':'+room+':'+p, room, date, from:start, to:end,
+            firstPeriod:p, lastPeriod:p,
             kind:'Timetable', status:'Confirmed', source:'Roster', timetableSource:index.sources?.[date]};
           rows.push(prior);
         }

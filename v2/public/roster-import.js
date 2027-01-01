@@ -100,6 +100,9 @@ export function buildBaseline(input, deployStaff, policy, recess) {
       (lesson.venue === undefined || typeof lesson.venue === 'string') &&
       Array.isArray(lesson.teachers) && lesson.teachers.length === 1, 'Check the imported lesson fields.');
     const { id, subject, className, venue = '', periods, teachers } = lesson;
+    // Match the aSc review form, independent of longer STAPLER card labels.
+    requireThat([subject,className,venue].every(value=>typeof value==='string' && value.length<=120),
+      'Check the imported lesson fields. Use up to 120 characters per source label.');
     if (maxPeriod!==undefined) requireThat(Number(periods.split('-').at(-1))<=maxPeriod,
       'A lesson ends after the last period in the timetable.');
     return { id, subject, className, ...(lesson.groupOnly ? {groupOnly:true} : {}), venue, periods, teachers:[...teachers] };

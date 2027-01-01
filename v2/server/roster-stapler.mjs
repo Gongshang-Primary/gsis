@@ -1,6 +1,7 @@
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
+import {teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
 import {planTiming} from '../public/stapler-times.js';
@@ -56,7 +57,10 @@ function save(sql,date,version,actor,at,kind,source,snapshot) {
     const school=preferences(sql).timing.periodStarts;
     snapshot={...snapshot,initialStarts:Array.from({length:17},(_,p)=>school[p])};
   }
-  const text = JSON.stringify(snapshot);
+  // Keep export evidence on the starting version only. A later draft,
+  // reset or independent copy cannot supply a different import identity.
+  const {weekBasis:stamp,...contents}=snapshot;
+  const text = JSON.stringify(version ? contents : snapshot);
   // Version zero is the initial date snapshot. A new date may be empty.
   sql.exec('INSERT INTO stapler_versions VALUES(?,?,?,?,?,?)',date,version,actor,at,kind,source);
   for (let start=0,seq=0;start<text.length;seq++) {
@@ -227,10 +231,17 @@ function requireLock(lock,user,command) {
 // their change to the reviewer without exposing any Deploy identifiers.
 function previewSetup(current,selected,manager) {
   const staffChanged=!same(current.staff,selected.staff) || !same(current.members,selected.members);
+  const before=new Map((current.members || []).map(m=>[m.alias,m]));
+  const changedLinks=(selected.members || []).filter(m=>{
+    const old=before.get(m.alias);
+    return old && (old.id!==m.id || !!old.guest!==!!m.guest);
+  }).map(m=>m.alias);
   const timesChanged=!same(timing(current),timing(selected));
   const classChange=!same(current.customClasses || [],selected.customClasses || []) ||
     !same(current.emptyClasses || [],selected.emptyClasses || []);
   return {staff:selected.staff,starts:null,...timing(selected),staffChanged,timesChanged,
+    ...(changedLinks.length ? {changedLinks} : {}),
+    ...(!current.members || !selected.members ? {linkReviewUnavailable:true} : {}),
     ...(classChange ? {customClasses:selected.customClasses || [],emptyClasses:selected.emptyClasses || []} : {}),
     canRestore:manager || !(staffChanged || timesChanged || classChange)};
 }
@@ -258,8 +269,13 @@ function lifecycle(sql,user,body,now,data) {
   if (recovering) check(state.history.some(row=>row.source===target && ['Reset','Recovered'].includes(row.kind)),
     'Choose an archived revision.',409);
   const plan=read(sql,date,target);
-  if (action==='reviewReset') return {staff:plan.staff,lessons:plan.lessons,
-    previewSetup:previewSetup(read(sql,date,version),plan,true)};
+  if (action==='reviewReset') {
+    const prior=read(sql,date,version);
+    return {staff:plan.staff,lessons:plan.lessons,current:{staff:prior.staff,lessons:prior.lessons,
+      ...(prior.customClasses ? {customClasses:prior.customClasses} : {}),
+      ...(prior.emptyClasses ? {emptyClasses:prior.emptyClasses} : {})},
+      previewSetup:previewSetup(prior,plan,true)};
+  }
   if (action==='movePlan') {
     checkUser(user,destination);
     const dest=noticeRoster(sql,destination,destination);
@@ -379,6 +395,81 @@ function setupIssue(sql,plan) {
   try { planTiming({starts}); }
   catch (error) { return 'Check Roster school times. '+error.message; }
   return applicationSetupIssue(plan,starts);
+}
+
+// A day plan stays self contained. This private version zero stamp is only
+// for an optional administrator export. It never supplies the plan grid,
+// controls recovery or changes which lessons can be applied.
+function weekBasis(source,date) {
+  const week=source?.sources.find(row=>row.date===date)?.week;
+  if (!uuid(source?.importId) || !['single','odd','even'].includes(week)) return;
+  const {importId,reuseBatch}=source;
+  if (reuseBatch!==undefined && !uuid(reuseBatch)) return;
+  return {importId,week,...(reuseBatch ? {reuseBatch} : {})};
+}
+
+function exportWeek(sql,user,date,day,initial,plan,state) {
+  const missing='The original import cannot be verified. Export the day instead.';
+  const identity='Check the original teachers and any added or renamed staff. Export the day instead.';
+  const clock='The period times do not match this plan. Export the day instead.';
+  const source=sourceWeeks(sql,date,true);
+  check(day && state.history.at(-1)?.kind==='Day timetable' && initial?.weekBasis &&
+    same(weekBasis(source,date),initial.weekBasis),missing,409);
+  const saved=source.load();
+  const week=initial.weekBasis.week;
+  check(saved.days.some(row=>row.date===date && row.week===week),missing,409);
+  const school=preferences(sql).timing.periodStarts;
+  const starts=Array.from({length:17},(_,p)=>school[p]);
+  check((saved.maxPeriod===undefined || saved.maxPeriod===16) &&
+    schoolIntervals(initial.starts ? initial : {starts:initial.initialStarts},starts) &&
+    (!hasTiming(plan) || schoolIntervals(plan,starts)),clock,409);
+
+  // The normal timetable projection deliberately changes aliases every
+  // day. Use private stable IDs to give this workbook a consistent roster.
+  // Added guests must stay separate even when their labels look identical.
+  const originals=new Map(initial.members?.map(m=>[m.id,m.alias]));
+  const members=new Map(plan.members?.map(m=>[m.id,m]));
+  const people=new Map(plan.staff.map(p=>[p.id,p]));
+  const ids=new Set(saved.staffIds);
+  check(ids.size===saved.staffIds.length && originals.size && originals.size===initial.staff.length &&
+    [...originals.keys()].every(id=>ids.has(id)) && members.size===plan.staff.length &&
+    people.size===plan.staff.length && (saved.names===undefined ||
+      (Array.isArray(saved.names) && saved.names.length===ids.size)),identity,409);
+  const labels=new Set();
+  const imported=saved.staffIds.map((id,i)=>{
+    const name=saved.names ? saved.names[i] : day.staff.find(p=>p.id===id)?.name;
+    const key=staffKey(name);
+    const member=members.get(id);
+    const person=people.get(member?.alias);
+    check(typeof name==='string' && key && !labels.has(key),identity,409);
+    labels.add(key);
+    if (member) check(originals.get(id)===member.alias && !member.guest && person &&
+      !person.guest && staffKey(person.name)===key && !ids.has(member.alias) && !members.has(member.alias),identity,409);
+    else check(!originals.has(id),identity,409);
+    return {id:member?.alias || crypto.randomUUID(),name};
+  });
+  const linked=new Map(imported.map(p=>[staffKey(p.name),p.id]));
+  for (const person of plan.staff) {
+    const id=linked.get(staffKey(person.name));
+    check(!id || id===person.id,identity,409);
+  }
+  const pattern=teacherPattern(sql,user,date,undefined,'all',{...source,load:()=>saved});
+  const days=pattern.days.filter(row=>row.week===week);
+  check(pattern.patternSource==='Original import' && pattern.week===week &&
+    days.some(row=>row.date===date),missing,409);
+  check(days.length>1,'No other imported weekday is available for this week. Export the day instead.',409);
+  for (const row of days) {
+    // All imported staff are projected, including those without lessons.
+    // Reject reordered or incomplete rows before remapping the day aliases.
+    check(row.staff.length===imported.length && row.staff.every((p,i)=>p.name===imported[i].name),identity,409);
+    const aliases=new Map(row.staff.map((p,i)=>[p.id,imported[i].id]));
+    row.staff=imported;
+    for (const card of row.lessons) {
+      check(card.teachers.every(id=>aliases.has(id)),identity,409);
+      card.teachers=card.teachers.map(id=>aliases.get(id));
+    }
+  }
+  return {date,week,days,starts,planVersion:state.version,patternSource:pattern.patternSource};
 }
 
 function current(sql,date) {
@@ -594,6 +685,15 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   let proposedSetup;
   const published=staffDirectory(sql,day);
   let plan=state.version ? read(sql,date,state.version) : initial;
+  if (action==='exportWeek') {
+    check(user.role==='admin' && rights.canApply,'Only an administrator can export a plan week.',403);
+    check(body.version===state.version && body.revision===revision,'Refresh the plan before exporting its week.',409);
+    try { return exportWeek(sql,user,date,day,initial,plan,state); }
+    catch (error) {
+      if (error instanceof Problem) throw error;
+      throw new Problem('The original import cannot be verified. Export the day instead.',409);
+    }
+  }
   if (action==='absences') {
     check(rights.canApply,'Only a manager for this date may check absences.',403);
     check(initial && body.version===state.version,'Refresh the plan before checking absences.',409);
@@ -630,8 +730,14 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         }
         if (body.copyLessons) check(plan.lessons.length,'There are no lessons to copy for this date.');
         // Store the explicitly chosen starting plan as a visible version.
-        // Never store an operational comparison, source date or timetable link.
+        // Never copy a live comparison, mutable timetable or another plan’s source.
         initial={...plan,lessons:body.blank ? [] : body.copyLessons ? seedBreaks(day,plan.lessons) : plan.lessons};
+        if (body.copyLessons) {
+          try {
+            const stamp=weekBasis(sourceWeeks(sql,date,true),date);
+            if (stamp) initial.weekBasis=stamp;
+          } catch { /* A missing import cannot stop independent day planning. */ }
+        }
         if (body.copyLessons && day.formClasses?.length) {
           // Keep the dated rows even after the final lesson or recess is removed.
           // Form names identify the rows. Preserve each card's source spelling.
@@ -711,6 +817,12 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     }
     lock=held(sql,date,now);
   }
+  if (initial && rights.canEdit && lock?.owner===user.email) {
+    try {
+      const labels=published()?.lessonCatalogue();
+      if (labels && (labels.subjects.length || labels.venues.length)) output.lessonCatalogue=labels;
+    } catch { /* A catalogue outage must not prevent planning. */ }
+  }
   const {initialVersion,...visible}=state;
   // Only the applying officer reviews what the selected date would replace.
   // Changes to that grid never alter the draft, its history or its staff.
@@ -726,7 +838,10 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       // Give Classic only this date's stored parity. Manual overrides can
       // differ from the calendar week. Missing history needs explicit review.
       try {
-        const week=sourceWeeks(sql,date)?.sources.find(s=>s.date===date)?.week;
+        const source=sourceWeeks(sql,date,true);
+        if (user.role==='admin' && initial.weekBasis && same(initial.weekBasis,weekBasis(source,date)))
+          output.weekLinked=true;
+        const week=source?.sources.find(s=>s.date===date)?.week;
         if (['odd','even'].includes(week)) output.parity=week;
       } catch { /* A workbook import will require a manual week choice. */ }
       try { output.weeklyLoad=weeklyLoad(sql,user,date,data,plan); }

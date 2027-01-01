@@ -1,3 +1,7 @@
+import { validReportNote } from '../public/roster-report-size.js';
+import { schoolInterval } from '../public/roster-period-time.js';
+import { readInterval } from '../server/roster-duty-times.mjs';
+import { rowKey } from '../server/wa-roster.mjs';
 import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
@@ -99,10 +103,24 @@ function reportLinks(table,data,revisions) {
   }
 }
 
+// Validate field limits, not the current aggregate write limits. Old
+// receipts can be larger and still need exact replay after recovery.
+function reportText(row) {
+  if (row.generalNote!==undefined) check(validReportNote(row.generalNote));
+  if (row.instructionsNA!==undefined) check(typeof row.instructionsNA==='boolean');
+  if (row.instructionsNA) check(!row.generalNote);
+  for (const item of row.plan || []) {
+    if (item.text!==undefined) check(validReportNote(item.text));
+    if (row.instructionsNA) check(!item.text);
+  }
+}
+
 function reports(table,data,index,revision,audit) {
   const entries = data.absenceCalendar || [];
   check(unique(entries.map(r=>r.id)));
+  for (const note of data.exchange?.notes || []) check(validReportNote(note.text));
   for (const r of entries) {
+    reportText(r);
     check(text(r.email) && date(r.date));
     if (r.periods!==undefined) check(Array.isArray(r.periods) && r.periods.length>0 &&
       new Set(r.periods).size===r.periods.length && r.periods.every(p=>Number.isInteger(p) && p>=0 && p<=16));
@@ -127,9 +145,17 @@ function reports(table,data,index,revision,audit) {
     if (!Array.isArray(saved)) {
       check(Array.isArray(saved.expected) && unique(saved.expected.map(r=>r.id)));
       const indexRows=rows=>new Map(rows.map(r=>[r.id,r]));
-      const before=request[2];
-      revisions.set(row.revision,{actor:row.actor,after:indexRows(saved.expected),
-        before:indexRows(Array.isArray(before)?before:before?[before]:[])});
+      const before=Array.isArray(request[2]) ? request[2] : request[2] ? [request[2]] : [];
+      before.forEach(reportText);
+      saved.expected.forEach(reportText);
+      const input=request[1];
+      const omission=input.instructions || input;
+      if (omission.instructionsNA===true) {
+        check(saved.expected.length && saved.expected.every(r=>r.instructionsNA===true));
+        check(!omission.generalNote && !omission.generalNotes?.length &&
+          !(omission.plan || omission.lessons || []).some(item=>item.text));
+      }
+      revisions.set(row.revision,{actor:row.actor,after:indexRows(saved.expected),before:indexRows(before)});
     }
   }
   check(!appliedRevisions.size);
@@ -364,6 +390,87 @@ function openingReceipts(table,audit) {
   for (const action of expected.values()) check(!action.dates.size);
 }
 
+// A frozen clock is either absent on a legacy issue or one complete school
+// day. Do not fill missing intervals from today's preferences during restore.
+function publicationClocks(table,saved) {
+  const clocks=new Map();
+  for (const {id,shared,detail} of table('roster_logs')) {
+    const log=JSON.parse(detail);
+    check(saved.has(id) && log && [0,1].includes(shared));
+    if (!Object.hasOwn(log,'periodTimes')) continue;
+    const times=log.periodTimes;
+    check(Array.isArray(times) && times.length===17 && times.every(readInterval));
+    const starts=times.map(value=>value.slice(0,5));
+    check(times.every((time,period)=>time===schoolInterval(starts,period)));
+    if (shared) clocks.set(id,times);
+  }
+  return clocks;
+}
+
+function dutyBases(table,saved,prior) {
+  const clocks=publicationClocks(table,saved);
+  const owners=new Map(table('roster_personal_links').map(r=>[byDay(r.publication,r.staff),r.email]));
+  const acknowledged=new Set(table('wa_ack').map(r=>byDay(r.publication,r.staff)));
+  const iso=value=>text(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
+  for (const {publication,day,origins} of table('roster_duty_basis')) {
+    const current=saved.get(publication), entries=JSON.parse(origins);
+    check(current.date===day && Array.isArray(entries) && unique(entries.map(entry=>entry[0])));
+    for (const entry of entries) {
+      check(Array.isArray(entry) && entry.length===2);
+      const [staff,origin]=entry, source=saved.get(origin.id);
+      check(source.date===day && source.i<=current.i);
+      // Older origins only held the release ID, timestamp and cancellation.
+      if (!['hours','held','reviewedAt','inherited','previous'].some(key=>Object.hasOwn(origin,key))) continue;
+      const owner=id=>owners.get(byDay(id,staff)), account=owner(publication);
+      check(account && owner(source.id)===account && !origin.cancelled && iso(origin.at) && source.at===origin.at);
+      check(origin.held===true ? !Object.hasOwn(origin,'reviewedAt') :
+        !Object.hasOwn(origin,'held') && iso(origin.reviewedAt) && !Object.hasOwn(origin,'previous'));
+      const periods=new Map(current.rows.filter(r=>r.coverStaffId===staff).map(r=>[r.period,rowKey(r)]));
+      const assigned=(id,p)=>saved.get(id).rows.some(r=>periods.get(p)===rowKey(r));
+      const earlier=id=>{
+        const old=saved.get(id);
+        check(old?.date===day && old.i<source.i && owner(id)===account);
+        return old;
+      };
+      if (Object.hasOwn(origin,'previous')) {
+        const {id,publication:previous}=origin.previous;
+        check(earlier(id).i<=earlier(previous).i);
+      }
+      const changed=new Set();
+      check(Array.isArray(origin.hours) && origin.hours.length>0);
+      for (const {period,before,after} of origin.hours) {
+        check(Number.isInteger(period) && !changed.has(period) && assigned(source.id,period));
+        check(readInterval(after) && clocks.get(source.id)?.[period]===after && clocks.get(publication)?.[period]===after);
+        changed.add(period);
+        // An unrelated edit may carry an unresolved comparison forward.
+        // Follow only earlier visible issues of the same teacher and lesson.
+        let id=source.id;
+        do {
+          id=earlier(prior.get(id)).id;
+          check(assigned(id,period));
+        } while (clocks.get(id)?.[period]===after);
+        check(before===(clocks.get(id)?.[period] || ''));
+      }
+      if (!Object.hasOwn(origin,'inherited')) continue;
+      const inherited=origin.inherited;
+      check(inherited && typeof inherited==='object' && !Array.isArray(inherited) && Object.keys(inherited).length);
+      for (const [key,old] of Object.entries(inherited)) {
+        const period=Number(key);
+        check(String(period)===key && Number.isInteger(period) && !changed.has(period) && assigned(source.id,period));
+        const received=old.acknowledged===true;
+        check(received ? same(old,{acknowledged:true}) : text(old.id) && iso(old.at));
+        // Suppressing a reminder needs a real earlier receipt. Otherwise
+        // the persisted reminder key must lead to that same unchanged slot.
+        let id=source.id;
+        do {
+          id=earlier(prior.get(id)).id;
+          check(assigned(id,period) && clocks.get(id)?.[period]===clocks.get(source.id)?.[period]);
+        } while (received ? !acknowledged.has(byDay(id,staff)) : old.id!==id);
+      }
+    }
+  }
+}
+
 function publications(table,data) {
   const history = data.archive || [];
   const saved = new Map(history.map((r,i)=>[r.id,{...r,i}]));
@@ -372,20 +479,16 @@ function publications(table,data) {
   check(latest.size===Object.keys(data.published).length);
   for (const [day,rows] of Object.entries(data.published)) check(same(rows,latest.get(day)?.rows));
   for (const [day,visible] of Object.entries(data.visibility || {})) check(latest.has(day) && typeof visible==='boolean');
+  const prior=new Map();
   for (const row of table('roster_visible_prior')) {
     const current = saved.get(row.publication);
     check(current.date===row.day);
     if (row.prior) check(saved.get(row.prior).date===row.day && saved.get(row.prior).i<current.i);
+    prior.set(row.publication,row.prior);
   }
-  for (const row of table('roster_duty_basis')) {
-    const current = saved.get(row.publication);
-    check(current.date===row.day);
-    for (const [staff,origin] of JSON.parse(row.origins))
-      check(text(staff) && saved.get(origin.id).date===row.day && saved.get(origin.id).i<=current.i);
-  }
+  dutyBases(table,saved,prior);
   for (const row of table('roster_directions')) check(saved.has(row.publication) && Array.isArray(JSON.parse(row.rules)));
   for (const row of table('wa_ack')) check(saved.has(row.publication) && text(row.staff));
-  for (const row of table('roster_logs')) check(saved.has(row.id) && JSON.parse(row.detail));
   for (const row of table('roster_edits')) check(date(row.date) && JSON.parse(row.detail));
   dailyMail(table);
   for (const row of table('roster_daily_activity'))

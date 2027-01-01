@@ -22,6 +22,20 @@ async function open(page,mode='normal',action='Edit relief instructions') {
         staffId:'peer',combine:period===2,...(period===2?{combineDetails:['art','Art','3B','','']}:{})}))};
     if (['free','missing','no relief','clock'].includes(mode)) delete row.plan;
     if (mode==='no relief') row.reliefRequired=false;
+    if (mode==='omitted') {
+      row.instructionsNA=true;
+      delete row.generalNote;
+      for (const item of row.plan) delete item.text;
+    }
+    if (mode==='original') {
+      row.periods=[0,2,3,16];
+      row.plan=[
+        {period:0,lessonDetails:['Art','1A · Blue','Studio',''],text:'<script>old</script>\n'.padEnd(8000,'課')},
+        {period:2,lessonDetails:['Drama','CL1','Hall','','TG'],staffId:'peer'},
+        {period:3,lessonDetails:['Music','Combined','Music room','',JSON.stringify([['3A',false],['CL2',true]])],text:'Song'},
+        {period:16,text:'Before snapshots'},
+      ];
+    }
     if (mode==='clock') Object.assign(row,{periods:undefined,start:'08:00',end:'09:00'});
     const preview={staffId:'teacher',name:'Teacher',lessons:[2,3].map(period=>({
       id:'math',period,subject:'Math',className:'2A',venue:'Hall'})),colleagues:[{id:'peer',name:'Peer',combine:[2],
@@ -160,7 +174,7 @@ test('retry after a transient preview failure restores the reviewed lessons with
 
 test('oversized paste preserves the draft and counts a selected replacement exactly',async({page})=>{
   const dialog=await open(page);
-  for (const [label,limit] of [['Instructions for P2 to P3',500],['General note for this absence',1000]]) {
+  for (const [label,limit] of [['Instructions for P2 to P3',8000],['General note for this absence',8000]]) {
     const text=dialog.getByLabel(label,{exact:true});
     const counter=text.locator('+ .note-counter');
     await text.fill('keep');
@@ -184,6 +198,7 @@ test('oversized paste preserves the draft and counts a selected replacement exac
 test('a confirmed period stays out of the editable subset and withdrawal controls',async({page})=>{
   const dialog=await open(page,'partial');
   await expect(dialog).toContainText('P2 already started or confirmed');
+  await expect(dialog.getByRole('button',{name:'No relief instructions'})).toHaveCount(0);
   await expect(dialog.getByRole('link',{name:'Lesson cover'})).toHaveAttribute('href','?date='+date+'#Lesson%20cover');
   await expect(dialog.getByLabel(/Instructions for P2|Withdraw P2/)).toHaveCount(0);
   const field=dialog.getByLabel('Instructions for P3');
@@ -213,4 +228,90 @@ test('a former unverified proposal needs explicit withdrawal and fresh instructi
   const [request]=await page.evaluate(()=>window.writes);
   expect(request.absenceEntry.instructions.withdraw).toEqual([2]);
   expect(request.absenceEntry.instructions.lessons[0].text).toBe('Use current class only');
+});
+
+test('view identifies original periods, classes, teaching groups, shared members and unavailable history',async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  const dialog=await open(page,'original','View');
+  await expect(dialog).toContainText('P0, P2, P3, P16');
+  await expect(dialog).toContainText('P0 · Art · Class 1A · TG Blue · Venue Studio');
+  await expect(dialog).toContainText('P2 · Drama · TG CL1 · Venue Hall');
+  await expect(dialog).toContainText('P3 · Music · Class 3A + TG CL2 · Venue Music room');
+  await expect(dialog).toContainText('P16 · Original lesson details unavailable');
+  await expect(dialog).toContainText('Before snapshots');
+  await expect(dialog).not.toContainText('Math');
+  await expect(dialog.locator('script')).toHaveCount(0);
+  expect(await dialog.locator('.report-saved-notes .report-note').first().textContent()).toBe('<script>old</script>\n'.padEnd(8000,'課'));
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>window.preview)).toBeUndefined();
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('omit a saved report after reviewing its lesson and keep the exact retry free of new draft text',async({page})=>{
+  const dialog=await open(page,'lost');
+  await dialog.getByText('Review saved lessons and proposals').click();
+  await expect(dialog.locator('.report-saved-notes')).toContainText('P2 · Math · Class 2A · Venue Hall');
+  const lesson=dialog.getByLabel('Instructions for P2 to P3');
+  const general=dialog.getByLabel('General note for this absence');
+  const skip=dialog.getByRole('button',{name:'No relief instructions'});
+  await lesson.fill('Never submit this lesson draft');
+  await general.fill('Never submit this private draft');
+  const prompts=[];
+  page.on('dialog',async d=>{
+    prompts.push(d.message());
+    if (prompts.length===1) await d.dismiss();
+    else await d.accept();
+  });
+  await skip.click();
+  await expect(lesson).toBeEditable();
+  await expect(skip).toHaveAttribute('aria-pressed','false');
+  await skip.click();
+  await expect(lesson).not.toBeEditable();
+  await expect(general).not.toBeEditable();
+  await skip.click();
+  await expect(lesson).toHaveValue('Never submit this lesson draft');
+  await expect(general).toHaveValue('Never submit this private draft');
+  await skip.click();
+  await dialog.getByRole('button',{name:'Save instructions'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Save unconfirmed');
+  await dialog.getByRole('button',{name:'Retry same instructions'}).click();
+  await expect(dialog).toHaveCount(0);
+  const [request,retry]=await page.evaluate(()=>window.writes);
+  expect(request).toEqual(retry);
+  expect(request.absenceEntry.instructions).toMatchObject({instructionsNA:true,generalNote:'',withdraw:[],
+    lessons:[{period:2,text:''},{period:3,text:''}]});
+  expect(prompts).toHaveLength(3);
+  expect(JSON.stringify([request,prompts])).not.toContain('Never submit');
+  expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toMatch(/Never submit|Private note|teacher@/);
+});
+
+test('reopen explicit omission and deliberately replace it with reviewed teaching text',async({page})=>{
+  const dialog=await open(page,'omitted','View');
+  await expect(dialog).toContainText('No relief instructions selected');
+  await expect(dialog).toContainText('Combination proposed');
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'Edit relief instructions'}).click();
+  const skip=dialog.getByRole('button',{name:'No relief instructions'});
+  const text=dialog.getByLabel('Instructions for P2 to P3');
+  await expect(skip).toHaveAttribute('aria-pressed','true');
+  await expect(text).not.toBeEditable();
+  await skip.click();
+  const value='📚'.repeat(4000);
+  await text.fill(value);
+  await dialog.getByRole('button',{name:'Save instructions'}).click();
+  await expect(dialog).toHaveCount(0);
+  const [request]=await page.evaluate(()=>window.writes);
+  expect(request.absenceEntry.instructions.instructionsNA).toBe(false);
+  expect(request.absenceEntry.instructions.lessons.map(item=>item.text)).toEqual([value,value]);
+});
+
+test('a stale editor cannot expand the saved snapshot',async({page})=>{
+  const dialog=await open(page);
+  const original=dialog.locator('details');
+  await expect(original.locator('.report-saved-notes')).toHaveCount(0);
+  await page.evaluate(()=>window.stale());
+  await original.getByText('Review saved lessons and proposals').click();
+  await expect(original).toContainText('The report or timetable changed');
+  await expect(original.locator('.report-saved-notes')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
 });

@@ -103,6 +103,8 @@ test('Recess level movement identifies every affected class before it parks a le
   await attempt();
   const review=page.getByRole('dialog',{name:'Review recess change'});
   await expect(review).toContainText('1 lesson card will leave');
+  await expect(review).toContainText('2 classes · 4A, 4B');
+  await expect(review.getByRole('listitem')).toContainText('One, Two');
   await expect(review.getByRole('listitem')).toContainText('P2 · P4A / 4B · Blue · Music · Hall');
   await review.getByRole('button',{name:'Cancel'}).click();
   await expect(button('Undo')).toBeDisabled();
@@ -151,7 +153,18 @@ test('A parked recess can be placed from the Pit or reset after a class suspensi
 test('Picking up the second tile anchors a two period recess at the chosen cell for the level',async ({page})=>{
   const {button,cell,pit}=await open(page,{length:2});
   await page.getByLabel('Recess movement').selectOption('level');
+  await page.getByLabel('Find a class').fill('4A');
   await cell('4A P5').getByRole('button').dragTo(cell('4A P6'));
+  const preview=page.getByRole('dialog',{name:'Review recess change'});
+  await expect(preview).toContainText('2 classes · 4A, 4B');
+  await expect(preview).toContainText(/P4,5 \(\d\d:\d\d to \d\d:\d\d\) to P5,6/);
+  await expect(preview).toContainText('No lesson cards');
+  await preview.getByRole('button',{name:'Cancel'}).click();
+  await expect(button('Undo')).toBeDisabled();
+  await expect(cell('4A P6')).toContainText('Music');
+  await cell('4A P5').getByRole('button').dragTo(cell('4A P6'));
+  await preview.getByRole('button',{name:'Move level together'}).click();
+  await page.getByLabel('Find a class').clear();
   for (const name of ['4A','4B']) {
     await expect(cell(name+' P4')).toContainText('Music');
     for (const p of [5,6]) await expect(cell(name+' P'+p)).toContainText('Recess');

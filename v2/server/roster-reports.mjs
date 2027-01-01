@@ -1,5 +1,5 @@
 import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
-import {editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
+import {validReportNote,editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
 import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
 import { combinationDetails, canKeepArrangement, sameSavedLesson } from '../public/roster-arrangements.js';
 import { Problem, uuid } from './classes.mjs';
@@ -80,6 +80,16 @@ export function reportAbsence(sql, user, body, revision) {
   // before writing report rows, private links, history or notifications.
   const receipt=reportReceipt(payload,expected);
   if (receipt===null) throw new Problem(reportSizeWarning(input),413);
+  // Earlier clients can send a lesson ID without its complete details.
+  // The verified row can grow past the request limit, trapping a report
+  // whose exact before image would no longer fit a single cancellation.
+  for (const row of expected) {
+    if (!row.plan?.length) continue;
+    const cancel=reportPayload({revision:Number.MAX_SAFE_INTEGER,absenceEntry:{id:row.id,cancel:true},before:row});
+    if (cancel===null || reportReceipt(cancel,[])===null)
+      throw new Problem('Report too large. Nothing was saved for any teacher or date. Your entries remain in this form. '+
+        'Shorten lesson instructions so this report can still be cancelled later.',413);
+  }
   if (input.plan?.length || input.instructions)
     saveArrangementLinks(sql,expected,before,revision+1,input.instructions?.withdraw);
   index.save(data.absenceCalendar);
@@ -126,15 +136,22 @@ export function reportReceipts(sql, user, {pending}) {
 }
 
 function prepareReports(sql,user,input,previous) {
-  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, ...base}=input;
+  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, instructionsNA, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','instructionsNA'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if (editing && Object.hasOwn(input,'reliefRequired')) base.reliefRequired=input.reliefRequired;
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
       (input.aliases && aliases[0]!==input.alias) || typeof reliefRequired!=='boolean' ||
-      typeof generalNote!=='string' || generalNote.length>1000 || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
+      !validReportNote(generalNote) || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
     throw new Problem('Check the report details.');
+  // An omission is explicit. Never keep excluded draft text in the receipt,
+  // even when a colleague is proposed for the same lesson.
+  const proposalFields=['period','date','email','lessonId','staffId','combine','lessonDetails','combineDetails'];
+  if ((instructionsNA!==undefined && typeof instructionsNA!=='boolean') || (instructionsNA &&
+      (generalNote!=='' || generalNotes?.length || plan.some(item=>!item ||
+        Object.keys(item).some(key=>!proposalFields.includes(key))))))
+    throw new Problem('Remove the notes and lesson text before omitting instructions.');
   const starts=preferences(sql).timing.periodStarts;
   let data=previous;
   const offset=previous.absenceCalendar?.length || 0;
@@ -148,7 +165,7 @@ function prepareReports(sql,user,input,previous) {
   if(!Array.isArray(generalNotes) || generalNotes.length>rows.length) throw new Problem('Check the general notes.');
   for(const note of generalNotes){
     const row=rows.find(r=>r.email===note?.email && r.date===note?.date);
-    if(!row || notes.has(row) || typeof note.text!=='string' || !note.text.trim() || note.text.length>1000)
+    if(!row || notes.has(row) || !validReportNote(note.text) || !note.text.trim())
       throw new Problem('Check the teachers and dates in the general notes.');
     notes.set(row,note.text.trim());
   }
@@ -160,6 +177,7 @@ function prepareReports(sql,user,input,previous) {
   for(const row of [...rows].sort((a,b)=>a.date.localeCompare(b.date))){
     const text=notes.get(row) || generalNote.trim();
     if(text) row.generalNote=text;
+    if(instructionsNA) row.instructionsNA=true;
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
     if(!items.length) continue;
@@ -170,8 +188,8 @@ function prepareReports(sql,user,input,previous) {
     const view=projected.review(row.email);
     if(new Set(items.map(i=>i.period)).size!==items.length) throw new Problem('Choose one request per period.');
     row.plan=items.map(({period,lessonId,text='',staffId,combine=false})=>{
-      if(!row.periods?.includes(period) || typeof lessonId!=='string' || typeof text!=='string' ||
-         text.length>500 || typeof combine!=='boolean' || (staffId!==undefined && typeof staffId!=='string') ||
+      if(!row.periods?.includes(period) || typeof lessonId!=='string' || !validReportNote(text) ||
+         typeof combine!=='boolean' || (staffId!==undefined && typeof staffId!=='string') ||
          (!text.trim() && !staffId) || (combine && !staffId)) throw new Problem('Check the lesson instructions.');
       if(staffId){
         if(projected.absent.has(staffId)) throw new Problem('A colleague in this report cannot provide cover.');
@@ -208,8 +226,10 @@ function editInstructions(sql,user,input,previous) {
     Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj,key));
   const invalid = () => { throw new Problem('Check the report instructions and withdrawals.'); };
   const noteOnly = only(input,['id','generalNote']);
-  if (!noteOnly && (!only(input,['id','instructions']) ||
-      !only(input.instructions,['staffId','generalNote','lessons','withdraw']))) invalid();
+  const status = input.instructions?.instructionsNA;
+  const fields = ['staffId','generalNote','lessons','withdraw'];
+  if (typeof status==='boolean') fields.push('instructionsNA');
+  if (!noteOnly && (!only(input,['id','instructions']) || !only(input.instructions,fields))) invalid();
   const row = view(previous,user).absenceCalendar?.find(r => r.id === input.id);
   if (!row || !['admin','power','user'].includes(user.role) || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(user.email))
     throw new Problem('Cannot edit this report.',403);
@@ -217,10 +237,12 @@ function editInstructions(sql,user,input,previous) {
   // A private note can be edited without a timetable. This command has no
   // lesson fields and cannot alter confirmed instructions or peer requests.
   const generalNote = noteOnly ? input.generalNote : input.instructions.generalNote;
-  if (typeof generalNote !== 'string' || generalNote.length > 1000) invalid();
+  if (!validReportNote(generalNote) || (status && generalNote!=='')) invalid();
   const updated = {...row,...reportEditor(user)};
-  if (generalNote.trim()) updated.generalNote = generalNote.trim();
-  else delete updated.generalNote;
+  if (generalNote.trim()) {
+    updated.generalNote = generalNote.trim();
+    delete updated.instructionsNA;
+  } else delete updated.generalNote;
   const result = () => ({...previous,absenceCalendar:previous.absenceCalendar.map(r => r.id===row.id ? updated : r)});
   if (noteOnly) return result();
 
@@ -235,7 +257,7 @@ function editInstructions(sql,user,input,previous) {
       new Set(lessons.map(l => l?.period)).size !== lessons.length)
     throw new Problem('The teacher or lessons changed. Review the latest timetable.',409);
   const locked = new Set(current.locked);
-  if (withdraw.some(period=>locked.has(period)))
+  if ((status && locked.size) || withdraw.some(period=>locked.has(period)))
     throw new Problem('A period has started or was confirmed. Review the latest timetable.',409);
   for (const item of saved)
     if (!locked.has(item.period) && !withdraw.includes(item.period) && !canKeepArrangement(current,item))
@@ -243,8 +265,8 @@ function editInstructions(sql,user,input,previous) {
   // Preserve earlier instructions and their attribution byte for byte.
   const plan = saved.filter(item=>locked.has(item.period));
   for (const item of lessons) {
-    if (!only(item,['period','lessonId','lessonDetails','text']) || typeof item.text !== 'string' ||
-        item.text.length > 500) invalid();
+    if (!only(item,['period','lessonId','lessonDetails','text']) || !validReportNote(item.text) ||
+        (status && item.text!=='')) invalid();
     if (!sameSavedLesson(current,item)) throw new Problem('The lesson changed. Review the latest timetable.',409);
     const prior = saved.find(i => i.period === item.period && !withdraw.includes(i.period));
     const text = item.text.trim();
@@ -260,6 +282,8 @@ function editInstructions(sql,user,input,previous) {
   }
   if (plan.length) updated.plan = plan.sort((a,b) => a.period - b.period);
   else delete updated.plan;
+  if (status) updated.instructionsNA=true;
+  else if (status===false || plan.some(item=>item.text)) delete updated.instructionsNA;
   retainReview(updated,current);
   return result();
 }

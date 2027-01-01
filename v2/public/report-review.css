@@ -67,3 +67,6 @@ dialog .report-review label.check input { width:auto; }
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+dialog .report-saved-notes { overflow-wrap:anywhere; }
+dialog .report-saved-notes strong { display:block; margin-top:1em; }
+dialog .report-note { white-space:pre-wrap; overflow-wrap:anywhere; }

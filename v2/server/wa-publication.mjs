@@ -5,16 +5,17 @@ import { exchangeEvents } from './roster-exchange.mjs';
 // a fresh review. Only the released snapshot and its mode enter Roster history.
 import { display } from '../public/suite-roster-policy.js';
 import { Problem } from './classes.mjs';
-import { duties, lastVisible, publishedRules } from './suite-roster-ack.mjs';
+import { changedHours, duties, lastVisible, publishedRules } from './suite-roster-ack.mjs';
+import { dutyStarts, publicationTimes, publishedTimes } from './roster-duty-times.mjs';
 import { templateFor } from './wa-catalog.mjs';
 import { directionNotices, rosterNotices } from './wa-roster.mjs';
 
 const reviews = new WeakMap();
 const stale = () => new Problem('The publication or WhatsApp review changed. Review the recipients again.',409);
-const automaticKey = (date,id,staff) =>
+export const automaticKey = (date,id,staff) =>
   ['roster',date,'publication:' + id,staff].map(encodeURIComponent).join(':');
 
-export function dutyReceipt(sql,date,id,staff,publication=id) {
+export function dutyReceipt(sql,date,id,staff,publication=id,previous) {
   // An assignment and a separate instruction can both have receipts. An
   // accepted message must never cover up a pending or uncertain submission.
   const [row] = sql.exec(
@@ -24,6 +25,10 @@ export function dutyReceipt(sql,date,id,staff,publication=id) {
     ['roster',date,'directions:' + id,staff].map(encodeURIComponent).join(':'),
     'manual:' + publication + ':' + staff,
   );
+  if (!row && previous) {
+    const old = dutyReceipt(sql,date,previous.id,staff,previous.publication);
+    if (['sending','uncertain'].includes(old?.status)) return old;
+  }
   return row;
 }
 
@@ -53,17 +58,26 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const rules = (previous.customInstructions || []).filter(r=>r.enabled);
   const earlier = publishedRules(sql,prior.id);
   const before = duties(prior.rows,earlier), after = duties(rows,rules);
+  const priorTimes = publishedTimes(sql,prior.id), nextTimes = publicationTimes(sql,previous,record,now);
+  const timingChanges = changedHours(prior.rows,rows,priorTimes,nextTimes);
   // A changed instruction already has its own alert. Do not manufacture a
   // second assignment notice when the teacher's cover itself is unchanged.
   const includeUnchanged = new Set();
-  if (noticeMode === 'all') for (const [staff,signature] of after)
-    if (before.get(staff) === signature) includeUnchanged.add(staff);
   const acknowledged = new Set(prior.id
     ? [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?',prior.id)].map(r=>r.staff) : []);
+  const pending = new Map();
+  for (const [staff,signature] of after) {
+    const same = before.get(staff) === signature && !timingChanges.has(staff);
+    if (same && noticeMode === 'all') includeUnchanged.add(staff);
+    const origin = prior.origins.get(staff);
+    if (origin?.held && !acknowledged.has(staff) && (!same || noticeMode === 'all')) pending.set(staff,origin);
+  }
+  const reviewedTimes = pending.size
+    ? changedHours(prior.rows,rows,priorTimes,nextTimes,pending) : timingChanges;
   const names = new Map([...prior.rows,...rows].map(r=>[r.coverStaffId,r.cover]));
   const messages = [], skipped = [], jobs = [], templates = [];
   const options = {
-    ...prefs.timing, now, date, contacts, audience,
+    ...prefs.timing, periodStarts:dutyStarts(nextTimes), now, date, contacts, audience, timingChanges:reviewedTimes, priorStarts:dutyStarts(priorTimes),
     data:{days:previous.days,published:{[date]:rows},archive:[record],visibility:{[date]:true}},
     previous:{published:{[date]:prior.rows}},
     onBlocked: ({id,reason,privateDuty}) => skipped.push({name:names.get(id) || 'Lesson instruction',reason:privateDuty ? reason : 'Check contact or shared number'}),
@@ -86,12 +100,17 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
     // cannot lose track of a pending or uncertain provider response.
     let reason;
     if (!prefs.enabled.includes(ruleKey || templateKey)) reason = 'Category off';
-    else if (includeUnchanged.has(staff)) {
-      const origin = prior.origins.get(staff)?.id || prior.id;
-      const priorJob = dutyReceipt(sql,date,origin,staff,prior.id);
-      if (acknowledged.has(staff)) reason = 'Acknowledged';
-      else if (priorJob) reason = 'Earlier notice · ' + priorJob.status;
-      else job.key = automaticKey(date,origin,staff);
+    else if (includeUnchanged.has(staff) || (job.timingUpdate && before.get(staff)===after.get(staff))) {
+      const basis = prior.origins.get(staff);
+      const origin = basis?.id || prior.id;
+      const priorJob = dutyReceipt(sql,date,origin,staff,prior.id,basis?.previous);
+      if (includeUnchanged.has(staff)) {
+        if (acknowledged.has(staff)) reason = 'Acknowledged';
+        else if (priorJob) reason = 'Earlier notice · ' + priorJob.status;
+        else job.key = automaticKey(date,origin,staff);
+      } else if (['sending','uncertain'].includes(priorJob?.status)) {
+        reason = 'Earlier notice · ' + priorJob.status + '. Check delivery before sending again.';
+      }
     }
     if (!reason) {
       try { templates.push(templateFor(templateKey,fields,catalog)); }
@@ -108,6 +127,7 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const [connection] = sql.exec('SELECT generation FROM wa_connection WHERE id=1');
   const identity = JSON.stringify([
     actor,date,noticeMode,connection?.generation,prior.id,previous.visibility?.[date],rows,rules,prefs.revision,templates,skipped,
+    priorTimes,nextTimes,
     jobs.map(job=>[job.key,job.recipient,job.templateKey,job.fields,job.ruleKey,job.expiresAt]),
   ]);
   return {jobs,identity,messages,skipped};
