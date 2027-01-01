@@ -1,16 +1,27 @@
 # GSiS V2 task register
 
+## Production · 1 January 2027 at 10:44:02 SGT
+
+Cloudflare confirmed 100% traffic on version `5a812ff5-901a-4b13-9965-d4248f0abdce`. [PR 367](https://github.com/Gongshang-Primary/gsis/pull/367) at `746a8230` includes [PR 366](https://github.com/Gongshang-Primary/gsis/pull/366) at `f7196326`. All 24 bindings and runtime settings matched. The release retained 35 protected manual assets. Rollback is PR 365, version `f137c7c0-c322-4820-bc82-24e255e637c2`. A code rollback cannot restore cancelled bookings.
+
+| Release | GitHub jobs | Service tests | Browser tests |
+| --- | --- | --- | --- |
+| [366](https://github.com/Gongshang-Primary/gsis/actions/runs/53066813960) | 7 of 7 | 869 passed | 366 passed |
+| [367](https://github.com/Gongshang-Primary/gsis/actions/runs/53067910462) | 7 of 7 | 886 passed | 369 passed |
+
+SRC 241 and 242 are live. Blank labels and direct Save passed isolated tests. Roster and Venues returned HTTP 200 for sign in and 401 for unauthenticated state and protected scripts. [School UAT record](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.3tm3bnlrwovx). Dot 367C supersedes 367B for desktop and phone acceptance. Results pending. No live import or notice was sent as part of this release.
+
 ## Roster and Venues owner decisions · 1 January 2027 SGT
 
 These decisions supersede the earlier room opening rules and the warning only behaviour recorded for PR 364. [Verification cases](RECOVERY-UAT.md#roster-and-venues-owner-decisions) use isolated data.
 
 | Source | Owner decision | Status |
 | --- | --- | --- |
-| 243 | Keep the current Roster official until the owner explicitly approves the switch to V2. | Pending verification. No switch authorised. |
-| 244 | Remove UAT18 from the room list and keep its cancelled booking in history. | Pending verification. Last known state was disabled. |
-| 245 | The owner will assign room owners in Venues. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until assigned. Ordinary rooms do not need owners. | Pending verification. No owners assigned by this task. |
-| 246 | Cancel confirmed bookings that have not ended when new baseline or applied suspended timetable clashes arise. Include shared spaces and buffers. Notify the booking holder by email and WhatsApp and explain the timetable change. | Pending verification. Cancellation and each delivery need separate evidence. |
-| 247 | WhatsApp and email carry notices only. Approve or decline on the signed in Venues website. | Pending verification. Opening a notice must leave the decision unchanged. |
+| 243 | Keep the current Roster official until the owner explicitly approves the switch to V2. | Current Roster remains official. No switch authorised. |
+| 244 | Remove UAT18 from the room list and keep its cancelled booking in history. | History retention passed in isolation. Dot 367A pending. Last known state was disabled. |
+| 245 | The owner will assign room owners in Venues. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until assigned. Ordinary rooms do not need owners. | Owner checks live. Assignments remain with the school. Dot 367C pending. |
+| 246 | Cancel confirmed bookings that have not ended when new baseline or applied suspended timetable clashes arise. Include shared spaces and buffers. Notify the booking holder by email and WhatsApp and explain the timetable change. | Cancellation live. Delivery unverified. Email requires the updated Apps Script relay. WhatsApp needs the matching approved booking template. |
+| 247 | WhatsApp and email carry notices only. Approve or decline on the signed in Venues website. | Web approval controls live. Dot 367C pending. Opening a notice must leave the decision unchanged. |
 
 ## Roster baseline import · 1 January 2027 SGT
 
