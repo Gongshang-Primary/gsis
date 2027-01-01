@@ -649,6 +649,11 @@ export function staplerDates(ui,ctx,date,openPlan) {
     for (const row of rows) {
       const line=el('div',null,'toolbar');
       line.append(el('strong',row.name || 'Untitled plan'),el('span',row.date+' · '+time(row.at)));
+      if (action==='recoverPlan') {
+        const status=row.originallyConfirmed===undefined ? 'Original status unknown' :
+          row.originallyConfirmed ? 'Originally confirmed' : 'Draft';
+        line.append(el('span','Revision '+row.targetVersion+' · '+status));
+      }
       if (row.date>=today && !row.editing && !row.applied)
         line.append(button(action==='recoverPlan' ? 'Preview revision '+row.targetVersion : 'Restore plan',()=>manage(row,action)));
       else line.append(el('span',row.editing ? 'In use' : 'History only'));
@@ -738,7 +743,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
         if (!requestOnly && row.initialised) {
           actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'),
             button('Preview STAPLER',()=>preview(row.date)));
-          if (Number.isInteger(revision) && (row.canApply || ctx.user.role==='admin'))
+          if (Number.isInteger(revision) && (row.canApply || row.canPreviewUpload))
             actions.append(button('Preview upload',()=>preview(row.date,null,null,
               {previewSource:true,version:row.version,revision})));
           if (row.confirmedVersion && row.confirmedVersion!==row.version)
@@ -756,7 +761,8 @@ export function staplerDates(ui,ctx,date,openPlan) {
           if (!row.appliedVersion) for (const action of ['movePlan','resetPlan','deletePlan'])
             actions.append(button(descriptions[action][0],()=>manage(row,action)));
         }
-        if (past || row.appliedVersion) actions.append(el('p','Published history must stay on its original date.','hint'));
+        if (past) actions.append(el('p','Past dates are view only.','hint'));
+        else if (row.appliedVersion) actions.append(el('p','Applied plans stay on their original date.','hint'));
       }
       if (ctx.user.role==='admin' || managedDates.length || deleted.length || resets.length) {
         archive('Deleted plans',deleted,'restorePlan',today);
@@ -1295,7 +1301,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       note.append(heading,el('p',date+' · '+summary+(upload.reused?' · Reused timetable':'')));
       note.append(el('p',upload.changed ?
         'The working day below differs from the upload. Choose which lessons to copy.' :
-        'The lessons match. Start from uploaded baseline opens STAPLER. Copy these lessons once saves the working day immediately and stays in plan management.','hint'));
+        'The teachers and lessons match. Choose the upload to record it as the source, or use the working day as your starting point.','hint'));
       const open=button('Start from uploaded baseline',()=>{
         if (busy || state.upload!==upload) return;
         ask('Start STAPLER','Copy the uploaded '+({single:'single week',odd:'odd week',even:'even week'})[upload.week]+
@@ -1312,11 +1318,23 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       host.append(el('p','The upload for this date could not be verified. Check the baseline and teacher links before starting from the working day.','ops-warning'));
     }
     if (lessons.length) tools.append(button('Copy these lessons once',()=>{
-      if (!upload?.changed) return acquire({copyLessons:true});
-      ask('Start from working day','Use the edited lessons shown below for '+date+
-        '? The starting comparison will use this working day. The uploaded baseline stays unchanged.',async()=>{
-        if (await acquire({copyLessons:true})) await openClassic();
+      const reviewed=state;
+      const review=dialog('Start from working day');
+      const target=pick('After starting',[['planner','Open STAPLER'],['management','Stay in plan management']],'planner');
+      const choice=el('label','After starting');
+      choice.append(target);
+      const summary=staff.length+' teacher'+(staff.length===1?'':'s')+' · '+
+        lessons.length+' lesson'+(lessons.length===1?'':'s');
+      review.add(el('strong',date+' · '+summary),
+        el('p',upload?.changed ? 'Use the working staff list and edited lessons shown below?' :
+          'Copy the teachers and lessons shown below?'),
+        el('p','This creates a dated plan and takes the editing lock. The comparison starts with the working day. The uploaded baseline stays unchanged.'),choice);
+      review.submit('Start from working day',async()=>{
+        if (!live() || busy || reviewed!==state) throw Error('Refresh and review this date again.');
+        const planner=target.value==='planner';
+        if (await acquire({copyLessons:true}) && planner) await openClassic();
       });
+      review.show();
     },upload?'':'primary'));
     if (staff.length) tools.append(button('Start blank',()=>{
       const start=()=>acquire({blank:true});
@@ -1774,7 +1792,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           [...state.history,{version:0,kind:'Day start'}];
         for (const entry of history) {
           const row = body.insertRow();
-          for (const value of [entry.version,entry.kind,entry.by,entry.at ? time(entry.at) : '']) row.append(el('td',value));
+          const kind=({save:'Saved draft',confirm:'Confirmed',configure:'Plan settings changed',revert:'Restored as draft'})[entry.kind] || entry.kind;
+          const detail=Number.isInteger(entry.source) ?
+            (['Recovered','Reset'].includes(entry.kind) ? ' · Archived v' : ' · From v')+entry.source : '';
+          for (const value of [entry.version,kind+detail,entry.by,entry.at ? time(entry.at) : '']) row.append(el('td',value));
           const cell = row.insertCell();
           if (entry.version === version) cell.textContent = 'Current';
           else if (editing && !changed()) cell.append(button('Review v'+entry.version,()=>

@@ -704,7 +704,7 @@ test('Suspension list excludes ordinary days and distinguishes version zero, con
   assert.deepEqual(list(),[applied]);
   assert.deepEqual(list(author),[]);
   const later=Date.parse(other+'T00:00:00+08:00');
-  assert.deepEqual(list(officer,later),[{...applied,editing:false,canEdit:false,canApply:false}]);
+  assert.deepEqual(list(officer,later),[{...applied,editing:false,canEdit:false,canApply:false,canPreviewUpload:true}]);
   assert.deepEqual(list(author,later),[]);
 });
 
@@ -1871,4 +1871,17 @@ test('Manager inspects original lessons without changing a different editor’s 
   assert.throws(()=>f.call(author,'reviewHistory',args),denied);
   assert.deepEqual(f.call(admin),before);
   f.call(officer,'release',cmd);
+});
+
+test('Reset history distinguishes a confirmed archive from its later draft without reinstating approval',t=>{
+  const f=fixture(t), cmd=confirm(f);
+  f.call(officer,'release',cmd);
+  const reset=f.call(officer,'resetPlan',{version:cmd.version,previousName:''});
+  const [prior]=f.call(officer,'dates').resets;
+  assert.equal(prior.targetVersion,cmd.version);
+  assert.equal(prior.originallyConfirmed,true);
+  f.call(officer,'recoverPlan',{previousName:'',version:reset.version,targetVersion:cmd.version,reviewedArchive:true});
+  const current=f.call(officer);
+  assert.equal(current.confirmedVersion,null);
+  assert.deepEqual(f.call(officer,'dates').resets.map(row=>row.originallyConfirmed),[false,true]);
 });

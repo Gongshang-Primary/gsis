@@ -72,6 +72,9 @@ async function school(page,actor=user) {
   }
   await enter();
   await click('Copy these lessons once');
+  const start=page.getByRole('dialog',{name:'Start from working day'});
+  await start.getByLabel('After starting').selectOption('management');
+  await start.getByRole('button',{name:'Start from working day'}).click();
   await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
   return {db,commands,errors,click,enter,review,dialog,request,read:()=>request({action:'read',date}),
     revoke:()=>writeRoster(sql,{...readRoster(sql),onDuty:{}}),

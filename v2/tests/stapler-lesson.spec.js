@@ -240,6 +240,9 @@ test('Manager preview, undo and save keep a new plan class beside existing forms
     const d=page.getByRole('dialog');
     const click=name=>page.getByRole('button',{name,exact:true}).click();
     await click('Copy these lessons once');
+    const start=page.getByRole('dialog',{name:'Start from working day'});
+    await start.getByLabel('After starting').selectOption('management');
+    await start.getByRole('button',{name:'Start from working day'}).click();
     await page.getByText('Edit cards',{exact:true}).click();
     await click('Add lesson');
     const choices=label=>d.getByLabel(label,{exact:true}).evaluate(input=>Array.from(input.list.options,x=>x.value));

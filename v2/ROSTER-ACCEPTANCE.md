@@ -356,3 +356,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. On a saved date choose Preview upload, refresh and close. The [390 and 1366 pixel journeys](tests/roster-stapler.spec.js) require two reads, both original grids and no lock. Preview STAPLER remains the separate saved plan. Never start a second plan to compare the upload.
 2. [Source selection](tests/roster-baselines.test.mjs) must select the exact uploaded odd or even date, including reuse. For an applied day, verify the original class and P5 recess while the applied class and P6 recess stay untouched. Verify missing uploads, stale versions, a retained blank plan, an existing lock and sponsor scope.
 3. In History a date manager can inspect an earlier revision while another editor is active or after the date passes. Compare the saved cards, teacher links, grids, Card Pit and mats. The observer must see no restore control. Only a clean active editor can use Review and Restore as draft.
+
+## SRC 280 · Starting the working timetable · 2 January 2027 SGT
+
+1. With a matching upload and again without any upload, open Copy these lessons once. Check the date and counts, then cancel. Require a date list read, a plan read and no creation or lock. Start again. Require a single acquisition and both original grids. Exit to Suspension dates and verify release.
+2. For Plan management, explicitly choose Stay in plan management. Run the existing [grid and recovery cases](tests/roster-stapler.spec.js) through that control. A change in the teacher list alone must count as a difference in [the source check](tests/roster-baselines.test.mjs).
+3. Check the label on a past date that was never published and on a date after Apply. Neither status demonstrates publication. Inspect the prior version on History. Reset a confirmed draft only in a synthetic school. Verify Originally confirmed, then verify the recovered draft needs fresh confirmation.
