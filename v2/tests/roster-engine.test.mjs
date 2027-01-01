@@ -199,7 +199,9 @@ test('Peer request reserves only its periods. Withdrawal, decline, acceptance an
   assert.deepEqual(asked.days[date].peerReservations,[{staffId:'C',periods:[1,2,3],status:'pending'}]);
   assert.ok(!run(asked.days[date],'peer','auto','06:00').day.assignments.some(a=>a.staffId==='C'));
   for (const action of ['withdraw','decline','accept']) {
-    const next=exchangeAction(asked,contacts,action==='withdraw'?asker:recipient,{date,id:request.id,action},starts,now+1);
+    const reply={date,id:request.id,action,...(action==='decline'?{reason:'Unavailable'}:{})};
+    const sql={exec:(_,id,reason)=>assert.deepEqual([id,reason],[request.id,'Unavailable'])};
+    const next=exchangeAction(asked,contacts,action==='withdraw'?asker:recipient,reply,starts,now+1,undefined,sql);
     assert.equal(next.days[date].peerReservations,undefined);
     if(action==='accept'){
       const after=run(next.days[date],'R','auto','06:00');

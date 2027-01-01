@@ -1,5 +1,6 @@
 import { venuePicker } from './calendar-venues.js';
 import { slotFor } from './calendar-schedule.js';
+import { editCategories } from './calendar-categories.js';
 import { editSchedule } from './calendar-schedule-ui.js';
 import { calendarDraft } from './calendar-draft.js';
 import { importYear, importRange, workbookEvent, eventNotes, editedNotes } from './calendar-import.js';
@@ -44,6 +45,41 @@ const eventColumns = Object.entries(labels);
 function tagFields(current, row) {
   const choices = tagOptions(current, row?.tag);
   return choices.length > 1 ? [['tag', 'Tag', choices, { required: !row || !!row.tag }]] : [];
+}
+
+function repeatLabel(row) {
+  const rule = row.recurrence;
+  if (!rule) return 'Does not repeat';
+  const days = rule.weekdays?.map(day => ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day - 1]).join(', ');
+  const unit = rule.frequency === 'daily' ? 'day' : 'week';
+  return 'Every ' + rule.interval + ' ' + unit + (rule.interval > 1 ? 's' : '') +
+    (days ? ' on ' + days : '') + (rule.until ? ' until ' + rule.until : ' · ' + rule.count + ' occurrences');
+}
+
+function proposalReview(row, year) {
+  const summary = el('dl',null,'cal-proposal-review');
+  const line = (name, value) => {
+    if (value) summary.append(el('dt',name),el('dd',value));
+  };
+  line('Date',row.start===row.end ? row.start : row.start+' to '+row.end);
+  line('Time',row.from ? row.from+' to '+row.to : 'All day');
+  line('Repeat',repeatLabel(row));
+  line('Venue',row.venue);
+  line('Suggested tag',row.tag);
+  line('Suggested category',row.lane);
+  if (row.shift) line('Suggested shift',row.shift==='BOTH' ? 'Both shifts' :
+    row.shift==='PM_II' ? 'Second shift' : 'First shift');
+  line('Audience',row.audience || 'Staff');
+  if (row.audience==='Staff and parents') {
+    line('Parent title',row.parentText);
+    line('Parent details',row.parentDetails);
+  }
+  const hidden = row.hidden ?? !year.published;
+  line('Visibility',(hidden ? 'Hidden from general staff' : 'Included in the next publication') +
+    (row.hidden===undefined ? ' (default, no submitted choice)' : ''));
+  line('Notes',row.description);
+  line('Message to editors',row.notes);
+  return summary;
 }
 
 function calendarMenu(root, fallback, select) {
@@ -285,10 +321,12 @@ export function mount(root, ctx) {
               return;
             }
             const selected = ctx.data.years[y];
+            const missingCategory = r.lane && !categories.includes(r.lane);
+            const choices = missingCategory ? [['','Choose a replacement…'], ...categories] : categories;
             const inputs = form(
               'Add ' + r.title + ' to the ' + y + ' draft',
-              [['lane', 'Category', categories], ...shiftFields(selected), ...tagFields(selected)],
-              { lane: categories.includes(r.lane) ? r.lane : categories[0], tag: r.tag },
+              [['lane', 'Category', choices, { required: true }], ...shiftFields(selected), ...tagFields(selected)],
+              { lane: missingCategory ? '' : r.lane || categories[0], tag: r.tag },
               (values) => {
                 // The draft may no longer have a suggested tag or split shift.
                 if (r.tag && !inputs.tag) values.tag = '';
@@ -297,6 +335,10 @@ export function mount(root, ctx) {
               },
               'Add to draft',
             );
+            const review = proposalReview(r,selected);
+            inputs.lane.closest('label').before(review);
+            if (missingCategory)
+              review.after(el('p',r.lane+' is no longer in the draft. Choose a replacement category.','hint'));
             bindShift(inputs, selected, r.shift);
           }),
           button('Decline', () =>
@@ -324,15 +366,8 @@ export function mount(root, ctx) {
       ['audience', 'Audience'],
       ['parentText', 'Parent title'],
       ['parentDetails', 'Parent details'],
-      ['hidden', 'Hidden', r => r.hidden ? 'Yes' : 'No'],
-      ['repeat', 'Repeat', r => {
-        const rule = r.recurrence;
-        if (!rule) return 'Does not repeat';
-        const days = rule.weekdays?.map(day => ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][day - 1]).join(', ');
-        const unit = rule.frequency === 'daily' ? 'day' : 'week';
-        return 'Every ' + rule.interval + ' ' + unit + (rule.interval > 1 ? 's' : '') +
-          (days ? ' on ' + days : '') + (rule.until ? ' until ' + rule.until : ' · ' + rule.count + ' occurrences');
-      }],
+      ['hidden', 'Hidden', r => r.hidden===undefined ? 'Not specified' : r.hidden ? 'Yes' : 'No'],
+      ['repeat', 'Repeat', repeatLabel],
       ['notes', 'Message to editors'],
       ['actions', 'Actions', controls],
     ]);
@@ -386,7 +421,9 @@ export function mount(root, ctx) {
       end: date,
       lane,
       audience: 'Staff',
-      hidden: !suggestion && !current.published,
+      // Ordinary staff receive published snapshots, never a published
+      // field. A missing year and a withheld one both start hidden.
+      hidden: editor ? !current.published : !ctx.data.years?.[year],
     };
     fields.push(['hidden', 'Keep hidden from general staff? Usually used for tentative planning.', 'checkbox']);
     const inputs = form(
@@ -676,23 +713,7 @@ export function mount(root, ctx) {
         button('Import planning year', () => importYear(year, current, save)),
         button('Category schedule', () => editSchedule(current, save)),
         button('Split shifts', () => editShifts(current, save)),
-        button('Edit categories', () =>
-          form(
-            'Categories',
-            [['lanes', 'One category per line', 'area', { rows: 10 }]],
-            { lanes: lanes.join('\n') },
-            (v) =>
-              save((y) => {
-                y.lanes = v.lanes
-                  .split('\n')
-                  .map((x) => x.trim())
-                  .filter(Boolean);
-                if (y.laneSchedule)
-                  y.laneSchedule = Object.fromEntries(Object.entries(y.laneSchedule).filter(([name]) => y.lanes.includes(name)));
-              }),
-            'Apply changes',
-          ),
-        ),
+        button('Edit categories', () => editCategories(current, save)),
       );
       board.render(
         'School terms',

@@ -202,7 +202,7 @@ const lord = {
       ], [
         'If you leave the form open past midnight, check the booking date before you save. Your draft keeps its original date.',
         'Class, activity and subject can appear on the public display. Keep personal details and private notes out of those fields.',
-        'Leave the stated number of periods free between bookings. For a one period buffer after P3, start at P5. An Admin can book P4 with a reason. Nobody can overlap a reservation.'
+        'Leave at least one period free between bookings on the same cart. Use the longer gap if the cart requires one. For a one period gap after P3, start at P5. Only an Admin who records a reason can shorten the gap. Nobody can overlap a reservation.'
       ]),
     chapter('amend', 'Change or cancel a booking', 'Borrower or Admin', 'LORD › Home › Manage Bookings',
       'Use the current booking status to decide what you can change.', [
@@ -276,7 +276,7 @@ const overlord = {
         'Choose Device type and check the thumbnail. Use the same type throughout a cart. If the type is unknown, choose Unspecified and verify the equipment before assigning a model.',
         'If the model is missing, choose Add new… under Device type. Enter the model name in New device type. Choose Upload thumbnail and select a JPEG, PNG or WebP image up to 5 MB.',
         'Check the preview before saving. The name and picture can appear on STARLORD. Show only the product. Leave out people, serial numbers, staff details and anything on a private screen.',
-        'Set Quantity from 1 to 200. Enter Turnaround periods from 0 to 4. New assets default to one period. The longest buffer in the cart applies.',
+        'Set Quantity from 1 to 200. Enter Turnaround periods from 1 to 4. The longest setting among available assets in the cart applies. New and amended bookings use at least one period, including on older carts saved with zero. Existing bookings stay in place.',
         'Check Available, choose Save changes and verify the asset in the LORD booking view.'
       ], [
         'For a temporary withdrawal, clear Available and save. The asset stays in Inventory.',

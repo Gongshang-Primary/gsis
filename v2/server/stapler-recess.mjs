@@ -1,4 +1,4 @@
-import {recessTeachingSlots,recessForms,recessFormKey,reviewRecessDay} from '../public/roster-rules.js';
+import {recessClassKeys,recessTeachingSlots,recessForms,recessFormKey,reviewRecessDay} from '../public/roster-rules.js';
 import {periods} from '../public/suite-roster-policy.js';
 import {Problem} from './classes.mjs';
 
@@ -23,10 +23,24 @@ export function appliedBreaks(day,plan,version) {
   const breaks=plan.lessons.filter(row=>row.recess).map(row=>({
     className:row.className,periods:periods(row.periods,false),defaultPeriods:periods(row.defaultPeriods,false),
   }));
-  // A custom class or a marker by itself cannot establish a form class.
-  const forms=recessForms({formClasses:day.formClasses,lessons:plan.lessons})
+  // Older uploads have no form catalogue. Freeze just the original dated
+  // class names before replacing the grid. A later draft cannot silently
+  // remove supervision by parking or deleting the last lesson of a form.
+  // Parse the stored names again on recovery, never trust arbitrary fields.
+  const original=day.appliedRecess
+    ? (day.appliedRecess.originalForms || []).map(className=>({className}))
+    : day.lessons;
+  const inferred=day.formClasses?.length ? [] : recessForms({lessons:original});
+  const formClasses=day.formClasses?.length ? day.formClasses : inferred;
+  // Lessons for custom classes are valid timetable entries. Only the
+  // original timetable can establish that such a label also names a form.
+  const custom=new Set((plan.customClasses || []).flatMap(className=>recessClassKeys({className})));
+  for (const form of formClasses) custom.delete(recessFormKey(form.className || form.name));
+  const forms=recessForms({formClasses,lessons:plan.lessons})
+    .filter(form=>!custom.has(form.key))
     .map(({name,level,suffix,venue})=>({name,level,suffix,venue}));
-  return {version,forms,breaks,...(day.baselineRecess ? {defaults:structuredClone(day.baselineRecess)} : {})};
+  return {version,forms,breaks,...(inferred.length ? {originalForms:inferred.map(f=>f.name)} : {}),
+    ...(day.baselineRecess ? {defaults:structuredClone(day.baselineRecess)} : {})};
 }
 
 export function checkBreaks(day,starts) {

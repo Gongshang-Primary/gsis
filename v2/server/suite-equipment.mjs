@@ -1,5 +1,5 @@
 import { deviceTypes, inventoryDevice } from '../public/lord-devices.js';
-import { periodMinutes } from '../public/lord-schedule.js';
+import { locksStock, periodMinutes } from '../public/lord-schedule.js';
 import { validatedJpeg } from './lord-outbox.mjs';
 import { publicLabel } from './lord-operations.mjs';
 import { applyBooking } from './lord-booking.mjs';
@@ -11,9 +11,6 @@ const count = (input, max = 200, min = 1) => {
   return n;
 };
 const active = (b) => ['Booked', 'Collected'].includes(b.status);
-const locksStock = (b, item) =>
-  (active(b) || b.unverifiedClosure || b.unverifiedReturn) &&
-  (b.items.some(i => i.id === item.id) || (item.cart && b.name === item.cart));
 const uid = () => crypto.randomUUID();
 const thumbnailPrefix = 'data:image/jpeg;base64,';
 const reserved = [...deviceTypes, 'Unspecified', 'Device', 'Add new'];
@@ -69,7 +66,7 @@ export function apply(cmd, data, user, app) {
       enabled: cmd.enabled === true,
       deviceType: cmd.deviceType ?? original?.deviceType ?? inventoryDevice(cmd.cart, cmd.name),
       buffer: cmd.bufferPeriods === undefined ? count(cmd.buffer, 120, 0)
-        : count(cmd.bufferPeriods, 4, 0) * periodMinutes,
+        : count(cmd.bufferPeriods, 4, 1) * periodMinutes,
     };
     const custom = data.customDevices || [];
     if (Object.hasOwn(cmd, 'thumbnail')) {

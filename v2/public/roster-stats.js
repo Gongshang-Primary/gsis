@@ -1,6 +1,7 @@
 import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, today, daysBetween } from './suite-calendar-ui.js';
 import { periods, publishedCounts } from './suite-roster-policy.js';
+import { historyReview } from './roster-history-review.js';
 
 const measures = [['absent', 'Known timetable periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
 const absenceDays = daily => ['absentDays',daily ? 'Teachers absent on timetable' : 'Timetable absence days'];
@@ -397,10 +398,11 @@ export function statistics(ui, ctx, date, state) {
   }
   const startField = label('From',start);
   const clearFilters = button('Clear filters',draw);
+  const compare = ctx.user?.role==='admin' && button('Compare Classic',()=>historyReview(ctx,compare,summariseRange));
   ui.tools.style.alignItems = 'end';
   ui.tools.replaceChildren(startField,label('To',end),group,metric,back,next,mode,
     button('This week',()=>range(monday,date)),button('Year to date',()=>range(date.slice(0,4)+'-01-01',date)),
-    presets);
+    presets,...(compare ? [compare] : []));
   const hint = el('p','','hint'), results = el('div'), pager = el('div',null,'toolbar');
   const evidence = el('details'), heading = el('summary'), notes = el('p');
   evidence.append(heading,notes);

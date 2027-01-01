@@ -54,6 +54,51 @@ test('Latest publication supplies closed rooms automatically, keeps rules, close
   assert.throws(()=>save(admin,current),/Deploy/);
 });
 
+test('Restoring a retired Deploy room keeps its cancelled history separate and other bookings available',t=>{
+  const {state,save,publish}=fixture(t);
+  const setup=state();
+  for (const r of setup.data.rooms) r.enabled=true;
+  save(admin,setup);
+  const draft=state(staff);
+  draft.data.bookings.push(request(lab.id));
+  save(staff,draft);
+  const cancelled=state(staff);
+  cancelled.data.bookings[0].status='Cancelled';
+  save(staff,cancelled);
+  publish([hall]);
+  const remove=state();
+  remove.data.rooms=remove.data.rooms.filter(r=>r.id!==lab.id);
+  save(admin,remove);
+  const history=state().data.bookings[0];
+  assert.equal(history.roomLabel,'B1-01 · Laboratory');
+
+  const restored={...lab,name:'Science room'};
+  publish([hall,restored]);
+  const another=state(staff);
+  another.data.bookings.push(request(hall.id));
+  save(staff,another);
+  const reopen=state();
+  assert.equal(reopen.data.rooms.find(r=>r.id===lab.id).enabled,false);
+  reopen.data.rooms.find(r=>r.id===lab.id).enabled=true;
+  save(admin,reopen);
+  const fresh=state(staff);
+  fresh.data.bookings.push(request(lab.id));
+  save(staff,fresh);
+  const current=state();
+  assert.deepEqual(current.data.bookings[0],history);
+  assert.equal(current.data.bookings[2].roomLabel,undefined);
+  for (const change of [{roomLabel:'Rewritten'}, {status:'Confirmed'}, {room:hall.id}]) {
+    const tampered=state();
+    Object.assign(tampered.data.bookings[0],change);
+    assert.throws(()=>save(admin,tampered),/reused/);
+  }
+  publish([hall,{...restored,id:crypto.randomUUID()}]);
+  assert.deepEqual(state().data.bookings[0],history);
+  publish([hall]);
+  save(admin,state());
+  assert.deepEqual(state().data.bookings[0],history);
+});
+
 test('Legacy manual copies keep their links and bookings by unit',()=>{
   const id = crypto.randomUUID();
   const data = register({rooms:[{...lab,id,unit:' b1-01 ',enabled:true},{...hall,link:id}],bookings:[request(id)]},[lab,hall]);

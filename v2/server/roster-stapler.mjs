@@ -1,4 +1,4 @@
-import {recessFormKey} from '../public/roster-rules.js';
+import {recessClassKeys,recessForms,recessFormKey} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
@@ -6,7 +6,7 @@ import {placementIssue} from '../public/stapler-placement.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
 import {changeClass,validClasses} from '../public/stapler-classes.js';
-import {classKeys,classNames,validMembership} from '../public/roster-membership.js';
+import {plannerClassNames as classNames,validMembership} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
@@ -136,7 +136,7 @@ function validated(date,staff,rows) {
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
     check(validMembership(r),'Check class membership. Use distinct classes, at most one group and one class per recess.');
-    const groups=classKeys(r).map(recessFormKey),group=groups[0];
+    const groups=recessClassKeys(r),group=groups[0];
     const {coverFor}=r;
     if (coverFor!==undefined)
       check(!r.mat && !r.recess && Array.isArray(coverFor) && coverFor.length===r.teachers.length &&
@@ -234,6 +234,12 @@ function lifecycle(sql,user,body,now,data) {
     checkUser(user,destination);
     const dest=noticeRoster(sql,destination,destination);
     guard(destination,dest);
+    // Persist the expiry shown in access() before the new draft arrives.
+    // Reinstating a sponsor must never grant access to the moved plan.
+    sql.exec(`UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=?
+      WHERE day=? AND status IN ('pending','approved')
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=stapler_requests.sponsor)`,
+      now,user.email,destination,JSON.stringify(sponsors(sql,dest,destination)));
     check(destination!==date && !current(sql,destination).history.length &&
       !dest.days?.[destination]?.lessons?.some(row=>row.suspended) &&
       !first(sql,"SELECT 1 FROM stapler_requests WHERE day=? AND status IN ('pending','approved')",destination),
@@ -559,6 +565,17 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         // Store the explicitly chosen starting plan as a visible version.
         // Never store an operational comparison, source date or timetable link.
         initial={...plan,lessons:body.blank ? [] : body.copyLessons ? seedBreaks(day,plan.lessons) : plan.lessons};
+        if (body.copyLessons && day.formClasses?.length) {
+          // Keep the dated rows even after the final lesson or recess is removed.
+          // Prefer the spelling already present on a lesson over a form alias.
+          const labels=new Map();
+          for (const label of plan.lessons.flatMap(classNames)) labels.set(recessFormKey(label),label);
+          const catalogue=recessForms({formClasses:day.formClasses}).map(form=>labels.get(form.key) || form.name);
+          if (catalogue.length) {
+            check(validClasses(catalogue,1000),'Check the form class names before copying.');
+            initial.emptyClasses=catalogue;
+          }
+        }
         validated(date,initial.staff,initial.lessons);
         const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
         save(sql,date,0,user.email,now,kind,null,initial);

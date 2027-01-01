@@ -22,12 +22,14 @@ const admin={role:'admin',email:'example.admin@gsps.edu.sg'};
 const tool=fileURLToPath(new URL('../scripts/roster-recovery.mjs',import.meta.url));
 const marker='NEVER_PRINT_THIS_RECORD';
 
-function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
+function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false) {
   const dir=mkdtempSync(join(tmpdir(),'roster-recovery-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const original=join(dir,'source.sqlite'), copy=join(dir,'backup.sqlite'), witness=join(dir,'manifest.json');
   const db=new DatabaseSync(original);
   try {
+    // Commit the entire synthetic school once before sealing its closed file.
+    db.exec('BEGIN');
     const sql={exec(query,...args) {
       const rows=db.prepare(query).all(...args);
       rows.toArray=()=>rows.slice();
@@ -39,6 +41,7 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
     const day=emptyDay(date);
     day.staff=['First','Second'].map((name,i)=>({id:'t'+i,name,group:'EO',quota:'5',available:'1-12'}));
     day.lessons=[{id:'l1',className:'4A',subject:'Art',venue:'Hall',teachers:['t0'],periods:'1-2'}];
+    if (parkForm) day.lessons.push({...day.lessons[0],id:'l2',teachers:['t1'],className:'4B'});
     day.absences=[{id:'a1',staff:'t0',periods:'1',note:marker}];
     const reports=Array.from({length:count},(_,i)=>({
       id:crypto.randomUUID(),date,email:'teacher'+i+'@gsps.edu.sg',by:admin.email,periods:[1],start:'',end:'',
@@ -50,10 +53,12 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
     const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
     const opened=action('acquire',{version:0,copyLessons:true});
     const {token}=opened;
+    if (parkForm) opened.lessons[1].pit=true;
     action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0],opened.staff)]});
     action('confirm',{version:1,token});
     data=applyStapler(sql,data,admin,{date,version:2,revision:0,token},0,now);
     const applied=data.days[date];
+    if (parkForm) assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
     applied.assignments=[{demandId:schedule(applied).demands[0].id,staffId:'t1',origin:'manual'}];
     data.runs.push({id:crypto.randomUUID(),date,at:new Date(now).toISOString(),selections:[]});
     for (const day of [date,other]) {
@@ -81,6 +86,7 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
     db.exec("CREATE TABLE roster_slots(slot INTEGER PRIMARY KEY, target TEXT, outcome TEXT);"+
       "INSERT INTO roster_slots VALUES (100,'2099-01-05','saved')");
     modify(db,sql);
+    db.exec('COMMIT');
   } finally {
     db.close();
   }
@@ -124,6 +130,18 @@ for (const [name,cards] of [
   writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
   const result=await runRecovery(['rehearse',f.copy,f.witness]);
   assert.equal(result.restore.appliedDays,1);
+});
+
+test('Recovery preserves forms from an earlier upload and detects missing applied supervision',async t=>{
+  for (const damaged of [false,true]) {
+    const f=fixture(t,2,db=>{
+      if (damaged) db.exec("UPDATE suite_roster_data SET content=json_remove(content,'$.appliedRecess.forms[1]') WHERE part='day/2099-01-05'");
+    },undefined,true);
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (damaged) await assert.rejects(run,/Roster recovery stopped at baseline and STAPLER/);
+    else assert.equal((await run).restore.appliedDays,1);
+  }
 });
 
 for (const [name,index,path,value] of [
@@ -249,6 +267,59 @@ for (const [name,query,step] of [
   const before=readFileSync(f.copy);
   await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),new RegExp('Roster recovery stopped at '+step));
   assert.deepEqual(readFileSync(f.copy),before);
+});
+
+test('Rehearse private peer replies without revealing their contents or requiring them in earlier backups',async t=>{
+  for (const status of ['legacy','declined','pending','orphan','empty','oversize']) {
+    const f=fixture(t,2,(db,sql)=>{
+      if (status==='legacy') return db.exec('DROP TABLE roster_peer_replies');
+      const id=crypto.randomUUID();
+      const reply=status==='empty' ? ' ' : status==='oversize' ? 'x'.repeat(2001) : marker;
+      sql.exec('INSERT INTO roster_peer_replies VALUES(?,?)',id,reply);
+      if (status==='orphan') return;
+      const request={id,date,status:status==='pending'?'pending':'declined',fromEmail:admin.email,toEmail:'recipient@gsps.edu.sg'};
+      sql.exec("UPDATE suite_roster_data SET content=json_set(content,'$.other.exchange',json(?)) WHERE part='index'",
+        JSON.stringify({requests:[request],notes:[]}));
+    });
+    const manifest=await runRecovery(['inspect',f.original]);
+    assert.equal(manifest.tables.roster_peer_replies?.count,status==='legacy'?undefined:1);
+    writeFileSync(f.witness,JSON.stringify(manifest));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (status==='legacy' || status==='declined') {
+      const result=await run;
+      assert.equal(result.restore.currentRoundTrip,true);
+      assert.doesNotMatch(JSON.stringify([manifest,result]),/NEVER_PRINT_THIS_RECORD|@gsps/);
+    } else await assert.rejects(run,/stopped at private peer replies/);
+  }
+});
+
+test('Personal links must use aliases in their own publication and preserve private absence periods',async t=>{
+  for (const variant of ['legacy','linked','no lessons','wrong grid','unknown teacher','duplicate email','duplicate period','bad period','extra fields']) {
+    const f=fixture(t,2,(db,sql)=>{
+      if (variant==='legacy') return db.exec('DROP TABLE roster_personal_links');
+      const [{publication}]=sql.exec('SELECT publication FROM roster_public_timetables WHERE date=?',date);
+      const link={alias:'T20990105_1',baseline:'T20990105_1',absent:[0,16,39]};
+      if (variant==='no lessons') { delete link.alias; delete link.baseline; }
+      if (variant==='wrong grid') link.baseline='T20990106_1';
+      if (variant==='unknown teacher') link.alias='T20990105_9';
+      if (variant==='duplicate period') link.absent=[1,1];
+      if (variant==='bad period') link.absent=[40];
+      if (variant==='extra fields') link.note=marker;
+      const add=(staff,detail)=>sql.exec('INSERT INTO roster_personal_links VALUES(?,?,?,?)',
+        publication,staff,'first@gsps.edu.sg',JSON.stringify(detail));
+      add('t0',link);
+      if (variant==='duplicate email') add('t1',{absent:[]});
+    });
+    const manifest=await runRecovery(['inspect',f.original]);
+    writeFileSync(f.witness,JSON.stringify(manifest));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (['legacy','linked','no lessons'].includes(variant)) {
+      assert.equal(manifest.tables.roster_personal_links?.count,variant==='legacy'?undefined:1);
+      const result=await run;
+      assert.equal(result.restore.currentRoundTrip,true);
+      assert.doesNotMatch(JSON.stringify([manifest,result]),/NEVER_PRINT_THIS_RECORD|@gsps|T20990105/);
+    } else await assert.rejects(run,/stopped at publications/);
+  }
 });
 
 function dailyReceipt(sql,status='claimed') {

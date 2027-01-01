@@ -1,6 +1,9 @@
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
+import { periods as lessonPeriods } from './suite-roster-policy.js';
+import { periodTime } from './roster-period-time.js';
+import { installTableScroll } from './table.js';
 
 export function instructionNote(row) {
   const note = el('div', row.instruction || '');
@@ -78,6 +81,42 @@ export function proposalPanel(host, ctx, date, { schedule, state, render } = {})
     section.append(item);
   }
   host.append(section);
+}
+
+function responseControls(row, date, save) {
+  if (row.status !== 'pending') return '';
+  const summary = [date, row.label, row.incoming ? row.from : row.to].join(' · ');
+  if (!row.incoming)
+    return row.mine ? button('Withdraw', () => confirmAction('Withdraw request?', summary, 'Withdraw',
+      () => save('withdraw', row.id, {}, 'Request withdrawn.'))) : '';
+  const accept = button('Accept', () => confirmAction('Accept request?',
+    summary + '. Duty officers can change cover before publication.', 'Accept',
+    () => save('accept', row.id, {}, 'Request accepted. Check My Relief Duties after publication.')), 'primary');
+  const decline = button('Decline', () => {
+    const dialog = modal('Decline request?');
+    const field = el('label', 'Reason for declining');
+    const input = el('textarea');
+    input.required = true;
+    input.maxLength = 2000;
+    input.rows = 3;
+    field.append(input);
+    dialog.add(el('strong', summary), field, el('p', row.unverifiedRequester
+      ? 'This older request has no verified sender account. Only you can see the reason.'
+      : 'Only you and the requesting teacher can see the reason.'));
+    dialog.submit('Decline', () => {
+      const reason = input.value.trim();
+      if (!reason) throw Error('Enter a reason for declining.');
+      return save('decline', row.id, { reason }, 'Request declined.');
+    });
+    dialog.show();
+  });
+  return actions(accept, decline);
+}
+
+function requestStatus(row) {
+  const status = el('div', row.status);
+  if (row.reason) status.append(instructionNote({ instruction: row.reason }));
+  return status;
 }
 
 export function lessonCover({ ui, ctx, date, state, render }) {
@@ -171,48 +210,14 @@ export function lessonCover({ ui, ctx, date, state, render }) {
     );
     dialog.show();
   }
-  function respond(row, action, label, message) {
-    const other = row.incoming ? row.from : row.to;
-    return button(
-      label,
-      () =>
-        confirmAction(
-          label + ' request?',
-          row.label +
-            ' · ' +
-            other +
-            (action === 'accept' ? '. Duty officers can change cover before publication.' : ''),
-          label,
-          () => save(action, row.id, {}, message),
-        ),
-      action === 'accept' ? 'primary' : '',
-    );
-  }
   if (state.requests) {
     if (!requests.length) ui.tools.append(el('p', 'No cover requests for this date.'));
     const table = ui.render('Cover requests', requests, [
       ['label', 'Lesson'],
       ['from', 'From'],
       ['to', 'To'],
-      ['status', 'Status'],
-      [
-        'actions',
-        'Action',
-        (row) => {
-          if (row.status !== 'pending') return '';
-          if (row.incoming)
-            return actions(
-              respond(
-                row,
-                'accept',
-                'Accept',
-                'Request accepted. Check My Relief Duties after publication.',
-              ),
-              respond(row, 'decline', 'Decline', 'Request declined.'),
-            );
-          return row.mine ? respond(row, 'withdraw', 'Withdraw', 'Request withdrawn.') : '';
-        },
-      ],
+      ['status', 'Status', requestStatus],
+      ['actions', 'Action', (row) => responseControls(row, date, save)],
     ]);
     focusIncomingRequest(table.records, state, date);
     return table;
@@ -231,4 +236,152 @@ export function lessonCover({ ui, ctx, date, state, render }) {
     ],
     ['instruction', 'Instructions', instructionNote],
   ]);
+}
+
+function dutyTime(period, starts) {
+  if (period > 16 && !starts?.[period]) return 'Time not recorded';
+  return periodTime(period, starts).join(' to ');
+}
+
+// Only the current visible publication for each date is eligible. No drafts,
+// superseded publications or other teachers' requests belong here.
+export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties }) {
+  const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length).sort();
+  const content = el('div', null, 'ops-page');
+  const periods = day => [...(ctx.waDuties?.[day]?.periods || [])].sort((a,b) => a.period - b.period);
+  const time = row => dutyTime(row.period, ctx.periodStarts);
+  const assigned = row => (row.assignedBy || 'Not recorded') + (row.combined ? ' · Combined' : '');
+  const sheet = button('View ' + date + ' as a table', () => {
+    sheet.replaceWith(button('All duties', () => render()));
+    personalDuties(date);
+    const rows = periods(date).map((row, id) => ({...row, id, time:time(row), assignedBy:assigned(row)}));
+    ui.render('My Relief Duties', rows, [
+      ['period','Period'], ['time','Time'], ['className','Class / TG'], ['subject','Subject'],
+      ['venue','Venue'], ['assignedBy','Assigned by'], ['instruction','Instructions',instructionNote],
+    ]);
+    ctx.status(rows.length + ' published periods · ' + date);
+  });
+  ui.tools.append(button('Request relief', request), sheet);
+  function section(title, empty, items) {
+    const host = el('section');
+    host.append(el('h3', title));
+    if (!items.length) host.append(el('p', empty, 'hint'));
+    content.append(host);
+    return host;
+  }
+  function duties(title, empty, days) {
+    const host = section(title, empty, days);
+    if (!days.length) return;
+    const wrap = el('div', null, 'table-scroll'), table = el('table', null, 'ops-record-table');
+    const heading = table.createTHead().insertRow();
+    for (const label of ['Date', 'Period and time', 'Class / TG / venue', 'Assigned by', 'Relief instructions'])
+      heading.append(el('th', label));
+    for (const day of days) {
+      const body = table.createTBody();
+      const rows = periods(day);
+      for (const [index, row] of rows.entries()) {
+        const tr = body.insertRow();
+        if (!index) {
+          const cell = tr.insertCell();
+          cell.rowSpan = rows.length;
+          cell.append(el('strong', day), el('br'));
+          personalDuties(day, cell);
+        }
+        tr.insertCell().append(el('strong', 'P' + row.period), el('br'), time(row));
+        tr.insertCell().textContent = [row.className, row.subject, row.venue].filter(Boolean).join(' · ');
+        tr.insertCell().textContent = assigned(row);
+        tr.insertCell().append(instructionNote(row));
+      }
+    }
+    wrap.append(table);
+    installTableScroll(wrap, table);
+    host.append(wrap);
+  }
+  duties('Today · ' + today, 'No relief duties assigned for today.', dates.filter(day => day === today));
+  duties('Upcoming', 'No published upcoming duties.', dates.filter(day => day > today));
+  duties('Past duties', 'No past duties.', dates.filter(day => day < today).reverse());
+  const records = Object.entries(ctx.exchange || {}).flatMap(([day, entry]) =>
+    (entry.requests || []).filter(r => r.incoming || r.mine).map(r => ({...r, date:day})));
+  records.sort((a,b) => Number(b.status === 'pending') - Number(a.status === 'pending') ||
+    (a.status === 'pending' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
+  function requests(title, empty, rows) {
+    const host = section(title, empty, rows);
+    for (const row of rows) {
+      const item = el('article');
+      item.append(el('strong', row.incoming ? row.from : row.to), ' · ' + row.date + ' · ' + row.label,
+        requestStatus(row), responseControls(row, row.date, async (action,id,values,message) => {
+          if (!item.isConnected) throw Error('Open the request again.');
+          await ctx.save({ lessonAction:{ date:row.date, action, id, ...values } });
+          if (!item.isConnected) return;
+          render();
+          ctx.status(message);
+        }));
+      host.append(item);
+    }
+  }
+  requests('Colleagues’ relief requests', 'No colleague requests.', records.filter(r => r.incoming));
+  requests('Requests you sent', 'No requests sent.', records.filter(r => r.mine));
+  ui.showContent(content);
+  if (ctx.teacherPattern) personalTimetable(content, ctx, today);
+  ctx.status(dates.length + ' dates with published duties · ' +
+    records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
+}
+
+function personalTimetable(content, ctx, today) {
+  const host = el('section'), body = el('div');
+  const revision = ctx.revision;
+  host.append(el('h3', 'Your timetable · ' + today), body);
+  content.prepend(host);
+  async function load() {
+    body.replaceChildren(el('p','Loading today’s published timetable…','hint'));
+    try {
+      const {day, publication} = await ctx.teacherPattern(today, undefined, 'mine');
+      if (!host.isConnected) return;
+      const duty = ctx.waDuties?.[today];
+      if (!day || day.date !== today)
+        return body.replaceChildren(el('p','No published timetable is linked to your account for today.','hint'));
+      if (ctx.revision !== revision || (duty && publication !== duty.publication))
+        return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
+      const wrap = el('div', null, 'table-scroll'), table = el('table', null, 'ops-record-table');
+      const header = table.createTHead().insertRow();
+      header.append(el('th', 'Period'));
+      const grid = table.createTBody();
+      function row(label) {
+        const tr = grid.insertRow();
+        tr.append(el('th',label));
+        return tr;
+      }
+      const baseline = day.baseline && row('Baseline');
+      const published = row('Published');
+      const relief = row('Relief');
+      const label = item => [item.suspended && 'Suspended',item.groupOnly && 'TG',item.className,
+        item.subject,item.venue,item.combined && 'Combined'].filter(Boolean).join(' · ');
+      function lessons(list) {
+        const slots = new Map();
+        for (const lesson of list || []) for (const n of lessonPeriods(lesson.periods)) {
+          if (!slots.has(n)) slots.set(n, []);
+          slots.get(n).push(label(lesson));
+        }
+        return slots;
+      }
+      const original = lessons(day.baseline), current = lessons(day.lessons);
+      const last = Math.max(16,...day.absent,...original.keys(),...current.keys(),...(duty?.periods || []).map(r=>r.period));
+      for (let n=0; n<=last; n++) {
+        const cell = el('th','P' + n);
+        cell.style.minWidth = '120px';
+        cell.append(el('br'),el('small',dutyTime(n,ctx.periodStarts)));
+        header.append(cell);
+        if (baseline) baseline.insertCell().textContent = original.get(n)?.join(' / ') || '';
+        published.insertCell().textContent = day.absent.includes(n) ? 'Absent' : current.get(n)?.join(' / ') || '';
+        relief.insertCell().textContent = (duty?.periods || []).filter(r=>r.period===n).map(label).join(' / ');
+      }
+      wrap.append(table);
+      body.replaceChildren(wrap);
+      installTableScroll(wrap,table);
+    } catch {
+      if (host.isConnected) body.replaceChildren(el('p','Today’s timetable could not load.','hint'),
+        button('Retry timetable', load));
+    }
+  }
+  load();
 }

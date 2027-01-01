@@ -1,5 +1,5 @@
 import { deviceTypes, deviceImage } from './lord-devices.js';
-import { bufferPeriods, periodRange, watchClock } from './lord-schedule.js';
+import { equipmentBufferPeriods, locksStock, periodRange, watchClock } from './lord-schedule.js';
 import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
@@ -51,23 +51,26 @@ function inventoryChecks(fields, row, ctx) {
   new MutationObserver(() => {
     if (error.textContent) error.scrollIntoView({block:'center'});
   }).observe(error, {childList:true});
-  const pending = (ctx.data.bookings || []).filter(awaitingCheck);
-  if (!pending.length) return;
+  const bookings = ctx.data.bookings || [];
+  if (!bookings.length) return;
   const guidance = el('p', null, 'error');
   guidance.setAttribute('role','status');
   fields.cart.closest('label').after(guidance);
   const message = ctx.user.role === 'admin'
     ? 'Open Dashboard › Action required. Check all items in person, then choose Resolve issue.'
     : 'Contact an OVERLORD administrator to verify the return.';
-  const locked = cart => pending.some(b => (row.id && b.items.some(item => item.id === row.id)) ||
-    (cart && b.name === cart));
-  const originalLocked = locked(row.cart);
+  // A future reservation can coexist with an earlier unverified return.
+  const checks = bookings.filter(awaitingCheck);
+  const lock = item => checks.find(b => locksStock(b, item)) || bookings.find(b => locksStock(b, item));
+  const original = lock(row);
   const remove = editor.querySelector('button.danger');
-  if (remove) remove.disabled = originalLocked;
+  if (remove) remove.disabled = !!original;
   function checkCart() {
-    const blocked = originalLocked || locked(fields.cart.value.trim());
-    guidance.textContent = blocked ? 'Awaiting physical check. ' + message : '';
-    editor.querySelector('button.primary').disabled = blocked;
+    const blocked = original || lock({cart: fields.cart.value.trim()});
+    guidance.textContent = !blocked ? '' : awaitingCheck(blocked) ? 'Awaiting physical check. ' + message :
+      blocked.status === 'Collected' ? 'This equipment has been collected. Record the return before editing.' :
+      'This equipment has an open reservation. Check Bookings before editing.';
+    editor.querySelector('button.primary').disabled = !!blocked;
   }
   fields.cart.addEventListener('input', checkCart);
   checkCart();
@@ -241,10 +244,10 @@ export function mount(root, ctx) {
         ['deviceType', 'Device type', [['', 'Unspecified'], ...types, ['__new__', 'Add new…']]],
         ['location', 'Collection point'],
         ['capacity', 'Quantity', 'number', { min: 1, max: 200 }],
-        ['bufferPeriods', 'Turnaround periods', 'number', { min: 0, max: 4, required: true }],
+        ['bufferPeriods', 'Turnaround periods', 'number', { min: 1, max: 4, required: true }],
         ['enabled', 'Available', 'checkbox'],
       ],
-      { capacity: 1, enabled: true, ...row, bufferPeriods: row.id ? bufferPeriods(row) : 1 },
+      { capacity: 1, enabled: true, ...row, bufferPeriods: equipmentBufferPeriods(row) },
       async v => {
         if (v.deviceType === '__new__') {
           v.deviceType = name.value.trim();
@@ -444,7 +447,7 @@ export function mount(root, ctx) {
         ['location', 'Collection point'],
         ['capacity', 'Quantity'],
         ['deviceType', 'Device type', null, i => i.deviceType || 'Unspecified'],
-        ['bufferPeriods', 'Buffer (periods)', null, bufferPeriods],
+        ['bufferPeriods', 'Buffer (periods)', null, equipmentBufferPeriods],
         ['enabled', 'Available', null, (r) => (r.enabled ? 'Yes' : 'No')],
         ...(!lord && manager ? [['actions', '', (r) => button('Edit', () => edit(r))]] : []),
       ]);

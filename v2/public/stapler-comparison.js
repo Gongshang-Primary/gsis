@@ -1,4 +1,4 @@
-import {classNames,membership} from './roster-membership.js';
+import {plannerClassNames as classNames,membership} from './roster-membership.js';
 import {periods} from './suite-roster-policy.js';
 
 // Compare individual occupied periods. A split block, new row ID or a

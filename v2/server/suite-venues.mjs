@@ -157,8 +157,10 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
       if (room && !prior.roomLabel) continue;
     }
     if (prior?.roomLabel || !room) {
-      // A retired venue remains only as a label on immutable history.
-      check(!room && prior && !active(prior) && same(b, prior), 'A referenced venue cannot be removed or reused.');
+      // Deploy can restore an ID before this save. Keep its retired history
+      // immutable and reject an attempt to create that ID in Venues itself.
+      check((!room || priorRooms.has(b.room)) && prior && !active(prior) && same(b, prior),
+        'A referenced venue cannot be removed or reused.');
       if (!prior.roomLabel) {
         const source = priorRooms.get(prior.room);
         check(source, 'Missing historical venue.');

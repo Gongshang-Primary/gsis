@@ -637,6 +637,14 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
       'Editing this date requires the on duty SMC or an administrator.',
     );
+    // Date-specific activations close at midnight in Singapore. Keep
+    // unrelated corrections available, including on historical rosters.
+    if (date < new Date(Date.now()+28800000).toISOString().slice(0,10)) {
+      const active=rows=>(rows || []).filter(p=>p.group==='Daily ad hoc')
+        .map(p=>[p.id,p.name,p.available]).sort(([a],[b])=>a.localeCompare(b));
+      requireThat(same(active(prior[date]?.staff),active(day.staff)),
+        'Ad hoc entries on a past date are read only.');
+    }
     if (user.role !== 'admin') {
       for (const key of ['formClasses','verified','schoolDay'])
         requireThat(same(day[key],prior[date]?.[key]),'Reload the verified school timetable before editing duties.');

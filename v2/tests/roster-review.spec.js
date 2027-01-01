@@ -199,3 +199,36 @@ test('a second publication review distinguishes the original receipt from an uns
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
 });
+
+test('dated review saves just the private note and opens Assign Relief for the reviewed date without publishing',async({page})=>{
+  const f=await harness(page);
+  try {
+    await page.goto(opener+'#absencesByDate');
+    const button=(name)=>page.getByRole('button',{name,exact:true});
+    const menu=page.locator('summary[aria-label^="Actions for"]');
+    await menu.click();
+    await button('Edit general note').click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByLabel('General note for this absence').fill('Private duty information');
+    await button('Save general note').click();
+    await expect(dialog).toHaveCount(0);
+    const reports=f.read().absenceCalendar;
+    expect(reports.find(r=>r.date===first).generalNote).toBe('Private duty information');
+    expect(reports.find(r=>r.date===second).generalNote).toBeUndefined();
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','report']);
+    await menu.click();
+    await button('Review timetable relief').click();
+    await expect(dialog).toContainText('Private duty information');
+    await button('Confirm relief periods').click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('tab',{name:'Relief Assignments'}).click();
+    await expect(page.locator('.roster-summary')).toContainText('2 unassigned');
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await expect(page.locator('tbody')).not.toContainText('Private duty information');
+    await page.getByRole('link',{name:'Assign Relief',exact:true}).click();
+    await expect(button('Publish')).toBeVisible();
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','report','save','state']);
+    expect(f.read().published).toEqual({});
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});

@@ -1,7 +1,7 @@
 import {inspectNativeSetup,nativeScope,reviewNativeSetup} from './stapler-native-setup.js';
 import {readClassicWorkbook,mergeWorkbook} from './stapler-workbook.js';
 import {validClasses} from './stapler-classes.js';
-import {classNames} from './roster-membership.js';
+import {plannerClassNames as classNames} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { recoveryPlan, restorePlan } from './roster-stapler-native.js';
 import { classicMarkerIssue, classicPlan, restoreClassic } from './roster-stapler-classic.js';
@@ -220,6 +220,8 @@ export function interchange(tools,options) {
           const source=nativeScope(setup,options,mode);
           const restore=classic ? restoreClassic : restorePlan;
           const candidate=restore(payload,{...source,workbook,separateCards});
+          if ([...(candidate.customClasses || []),...(candidate.emptyClasses || [])].some(name=>/[;/]/.test(name)))
+            throw Error('Rename the single class containing a slash or semicolon in Plan classes before transferring this backup.');
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
           const incomingNames=new Set(candidate.lessons.flatMap(classNames));
           if (!candidate.lessons.length) {

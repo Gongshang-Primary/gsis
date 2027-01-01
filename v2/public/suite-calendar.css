@@ -839,3 +839,33 @@ dialog:has(.cal-schedule) .buttons {
   .cal-venue-field, .cal-venue-options > input, .cal-venue-options > button:first-of-type { grid-column: 1 / -1; }
   .cal-editor .cal-venue-field > label:has(input) { grid-column: 1; }
 }
+
+/* Long submission notes and category names must wrap inside the review. */
+dialog:has(.cal-proposal-review, .cal-category-removal) form {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+dialog:has(.cal-category-removal) textarea {
+  font: inherit;
+  width: 100%;
+  resize: vertical;
+}
+.cal-proposal-review, .cal-category-removal {
+  margin: 0;
+  border-left: 3px solid #176497;
+  padding: 10px 12px;
+  background: #f0f5f9;
+}
+.cal-category-removal { border-color: #a45a00; background: #fff6e5; }
+.cal-category-removal input { flex: none; }
+.cal-proposal-review {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  gap: 6px 10px;
+}
+.cal-proposal-review dt { font-weight: 600; }
+.cal-proposal-review dd { margin: 0; white-space: pre-wrap; }
+@media (max-width: 440px) {
+  .cal-proposal-review { display: block; }
+  .cal-proposal-review dd + dt { margin-top: 6px; }
+}

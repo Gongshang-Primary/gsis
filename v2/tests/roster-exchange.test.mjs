@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { emptyDay, display } from '../public/suite-roster-policy.js';
-import { dispatch } from '../server/wa.mjs';
+import { dispatch, whatsapp } from '../server/wa.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
-import { instructions, exchangeCurrent } from '../server/roster-exchange.mjs';
+import { instructions, exchangeCurrent, exchangeView } from '../server/roster-exchange.mjs';
 const date = '2098-01-06';
 const user = (id) => ({ email: id + '@gsps.edu.sg', role: id === 'admin' ? 'admin' : 'user' });
 function setup(t) {
@@ -172,6 +172,7 @@ test('Only the recipient may agree. Each period becomes peer cover. Instructions
     published: { [date]: rows },
     archive: [{ id: crypto.randomUUID(), date, rows, at: new Date().toISOString() }],
   });
+  assert.equal(state('b').waDuties[date].periods[0].assignedBy, 'Peer arrangement');
   assert.equal(state('b').waDuties[date].periods[0].instruction, 'A · Read page 40');
   assert.doesNotMatch(JSON.stringify(state('c')), /Private reason|Read page 40/);
   assert.equal((await send()).filter((m) => JSON.stringify(m).includes('Read page 40')).length, 1);
@@ -218,4 +219,129 @@ test('An agreement replaces an automatic draft but cannot displace manual cover'
   assert.ok(
     readRoster(sql).days[date].assignments.every((a) => a.staffId === 'b' && a.origin === 'peer'),
   );
+});
+
+test('Decline requires a bounded reason. Only the two original linked accounts can read it.', async t => {
+  const {sql, state, act, send} = setup(t);
+  const [{id}] = act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const reason = 'Prior commitment <b>private</b>';
+  const data = readRoster(sql);
+  data.onDuty = {[date]:[user('c').email]};
+  writeRoster(sql,data);
+  for (const invalid of [undefined, 1, '', '   ', 'x'.repeat(2001)])
+    assert.throws(() => act('b','decline',{id,reason:invalid}),/reason for declining/);
+  for (const actor of ['c','a','admin']) assert.throws(() => act(actor,'decline',{id,reason}),/not yours|school account/);
+  assert.equal(state('a').exchange[date].requests[0].status,'pending');
+  const saved = act('b','decline',{id,reason:'  '+reason+'  '});
+  assert.equal(saved.exchange[date].requests[0].reason,reason);
+  assert.throws(() => act('b','decline',{id,reason:'changed'}),/expired/);
+  for (const actor of ['a','b']) assert.equal(state(actor).exchange[date].requests[0].reason,reason);
+  for (const actor of ['c','admin']) {
+    const result = state(actor);
+    assert.equal(result.exchange[date].requests[0].status,'declined');
+    assert.doesNotMatch(JSON.stringify(result),/Prior commitment/);
+  }
+  assert.equal(readRoster(sql).days[date].peerReservations,undefined);
+  assert.deepEqual(await send(),[]);
+  for (const table of ['suite_history','roster_edits','roster_logs','wa_jobs','suite_roster_data'])
+    assert.doesNotMatch(JSON.stringify(sql.exec('SELECT * FROM '+table)),/Prior commitment/);
+  for (const person of ['a','b']) {
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff=?",user('new'+person).email,person);
+    assert.equal(state('new'+person).exchange[date]?.requests?.length || 0,0);
+    assert.doesNotMatch(JSON.stringify(state(person)),/Prior commitment/);
+  }
+});
+
+test('Account changes expire a pending direct request, release the reservation and cancel dispatch', async t => {
+  const {sql,state,act,send} = setup(t);
+  const [{id}] = act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",user('new').email);
+  assert.equal(state('a').exchange[date].requests[0].status,'expired');
+  assert.equal(state('new').exchange[date],undefined);
+  assert.equal(state('admin').data.days[date].peerReservations,undefined);
+  assert.throws(()=>act('new','decline',{id,reason:'replacement'}),/expired/);
+  assert.deepEqual(await send(),[]);
+});
+
+test('Past request history is scoped without loading an old timetable or revealing unpublished duties',t=>{
+  const {sql,state,act}=setup(t);
+  const [{id}] = act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  act('b','decline',{id,reason:'Prior commitment'});
+  const data=readRoster(sql), old='2020-01-06';
+  const [request]=data.exchange.requests;
+  request.date=old;
+  data.exchange.requests.push({...request,id:'expired',status:'pending'});
+  writeRoster(sql,data);
+  for (const actor of ['a','b']) {
+    const snapshot=state(actor);
+    assert.deepEqual(snapshot.exchange[old].requests.map(r=>[r.status,r.reason]),
+      [['declined','Prior commitment'],['expired',undefined]]);
+    assert.equal(snapshot.waDuties[old],undefined);
+    assert.equal(snapshot.data.days?.[old],undefined);
+  }
+  for (const actor of ['admin','c']) assert.equal(state(actor).exchange[old],undefined);
+  const review = day => exchangeView(data,[{id:'b',...user('b')}],user('b'),undefined,Date.now(),undefined,sql,day);
+  assert.deepEqual(review(date),{});
+  assert.equal(review(old)[old].requests[0].reason,'Prior commitment');
+});
+
+test('Personal duties use the verified assigning name at the published decision, never a later publisher or draft',t=>{
+  const {sql,state,save}=setup(t);
+  sql.exec('INSERT INTO contact_profiles VALUES (?,?)','operator',
+    JSON.stringify({directoryName:'Original operator',email:user('admin').email}));
+  const data=readRoster(sql), day=data.days[date];
+  day.assignments=display(day).map(({id})=>({demandId:id,staffId:'b',origin:'manual'}));
+  save('admin',data);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.directoryName','New publisher') WHERE staff='operator'");
+  const rows=display(day);
+  save('admin',{...data,visibility:{[date]:true},published:{[date]:rows},
+    archive:[{id:crypto.randomUUID(),date,rows,at:new Date().toISOString()}]});
+  const snapshot=state('b').waDuties[date];
+  assert.deepEqual(snapshot.periods.map(r=>r.assignedBy),['Original operator','Original operator']);
+  const next=readRoster(sql);
+  next.days[date].assignments[0].staffId='c';
+  save('admin',next);
+  assert.deepEqual(state('b').waDuties[date],snapshot);
+  assert.equal(state('c').waDuties[date],undefined);
+  assert.doesNotMatch(JSON.stringify(snapshot),/@|Private reason|New publisher/);
+});
+
+test('Earlier pending requests with no verified sender cannot disclose a new response reason',t=>{
+  const {sql,act,state}=setup(t);
+  const [{id}]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const data=readRoster(sql);
+  delete data.exchange.requests[0].fromEmail;
+  delete data.exchange.requests[0].toEmail;
+  writeRoster(sql,data);
+  assert.equal(state('b').exchange[date].requests[0].unverifiedRequester,true);
+  act('b','decline',{id,reason:'Restricted response'});
+  assert.equal(state('b').exchange[date].requests[0].reason,'Restricted response');
+  assert.equal(state('a').exchange[date].requests[0].status,'declined');
+  assert.doesNotMatch(JSON.stringify(state('a')),/Restricted response/);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",user('new').email);
+  assert.equal(state('new').exchange[date],undefined);
+});
+
+test('Combined SMC cover keeps its group label and acknowledgement bound to the current visible publication',async t=>{
+  const {sql,state,save}=setup(t);
+  const data=readRoster(sql), day=data.days[date];
+  day.lessons[0].groupOnly=true;
+  day.lessons.push({id:'base',periods:'2',subject:'English',className:'3B',teachers:['b']});
+  day.assignments=[{demandId:display(day)[0].id,staffId:'b',origin:'smc',charge:0,overrideReason:'Supervise together'}];
+  const rows=display(day);
+  const publication=crypto.randomUUID();
+  save('admin',{...data,visibility:{[date]:true},published:{[date]:rows},
+    archive:[{id:publication,date,rows,at:new Date().toISOString()}]});
+  const duty=()=>state('b').waDuties[date];
+  assert.deepEqual(duty().periods,[{period:2,className:'TG 1T',subject:'EL',venue:'',combined:true}]);
+  assert.equal(duty().acknowledged,false);
+  const ack=(id,target=publication)=>whatsapp({sql,suite:{role:()=>user(id).role}},user(id),
+    {expectedActor:user(id).email,date,publication:target,operation:'ack'},()=>assert.fail('unexpected send'));
+  await assert.rejects(ack('c'),/Refresh/);
+  await assert.rejects(ack('b',crypto.randomUUID()),/Refresh/);
+  await ack('b');
+  assert.equal(duty().acknowledged,true);
+  save('admin',{...readRoster(sql),visibility:{[date]:false}});
+  assert.equal(duty(),undefined);
+  await assert.rejects(ack('b'),/Refresh/);
 });

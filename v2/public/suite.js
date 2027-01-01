@@ -201,9 +201,10 @@ async function start() {
     // Share only identical reads. A late date response cannot replace a
     // different day or downgrade the full editor to a partial document.
     ctx.cancelRosterOpen = () => { navigation++; };
-    ctx.openRoster = async reviewDate => {
+    ctx.refreshRoster = () => ctx.openRoster(undefined, true);
+    ctx.openRoster = async (reviewDate, force = false) => {
       const target = ++navigation;
-      if (!ctx.brief || (reviewDate && ctx.data.reviewDate===reviewDate)) return true;
+      if (!force && (!ctx.brief || (reviewDate && ctx.data.reviewDate===reviewDate))) return true;
       if (ctx.rosterSaving) { status('Wait for the current save.'); return false; }
       try {
         status('Loading timetable…');

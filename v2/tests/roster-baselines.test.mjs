@@ -7,6 +7,7 @@ import { startWeek } from '../public/roster-baselines.js';
 import { sourceWeeks } from '../server/roster-baselines.mjs';
 import { teacherPattern } from '../server/roster-public-timetable.mjs';
 import { stapler } from '../server/roster-stapler.mjs';
+import { recessForms,reviewRecessDay } from '../public/roster-rules.js';
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -245,6 +246,34 @@ test('A saved import preserves the whole form catalogue and explicit recess choi
     assert.deepEqual(day.assignments,[]);
     assert.equal(day.appliedRecess,undefined);
   }
+});
+
+function importedBreak(t,labels) {
+  const {save,sql,original}=fixture(t);
+  const date='2099-01-05';
+  const {days,staffIds}=original.importBaseline;
+  const formClasses=['1A','1B','1C'].map(name=>({name,level:1}));
+  const recess={baseName:'Break',activations:[{id:'follow',from:date,to:date,
+    levels:[1],periodsByLevel:{},followLevels:[1]}]};
+  const lessons=[{...days[0].lessons[0],...labels}];
+  save({deployRevision:original.deployRevision,importBaseline:{date,week:'odd',
+    staffIds,lessons,formClasses,baselineRecess:{1:[1]}}},0);
+  return {day:readRoster(sql).days[date],recess,save,sql};
+}
+
+for (const separator of ['/',';',',']) test('Following recess checks both forms in a shared '+separator+' lesson and ignores TG punctuation',t=>{
+  const {day,recess,save,sql}=importedBreak(t,{className:'1A'+separator+'1B · TG/1C;1D,1E'});
+  assert.deepEqual(recessForms({lessons:day.lessons}).map(f=>f.name),['1A','1B']);
+  const review=reviewRecessDay(recess,day,['07:00','07:30','08:00']);
+  assert.deepEqual(review.issues.map(issue=>issue.split(' ')[0]),['1A','1B']);
+  assert.throws(()=>save({recess}),/1A.*P1.*1B.*P1/);
+  assert.deepEqual(readRoster(sql).days[day.date],day);
+});
+
+test('A teaching group alone cannot reserve a form during recess',t=>{
+  const {day,recess,save}=importedBreak(t,{className:'1A/1B;1C,1D',groupOnly:true});
+  assert.deepEqual(recessForms({lessons:day.lessons}),[]);
+  assert.equal(save({recess}).revision,2);
 });
 
 test('Baseline metadata rejects alias collisions, forged fields, malformed levels and ambiguous timing atomically',t=>{

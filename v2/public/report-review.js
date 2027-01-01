@@ -335,81 +335,136 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
   return {panel, reset, show};
 }
 
+// Compare the actor, dated access and the exact saved report before
+// preparing a new command. A pending receipt always retries its own body.
+function reportGuard(ctx,row) {
+  const {email,role}=ctx.user;
+  const revision=ctx.revision, before=JSON.stringify(row);
+  return ()=>revision===ctx.revision && email===ctx.user.email && role===ctx.user.role &&
+    ['admin','power','user'].includes(role) &&
+    (email===row.email || role==='admin' || role==='power' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
+    JSON.stringify(ctx.data.absenceCalendar?.find(r=>r.id===row.id))===before;
+}
+const staleReport='The report or timetable changed. Refresh before editing instructions.';
+
+function generalField(row) {
+  const general=el('textarea');
+  general.rows=3;
+  general.maxLength=1000;
+  general.value=row.generalNote || '';
+  const label=el('label','General note for this absence');
+  label.append(general);
+  return {general,label};
+}
+
+function noteOnly(dialog,panel,ctx,row,command,refresh,unchanged) {
+  const {general,label}=generalField(row);
+  panel.append(label,el('p','For duty review only. Saving does not change lesson instructions, cover or arrangements. Leave blank to clear the note.','hint'));
+  dialog.submit('Save general note',async()=>{
+    panel.inert=true;
+    try {
+      if (command.pending()) await command.retry();
+      else {
+        if (!unchanged()) throw Error(staleReport);
+        await command.save({id:row.id,generalNote:general.value.trim()});
+      }
+    } finally {
+      panel.inert=command.pending();
+      dialog.actions.lastElementChild.textContent=command.pending()?'Retry same note':'Save general note';
+    }
+    refresh();
+    ctx.status('General note saved.');
+  });
+}
+
+export function editGeneralNote(ctx,row,command,refresh) {
+  const unchanged=reportGuard(ctx,row);
+  if (!unchanged()) return ctx.status(staleReport);
+  const dialog=modal('Edit general note');
+  const panel=el('div',null,'report-review');
+  dialog.add(el('strong',row.email+' · '+row.date),panel);
+  noteOnly(dialog,panel,ctx,row,command,refresh,unchanged);
+  dialog.show();
+}
+
 // Edit a single saved report. Only the server may carry forward a proposal.
 // After confirmation the separate Lesson cover workflow owns the instructions.
 export async function editReportInstructions(ctx, row, starts, command, refresh) {
   const dialog = modal('Edit relief instructions', true);
-  const revision = ctx.revision;
   const {id, date, email, periods} = row;
-  const panel = el('div', 'Checking the current timetable…', 'report-review');
+  const panel = el('div', null, 'report-review');
+  const unchanged=reportGuard(ctx,row);
   dialog.add(el('strong', email + ' · ' + date), panel);
   dialog.show();
-  const unchanged = () => revision === ctx.revision &&
-    JSON.stringify(ctx.data.absenceCalendar?.find(r => r.id === id)) === JSON.stringify(row);
-  const stale = 'The report or timetable changed. Refresh before editing instructions.';
-  let view;
-  try {
-    if (!unchanged()) throw Error(stale);
-    view = await ctx.arrangementPreview({reportId:id, date, email, periods});
-    if (!panel.isConnected) return;
-    if (!unchanged()) throw Error(stale);
-  } catch (error) {
-    panel.textContent = error.message;
-    return;
-  }
-  if (!view.lessons.length) {
-    panel.replaceChildren(el('p', view.message || 'No eligible lessons.'));
-    const link = el('a', 'Lesson cover');
-    link.href = '?date=' + encodeURIComponent(date) + '#Lesson%20cover';
-    panel.append(link);
-    return;
-  }
-  const notes = new Map(), withdraw = new Set(), required = new Set();
-  const choices = el('div');
-  for (const item of row.plan || []) {
-    const matches = sameSavedLesson(view, item);
-    if (matches && item.text) notes.set(item.period, item.text);
-    if (matches && !item.staffId) continue;
-    const valid = canKeepArrangement(view, item);
-    if (!valid) required.add(item.period);
-    const colleague = view.colleagues.find(c => c.id === item.staffId);
-    const label = el('label', null, 'check');
-    const box = el('input');
-    box.type = 'checkbox';
-    box.onchange = () => box.checked ? withdraw.add(item.period) : withdraw.delete(item.period);
-    const title = item.staffId ? (item.combine ? 'proposed combination' : 'proposed cover') : 'old instructions';
-    label.append(box, ['Withdraw P' + item.period + ' ' + title, colleague?.name,
-      !valid && 'The lesson or colleague changed or is unavailable.'].filter(Boolean).join(' · '));
-    choices.append(label);
-  }
-  const general = el('textarea');
-  general.rows = 3;
-  general.maxLength = 1000;
-  general.value = row.generalNote || '';
-  const label = el('label', 'General note for this absence');
-  label.append(general);
-  panel.replaceChildren(el('p', 'Only lesson instructions go to relief teachers. Leave a field blank to clear it.'),
-    instructionTable({lessons:view.lessons,notes}, starts, () => {}), label,
-    el('p', 'The general note stays with the absence report. Saving does not send a request or confirm relief.'),
-    choices);
-  dialog.submit('Save instructions', async () => {
-    panel.inert = true;
+  async function load() {
+    panel.textContent='Checking the current timetable…';
+    let view;
     try {
-      if (command.pending()) await command.retry();
-      else {
-        if (!unchanged()) throw Error(stale);
-        for (const p of required) if (!withdraw.has(p))
-          throw Error('Withdraw the outdated choice for P' + p + ' before saving.');
-        const lessons = view.lessons.map(l => ({period:l.period, lessonId:l.id,
-          lessonDetails:lessonDetails(l), text:(notes.get(l.period) || '').trim()}));
-        await command.save({id, instructions:{staffId:view.staffId, generalNote:general.value.trim(),
-          lessons, withdraw:[...withdraw]}});
-      }
-    } finally {
-      panel.inert = command.pending();
-      dialog.actions.lastElementChild.textContent = command.pending() ? 'Retry same instructions' : 'Save instructions';
+      if (!unchanged()) throw Error(staleReport);
+      view = await ctx.arrangementPreview({reportId:id, date, email, periods});
+      if (!panel.isConnected) return;
+      if (!unchanged()) throw Error(staleReport);
+    } catch (error) {
+      if (!panel.isConnected) return;
+      panel.textContent = unchanged() ? error.message : staleReport;
+      if (unchanged() && (!error.status || error.status>=500)) panel.append(button('Retry',load));
+      return;
     }
-    refresh();
-    ctx.status('Report instructions saved.');
-  });
+    if (!view.lessons.length) {
+      panel.replaceChildren(el('p', view.message || 'No eligible lessons.'));
+      const link = el('a', 'Lesson cover');
+      link.href = '?date=' + encodeURIComponent(date) + '#Lesson%20cover';
+      panel.append(link);
+      noteOnly(dialog,panel,ctx,row,command,refresh,unchanged);
+      return;
+    }
+    show(view);
+  }
+  return load();
+
+  function show(view) {
+    const notes = new Map(), withdraw = new Set(), required = new Set();
+    const choices = el('div');
+    for (const item of row.plan || []) {
+      const matches = sameSavedLesson(view, item);
+      if (matches && item.text) notes.set(item.period, item.text);
+      if (matches && !item.staffId) continue;
+      const valid = canKeepArrangement(view, item);
+      if (!valid) required.add(item.period);
+      const colleague = view.colleagues.find(c => c.id === item.staffId);
+      const label = el('label', null, 'check');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.onchange = () => box.checked ? withdraw.add(item.period) : withdraw.delete(item.period);
+      const title = item.staffId ? (item.combine ? 'proposed combination' : 'proposed cover') : 'old instructions';
+      label.append(box, ['Withdraw P' + item.period + ' ' + title, colleague?.name,
+        !valid && 'The lesson or colleague changed or is unavailable.'].filter(Boolean).join(' · '));
+      choices.append(label);
+    }
+    const {general,label}=generalField(row);
+    panel.replaceChildren(el('p', 'Only lesson instructions go to relief teachers. Leave a field blank to clear it.'),
+      instructionTable({lessons:view.lessons,notes}, starts, () => {}), label,
+      el('p', 'The general note stays with the absence report. Saving does not send a request or confirm relief.'),
+      choices);
+    dialog.submit('Save instructions', async () => {
+      panel.inert = true;
+      try {
+        if (command.pending()) await command.retry();
+        else {
+          if (!unchanged()) throw Error(staleReport);
+          for (const p of required) if (!withdraw.has(p))
+            throw Error('Withdraw the outdated choice for P' + p + ' before saving.');
+          const lessons = view.lessons.map(l => ({period:l.period, lessonId:l.id,
+            lessonDetails:lessonDetails(l), text:(notes.get(l.period) || '').trim()}));
+          await command.save({id, instructions:{staffId:view.staffId, generalNote:general.value.trim(),
+            lessons, withdraw:[...withdraw]}});
+        }
+      } finally {
+        panel.inert = command.pending();
+        dialog.actions.lastElementChild.textContent = command.pending() ? 'Retry same instructions' : 'Save instructions';
+      }
+      refresh();
+      ctx.status('Report instructions saved.');
+    });
+  }
 }

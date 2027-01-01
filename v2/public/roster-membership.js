@@ -14,6 +14,15 @@ export function classNames(lesson) {
   return membership(lesson)[0].split(',').map(s=>s.trim()).filter(Boolean);
 }
 
+// Imported Classic class fields accept commas, slashes and semicolons.
+// Keep source labels intact in stored cards and published snapshots.
+export function plannerClassNames(lesson) {
+  if (lesson.tg || lesson.teachingGroup) return [];
+  return membership(lesson)[0].split(/[\n,;/]+/).map(name=>name.trim()).filter(Boolean);
+}
+export const legacyClassKey=name=>name.trim().normalize('NFKC').toLowerCase()
+  .replace(/^(?:primary|pri|p)\s*(?=[1-6])/,'').replace(/\s+/g,'');
+
 // Use the same timetable headings as Classic. A label alone does not
 // establish group membership. Leave notice and class matching unchanged.
 const groupOrder=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
@@ -39,7 +48,7 @@ export function timetableGroup(lesson) {
 // Whitespace after a comma is optional. Keep the source spelling in
 // recovery files but compare the actual members and group when matching.
 export function classLabel(lesson) {
-  return [classNames(lesson).join(', '),membership(lesson)[1]].filter(Boolean).join(' · ');
+  return [plannerClassNames(lesson).join(', '),membership(lesson)[1]].filter(Boolean).join(' · ');
 }
 export function validMembership(row) {
   if (typeof row.className!=='string' || row.className.length>120) return false;
@@ -56,8 +65,8 @@ export function classKeys(lesson) {
   return classNames(lesson).map(className=>classKey({className}));
 }
 export function sharesClass(a,b) {
-  const names=classKeys(a);
-  return classKeys(b).some(name=>names.includes(name));
+  const names=new Set(plannerClassNames(a).map(legacyClassKey));
+  return plannerClassNames(b).some(name=>names.has(legacyClassKey(name)));
 }
 
 // Recess belongs to the whole class, including each explicitly linked group.
@@ -67,5 +76,5 @@ export function classKey(lesson) {
 export function matchesClass(lesson,label) {
   if (lesson.groupOnly) return false;
   const target={className:label};
-  return membership(target)[1] || classNames(target).length>1 ? classLabel(lesson)===classLabel(target) : sharesClass(lesson,target);
+  return membership(target)[1] || plannerClassNames(target).length>1 ? classLabel(lesson)===classLabel(target) : sharesClass(lesson,target);
 }

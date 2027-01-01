@@ -74,6 +74,12 @@ test('Power Users can edit inventory without a permanent delete action',async ({
     await expect(button(page, 'Save changes')).toBeVisible();
     await expect(button(page, 'Delete asset')).toHaveCount(0);
     await expect(button(page, 'Delete permanently')).toHaveCount(0);
+    const buffer=page.getByLabel('Turnaround periods');
+    await expect(buffer).toHaveValue('1');
+    await expect(buffer).toHaveAttribute('min','1');
+    await buffer.fill('0');
+    await button(page, 'Save changes').click();
+    await expect(buffer).toBeVisible();
     expect(writes).toEqual([]);
   } finally {
     f.db.close();
@@ -239,6 +245,37 @@ test('Inventory converts PNG, JPEG and WebP locally and refuses a duplicate type
     f.db.close();
   }
 });
+
+for (const status of ['Booked','Collected']) {
+  test('Inventory locks both the reserved tray and a disabled sibling while ' + status, async ({page,baseURL}) => {
+    test.skip(!baseURL?.startsWith('http://127.0.0.1:'), 'Local worker only');
+    const f = await fixture({live:1,spare:2});
+    try {
+      const b = f.existing[0];
+      if (status === 'Collected') b.items[0].out = 3;
+      f.put({...b,status});
+      const sibling = {...f.carts[1], cart:b.name, enabled:false};
+      f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?',JSON.stringify(sibling),sibling.id);
+      await page.setViewportSize({width:320,height:568});
+      const writes = await inventory(page,baseURL,f,f.admin);
+      const dialog = page.getByRole('dialog');
+      for (const index of [0,1]) {
+        await button(tray(page,index),'Edit').click();
+        await dialog.getByLabel('Cart name').fill('Other');
+        await expect(dialog.getByRole('status')).toContainText(status === 'Booked' ? 'reservation' : 'collected');
+        await expect(button(dialog,'Save changes')).toBeDisabled();
+        await expect(button(dialog,'Delete asset')).toBeDisabled();
+        await button(dialog,'Cancel').click();
+      }
+      await button(tray(page,2),'Edit').click();
+      await dialog.getByLabel('Cart name').fill(b.name);
+      await expect(button(dialog,'Save changes')).toBeDisabled();
+      await dialog.getByLabel('Cart name').fill('Other');
+      await expect(button(dialog,'Save changes')).toBeEnabled();
+      expect(writes).toEqual([]);
+    } finally { f.db.close(); }
+  });
+}
 
 for (const admin of [true, false]) {
   test((admin ? 'Administrator' : 'Power User') + ' sees what to do before editing unverified stock', async ({page,baseURL}) => {

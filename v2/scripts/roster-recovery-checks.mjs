@@ -271,6 +271,33 @@ function dailyMail(table) {
   }
 }
 
+function personalLinks(table,projected) {
+  // Links refer to the frozen publication, never the current Contacts list.
+  // A teacher can have no lessons or appear in just one of the two grids.
+  const assigned=new Set();
+  function claim(publication,field,value) {
+    const key=JSON.stringify([publication,field,value]);
+    check(!assigned.has(key));
+    assigned.add(key);
+  }
+  for (const {publication,staff,email,detail} of table('roster_personal_links')) {
+    const day=projected.get(publication), link=JSON.parse(detail);
+    check(day && text(staff) && text(email) && email===email.toLowerCase() && /^[^@\s]+@gsps\.edu\.sg$/.test(email));
+    claim(publication,'email',email);
+    // Older published Roster dates can contain P17 to P39 even though new
+    // STAPLER plans are limited to the configured P0 to P16 timetable.
+    check(link && Object.keys(link).every(k=>['alias','baseline','absent'].includes(k)) &&
+      Array.isArray(link.absent) && new Set(link.absent).size===link.absent.length &&
+      link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
+    for (const [field,grid] of [['alias',day],['baseline',day.baseline]]) {
+      if (!Object.hasOwn(link,field)) continue;
+      const id=link[field];
+      check(text(id) && grid?.date===day.date && grid.staff.some(person=>person.id===id));
+      claim(publication,field,id);
+    }
+  }
+}
+
 function publications(table,data) {
   const history = data.archive || [];
   const saved = new Map(history.map((r,i)=>[r.id,{...r,i}]));
@@ -310,6 +337,7 @@ function publications(table,data) {
     check(saved.get(id).date===day.date);
     timetable(day);
   }
+  personalLinks(table,projected);
   const visible = [...latest.keys()].filter(day=>data.visibility?.[day]===true).length;
   return {publications:history.length,visibleDays:visible,hiddenDays:latest.size-visible,
     archivedTimetables:projected.size,publicationsWithoutTimetable:history.length-projected.size};
@@ -354,6 +382,18 @@ export function verifyRestore(db,progress) {
   const assignments = days.reduce((n,day)=>n+schedule(day).assignments.length,0);
   progress('report identities and receipts');
   const reportState = reports(table,data,index,revision,new Map(audit.map(r=>[r.revision,r])));
+  progress('private peer replies');
+  // Earlier backups have neither a table nor reasons. A restored reason
+  // must resolve to exactly one declined request, never an unrelated reply.
+  const replies=table('roster_peer_replies');
+  if (replies.length) {
+    const requests=new Map();
+    for (const row of data.exchange?.requests || [])
+      requests.set(row.id,requests.has(row.id) ? null : row.status);
+    for (const {request,reason} of replies)
+      check(uuid(request) && requests.get(request)==='declined' &&
+        text(reason) && reason===reason.trim() && reason.length<=2000);
+  }
   progress('publications and staff visibility');
   const publicationState = publications(table,data);
   ordinaryView(sql,data);

@@ -125,6 +125,8 @@ function captureEdits(sql, before, data, actor, revision, command, email, stamp)
       const replaces = !reset && a?.origin === 'automatic' && a.staffId;
       sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', date, id, revision,
         JSON.stringify({ tracked:true, reset, unchanged, heading, change,
+          ...(!peer && !release && !unchanged && editor && ['manual','smc'].includes(b?.origin)
+            ? {assignedBy:editor, provider:b.staffId} : {}),
           lesson:(now.get(id) || was.get(id))?.label, ...(text && {text}), ...(replaces && {replaces}) }));
     }
   }
@@ -151,21 +153,27 @@ function explain(sql, data, record) {
       if (edit.text) {
         const replaces = edit.replaces && edit.replaces === selected.get(demand)?.staffId;
         if (!replaces) selected.delete(demand);
-        edits.set(demand,replaces ? edit.heading + ' | ' + edit.change : edit.text);
+        edits.set(demand,{ text:replaces ? edit.heading + ' | ' + edit.change : edit.text,
+          assignedBy:edit.assignedBy, provider:edit.provider });
       }
     }
   }
-  return record.rows.map((row) => {
+  const assignedBy = [];
+  const decisions = record.rows.map((row) => {
     const choice = selected.get(row.id);
     const lines = [];
     if (choice && (row.origin === 'automatic' ? choice.staffId === row.coverStaffId : edits.has(row.id))) {
       const { run } = choice;
       lines.push('Automatic selection | ' + run.mode + ' | Run ' + run.id + ' | ' + clean(choice.why));
     }
-    if (edits.has(row.id)) lines.push(edits.get(row.id));
+    const edit = edits.get(row.id);
+    if (edit) lines.push(edit.text);
+    if (edit?.assignedBy && row.coverStaffId === edit.provider)
+      assignedBy.push([row.id, edit.assignedBy]);
     return lines.join('\n') || (row.cover || row.origin === 'No relief'
       ? 'Limited evidence. No verified decision for this lesson.' : 'No cover assigned.');
   });
+  return {decisions, assignedBy};
 }
 
 function stored(sql, id) {
@@ -201,7 +209,7 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
   captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
   if (record) {
     markVisible(sql, before, prior.get(record.date));
-    let decisions;
+    let decisions, assignedBy;
     if (release) {
       // A release republishes a subset of the previous snapshot. The current
       // draft may contain private edits and must never supply its evidence.
@@ -209,10 +217,12 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
       const saved = old && stored(sql, old.id);
       const byId = new Map(old?.rows.map((r, i) => [r.id, saved?.decisions[i]]) || []);
       decisions = record.rows.map((r) => byId.get(r.id) || 'Limited evidence.');
-    } else decisions = explain(sql, data, record);
+      const authors = new Map(saved?.assignedBy || []);
+      assignedBy = record.rows.filter(r => authors.has(r.id)).map(r => [r.id, authors.get(r.id)]);
+    } else ({decisions, assignedBy} = explain(sql, data, record));
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
-      header, decisions, revision, release, staffVisible:visible(data,record.date),
+      header, decisions, assignedBy, revision, release, staffVisible:visible(data,record.date),
     }));
     markVisible(sql, data, record);
   }

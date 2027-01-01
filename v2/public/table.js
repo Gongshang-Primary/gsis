@@ -92,9 +92,11 @@ export function installTableScroll(host, content = host.querySelector('table'), 
   host.prepend(bar);
 
   let maximum = 0, travel = 0, drag, clip, height = 0, frame, observed = false;
+  let mirroredLeft = 0;
   function sync() {
     const left = Math.max(0, Math.min(maximum, host.scrollLeft));
     if (bar.scrollLeft !== left) bar.scrollLeft = left;
+    mirroredLeft = bar.scrollLeft;
     thumb.style.transform = 'translateX(' + (maximum ? Math.round(left * travel / maximum) : 0) + 'px)';
     bar.setAttribute('aria-valuenow', String(Math.round(left)));
   }
@@ -104,7 +106,8 @@ export function installTableScroll(host, content = host.querySelector('table'), 
   }
   host.addEventListener('scroll', sync, { passive: true });
   bar.onscroll = () => {
-    if (bar.scrollLeft !== host.scrollLeft) move(bar.scrollLeft);
+    // Ignore a mirrored scroll event arriving after the next drag step.
+    if (bar.scrollLeft !== mirroredLeft && bar.scrollLeft !== host.scrollLeft) move(bar.scrollLeft);
   };
   bar.onkeydown = (event) => {
     const page = Math.round(host.clientWidth * 0.9);

@@ -1,4 +1,4 @@
-import { periodMinutes, firstMinute, periodCount, clock, bufferPeriods } from '../public/lord-schedule.js';
+import { periodMinutes, firstMinute, periodCount, clock, equipmentBufferPeriods } from '../public/lord-schedule.js';
 import { check, date, text, time } from './suite-calendar.mjs';
 import { uuid } from './classes.mjs';
 
@@ -26,7 +26,7 @@ function prepare(cmd, candidates, items, user, original, strict, now) {
 
   let bufferOverrideUsed = false;
   const ids = new Set(group.map(i => i.id));
-  const buffer = Math.max(...group.map(bufferPeriods));
+  const buffer = Math.max(...group.map(equipmentBufferPeriods));
   for (const b of candidates) {
     if (b.id === original?.id || day !== b.date || !['Booked', 'Collected'].includes(b.status) ||
         !b.items.some(item => ids.has(item.id))) continue;

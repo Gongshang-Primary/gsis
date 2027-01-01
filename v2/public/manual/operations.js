@@ -219,12 +219,14 @@ const roster = {
         'Repeat for each period, even when two periods share one lesson note. Choose Keep arrangements to return to your draft. A timetabled learning activity can qualify even when it has no class label. A duty cannot be combined. This does not contact colleagues or submit the report.',
         'Check the teacher, dates, periods and arrangements. Submit the report and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
         'After a reload, use Check last save or My save receipts. Look for your save time and number. A save receipt confirms the report only. Check Manage my absences for the current entry before you submit again.',
+        'Open View to check whether cover is required. Edit general note works even when there are no lessons. Use it for instructions that apply to the whole report.',
         'In Manage my absences, open Edit relief instructions to update notes or withdraw an arrangement before confirmation. Check changed lessons and colleagues again. For confirmed periods use Lesson cover.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. A new date keeps the same teacher’s relief choice and general note. Review the reason and arrange help for the new lessons separately. Tell the duty team if cover has already been arranged.'
       ], ['If you have permission to submit for someone else, check their school email before saving.']),
     chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Manage school-wide absences',
       'Review each lesson that needs cover. A calendar absence and a timetable absence are separate records.', [
         'Choose the date range. Check Absent Teachers and Relief Assignments. Look for missing staff matches, overlapping reports and changes since the last check.',
+        'On Relief Assignments, select a date. Where authorised, use Roster view to compare draft and published duties. Inspect unassigned periods in the draft. Export Visible includes all matching pages for the chosen date and view.',
         'Check for an active lesson in the reported periods. Roster matches the teacher to the baseline timetable or to the suspended timetable applied in STAPLER for that date.',
         'Open the row menu and choose Review timetable relief. Check the teacher, unavailable periods and affected lessons. Select Confirm relief periods.',
         'Use Relief periods for manual cover needs. If a teacher returns earlier, select Shorten or cancel and check the future periods to release.',
@@ -275,8 +277,8 @@ const roster = {
     chapter('availability', 'Find a common period or an eligible teacher', staff, 'Roster › Check availability',
       'Meeting times compare lessons. Relief eligibility also considers the rules for assigning cover.', [
         'Choose the date. Read Eligible teachers and Exclusions for the period you need. Select several teachers to compare All selected eligible.',
-        'Select Find meeting time. Search for each participant and choose their name. Look for All selected free.',
-        'Check absences, meetings and other duties separately. Use Clear selection to try another group.',
+        'Select Find meeting time if that option appears. Choose each participant. Staff see gaps in published lessons only. A duty officer can also check working periods, absences, cover and pending arrangements.',
+        'Use Compare baseline to check the original lessons where available. Choose Refresh availability after an update. Confirm with the teacher before reserving time.',
         'Choose Check relief eligibility to return to the cover check. Ask the duty officer to confirm any working changes before assigning relief.'
       ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
     chapter('relief-budget', 'Check and apply relief balances', duty, 'Roster › Relief calculations',
@@ -291,6 +293,7 @@ const roster = {
     chapter('ad-hoc', 'Add an ad hoc teacher and share duties', duty, 'Roster › Manage ad hoc relief',
       'An ad hoc teacher is engaged for one date. A private link is available for eligible published duties today.', [
         'Choose the correct date. Select Add from Contacts. Search for the person, verify their identity and enter their available periods. Select Add to this date.',
+        'Use Whole day or Clear periods, then select the periods you need. Check P0 and existing assignments. For a new person, review similar names first. An authorised administrator creates the record in Contacts. A manual entry for this date alone cannot receive a private link.',
         'Assign relief and publish. Check the duties are visible and the contact has a unique mobile number.',
         'For today, choose Private duties on that teacher’s row. Check the periods, select Create new link and use Copy link. Share it privately with the intended teacher.',
         'Use Revoke link if it was misdirected. A replacement invalidates the earlier link. Hiding the roster revokes the link. Showing it again requires a new link.'
@@ -327,6 +330,8 @@ const roster = {
     chapter('duties', 'Read and acknowledge your duties', staff, 'Roster › My Relief Duties',
       'Read the latest release for the selected date, especially when opening an earlier message.', [
         'Select the date and check each period, class, room and instruction. Contact the SMC officer on duty if a duty conflicts with your timetable.',
+        'Check Today, Upcoming and Past duties. Assigned by shows a recorded source where available. Your timetable requires a verified account link for today’s release. A missing link does not mean a free day.',
+        'Review requests from colleagues and requests you sent. If you decline, give a reason for the requester. Leave personal details out.',
         'Select Acknowledge my duties. Read the full list and choose Acknowledge.',
         'Look for My duties · Acknowledged. If a later correction changes your duties, review the revised list and acknowledge again.'
       ], ['One acknowledgement covers the listed duties for that date.']),
@@ -348,8 +353,10 @@ const roster = {
         'If a plan shows In use, check with the editor first. An administrator can choose Release abandoned lock from the dates page. Check the name and expiry. A renewed lock needs a fresh review.',
         'From Plan settings, choose Plan classes to add an empty class or rename a custom class. Deleting a custom class parks its cards without a class or time and removes its recess and suspension markers. Check History to restore a revision.',
         'Choose Plan staff to link a published Deploy teacher by exact name or add a custom teacher for planning. Period setup lets you edit draft start times. Link custom teachers or reassign their cards and use school timings before applying.',
-        'Choose Suspend teacher or class. Select the first and last period and enter a reason. Matching cards move to the Card Pit. The grey mat marks the affected slots. Select a card in the Pit and choose its destination, or choose Edit selected. Removing the mat does not put cards back.',
-        'Choose Both to see the teacher and class grids together. Drag the divider to resize them. Select a card and choose a destination cell, or drag the card. A move from a lesson block changes only the chosen period. Use the arrow keys to move between cells and Enter to place a card. Expand grids fills the screen. Escape cancels a move or returns to the plan.',
+        'Choose Suspend teacher or class. Select the periods and give a reason. Suspending one teacher leaves the other teachers on a shared lesson. Suspending a class parks the entire shared lesson. A grey mat keeps the reason. Removing a mat leaves the cards in the Pit.',
+        'Choose Both to see teacher and class grids. Drag the divider sideways to scroll both grids or vertically to resize them. Use the bottom handle to change the total height. Close Card Pit to gain space. Expand grids keeps Edit cards, Undo and Redo available.',
+        'Select a card and its destination, or drag the card. Arrow keys move between cells. Enter places a card. Escape cancels a move. Moving from a lesson block changes only the chosen period.',
+        'In Edit multiple cards, blank fields keep existing values. When filling a teacher row, New Class applies to empty periods only. Use Clear group to remove a teaching group. You can put a replacement lesson over a suspension mat.',
         'Under Add lesson, choose Fill empty periods only to skip occupied cells. To prepare several unplaced cards, choose Keep in Card Pit and enter up to 100 copies.',
         'Use Manage recess to add breaks. Move a single class or choose Move level together for classes with the same recess. Check the Pit for displaced cards. Reset recesses restores the original breaks. Check Recess supervision in Changes and again before Apply. A moved break changes supervision only where the rule follows the timetable. An officer must still assign cover.',
         'On a phone, open Plan tools for Files and Plan settings. Edit cards contains lesson, recess and suspension actions. Open Grid and absences for comparison and refresh.',
@@ -397,6 +404,7 @@ const roster = {
       'Use the saved run to explain a particular assignment. Current settings may differ from those used that morning.', [
         'Open Workload on the relevant date. Compare the working duties with the publication. Check any combined lessons before counting extra relief.',
         'Open Statistics and select This week, Year to date or a shorter range. Check the teacher and date before comparing totals. Unavailable means the record cannot establish a total. A count labelled known includes only supported entries. Timetable absences exclude reports awaiting confirmation. Published charges show recorded assignments. They do not establish attendance. An opening balance replaces earlier charges, so do not add them again.',
+        'An Admin can use Compare Classic to check an unfiltered Statistics workbook or report JSON on this device. Review differences in coverage before comparing totals. No records are imported. A Classic opening proposal needs a separate review in Opening balances.',
         'In Allocation log, open the matching run and choose Download text where available. Look for the original choice and later manual decisions.',
         'Open How relief works and find Understand an allocation log. Choose Open allocation log, select the date and choose View log for the publication. Find your class and period.',
         'Read the decisions in order. A manual override records who changed the assignment. Look for the duty officer’s name or school alias. A peer exchange is a separate agreement. Published by identifies who released the timetable. Older entries may lack a name.',
@@ -486,6 +494,7 @@ const venues = {
         'WhatsApp and email are for notices only. Use the review link or open Venues and sign in with your school account. Approve or decline on the website. Opening a link or replying to a message does not decide the request.',
         'Open Approvals. If column filters hide all requests, clear them in the column headings. Check the requester, room, period, purpose and group size.',
         'Use Room dashboard to check lessons, setup time and nearby bookings. Review each date separately.',
+        'A Timetable conflict blocks approval if a lesson overlaps the room, a linked space or the turnaround time. Ask the organiser to amend the request or select Decline to release the slot.',
         'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',
         'If the timetable or room changed while you reviewed a request, refresh and check availability again.'
       ], [

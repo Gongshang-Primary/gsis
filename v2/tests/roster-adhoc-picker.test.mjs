@@ -18,7 +18,7 @@ test('Ad hoc selection retains the Contacts identifier and only appears for a du
       <main></main>
       <script type="module">
         import {mount} from './suite-roster.js';
-        const date='2027-01-04';
+        const date='2099-01-05';
         window.ctx={user:{role:'user',email:'sample@gsps.edu.sg'},data:{days:{},onDuty:{[date]:['sample@gsps.edu.sg']}},
           adHocContacts:[{id:'test-person',name:'Demo Person'}],
           save(data){this.data=data}, status(){}};
@@ -31,7 +31,7 @@ test('Ad hoc selection retains the Contacts identifier and only appears for a du
     });
   });
 
-  await page.goto('https://roster.test/?date=2027-01-04#Manage%20ad%20hoc%20relief');
+  await page.goto('https://roster.test/?date=2099-01-05#Manage%20ad%20hoc%20relief');
   await page.getByRole('button', { name: 'Add from Contacts' }).click();
   await page.locator('dialog select').click();
   await page.getByRole('combobox', { name: 'Search staff' }).fill('mo pe');
@@ -39,19 +39,19 @@ test('Ad hoc selection retains the Contacts identifier and only appears for a du
   await page.getByRole('button', { name: 'Add to this date' }).click();
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
   await page.getByRole('cell', { name: 'Demo Person', exact: true }).waitFor();
-  const rows = await page.evaluate(() => window.ctx.data.days['2027-01-04'].staff);
+  const rows = await page.evaluate(() => window.ctx.data.days['2099-01-05'].staff);
   assert.deepEqual(rows, [
     {
       id: 'test-person',
       name: 'Demo Person',
-      available: '1-16',
+      available: '0-16',
       group: 'Daily ad hoc',
       baseline: false,
       quota: '',
       annual: '',
     },
   ]);
-  await page.goto('https://roster.test/?date=2027-01-05#Manage%20ad%20hoc%20relief');
+  await page.goto('https://roster.test/?date=2099-01-06#Manage%20ad%20hoc%20relief');
   assert.equal(await page.getByRole('button', { name: 'Add from Contacts' }).count(), 0);
   assert.deepEqual(errors, []);
 });

@@ -1,10 +1,11 @@
-import { installTableScroll } from './table.js';
 import { dutyCaption, dutyDates, dutyRange, lineUpDuty, periodDates } from './roster-duty-periods.js';
 export { dutyDates, dutyRange };
 import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, daysBetween, today } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
-import { requireThat, periods } from './suite-roster-policy.js';
+import { requireThat } from './suite-roster-policy.js';
+import { openingEligible, openingHeader, openingSource, openingProposal } from './roster-opening-source.js';
+export { readOpeningPaste } from './roster-opening-source.js';
 
 export function updateChoice(day, demandId, staffId, reason, operation, origin = 'manual') {
   const current = day.assignments.find(a => a.demandId === demandId);
@@ -190,51 +191,13 @@ const openingFields = [
 ];
 const balanceName = name => String(name || '').trim().replace(/\s+/gu, ' ').toLowerCase();
 
-// The earlier export is quota, relief done, as-of date. It never supplies
-// weekly capacity. Accept copied spreadsheet cells and the original quoted CSV.
-export function readOpeningPaste(text, date) {
-  requireThat(typeof text === 'string' && text.length <= 200000, 'Paste up to 512 teachers.');
-  const delimiter = text.includes('\t') ? '\t' : ',';
-  const rows = [];
-  let record = [], value = '', quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '"') {
-      if (quoted && text[i+1] === '"') { value += '"'; i++; }
-      else if (quoted || !value.trim()) quoted = !quoted;
-      else throw Error('Check the quotes in the pasted table.');
-    } else if (!quoted && (char === delimiter || char === '\r' || char === '\n')) {
-      record.push(value.trim());
-      value = '';
-      if (char !== delimiter) {
-        if (record.some(Boolean)) rows.push(record);
-        record = [];
-      }
-    } else value += char;
-  }
-  requireThat(!quoted, 'Close the last quoted cell.');
-  record.push(value.trim());
-  if (record.some(Boolean)) rows.push(record);
-  if (['teacher','name','teacher name'].includes(balanceName(rows[0]?.[0])) &&
-      /quota/i.test(rows[0]?.[1]) && /relief|done/i.test(rows[0]?.[2])) rows.shift();
-  const through = plusDays(date,-1);
-  return rows.map((cells,i) => {
-    const [name,quota,given,asOf] = cells;
-    requireThat([3,4].includes(cells.length) && [quota,given].every(v => /^\d{1,4}$/.test(v)),
-      'Check row ' + (i+1) + '. Use a name, annual quota and relief done, both from 0 to 9999.');
-    requireThat(!asOf || (asOf === through && asOf.slice(0,4) === date.slice(0,4)),
-      'Check row ' + (i+1) + '. Use balances through ' + through + ' in the same year.');
-    return [name, '', given, quota];
-  });
-}
-
 // Exclusions stay visible until the administrator accepts the matched
 // subset. Never guess an identity from a partial or duplicate name.
 export function openingReview(rows, matrix) {
   requireThat(matrix.length && matrix.length <= 512,'Enter 1 to 512 teachers.');
   const counts = new Map(), matches = new Map(), accepted = [], excluded = [];
   for (const row of rows) {
-    if (row.group === 'Daily ad hoc') continue;
+    if (!openingEligible(row)) continue;
     const name = balanceName(row.name);
     matches.set(name, matches.has(name) ? null : row);
   }
@@ -250,15 +213,17 @@ export function openingReview(rows, matrix) {
     if (reason) excluded.push({row:i+1,name:record[0],reason});
     else accepted.push({record,person});
   }
-  return {accepted,excluded};
+  const included = new Set(accepted.map(r=>r.person.id));
+  const missing = rows.filter(p=>openingEligible(p) && !included.has(p.id));
+  return {accepted,excluded,missing};
 }
 
 export function openingCsv(rows,date) {
   const cutoff = plusDays(date,-1);
   requireThat(cutoff.slice(0,4)===date.slice(0,4),'Use the Excel export for a new accounting year.');
-  const output = [['Teacher','Cumulative quota to date (periods)','Cumulative relief done to date (periods)','As of date']];
+  const output = [openingHeader];
   for (const p of rows) {
-    if (p.group === 'Daily ad hoc') continue;
+    if (!openingEligible(p)) continue;
     const name = String(p.name || '').trim();
     requireThat(name && !/^[=+@\-＝＋＠－]|[\r\n\t]/u.test(name),'Check teacher names before exporting CSV.');
     const amounts = [p.entitlement,p.given].map(v=>String(v ?? '').trim());
@@ -295,19 +260,21 @@ export function openingChanges(rows, matrix) {
 }
 
 export function openingBalances(ui, day, save, readCsv) {
-  const rows = day.staff.filter(s => s.group !== 'Daily ad hoc');
+  const rows = day.staff.filter(openingEligible);
   if (!save) {
     ui.tools.append(el('span', 'Opening balances before this day. Only admins can edit here.'));
     return ui.render('Opening balances', rows, [['name', 'Teacher'],
       ...openingFields.map(([field, label]) => [field, label])]);
   }
   const edits = new Map(), invalid = new Set();
+  let sourceNote = '';
   const proposed = (person, field) => edits.get(person.id + '/' + field)?.value ?? person[field] ?? '';
   const warning = el('span', '', 'ops-warning');
   warning.setAttribute('role', 'status');
   const apply = button('Save opening balances', () => {
     const dialog = modal('Review balances · ' + day.date, true);
     dialog.add(el('p', 'Only this date changes. Existing duties stay in place.'));
+    if (sourceNote) dialog.add(el('p','Last import · '+sourceNote));
     const preview = el('ul');
     for (const {person,field,value} of edits.values()) {
       const [,label] = openingFields.find(([key]) => key === field);
@@ -317,6 +284,7 @@ export function openingBalances(ui, day, save, readCsv) {
     dialog.add(preview);
     if (!warning.hidden) dialog.add(el('p', warning.textContent, 'ops-warning'));
     dialog.submit('Save changes', async () => {
+      requireThat(apply.isConnected, 'Reopen Opening balances for the selected date.');
       const next = structuredClone(day);
       const staff = new Map(next.staff.map(p => [p.id,p]));
       for (const edit of edits.values()) staff.get(edit.person.id)[edit.field] = edit.value;
@@ -345,22 +313,27 @@ export function openingBalances(ui, day, save, readCsv) {
   }
   function paste(initial = '') {
     const dialog = modal('Paste opening balances', true);
-    dialog.add(el('p','Use teacher, annual quota, relief done and optional date through ' + plusDays(day.date,-1) + '. Weekly R stays unchanged.'));
+    const through=plusDays(day.date,-1);
+    dialog.add(el('p','Review figures through '+through+'. Files must include this cutoff. Weekly R stays unchanged.'),
+      el('strong','Manual entry'),el('p','Paste teacher, cumulative quota, relief done and optional cutoff. Check any undated figures yourself.'));
     const text = el('textarea'), preview = el('div',null,'opening-preview');
     text.setAttribute('aria-label','Pasted balances');
     text.rows = 5;
-    text.required = true;
-    text.value = initial;
-    const file = dialog.field('Open a CSV or tab separated file','','file');
-    file.accept='.csv,.tsv,.txt';
-    dialog.add(text,preview);
-    let current;
-    const matches = () => openingReview(rows,readOpeningPaste(text.value,day.date));
+    dialog.add(text,el('strong','Local file'));
+    const file = dialog.field('Open a CSV or tab separated file, or a Classic opening proposal (JSON)','','file');
+    file.accept='.csv,.tsv,.txt,.json';
+    dialog.add(preview);
+    let current, loaded;
+    const matches = () => {
+      const {caption,matrix}=loaded || openingSource(text.value,day.date);
+      return {caption,...openingReview(rows,matrix)};
+    };
     dialog.submit('Apply to draft', () => {
-      requireThat(current && !text.disabled,'Review the file first.');
-      const {accepted} = matches();
+      requireThat(current && !text.disabled && apply.isConnected,'Review the balances again.');
+      const {accepted,caption} = matches();
       requireThat(JSON.stringify(accepted.map(snapshot)) === current,'The balances changed. Check the figures again.');
       applyImport(accepted.map(({record})=>record));
+      sourceNote=caption;
     });
     const confirm = dialog.actions.lastElementChild;
     function snapshot({person,record}) {
@@ -371,18 +344,26 @@ export function openingBalances(ui, day, save, readCsv) {
       confirm.disabled = true;
       preview.replaceChildren();
       dialog.error.textContent = '';
-      if (!text.value.trim()) return;
+      if (!loaded && !text.value.trim()) return;
       try {
-        const {accepted,excluded} = matches();
+        const {accepted,excluded,missing,caption} = matches();
         const status=el('p',accepted.length+' matched · '+excluded.length+' excluded. Nothing saved.');
         status.setAttribute('role','status');
-        preview.append(status);
+        preview.append(el('p',caption),status);
         if (excluded.length) {
           const list = el('ul',null,'ops-warning');
           for (const row of excluded) list.append(el('li','Row '+row.row+' · '+row.name+' · '+row.reason));
           preview.append(list);
         }
+        if (missing.length) {
+          const details=el('details');
+          details.append(el('summary',missing.length+' eligible teacher'+(missing.length===1?'':'s')+' without a match · unchanged'),
+            el('p',missing.map(p=>p.name).join(', ')));
+          preview.append(details);
+        }
         if (!accepted.length) return;
+        const over=accepted.filter(({record})=>+record[2]>+record[3]);
+        if (over.length) preview.append(el('p','Relief exceeds quota for '+over.map(({person})=>person.name).join(', '),'ops-warning'));
         const table=el('table'), header=table.createTHead().insertRow(), body=table.createTBody();
         for (const name of ['Teacher','Annual quota','Relief done']) header.append(el('th',name));
         const compare = (before,after) => (String(before) || 'Blank') + ' → ' + after;
@@ -398,23 +379,29 @@ export function openingBalances(ui, day, save, readCsv) {
         confirm.disabled = false;
       } catch (err) { dialog.error.textContent=err.message; }
     }
-    text.oninput = review;
+    text.oninput = () => { loaded=null; file.value=''; review(); };
     file.onchange = async () => {
       const selected = file.files[0];
-      if (!selected) return;
+      if (!selected) { loaded=null; review(); return; }
       file.disabled = text.disabled = confirm.disabled = true;
       preview.replaceChildren();
-      current = null;
+      current = loaded = null;
       text.value = '';
       try {
-        requireThat(selected.size<=600000,'Choose a CSV file up to 600 KB.');
-        text.value = new TextDecoder('utf-8',{fatal:true}).decode(await selected.arrayBuffer());
+        requireThat(selected.size<=600000,'Choose a file up to 600 KB.');
+        const content = new TextDecoder('utf-8',{fatal:true}).decode(await selected.arrayBuffer());
+        loaded = /\.json$/i.test(selected.name) ? openingProposal(content,day.date) : openingSource(content,day.date,true);
         review();
       } catch (err) {
         dialog.error.textContent = err instanceof TypeError ? 'Choose a UTF 8 text file.' : err.message;
       } finally { file.disabled = text.disabled = false; }
     };
-    review();
+    if (initial) {
+      try { loaded=openingSource(initial,day.date,true); }
+      catch(error) { dialog.error.textContent=error.message; }
+    }
+    if (dialog.error.textContent) confirm.disabled=true;
+    else review();
     dialog.show();
   }
   function exportCsv() {
@@ -458,7 +445,7 @@ export function openingBalances(ui, day, save, readCsv) {
     });
   }
   update();
-  ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown.'),
+  ui.tools.append(el('span', 'Before this day’s relief. Blank means unknown. Inactive, excluded and daily ad hoc teachers are omitted.'),
     button('Paste balances',()=>paste()), button('Export opening CSV',exportCsv), apply, warning);
   if (readCsv) {
     const drive = button('Open CSV from Drive',async () => {
@@ -482,111 +469,7 @@ export function openingBalances(ui, day, save, readCsv) {
 
 export { summariseRange, statisticsTable, statistics } from './roster-stats.js';
 
-function teacherSelection(ui, day, resetLabel, show) {
-  const names = new Map(day.staff.map(s => [s.id, s.name]));
-  const selected = new Set();
-  const list = el('div', null, 'teacher-chips');
-  const picker = pick('Check teachers together',
-    [['', 'Choose teachers…'], ...names], '', id => {
-      if (id) selected.add(id);
-      picker.value = '';
-      draw();
-    });
-  enhanceStaffSelect(picker);
-  const reset = button(resetLabel, () => { selected.clear(); draw(); });
-  ui.tools.append(picker, reset);
-  ui.tools.after(list);
-  function draw() {
-    reset.disabled = !selected.size;
-    list.replaceChildren(...[...selected].map(id => {
-      const chip = button(names.get(id) + ' ×', () => {
-        selected.delete(id);
-        draw();
-      }, 'teacher-chip');
-      chip.setAttribute('aria-label', 'Remove ' + names.get(id));
-      return chip;
-    }));
-    show(selected,names);
-  }
-  draw();
-}
-
-// Use the same period span as Timetable, including gaps and suspended slots.
-// No relief, absence, workload or contact data is needed to find a meeting.
-export function meetingAvailability(ui, day) {
-  const busy = [];
-  for (const lesson of day.lessons) {
-    for (const number of periods(lesson.periods)) {
-      while (busy.length <= number) busy.push(new Set());
-      if (lesson.suspended !== true)
-        for (const id of lesson.teachers) busy[number].add(id);
-    }
-  }
-  if (!busy.length || !day.staff.length) {
-    ui.tools.after(el('p','No timetable for this date.','empty-state'));
-    return;
-  }
-  const summary = el('p', null, 'common-label');
-  summary.setAttribute('role','status');
-  const box = el('div', null, 'table-scroll');
-  ui.tools.after(el('p','Timetable only. Check absences, other duties and relief eligibility separately.','hint'),
-    summary, box);
-  teacherSelection(ui, day, 'Clear selection', (selected,names) => {
-    box.replaceChildren();
-    if (!selected.size) {
-      summary.textContent = 'Choose teachers to find a meeting time.';
-      return;
-    }
-    const table = el('table', null, 'availability-table');
-    table.setAttribute('aria-label','Meeting times · ' + day.date);
-    const header = el('tr'), head = el('thead'), body = el('tbody');
-    header.append(el('th','Period'),el('th','Teachers with no lesson'));
-    head.append(header);
-    const common = [];
-    const ids = [...selected];
-    busy.forEach((occupied,number) => {
-      const free = ids.filter(id => !occupied.has(id));
-      const period = 'P' + number;
-      const together = free.length === ids.length;
-      const row = el('tr', null, together ? 'common-free' : '');
-      const label = el('th',period), cell = el('td');
-      label.scope = 'row';
-      if (!free.length) cell.append('None');
-      for (const id of free) cell.append(el('span', names.get(id), 'available-teacher'), ' ');
-      if (together) {
-        common.push(period);
-        cell.append(el('strong', 'All selected free', 'common-label'));
-      }
-      row.append(label,cell);
-      body.append(row);
-    });
-    summary.textContent = common.length ? 'All selected free · ' + common.join(', ') : 'No shared free periods.';
-    table.append(head,body);
-    box.append(table);
-    installTableScroll(box, table);
-  });
-}
-
-export function availability(ui, day, cap) {
-  teacherSelection(ui, day, 'All teachers', (selected,names) => {
-    const rows = cap.periods.map(p => {
-      const available = new Set(p.green);
-      return {
-        id: p.period,
-        period: p.period,
-        count: available.size,
-        names: p.green.map(x => names.get(x)).join(', '),
-        blocked: Object.entries(p.exclusions).map(([k, n]) => k + ' × ' + n).join(', '),
-        together: [...selected].every(id => available.has(id)) ? 'Yes' : 'No',
-      };
-    });
-    ui.render('Capacity', rows, [
-      ['period', 'Period'],
-      ...(selected.size ? [['together', 'All selected eligible']] : []),
-      ['count', 'Available'], ['names', 'Eligible teachers'], ['blocked', 'Exclusions'],
-    ]);
-  });
-}
+export { availability, meetingAvailability, availabilityPeriods } from './roster-availability.js';
 
 export function notifySummary(ui, rows, published) {
   const summary = el('div', null, 'roster-summary');

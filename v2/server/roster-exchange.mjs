@@ -110,6 +110,8 @@ function status(data, r, now, starts, available, project, people) {
       ? 'accepted'
       : 'replaced';
   if (r.status !== 'pending') return r.status;
+  if (people && r.fromEmail && (people.get(r.from)?.email !== r.fromEmail ||
+      people.get(r.to)?.email !== r.toEmail)) return 'expired';
   if (r.proposalId) {
     const proposal = data.exchange?.proposals?.find(p => p.id === r.proposalId);
     if (!proposal || (people && !linkedAccounts(proposal, people)) || proposal.combine || proposal.date !== r.date || proposal.from !== r.from ||
@@ -141,7 +143,7 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
     const entry = cache.get(r.date);
     if (!entry.blocks.has(r.from)) entry.blocks.set(r.from, blocks(day, r.from, starts, entry.state));
     const available = entry.blocks.get(r.from);
-    if (r.proposalId && project.profiles) people ??= directory(project.profiles()).people;
+    if ((r.proposalId || r.fromEmail) && project.profiles) people ??= directory(project.profiles()).people;
     if (status(data, r, now, starts, available, project, people) !== 'pending') continue;
     const block = available.find((b) => b.id === r.block);
     if (!entry.claims.has(r.to)) entry.claims.set(r.to, new Set());
@@ -232,35 +234,63 @@ function proposalBlock(list,item) {
   return list.find(b=>b.first===item.period && b.last===item.period && b.lesson===item.lessonId);
 }
 
-export function exchangeView(data, contacts, user, starts, now = Date.now(), project = unchanged) {
+// Decline text is never part of a roster snapshot, including the admin's
+// editable copy. Read only ids matched to an original participant below.
+export function setupPeerReplies(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_peer_replies(request TEXT PRIMARY KEY, reason TEXT NOT NULL)');
+}
+
+function requestViews(data, user, me, people, starts, now, project, sql, onlyDate) {
+  const byDate = new Map(), entitled = new Map(), today = currentDate(now);
+  const proposals = new Map((data.exchange?.proposals || []).map(p => [p.id,p]));
+  for (const r of data.exchange?.requests || []) {
+    if (onlyDate && r.date !== onlyDate) continue;
+    const past = r.date < today;
+    const proposal = proposals.get(r.proposalId);
+    const fromEmail = r.proposalId ? proposal?.reportEmail : r.fromEmail;
+    const toEmail = r.proposalId ? proposal?.recipientEmail : r.toEmail;
+    // Earlier direct requests lack account snapshots. Keep their current
+    // workflow but never infer entitlement to a reason or a personal history.
+    const legacy = !r.proposalId && !r.fromEmail && !past;
+    const mine = !!me && me === r.from && (legacy || fromEmail === user.email);
+    const incoming = !!me && me === r.to && ((legacy && !toEmail) || toEmail === user.email);
+    const duty = !past && (user.role === 'admin' || data.onDuty?.[r.date]?.includes(user.email));
+    if (!mine && !incoming && !duty) continue;
+    // Past days are absent from the staff draft projection. A historical
+    // response is not evidence that the assignment was ultimately published.
+    const row = {
+      id:r.id, label:r.label, from:r.fromName, to:r.toName, mine, incoming,
+      ...(legacy && incoming ? {unverifiedRequester:true} : {}),
+      status:past ? (r.status === 'pending' ? 'expired' : r.status)
+        : status(data, r, now, starts, null, project, people),
+    };
+    if (row.status === 'declined' &&
+        ((mine && fromEmail === user.email) || (incoming && toEmail === user.email)))
+      entitled.set(r.id, row);
+    if (!byDate.has(r.date)) byDate.set(r.date, []);
+    byDate.get(r.date).push(row);
+  }
+  const ids = [...entitled.keys()];
+  if (sql) for (let i = 0; i < ids.length; i += 80) {
+    const batch = ids.slice(i, i + 80);
+    const query = 'SELECT request,reason FROM roster_peer_replies WHERE request IN (' + batch.map(() => '?') + ')';
+    for (const {request,reason} of sql.exec(query, ...batch)) entitled.get(request).reason = reason;
+  }
+  return byDate;
+}
+
+export function exchangeView(data, contacts, user, starts, now = Date.now(), project = unchanged, sql, onlyDate) {
   const { people, emails } = directory(contacts),
     me = emails.get(user.email),
     out = {};
   const requests = data.exchange?.requests || [],
     notes = data.exchange?.notes || [];
+  const visibleByDate = requestViews(data,user,me,people,starts,now,project,sql,onlyDate);
+  for (const [date, visible] of visibleByDate) out[date] = {blocks:[],requests:visible};
   for (const [date, day] of Object.entries(data.days || {})) {
-    if (date < currentDate(now)) continue;
+    if ((onlyDate && date !== onlyDate) || date < currentDate(now)) continue;
     const duty = user.role === 'admin' || data.onDuty?.[date]?.includes(user.email);
-    // A linked staff ID may later belong to a different account. A new
-    // login does not inherit the former teacher's requests or proposals.
-    const visible = requests
-      .filter(r => {
-        if (r.date !== date) return false;
-        if (duty) return true;
-        if (!r.proposalId) return me === r.from || me === r.to;
-        const proposal = data.exchange.proposals?.find(p => p.id === r.proposalId);
-        return (me === r.from && proposal?.reportEmail === user.email) ||
-          (me === r.to && proposal?.recipientEmail === user.email);
-      })
-      .map((r) => ({
-        id: r.id,
-        label: r.label,
-        from: r.fromName,
-        to: r.toName,
-        mine: me === r.from,
-        incoming: me === r.to,
-        status: status(data, r, now, starts, null, project, people),
-      }));
+    const visible = visibleByDate.get(date) || [];
     const mine = me
       ? blocks(day, me, starts, null, project).filter(b => ownsBlock(data, day, b, me, user.email)).map((b) => {
           const pending = requests.some(
@@ -303,7 +333,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
   }
   return out;
 }
-export function exchangeAction(data, contacts, user, input, starts, now = Date.now(), project = unchanged) {
+export function exchangeAction(data, contacts, user, input, starts, now = Date.now(), project = unchanged, sql) {
   const { people, emails } = directory(contacts),
     me = emails.get(user.email);
   const { date, id, action, recipientId, text } = input || {},
@@ -379,6 +409,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
           {
             ...record,
             status: 'pending',
+            ...(!record.proposalId ? {fromEmail:user.email, toEmail:people.get(recipientId).email} : {}),
             to: recipientId,
             toName: day.staff.find((p) => p.id === recipientId).name,
             expiresAt: b.at,
@@ -397,13 +428,21 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
         : ['accept', 'decline'].includes(action) && me === r.to),
     'Request expired or not yours.',
   );
+  if (action === 'decline') {
+    const reason = input.reason;
+    requireThat(typeof reason === 'string' && reason.trim() && reason.length <= 2000,
+      'Enter a reason for declining, up to 2000 characters.');
+    requireThat(sql, 'Refresh before declining this request.');
+    sql.exec('INSERT INTO roster_peer_replies VALUES(?,?)', r.id, reason.trim());
+  }
   const outcome = { accept: 'accepted', decline: 'declined', withdraw: 'withdrawn' }[action];
   const next = {
     ...data,
     exchange: {
       ...data.exchange,
       notes,
-      requests: requests.map((v) => (v === r ? { ...v, status: outcome, decidedAt: at } : v)),
+      requests: requests.map((v) => (v === r ? { ...v, status: outcome, decidedAt: at,
+        ...(action === 'decline' && !r.proposalId ? {toEmail:user.email} : {}) } : v)),
     },
   };
   if (action === 'accept') {

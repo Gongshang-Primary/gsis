@@ -41,6 +41,52 @@ test('invalid or conflicting batches do not partially mutate state', () => {
     assert.deepEqual(d, data());
   }
 });
+test('A cart always needs one clear period even with zero or missing legacy turnaround settings', () => {
+  const d = data();
+  d.items[0].buffer = 0;
+  delete d.items[1].buffer;
+  const overrideReason = 'Direct handover at the desk';
+  apply(command(), d, teacher, 'lord');
+  const original = structuredClone(d);
+  const before = {...row, item:'B', from:'07:00', to:'07:30', startPeriod:0, endPeriod:0};
+  for (const slot of [before, next]) {
+    for (const actor of [teacher, {...admin,role:'power'}])
+      assert.throws(()=>apply(command({...slot,overrideReason}),d,actor,'lord'),/buffer/);
+    assert.throws(()=>apply(command({...slot,overrideReason:'  '}),d,admin,'lord'),/reason/);
+  }
+  assert.throws(()=>apply(command({overrideReason}),d,admin,'lord'),/overlap/i);
+  assert.deepEqual(d,original);
+  apply(command({...next,overrideReason}),d,admin,'lord');
+  assert.equal(d.bookings[1].bufferOverrideUsed,true);
+  assert.equal(d.bookings[1].overrideReason,overrideReason);
+  assert.deepEqual(d.bookings[0],original.bookings[0]);
+  assert.deepEqual(d.items,original.items);
+  const edit=command({...next,action:'editBooking',id:d.bookings[1].id});
+  assert.throws(()=>apply(edit,d,admin,'overlord'),/reason/);
+  apply({...edit,overrideReason},d,admin,'overlord');
+  assert.equal(d.bookings[1].overrideReason,overrideReason);
+});
+
+test('The longest equipment buffer applies to both sides of a batch without changing room buffers', async () => {
+  const {bufferPeriods}=await import('../public/lord-schedule.js');
+  const d = data();
+  d.items[0].buffer = 0;
+  d.items[1].buffer = 0;
+  assert.equal(bufferPeriods({buffer:0}),0);
+  const pair = (first,second) => command({bookings:[first,second]});
+  const clear = {...next,from:'09:00',to:'09:30',startPeriod:4,endPeriod:4};
+  for (const [a,b] of [[row,next],[next,row]])
+    assert.throws(()=>apply(pair(a,b),d,teacher,'lord'),/buffer/);
+  assert.equal(d.bookings.length,0);
+  apply(pair(row,clear),structuredClone(d),teacher,'lord');
+  d.items[1].buffer = 60;
+  for (const [a,b] of [[row,clear],[clear,row]])
+    assert.throws(()=>apply(pair(a,b),d,teacher,'lord'),/buffer/);
+  const later={...clear,from:'09:30',to:'10:00',startPeriod:5,endPeriod:5};
+  apply(pair(row,later),d,teacher,'lord');
+  assert.equal(d.bookings.length,2);
+});
+
 test('only an administrator with a reason can shorten a buffer, never override an overlap', () => {
   const d = apply(command(), data(), teacher, 'lord');
   const overrideReason = 'Handed over directly';
@@ -105,6 +151,7 @@ test('Inventory cannot create a cart with more device groups than a booking supp
 test('Inventory provides the public device type. Periods work without clock fields and include the last slot.', () => {
   const d = data();
   const set = {action:'item', ...d.items[0], deviceType:'iPad', bufferPeriods:1};
+  assert.throws(()=>apply({...set,bufferPeriods:0},d,admin,'overlord'),/1 to 4/);
   apply(set, d, admin, 'overlord');
   assert.throws(() => apply({...set, id:'B', name:'Tray B', deviceType:'Samsung Tablet'}, d, admin, 'overlord'), /same device/);
   const create = command({from:undefined, to:undefined, startPeriod:21, endPeriod:21, deviceType:'Untrusted'});

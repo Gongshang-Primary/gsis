@@ -4,12 +4,13 @@ import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap } from './absence-periods.js';
 import { periodTime } from './roster-period-time.js';
-import { reportReview, editReportInstructions } from './report-review.js';
+import { reportReview, editReportInstructions, editGeneralNote } from './report-review.js';
 import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType, requiresReasonDetail } from './roster-rules.js';
 import { excelExport } from './excel.js';
+import { display } from './suite-roster-policy.js';
 
 const dateText = (date) =>
   new Date(date).toLocaleDateString('en-GB', {
@@ -244,7 +245,7 @@ export function reportSubmitter(ctx) {
 }
 
 // v0.9's record table, with V2's existing Excel writer and scoped data.
-function records(container, name, rows, columns, { school, actions, remove, view = {} }) {
+function records(container, name, rows, columns, { school, actions, remove, view = {}, exportHint }) {
   const panel = el('section', null, 'ops-table-panel');
   const tools = el('div', null, 'ops-toolbar'),
     search = el('input');
@@ -264,12 +265,13 @@ function records(container, name, rows, columns, { school, actions, remove, view
     name,
     columns,
     rows,
+    exportHint,
     sheet: { visibleRows: () => found, visibleColumns: () => columns },
   });
   exportButton.textContent = 'Download Excel';
   exportButton.className = 'primary';
   tools.append(exportButton);
-  if (school && actions) {
+  if (school) {
     const sizes = pick('Entries per page', ['50', '100', '150', '200'], String(size), (value) => {
       size = Number(value);
       page = 0;
@@ -296,6 +298,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
   );
   const scroll = el('div', null, 'ops-record-scroll'),
     table = el('table', null, 'ops-record-table');
+  table.setAttribute('aria-label', name);
   const header = table.createTHead(),
     title = header.insertRow();
   const filterRow = !school && header.insertRow();
@@ -431,6 +434,123 @@ function records(container, name, rows, columns, { school, actions, remove, view
   }
   draw();
   return () => selected.size > 0 || !!panel.querySelector('details[open]');
+}
+
+const managesDraft = ({user,data},date) => user.role==='admin' ||
+  (['power','user'].includes(user.role) && !!data.onDuty?.[date]?.includes(user.email));
+
+// A single date review is a projection. Never reconstruct missing dates
+// or let a Power user's access to reports grant access to private drafts.
+export function dailyAssignments(ctx,date) {
+  const {data,user}=ctx;
+  if (data.reviewDate && data.reviewDate!==date) return null;
+  const manager=managesDraft(ctx,date);
+  const published=data.published?.[date];
+  if (published!=null && (!Array.isArray(published) || published.some(r=>!r || r.date!=null && r.date!==date)))
+    return manager ? {manager,draft:null,publication:null,issue:'Check the publication date in Assign Relief.'} : null;
+  const visible=Array.isArray(published) &&
+    (data.visibility?.[date] ?? ctx.rosterSummary?.[date]?.published)===true;
+  if (!manager && !(user.role==='power' && visible)) return null;
+  // Only the fields in this table can be passed to Excel. The public copy
+  // does not distinguish an unfilled period from a No relief decision.
+  function project(row,publication) {
+    const {period,className,subject,venue,cover}=row;
+    const status=cover ? manager && row.charge===0 ? 'Combined' : 'Covered' :
+      !manager ? 'No cover listed' : row.origin==='No relief' ? 'No relief' : 'Unassigned';
+    return {date,period,className,subject,venue,cover,status,publication,
+      ...(manager ? {absent:row.absent} : {})};
+  }
+  const publication=published?.map(r=>project(r,visible?'Published':'Hidden')) ?? null;
+  const result={manager,visible,publication,draft:null};
+  if (!manager) return result;
+  const day=data.days?.[date];
+  if (day?.date!==date) return {...result,issue:'No draft timetable is available for this date.'};
+  let rows;
+  try { rows=display(day); }
+  catch { return {...result,issue:'The draft cannot be verified. Check this date in Assign Relief.'}; }
+  // Compare saved identities as well as display labels. A renamed teacher
+  // and two teachers sharing the same name must both show up as changes.
+  const signature=r=>JSON.stringify([r.period,r.coverStaffId,r.cover,r.absent,r.className,r.subject,
+    r.venue,r.origin,r.charge??1,r.members,r.groupOnly===true]);
+  const prior=new Map((published || []).map(r=>[r.id,signature(r)]));
+  const draft=rows.map(row=>{
+    const match=prior.get(row.id)===signature(row);
+    prior.delete(row.id);
+    return project(row,match && visible?'Published':'Unpublished');
+  });
+  return {...result,draft,removed:prior.size,
+    unassigned:draft.filter(r=>r.status==='Unassigned').length,
+    unpublished:draft.filter(r=>r.publication==='Unpublished').length};
+}
+
+function assignmentReview(area,ctx,from,until,view) {
+  const toolbar=el('div',null,'ops-toolbar');
+  const initial=view.reliefDate>=from && view.reliefDate<=until ? view.reliefDate : from;
+  const picker=dateField(initial,'Relief date',from);
+  picker.max=until;
+  const options=el('div',null,'ops-actions'), content=el('div');
+  toolbar.append(field('Relief date',picker),options);
+  area.append(toolbar,content);
+  picker.onchange=()=>{if (picker.validity.valid) show(picker.value);};
+  show(initial);
+  function show(date) {
+    view.reliefDate=date;
+    options.replaceChildren();
+    content.replaceChildren();
+    const result=dailyAssignments(ctx,date);
+    if (!result) {
+      content.append(el('p','No relief assignments are available to you on '+dateText(date)+'.','hint'));
+      return;
+    }
+    const {draft,publication,manager,visible,issue}=result;
+    const choices=[];
+    if (draft) choices.push(['draft','Current draft']);
+    if (publication) choices.push(['published',visible?'Published roster':'Hidden publication']);
+    if (manager) {
+      const link=el('a','Assign Relief');
+      link.href='?date='+encodeURIComponent(date)+'#assignRelief';
+      options.append(link);
+    }
+    if (!choices.length) {
+      content.append(el('p',issue || 'No relief assignments for this date.','hint'));
+      return;
+    }
+    const source=pick('Roster view',choices,choices.some(([id])=>id===view.reliefSource)
+      ? view.reliefSource : choices[0][0],id=>{view.reliefSource=id;draw(id);});
+    options.prepend(field('Roster view',source));
+    function draw(id) {
+      const current=id==='draft';
+      const label=current?'Draft':visible?'Published':'Hidden';
+      content.replaceChildren(el('h3',label+' relief · '+dateText(date)));
+      if (issue) content.append(el('p',issue,'ops-warning'));
+      if (current) {
+        const {unassigned,unpublished,removed}=result;
+        const summary=el('div',null,'roster-summary');
+        summary.setAttribute('aria-label','Draft totals');
+        for (const [number,text] of [
+          [draft.filter(r=>r.cover).length,'covered'],
+          [unassigned,'unassigned'],
+          [draft.filter(r=>r.status==='No relief').length,'no relief'],
+          [unpublished,'unpublished'],
+          ...(removed ? [[removed,'removed since publication']] : []),
+        ]) summary.append(el('span',number+' '+text,text==='unassigned' && number?'needs-cover':''));
+        content.append(summary,el('p',(!publication?'No publication yet. ':visible?'The last publication is visible. ':
+          'The last publication is hidden. ')+'Review and publish changes in Assign Relief.','hint'));
+      } else if (!visible) content.append(el('p','This publication is hidden from teachers.','ops-warning'));
+      const columns=[
+        {label:'Date',value:r=>dateText(r.date)},
+        ...(manager ? [{label:'Absentee',value:r=>r.absent || ''}] : []),
+        {label:'Period',value:r=>'P'+r.period},
+        ...[['cover','Relief teacher'],['className','Class / TG'],['subject','Subject'],['venue','Venue'],
+          ['status','Status'],['publication','Publication']].map(([key,label])=>({label,value:r=>r[key] || ''})),
+      ];
+      records(content,label+' relief '+date,current?draft:publication,columns,{
+        school:true,view:view.relief ??= {},
+        exportHint:'Only this date and roster view are included. Export Visible includes every matching page.',
+      });
+    }
+    draw(source.value);
+  }
 }
 
 function periodPicker(starts, draft, changed, type, reportActions) {
@@ -575,9 +695,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const school = !mine && !report;
   if (school && draft.until >= date) until = draft.until;
   const { email, role } = ctx.user;
-  const canManage = (d) => role === 'admin' || role === 'power' || ctx.data.onDuty?.[d]?.includes(email);
+  const canManage = d => role === 'power' || managesDraft(ctx,d);
   const manage = canManage(date);
-  const entries = (ctx.data.absenceCalendar || []).filter(r => r.email === email || (!mine && canManage(r.date)));
+  const authorized = row => ctx.user.email===email && ctx.user.role===role && ['admin','power','user'].includes(role) &&
+    (row.email===email || (!mine && canManage(row.date)));
+  const entries = (ctx.data.absenceCalendar || []).filter(authorized);
   const firstTime = (row) => ctx.periodStarts?.[row.periods?.[0]] || row.start || '';
   const rows = entries
     .filter((r) => mine || (r.date >= date && r.date <= until))
@@ -694,11 +816,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const alias = input.alias.trim().toLowerCase();
     const address = alias.includes('@') ? alias : alias+'@gsps.edu.sg';
     const sameTeacher = address === row.email;
+    if (!currentReport(row)) throw Error('The report changed. Refresh and review it again.');
     if (sameTeacher && input.date === row.date) return;
-    const {time, ...original} = row;
-    const current = ctx.data.absenceCalendar?.find(r=>r.id===row.id);
-    if (JSON.stringify(current) !== JSON.stringify(original))
-      throw Error('The report changed. Refresh and review it again.');
     const effects = [];
     if (sameTeacher) {
       if (row.reliefRequired === false) effects.push('No relief stays selected.');
@@ -712,7 +831,13 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (effects.length && !window.confirm('Move this absence to '+address+' on '+input.date+'?\n'+effects.join(' ')))
       throw Error('Nothing saved. Review the teacher and date.');
   }
+  function currentReport(row) {
+    const {time,...saved}=row;
+    const current=ctx.data.absenceCalendar?.find(item=>item.id===saved.id);
+    return authorized(saved) && JSON.stringify(current)===JSON.stringify(saved);
+  }
   function edit(row) {
+    if (row && !currentReport(row)) return ctx.status('The report changed. Refresh before editing.');
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
     const selection = starts && (!row || row.periods) ? { periods: row?.periods } : null;
@@ -812,16 +937,32 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       sortValue: (r) => r.at,
     },
   ];
+  function viewReport(row) {
+    if (!currentReport(row)) return ctx.status('The report changed. Refresh before viewing it.');
+    const dialog = modal('Absence');
+    for (const col of columns) dialog.add(el('p', col.label + ' · ' + col.value({...row,time:timeLabel(row)})));
+    dialog.add(el('p','Relief required · '+(needsRelief(row)?'Yes':'No')));
+    if (row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
+    dialog.add(el('p','General note · '+(row.generalNote || 'None')));
+    if (row.plan?.length) {
+      dialog.add(el('h3','Saved relief instructions'));
+      for (const item of row.plan) dialog.add(el('p',['P'+item.period,item.text,
+        item.staffId && (item.combine?'Combination proposed':'Cover proposed')].filter(Boolean).join(' · ')));
+      dialog.add(el('p','Check Lesson cover for the current status of any requests.','hint'));
+    }
+    dialog.show();
+  }
   function actions(row) {
     const choices = el('div');
+    const {time,...saved}=row;
+    choices.append(button('View',()=>viewReport(row)),
+      button('Edit general note',()=>editGeneralNote(ctx,saved,reportSubmitter(ctx),refresh)));
     const editButton = button('Edit', () => edit(row)),
       remove = button('Delete', () => cancel([row]), 'ops-danger-text');
     remove.setAttribute('aria-label', 'Cancel absence');
     if (row.periods?.length && row.reliefRequired !== false && ctx.arrangementPreview)
-      choices.append(button('Edit relief instructions', () => {
-        const {time,...saved} = row;
-        editReportInstructions(ctx, saved, starts, reportSubmitter(ctx), refresh);
-      }));
+      choices.append(button('Edit relief instructions', () =>
+        editReportInstructions(ctx, saved, starts, reportSubmitter(ctx), refresh)));
     if (report) {
       choices.className = 'ops-actions';
       choices.append(editButton, remove);
@@ -833,16 +974,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
         eligibleRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts))
       choices.append(button('Review timetable relief', () => review(row)));
-    choices.append(
-      button('View', () => {
-        const dialog = modal('Absence');
-        for (const col of columns) dialog.add(el('p', col.label + ' · ' + col.value(row)));
-        if (row.otherReason) dialog.add(el('p', 'Reason details · ' + row.otherReason));
-        dialog.show();
-      }),
-      editButton,
-      remove,
-    );
+    choices.append(editButton,remove);
     menu.append(summary, choices);
     return menu;
   }
@@ -892,35 +1024,14 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       }
       area.replaceChildren();
       if (assignments) {
-        const published = Object.entries(ctx.data.published || {})
-          .filter(([d]) => d >= date && d <= until && canManage(d))
-          .sort(([a], [b]) => a.localeCompare(b))
-          .flatMap(([d, entries]) => entries.map((r) => ({ ...r, date: d })));
-        area.append(el('p', 'Published relief · ' + dateText(date) +
-          (date === until ? '' : ' to ' + dateText(until)), 'hint'));
-        records(
-          area,
-          'Relief Assignments',
-          published,
-          [
-            dateColumn,
-            ...[
-              ['absent', 'Absentee'],
-              ['period', 'Period'],
-              ['cover', 'Relief teacher'],
-              ['className', 'Class / TG'],
-              ['venue', 'Venue'],
-            ].map(([key, label]) => ({ label, value: (r) => String(r[key] ?? '') })),
-          ],
-          { school, view: view.relief ??= {} },
-        );
+        assignmentReview(area,ctx,date,until,view);
       } else {
         area.append(el('p', 'All reports are listed. The duty team can review relief for matching lessons that have yet to start.', 'hint'));
         for (const d of Object.keys(ctx.exchange || {}).sort())
           if (d >= date && d <= until && (role === 'admin' || ctx.data.onDuty?.[d]?.includes(email)))
             proposalPanel(area, ctx, d);
         busy = records(area, title, rows, columns, { school, actions, remove: cancel, view });
-        area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
+        if (canManage(date)) area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
     }
     show(!!view.assignments);
@@ -1131,11 +1242,26 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if(draft.reliefRequired===false) input.reliefRequired=false;
     if(draft.otherReason?.trim()) input.otherReason=draft.otherReason.trim();
     if(teachers.length>1) input.aliases=teachers.map(p=>p.email);
-    for(const person of teachers){
-      const plan=reviewAbsence(entries,{...input,alias:person.email},starts);
-      if(!plan.conflicts.length) continue;
-      if(teachers.length===1) return resolveOverlap(plan,input);
-      error.textContent=person.name+' already has an overlapping absence. Check the selected teachers.';
+    const reports=(ctx.data.absenceCalendar || []).filter(authorized);
+    const conflicts=[];
+    for (const person of teachers) {
+      const plan=reviewAbsence(reports,{...input,alias:person.email},starts);
+      if (!plan.conflicts.length) continue;
+      if (teachers.length===1) return resolveOverlap(plan,input);
+      for (const row of plan.conflicts) conflicts.push({person,row});
+    }
+    if (conflicts.length) {
+      error.textContent=conflicts.length+' overlapping '+(conflicts.length===1?'absence':'absences')+
+        '. Check every listed teacher and date. Nothing saved.';
+      const list=el('ul');
+      list.setAttribute('aria-label','Conflicting reports');
+      for (const {person,row} of conflicts) {
+        const item=el('li',null,'ops-actions');
+        item.append(el('strong',[person.name,person.email,row.date,timeLabel(row)].join(' · ')),
+          button('View',()=>viewReport(row)),button('Edit existing',()=>edit(row)));
+        list.append(item);
+      }
+      choices.append(list,button('Edit new report',()=>{clearError();alias.focus();}));
       return;
     }
     if (input.otherReason) {

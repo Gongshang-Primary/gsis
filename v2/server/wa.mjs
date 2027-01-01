@@ -1,6 +1,8 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
+import { setupAllocationLogs } from './roster-allocation-log.mjs';
+import { lessonLabel } from '../public/roster-arrangements.js';
 import { directions } from '../public/roster-notices.js';
-import { instructions, exchangeEvents, exchangeCurrent } from './roster-exchange.mjs';
+import { instructions, exchangeEvents, exchangeCurrent, setupPeerReplies } from './roster-exchange.mjs';
 import {
   setupAcknowledgements,
   publishedRules,
@@ -52,6 +54,8 @@ export function setupDispatch(sql) {
   setupInbox(sql);
   setupOptions(sql);
   setupAcknowledgements(sql);
+  setupPeerReplies(sql);
+  setupAllocationLogs(sql);
 }
 export function ownDuties(sql, data, email, directory) {
   const result = {};
@@ -75,22 +79,30 @@ export function ownDuties(sql, data, email, directory) {
     const saved = new Map();
     for (const row of sql.exec(
       `WITH selected(publication) AS (VALUES ${marks})
-       SELECT s.publication, d.rules, a.publication IS NOT NULL AS acknowledged
+       SELECT s.publication, d.rules, json_extract(l.detail,'$.assignedBy') AS authors,
+         a.publication IS NOT NULL AS acknowledged
        FROM selected s
        LEFT JOIN roster_directions d ON d.publication=s.publication
+       LEFT JOIN roster_logs l ON l.id=s.publication AND l.shared=1
        LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=?`,
       ...batch.map(entry => entry.publication), id,
     )) saved.set(row.publication, row);
     for (const { date, publication, assigned } of batch) {
       const state = saved.get(publication);
       const rules = state.rules ? JSON.parse(state.rules) : [];
+      const authors = new Map(state.authors ? JSON.parse(state.authors) : []);
       const periods = assigned.map((row) => {
-        const { period, className, subject, venue } = row;
+        const { period, subject, venue } = row;
+        const assignedBy = row.origin === 'peer' ? 'Peer arrangement' :
+          row.origin === 'automatic' ? 'Auto allocation' :
+          ['manual','smc'].includes(row.origin) ? authors.get(row.id) : undefined;
         const instruction = instructions(data, date, row)
           .map((n) => n.fromName + ' · ' + n.text)
           .concat(directions(rules, row).map(text => 'SMC · ' + text))
           .join('\n');
-        return { period, className, subject, venue, ...(instruction ? { instruction } : {}) };
+        return { period, className:lessonLabel(row), subject, venue,
+          ...(assignedBy ? {assignedBy} : {}), ...(row.charge === 0 ? {combined:true} : {}),
+          ...(instruction ? { instruction } : {}) };
       });
       result[date] = { publication, periods, acknowledged: !!state.acknowledged };
     }

@@ -26,7 +26,8 @@ export function register(previous, source) {
   });
   for (const r of saved) if (!replaced.has(r.id)) rooms.push({...r,enabled:false});
   for (const r of rooms) if (replaced.has(r.link)) r.link = replaced.get(r.link);
-  return { rooms, bookings:(previous.bookings || []).map(b => replaced.has(b.room) ? {...b,room:replaced.get(b.room)} : b) };
+  return { rooms, bookings:(previous.bookings || []).map(b =>
+    !b.roomLabel && replaced.has(b.room) ? {...b,room:replaced.get(b.room)} : b) };
 }
 
 export function checkRegister(next, previous, deployedIds) {

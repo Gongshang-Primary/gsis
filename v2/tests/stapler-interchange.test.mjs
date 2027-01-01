@@ -371,3 +371,101 @@ test('V2 recovery remains available when legacy aliases collide, without exporti
   assert.deepEqual(restorePlan(copy(recoveryPlan({...context,lessons:interleaved}).plan),context).lessons,interleaved);
   assert.equal(recoveryPlan(context).plan.schema,1);
 });
+
+test('Suspension, native recovery and class management agree on Classic shared forms',async()=>{
+  const {changeClass}=await import('../public/stapler-classes.js');
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  for (const separator of ['/',';']) {
+    const card={...lesson,className:'4A'+separator+'4B · Blue/Green;4D'};
+    const input={...context,lessons:[card],customClasses:['4B']};
+    const plan=nativePlan(input);
+    legacy.validate(copy(plan));
+    assert.deepEqual(plan.classes.map(c=>c.name).sort(),['4A','4B']);
+    assert.equal(plan.tiles[0].classIds.length,2);
+    const result=restorePlan(copy(plan),context);
+    assert.deepEqual(result.lessons,[card]);
+    const removed=changeClass(result,{action:'delete',name:'4B'});
+    assert.equal(removed.lessons[0].className,'4A · Blue/Green;4D');
+    assert.ok(removed.lessons[0].pit);
+    const changed=changeClass(result,{action:'rename',name:'4B',next:'Band'});
+    assert.equal(changed.lessons[0].className,'4A, Band · Blue/Green;4D');
+    const marked=suspendCards(result.lessons,'class',card.className,1,2,'Trip');
+    const saved=nativePlan({...input,lessons:marked});
+    legacy.validate(copy(saved));
+    assert.deepEqual(restorePlan(copy(saved),context).lessons,marked);
+  }
+});
+
+test('Explicit native class names that look like lists cannot silently change their lesson links',()=>{
+  const periods=starts.map((_,period)=>({period,startMinutes:420+30*period,endMinutes:450+30*period}));
+  for (const name of ['Club/Team','Club;Team']) {
+    let plan=legacy.createStandalone({date,periods,endOfDayMinutes:930});
+    for (const cmd of [{type:'addTeacher',teacher:{staffId:'a',name:'One'}},
+      {type:'addClass',class:{id:'Club',name}},
+      {type:'addTile',tile:{teacherId:'a',classIds:['Club'],group:'Green',subject:'Music',venue:'Hall'}}])
+      plan=legacy.apply(plan,cmd);
+    const untouched=copy(plan);
+    assert.throws(()=>restorePlan(copy(plan),context),/single class name.*slash or semicolon/);
+    assert.deepEqual(copy(plan),untouched);
+  }
+});
+
+test('An earlier V2 literal class can be backed up and repaired without splitting it into two classes',async()=>{
+  const {changeClass}=await import('../public/stapler-classes.js');
+  const {recoveryPlan}=await import('../public/roster-stapler-native.js');
+  for (const name of ['Club/Team','Club;Team']) {
+    const input={...context,customClasses:[name],lessons:[
+      {...lesson,className:'4A, '+name+' · Blue/Green'},
+      {id:'mark',periods:'4',mat:'class',suspended:true,teachers:[],className:name,subject:'Event',venue:''},
+    ]};
+    const backup=recoveryPlan(input);
+    const restored=restorePlan(copy(backup.plan),context);
+    assert.deepEqual(restored.lessons,input.lessons);
+    const repaired=changeClass(restored,{action:'rename',name,next:'Club Team'});
+    assert.equal(repaired.lessons[0].className,'4A, Club Team · Blue/Green');
+    assert.equal(repaired.lessons[1].className,'Club Team');
+    assert.deepEqual(nativePlan({...context,...repaired}).classes.map(c=>c.name).sort(),['4A','Club Team']);
+  }
+});
+
+test('Recovery after a suspension with recess stays readable by legacy and restores the exact V2 order',async()=>{
+  const {recoveryPlan}=await import('../public/roster-stapler-native.js');
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  const recess={id:'r',recess:true,periods:'4',defaultPeriods:'4',className:'4A',subject:'Recess',venue:'',teachers:[],suspended:false};
+  const lessons=suspendCards([lesson,recess],'class','4A',1,2,'Visit');
+  const {plan,reason}=recoveryPlan({...context,lessons});
+  assert.equal(reason,undefined);
+  legacy.validate(copy(plan));
+  const opened=legacy.importNative(copy(plan),{date});
+  assert.equal(opened.mats.length,1);
+  assert.equal(opened.tiles.length,3);
+  assert.deepEqual(restorePlan(copy(plan),context).lessons,lessons);
+  for (const v2Order of [[lessons[0].id,'r','r'],['r'],['r','bad',lessons[0].id]]) {
+    assert.throws(()=>restorePlan({...plan,v2Order},context),/order/);
+  }
+});
+
+test('Moving a placed lesson with an explicit false Pit flag still produces a native plan',async()=>{
+  const {recoveryPlan}=await import('../public/roster-stapler-native.js');
+  const {moveCard}=await import('../public/stapler-board.js');
+  const lessons=moveCard([lesson],lesson,1,'p0',{axis:'teacher',key:'p0',period:3});
+  assert.equal(lessons[1].pit,false);
+  const {plan,reason}=recoveryPlan({...context,lessons});
+  assert.equal(reason,undefined);
+  legacy.validate(copy(plan));
+  const restored=restorePlan(copy(plan),context);
+  assert.deepEqual(restored.lessons.map(r=>r.periods),['2','3']);
+  assert.ok(restored.lessons.every(r=>!r.pit));
+});
+
+test('New lessons on a previously empty class keep its row through native recovery',async()=>{
+  const {recoveryPlan}=await import('../public/roster-stapler-native.js');
+  const emptyClasses=['4A','Band'];
+  const {plan,reason}=recoveryPlan({...context,emptyClasses});
+  assert.equal(reason,undefined);
+  legacy.validate(copy(plan));
+  const result=restorePlan(copy(plan),context);
+  assert.deepEqual(result.emptyClasses,emptyClasses);
+  assert.deepEqual(result.lessons,[lesson]);
+  assert.throws(()=>restorePlan({...copy(plan),v2ClassRows:['wrong']},context),/class rows/);
+});

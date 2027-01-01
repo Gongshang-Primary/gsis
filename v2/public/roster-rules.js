@@ -1,6 +1,6 @@
 // Shared by the editor and the server. No user-provided labels become markup.
 import { el, button, modal } from './ui.js';
-import { classNames } from './roster-membership.js';
+import { plannerClassNames } from './roster-membership.js';
 import { periods as lessonPeriods } from './roster-periods.js';
 
 const periods = Array.from({ length: 17 }, (_, i) => i);
@@ -117,6 +117,8 @@ export function validateRecess(recess) {
 // (for example a shared hall) does not establish a form classroom.
 export const recessFormKey = name => name.normalize('NFKC').toLowerCase()
   .replace(/[ ._'-]/g,'').replace(/^(?:primary|pri|p)(?=[1-6])/,'');
+export const recessClassNames=plannerClassNames;
+export const recessClassKeys = lesson => recessClassNames(lesson).map(recessFormKey);
 // Return the canonical forms from the supplied roster, including explicit
 // empty classrooms. Each row contains name, key, level, suffix and venue.
 export function recessForms(day) {
@@ -135,8 +137,8 @@ export function recessForms(day) {
   }
   for (const row of day.formClasses || []) add((row.className || row.name || '').trim(),row);
   for (const lesson of day.lessons || []) {
-    if (lesson.groupOnly || lesson.tg || lesson.teachingGroup || lesson.recess || lesson.pit || lesson.mat) continue;
-    for (const name of classNames(lesson)) add(name);
+    if (lesson.recess || lesson.pit || lesson.mat) continue;
+    for (const name of recessClassNames(lesson)) add(name);
   }
   return [...forms.values()].map(({explicit,...form})=>form).sort((a,b)=>a.key.localeCompare(b.key,'en'));
 }
@@ -203,10 +205,18 @@ function followedBreak(day, form, markers, times, issues) {
       issues.add(form.name+' has an invalid STAPLER break. Review its periods and original timing.');
       return;
     }
+    // Removing and recreating a marker resets its own default. A verified
+    // level break still defines the required period count and duration.
+    const verified=applied.defaults?.[form.level];
+    if (verified?.length && (!recessBlock(verified) || ps.length!==verified.length)) {
+      issues.add(form.name+' has changed its recess period count. Match the verified timetable break.');
+      return;
+    }
     if (times) {
       const current = duration(ps,times,form.name,issues);
       const expected = duration(original,times,form.name,issues);
-      if (current && expected && current!==expected)
+      const baseline = verified?.length ? duration(verified,times,form.name,issues) : expected;
+      if (current && ((expected && current!==expected) || (baseline && current!==baseline)))
         issues.add(form.name+' has changed recess duration. Check the moved break before applying.');
     }
     return {ps,source:'Applied STAPLER v'+applied.version};
@@ -228,13 +238,10 @@ export function recessTeachingSlots(lessons) {
   const busy = new Set();
   for (const lesson of lessons || []) {
     if (lesson.recess || lesson.pit || lesson.suspended || lesson.mat) continue;
-    const names = classNames(lesson);
-    if (!names.length) continue;
+    const keys = recessClassKeys(lesson);
+    if (!keys.length) continue;
     const slots = lessonPeriods(lesson.periods,false);
-    for (const name of names) {
-      const key = recessFormKey(name);
-      for (const p of slots) busy.add(key+':'+p);
-    }
+    for (const key of keys) for (const p of slots) busy.add(key+':'+p);
   }
   return busy;
 }

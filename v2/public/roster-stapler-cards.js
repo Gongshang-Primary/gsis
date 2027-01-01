@@ -1,5 +1,5 @@
 import {planPeriods,freePeriods} from './stapler-board.js';
-import {classNames,matchesClass,membership,validMembership} from './roster-membership.js';
+import {plannerClassNames as classNames,matchesClass,membership,validMembership} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -13,13 +13,19 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
   if (values.group && values.className?.includes(' · ')) throw Error('Enter the group once in New group.');
   if (values.group?.includes(' · ')) throw Error('Use a single group name.');
   let changed=0, matched=0;
-  function patch(row) {
+  function patch(row,empty=false) {
     if (action==='park') return {pit:true};
     if (action!=='update') return {suspended:action==='suspend'};
     const {group:nextGroup,...fields}=values;
+    // A class selected while filling a teacher row belongs to new cards.
+    // Existing lessons retain their own classes and their own teaching group.
+    if (create && !empty) delete fields.className;
     if (row.groupOnly && !fields.className) {
       if (nextGroup!==undefined) fields.className=nextGroup;
       if (nextGroup) fields.groupOnly=true;
+    } else if (fields.className && nextGroup===undefined && !membership(fields)[1]) {
+      const prior=membership(row)[1];
+      if (prior) fields.className+=' · '+prior;
     } else if (nextGroup!==undefined) {
       const label=membership({className:fields.className||row.className})[0];
       if (!label) throw Error('Choose a class before changing its group.');
@@ -48,7 +54,7 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
   });
   let created=0;
   if (create) {
-    const template={teachers:[teacher],venue:'',className:group,suspended:false,...patch({className:group})};
+    const template={teachers:[teacher],venue:'',className:group,suspended:false,...patch({className:group},true)};
     const free=freePeriods(rows,template,slots);
     for (const n of free) rows.push({...template,id:crypto.randomUUID(),periods:String(n)});
     created=free.length;
@@ -78,7 +84,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[]) {
   const create=d.field('Fill empty periods','','checkbox');
   const review=el('p');
   review.setAttribute('role','status');
-  d.add(el('p','Includes all co teachers. Blank fields keep their values. Fill skips occupied and suspended cells. Undo reverses the whole edit.'),review);
+  d.add(el('p','Includes all co teachers. Blank fields keep their values. With Fill, New Class / TG applies only to empty periods. Other values also update matching cards. Undo reverses the whole edit.'),review);
   function proposal() {
     const slots=period.value==='several' ? planPeriods(multiple.value) : period.value==='' ? null : [Number(period.value)];
     const values=Object.fromEntries(fields.map((field,i)=>[['subject','venue','className','group'][i],field.value.trim()]).filter(([,v])=>v));
@@ -108,7 +114,8 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[]) {
 export function cardPit(host,lessons,names,editCard,edit,bind,view) {
   const cards=lessons.filter(l=>l.pit);
   const panel=el('details',null,'stapler-pit');
-  panel.open=true;
+  panel.open=!view.pitClosed;
+  panel.ontoggle=()=>{if (panel.isConnected) view.pitClosed=!panel.open;};
   panel.append(el('summary','Card Pit ('+cards.length+')'));
   panel.append(el('p','Unplaced cards stay with the saved plan. They do not count as lessons or require cover.','hint'));
   const search=el('input'), list=el('div',null,'toolbar');
@@ -128,6 +135,7 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view) {
         list.append(control);
       }
     }
+    if (!list.childElementCount) list.append(el('p','No unplaced cards match this search.','hint'));
   }
   if (cards.length) { panel.append(search,list); search.oninput=draw; draw(); }
   if (edit) panel.append(button('Move selection here',()=>host.click(),'stapler-drop'));
@@ -144,6 +152,13 @@ export function suspendCards(rows,target,id,from,to,reason) {
     if (!moved.length) return [row];
     const remaining=slots.filter(n=>n<from || n>to);
     const parked={...row,pit:true,periods:moved.join(',')};
+    if (teacher && row.teachers.length>1 && !row.coverFor) {
+      const pieces=remaining.length ? [{...row,periods:remaining.join(',')}] : [];
+      pieces.push({...row,id:remaining.length ? crypto.randomUUID() : row.id,
+        periods:parked.periods,teachers:row.teachers.filter(person=>person!==id)});
+      pieces.push({...parked,id:crypto.randomUUID(),teachers:[id]});
+      return pieces;
+    }
     return remaining.length ? [{...row,periods:remaining.join(',')},{...parked,id:crypto.randomUUID()}] : [parked];
   });
   const existing=next.findIndex(row=>row.mat===target && (teacher ? row.teachers[0]===id : row.className===id) &&
@@ -179,7 +194,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[]) {
   const reason=d.field('Reason');
   reason.required=true;
   reason.maxLength=120;
-  d.add(el('p','Matching cards move to the Card Pit, including shared lessons. The grey mat keeps the reason. You can place cards over it.'));
+  d.add(el('p','A teacher suspension moves only that teacher to the Card Pit. A class suspension moves the whole shared lesson. The grey mat keeps the reason. You can place cards over it.'));
   d.submit('Suspend in draft',()=>{
     if (!edit(suspendCards(rows,target.value,who.value,Number(from.value),Number(to.value),reason.value)))
       throw Error('Refresh before editing.');

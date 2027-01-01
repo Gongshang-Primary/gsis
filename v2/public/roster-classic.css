@@ -303,3 +303,29 @@ details.stapler-related {margin:0;padding:0;border:none;background:none;font-siz
   [data-stapler-app] .stapler-header .stapler-actions {flex-basis:100%}
   [data-stapler-app] .stapler-header .stapler-actions summary {text-align:center}
 }
+
+.stapler-edit-tools {display:contents}
+.stapler-edit-tools > button {min-height:44px}
+.stapler-board.expanded .stapler-selection {align-content:start}
+.stapler-board.expanded .stapler-edit-tools button {font-size:inherit}
+.stapler-board.placing .stapler-edit-tools {display:none}
+.stapler-bin:has(.stapler-pit:not([open])) {padding:0}
+.stapler-pit summary {padding:8px 2px;line-height:1.4}
+.stapler-pit:not([open]) summary {padding:12px}
+@media(min-width:851px) {
+  .stapler-board:has(.stapler-pit:not([open])) {grid-template-columns:minmax(0,1fr) 48px}
+  .stapler-pit:not([open]) summary {writing-mode:vertical-rl;width:100%;box-sizing:border-box}
+  [data-stapler-app] .stapler-about {margin-block:6px}
+  [data-stapler-app] :is(.stapler-header,.stapler-edits,.stapler-tabs) {margin-block:6px}
+  [data-stapler-app] :is(.stapler-header,.stapler-edits,.stapler-tabs) :is(button,summary) {font-size:.925rem}
+  .stapler-board .stapler-selection .toolbar {margin-block:0}
+}
+.stapler-size {grid-column:1/-1;height:24px;border-top:1px solid #cbdce6}
+.stapler-size::after {width:6rem}
+.stapler-board.expanded .stapler-size {display:none}
+.stapler-board.resized:not(.expanded) .stapler-panes {
+  height:var(--planner-height);min-height:0
+}
+@media(min-width:851px) {
+  .stapler-board:not(.expanded) .stapler-bin {max-height:var(--planner-height,max(580px,72dvh))}
+}

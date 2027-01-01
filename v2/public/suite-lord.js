@@ -1,4 +1,4 @@
-import { bufferPeriods, clock, firstMinute, period, periodCount, periodMinutes, periodRange, updateNowLine, watchClock } from './lord-schedule.js';
+import { equipmentBufferPeriods, clock, firstMinute, period, periodCount, periodMinutes, periodRange, updateNowLine, watchClock } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { reliefEntry } from './lord-relief-entry.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
@@ -361,7 +361,7 @@ function availableCarts(items) {
       });
     const cart = map.get(key);
     cart.capacity += item.capacity;
-    cart.buffer = Math.max(cart.buffer, bufferPeriods(item));
+    cart.buffer = Math.max(cart.buffer, equipmentBufferPeriods(item));
     if (item.deviceType) cart.deviceType = item.deviceType;
     cart.ids.add(item.id);
   }
@@ -667,7 +667,9 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     const reserved = bookings.filter(b => b.id !== edit?.id && ['Booked','Collected'].includes(b.status));
     function conflict(c, a, z, day, buffer, prior) {
       const overlaps = (b, first, last) => b.date === day && a < last + buffer && z + buffer > first;
-      return reserved.some(b => b.items.some(i => c.ids.has(i.id)) && overlaps(b, period(b.from), period(b.to))) ||
+      // Other borrowers see the cart or standalone asset name only.
+      const matches = b => b.items ? b.items.some(i => c.ids.has(i.id)) : b.name === c.name;
+      return reserved.some(b => matches(b) && overlaps(b, period(b.from), period(b.to))) ||
         prior.some(b => b.item === c.id && overlaps(b, b.startPeriod, b.endPeriod + 1));
     }
     const admin = ctx.user.role === 'admin';
