@@ -1,18 +1,21 @@
+import { pictures } from '../public/manual/pictures.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { manualFetch } from '../server/manual.mjs';
 
 const path='/v2/manual/';
 const request=(filename='',method='GET')=>new Request('https://school.test'+path+filename,{method});
-const files=['guide.js','guide.css','school.js','operations.js','pictures.js','chapters.js','image-set.js','images/screen.webp'];
+const approved=[...new Set(Object.values(pictures).flat().map(p=>p.src.slice(2)))];
+const files=[...approved,'guide.js','guide.css','school.js','operations.js','pictures.js','chapters.js','image-set.js','images/screen.webp'];
 function privateResponse(response) {
   assert.match(response.headers.get('cache-control'),/private, no-store/);
   assert.match(response.headers.get('x-robots-tag'),/noindex/);
   assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin');
 }
 
-const protectedFiles=['image-set.js','images/screen.webp'];
-test('Anonymous readers can load the manual and search chapters without access to school captures',async()=>{
+const protectedFiles=['images/screen.webp'];
+test('Anonymous readers can load the manual and search chapters with reviewed screenshots only',async()=>{
+  assert.equal(approved.length,34);
   const env={GOOGLE_CLIENT_ID:'test',ASSETS:{fetch:req=>new Response(new URL(req.url).pathname)}};
   for (const method of ['GET','HEAD']) {
     for (const file of ['',...files]) {
@@ -58,7 +61,7 @@ test('Any valid staff session can read only the manual assets, with no browser c
 });
 
 test('A local development address does not enable the remote manual',async()=>{
-  assert.equal((await manualFetch(request('image-set.js'),{LOCAL_EMAIL:'teacher@gsps.edu.sg'})).status,401);
+  assert.equal((await manualFetch(request('images/screen.webp'),{LOCAL_EMAIL:'teacher@gsps.edu.sg'})).status,401);
 });
 
 test('A session with a role still needs an exact school email address',async()=>{

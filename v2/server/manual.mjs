@@ -1,3 +1,4 @@
+import { reviewedImages } from './manual-images.mjs';
 import { authenticate } from './auth.mjs';
 
 const root = '/v2/manual/';
@@ -6,7 +7,7 @@ const files = new Set(['', 'guide.js', 'guide.css', 'chapters.js', 'school.js',
 const image = /^images\/[\w.-]+\.(?:webp|jpe?g)$/i;
 const policy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'";
 
-// Only the listed guide files are public. School captures and their index stay private.
+// Only the listed guide files are public. Other captures still require a school session.
 export async function manualFetch(request, env) {
   const url = new URL(request.url);
   const respond = (response) => {
@@ -27,7 +28,7 @@ export async function manualFetch(request, env) {
   if (!url.pathname.startsWith(root)) return missing();
   const file = url.pathname.slice(root.length);
   if (!files.has(file) && !image.test(file)) return missing();
-  if (file === 'image-set.js' || image.test(file)) {
+  if (image.test(file) && !reviewedImages.has(file.slice('images/'.length))) {
     const identity = await authenticate(request, env, 'home');
     if (!identity) return respond(new Response('Sign in with a school account.', {status:401}));
     if (!/^[^@\s]+@gsps\.edu\.sg$/i.test(identity.user?.email || ''))

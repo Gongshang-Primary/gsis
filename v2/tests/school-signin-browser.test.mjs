@@ -50,7 +50,11 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
     }
     if (p.startsWith('/v2/manual/')) {
       const file = p.slice('/v2/manual/'.length) || 'index.html';
-      if (!/^[a-z-]+\.(html|js|css)$/.test(file) || file === 'image-set.js') {
+      if (file === 'image-set.js')
+        return route.fulfill({contentType:'text/javascript',body:'export const installed=["workspace.webp"]'});
+      if (file === 'images/workspace.webp')
+        return route.fulfill({contentType:'image/png',body:await readFile(new URL('../public/roster-logo.png',import.meta.url))});
+      if (!/^[a-z-]+\.(html|js|css)$/.test(file)) {
         errors.push('Unexpected manual request: ' + file);
         return route.abort();
       }
@@ -80,7 +84,10 @@ test('Workspace sign in, cross module navigation, deep links and mobile sign out
   await page.getByRole('heading', {name:'Assign teachers to classes and teaching groups'}).waitFor();
   assert.equal(page.url(), origin + '/v2/manual/#deploy/ip');
   assert.equal(email, '');
-  assert.equal(await page.locator('main img').count(), 0);
+  await page.goto(origin + '/v2/manual/#home/workspace');
+  await page.getByRole('button',{name:/Enlarge screenshot/}).click();
+  await page.getByRole('dialog').locator('img').evaluate(img=>img.decode());
+  assert.equal(email, '');
   await page.goto(origin + '/v2/roster/?date=2030-05-01&publication=watch#today');
   await page.getByRole('button', { name: 'Choose test account' }).click();
   await page.getByText('Module').waitFor();

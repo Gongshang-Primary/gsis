@@ -358,27 +358,6 @@ function initialise(modules) {
   render(false);
 }
 
-// Only a signed in school visitor needs the protected screenshot catalogue.
-async function schoolSession() {
-  const r=await fetch('/v2/api/session',{cache:'no-store',signal:AbortSignal.timeout(4000)});
-  if (!r.ok) return false;
-  return /^[^@\s]+@gsps\.edu\.sg$/i.test((await r.json()).email || '');
-}
-async function screenshots() {
-  try {
-    if (await schoolSession()) return (await import('./image-set.js')).installed;
-  } catch { /* The guide remains readable when session checks fail. */ }
-  return [];
-}
-async function checkSession() {
-  if (!available?.size) return;
-  if (!await schoolSession().catch(()=>false)) {
-    available.clear();
-    viewer.close();
-    pan.replaceChildren();
-    render(false);
-  }
-}
 async function start() {
   if (packed) {
     if (!offline) throw Error('Private copy requires a local file.');
@@ -387,15 +366,9 @@ async function start() {
     packed.remove();
     return initialise(book.modules);
   }
-  window.addEventListener('storage',event=>{
-    if (event.key==='gsis-school-v2-session' && event.newValue?.startsWith('logout:')) {
-      document.body.replaceChildren();
-      location.reload();
-    }
-  });
-  document.addEventListener('visibilitychange',()=>{if (!document.hidden) checkSession();});
-  window.addEventListener('pageshow',event=>{if (event.persisted) checkSession();});
-  const [{modules},installed]=await Promise.all([import('./chapters.js'),screenshots()]);
+  const [{modules},{installed}]=await Promise.all([
+    import('./chapters.js'),import('./image-set.js').catch(()=>({installed:[]}))
+  ]);
   available=new Set(installed);
   initialise(modules);
 }

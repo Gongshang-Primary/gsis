@@ -1,3 +1,4 @@
+import { reviewedImages } from '../server/manual-images.mjs';
 // Identify the static Deploy UI without disclosing a Git ref or any plan data.
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -15,6 +16,6 @@ const images = await readdir(new URL('manual/images/', dir), { withFileTypes: tr
   if (error.code === 'ENOENT') return [];
   throw error;
 });
-const names = images.filter(entry => entry.isFile() && /^[\w.-]+\.(webp|jpe?g)$/i.test(entry.name))
+const names = images.filter(entry => entry.isFile() && reviewedImages.has(entry.name) && /^[\w.-]+\.(webp|jpe?g)$/i.test(entry.name))
   .map(entry => entry.name).sort();
 await writeFile(new URL('manual/image-set.js', dir), 'export const installed = ' + JSON.stringify(names) + ';\n');

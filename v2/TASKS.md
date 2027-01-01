@@ -2,7 +2,9 @@
 
 ## Public manual · 1 January 2027 SGT
 
-[SRC 250](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.ulx54ffa0o1x). Open the [manual](https://gsis.gsps.edu.sg/v2/manual/) without signing in. Visitors can read and search every chapter. A school session is still required for the screenshot index and images. Module permissions stay unchanged. The owner verified the landing page. [Manual acceptance](RECOVERY-UAT.md#public-manual-and-school-screenshots) remains separate.
+[SRC 250](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.ulx54ffa0o1x). Open the [manual](https://gsis.gsps.edu.sg/v2/manual/) without signing in. Visitors can read and search every chapter. Module permissions stay unchanged. The owner verified the landing page.
+
+[SRC 251](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.k6ks82to1do5) supersedes the screenshot restriction in SRC 250. The owner reviewed and approved the current 34 screenshots for public access. Keep every other image private. [Manual acceptance](RECOVERY-UAT.md#public-manual-and-school-screenshots) and [school evidence](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.od0ywqmnvm7l) must distinguish test images from the live set.
 
 ## Production · 1 January 2027 at 10:44:02 SGT
 

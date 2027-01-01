@@ -21,7 +21,7 @@ const modules = [
   ]},
 ];
 
-async function open(page, suffix='', book=modules, session={enabled:true,email:'example@gsps.edu.sg'}) {
+async function open(page, suffix='', book=modules, installed=['test.png']) {
   const images = [];
   const external = [];
   const errors = [];
@@ -29,12 +29,15 @@ async function open(page, suffix='', book=modules, session={enabled:true,email:'
   await page.route('**/*', async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://manual.test') { external.push(origin); return route.abort(); }
-    if (pathname === '/v2/api/session') return route.fulfill(session ? {json:session} : {status:503});
+    if (pathname === '/v2/api/session') {
+      errors.push('The public guide must not request a school session.');
+      return route.abort();
+    }
     const name=pathname.slice('/v2/manual/'.length)||'index.html';
     if (name === 'image-set.js' || name.startsWith('images/')) images.push(name);
-    if (name === 'image-set.js') return route.fulfill({contentType:'text/javascript',body:'export const installed=["test.png"]'});
+    if (name === 'image-set.js') return route.fulfill({contentType:'text/javascript',body:'export const installed='+JSON.stringify(installed)});
     if (name === 'chapters.js') return route.fulfill({contentType:'text/javascript',body:'export const modules='+JSON.stringify(book)});
-    if (name === 'images/test.png') return route.fulfill({contentType:'image/png',
+    if (installed.some(file=>name==='images/'+file)) return route.fulfill({contentType:'image/png',
       body:await readFile(new URL('../public/roster-logo.png',import.meta.url))});
     if (!['index.html','guide.js','guide.css'].includes(name)) {
       errors.push('Unexpected resource '+name);
@@ -179,7 +182,7 @@ test('Published contents have unique permalinks, valid annotations and readable 
   }
   check(book);
   for (const key of related) expect(routes.has(key)).toBe(true);
-  // The repository carries descriptions and paths. Actual school pictures are private.
+  // The repository carries descriptions and paths. Use local stand ins for the release images.
   const {errors,external}=await open(page,'',book);
   await expect(page.locator('main .directory a')).toHaveCount(book.length);
   for (const mod of book) {
@@ -260,9 +263,12 @@ test('Local Worker serves the workspace and online guide including the installed
   expect(failures).toEqual([]);
 });
 
-test('Anonymous readers can open every chapter and search without requesting the image list or photos', async ({page}) => {
+test('Anonymous readers can search every chapter and load all 34 public screenshots without a session', async ({page}) => {
   const {modules:book} = await import('../public/manual/chapters.js');
-  const {errors,external,images} = await open(page,'#deploy/ip',book,{enabled:true});
+  const installed = book.flatMap(mod => mod.chapters.flatMap(chapter =>
+    chapter.images.map(image => image.src.split('/').pop())));
+  expect(new Set(installed).size).toBe(34);
+  const {errors,external,images} = await open(page,'#deploy/ip',book,installed);
   await expect(page.locator('main h1')).toHaveText('Assign teachers to classes and teaching groups');
   await page.getByRole('searchbox').fill('SIUE');
   await page.locator('main .directory a[href="#roster/relief-budget"]').click();
@@ -276,48 +282,40 @@ test('Anonymous readers can open every chapter and search without requesting the
         location.hash = hash;
       }), key);
       await expect(page.locator('main h1')).toHaveText(chapter.title);
-      await expect(page.locator('main img')).toHaveCount(0);
+      const pictures = page.locator('main img');
+      await expect(pictures).toHaveCount(chapter.images.length);
+      await pictures.evaluateAll(nodes=>Promise.all(nodes.map(img=>{
+        img.loading='eager';
+        return img.decode();
+      })));
     }
   }
-  expect(images).toEqual([]);
+  expect(new Set(images)).toEqual(new Set(['image-set.js', ...installed.map(name=>'images/'+name)]));
   expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-test('An unavailable session service leaves manual text readable and photos private',async({page})=>{
-  const {images,errors}=await open(page,'#deploy/ip',modules,null);
+test('The public viewer skips files outside the installed image list',async({page})=>{
+  const {images,errors,external}=await open(page,'#deploy/ip',modules,[]);
   await expect(page.locator('main h1')).toHaveText('Assign teachers');
   await expect(page.locator('main img')).toHaveCount(0);
-  expect(images).toEqual([]);
+  expect(images).toEqual(['image-set.js']);
+  expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-for (const reason of ['expiry','logout']) {
-  test('School screenshots disappear on '+reason+' while the open chapter remains readable', async ({page}) => {
-    const session={enabled:true,email:'example@gsps.edu.sg'};
-    const {images,errors,external}=await open(page,'#deploy/ip',modules,session);
-    await page.getByRole('button',{name:/Enlarge screenshot/}).click();
-    await expect(page.getByRole('dialog').locator('img')).toBeVisible();
-    expect(images).toContain('images/test.png');
-    const count=images.length;
-    session.email='';
-    await page.evaluate(reason=>{
-      if (reason==='logout') window.dispatchEvent(new StorageEvent('storage',{
-        key:'gsis-school-v2-session',newValue:'logout:test',
-      }));
-      else window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
-    },reason);
-    await expect(page.locator('img')).toHaveCount(0);
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('main h1')).toHaveText('Assign teachers');
-    await expect(page).toHaveURL(/#deploy\/ip$/);
-    await page.getByRole('link',{name:/Next.*Review accounts/}).click();
-    await expect(page.locator('main h1')).toHaveText('Review accounts');
-    await page.goBack();
-    await expect(page.locator('main h1')).toHaveText('Assign teachers');
-    await expect(page.locator('img')).toHaveCount(0);
-    expect(images).toHaveLength(count);
-    expect(errors).toEqual([]);
-    expect(external).toEqual([]);
+test('Public screenshots stay readable after a school sign out or browser history restoration',async({page})=>{
+  const {images,errors,external}=await open(page,'#deploy/ip');
+  await page.getByRole('button',{name:/Enlarge screenshot/}).click();
+  const photo=page.getByRole('dialog').locator('img');
+  await photo.evaluate(img=>img.decode());
+  await page.evaluate(()=>{
+    window.dispatchEvent(new StorageEvent('storage',{key:'gsis-school-v2-session',newValue:'logout:test'}));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
   });
-}
+  await expect(photo).toBeVisible();
+  await expect(page).toHaveURL(/#deploy\/ip$/);
+  expect(images).toContain('images/test.png');
+  expect(errors).toEqual([]);
+  expect(external).toEqual([]);
+});
