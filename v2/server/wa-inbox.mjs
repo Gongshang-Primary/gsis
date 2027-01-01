@@ -343,11 +343,15 @@ function receipts(sql, phone, ids) {
   if (!first(sql, 'SELECT 1 FROM wa_threads WHERE phone=?', phone))
     throw new Problem('Conversation not found.', 404);
   const messages = [...sql.exec(
-    `SELECT id,status,detail FROM wa_messages WHERE phone=? AND direction='out'
+    `SELECT id,status,detail,at FROM wa_messages WHERE phone=? AND direction='out'
       AND id IN (${ids.map(() => '?').join(',')}) ORDER BY id`,
     phone, ...ids,
   )];
-  return {messages};
+  const cutoff = Date.now() - 60000;
+  return {messages:messages.map(({id,status,detail,at}) =>
+    status === 'sending' && at < cutoff
+      ? {id,status:'uncertain',detail:uncertain.detail}
+      : {id,status,detail})};
 }
 
 function history(sql, current, before = Number.MAX_SAFE_INTEGER) {
