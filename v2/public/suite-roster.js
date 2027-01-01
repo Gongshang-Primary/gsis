@@ -812,6 +812,8 @@ export function mount(root, ctx) {
     const duty = ctx.waDuties?.[day];
     if (!duty?.publication || typeof ctx.whatsapp !== 'function') return;
     const { publication, acknowledged, periods: assignments = [] } = duty;
+    if (duty.legacyAccount)
+      host.append(el('small','Older roster. The original account was not recorded. Check with the duty officer if this assignment is unfamiliar.','hint'));
     const oldLink =
       day === requestedDate &&
       params.get('publication') &&
@@ -936,7 +938,7 @@ export function mount(root, ctx) {
   }
   async function reviewMessages(targetDate) {
     try {
-      const { messages, publication, enabled, knownRelease } = await ctx.whatsapp('dailyNotices', {
+      const { messages, publication, enabled, knownRelease, legacyAccount } = await ctx.whatsapp('dailyNotices', {
         date: targetDate,
       });
       if (tab !== 'Notify' || date !== targetDate || destroyed) return;
@@ -949,6 +951,8 @@ export function mount(root, ctx) {
             : 'Dispatch is off. Published duties only.',
         ),
       );
+      if (legacyAccount)
+        dialog.add(el('p','This older roster did not record the original accounts. Check each teacher in Contacts before sending.', 'hint'));
       if (messages.some(item=>item.status === 'uncertain'))
         dialog.add(el('p','Delivery is uncertain. Check with the provider before contacting that teacher again.', 'hint'));
       if (messages.some(item=>item.status === 'cancelled'))

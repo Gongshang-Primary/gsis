@@ -1,5 +1,5 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { setupAllocationLogs } from './roster-allocation-log.mjs';
+import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { lessonLabel } from '../public/roster-arrangements.js';
 import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent, setupPeerReplies } from './roster-exchange.mjs';
@@ -21,8 +21,8 @@ import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher,
-  reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
-import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
+  reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
+import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
 import { approvalFields, approvalOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
@@ -55,14 +55,12 @@ export function setupDispatch(sql) {
   setupOptions(sql);
   setupAcknowledgements(sql);
   setupPeerReplies(sql);
-  setupAllocationLogs(sql);
 }
 export function ownDuties(sql, data, email, directory) {
   const result = {};
   if (!data.archive?.length) return result;
-  const matches = (directory ?? contacts(sql)).filter((c) => c.email === email);
-  if (matches.length !== 1) return result;
-  const id = matches[0].id;
+  const id = uniqueAccounts(directory ?? contacts(sql)).get(email);
+  if (!id) return result;
   const revisions = new Map(data.archive.map(r => [r.date, r.id]));
   const own = [];
   for (const [date, rows] of Object.entries(data.published || {})) {
@@ -78,17 +76,22 @@ export function ownDuties(sql, data, email, directory) {
     const marks = batch.map(() => '(?)').join(',');
     const saved = new Map();
     for (const row of sql.exec(
-      `WITH selected(publication) AS (VALUES ${marks})
-       SELECT s.publication, d.rules, json_extract(l.detail,'$.assignedBy') AS authors,
+      `WITH selected(publication) AS (VALUES ${marks}), target(staff) AS (VALUES (?))
+       SELECT s.publication, d.rules, CASE WHEN l.shared=1 AND json_valid(l.detail) THEN json_extract(l.detail,'$.assignedBy') END AS authors,
+         ${linkedPublication} AS linked, p.email AS linkedEmail, old.email AS legacyEmail,
+         l.id IS NOT NULL OR EXISTS(SELECT 1 FROM contact_legacy_accounts) AS frozen,
          a.publication IS NOT NULL AS acknowledged
-       FROM selected s
+       FROM selected s CROSS JOIN target
        LEFT JOIN roster_directions d ON d.publication=s.publication
-       LEFT JOIN roster_logs l ON l.id=s.publication AND l.shared=1
-       LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=?`,
+       LEFT JOIN roster_logs l ON l.id=s.publication
+       LEFT JOIN roster_personal_links p ON p.publication=s.publication AND p.staff=target.staff
+       LEFT JOIN contact_legacy_accounts old ON old.staff=target.staff
+       LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=target.staff`,
       ...batch.map(entry => entry.publication), id,
     )) saved.set(row.publication, row);
     for (const { date, publication, assigned } of batch) {
       const state = saved.get(publication);
+      if (state.linked ? state.linkedEmail !== email : state.frozen && state.legacyEmail !== email) continue;
       const rules = state.rules ? JSON.parse(state.rules) : [];
       const authors = new Map(state.authors ? JSON.parse(state.authors) : []);
       const periods = assigned.map((row) => {
@@ -104,7 +107,7 @@ export function ownDuties(sql, data, email, directory) {
           ...(assignedBy ? {assignedBy} : {}), ...(row.charge === 0 ? {combined:true} : {}),
           ...(instruction ? { instruction } : {}) };
       });
-      result[date] = { publication, periods, acknowledged: !!state.acknowledged };
+      result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}) };
     }
   }
   return result;
@@ -118,7 +121,7 @@ function acknowledge(sql, email, body) {
   const duty = ownDuties(sql, data, email, directory)[body.date];
   if (!uuid(body.publication) || body.publication !== duty?.publication)
     throw new Problem('Refresh and review your current published duties.', 409);
-  const staff = directory.find((c) => c.email === email).id;
+  const staff = uniqueAccounts(directory).get(email);
   sql.exec('INSERT OR IGNORE INTO wa_ack VALUES(?,?,?)', body.publication, staff, Date.now());
   return { acknowledged: true };
 }
@@ -383,13 +386,11 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
   };
   if (data.exchange) {
     for (const event of exchangeEvents(data, previous, common.periodStarts, now)) {
-      const jobs = rosterNotices({ ...common, mode: 'event', date: event.date, event });
-      for (const job of jobs) {
-        job.exchangeId = event.noteId || event.id;
-        job.rowIds = event.rowIds;
-        job.requesterId = event.requesterId || event.absentStaffId;
-      }
-      enqueue(sql, jobs, data, actor);
+      // Explicit releases already reviewed these recipients, or chose quiet.
+      // Later edits to a teacher's note remain independent of publication.
+      if (explicit && event.publicationId===record.id) continue;
+      const audience = event.publicationId && dutyAudience(sql,common.contacts,event.publicationId);
+      enqueue(sql, lessonEventNotices({ ...common, audience },event), data, actor);
     }
   }
   for (const date of rosterChangeDates(data, previous, singapore(now))) {
@@ -397,12 +398,13 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     // Never use a private intermediate version for cancellation messages.
     const publication = latest(data, date);
     const prior = releases.get(date);
+    const audience = releases.has(date) && dutyAudience(sql,common.contacts,publication,prior?.id);
     const source = releases.has(date) ? {
       ...previous,
-      published: { ...previous.published, [date]: prior?.rows || [] },
+      published: { ...previous.published, [date]: audience.priorRows(prior?.rows || [],data.published[date]) },
       archive: (previous.archive || []).filter(r => r.id !== publication),
     } : previous;
-    const options = { ...common, date, previous: source };
+    const options = { ...common, date, previous: source, audience };
     // Preserve absence and duty alerts regardless of the release choice.
     // Older clients without a choice retain the original changed-only policy.
     const chosen = explicit && record.date === date;
@@ -428,6 +430,7 @@ function timedNotices(sql, now) {
     const acknowledgements = {
       [id]: Object.fromEntries(acks.map((r) => [r.staff, true])),
     };
+    const directory = contacts(sql);
     const jobs = rosterNotices({
       ...preferences(sql).timing,
       mode: 'scheduled',
@@ -437,7 +440,8 @@ function timedNotices(sql, now) {
       data,
       acknowledgements,
       origins: dutyOrigins(sql, date, id),
-      contacts: contacts(sql),
+      contacts: directory,
+      audience: id && dutyAudience(sql,directory,id),
       onBlocked: blocked(sql, 'Roster'),
     });
     enqueue(sql, jobs, data, 'Roster');
@@ -491,6 +495,12 @@ function valid(sql, job, now) {
   const checkExternal = privateDutyLink(job.fields) && !hasSchoolLogin(current,resolver);
   const data = noticeRoster(sql,date,date,!deadline && !checkExternal);
   if (checkExternal && externalDuty(data.days?.[date],current,resolver)) return false;
+  if (privateDutyLink(job.fields)) {
+    const live = latest(data,date);
+    const prior = job.cancelledDuty && first(sql,
+      'SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?',publication,date)?.prior;
+    if (!live || !dutyAudience(sql,directory,live,prior).canNotifyDuty(current.id,!job.cancelledDuty)) return false;
+  }
   if (deadline) {
     if (now >= deadline || !configuredSchoolDay(data.days?.[date])) return false;
     // Compare with the same slot against the current timetable. Suppress a
@@ -683,6 +693,8 @@ function preview(sql, date, now, user) {
     onBlocked: ({ templateKey, reason }) =>
       messages.push({ templateKey, status: 'Blocked', detail: reason }),
   };
+  const publication = latest(data,date);
+  if (publication) common.audience = dutyAudience(sql,common.contacts,publication);
   const jobs = rosterNotices({ ...common, mode: 'resend' });
   if (user.role === 'admin' || data.onDuty?.[date]?.includes(user.email)) {
     const id = latest(data, date);
@@ -979,15 +991,18 @@ async function dailyNotices(school, user, body, now) {
   if (!publication || !data.visibility?.[date])
     throw new Problem('Make the roster visible before reviewing published notices.', 409);
   const prefs = preferences(sql);
+  const predecessor = first(sql,'SELECT prior FROM roster_visible_prior WHERE publication=? AND day=?',publication,date);
+  const directory = contacts(sql);
+  const audience = dutyAudience(sql,directory,publication,predecessor?.prior);
+  const options = { date, now, data, contacts:directory, ...prefs.timing, audience };
   const priorRows = visiblePredecessor(sql,date,publication);
-  const options = { date, now, data, contacts: contacts(sql), ...prefs.timing };
   const resolver = noticeDirectory(options.contacts);
   const jobsByStaff = jobs => new Map(jobs.map(job => [job.recipient.id,job]));
   const jobs = jobsByStaff(rosterNotices({ ...options, mode:'resend' }));
   // For older releases without visibility evidence, keep individual review.
   // The absence of a known predecessor is not evidence of a first publication.
   const changes = jobsByStaff(priorRows === undefined ? [] : rosterNotices({
-    ...options, mode:'publish', previous:{ published:{ [date]:priorRows } },
+    ...options, mode:'publish', previous:{ published:{ [date]:audience.priorRows(priorRows,data.published[date]) } },
   }));
   const groups = new Map();
   const enabled = !!config(sql).enabled && ready(env);
@@ -1029,9 +1044,11 @@ async function dailyNotices(school, user, body, now) {
     const manual = first(sql,'SELECT status FROM wa_jobs WHERE id IN (?,?)',key,'manual:' + publication + ':' + row.id);
     const acknowledged = acked(sql, publication, row.id);
     let problem = '';
-    const external = externalDuty(data.days?.[date],resolver(row.id),resolver);
+    const external = externalDuty(data.days?.[date],resolver(row.id),resolver) &&
+      audience.canUsePrivateLink(row.id,row.periods.length>0);
     if (date < singapore(now)) problem = 'Expired';
     else if (external) problem = privateDutyReason(row.periods.length);
+    else if (!audience.canNotifyDuty(row.id,row.periods.length>0)) problem = accountWarning;
     else if (!job) problem = 'Check contact or shared number';
     else if (!prefs.enabled.includes(job.templateKey)) problem = 'Category off';
     else if (!enabled) problem = 'Dispatch off';
@@ -1095,5 +1112,6 @@ async function dailyNotices(school, user, body, now) {
     await school.scheduleExpiry();
     return { queued:batch.length };
   }
-  return { messages, enabled, publication, knownRelease:priorRows !== undefined };
+  return { messages, enabled, publication, knownRelease:priorRows !== undefined,
+    ...(audience.legacyAccount && {legacyAccount:true}) };
 }

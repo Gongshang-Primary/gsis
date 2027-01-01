@@ -1,6 +1,7 @@
 // STAPLER 4.3 has two file layouts. Legacy files hold workbook cards for
 // several days. The V2 Classic build saves just the selected weekday.
 // Embedded files must pass the local workbook reader before this conversion.
+import { planCount } from './stapler-times.js';
 import { workbookReview } from './stapler-workbook.js';
 import { periods as parsePeriods } from './suite-roster-policy.js';
 import { classicRelief } from './roster-stapler-relief.js';
@@ -45,9 +46,9 @@ export function restoreClassic(file,options) {
       'The workbook week does not match the Roster week for this date. Check the selected sheet in Classic.');
   }
   const count=single ? file.periodsPerDay : workbook.perDay;
-  check(Number.isInteger(count) && count>=1 && count<=17 && Number.isInteger(file.periodMinutes) &&
+  check(Number.isInteger(count) && count>=1 && count<=Math.min(40,planCount(options.starts)) && Number.isInteger(file.periodMinutes) &&
     file.periodMinutes>0 && typeof file.startTime==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(file.startTime),
-    'Check Classic period settings. Only P0 to P16 have Roster times.');
+    'Check Classic period settings. The file must fit the current plan, up to 40 periods.');
   const start=Number(file.startTime.slice(0,2))*60+Number(file.startTime.slice(3));
   const periods=Array.from({length:count},(_,period)=>({period,
     startMinutes:start+period*file.periodMinutes,endMinutes:start+(period+1)*file.periodMinutes}));
@@ -80,9 +81,16 @@ export function restoreClassic(file,options) {
     names.add(name);
   }
   check(names.size<=500,'Use up to 500 distinct teacher names.');
-  const rosterReview=single ? null : workbookReview(names,selected,options.staff);
   const teachers=[...names].map((name,i)=>({staffId:'classic:'+i,name,timetableName:name}));
   const teacherIds=new Map(teachers.map(t=>[t.name,t.staffId]));
+  const reviewed=new Map();
+  if (options.teacherMapping?.size) {
+    check(options.canMapTeachers===true && options.canConfigure===true,'Only a Roster administrator managing this date can match teachers.');
+    for (const t of teachers) if (options.teacherMapping.has(t.staffId))
+      reviewed.set(t.name,options.teacherMapping.get(t.staffId));
+    check(reviewed.size===options.teacherMapping.size,'Check the teacher rows in this Classic file.');
+  }
+  const rosterReview=single ? null : workbookReview(names,selected,options.staff,reviewed);
   const classes=[], classIds=new Map(), unknown=new Set();
   function classId(name) {
     if (!classIds.has(name)) {
@@ -135,11 +143,11 @@ export function restoreClassic(file,options) {
   const result=restorePlan({schema:1,baselineId:'classic:'+date,date,periods,endOfDayMinutes,
     baseline:{periods,endOfDayMinutes,tiles:[]},teachers,classes,tiles,
     mats,v2Groups:file.v2Groups},options);
-  check(!classicMarkerIssue(result.lessons),'Check duplicate or overlapping suspension markers in Classic before importing.');
+  check(!classicMarkerIssue(result.lessons,count),'Check duplicate or overlapping suspension markers in Classic before importing.');
   warnings.push('Classic 4.3 · '+sheet+' · '+day+'. Roster retains its own plan name. Only current card values and the original period of unplaced cards transfer. Filters and relief settings remain in the file.');
   if (groups) warnings.push('Teaching groups appear as Class · Group in V2. Check '+groups+' cards.');
   if (groupOnly) warnings.push('Teaching group cards without a linked class: '+groupOnly+'. Review the group names before saving.');
-  const {relief,absent}=classicRelief(file,selected,options.staff,count);
+  const {relief,absent}=classicRelief(file,selected,options.staff,count,reviewed);
   if (file.stateType==='relief' || file.reliefAbsences?.length || file.adHocTeachers?.length)
     warnings.push('Absences, relief assignments, swaps, settings and ad hoc staff stay in the file. You may convert reviewed cover to timetable lessons.');
   if (file.addedTeachers?.length || file.customClasses?.length)
@@ -151,7 +159,7 @@ export function restoreClassic(file,options) {
 
 // Match the two Classic range editors. Teacher ranges may not overlap.
 // The class editor allows overlapping ranges but never repeats an exact one.
-export function classicMarkerIssue(lessons) {
+export function classicMarkerIssue(lessons,count=17) {
   const problem=detail=>'Classic cannot retain suspension markers '+detail+'. Download recovery JSON instead.';
   const seen=new Set();
   for (const row of lessons) {
@@ -165,9 +173,9 @@ export function classicMarkerIssue(lessons) {
       return problem('for groups or multiple classes. Use one whole class or teacher per marker');
     let span;
     try { span=parsePeriods(row.periods,false); }
-    catch { return problem('outside P0 to P16'); }
-    if (!span.length || span.at(-1)>16 || span.at(-1)-span[0]+1!==span.length)
-      return problem('with gaps or periods outside P0 to P16');
+    catch { return problem('outside the current period range'); }
+    if (!span.length || span.at(-1)>=count || span.at(-1)-span[0]+1!==span.length)
+      return problem('with gaps or periods outside the current plan');
     for (const part of teacher ? span : [span.join(',')]) {
       const key=JSON.stringify([row.mat,teacher ? row.teachers[0] : row.className,part]);
       if (seen.has(key)) return problem(teacher ? 'with overlapping teacher ranges' : 'with duplicate class ranges');
@@ -182,7 +190,7 @@ export function classicMarkerIssue(lessons) {
 // Classic itself writes one card per teacher and period on its next save.
 export function classicPlan(options) {
   check(options.lessons.length,'Classic needs at least one lesson. Download recovery JSON instead.');
-  const issue=classicMarkerIssue(options.lessons);
+  const issue=classicMarkerIssue(options.lessons,planCount(options.starts));
   check(!issue,issue);
   const day=dayOf(options.date), plan=nativePlan(options);
   check(!plan.v2Mats?.length,'Classic cannot retain suspension markers for these targets. Download recovery JSON instead.');
@@ -190,6 +198,9 @@ export function classicPlan(options) {
   const duration=periods[0].endMinutes-periods[0].startMinutes;
   check(periods.every(p=>p.endMinutes-p.startMinutes===duration),
     'Classic needs equal period lengths. Download recovery JSON instead.');
+  check(periods.every((p,i)=>!i || p.startMinutes===periods[i-1].endMinutes) &&
+    plan.endOfDayMinutes===periods.at(-1).endMinutes,
+    'Classic cannot retain gaps or a later end of day. Download recovery JSON instead.');
   check(teachers.every(t=>t.name===t.name.trim()),'Remove leading and trailing spaces from the teacher names before exporting.');
   const names=new Map(teachers.map(t=>[t.staffId,t.name]));
   const labels=new Map(classes.map(c=>[c.id,c.name]));

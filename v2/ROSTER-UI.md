@@ -92,3 +92,16 @@ Show a warning immediately before Save timetable, Add timetable days and Apply t
 Update each affected label and the banner for the latest reply. Keep draft text, focus and scroll position. Ignore late responses for a different conversation. A failed receipt check does not establish delivery failure. Never resend automatically. Keep Refresh conversation available.
 
 [Dot’s live observations](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.n45tgfva7v6k) covered the previous behaviour. Delivery appeared after manual refresh while the open banner stayed pending. Automatic checks require separate verification.
+
+## Standalone plans and period editing
+
+From Shared STAPLER, select a future date and choose **Create blank standalone plan**. A manager can include school teachers or start with a name and no teachers. The starting point does not copy lessons. **Start blank** still provides quick access with the available school teachers.
+
+Clear **Use school periods** to specify 1 to 40 periods. Enter the start and end of every period and the end of day. Times can have gaps. They cannot overlap. **Plan settings** → **Period setup** changes a saved plan. Until its times match the school day, plan without the live absence overlay or weekly checks. Link each teaching guest and check school timings before Apply.
+
+1. Select a row heading for the whole row or a period heading for that column. Narrow the selection in **Periods**. Review the counts before applying. A row can include parked lessons. A period selection affects placed lessons only.
+2. **Also fill empty periods** skips recess. On the class grid, choose the teacher for new cards. Existing teams keep their teachers. On the teacher grid, leave classes empty for a briefing. A clash stops the entire fill. Undo reverses the whole change.
+3. An original card is blue. A change is green. A known transfer or relief card is orange. Recess is purple. Suspensions remain separate. The card description also gives the status. Use **Compare day timetable** or **Compare plan start** for prior details.
+4. To place one period from a longer parked lesson, select it, choose **Edit selected**, then **Split into single periods**. Select one resulting card and its destination. Review linked relief separately.
+5. Before accepting an offline file, check teacher names and timing. An administrator managing this date can review suggested matches. Only select a verified identity. Changing a match clears earlier choices. Planning guests remain separate from school staff.
+6. After an interruption, check the online outcome and compare copies available in this tab. Keep a recovery file before discarding work. Storage can retain up to five copies, less when space is limited. The app does not repeat a save, confirmation or application on its own.

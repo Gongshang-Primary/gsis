@@ -73,19 +73,19 @@ export function providerAvailability(sql, reports, profiles) {
     lookup ??= datedReports(sql);
     return lookup(date);
   }
-  function project(day) {
-    if (projected.has(day)) return projected.get(day);
+  function project(day, released) {
+    if (!released && projected.has(day)) return projected.get(day);
     const rows = rowsFor(day.date);
     let result = day;
     if (rows.length && day.staff?.length) {
-      if (!starts && rows.some(row=>!row.periods && row.start))
+      if (!starts && rows.some(row=>!row.periods))
         starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
           ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
       const directory = absenceDirectory(sql, profiles ??= contacts(sql), [day]);
-      const away = reportedAway(day, rows, directory, starts);
+      const away = reportedAway(day, rows, directory, starts, released);
       if (away.length) result = {...day, reportedAway:away};
     }
-    projected.set(day,result);
+    if (!released) projected.set(day,result);
     return result;
   }
   // Peer views and scheduled drafts omit the original reporter's private

@@ -6,7 +6,7 @@ import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js'
 import { baselineDates, buildBaselines } from '../public/roster-import.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
-import { operationalLessons, validatedStaplerLessons } from '../server/roster-stapler.mjs';
+import { applicationSetupIssue, operationalLessons, validatedStaplerLessons } from '../server/roster-stapler.mjs';
 
 function check(condition) {
   if (!condition) throw Error();
@@ -168,7 +168,9 @@ function plans(table,data) {
     // Earlier plans without cards keep the original recovery checks.
     const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row ||
       'defaultPeriods' in row || 'coverFor' in row);
-    const lessons=hasCards ? operationalLessons(validatedStaplerLessons(day,plan.staff,plan.lessons)) : plan.lessons;
+    const timed='starts' in plan || 'ends' in plan || 'endOfDayMinutes' in plan;
+    const lessons=hasCards || timed ?
+      operationalLessons(validatedStaplerLessons(day,plan.staff,plan.lessons,plan)) : plan.lessons;
     const staff = timetable({staff:plan.staff,lessons});
     // Early plans held their initial grid inside version 1 and kept a
     // separate alias directory. Reverting to that start still uses source 0.
@@ -192,6 +194,7 @@ function plans(table,data) {
   const active = new Map();
   for (const {day,version} of table('stapler_applied','day,version')) {
     check(confirmed.has(byDay(day,version)));
+    check(!applicationSetupIssue(records.get(byDay(day,version))));
     appliedVersions.set(day,version);
     active.set(day,confirmed.get(byDay(day,version)));
   }

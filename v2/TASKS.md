@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## Independent planning and account continuity · 2 January 2027 SGT
+
+[PR 390 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53165465382) are green. Keep version 147 at zero traffic. The account change reproduced with the deployed PR 382 code also affects PR 390. The [review and rollback notes](ROSTER-ACCEPTANCE.md#independent-plans-and-publication-accounts) distinguish older assignments from new account records. Use the [planner controls](ROSTER-UI.md#standalone-plans-and-period-editing) to test timing, matching, bulk edits and recovery. LORD now checks shared stock by identity even where two labels match.
+
+Legacy Roster remains official. Keep the uploaded baseline, existing publications, school roles and notification settings. Verify the exact revision, account continuity, signed in controls and timing rules separately. Dot request 381A remains open.
+
 ## Daily review and school modules · 2 January 2027 at 00:23 SGT
 
 [PR 388 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53159713645) include a failed Approvals phone check. [PR 389 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53162180743) passed every job, including the phone correction. Keep PR 389 at zero traffic for supervision defects found independently. PR 382 remains the last verified V2 release. Legacy Roster remains official.

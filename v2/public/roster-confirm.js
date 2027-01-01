@@ -1,6 +1,7 @@
 import { periods, schedule, requireThat, timetableTeacher } from './suite-roster-policy.js';
 import { el } from './ui.js';
 import { absenceOverlap } from './absence-periods.js';
+import { availabilityPeriods } from './roster-periods.js';
 
 export const timetableName = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -20,12 +21,29 @@ function linkedTeacher(day, contact, directory) {
   return rows[0];
 }
 
+// The report picker remains P0 to P16. A longer timetable, free slot or
+// archived duty can also make a colleague eligible for relief through P39.
+const schoolPeriods = Array.from({length:17},(_,p)=>p);
+const validClock = time => typeof time==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+
+function clockConflict(row, period, starts) {
+  if (period<=16) return absenceOverlap(row,{periods:[period]},starts);
+  // Never infer a bell for an older period. A known start can establish
+  // that the report ended first. Otherwise require a known end as well.
+  const clock = p => starts[p] ?? starts['P'+p];
+  const start = clock(period), end = clock(period+1);
+  if (!validClock(start)) return true;
+  if (start>=row.end) return false;
+  return !validClock(end) || end<=start || end>row.start;
+}
+
 // A reported free period is not a lesson to cover. It still makes the
 // reporter unavailable to cover someone else's lesson. Derive only IDs and
 // periods. Never turn this projection into confirmed timetable absences.
-export function reportedAway(day, reports = [], directory = [], starts) {
+export function reportedAway(day, reports = [], directory = [], starts, released = []) {
   if (!day?.staff?.length || !reports?.length || !directory?.length) return [];
   const byEmail = new Map(), periodsByStaff = new Map();
+  let all;
   for (const contact of directory) {
     const key = contact.email?.trim().toLowerCase();
     if (key) byEmail.set(key, byEmail.has(key) ? null : contact);
@@ -41,10 +59,10 @@ export function reportedAway(day, reports = [], directory = [], starts) {
     // a report with explicit periods and an active lesson.
     let unavailable = row.periods;
     if (!unavailable) {
-      const all = Array.from({length:17},(_,p)=>p);
-      if (row.start) requireThat(row.end && all.every(p=>starts?.[p]),
+      all ??= availabilityPeriods(day,starts,released);
+      if (row.start) requireThat(row.end && schoolPeriods.every(p=>starts?.[p]),
         'Check school timings before assigning cover.');
-      unavailable = row.start ? all.filter(p=>absenceOverlap(row,{periods:[p]},starts)) : all;
+      unavailable = row.start ? all.filter(p=>clockConflict(row,p,starts)) : all;
     }
     if (!unavailable.length) continue;
     if (!periodsByStaff.has(teacher.id)) periodsByStaff.set(teacher.id, new Set());

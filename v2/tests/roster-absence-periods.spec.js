@@ -316,3 +316,45 @@ test('review a saved No relief report before changing '+(transfer?'teacher':'dat
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([{id:expect.any(String),alias:transfer?'two':'one',date:transfer?day:'2027-01-11',periods:[2]}]);
 });
+
+test('Saving ordered absence rules updates the staff picker, hidden reasons and allowed times',async({page,context})=>{
+  await open(page);
+  await page.evaluate(async ({types,starts})=>{
+    const {rosterRules}=await import('./roster-rules.js');
+    rosterRules({ui:document.querySelector('main'),tab:'Manage Absence Type',admin:true,starts,
+      absenceTypes:types,save:change=>{window.saved=change;}});
+  },{types:settings.absenceTypes,starts:periodStarts});
+  await click(page,'Add absence type');
+  const cards=page.locator('.ops-type-card');
+  const rule=cards.last();
+  await rule.getByLabel('Absence type',{exact:true}).fill('School appointment');
+  await rule.getByText('Timing and selection rules').click();
+  await rule.getByLabel('Allow Select All').uncheck();
+  await rule.getByLabel('Today only').check();
+  await rule.getByLabel('Submit from').fill('06:45');
+  await rule.getByLabel('Earliest period start').fill('23:59');
+  await click(page,'Save absence types');
+  await expect(page.getByRole('alert')).toContainText('at least one period');
+  await rule.getByLabel('Earliest period start').fill('07:45');
+  await rule.getByRole('button',{name:/^P2 /}).click();
+  await click(rule,'Move up');
+  await click(cards.nth(1),'Move up');
+  await click(page,'Save absence types');
+  const change=await page.evaluate(()=>window.saved);
+  const saved=apply(change,settings,{role:'admin'},periodStarts);
+  const staff=await context.newPage();
+  await open(staff,'Report',undefined,{},saved);
+  const reasons=staff.getByLabel('Reason',{exact:true});
+  await expect(reasons.locator('option')).toHaveCount(3);
+  await expect(reasons.locator('option').nth(1)).toHaveText('School appointment');
+  await reasons.selectOption({label:'School appointment'});
+  await expect(staff.getByText(/Today only.*06:45 Singapore time/)).toBeVisible();
+  await expect(staff.getByRole('button',{name:'Select All',exact:true})).toHaveCount(0);
+  await expect(tile(staff,0)).toBeDisabled();
+  await expect(tile(staff,1)).toBeEnabled();
+  await expect(tile(staff,2)).toBeDisabled();
+  await reasons.selectOption('training');
+  await expect(tile(staff,2)).toBeEnabled();
+  await expect(staff.getByLabel('Please specify')).toBeVisible();
+  await staff.close();
+});

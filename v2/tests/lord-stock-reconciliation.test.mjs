@@ -2,6 +2,45 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixture } from './lord-fixture.mjs';
 
+test('A held standalone asset does not lock an unrelated cart of the same name',async t=>{
+  const f=await fixture({live:1,spare:2});
+  t.after(()=>f.db.close());
+  const [solo,tray,sibling]=f.carts;
+  Object.assign(solo,{cart:'',name:'Atlas'});
+  tray.cart=sibling.cart=solo.name;
+  sibling.enabled=false;
+  for (const item of f.carts)
+    f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?',JSON.stringify(item),item.id);
+  const [b]=f.existing;
+  b.name=b.items[0].name=solo.name;
+  const save=(cmd,rev)=>f.save(rev,cmd,f.admin,'overlord');
+  for (const [rev,status] of ['Booked','Collected','Returned'].entries()) {
+    b.items[0].out=status==='Booked'?0:2;
+    f.put({...b,status,unverifiedReturn:status==='Returned'});
+    await assert.rejects(save({action:'deleteItem',id:solo.id},rev),/outstanding returns/);
+    const updated=await save({...tray,action:'item',location:'Desk '+rev},rev);
+    assert.equal(updated.data.items.find(i=>i.id===tray.id).location,'Desk '+rev);
+  }
+  await save({action:'deleteItem',id:sibling.id},3);
+  await save({action:'deleteItem',id:tray.id},4);
+  assert.deepEqual((await f.state(f.admin,'overlord')).data.items.map(i=>i.id),[solo.id]);
+});
+
+test('A missing or renamed historical tray keeps its recorded cart protected',async t=>{
+  const f=await fixture({live:1,spare:1});
+  t.after(()=>f.db.close());
+  const [loan]=f.existing;
+  const [tray,sibling]=f.carts;
+  sibling.cart=loan.name;
+  tray.cart='';
+  for (const item of f.carts)
+    f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?',JSON.stringify(item),item.id);
+  const remove={action:'deleteItem',id:sibling.id};
+  await assert.rejects(f.save(0,remove,f.admin,'overlord'),/outstanding returns/);
+  f.put({...loan,items:[{...loan.items[0],id:crypto.randomUUID()}]});
+  await assert.rejects(f.save(0,remove,f.admin,'overlord'),/outstanding returns/);
+});
+
 for (const flag of ['unverifiedReturn', 'unverifiedClosure']) {
   test('A sibling tray cannot leave a cart awaiting ' + flag, async t => {
     const f = await fixture({ live: 1, spare: 1 });

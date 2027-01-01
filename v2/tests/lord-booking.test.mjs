@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply } from '../server/suite-equipment.mjs';
-import { responseKind } from '../public/suite-lord.js';
+import { cartDirectory, responseKind } from '../public/suite-lord.js';
 const teacher = { email: 'teacher@gsps.edu.sg', role: 'user' };
 const admin = { email: 'admin@gsps.edu.sg', role: 'admin' };
 const item = (id, cart) => ({ id, name: 'Tray ' + id, capacity: 14, cart, enabled: true, buffer: 30 });
@@ -13,6 +13,25 @@ const row = {
 };
 const command = (props = {}) => ({ action: 'book', requestId: crypto.randomUUID(), ...row, ...props });
 const next = { ...row, from: '08:30', to: '09:00', startPeriod: 3, endPeriod: 3 };
+test('The booking grid and timeline resolve every tray by ID and retain historical labels', () => {
+  const solo = {...item('solo',''),name:'Atlas'};
+  const tray = item('A','Atlas'), sibling = item('B','Atlas');
+  const old = {...item('old','Atlas'),enabled:false};
+  const other = item('C','Cedar');
+  const {carts,forBooking} = cartDirectory([tray,solo,old,sibling,other]);
+  assert.deepEqual(carts.map(c=>[c.id,c.name,c.capacity]),[
+    ['A','Atlas · Cart',28],['solo','Atlas · Standalone',14],['C','Cedar',14],
+  ]);
+  assert.equal(forBooking({name:'Atlas',stockId:'B'}),carts[0]);
+  assert.equal(forBooking({name:'Atlas',items:[old,sibling]}),carts[0]);
+  assert.equal(forBooking({name:'Atlas',stockId:'solo'}),carts[1]);
+  const renamed=forBooking({name:'Before rename',items:[sibling]});
+  assert.equal(renamed.name,'Before rename');
+  assert.notEqual(renamed.id,forBooking({name:'Earlier name',items:[sibling]}).id);
+  assert.notEqual(renamed.id,carts[0].id);
+  assert.notEqual(forBooking({name:'Atlas',items:[old]}).id,carts[0].id);
+});
+
 test('batch shares one audit and reserves every trolley in each cart', () => {
   const d = data(), cmd = command({ bookings: [row, { ...row, item: 'C', owner: admin.email }] });
   apply(cmd, d, teacher, 'lord');

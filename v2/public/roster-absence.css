@@ -76,3 +76,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Use the table's own horizontal scroller before breaking a header word. */
+.roster-absence .ops-record-table thead th,
+.roster-absence .ops-record-table thead th button {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.roster-absence .ops-record-table thead th:first-child {
+  white-space: nowrap;
+}

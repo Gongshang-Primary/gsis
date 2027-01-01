@@ -47,7 +47,7 @@ const moduleTables = new Set(['suite_documents','suite_history','module_members'
 // These remain in the sealed backup only. Count and hash the complete rows,
 // including private link state and shared jobs, without copying payloads.
 const held = new Set([
-  'publications','contact_profiles','stapler_locks','roster_external_links',
+  'publications','contact_profiles','contact_legacy_accounts','stapler_locks','roster_external_links',
   'wa_settings','wa_connection','wa_jobs','wa_retry','wa_receipts','wa_preferences',
   'wa_menu_sessions','wa_menu_rate','wa_threads','wa_messages','wa_actions',
   'wa_archives','wa_removed','wa_replay',
@@ -62,7 +62,12 @@ function requireValid(condition) {
 }
 function rows(db, table) {
   const where = moduleTables.has(table) ? " WHERE module='roster'" : '';
-  return db.prepare('SELECT rowid AS originalRow,* FROM '+table+where+' ORDER BY rowid').iterate();
+  // A live lock uses a random signed 64 bit rowid as its edit fence.
+  // Keep existing witnesses for small rowids. Larger fences must be read
+  // as exact text or Node SQLite stops the inventory before rehearsal.
+  const id = table==='stapler_locks' ?
+    'CASE WHEN rowid BETWEEN -9007199254740991 AND 9007199254740991 THEN rowid ELSE CAST(rowid AS TEXT) END' : 'rowid';
+  return db.prepare('SELECT '+id+' AS originalRow,* FROM '+table+where+' ORDER BY rowid').iterate();
 }
 function fingerprint(db, table) {
   const hash = createHash('sha256');

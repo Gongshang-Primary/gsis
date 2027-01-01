@@ -87,6 +87,16 @@ test('Sponsored editors, past readers and removed duty officers cannot retrieve 
   assert.throws(()=>call(duty,'absences',{version:0}),{status:403});
 });
 
+test('A whole day report on a longer relief roster keeps the school planning overlay usable',t=>{
+  const {data,save,open}=school(t);
+  data.days[date].staff[0].available='0-39';
+  delete data.absenceCalendar[0].periods;
+  save();
+  const start=open();
+  assert.deepEqual(start.currentAbsences?.records,
+    [{staffId:start.staff[0].id,periods:Array.from({length:17},(_,p)=>p)}]);
+});
+
 test('Manager checks skip unlinked guests and never substitute a similarly named contact',t=>{
   const {sql,call,data,save,open}=school(t);
   const start=open();

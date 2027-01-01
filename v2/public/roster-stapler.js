@@ -1,22 +1,25 @@
+import {editRange} from './stapler-range.js';
 import {placementIssue} from './stapler-placement.js';
-import {classControls} from './stapler-classes.js';
+import {classControls,validClasses} from './stapler-classes.js';
 import {weeklyLoadAdvisory} from './stapler-workload.js';
 import {absenceLayer} from './stapler-absences.js';
 import {guardCoverEdit,reviewCover} from './stapler-review.js';
-import {plannerClassNames as classNames,membership,sharesClass,validMembership} from './roster-membership.js';
+import {plannerClassNames as classNames,membership,sharesClass} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
-import {originalSlots} from './stapler-comparison.js';
+import {originalSlots,cardStatus} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
+import {lessonFields} from './stapler-lesson.js';
+import {clock,planCount,planTime} from './stapler-times.js';
 import {planPeriods,fillEmpty} from './stapler-board.js';
-import { periodTime } from './roster-period-time.js';
+import {createPlan,schoolStarts,usesSchoolDay} from './stapler-timing-editor.js';
 import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { periods } from './suite-roster-policy.js';
 
-import {tabDraft,forgetTabDrafts} from './stapler-tab.js';
+import {tabDraft,forgetTabDrafts,interruptedResult,matchesImport,matchesSavedDraft} from './stapler-tab.js';
 
 // Never retain a readable draft or editing token in browser storage.
 if (typeof window!=='undefined') window.addEventListener('gsis-session-ended',forgetTabDrafts);
@@ -133,7 +136,8 @@ function setupPreview(host,setup) {
     (setup.customClasses.join(', ') || 'None'),'ops-warning'));
   if (setup.emptyClasses?.length) host.append(el('p','Additional class rows · '+setup.emptyClasses.join(', '),'ops-warning'));
   if (setup.timesChanged ?? setup.starts) host.append(el('p',setup.starts ?
-    'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+t).join(', ') :
+    'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+planTime(i,setup.starts,setup.ends).join(' to ')).join(', ')+
+      (setup.endOfDayMinutes ? ' · End of day '+clock(setup.endOfDayMinutes) : '') :
     'Restore school period times.','ops-warning'));
   if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff, classes or times.'));
 }
@@ -155,7 +159,7 @@ function comparison(host,before,after,names,title) {
   }
 }
 
-function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
+export function editLesson(dialog,lessons,names,original,apply,customClasses=[],options={}) {
   if (original?.mat) {
     const d=dialog('Suspension mat');
     d.add(el('p',[original.className,original.subject,'P'+original.periods].filter(Boolean).join(' · ')),el('p','Removing this marker leaves the cards in the Pit.'));
@@ -166,7 +170,9 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   const d = dialog(original ? 'Edit lesson' : 'Add lesson');
   const selected = new Set(original?.teachers || []);
   const chips = el('div',null,'teacher-chips');
+  chips.style.cssText='margin:0;overflow-wrap:anywhere';
   function show() {
+    chips.hidden=!selected.size;
     chips.replaceChildren(...[...selected].map(id=>button((names.get(id) || 'Unknown teacher')+' ×',
       ()=>{ selected.delete(id); show(); },'teacher-chip')));
   }
@@ -177,21 +183,22 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   });
   d.add(enhanceStaffSelect(teacher),chips);
   show();
-  const fields = {};
-  for (const [key,label] of [['className','Class / TG'],['subject','Subject'],['venue','Venue'],['periods','Periods']]) {
-    const field = fields[key] = d.field(label, original?.[key] || '');
-    field.maxLength = 120;
-    field.required = key === 'periods';
-  }
-  const choices=el('datalist');
-  choices.id='classes-'+crypto.randomUUID();
-  for (const value of new Set([...customClasses,...lessons.flatMap(classNames),...lessons.filter(row=>!row.groupOnly).map(row=>row.className).filter(Boolean)]))
-    choices.append(new Option(value,value));
-  fields.className.setAttribute('list',choices.id);
-  d.add(choices,el('p','Separate classes with a comma. Use a middle dot before the teaching group, for example 4A, 4B · Blue.','hint'));
-  const only=d.field('Teaching group only, no class','','checkbox');
-  only.checked=!!original?.groupOnly;
-  fields.periods.placeholder = '1-3,6';
+  const readLesson=lessonFields(d,lessons,original,customClasses,options);
+  const {starts,ends}=options, count=planCount(starts);
+  const range=d.field('Periods',original?.periods || '');
+  range.maxLength=240;
+  range.placeholder=count>6 ? '1-3,6' : '0';
+  const timing=el('small',null,'muted');
+  timing.setAttribute('role','status');
+  range.oninput=()=>{
+    const limits='P0 to P'+(count-1);
+    try {
+      const times=planPeriods(range.value,count).map(p=>'P'+p+' '+planTime(p,starts,ends).join(' to '));
+      timing.textContent=times.join(' · ');
+    } catch { timing.textContent='Available periods · '+limits; }
+  };
+  range.oninput();
+  d.add(timing);
   const mode=el('select');
   mode.setAttribute('aria-label','Placement');
   mode.add(new Option('Place on timetable','place'));
@@ -202,7 +209,7 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   const quantity=!original && d.field('Copies in Card Pit','1','number');
   if (quantity) {quantity.min=1; quantity.max=100;}
   mode.onchange=()=>{
-    fields.periods.required=mode.value!=='pit';
+    range.required=mode.value!=='pit';
     if (quantity) {
       quantity.disabled=mode.value!=='pit';
       quantity.closest('label').hidden=quantity.disabled;
@@ -211,6 +218,7 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   mode.onchange();
   const suspended = el('input'), label = el('label',null,'check');
   suspended.type = 'checkbox';
+  suspended.style.width='auto';
   suspended.checked = !!original?.suspended;
   label.append(suspended,'Suspend lesson');
   d.add(label);
@@ -218,32 +226,44 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
     try { if (apply(rows)) d.close(); }
     catch (error) { d.error.textContent=error.message; }
   }
-  if (original && !original.pit) d.add(button('Move to Card Pit',()=>
-    finish(lessons.map(row=>row===original ? {...row,pit:true} : row))));
-  if (original) d.add(button('Remove lesson',()=>finish(lessons.filter(row=>row!==original))));
+  if (original) {
+    const actions=el('div',null,'actions');
+    if (!original.pit) actions.append(button('Move to Card Pit',()=>
+      finish(lessons.map(row=>row===original ? {...row,pit:true} : row))));
+    if (original.pit && periods(original.periods).length>1) {
+      actions.append(button('Split into single periods',()=>{
+        const slots=periods(original.periods);
+        if (lessons.length+slots.length-1>5000) {
+          d.error.textContent='Use at most 5000 lesson cards.';
+          return;
+        }
+        finish(lessons.flatMap(row=>row!==original ? [row] : slots.map((n,i)=>
+          ({...row,periods:String(n),id:i ? crypto.randomUUID() : row.id}))));
+      }));
+    }
+    actions.append(button('Remove lesson',()=>finish(lessons.filter(row=>row!==original))));
+    d.add(actions);
+  }
   d.submit('Update draft',()=>{
     if (!selected.size) throw Error('Choose a teacher.');
-    const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
-    if (only.checked) {
-      values.groupOnly=true;
-      if (!validMembership(values)) throw Error('Enter the teaching group without a class or middle dot.');
-    }
-    if (!validMembership(values)) throw Error('Enter distinct classes separated by commas and at most one teaching group.');
+    const {values,newClasses}=readLesson();
+    values.periods=range.value.trim();
     if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
     const template={...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
     const submit=rows=>{
       if (rows.length>5000) throw Error('Use at most 5000 lesson cards.');
-      if (!apply(rows)) throw Error('Refresh before editing.');
+      const updated=newClasses.length ? apply(rows,newClasses) : apply(rows);
+      if (!updated) throw Error('Refresh before editing.');
     };
     if (mode.value==='pit') {
-      if (values.periods) planPeriods(values.periods);
+      if (values.periods) planPeriods(values.periods,count);
       if (original) return submit(lessons.map(r=>r===original ? {...template,pit:true} : r));
       if (!Number.isInteger(quantity.valueAsNumber) || quantity.valueAsNumber<1 || quantity.valueAsNumber>100)
         throw Error('Enter 1 to 100 copies.');
       return submit([...lessons,...Array.from({length:quantity.valueAsNumber},()=>({...template,id:crypto.randomUUID(),pit:true}))]);
     }
-    const slots = new Set(planPeriods(values.periods));
-    if (mode.value==='fill') return submit(fillEmpty(lessons,template,[...slots]));
+    const slots = new Set(planPeriods(values.periods,count));
+    if (mode.value==='fill') return submit(fillEmpty(lessons,template,[...slots],count));
     if (!suspended.checked) for (const row of lessons) {
       if (row.recess && sharesClass(row,values) && periods(row.periods).some(p=>slots.has(p)))
         throw Error('This class has recess at that time.');
@@ -262,7 +282,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
   const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{key:id,name,cells:new Map()}]) : []);
   if (!teacher) for (const name of board.customClasses || [])
     groups.set(name,{key:name,name,cells:new Map()});
-  let last = 16;
+  const last = planCount(starts)-1;
   for (const item of lessons) {
     if (item.mat && item.mat!==(teacher?'teacher':'class')) continue;
     const slots = item.pit ? [] : periods(item.periods);
@@ -272,7 +292,6 @@ function grid(host,lessons,names,view,edit,starts,board) {
       for (const n of slots) {
         if (!cells.has(n)) cells.set(n,[]);
         cells.get(n).push(item);
-        last = Math.max(last,n);
       }
     }
   }
@@ -305,8 +324,17 @@ function grid(host,lessons,names,view,edit,starts,board) {
       ...Array.from({length:last+1},(_,n)=>'P'+n)],view.tab+' timetable');
     const sheet = body.closest('table');
     sheet.className = 'timetable timetable-grid';
+    function shortcut(cell,target) {
+      if (!edit || !board.bulk) return;
+      const text=cell.textContent;
+      const open=button(text,()=>board.bulk({axis:teacher?'teacher':'class',...target}),'stapler-scope');
+      open.title='Edit '+(target.key?'row':'period')+' · '+text;
+      open.setAttribute('aria-label',open.title);
+      cell.replaceChildren(open);
+    }
     for (let i=0;i<=last;i++) {
-      const stamp=el('small',periodTime(i,starts).join(' – '));
+      shortcut(sheet.tHead.rows[0].cells[i+1],{period:i});
+      const stamp=el('small',planTime(i,starts,board.ends).join(' – '));
       stamp.style.display='block';
       sheet.tHead.rows[0].cells[i+1].append(stamp);
     }
@@ -314,6 +342,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
     for (const row of matches.slice(view.offset,limit)) {
       const line = body.insertRow();
       line.append(el('th',row.name));
+      if (!row.previousOnly) shortcut(line.cells[0],{key:row.key});
       for (let n=0; n<=last; n++) {
         const cell = line.insertCell();
         if (!row.previousOnly) board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
@@ -339,6 +368,10 @@ function grid(host,lessons,names,view,edit,starts,board) {
             if (labels.length>1) card.append(el('span',labels.slice(1).join(' · ')));
             card.setAttribute('aria-label',text);
           } else card.textContent='Lesson';
+          const status=board.status(item,n);
+          card.dataset.origin=status;
+          card.setAttribute('aria-description',status);
+          card.title=status+' · '+(text || 'Lesson');
           board.bind(card,item,n,teacher?row.key:null);
           if (item.recess) card.classList.add('stapler-recess');
           card.style.whiteSpace = 'normal';
@@ -577,27 +610,61 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     group.append(el('summary',title),controls);
     parent.append(group);
   }
-  const actor = ctx.user.email;
-  const key = actor+'|'+date;
+  const actor = ctx.user.email, role = ctx.user.role;
+  const tab=tabDraft(date);
+  const key = [tab.epoch,actor,role,date].join('|');
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
   let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
   let refreshWeeklyLoad, refreshPlacement;
-  let undo = [], redo = [], recovery, recoveryIssue='';
+  let undo = [], redo = [], recovery, recoveryIssue='', interrupted, outcome;
+  const live = ()=>active && page.isConnected && tab.active() &&
+    ctx.user.email===actor && ctx.user.role===role;
+  function compareCopies(copies,index=0) {
+    resetReview();
+    cache.set(key,{...copies[index],owner:recovery || tab,recovered:true,copies,index});
+  }
   async function loadRecovery(result) {
     if (!result.canEdit || !result.initialised) return;
-    if (!result.tabKey) return;
-    recovery=tabDraft(date,result.tabKey);
+    const owner=cache.get(key)?.owner || recovery;
+    if (owner && !owner.matches(result.tabKey)) {
+      cache.delete(key);
+      interrupted=outcome=undefined;
+      undo=[]; redo=[];
+      resetReview();
+    }
+    recovery=result.tabKey ? tabDraft(date,result.tabKey,{email:actor,role}) : undefined;
     delete result.tabKey;
-    if (changed()) return;
+    let book={drafts:[]};
     try {
-      const found=await recovery.read();
-      if (found && live() && !changed()) cache.set(key,{...found,recovered:true});
+      if (recovery) book=await recovery.inspect();
     } catch {
       recoveryIssue='A previous tab draft could not be opened in this session. Check the saved plan before editing.';
     }
+    if (!live()) return;
+    const pending=interrupted || book.pending;
+    const copies=book.drafts;
+    if (pending) {
+      const draft=interrupted?.draft || copies[0];
+      const check=interruptedResult(pending,draft,result,actor);
+      if (check.matched) clearDraft();
+      else {
+        // Even a failed save at the same version needs deliberate review.
+        // If storage was full, the in-memory preview is the freshest copy.
+        if (pending.action==='save' && draft)
+          compareCopies(interrupted?.draft && !book.pending ? [draft,...copies] : copies);
+        interrupted=undefined;
+        if (book.pending) await recovery.finish().catch(()=>{
+          recoveryIssue='The browser could not clear the interrupted request marker.';
+        });
+      }
+      outcome=check;
+    } else if (copies.length && !changed()) compareCopies(copies);
+    else if (changed() && !cache.get(key).recovered && cache.get(key).version!==result.version) {
+      const {lessons,version,classImport}=cache.get(key);
+      compareCopies([{lessons,version,classImport},...copies.slice(1)]);
+    }
   }
-  const live = ()=>active && page.isConnected && ctx.user.email === actor;
   const absences=absenceLayer(date,host,live,input=>ctx.stapler(input),()=>call('read'),()=>refreshPlacement?.());
   const mine = ()=>!!token && state?.canEdit && state.lock?.owner === actor && state.lock.expiresAt > Date.now();
   const changed = ()=>cache.has(key);
@@ -628,9 +695,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const snapshot=()=>({lessons:current(),classImport:cache.get(key)?.classImport,clean:!changed()});
   function put(lessons,classImport) {
     resetReview();
-    const draft={lessons,version:state.version,classImport};
+    const draft={lessons,version:state.version,classImport,owner:recovery || tab};
+    outcome=undefined;
     cache.set(key,draft);
-    recoveryIssue='';
+    recoveryIssue=recovery ? '' : 'Recovery is unavailable in this session. Keep this tab open until your draft is saved.';
     if (recovery) recovery.write(draft).catch(()=>{
       if (live() && cache.get(key)===draft) {
         recoveryIssue='Browser recovery is unavailable. Keep this tab open and save a draft before leaving.';
@@ -650,7 +718,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   function clearDraft(keepHistory=false) {
     cache.delete(key);
-    (recovery || tabDraft(date)).clear();
+    (recovery || tab).clear();
+    interrupted=outcome=undefined;
     recoveryIssue='';
     if (!keepHistory) { undo = []; redo = []; }
     resetReview();
@@ -697,11 +766,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       const receipt = result.history?.[0];
       if (result.version !== state.version + 1 || receipt?.version !== result.version ||
         receipt.kind !== action || receipt.by !== actor ||
+        (action === 'save' && !matchesSavedDraft(interrupted?.draft,result)) ||
         (action === 'confirm' && result.confirmedVersion !== result.version))
         throw Error('The saved version could not be verified.');
     }
-    if (!result.canEdit || ['save','revert','confirm','configure'].includes(action)) clearDraft();
+    if (!result.canEdit || !result.initialised || ['save','revert','confirm','configure'].includes(action)) clearDraft();
     if (result.version !== state?.version || (state?.canApply && !result.canApply)) {
+      outcome=undefined;
       resetReview();
       undo=[]; redo=[];
       currentDialog?.close();
@@ -721,9 +792,27 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     host.inert = true;
     const quiet = action === 'renew';
     if (!quiet) tell(action === 'read' ? 'Loading plan…' : 'Checking plan…');
+    const tracked=['save','confirm','apply'].includes(action);
     try {
+      if (tracked) {
+        const version=state.version;
+        const draft=action==='save' ? {version,lessons:extra.lessons,classImport:extra.classImport} : undefined;
+        interrupted={action,version,draft};
+        if (recovery) await recovery.begin({action,version},draft).catch(()=>{
+          recoveryIssue='Browser recovery is unavailable. Keep this tab open until the result is verified.';
+          tell(recoveryIssue,true);
+        });
+        if (!live()) return;
+        if (!mine()) {
+          interrupted=undefined;
+          await recovery?.finish().catch(()=>{});
+          return lostLock();
+        }
+      }
       if (action === 'apply') {
         await ctx.save({applyStapler:{date,...guarded()}});
+        if (!live()) return;
+        clearDraft();
         stopLock();
         if (live()) render();
         return;
@@ -753,13 +842,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       }
       if (action === 'validate' && (result.validated !== true || !Array.isArray(result.preview)))
         throw Error('Preview unavailable.');
-      if (extra.classImport) {
-        const setup=action==='validate' ? result.previewSetup : result;
-        const {guests=[],starts}=extra.classImport;
-        if (guests.some(g=>!setup?.staff?.some(p=>p.guest && p.id===g.id && p.name===g.name)) ||
-            (starts && JSON.stringify(starts)!==JSON.stringify(setup?.starts)))
-          throw Error('Imported staff or times could not be verified. Refresh before retrying.');
-      }
+      if (action==='validate' && !matchesImport(extra.classImport,result.previewSetup,result))
+        throw Error('Imported staff, classes or times could not be verified. Refresh before retrying.');
       if (action === 'preview' && !Array.isArray(result.preview)) throw Error('Version unavailable.');
       if (action === 'request' && !result.requests?.some(r=>r.email === actor &&
           r.sponsor === extra.sponsor && r.status === 'pending'))
@@ -769,7 +853,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         throw Error('Decision not verified.');
       if (action === 'rename' && result.name !== extra.name) throw Error('Name not verified.');
       accept(result,action);
-      if (result.tabKey) {
+      if (action==='read' || action==='acquire') {
         await loadRecovery(result);
         if (!live()) return;
       }
@@ -793,6 +877,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       if (!live()) return;
       const denied = error.status === 403 || error.status === 401;
       const conflict = error.status === 409;
+      if (tracked && error.status>=400 && error.status<500 && !denied) {
+        interrupted=undefined;
+        await recovery?.finish().catch(()=>{});
+        if (!live()) return;
+      }
       if (denied || conflict || quiet || !error.status || error.status >= 500) {
         const old = token;
         stopLock();
@@ -806,8 +895,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         }
         if (conflict && live()) {
           try {
-            const fresh = await ctx.stapler({date,action:'read'});
-            if (live()) accept(fresh,'read');
+            const fresh = await ctx.stapler({date,action:'read',tabRecovery:true});
+            if (live()) {
+              accept(fresh,'read');
+              await loadRecovery(fresh);
+            }
           } catch (e) { if (e.status === 403 || e.status === 401) clearDraft(); }
         }
       }
@@ -821,6 +913,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
   }
 
+  function startStandalone() {
+    if (!state.canApply || !state.canEdit || state.initialised || state.lock) return;
+    const currentState=state;
+    createPlan(dialog,date,state,ctx,fields=>{
+      if (!live() || busy || currentState!==state) throw Error('Refresh the plan and try again.');
+      return call('acquire',fields);
+    });
+  }
   function startCopy() {
     const d=dialog('Copy a confirmed day');
     const choices=state.copies;
@@ -911,6 +1011,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const staff=conflict ? state.staff : draftStaff;
     const names=conflict ? new Map(staff.map(p=>[p.id,p.name])) : draftNames;
     if (recoveryIssue) host.append(el('p',recoveryIssue,'ops-warning'));
+    if (outcome) host.append(el('p',outcome.message,outcome.matched ? 'hint' : 'ops-warning'));
     if (state.canEdit) {
       if (mine()) {
         tools.append(button('Finish editing',()=>call('release',{token})));
@@ -921,10 +1022,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       } else {
         if (state.staff.length) tools.append(button('Start blank',()=>
           call('acquire',{version,revision,blank:true}),'primary'));
+        if (state.canApply) tools.append(button('New standalone plan',startStandalone));
         if (state.lessons.length) tools.append(button('Copy these lessons once',()=>
           call('acquire',{version,revision,copyLessons:true})));
         if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
-        if (!state.staff.length && !state.copies?.length)
+        if (!state.canApply && !state.staff.length && !state.copies?.length)
           host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
       }
       const about=el('p',state.initialised ?
@@ -933,26 +1035,55 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       about.classList.add('stapler-about');
       host.append(about);
       if (conflict) {
+        if (pending.copies?.length>1) {
+          const options=pending.copies.map((copy,i)=>[String(i),
+            (i ? 'Earlier copy '+i : 'Latest copy')+' · Based on version '+copy.version+' · '+copy.lessons.length+' cards']);
+          const label=el('label','Local draft ');
+          label.append(pick('Local draft',options,String(pending.index),value=>{
+            if (!live() || busy || pending!==cache.get(key)) return;
+            compareCopies(pending.copies,Number(value));
+            draw();
+            host.querySelector('select[aria-label="Local draft"]')?.focus();
+          }));
+          host.append(label);
+        }
         host.append(el('p',pending.recovered ?
           'Recovered unsaved edits from this tab. Compare version '+pending.version+' with the online plan before using them.' :
           'The online plan changed. Compare it with your unsaved edits.','ops-warning'));
         comparison(host,state.lessons,pending.lessons,collisions ? names : draftNames,'Online versus your draft');
         if (pending.classImport) setupPreview(host,{...pending.classImport,canRestore:state.canApply});
-        if (needsManager) host.append(el('p','A plan manager must review the imported setup.'));
+        const archived=pending.version>version || state.history?.some(row=>row.version>pending.version &&
+          ['Deleted','Moved','Restored','Reset','Recovered'].includes(row.kind));
+        if (archived) host.append(el('p','This copy belongs to a different plan history. Review History before making new edits.','ops-warning'));
+        else if (needsManager) host.append(el('p','A plan manager must review the imported setup.'));
         else if (collisions || pending.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!draftNames.has(id))))
           host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
         else if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
           'Replace the local view with your draft. Check every difference before saving over version '+version+'.',
-          ()=>{ undo=[]; redo=[]; put(pending.lessons,pending.classImport); })));
+          ()=>{
+            if (!mine() || state.version!==version || pending!==cache.get(key))
+              throw Error('Refresh the plan and review this draft again.');
+            undo=[]; redo=[];
+            put(pending.lessons,pending.classImport);
+          })));
       }
       if (pending) tools.append(button('Discard edits',()=>ask('Discard edits',
-        'Remove the unsaved changes for '+date+' from this tab?',()=>{clearDraft();tell('');draw();})));
+        'Remove all local draft copies for '+date+' from this tab? The online plan stays unchanged.',
+        ()=>{clearDraft();tell('');draw();})));
     }
     const compact=window.matchMedia('(max-width: 700px)').matches;
     const editing = mine() && !conflict;
     const lessons = conflict ? state.lessons : current();
+    const source=classImport?.starts ? classImport : state;
+    const {starts=schoolStarts(ctx),ends,endOfDayMinutes}=source;
+    const timing={starts,ends,endOfDayMinutes};
+    const count=planCount(starts);
+    const standard=usesSchoolDay(timing,ctx);
+    if (!standard) host.append(el('p','Custom times · '+count+' periods · End of day '+
+      (endOfDayMinutes ? clock(endOfDayMinutes) : planTime(count-1,starts,ends)[1])+
+      '. Absence and weekly checks use school periods and are unavailable here.','hint'));
     let applyButton;
-    if (state.canApply && state.initialised && !fixedIssue) {
+    if (state.canApply && standard && state.initialised && !fixedIssue) {
       const warning=el('p',null,'ops-warning');
       warning.setAttribute('role','status');
       host.append(warning);
@@ -970,14 +1101,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const {customClasses=[],emptyClasses=[]}=classImport || state;
     const knownClasses=[...customClasses,...emptyClasses];
     const files=el('div',null,'toolbar stapler-files');
-    const starts=classImport?.starts || state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
     const namedList=knownClasses.some(name=>/[;/]/.test(name));
     if (namedList) host.append(el('p','A saved class contains a slash or semicolon. Download recovery JSON. Ask a manager to rename the class in Plan classes before editing the grid.','ops-warning'));
     const placed=lessons.filter(l=>!l.pit && !l.mat);
     if (!namedList && state.initialised && (placed.length || knownClasses.length))
-      files.append(exportButton({date,lessons:placed,dirty:changed() && !conflict,starts,staff,
+      files.append(exportButton({date,lessons:placed,dirty:changed() && !conflict,...timing,staff,
         customClasses,emptyClasses,version:state.version}));
-    if (state.initialised) interchange(files,{date,parity:state.parity,customClasses,emptyClasses,classImport,canConfigure:state.canApply,staff,lessons,editing,dialog,edit,starts,
+    if (state.initialised) interchange(files,{date,parity:state.parity,customClasses,emptyClasses,classImport,canConfigure:state.canApply,staff,lessons,editing,dialog,edit,...timing,
+      canMapTeachers:ctx.user.role==='admin' && state.canApply,
       isCurrent:()=>live() && state?.version===version && cache.get(key)===pending && current()===lessons && mine() && !busy});
     if (namedList) {
       groupActions(tools,'Files',files);
@@ -999,15 +1130,20 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       groupActions(tools,'Plan tools',menus);
     }
     groupActions(menus,'Files',files);
-    const ordinaryEdit=next=>{
+    const ordinaryEdit=(next,additions)=>{
       if (current()!==lessons) throw Error('The plan changed. Review the latest cards first.');
       guardCoverEdit(lessons,next);
-      return edit(next);
+      if (!additions?.length) return edit(next);
+      if (!state.canApply) throw Error('Ask a plan manager to add a custom class.');
+      const classes=[...customClasses,...additions];
+      if (!validClasses(classes) || !validClasses([...classes,...emptyClasses],1000))
+        throw Error('Check for duplicate class names. Use up to 500 custom classes and 1,000 classes in all.');
+      return edit(next,{...classImport,customClasses:classes,emptyClasses});
     };
     const editCard = item=>{
       if (item?.coverFor) return reviewLinks();
-      if (item?.recess) return recessDialog(dialog,lessons,ordinaryEdit,item,starts);
-      editLesson(dialog,lessons,names,item,ordinaryEdit,knownClasses);
+      if (item?.recess) return recessDialog(dialog,lessons,ordinaryEdit,item,starts,knownClasses,ends);
+      editLesson(dialog,lessons,names,item,ordinaryEdit,knownClasses,{...timing,canConfigure:state.canApply});
     };
     let editTools;
     if (editing) {
@@ -1044,9 +1180,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       const changes=compact ? el('div',null,'toolbar') : editTools;
       changes.append(
         button('Add lesson',()=>editCard()),
-        button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses)),
-        button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,ordinaryEdit,knownClasses)),
-        button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,ordinaryEdit,knownClasses)),
+        button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses,ends)),
+        button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,ordinaryEdit,knownClasses,count)),
+        button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,ordinaryEdit,knownClasses,count)),
       );
       if (compact) groupActions(editTools,'Edit cards',changes);
       editTools.append(step('Undo',undo,redo),step('Redo',redo,undo));
@@ -1059,7 +1195,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         actions.append(button('Confirm plan',()=>ask('Confirm plan',
           'Confirm saved version '+version+' for '+date+'? The duty team applies it separately.',
           ()=>call('confirm',guarded())),'primary'));
-      } else if (state.canApply && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
+      } else if (state.canApply && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
         if (revision !== ctx.revision)
           actions.append(el('span','Refresh Roster before applying this version.'));
         else {
@@ -1125,7 +1261,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       const compare=state.initialised && state.startLessons?.length ?
         {label:state.fromDayTimetable?'Compare day timetable':'Compare plan start',
           original:view.compare ? originalSlots(state.startLessons,lessons,names) : null,draw} : null;
-      if (state.canApply && state.initialised) {
+      if (state.canApply && standard && state.initialised) {
         const panel=el('div');
         host.append(panel);
         refreshWeeklyLoad=()=>{
@@ -1134,7 +1270,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         };
         refreshWeeklyLoad();
       }
-      workspace(host,{editTools,compare,absences:state.canApply ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
+      const bulk=target=>editRange(dialog,lessons,names,knownClasses,ordinaryEdit,count,target,state.canApply);
+      workspace(host,{editTools,compare,bulk,statusOf:cardStatus(state.startLessons || []),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid});
     }
   }
   const warn = event=>{
@@ -1146,14 +1283,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   call('read').then(()=>{
     if (!live() || !state || mode!=='blank') return;
     if (state.initialised) return tell('This date already has a plan. No changes were made.');
-    if (!state.canEdit || !state.staff.length || state.lock) return;
-    const d=dialog('Create blank standalone plan');
-    d.add(el('p','Start '+date+' with '+state.staff.length+' teachers and no lessons? This leaves the working timetable unchanged.'));
-    d.submit('Create plan',()=>{
-      if (!live() || busy) throw Error('Refresh the plan and try again.');
-      return call('acquire',{version:state.version,revision:state.revision,blank:true});
-    });
-    d.show();
+    startStandalone();
   });
   return ()=>{
     active = false;

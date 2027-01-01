@@ -235,3 +235,17 @@ test('general note updates never change teaching text, existing proposals or pub
   assert.deepEqual(final.published,prior.published);
   assert.doesNotMatch(JSON.stringify(call(peer,'state')),/Old note|Private/);
 });
+
+test('A confirmed note without a colleague proposal stays private to the reported teacher',t=>{
+  const {call,edit,confirm,sql}=fixture(t,false);
+  const result=call(teacher,'report',edit());
+  const confirmed=confirm(result.revision);
+  const first=call(teacher,'state').exchange[date].blocks[0];
+  assert.equal(first.instruction,lessons[0].text);
+  const changed=person('replacement');
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='teacher'",changed.email);
+  assert.doesNotMatch(JSON.stringify(call(changed,'state').exchange),/Teach chapter/);
+  assert.throws(()=>call(changed,'save',{revision:confirmed.revision,
+    data:{lessonAction:{date,id:first.id,action:'instruct',text:'Changed'}}}),/Refresh/);
+  assert.deepEqual(readRoster(sql).exchange.notes.map(n=>n.text),lessons.map(l=>l.text));
+});

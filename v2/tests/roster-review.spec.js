@@ -232,3 +232,21 @@ test('dated review saves just the private note and opens Assign Relief for the r
     expect(f.errors).toEqual([]);
   } finally {f.close();}
 });
+
+test('My absences keeps Select on one line and scrolls the table within the phone',async({page})=>{
+  const f=await harness(page);
+  try {
+    await page.setViewportSize({width:320,height:740});
+    await page.goto(opener+'#myAbsences');
+    const select=page.getByRole('columnheader',{name:'Select',exact:true}).first();
+    await expect(select).toBeVisible();
+    const sizes=await select.evaluate(el=>{
+      const text=document.createRange();
+      text.selectNodeContents(el);
+      return {lines:text.getClientRects().length,width:document.documentElement.scrollWidth};
+    });
+    expect(sizes.lines).toBe(1);
+    expect(sizes.width).toBeLessThanOrEqual(320);
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});

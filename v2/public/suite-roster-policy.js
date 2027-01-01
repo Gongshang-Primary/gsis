@@ -336,7 +336,7 @@ export function schedule(day, runId) {
     const known = new Set(s.staff.map(p => p.staffId));
     for (const entry of day.reportedAway) {
       requireThat(known.has(entry.staffId) && Array.isArray(entry.periods) &&
-        entry.periods.every(p => Number.isInteger(p) && p >= 0 && p <= 16),
+        entry.periods.every(p => Number.isInteger(p) && p >= 0 && p < 40),
       'Check reported periods for this date.');
       s.absences.push({staffId:entry.staffId, periods:entry.periods, reportOnly:true});
     }

@@ -1,5 +1,5 @@
 import { classNames, membership, timetableGroup } from './roster-membership.js';
-import { periodTime } from './roster-period-time.js';
+import { periodTimeLabels } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
@@ -484,7 +484,7 @@ function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,compar
       }));
     }
   }
-  const times=Array.from({length:(last ?? end)+1},(_,p)=>periodTime(p,starts));
+  const times=Array.from({length:(last ?? end)+1},(_,p)=>periodTimeLabels(p,starts));
   return {name,type,title,parity,comparison,fields:visible.map(([,label])=>label).join(' / '),rows,times};
 }
 
@@ -506,9 +506,9 @@ function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false)
   const time=head.insertRow(),numbers=head.insertRow();
   time.append(el('th','Time'));
   numbers.append(el('th','Day'));
-  for (const [p,[start,end]] of times.entries()) {
+  for (const [p,labels] of times.entries()) {
     const cell=el('th');
-    cell.append(el('span',start),el('span',end));
+    for (const label of labels) cell.append(el('span',label));
     time.append(cell);
     const number=el('th','P'+p);
     number.scope='col';

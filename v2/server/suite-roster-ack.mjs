@@ -1,5 +1,7 @@
 // The latest visible revision for each date anchors acknowledgement and reminder identity.
 // Hidden edits cannot invalidate an acknowledgement for an unchanged set of duties.
+import { dutyAccounts, sameDutyAccount, setupPersonalLinks, verifiedContacts, freezeLegacyAccounts } from './roster-duty-accounts.mjs';
+import { setupAllocationLogs } from './roster-allocation-log.mjs';
 import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -7,6 +9,9 @@ import { noticeRoster, publicationRows } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
 
 export function setupAcknowledgements(sql) {
+  setupAllocationLogs(sql);
+  setupPersonalLinks(sql);
+  freezeLegacyAccounts(sql);
   sql.exec(
     'CREATE TABLE IF NOT EXISTS roster_directions(publication TEXT PRIMARY KEY, rules TEXT NOT NULL)',
   );
@@ -101,8 +106,14 @@ export function carryAcknowledgements(sql, previous, next) {
     const prior = duties(last?.rows, publishedRules(sql, last?.id));
     const origins = [];
     const current = duties(next.published?.[date], rules);
+    const earlier = dutyAccounts(sql,last?.id);
+    const released = dutyAccounts(sql,record.id);
+    // A later reveal or partial release can retain a snapshot whose account
+    // has since changed. Do not carry receipts onto that release.
+    const accounts = earlier && !released.legacyOpen ? verifiedContacts(sql) : null;
     for (const [staff, signature] of current) {
-      const same = prior.get(staff) === signature;
+      const same = prior.get(staff) === signature && sameDutyAccount(earlier,released,staff)
+        && (!accounts || accounts.get(released.emails.get(staff))===staff);
       if (same)
         sql.exec(
           'INSERT OR IGNORE INTO wa_ack(publication,staff,at) SELECT ?,staff,at FROM wa_ack WHERE publication=? AND staff=?',

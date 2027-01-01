@@ -18,7 +18,7 @@ const clock = (n) => n == null ? '' : String(Math.floor(n / 60)).padStart(2, '0'
 const date = (s) => typeof s === 'string' && /^20\d\d-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 
-export function validateAbsenceTypes(types, previous = []) {
+export function validateAbsenceTypes(types, previous = [], starts) {
   if (!Array.isArray(types) || types.length > 80) throw Error('Use up to 80 absence types.');
   const ids = new Set(), names = new Set();
   for (const t of types) {
@@ -35,7 +35,7 @@ export function validateAbsenceTypes(types, previous = []) {
   }
   // An older settings editor may omit new fields when renaming a rule.
   // Only an explicit choice can disable the old requirement or reactivate it.
-  return types.map(type => {
+  const rows=types.map(type => {
     const prior = previous.find(t => t.id === type.id);
     if (!prior) return type;
     const required = requiresReasonDetail(prior);
@@ -45,6 +45,15 @@ export function validateAbsenceTypes(types, previous = []) {
       ...type,
     };
   });
+  const issue=starts && typeTimingIssue(rows,starts);
+  if (issue) throw Error(issue);
+  return rows;
+}
+
+export function typeTimingIssue(types,starts) {
+  const blocked=types.find(type=>type.active!==false && !typePeriods(type,starts).length);
+  return blocked ? 'Check the earliest start time and allowed periods for '+blocked.label+
+    '. Each active type needs at least one period.' : '';
 }
 
 export function typePeriods(type, starts) {
@@ -505,9 +514,7 @@ function typeEditor(host, types, starts, submit) {
     draw();
     list.lastElementChild.querySelector('input').focus();
   }), button('Save absence types', () => submit(() => {
-    const rows = validateAbsenceTypes(types.map(t => ({...t,label:t.label.trim()})));
-    if (starts && rows.some(t => !typePeriods(t, starts).length))
-      throw Error('Check the earliest start time. Each type needs at least one period.');
+    const rows = validateAbsenceTypes(types.map(t => ({...t,label:t.label.trim()})),[],starts);
     return {absenceTypes:rows};
   }), 'primary'));
   host.append(el('p', 'Inactive types stay on past reports. If no types are active, staff can report without choosing a type.', 'hint'),

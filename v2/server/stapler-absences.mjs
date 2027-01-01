@@ -26,7 +26,9 @@ export function currentAbsences(sql,date,revision,version,now,plan,day) {
     }
   }
   const projected=providerAvailability(sql)({date,staff,staplerDate:date});
-  for (const row of projected.reportedAway || []) mark(row.staffId,row.periods);
+  // The manager overlay applies to school hours. The relief projection
+  // can also include untimed periods from a longer historical roster.
+  for (const row of projected.reportedAway || []) mark(row.staffId,row.periods.filter(p=>p<=16));
   for (const row of day?.absences || []) mark(row.staff,periods(row.periods,false));
   return {date,revision,version,checkedAt:new Date(now).toISOString(),
     records:Array.from(slots,([staffId,values])=>({staffId,periods:[...values].sort((a,b)=>a-b)}))};

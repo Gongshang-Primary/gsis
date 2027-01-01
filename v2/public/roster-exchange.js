@@ -2,7 +2,7 @@ import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
 import { periods as lessonPeriods } from './suite-roster-policy.js';
-import { periodTime } from './roster-period-time.js';
+import { periodTimeText } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 
 export function instructionNote(row) {
@@ -238,18 +238,13 @@ export function lessonCover({ ui, ctx, date, state, render }) {
   ]);
 }
 
-function dutyTime(period, starts) {
-  if (period > 16 && !starts?.[period]) return 'Time not recorded';
-  return periodTime(period, starts).join(' to ');
-}
-
 // Only the current visible publication for each date is eligible. No drafts,
 // superseded publications or other teachers' requests belong here.
 export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties }) {
   const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length).sort();
   const content = el('div', null, 'ops-page');
   const periods = day => [...(ctx.waDuties?.[day]?.periods || [])].sort((a,b) => a.period - b.period);
-  const time = row => dutyTime(row.period, ctx.periodStarts);
+  const time = row => periodTimeText(row.period, ctx.periodStarts);
   const assigned = row => (row.assignedBy || 'Not recorded') + (row.combined ? ' · Combined' : '');
   const sheet = button('View ' + date + ' as a table', () => {
     sheet.replaceWith(button('All duties', () => render()));
@@ -369,7 +364,7 @@ function personalTimetable(content, ctx, today) {
       for (let n=0; n<=last; n++) {
         const cell = el('th','P' + n);
         cell.style.minWidth = '120px';
-        cell.append(el('br'),el('small',dutyTime(n,ctx.periodStarts)));
+        cell.append(el('br'),el('small',periodTimeText(n,ctx.periodStarts)));
         header.append(cell);
         if (baseline) baseline.insertCell().textContent = original.get(n)?.join(' / ') || '';
         published.insertCell().textContent = day.absent.includes(n) ? 'Absent' : current.get(n)?.join(' / ') || '';

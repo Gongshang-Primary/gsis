@@ -181,3 +181,29 @@ test('Hiding and revealing a publication permanently revokes an unvisited privat
   assert.equal((await (await call(fresh)).json()).acknowledged,true);
   assert.equal(sql.exec('SELECT count(*) n FROM wa_jobs')[0].n,0);
 });
+
+test('Ad hoc links cannot follow a duty from a recorded login to a new or missing school account',async t=>{
+  const {sql,issue,call,profile}=fixture(t);
+  const email='relief@gsps.edu.sg';
+  profile({...actor,email});
+  sql.exec('INSERT INTO roster_personal_links VALUES(?,?,?,?)',publication,staff,email,JSON.stringify({absent:[]}));
+  const token=await issue();
+  assert.equal((await call(token)).status,200);
+  profile({...actor,email:'replacement@gsps.edu.sg'});
+  assert.equal((await call(token,'ack')).status,403);
+  await assert.rejects(issue(),{status:409});
+  profile(actor);
+  await assert.rejects(issue(),{status:409});
+  assert.equal(sql.exec('SELECT 1 FROM wa_ack').length,0);
+});
+
+test('An older ad hoc duty with no frozen email cannot follow a replacement mobile or login',async t=>{
+  const {sql,issue,call,profile}=fixture(t);
+  const token=await issue();
+  sql.exec('INSERT INTO contact_legacy_accounts VALUES(?,?)',staff,'');
+  profile({...actor,email:'changed@gsps.edu.sg'});
+  assert.equal((await call(token)).status,403);
+  await assert.rejects(issue(),{status:409});
+  profile({...actor,mobile:'89990002'});
+  await assert.rejects(issue(),{status:409});
+});

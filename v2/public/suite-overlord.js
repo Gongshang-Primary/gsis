@@ -4,7 +4,7 @@ import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
-import { loanReference, outstandingItems, awaitingCheck, loanStatus } from './suite-lord.js';
+import { cartDirectory, loanReference, outstandingItems, awaitingCheck, loanStatus } from './suite-lord.js';
 import { reign } from './suite-reign.js';
 
 const utc = (day, time = '00:00') => Date.parse(day + 'T' + time + ':00+08:00');
@@ -82,7 +82,7 @@ function selected(body, b, controls) {
   const list = el('dl');
   const values = [
     ['Reference', loanReference(b)],
-    ['Cart', b.name],
+    ['Equipment', b.resource.name],
     ['Class / TG', b.className],
     ['Subject', b.subject],
     ['Borrower', b.owner],
@@ -106,7 +106,7 @@ function selected(body, b, controls) {
 function photoViewer(ctx, b) {
   const photos = (ctx.data.jobs || []).filter(j => j.type === 'photo' && j.booking === b.id);
   const dialog = modal('Collection and return photos', true);
-  dialog.add(el('p', [b.name, b.date, loanReference(b)].join(' · ')));
+  dialog.add(el('p', [b.resource.name, b.date, loanReference(b)].join(' · ')));
   const ready = photos.filter(j => j.status === 'done' && /^[a-zA-Z0-9_-]{1,200}$/.test(j.fileId || ''));
   if (ready.length) {
     const frame = el('iframe', null, 'collection-photo');
@@ -144,11 +144,11 @@ function timeline(view, day, items, rows, now, select, inventory) {
   const start = utc(day),
     finish = start + 86400000;
   const resources = new Map();
-  function resource(name, location = '') {
-    if (!resources.has(name)) resources.set(name, { name, location, book: [], actual: [] });
-    return resources.get(name);
+  function resource({id, name, location = ''}) {
+    if (!resources.has(id)) resources.set(id, { name, location, book: [], actual: [] });
+    return resources.get(id);
   }
-  for (const i of items) if (i.enabled) resource(i.cart || i.name, i.location);
+  for (const item of items) resource(item);
   let left = 7,
     right = 18;
   function span(b, type, begin, end, color) {
@@ -159,7 +159,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
       z = Math.min(24, (end - start) / 3600000);
     left = Math.min(left, Math.floor(a));
     right = Math.max(right, Math.ceil(z));
-    resource(b.name)[type].push({ b, color, a, z });
+    resource(b.resource)[type].push({ b, color, a, z });
   }
   for (const b of rows) {
     if (b.status === 'Cancelled') continue;
@@ -182,7 +182,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
   const n = (right - left) * 2;
   table.style.setProperty('--hours', n);
   const header = el('div', null, 'timeline-header');
-  header.append(el('strong', 'Cart', 'corner'), el('span', 'Type', 'row-name'));
+  header.append(el('strong', 'Equipment', 'corner'), el('span', 'Type', 'row-name'));
   for (let i = 0; i < n; i++) {
     const at = left * 60 + i * periodMinutes;
     const p = (at - firstMinute) / periodMinutes;
@@ -209,7 +209,7 @@ function timeline(view, day, items, rows, now, select, inventory) {
             ? periodRange(b)
             : stamp(b.collectedAt) + ' to ' + (physicalReturn(b) ? stamp(physicalReturn(b)) :
               awaitingCheck(b) ? 'now · Awaiting physical check' : 'now');
-        bar.title = [loanReference(b), b.name, b.owner, type, desc].join(' · ');
+        bar.title = [loanReference(b), name, b.owner, type, desc].join(' · ');
         bar.setAttribute('aria-label', bar.title);
         if (type === 'Actual' && !physicalReturn(b)) running.push({bar, b, a});
         lane.append(bar);
@@ -238,6 +238,8 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
   let filter = '', zoom = 62, tick;
   function draw(selectedId) {
     const rows = withTimes(ctx.data);
+    const stock = cartDirectory(ctx.data.items);
+    for (const row of rows) row.resource = stock.forBooking(row);
     const reviews = new Set((ctx.data.jobs || []).filter(j => j.status === 'review').map(j => j.booking));
     const now = Date.now();
     let clockDay = today(), updateTimeline;
@@ -281,7 +283,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
     const select = (b, type) => {
       if (selectBooking) selectBooking.value = b.id;
       selected(details.body, b, controls);
-      if (admin) details.body.append(inspection(ctx,b,draw,stamp));
+      if (admin) details.body.append(inspection(ctx,{...b,name:b.resource.name},draw,stamp));
       if (admin && b.collectedAt)
         details.body.append(button('View photos', () => photoViewer(ctx, b)));
       details.body.scrollTop = 0;
@@ -293,9 +295,9 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
     function refreshTimeline() {
       filter = search.value;
       const q = filter.trim().toLowerCase();
-      const matches = rows.filter(b => [b.name,b.owner,loanReference(b),b.className]
+      const matches = rows.filter(b => [b.resource.name,b.owner,loanReference(b),b.className]
         .some(v => v?.toLowerCase().includes(q)));
-      const assets = (ctx.data.items || []).filter(i => (i.cart || i.name).toLowerCase().includes(q));
+      const assets = stock.carts.filter(c => c.name.toLowerCase().includes(q));
       const focused = schedule.body.contains(document.activeElement) && document.activeElement;
       const { scrollLeft, scrollTop } = schedule.body;
       schedule.body.replaceChildren();
@@ -319,7 +321,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       const late = overdue(b, now);
       const alert = button('', () => select(b), 'exception' + (late ? ' late' : ''));
       alert.append(
-        el('strong', [b.name,b.status === 'Collected' && outstandingItems(b).join(', '),
+        el('strong', [b.resource.name,b.status === 'Collected' && outstandingItems(b).join(', '),
           b.issue && 'Open issue', reviews.has(b.id) && 'Job review'].filter(Boolean).join(' · ')),
         el('span', b.owner || loanReference(b)),
         el('span', (late ? 'Overdue' : b.status === 'Collected' ? 'Due' : loanStatus(b)) + ' · ' + b.date + ' ' + b.to),
@@ -333,7 +335,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       selectBooking.style.maxWidth = '100%';
       selectBooking.append(new Option('Inspect any booking…',''));
       for (const row of rows.slice().reverse()) selectBooking.append(
-        new Option([row.date,periodRange(row),row.name,loanStatus(row),loanReference(row)].join(' · '),row.id));
+        new Option([row.date,periodRange(row),row.resource.name,loanStatus(row),loanReference(row)].join(' · '),row.id));
       selectBooking.onchange = () => {
         const row = rows.find(b => b.id === selectBooking.value);
         if (row) select(row);

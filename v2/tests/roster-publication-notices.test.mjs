@@ -331,3 +331,239 @@ test('A new email collision after queueing blocks ad hoc handoff without blockin
   db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','a@gsps.edu.sg') WHERE staff='c'");
   assert.deepEqual(await drain(),['6580000001']);
 });
+
+test('Published private instructions, assignment receipts and acknowledgements stay with the published account', async t=>{
+  const {publish,preview,call,db,read,sql,jobs,draft} = fixture(t);
+  const data = read();
+  data.customInstructions = [{id:'secure',text:'Only for this cover',enabled:true,periods:[1],levels:[],classes:['2A'],groups:[]}];
+  writeRoster(sql,data);
+  const initial = quiet();
+  publish(initial);
+  const user = email => ({email:email+'@gsps.edu.sg',role:'user'});
+  const duties = id => new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'}).run('roster','state',user(id)).waDuties[date];
+  assert.match(duties('a').periods[0].instruction,/Only for this cover/);
+  await call('ack',{publication:initial.id},user('a'));
+  await call('ack',{publication:initial.id},user('b'));
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','other@gsps.edu.sg') WHERE staff='a'");
+  assert.equal(duties('a'),undefined);
+  assert.equal(duties('other'),undefined);
+  await assert.rejects(call('ack',{publication:initial.id},user('other')),{status:409});
+  const status = (await call('dailyNotices')).messages.find(m=>m.id==='a');
+  assert.equal(status.canSend,false);
+  assert.equal(status.recipient,'');
+  assert.match(status.problem,/account/i);
+  const next = await preview('changed');
+  assert.deepEqual(next.messages.map(r=>[r.name,r.template]),[
+    ['A','relief_assignment'], ['A','conditional_relief_instruction']]);
+  assert.doesNotMatch(JSON.stringify(next.messages),/Cancelled/);
+  publish(next.release);
+  assert.equal(duties('other').acknowledged,false);
+  assert.equal(duties('b').acknowledged,true);
+  assert.deepEqual(jobs().map(job=>job.recipient.email),[user('other').email,user('other').email]);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','again@gsps.edu.sg') WHERE staff='a'");
+  draft('c','b');
+  const replacement = await preview('changed');
+  assert.deepEqual(replacement.messages.map(m=>[m.name,m.template]),[
+    ['C','relief_assignment'], ['C','conditional_relief_instruction']]);
+  assert.match(replacement.skipped.find(m=>m.name==='A').reason,/account/i);
+  publish(quiet());
+  const daily = await call('dailyNotices');
+  assert.equal(daily.messages.some(m=>m.id==='a' && (m.recipient || m.canSend)),false);
+});
+
+test('A contact absent or ambiguous at publication cannot claim earlier duties by editing Contacts',async t=>{
+  const {publish,call,db,sql,preview}=fixture(t);
+  const user = {role:'user',email:'a@gsps.edu.sg'};
+  const initial = quiet();
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','A@gsps.edu.sg') WHERE staff='b'");
+  db.exec("DELETE FROM contact_profiles WHERE staff='c'");
+  const before = await preview('all');
+  assert.equal(before.messages.length,0);
+  publish(initial);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','b@gsps.edu.sg') WHERE staff='b'");
+  const response = new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'}).run('roster','state',user);
+  assert.equal(response.waDuties[date],undefined);
+  await assert.rejects(call('ack',{publication:initial.id},user),{status:409});
+  assert.ok((await call('dailyNotices')).messages.every(m=>!m.canSend));
+});
+
+test('A legacy upgrade protects only previously assigned accounts across replacement, deletion and restart',async t=>{
+  const {sql,db,read,call,publish}=fixture(t);
+  const record=read();
+  record.days[date].staff.find(p=>p.id==='b').group='Daily ad hoc';
+  const rows=display(record.days[date]);
+  const id=crypto.randomUUID();
+  // Simulate storage from the release before the restriction existed.
+  db.exec('DROP TABLE contact_legacy_accounts');
+  record.archive=[{id,date,rows,at:new Date().toISOString()}];
+  record.published={[date]:rows};
+  record.visibility={[date]:true};
+  writeRoster(sql,record);
+  db.exec("DELETE FROM contact_profiles WHERE staff='b'");
+  const actor=name=>({email:name+'@gsps.edu.sg',role:'user'});
+  const duties=name=>new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'}).run('roster','state',actor(name)).waDuties[date];
+  assert.equal(duties('a').legacyAccount,true);
+  assert.equal((await call('dailyNotices')).legacyAccount,true);
+  const stored=()=>sql.exec('SELECT staff,email FROM contact_legacy_accounts ORDER BY staff').map(row=>[row.staff,row.email]);
+  const first=stored();
+  assert.deepEqual(first,[['a',actor('a').email],['b',''],['x','']]);
+  await call('ack',{publication:id},actor('a'));
+  db.exec("DELETE FROM contact_profiles WHERE staff='a'");
+  for (const [staff,name] of [['a','replacement'],['b','b']])
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',staff,JSON.stringify({email:actor(name).email,
+      directoryName:staff.toUpperCase(),mobile:staff==='a'?'80000000':'80000001'}));
+  for (const name of ['replacement','b']) {
+    assert.equal(duties(name),undefined);
+    await assert.rejects(call('ack',{publication:id},actor(name)),{status:409});
+  }
+  assert.deepEqual(stored(),first);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','','$.mobile','89999999') WHERE staff='b'");
+  const blocked=(await call('dailyNotices')).messages.find(row=>row.id==='b');
+  assert.match(blocked.problem,/account/i);
+  assert.equal(blocked.needsPrivateLink,undefined);
+  publish(quiet());
+  assert.equal(duties('replacement').acknowledged,false);
+  assert.equal(duties('replacement').legacyAccount,undefined);
+  assert.deepEqual(stored(),first);
+});
+
+test('A queued notice, later preview and scheduled reminder cannot follow a changed school login',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(date+'T06:00:00+08:00')});
+  const {db,preview,publish,jobs,call,drain,draft,sql} = fixture(t);
+  draft('a');
+  publish((await preview('changed')).release);
+  assert.equal(jobs().length,1);
+  // Keep the same teacher name and number. Only the login changed.
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','another@gsps.edu.sg') WHERE staff='a'");
+  assert.deepEqual(await drain(),[]);
+  assert.equal(sql.exec("SELECT status FROM wa_jobs WHERE name='relief_assignment'")[0].status,'cancelled');
+  t.mock.timers.setTime(Date.parse(date+'T07:10:00+08:00'));
+  const review=await call('preview');
+  assert.ok(review.messages.some(r=>r.templateKey==='relief_reminder' && r.status==='Blocked'));
+  assert.doesNotMatch(JSON.stringify(review),/Math|2A|0000|another@/);
+  const daily = await call('dailyNotices');
+  assert.deepEqual(daily.messages.map(m=>[m.canSend,m.recipient]),[[false,'']]);
+  assert.equal(jobs().length,0);
+});
+
+test('Changing an account between hidden publication and reveal cannot transfer a duty or its previous acknowledgement',async t=>{
+  const {db,sql,publish,call,read,show,jobs}=fixture(t);
+  const initial=quiet(), user=email=>({role:'user',email});
+  const a=user('a@gsps.edu.sg'), other=user('changed@gsps.edu.sg');
+  publish(initial);
+  await call('ack',{publication:initial.id},a);
+  show(false);
+  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  const state=who=>suite.run('roster','state',who);
+  const data=read(), rows=data.published[date], hidden=crypto.randomUUID();
+  data.archive.push({date,rows,id:hidden,at:new Date().toISOString()});
+  suite.run('roster','save',admin,{data,expectedActor:admin.email,revision:state(admin).revision});
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','changed@gsps.edu.sg') WHERE staff='a'");
+  show(true);
+  for (const who of [a,other]) {
+    assert.equal(state(who).waDuties[date],undefined);
+    await assert.rejects(call('ack',{publication:hidden},who),{status:409});
+  }
+  assert.equal(jobs().some(job=>job.recipient.id==='a'),false);
+  assert.equal(sql.exec('SELECT staff FROM wa_ack WHERE publication=?',hidden).length,0);
+  const replacement=quiet();
+  publish(replacement);
+  assert.equal(state(other).waDuties[date].acknowledged,false);
+  assert.equal(sql.exec('SELECT staff FROM wa_ack WHERE publication=?',replacement.id).length,0);
+});
+
+test('Existing personal links without a marker stay authoritative through upgrade and partial release',async t=>{
+  const {sql,db,publish,env,call}=fixture(t);
+  const first=quiet();
+  publish(first);
+  // Storage from a version that saved timetable links without the log flag.
+  db.exec("DROP TABLE contact_legacy_accounts; UPDATE roster_logs SET detail=json_remove(detail,'$.accountLinks')");
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','replacement@gsps.edu.sg') WHERE staff='a'");
+  const upgraded=new Suite(sql,env);
+  const replacement={email:'replacement@gsps.edu.sg',role:'user'};
+  const state=user=>upgraded.run('roster','state',user);
+  assert.equal(state(replacement).waDuties[date],undefined);
+  assert.equal(sql.exec('SELECT staff FROM contact_legacy_accounts').length,0);
+  upgraded.run('roster','save',admin,{revision:state(admin).revision,expectedActor:admin.email,
+    data:{releaseAbsence:{date,id:'away',periods:[2],confirmed:true}}});
+  const latest=state(admin).data.archive.at(-1);
+  assert.notEqual(latest.id,first.id);
+  assert.equal(state(replacement).waDuties[date],undefined);
+  await assert.rejects(call('ack',{publication:latest.id},replacement),{status:409});
+  assert.equal((await call('dailyNotices')).messages.find(m=>m.id==='a').canSend,false);
+  assert.equal(sql.exec('SELECT email FROM roster_personal_links WHERE publication=? AND staff=?',latest.id,'a')[0].email,
+    'a@gsps.edu.sg');
+});
+
+test('Legacy migration reads chunked shared absences, ignores recess keys and skips damaged records', t=>{
+  const {sql,db,read,env}=fixture(t);
+  const old=read(), id=crypto.randomUUID();
+  const shared={id:'lesson_1:shared',coverStaffId:'a',period:1};
+  const rows=[shared,{id:'recess:playground:2',coverStaffId:null,period:2}];
+  old.archive=[{date,id,rows,sharedAbsences:{[shared.id]:['b','x']},padding:'x'.repeat(160000)}];
+  old.published={[date]:rows};
+  old.visibility={[date]:false};
+  writeRoster(sql,old);
+  assert.ok(sql.exec("SELECT seq FROM suite_roster_data WHERE part=?",'snapshot/'+id).length>1);
+  db.exec("DROP TABLE contact_legacy_accounts; INSERT INTO suite_roster_data VALUES('snapshot/broken',1,'invalid')");
+  new Suite(sql,env);
+  const rowsFor=()=>sql.exec('SELECT staff,email FROM contact_legacy_accounts ORDER BY staff').map(r=>[r.staff,r.email]);
+  assert.deepEqual(rowsFor(),[['a','a@gsps.edu.sg'],['b','b@gsps.edu.sg'],['x','']]);
+  db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','changed@gsps.edu.sg') WHERE staff='a'");
+  new Suite(sql,env);
+  assert.equal(rowsFor()[0][1],'a@gsps.edu.sg');
+});
+
+test('A Contacts batch swapping two addresses cannot swap their existing duties or acknowledgements', async t=>{
+  const {Contacts}=await import('../server/contacts.mjs');
+  const {sql,db,env,publish,call}=fixture(t);
+  db.exec('CREATE UNIQUE INDEX fixture_profile ON contact_profiles(staff)');
+  const people=['a','b'].map((staff,index)=>({staff,id:crypto.randomUUID(),
+    account:{role:'user',email:staff+'@gsps.edu.sg'},period:index+1}));
+  for (const {id,staff} of people)
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.directoryId',?) WHERE staff=?",id,staff);
+  const contacts=new Contacts(sql,{sql},env);
+  const suite=new Suite(sql,env);
+  const mine=who=>suite.run('roster','state',who).waDuties[date];
+  const initial=quiet();
+  publish(initial);
+  for (const {account,period} of people) {
+    assert.equal(mine(account).periods[0].period,period);
+    await call('ack',{publication:initial.id},account);
+  }
+  const changes=people.map(({id,account},i)=>({id,field:'GSPS email',expected:account.email,value:people[1-i].account.email}));
+  contacts.run(admin,'save-data',{changes,expectedActor:admin.email,requestId:crypto.randomUUID()});
+  for (const {account} of people) {
+    assert.equal(mine(account),undefined);
+    await assert.rejects(call('ack',{publication:initial.id},account),{status:409});
+  }
+  assert.ok((await call('dailyNotices')).messages.every(message=>!message.canSend));
+  publish(quiet());
+  for (const [i,{account}] of people.entries()) {
+    assert.equal(mine(account).periods[0].period,people[1-i].period);
+    assert.equal(mine(account).acknowledged,false);
+  }
+});
+
+for (const mode of ['quiet','changed']) test('A teacher note follows the reviewed publication audience · '+mode,async t=>{
+  const {sql,env,publish,preview,jobs,show}=fixture(t);
+  const teacher={email:'x@gsps.edu.sg',role:'user'};
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','x',JSON.stringify({
+    directoryName:'X',email:teacher.email,mobile:'80000003',
+  }));
+  const suite=new Suite(sql,env);
+  const state=user=>suite.run('roster','state',user);
+  const before=state(teacher);
+  const text='Private instructions only for current relief';
+  suite.run('roster','save',teacher,{revision:before.revision,expectedActor:teacher.email,data:{
+    lessonAction:{date,id:before.exchange[date].blocks[0].id,action:'instruct',text},
+  }});
+  const review=mode==='quiet' ? {release:quiet(),messages:[]} : await preview(mode);
+  publish(review.release);
+  assert.ok(state({email:'a@gsps.edu.sg',role:'user'}).waDuties[date].periods[0].instruction.includes(text));
+  assert.equal(jobs().length,review.messages.length);
+  assert.equal(jobs().filter(job=>job.exchangeId).length,mode==='quiet'?0:2);
+  assert.equal(JSON.stringify(review.messages).includes(text),false);
+  show(false);
+  assert.equal(jobs().length,0);
+});

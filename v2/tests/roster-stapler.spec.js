@@ -51,7 +51,17 @@ async function open(page,model,user,day=date,fromHome=false) {
       const body = route.request().postDataJSON();
       try {
         if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
+        const write=body.data?.applyStapler ? 'apply' : body.action;
+        if (['save','confirm','apply'].includes(write)) model.writes?.push(write);
+        if (write && model.interruptBefore===write) {
+          delete model.interruptBefore;
+          return route.abort();
+        }
         const json = model.request(user,pathname.slice(5),body);
+        if (write && model.interruptAfter===write) {
+          delete model.interruptAfter;
+          return route.abort();
+        }
         if (model.tabKey && body.tabRecovery && json.canEdit && json.initialised) json.tabKey=model.tabKey;
         if (body.action === 'save' && model.dropNextSave) {
           model.dropNextSave = false;
@@ -985,6 +995,272 @@ test('Shared lesson keeps its second teacher and both classes when one teacher i
     const saved=model.request(admin,'stapler',{date,action:'read'});
     expect(saved.lessons.filter(r=>r.subject==='Music').map(r=>r.teachers.length)).toEqual([1,1]);
     expect(model.read().days[date].lessons[1].teachers).toHaveLength(2);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Recover interrupted save, confirmation and application from fresh online evidence without replay',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await editor.click('Preview draft');
+    model.interruptAfter='save';
+    await editor.click('Save draft');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    page.once('dialog',d=>d.accept());
+    const next=await open(page,model,admin);
+    const host=page.locator('main');
+    await expect(host).toContainText('Online version 1 matches the draft you tried to save.');
+    await expect(host).not.toContainText('Unsaved edits');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await next.click('Start editing');
+    model.interruptAfter='confirm';
+    await next.click('Confirm plan');
+    await next.accept('Confirm plan');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await next.click('Refresh plan');
+    await expect(host).toContainText('Online version 2 is confirmed.');
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    await next.click('Start editing');
+    model.interruptAfter='apply';
+    await next.click('Apply to Roster');
+    await next.accept('Apply to Roster');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await open(page,model,admin);
+    await expect(host).toContainText('Roster records version 2 as applied.');
+    await expect(host).toContainText('No request was repeated.');
+    expect(model.writes).toEqual(['save','confirm','apply']);
+    expect(model.request(admin,'stapler',{date,action:'read'}).history).toHaveLength(3);
+    expect(model.db.prepare('SELECT COUNT(*) AS n FROM stapler_applied').get().n).toBe(1);
+    expect(model.read().days[date].lessons[0].subject).toBe('Music');
+    expect(model.read().published).toEqual({});
+    expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('gsis.stapler.recovery');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Compare earlier local drafts after an interrupted save and a later online edit without overwriting it',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await editor.click('Music · 4A · Room');
+    await editor.click('Edit selected');
+    await page.getByRole('dialog').getByLabel('Subject').fill('Drama');
+    await editor.accept('Update draft');
+    await editor.click('Preview draft');
+    model.interruptBefore='save';
+    await editor.click('Save draft');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    const other={email:'second@gsps.edu.sg',role:'admin'};
+    const act=(action,data={})=>model.request(other,'stapler',{date,action,version:0,revision:0,...data});
+    const {token,lessons}=act('acquire');
+    act('save',{token,lessons:[{...lessons[0],subject:'Science'}]});
+    act('release',{token});
+    page.once('dialog',d=>d.accept());
+    const next=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Could not verify the interrupted save from version 0');
+    const comparison=page.getByRole('table',{name:'Online versus your draft'});
+    await expect(comparison).toContainText('Science');
+    await expect(comparison).toContainText('Drama');
+    const select=page.getByLabel('Local draft',{exact:true});
+    await select.selectOption({index:1});
+    await expect(comparison).toContainText('Music');
+    await expect(comparison).not.toContainText('Drama');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await next.click('Start editing');
+    await expect(comparison).toContainText('Music');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Save draft'})).toHaveCount(0);
+    await next.click('Discard edits');
+    await next.accept('Discard edits');
+    expect(model.writes).toEqual(['save']);
+    expect(act('read').lessons[0].subject).toBe('Science');
+    expect(act('read').version).toBe(1);
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('gsis.stapler.recovery');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('A replacement account cannot see another editor’s recovery, even when the fixture reuses the tab key',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Private Art');
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+    page.once('dialog',d=>d.accept());
+    const other=await open(page,model,{...admin,email:'second@gsps.edu.sg'});
+    await expect(page.locator('main')).toContainText('could not be opened in this session');
+    await other.click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
+    await expect(page.locator('main')).not.toContainText('Private Art');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await other.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    await open(page,model,admin);
+    await expect(page.getByRole('table',{name:'Online versus your draft'})).toContainText('Private Art');
+    await page.evaluate(()=>window.dispatchEvent(new Event('gsis-session-ended')));
+    expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('gsis.stapler.recovery');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Recover interrupted save without a receipt at the same version and prevent resurrection across a reset',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await editor.click('Preview draft');
+    model.interruptBefore='save';
+    await editor.click('Save draft');
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await editor.click('Refresh plan');
+    await expect(page.locator('main')).toContainText('Could not verify the interrupted save from version 0');
+    await expect(page.getByRole('table',{name:'Online versus your draft'})).toContainText('Music');
+    await editor.click('Start editing');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Save draft'})).toHaveCount(0);
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    model.request(admin,'stapler',{date,action:'resetPlan',version:0,previousName:''});
+    await editor.click('Refresh plan');
+    await expect(page.locator('main')).toContainText('This copy belongs to a different plan history');
+    await editor.click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await editor.click('Discard edits');
+    await editor.accept('Discard edits');
+    expect(model.writes).toEqual(['save']);
+    expect(model.request(admin,'stapler',{date,action:'read'}).lessons).toEqual([]);
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Named standalone date needs no school staff and keeps nonuniform intervals through revisions',async({page})=>{
+  const model=school(), target='2099-01-07';
+  const before=model.read();
+  try {
+    const editor=await open(page,model,admin,target);
+    await editor.click('New standalone plan');
+    const panel=page.getByRole('dialog');
+    await expect(panel.getByLabel('Start without school teachers')).toBeChecked();
+    await panel.getByLabel('Plan name').fill('Activity morning');
+    await panel.getByLabel('Use school periods').uncheck();
+    await panel.getByLabel('Number of periods').fill('2');
+    await panel.getByLabel('P0 end',{exact:true}).fill('07:50');
+    await panel.getByLabel('P1 start',{exact:true}).fill('07:40');
+    await panel.getByLabel('P1 end',{exact:true}).fill('08:15');
+    await panel.getByLabel('End of day').fill('08:45');
+    await panel.getByRole('button',{name:'Create plan'}).click();
+    await expect(panel.getByRole('alert')).toContainText('must not overlap');
+    expect(model.request(admin,'stapler',{action:'read',date:target}).initialised).toBe(false);
+    await panel.getByLabel('P1 start',{exact:true}).fill('08:00');
+    await editor.accept('Create plan');
+    await expect(page.locator('main')).toContainText('Activity morning');
+    const grid=page.getByRole('table',{name:'Teachers timetable'});
+    await expect(grid.getByRole('columnheader')).toHaveCount(3);
+    await expect(grid.getByRole('columnheader').last()).toContainText('08:00 – 08:15');
+    await expect(page.getByRole('button',{name:'Refresh absences'})).toHaveCount(0);
+    const read=()=>model.request(admin,'stapler',{action:'read',date:target});
+    expect(read().staff).toEqual([]);
+    expect(read().endOfDayMinutes).toBe(525);
+    await page.getByText('Plan settings',{exact:true}).click();
+    await editor.click('Period setup');
+    await expect(panel.getByLabel('End of day')).toHaveValue('08:45');
+    await panel.getByLabel('Use school periods').check();
+    await editor.accept('Save period revision');
+    await expect(grid.getByRole('columnheader')).toHaveCount(18);
+    expect(read().ends).toBeUndefined();
+    expect(read().endOfDayMinutes).toBeUndefined();
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Header edits preserve existing teams, fill missing lessons and undo as one operation',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const d=page.getByRole('dialog');
+    await classes.getByRole('button',{name:'Edit row · 4A',exact:true}).click();
+    await d.getByLabel('Periods',{exact:true}).fill('0,2');
+    await d.getByLabel('Venue',{exact:true}).fill('Field');
+    await d.getByLabel('Also fill empty periods').check();
+    await d.getByLabel('Teacher for new cards').selectOption({label:'Beta'});
+    await expect(d.getByRole('status')).toContainText('1 changed · 1 created');
+    await editor.accept('Apply to row');
+    const cell=(who,n)=>teachers.getByRole('cell',{name:who+' P'+n,exact:true});
+    await expect(cell('Alex',0).getByRole('button')).toHaveAccessibleName('Math · 4A · Field');
+    await expect(cell('Beta',2).getByRole('button')).toHaveAccessibleName('4A · Field');
+    await expect(cell('Beta',2).locator('[data-origin]')).toHaveAttribute('data-origin','Edited');
+    await editor.click('Undo');
+    await expect(cell('Alex',0)).toContainText('Room');
+    await expect(cell('Beta',2)).toBeEmpty();
+    await teachers.getByRole('button',{name:'Edit period · P2',exact:true}).click();
+    await d.getByLabel('Subject',{exact:true}).fill('Briefing');
+    await d.getByLabel('Also fill empty periods').check();
+    const target=d.getByLabel('Classes for new cards');
+    await target.fill('4A');
+    await expect(d.getByRole('status')).toContainText('Class already covered');
+    await target.fill('');
+    await expect(d.getByRole('status')).toContainText('2 created');
+    await editor.accept('Apply to periods');
+    for (const who of ['Alex','Beta']) await expect(cell(who,2)).toContainText('Briefing');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(model.read().days[date].lessons).toHaveLength(1);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Whole row can include a parked block and a single parked period fits P16',async({page})=>{
+  const model=school([{id:'lab',teachers:['private_Beta'],className:'4B',periods:'1-2',subject:'Lab',venue:'Room'}]);
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await page.getByRole('cell',{name:'Beta P1',exact:true}).getByRole('button').click();
+    await editor.click('Edit selected');
+    await editor.accept('Move to Card Pit');
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    await teachers.getByRole('button',{name:'Edit row · Beta'}).click();
+    const d=page.getByRole('dialog');
+    await expect(d.getByLabel('Include unplaced cards for the whole row')).toBeChecked();
+    await d.getByLabel('Subject',{exact:true}).fill('Coding');
+    await editor.accept('Apply to row');
+    const pit=page.locator('.stapler-pit');
+    await pit.getByRole('button',{name:/Coding/}).click();
+    await editor.click('Edit selected');
+    await editor.accept('Split into single periods');
+    await expect(pit.getByText('Card Pit (2)',{exact:true})).toBeVisible();
+    await pit.getByRole('button',{name:/Coding.*P1$/}).click();
+    const last=teachers.getByRole('cell',{name:'Beta P16',exact:true});
+    await last.click();
+    await expect(last).toContainText('Coding');
+    await expect(pit.getByRole('button',{name:/Coding.*P2$/})).toBeVisible();
+    await editor.click('Undo');
+    await expect(last).toBeEmpty();
+    await editor.click('Undo');
+    await expect(pit.getByText('Card Pit (1)',{exact:true})).toBeVisible();
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

@@ -3,6 +3,7 @@
 import { periods, schedule, requireThat } from '../public/suite-roster-policy.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel, lessonScope } from '../public/roster-arrangements.js';
 import { startFor } from './wa-roster.mjs';
+import { absenceOwner } from './roster-duty-accounts.mjs';
 const unchanged = day => day;
 const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
 function directory(rows) {
@@ -89,7 +90,20 @@ function eligible(block, id) {
 }
 // The same absence can also be opened through My lessons. A staff ID
 // reassigned to a new login cannot reveal or edit the former owner's block.
-function ownsBlock(data, day, block, staffId, email) {
+function ownsBlock(data, day, block, staffId, email, sql, project) {
+  // A direct note points to its authenticated save. Report instructions
+  // belong to the reported teacher, even when an officer edited the text.
+  const note=data.exchange?.notes?.find(n=>n.date===day.date && n.block===block.id);
+  if (note?.senderRevision) {
+    const sender=sql && [...sql.exec("SELECT actor FROM suite_history WHERE module='roster' AND revision=?",note.senderRevision)];
+    if (sender?.length!==1 || sender[0].actor!==email) return false;
+  }
+  const reportId=note?.source?.reportId || note?.reportId;
+  if (reportId) {
+    const report=project?.reportFor ? project.reportFor(day.date,reportId)
+      : data.absenceCalendar?.find(r=>r.date===day.date && r.id===reportId);
+    if (report?.email!==email) return false;
+  }
   return !data.exchange?.proposals?.some(p => p.date === day.date && p.from === staffId &&
     p.reportEmail !== email && day.absences.some(a => a.id === p.absenceId && a.staff === staffId &&
       block.rows.some(row => periods(a.periods).includes(row.period))));
@@ -285,14 +299,15 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
     out = {};
   const requests = data.exchange?.requests || [],
     notes = data.exchange?.notes || [];
+  const owns=absenceOwner(sql,data,me,user.email);
   const visibleByDate = requestViews(data,user,me,people,starts,now,project,sql,onlyDate);
   for (const [date, visible] of visibleByDate) out[date] = {blocks:[],requests:visible};
   for (const [date, day] of Object.entries(data.days || {})) {
     if ((onlyDate && date !== onlyDate) || date < currentDate(now)) continue;
     const duty = user.role === 'admin' || data.onDuty?.[date]?.includes(user.email);
     const visible = visibleByDate.get(date) || [];
-    const mine = me
-      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(data, day, b, me, user.email)).map((b) => {
+    const mine = me && day.absences?.some(a=>a.staff===me) && owns(date)
+      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(data, day, b, me, user.email, sql, project)).map((b) => {
           const pending = requests.some(
             (r) =>
               r.date === date && r.block === b.id && status(data, r, now, starts, null, project, people) === 'pending',
@@ -363,7 +378,8 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
   const at = new Date(now).toISOString();
   if (action === 'ask' || action === 'instruct') {
     const b = blocks(day, me, starts, null, project).find((b) => b.id === id);
-    requireThat(b && ownsBlock(data, day, b, me, user.email), 'Refresh your lesson blocks.');
+    requireThat(b && absenceOwner(sql,data,me,user.email)(date) &&
+      ownsBlock(data, day, b, me, user.email, sql, project), 'Refresh your lesson blocks.');
     const record = {
       id: crypto.randomUUID(),
       date,
@@ -377,7 +393,13 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     if (action === 'instruct') {
       requireThat(typeof text === 'string' && text.length <= 500, 'Use up to 500 characters.');
       const next = notes.filter((n) => n.block !== id || n.date !== date);
-      if (text.trim()) next.push({ ...record, text: text.trim() });
+      if (text.trim()) {
+        if (sql) {
+          const [saved]=sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
+          record.senderRevision=(saved?.revision || 0)+1;
+        }
+        next.push({ ...record, text: text.trim() });
+      }
       return { ...data, exchange: { ...data.exchange, requests, notes: next } };
     }
     requireThat(
@@ -598,7 +620,7 @@ export function prepareLessonRequests(data,report,staffId,contacts,starts,projec
     const matching=selected.includes(item.period) && block && matchesReviewedLesson(item,block.rows[0]);
     if(matching && item.text) notes.push({date,at,block:block.id,from:staffId,fromName:teacher.name,
       label:block.label,rows:block.rows.map(d=>d.id),id:crypto.randomUUID(),text:item.text,
-      ...(sources.has(item.period) ? {source:sources.get(item.period)} : {})});
+      ...(sources.has(item.period) ? {source:sources.get(item.period)} : {reportId:report.id})});
     if(!item.staffId || proposals.some(p=>p.reportId===report.id && p.period===item.period &&
         (!selected.includes(item.period) || p.absenceId===absence.id))) continue;
     const {period,lessonId,lessonDetails,staffId:to,combine,combineDetails}=item;

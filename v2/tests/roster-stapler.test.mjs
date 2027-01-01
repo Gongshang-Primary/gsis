@@ -295,6 +295,175 @@ function deploy(f) {
   }));
 }
 
+const standalone={blank:true,standalone:true,name:'Science Day',version:0,revision:1};
+function intervals(n,step=15) {
+  const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  const times=Array.from({length:n+1},(_,i)=>clock(420+i*step));
+  return {starts:times.slice(0,n),ends:times.slice(1),endOfDayMinutes:Math.max(480,420+n*step)};
+}
+
+test('A named standalone plan needs no staff and cannot apply until its teacher is linked',t=>{
+  const f=fixture(t), day='2099-01-12';
+  const start=f.call(admin,'acquire',{...standalone,date:day});
+  assert.equal(start.name,standalone.name);
+  assert.deepEqual(start.staff,[]);
+  assert.deepEqual(start.lessons,[]);
+  assert.equal(f.call(admin,'dates').dates.find(r=>r.date===day).name,start.name);
+  assert.throws(()=>f.call(admin,'acquire',{...standalone,date:day}),conflict);
+  const guest=f.call(admin,'configure',{...command(start),teacher:'Andrea'});
+  const lesson={id:'art',className:'4A',periods:'1',subject:'Art',teachers:[guest.staff[0].id]};
+  const draft=f.call(admin,'save',{...command(guest,start.token),lessons:[lesson]});
+  const ready=f.call(admin,'confirm',command(draft,start.token));
+  assert.throws(()=>f.activate(admin,command(ready,start.token)),/Link custom teachers/);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+  deploy(f);
+  const linked=f.call(admin,'configure',{...command(ready,start.token),teacher:'Andrea',link:true});
+  assert.equal(linked.staff[0].id,guest.staff[0].id);
+  assert.throws(()=>f.activate(admin,command(ready,start.token)),conflict);
+  const final=f.call(admin,'confirm',command(linked,start.token));
+  const after=f.activate(admin,command(final,start.token));
+  assert.deepEqual(after.days[day].lessons[0].teachers,['permanent_0']);
+  assert.deepEqual(after.days[date],f.data.days[date]);
+});
+
+test('Only a manager can start a named standalone plan. The current timetable and Deploy stay separate',t=>{
+  const f=fixture(t);
+  deploy(f);
+  const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
+  f.call(officer,'decide',{id,decision:'approve'});
+  assert.throws(()=>f.call(author,'acquire',standalone),denied);
+  for (const name of [undefined,'',' ','Bad\nname','x'.repeat(101)])
+    assert.throws(()=>f.call(officer,'acquire',{...standalone,name}),{status:400});
+  assert.throws(()=>f.call(officer,'acquire',{...standalone,revision:0}),conflict);
+  assert.throws(()=>f.call(officer,'acquire',{...standalone,blank:false,copyLessons:true}),{status:400});
+  assert.equal(f.call(officer).initialised,false);
+  const start=f.call(officer,'acquire',standalone);
+  assert.deepEqual(start.staff,[]);
+  assert.deepEqual(start.startLessons,[]);
+  assert.equal(start.operational.length,1);
+  assert.doesNotMatch(JSON.stringify(f.call(author)),/First|Andrea|private_|medical/);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('A forty period draft keeps long suspension reasons, empty forms and its own hours through a move',t=>{
+  const f=fixture(t), times=intervals(40);
+  const start=f.call(officer,'acquire',{...standalone,...times});
+  const reason='A'.repeat(240);
+  const mat={id:'mat',className:'4A',mat:'class',teachers:[],suspended:true,periods:'39',subject:reason};
+  const recess={id:'rest',className:'4A',recess:true,teachers:[],periods:'38',defaultPeriods:'37',subject:'Recess'};
+  const save=lessons=>f.call(officer,'save',{...command(start),lessons});
+  for (const patch of [{subject:reason+'x'},{subject:reason.slice(2)+'\n'},{periods:'40'}])
+    assert.throws(()=>save([{...mat,...patch}]),{status:400});
+  const saved=save([mat,recess]);
+  assert.equal(saved.lessons[0].subject,reason);
+  assert.deepEqual(saved.staff,[]);
+  assert.throws(()=>f.call(officer,'confirm',command(saved,start.token)),/at least one lesson/);
+  assert.throws(()=>f.call(officer,'configure',{...command(saved,start.token),starts:null}),/16/);
+  f.call(officer,'release',command(saved,start.token));
+  f.call(officer,'movePlan',{destination:other,version:saved.version,previousName:start.name});
+  const moved=f.call(officer,'read',{date:other});
+  assert.equal(moved.name,start.name);
+  assert.deepEqual(moved.staff,[]);
+  assert.equal(moved.lessons[0].subject,reason);
+  for (const [key,value] of Object.entries(times)) assert.deepEqual(moved[key],value);
+});
+
+test('Out of order, incomplete and oversized standalone timing fails before any write',t=>{
+  const f=fixture(t);
+  for (const patch of [intervals(0),intervals(41),{starts:['08:00']},{ends:['08:00']},
+    {starts:['07:00'],ends:['07:30']},{endOfDayMinutes:480},
+    {...intervals(1),ends:['07:00']},{...intervals(2),ends:['07:16','07:30']},
+    {...intervals(2),ends:['07:11']},{...intervals(1),endOfDayMinutes:450},
+    {...intervals(6),endOfDayMinutes:480},{...intervals(1),endOfDayMinutes:1441}])
+    assert.throws(()=>f.call(officer,'acquire',{...standalone,...patch}),{status:400});
+  const prior=f.call(officer);
+  assert.equal(prior.initialised,false);
+  assert.equal(prior.name,'');
+  assert.equal(prior.lock,null);
+  const start=f.call(officer,'acquire',{...standalone,...intervals(1)});
+  assert.equal(start.starts.length,1);
+  const guest=f.call(officer,'configure',{...command(start),teacher:'Visitor'});
+  assert.throws(()=>f.call(officer,'save',{...command(guest,start.token),lessons:[
+    {id:'x',subject:'Math',className:'4A',teachers:[guest.staff[0].id],periods:'1'}]}),{status:400});
+});
+
+test('A manager may choose a name or hours independently on a blank school plan',t=>{
+  const f=fixture(t), blank={blank:true,revision:1,version:0};
+  const named=f.call(officer,'acquire',{...blank,name:'  Assembly  '});
+  assert.equal(named.name,'Assembly');
+  assert.equal(named.starts,undefined);
+  assert.deepEqual(named.staff.map(r=>r.name),['First','Second']);
+  const timed=f.call(officer,'acquire',{...blank,...intervals(1),date:other});
+  assert.equal(timed.name,'');
+  assert.deepEqual(timed.ends,['07:15']);
+  assert.deepEqual(timed.staff.map(r=>r.name),['First','Second']);
+  const empty=f.call(admin,'acquire',{...blank,date:'2099-01-12'});
+  assert.equal(empty.initialised,true);
+  assert.deepEqual(empty.staff,[]);
+});
+
+test('A manager may import, review and copy P39 lessons without applying them',t=>{
+  const f=fixture(t), start=f.acquire(), times=intervals(40), reason='B'.repeat(240);
+  const classImport={customClasses:[],emptyClasses:[],...times};
+  const lesson={...start.lessons[0],periods:'39'};
+  const mat={...lesson,id:'teacherMat',subject:reason,mat:'teacher',suspended:true};
+  const proposal={...command(start),lessons:[lesson,mat]};
+  assert.throws(()=>f.call(officer,'save',{...proposal,...times}),{status:400});
+  assert.throws(()=>f.call(officer,'save',{...proposal,classImport,lessons:[{...lesson,subject:reason}]}),{status:400});
+  const preview=f.call(officer,'validate',{...proposal,classImport});
+  assert.deepEqual(preview.previewSetup.ends,times.ends);
+  assert.equal(preview.previewSetup.endOfDayMinutes,times.endOfDayMinutes);
+  assert.equal(preview.preview[1].subject,reason);
+  assert.equal(f.call(officer).starts,undefined);
+  const saved=f.call(officer,'save',{...proposal,classImport});
+  const ready=f.call(officer,'confirm',command(saved,start.token));
+  assert.throws(()=>f.activate(officer,command(ready,start.token)),/Custom times/);
+  const copied=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  for (const [key,value] of Object.entries(times)) assert.deepEqual(copied[key],value);
+  assert.equal(copied.lessons[0].periods,'39');
+  assert.equal(copied.lessons[1].subject,reason);
+  assert.notEqual(copied.staff[0].id,start.staff[0].id);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Apply checks explicit ends and end of day even when every start matches the school',t=>{
+  const f=fixture(t), start=f.acquire(), standard=intervals(17,30);
+  let state=start;
+  for (const change of [{endOfDayMinutes:960},{ends:['07:20',...standard.ends.slice(1)]}]) {
+    state=f.call(officer,'configure',{...command(state,start.token),...standard,...change});
+    state=f.call(officer,'confirm',command(state,start.token));
+    assert.match(state.blocked,/Custom times/);
+    assert.throws(()=>f.activate(officer,command(state,start.token)),/Custom times/);
+  }
+  const normal=f.call(officer,'configure',{...command(state,start.token),...standard});
+  const ready=f.call(officer,'confirm',command(normal,start.token));
+  assert.equal(ready.blocked,'');
+  const applied=f.activate(officer,command(ready,start.token));
+  assert.equal(applied.days[date].staplerDate,date);
+  assert.equal(applied.days[date].endOfDayMinutes,undefined);
+});
+
+test('Sponsored editors cannot import or restore different ends and end of day',t=>{
+  const f=fixture(t), standard=intervals(17,30);
+  const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
+  f.call(officer,'decide',{id,decision:'approve'});
+  const start=f.acquire();
+  const changed=f.call(officer,'configure',{...command(start),...standard,endOfDayMinutes:960});
+  const normal=f.call(officer,'configure',{...command(changed,start.token),...standard});
+  f.call(officer,'release',command(normal,start.token));
+  const sponsored=f.acquire(author,normal.version);
+  const target={...command(sponsored),targetVersion:changed.version};
+  const preview=f.call(author,'preview',target);
+  assert.equal(preview.previewSetup.endOfDayMinutes,960);
+  assert.equal(preview.previewSetup.timesChanged,true);
+  assert.equal(preview.previewSetup.canRestore,false);
+  assert.throws(()=>f.call(author,'revert',target),denied);
+  assert.throws(()=>f.call(author,'configure',{...command(sponsored),...intervals(40)}),denied);
+  assert.throws(()=>f.call(author,'save',{...command(sponsored),lessons:[],classImport:
+    {customClasses:[],emptyClasses:[],...intervals(40)}}),denied);
+  assert.equal(f.call(officer).endOfDayMinutes,standard.endOfDayMinutes);
+});
+
 test('Start without a baseline, keep a complete date and roster, and activate only that day',async t=>{
   const {Suite}=await import('../server/suite.mjs');
   const f=fixture(t);

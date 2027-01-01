@@ -1,8 +1,8 @@
+import { setupPersonalLinks, verifiedContacts } from './roster-duty-accounts.mjs';
 import { sourceWeeks } from './roster-baselines.mjs';
 import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
-import { contacts } from './wa-directory.mjs';
 import { display, periods } from '../public/suite-roster-policy.js';
 import { classNames, timetableGroup } from '../public/roster-membership.js';
 import { Problem } from './classes.mjs';
@@ -45,18 +45,6 @@ function projection(day, { includeImportStaff = false, aliases = new Map() } = {
 
 // Names cannot prove account ownership. Keep the original alias links
 // separate from the school visible timetable, including after a release.
-function verifiedContacts(sql) {
-  const byEmail = new Map();
-  const tables = [...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contact_profiles','publications')")];
-  if (tables.length !== 2) return byEmail;
-  for (const row of contacts(sql)) {
-    const email = row.email?.trim().toLowerCase();
-    if (!email || !/^[^@\s]+@gsps\.edu\.sg$/.test(email)) continue;
-    byEmail.set(email, byEmail.has(email) ? null : row.id);
-  }
-  return byEmail;
-}
-
 function personalLinks(sql, publication, day, aliases, baseline, prior) {
   const absent = new Map();
   for (const row of day?.absences || []) {
@@ -126,9 +114,7 @@ export function saveTimetable(sql, previous, data, release = false) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_public_timetables(
     publication TEXT NOT NULL, date TEXT NOT NULL, seq INTEGER NOT NULL, content TEXT NOT NULL,
     PRIMARY KEY(publication,seq))`);
-  sql.exec(`CREATE TABLE IF NOT EXISTS roster_personal_links(
-    publication TEXT NOT NULL, staff TEXT NOT NULL, email TEXT NOT NULL, detail TEXT NOT NULL,
-    PRIMARY KEY(publication,staff))`);
+  setupPersonalLinks(sql);
   if (release) {
     // A release removes duties from a previous snapshot. The current draft
     // may have private changes to teachers, classes and rooms.

@@ -11,3 +11,18 @@ export function periods(raw, blank = true) {
   }
   return [...all].sort((a, b) => a - b);
 }
+
+// Capacity, relief checks and archived publication reviews use the same
+// whole day. Include free periods before and after the last taught lesson.
+export function availabilityPeriods(day, starts, released = []) {
+  let last = 16;
+  for (const key of Object.keys(starts || {})) {
+    const p = Number(key.replace(/^P/,''));
+    if (p < 40 && Number.isInteger(p)) last = Math.max(last,p);
+  }
+  for (const lesson of day.lessons || []) last = Math.max(last,periods(lesson.periods).at(-1) ?? 0);
+  for (const person of day.staff) last = Math.max(last,periods(person.available).at(-1) ?? 0);
+  for (const row of released) if (row.coverStaffId && Number.isInteger(row.period) && row.period < 40)
+    last = Math.max(last,row.period);
+  return Array.from({length:last+1},(_,p)=>p);
+}
