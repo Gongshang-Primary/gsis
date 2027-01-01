@@ -667,7 +667,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
         add.hidden=blank.hidden=!manage || !upcoming || !!current?.initialised;
         seek.hidden=!upcoming || manage || !!current;
         guidance.textContent=!day ? 'Choose a date.' : current?.initialised && manage ?
-          'This date already has a plan. Open or preview it below.' : current && (!upcoming || !manage) ?
+          'This date already has a plan. Open or preview it below. Starting choices apply only to new dates. A later upload cannot replace this plan.' : current && (!upcoming || !manage) ?
           'See this date in the table below.' : !upcoming ? 'Past dates are view only.' : '';
       };
       input.oninput();
@@ -1249,7 +1249,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     } else if (state.uploadUnavailable) {
       host.append(el('p','The upload for this date could not be verified. Check the baseline and teacher links before starting from the working day.','ops-warning'));
     }
-    if (lessons.length) tools.append(button('Copy these lessons once',()=>acquire({copyLessons:true}),upload?'':'primary'));
+    if (lessons.length) tools.append(button('Copy these lessons once',()=>{
+      if (!upload?.changed) return acquire({copyLessons:true});
+      ask('Start from working day','Use the edited lessons shown below for '+date+
+        '? The starting comparison will use this working day. The uploaded baseline stays unchanged.',async()=>{
+        if (await acquire({copyLessons:true})) await openClassic();
+      });
+    },upload?'':'primary'));
     if (staff.length) tools.append(button('Start blank',()=>{
       const start=()=>acquire({blank:true});
       if (!lessons.length && !upload) return start();
@@ -1405,7 +1411,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         startingPoints(host,tools);
       }
       const about=el('p',state.initialised ?
-        'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
+        'This plan belongs to '+date+'. Later timetable changes do not affect it.'+
+        (state.history?.at(-1)?.kind==='Started blank' ? ' This plan started blank. A later upload cannot add an original comparison.' : '') :
         'Choose a starting point for '+date+'. '+(state.lessons.length ?
           'The grids below show the working day. Choose Copy these lessons once to use it.' : 'No lessons on the working day.'),'hint');
       about.classList.add('stapler-about');

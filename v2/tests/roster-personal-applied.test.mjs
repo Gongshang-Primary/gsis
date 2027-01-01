@@ -36,3 +36,40 @@ for(const mode of ['before apply','end and start','whole period']) test('Compare
     ['Art','Science','Math','','',''] : ['Morning','','','Math','','']);
   assert.deepEqual(daily.unmatchedPeriods,shift ? [16] : [1,2]);
 });
+
+for (const [type,name] of [['teacher','Sam Lee'],['class','4A'],['directory'],['all']])
+  test('Administrator weekly '+type+' uses the applied date start without a separate import',async t=>{
+    const {sql}=school(t);
+    const {teacherPattern}=await import('../server/roster-public-timetable.mjs');
+    const result=teacherPattern(sql,{role:'admin',email:'admin@gsps.edu.sg'},monday,name,type);
+    if (type==='directory') {
+      assert.ok(result.names.teacher.includes('Sam Lee'));
+      assert.ok(result.names.class.includes('4A'));
+    } else {
+      assert.equal(result.comparisonSource,'Day start');
+      assert.equal(result.active,true);
+      assert.equal(result.days[0].lessons.find(l=>l.subject==='Math').periods,'3');
+    }
+    assert.doesNotMatch(JSON.stringify(result),/Private00|baselineTimes|@gsps/);
+  });
+
+for (const bad of ['missing','invalid','repeated']) test('A '+bad+' starting clock never proves a personal match',t=>{
+  const {read}=school(t,{mode:'whole period',beforePublish(sql){
+    const plan=JSON.parse(sql.exec('SELECT content FROM stapler_chunks WHERE version=0')[0].content);
+    if (bad==='missing') delete plan.initialStarts;
+    else plan.initialStarts[1]=bad==='repeated'?plan.initialStarts[0]:'invalid';
+    sql.exec('UPDATE stapler_chunks SET content=? WHERE version=0',JSON.stringify(plan));
+  }});
+  const {daily}=read();
+  assert.equal(daily.linked,true);
+  assert.equal(daily.baselineKnown,false);
+  assert.deepEqual(subjects(daily.baseline),['','','','','','']);
+  assert.equal(daily.modified.cells[0][0],'Morning');
+});
+
+test('Another date cannot stand in for the original in a published timetable',t=>{
+  const {read,db}=school(t);
+  db.exec("UPDATE roster_public_timetables SET content=json_set(content,'$.baseline.date','2027-01-05')");
+  assert.equal(read().daily.baselineKnown,false);
+  assert.equal(read().daily.modified.cells[0][0],'Morning');
+});

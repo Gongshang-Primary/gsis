@@ -93,7 +93,9 @@ function personalLinks(sql, publication, day, aliases, baseline, prior, start) {
       // been adjusted, so never present it as a calculated weekly quota.
       const opening = person.baseline !== false && !['Daily ad hoc','Excluded'].includes(person.group) &&
         person.quota !== '' && person.quota != null;
-      const originalId=start?.aliases ? start.aliases.get(staff) : staff;
+      // Older planner aliases without a recorded clock cannot establish
+      // which original lesson belongs under the issued bell times.
+      const originalId=start?.aliases ? (start.times ? start.aliases.get(staff) : undefined) : staff;
       links.push([publication,staff,email,JSON.stringify({
         ...(opening && {openingR:Number(person.quota)}),
         ...(source && {usual:person.baseline===false || person.group==='Daily ad hoc' ? null : source.get(staff) ?? null}),
@@ -132,7 +134,8 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const lessons=own(day,alias);
   // Older releases and days without an import keep their published lessons
   // before absence and cover. Never reconstruct them from a newer import.
-  const original=day.baseline ? (baseline || baselineTimes ? own(day.baseline,baseline) : undefined) :
+  const original=day.baseline ? (day.baseline.date===date && (baseline || baselineTimes)
+    ? own(day.baseline,baseline) : undefined) :
     comparison && !day.staplerDate ? (usual===undefined ? lessons : usual) : undefined;
   // Keep the full released day even for teachers with no afternoon lessons.
   // Only the final column number crosses the personal projection boundary.
@@ -335,7 +338,7 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
     // A blank or copied plan's initial grid is not this date's import.
     // Staff can only compare against the baseline frozen at publication.
     const baseline = imported ? {...imported,staff:people} :
-      day?.staplerDate ? (admin ? dayStart(sql,day) : day.baseline) : day;
+      day?.staplerDate ? (admin ? dayStart(originalSource(sql,day.date)?.grid,day) : day.baseline) : day;
     if (baseline) add(baseline,row.week,!!imported,!imported && !!day?.staplerDate);
     if (baseline || row.date===date) slots.add(key);
   }

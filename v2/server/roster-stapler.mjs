@@ -237,6 +237,7 @@ function validated(date,staff,rows,plan={}) {
 function blocked(sql,data,date,now) {
   const day=data.days?.[date] || emptyDay(date);
   if (day.schoolDay===false) return 'This date is marked closed.';
+  if (day.verified===false) return 'Verify the school calendar and dated timetable before applying this plan.';
   if (Object.hasOwn(data.published || {},date) || data.archive?.some(r=>r.date===date))
     return 'This date already has a publication.';
   if (day.assignments.length || day.manualNoCover?.length || day.peerReservations?.length ||

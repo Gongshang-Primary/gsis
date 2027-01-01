@@ -1840,3 +1840,14 @@ test('A lost date action can be verified only against its own revision, actor an
   assert.equal(f.call(admin).lessons[0].venue,'Room B');
   assert.equal(readRoster(f.sql).days[date].lessons[0].venue,'Hall');
 });
+
+test('Planning remains possible on an explicitly unverified date. Apply must wait for calendar and timetable checks',t=>{
+  const f=fixture(t);
+  f.data.days[date].verified=false;
+  writeRoster(f.sql,f.data);
+  const cmd=confirm(f);
+  assert.match(f.call(officer).blocked,/Verify the school calendar and dated timetable/);
+  assert.throws(()=>f.activate(officer,cmd),{status:409,message:/Verify the school calendar/});
+  assert.equal(f.call(officer).appliedVersion,null);
+  assert.equal(f.call(officer).confirmedVersion,cmd.version);
+});
