@@ -91,6 +91,7 @@ test('A published STAPLER comparison is aligned to issued hours, with absence an
   await expect(table(page).locator('tbody tr').last()).toContainText('Math');
   await expect(table(page).locator('thead')).toContainText(/07:40.*23:50.*24:00/);
   await expect(table(page)).not.toContainText(/Private|Never visible|Another teacher/);
+  await expect(page.locator('main')).toContainText('Its source could not be verified.');
 });
 
 test('Real planner aliases preserve the published move and its original cell under the same teacher',async({page})=>{
@@ -134,4 +135,19 @@ test('A stale comparison does not render any of the new lessons',async({page})=>
   await expect(page.locator('main')).toContainText('The roster changed.');
   await expect(page.locator('main')).not.toContainText('Math');
   await expect(table(page)).toHaveCount(0);
+});
+
+for (const starter of ['working','upload']) test('Usual baseline identifies the chosen '+starter+' start without changing the Classic rows',async({page})=>{
+  const {daily}=await open(page,{today:monday,applied:true,starter});
+  await compare(page,daily);
+  const rows=table(page).locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('td').nth(3)).toContainText('Drama');
+  await expect(rows.last().locator('td').nth(3)).toContainText(starter==='upload' ? 'Math' : 'Drama');
+  await expect(page.locator('main')).toContainText(starter==='upload' ?
+    'Usual baseline shows the uploaded timetable saved with this publication.' :
+    'Usual baseline shows the working timetable used to start this STAPLER plan.');
+  await expect(page.locator('main')).not.toContainText(/source could not be verified|weekBasis|Private lesson/);
+  await page.setViewportSize({width:320,height:800});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
 });

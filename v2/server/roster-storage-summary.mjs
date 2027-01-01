@@ -5,9 +5,9 @@
 const sources = [
   ['roster_absence_rows', 'absences', 'content'],
   ['roster_report_receipts', 'receipts', 'payload'],
-  ['roster_public_timetables', 'released', 'content', 'distinct publication'],
-  ['roster_baseline_parts', 'imports', 'content', 'distinct id'],
-  ['roster_baseline_patterns', 'patterns', 'content', 'distinct id'],
+  ['roster_public_timetables', 'released', 'content', 'publication'],
+  ['roster_baseline_parts', 'imports', 'content', 'id'],
+  ['roster_baseline_patterns', 'patterns', 'content', 'id'],
   ['roster_personal_links', 'personal', 'detail'],
   ['roster_logs', 'logs', 'detail'],
   ['roster_edits', 'edits', 'detail'],
@@ -27,7 +27,7 @@ export function storageSummary(sql) {
       WHEN part LIKE 'run/%' THEN 'runs'
       WHEN part LIKE 'snapshot/%' THEN 'history'
       ELSE 'other' END AS key,
-      count(DISTINCT part) AS records, sum(length(CAST(content AS BLOB))) AS bytes
+      count(DISTINCT part) AS records, coalesce(sum(length(CAST(content AS BLOB))),0) AS bytes
       FROM suite_roster_data GROUP BY 1`)) rows.push({...row});
   }
   if (tables.has('stapler_chunks')) {
@@ -35,11 +35,24 @@ export function storageSummary(sql) {
       (SELECT sum(length(CAST(content AS BLOB))) AS size FROM stapler_chunks GROUP BY day,version)`);
     if (row.records) rows.push({key:'stapler',...row});
   }
-  for (const [table,key,column,count='*'] of sources) {
+  const unidentified={key:'unidentified',records:0,bytes:0};
+  for (const [table,key,column,id] of sources) {
     if (!tables.has(table)) continue;
-    const [row] = sql.exec(`SELECT count(${count}) AS records, coalesce(sum(length(CAST(${column} AS BLOB))),0) AS bytes FROM ${table}`);
-    if (row.records) rows.push({key,...row});
+    // A nullable composite key can leave fragments without an import ID.
+    // Count these pieces separately, never as complete uploads.
+    const size=`length(CAST(${column} AS BLOB))`;
+    const query=id ? `SELECT ${id} IS NULL AS missing,
+      CASE WHEN ${id} IS NULL THEN count(*) ELSE count(DISTINCT ${id}) END AS records,
+      coalesce(sum(${size}),0) AS bytes FROM ${table} GROUP BY 1` :
+      `SELECT count(*) AS records, coalesce(sum(${size}),0) AS bytes FROM ${table}`;
+    for (const {missing,records,bytes} of sql.exec(query)) {
+      if (missing) {
+        unidentified.records+=records;
+        unidentified.bytes+=bytes;
+      } else if (records) rows.push({key,records,bytes});
+    }
   }
+  if (unidentified.records) rows.push(unidentified);
   rows.sort((a,b)=>b.bytes-a.bytes || a.key.localeCompare(b.key));
   const total = key=>rows.reduce((sum,row)=>sum+row[key],0);
   return {kind:'storage',records:total('records'),bytes:total('bytes'),rows};

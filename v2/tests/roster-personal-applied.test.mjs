@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {appliedFixture} from './roster-personal-applied.mjs';
 import {monday,user} from './roster-personal-fixture.mjs';
+import {publishedTimetable,saveTimetable} from '../server/roster-public-timetable.mjs';
+import {writeRoster} from '../server/suite-roster-storage.mjs';
 
 function school(t,options) {
   const f=appliedFixture();
@@ -72,4 +74,56 @@ test('Another date cannot stand in for the original in a published timetable',t=
   db.exec("UPDATE roster_public_timetables SET content=json_set(content,'$.baseline.date','2027-01-05')");
   assert.equal(read().daily.baselineKnown,false);
   assert.equal(read().daily.modified.cells[0][0],'Morning');
+});
+
+for (const starter of ['working','upload']) test('The frozen source reflects the chosen '+starter+' start, independent of weekly linkage',t=>{
+  const {read,sql,db,data,release,init}=school(t,{starter});
+  assert.equal(init.parity,'odd');
+  const {daily}=read();
+  assert.equal(daily.baselineSource,starter);
+  assert.equal(daily.baseline.cells[3][0],starter==='upload' ? 'Math' : 'Drama');
+  assert.equal(daily.modified.cells[3][0],'Drama');
+  assert.doesNotMatch(JSON.stringify(daily),/Private|weekBasis|importId|@|alias|initialStarts/);
+  for (const result of [publishedTimetable(sql,monday),read(monday,user,{daily:false})])
+    assert.doesNotMatch(JSON.stringify(result),/baselineSource|fromUpload|weekBasis/);
+
+  db.exec("DELETE FROM roster_baseline_parts; UPDATE stapler_chunks SET content='{}' WHERE version=0");
+  const total=()=>db.prepare('SELECT total_changes() AS n').get().n;
+  const before=total();
+  assert.deepEqual(read().daily,daily);
+  assert.equal(total(),before);
+
+  const copy={...release,id:crypto.randomUUID()};
+  const next={...data,archive:[release,copy]};
+  saveTimetable(sql,data,next,true);
+  sql.exec('INSERT INTO roster_logs SELECT ?,shared,detail FROM roster_logs WHERE id=?',copy.id,release.id);
+  writeRoster(sql,next);
+  assert.deepEqual(read().daily,daily);
+  next.visibility[monday]=false;
+  writeRoster(sql,next);
+  assert.equal(read().daily.baselineSource,undefined);
+});
+
+test('An unstamped or damaged publication remains neutral even with an upload and a working plan',t=>{
+  const {read,db}=school(t,{starter:'working'});
+  const {baseline,modified}=read().daily;
+  db.exec("UPDATE roster_public_timetables SET content=json_remove(content,'$.baselineSource')");
+  for (const marker of [null,'Private information']) {
+    if (marker) db.prepare("UPDATE roster_public_timetables SET content=json_set(content,'$.baselineSource',?)").run(marker);
+    const {daily}=read();
+    assert.equal(daily.baselineSource,undefined);
+    assert.equal(daily.baselineKnown,true);
+    assert.deepEqual(daily.baseline,baseline);
+    assert.deepEqual(daily.modified,modified);
+    assert.doesNotMatch(JSON.stringify(daily),/Private/);
+  }
+});
+
+test('An invalid upload stamp does not turn an uploaded baseline into a working day',t=>{
+  const {read}=school(t,{starter:'upload',beforePublish(sql){
+    sql.exec("UPDATE stapler_chunks SET content=json_remove(content,'$.weekBasis') WHERE version=0");
+  }});
+  const {daily}=read();
+  assert.equal(daily.baselineSource,undefined);
+  assert.equal(daily.baseline.cells[3][0],'Math');
 });

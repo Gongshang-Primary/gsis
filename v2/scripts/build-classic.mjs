@@ -86,7 +86,10 @@ function workspace(source,bridge) {
   replace("holder.hidden=s.data?.viewMode==='confirmed'","holder.hidden=!s.data.canApply");
   replace("if(error.status===401||error.status===403)s.currentAbsences=null","s.currentAbsences=null");
   replace("navigateDate(s,()=>loadDates(s))","leavePlanner(s,'dates')");
-  replace('if(date)openDate(s,date);',"if(date&&date!==s.date)leavePlanner(s,'date',date);");
+  replace("root.querySelector('[data-plan-date]').onchange=e=>{const date=e.target.value;e.target.value=s.date;if(date)openDate(s,date);};",
+    "bindPlanDate(s,root.querySelector('[data-plan-date]'));");
+  replace("command(s,{type:'move',tileId,period:destinationPeriod,[type==='teacher'?'teacherId':'classId']:target.dataset.row});",
+    "moveLesson(s,tile,type,target.dataset.row,destinationPeriod);");
   replace("mutate(s,s.nativeImport?'importStapler':'saveStapler',{plan:s.plan})","transact(s,'save')");
   replace("()=>confirmPlan(s)","()=>transact(s,'confirm')");
   replace("()=>reviewRelief(s);",`()=> {

@@ -1,5 +1,14 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Shared class moves and usual baseline · 2 January 2027 SGT
+
+Model: Codex. [Class POV](offline/editor-bridge.js) previously sent a replacement class for a horizontal move. Click, keyboard, drag and Card Pit lost a second class in isolated tests. Keep all members when placing the card in one of its own rows. Require confirmation before replacing several classes. Preview row edits including parked cards. Enter in the period text field previews all affected rows. No previous plan is rewritten.
+
+Avoid leaving STAPLER during partial year input. Check recorded recess defaults on both dates before moving. Preserve midnight as the end of a short final period. [My Relief Duties](public/roster-personal-timetable.js) distinguishes a verified uploaded source from a working day at plan start. Earlier releases can lack this evidence. The published comparison carries an optional source label. System Health counts unidentified stored pieces separately.
+
+Use the [synthetic acceptance steps](ROSTER-ACCEPTANCE.md) and repeat read checks through existing Dot 381A on the serving revision. No switch in authority, data migration, new binding or delivery change. For rollback, restore a verified compatible V2 Worker and retain releases and saved versions. Review older shared moves against their original cards.
+
+
 ## Roster storage review · 2 January 2027 SGT
 
 Model: Codex. System Health now distinguishes the existing working record summary from an [administrator review](public/roster-health.js) of listed content across all dates. [SQLite](server/roster-storage-summary.mjs) counts a saved STAPLER revision or upload once even when split across rows. No change to retention, receipts, permissions or the scheduled check.

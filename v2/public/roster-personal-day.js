@@ -63,5 +63,6 @@ export function personalDay({date,name,day,duties=[],periodTimes,starts,lastPeri
     return grid.get(index) || blank();
   });
   return {date,name:name || '',periods:columns,baseline:{cells:cells(original)},modified:{cells:cells(modified)},
+    ...(baseline && ['working','upload'].includes(day.baselineSource) && {baselineSource:day.baselineSource}),
     ...(unmatchedPeriods.length && {unmatchedPeriods}),linked,baselineKnown:baseline,clock:periodTimes?'published':'reference'};
 }

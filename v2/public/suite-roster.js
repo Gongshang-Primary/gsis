@@ -45,7 +45,7 @@ import { el, button, modal } from './ui.js';
 import {
   actions,
   confirmAction,
-  dateControl,
+  requiredDate,
   form,
   panel,
   pick,
@@ -1316,7 +1316,7 @@ export function mount(root, ctx) {
       if (back) back.onclick = () => go('Home');
       if (tab !== 'Home') breadcrumb(ui, items, tab, go);
     }
-    ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, tab==='Stapler' ? {staplerMode:'open'} : draft)));
+    ui.tools.replaceChildren(requiredDate('Roster date', () => date, (d) => changeDate(d, tab==='Stapler' ? {staplerMode:'open'} : draft)));
     rosterWarnings();
     if (ctx.rosterWarning) ui.tools.before(el('p','Saved. ' + ctx.rosterWarning,'ops-warning'));
     if (reportView.tab !== tab || reportView.date !== date)

@@ -193,19 +193,75 @@ async function transact(s,action) {
     // The row fields and period controls read editable() while rendering.
     busy(s,false);
     install(s,data);
-    tell(s,({save:'Saved draft',confirm:'Confirmed',read:'Refreshed'})[action]+' · Revision '+data.staplerRevision);
+    const version=data.previewUpload ? 'Uploaded baseline' :
+      data.staplerRevision ? 'Revision '+data.staplerRevision : 'Starting plan';
+    tell(s,({save:'Saved draft',confirm:'Confirmed',read:'Refreshed'})[action]+' · '+version);
   } catch(error) {
     if(live(s)) tell(s,error.message,true);
   } finally {
     if(live(s)) busy(s,false);
   }
 }
+// Native date inputs can emit a change on every digit of a year.
+// Keep the editor and its lease until the user enters a full school date.
+function bindPlanDate(s,field) {
+  field.min='2000-01-01';
+  field.max='2099-12-31';
+  field.onchange=()=>{
+    const date=field.value;
+    if(!date || !field.validity.valid) return;
+    field.value=s.date;
+    if(date!==s.date) leavePlanner(s,'date',date);
+  };
+  field.onblur=()=>{ field.value=s.date; };
+}
+
+function bulkPreview(form,el,tiles) {
+  if(tiles) {
+    const parked=tiles.filter(t=>t.location==='pit').length;
+    const scope=document.createElement('p');
+    scope.textContent=tiles.length+(tiles.length===1?' lesson tile':' lesson tiles')+
+      (parked?' including '+parked+' in Card Pit':'')+'.';
+    form.prepend(scope);
+  }
+  const apply=form.querySelector('button.primary[type=submit]');
+  const preview=document.createElement('button'),status=document.createElement('p');
+  preview.type='submit';
+  preview.textContent='Preview changes';
+  status.setAttribute('role','status');
+  // The first submit button handles Enter from a text field. A preview
+  // must never edit every row, including rows hidden by the search.
+  apply.before(preview);
+  form.append(status);
+  const clear=()=>{status.textContent='';el.querySelector('[data-dialog-message]').textContent='';};
+  form.addEventListener('input',clear);
+  form.addEventListener('click',clear);
+  return event=>event.submitter===apply ? null : status;
+}
+
+function moveLesson(s,tile,type,row,period) {
+  if(!editable(s)) return;
+  const input={type:'move',tileId:tile.id,period};
+  if(type==='teacher') input.teacherId=row;
+  // A displayed row represents one member of a shared lesson. Sending
+  // classId to Classic replaces the whole list, even on a horizontal move.
+  else if(!tile.classIds.includes(row)) {
+    if(tile.classIds.length>1) {
+      const current=tile.classIds.map(id=>className(s,id)).join(', ');
+      if(!confirm('Replace '+current+' with '+className(s,row)+' for this lesson at P'+period+'?')) return;
+    }
+    input.classId=row;
+  }
+  command(s,input);
+}
+
 function keyboardDestination(s,id,cell) {
   const pane=cell.dataset.target;
   destination(s,id,cell);
   if(cell.isConnected) return;
   const root=s.ctx.container.querySelector('[data-pane="'+pane+'"]');
-  const tile=[...root?.querySelectorAll('[data-tile]')||[]].find(el=>el.dataset.tile===id);
+  const tile=[...root?.querySelectorAll('[data-tile]')||[]].find(el=>el.dataset.tile===id &&
+    (!cell.dataset.row || el.closest('[data-row]')?.dataset.row===cell.dataset.row));
   tile?.focus();
 }
 window.RosterStaplerUI={

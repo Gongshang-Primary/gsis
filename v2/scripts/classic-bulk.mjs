@@ -30,18 +30,17 @@ export function adaptBulkUI(source) {
     (skipped?' · '+skipped+' skipped without a class':'')+'. '+
     (rows.length>visible ? 'All rows are included. Rows outside the current search ('+(rows.length-visible)+').' : '');
   form.prepend(scope);
-  const preview=document.createElement('button'),status=document.createElement('p');
-  preview.type='submit';
-  preview.textContent='Preview changes';
-  status.setAttribute('role','status');
-  form.append(preview,status);
-  const clear=()=>{status.textContent='';el.querySelector('[data-dialog-message]').textContent='';};
-  form.addEventListener('input',clear);
-  form.addEventListener('click',clear);`);
+  const preview=bulkPreview(form,el);`);
+  for (const [needsTeacher,filter] of [[true,'t.classIds.includes(id)'],[false,'t.teacherId===staffId']]) {
+    const bind='bindBulkChoice(s,form,'+needsTeacher+');';
+    const tiles="s.plan.tiles.filter(t=>t.kind==='lesson'&&"+filter+")";
+    source=replace(source,bind,bind+'const tiles='+tiles+', preview=bulkPreview(form,el,tiles);');
+    source=replace(source,','+tiles+');',',tiles,preview(e));');
+  }
   source=replace(source,"const tiles=s.plan.tiles.filter(t=>t.kind==='lesson'&&t.location==='grid'&&t.period===n),patch=",
     'const patch=');
   source=replace(source,'...(needsTeacher?{teacherId:form.elements.teacherId.value}:{})},tiles);',
-    '...(needsTeacher?{teacherId:form.elements.teacherId.value}:{})},tiles,e.submitter===preview?status:null);');
+    '...(needsTeacher?{teacherId:form.elements.teacherId.value}:{})},tiles,preview(e));');
   source=replace(source,'function applyBulk(s,el,input,tiles){','function applyBulk(s,el,input,tiles,preview){');
   const check='if(!changed&&!created){';
   return replace(source,check,`if(preview){

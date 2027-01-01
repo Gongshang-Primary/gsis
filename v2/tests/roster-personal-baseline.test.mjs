@@ -57,6 +57,7 @@ for (const date of [monday,'2026-12-21']) test('Ordinary comparison freezes only
   const result=read(),{baseline,modified,baselineKnown}=result.daily;
   assert.ok(!Object.hasOwn(result,'suspendedTimetable'));
   assert.ok(baselineKnown);
+  assert.equal(result.daily.baselineSource,'upload');
   assert.deepEqual(baseline.cells[1],['Original','4A','Hall','']);
   assert.deepEqual(modified.cells[1],['Amended','4A','Studio','']);
   assert.equal(baseline.cells[2][0],'Original');
@@ -82,6 +83,7 @@ for (const date of [monday,'2026-12-21']) test('Ordinary comparison freezes only
   publish({release:true});
   const restored=read().daily;
   assert.deepEqual(restored.baseline,baseline);
+  assert.equal(restored.baselineSource,'upload');
   assert.equal(restored.modified.cells[2][0],'Amended');
   contact(teacher,as('replacement').email);
   assert.equal(read().daily.linked,false);
@@ -94,6 +96,7 @@ test('An earlier ordinary release never acquires an imported baseline after publ
   sql.exec("UPDATE roster_personal_links SET detail=json_remove(detail,'$.usual')");
   const before=read();
   assert.equal(before.daily.baseline.cells[1][0],'Amended');
+  assert.equal(before.daily.baselineSource,undefined);
   sql.exec('DELETE FROM roster_baseline_parts');
   assert.deepEqual(read(),before);
 });
@@ -105,6 +108,7 @@ test('An incomplete ordinary source cannot turn the amended lesson into a known 
   const {daily}=read();
   assert.equal(daily.modified.cells[1][0],'Amended');
   assert.equal(daily.baselineKnown,false);
+  assert.equal(daily.baselineSource,undefined);
   assert.ok(blank(daily.baseline));
 });
 

@@ -1,6 +1,6 @@
 import {validFormLevels} from '../public/stapler-cohorts.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
-import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
+import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
 import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
@@ -331,6 +331,7 @@ function lifecycle(sql,user,body,now,data) {
     checkUser(user,destination);
     const dest=noticeRoster(sql,destination,destination);
     guard(destination,dest);
+    checkMoveBreaks(data.days?.[date],dest.days?.[destination],plan);
     // Persist the expiry shown in access() before the new draft arrives.
     // Reinstating a sponsor must never grant access to the moved plan.
     sql.exec(`UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=?
@@ -1254,7 +1255,16 @@ export function originalSource(sql,date) {
   const starts=plan.initialStarts;
   if (!Array.isArray(starts) || starts.length!==17) return {grid,aliases};
   const times=starts.map((_,p)=>schoolInterval(starts,p));
-  return {grid,aliases,...(times.every(Boolean) && {times})};
+  if (!times.every(Boolean)) return {grid,aliases};
+  // Version zero records a Day timetable start. Only an explicit upload
+  // overrides that choice. A working day can have the same weekly link.
+  const dated=first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_versions'") &&
+    first(sql,"SELECT 1 FROM stapler_versions WHERE day=? AND version=0 AND kind='Day timetable'",date);
+  const stamp=plan.weekBasis;
+  const uploaded=plan.fromUpload===true && uuid(stamp?.importId) &&
+    ['single','odd','even'].includes(stamp.week) && (stamp.reuseBatch===undefined || uuid(stamp.reuseBatch));
+  const baselineSource=dated && (uploaded ? 'upload' : plan.fromUpload===undefined ? 'working' : undefined);
+  return {grid,aliases,times,...(baselineSource && {baselineSource})};
 }
 
 export { validated as validatedStaplerLessons };

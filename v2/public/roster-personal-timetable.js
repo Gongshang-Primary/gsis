@@ -58,6 +58,13 @@ function render(body,daily) {
   body.replaceChildren(wrap,el('p',label+' includes suspended timetable, absence and relief changes. '+
     'The usual baseline is aligned below for comparison.','hint'));
   const hints=[];
+  if (linked && baselineKnown) {
+    if (daily.baselineSource==='upload')
+      hints.push('Usual baseline shows the uploaded timetable saved with this publication.');
+    else if (daily.baselineSource==='working')
+      hints.push('Usual baseline shows the working timetable used to start this STAPLER plan.');
+    else hints.push('Usual baseline was saved with this publication. Its source could not be verified.');
+  }
   if (!linked) hints.push('No verified publication for this account and date. Blank cells do not confirm availability.');
   else if (!baselineKnown) hints.push('The original baseline was not recorded for this publication.');
   else if (unmatched.size) hints.push('School times changed or could not be verified. Only periods with the same start and end times are compared.');
