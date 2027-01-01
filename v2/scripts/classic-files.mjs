@@ -17,10 +17,14 @@ export function adaptFiles(source) {
    });
   }catch(error){tell(s,error.message,true);}
  }
- function exportRecovery(s){
-  if(!live(s)||!s.plan)return;
+ function exportRecovery(s,classic=false){
+  if(!live(s)||s.busy||s.accessBlocked||!s.plan)return;
   const plan=s.plan,ticket=s.loadTicket;
-  try{s.ctx.files.recovery(plan,()=>live(s)&&s.plan===plan&&s.date===plan.date&&s.loadTicket===ticket);}
+  try{
+   const active=()=>live(s)&&!s.accessBlocked&&!s.busy&&s.plan===plan&&s.date===plan.date&&s.loadTicket===ticket;
+   if(classic)s.ctx.files.exportClassic(plan,active);
+   else s.ctx.files.recovery(plan,active);
+  }
   catch(error){tell(s,error.message,true);}
  }
 `);
@@ -53,7 +57,13 @@ export function adaptFiles(source) {
  }
 `);
   replace("root.querySelector('[data-export-recovery]').onclick=()=>downloadRecovery(s);",null,
-    "root.querySelector('[data-export-recovery]').onclick=()=>exportRecovery(s);");
+    `const backup=root.querySelector('[data-export-recovery]');
+  backup.onclick=()=>exportRecovery(s);
+  const classic=document.createElement('button');
+  classic.type='button';
+  classic.textContent='Export Classic 4.3 JSON';
+  classic.onclick=()=>exportRecovery(s,true);
+  backup.before(classic);`);
   replace('<input type="file" data-legacy-file accept=".json,application/json" hidden>',null,'');
   replace("  root.querySelector('[data-import]').onclick=","\n  root.querySelector('[data-legacy-file]').onchange=",
     "  root.querySelector('[data-import]').onclick=()=>importOffline(s);");

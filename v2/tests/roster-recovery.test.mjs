@@ -803,3 +803,25 @@ test('Recovery accepts optional planning form levels and rejects a custom class 
     else await assert.rejects(run,/Roster recovery stopped at baseline and STAPLER/);
   }
 });
+
+test('Rehearsal checks date receipts against the matching move and recovered version',async t=>{
+  for(const damage of ['', 'move','recover']) {
+    const f=fixture(t,2,(db,sql)=>{
+      const date='2099-01-12', destination='2099-01-13';
+      const run=(action,version,extra={})=>stapler(sql,admin,{date,action,version,revision:1,
+        previousName:'Science Day',requestId:crypto.randomUUID(),...extra},1,now);
+      const {token}=run('acquire',0,{blank:true,standalone:true,name:'Science Day'});
+      run('release',0,{token});
+      run('movePlan',0,{destination});
+      run('restorePlan',1);
+      run('resetPlan',2);
+      run('recoverPlan',3,{targetVersion:2});
+      if (damage==='move') sql.exec("UPDATE stapler_chunks SET content=json_set(content,'$.dateReceipt.destination',?) WHERE day=? AND version=1",other,date);
+      if (damage==='recover') sql.exec("UPDATE stapler_chunks SET content=json_set(content,'$.dateReceipt.targetVersion',1) WHERE day=? AND version=4",date);
+    });
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (damage) await assert.rejects(run,/Roster recovery stopped at baseline and STAPLER/);
+    else assert.equal((await run).restore.versions,9);
+  }
+});

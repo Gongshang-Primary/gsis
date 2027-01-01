@@ -20,17 +20,25 @@ for(const scenario of ['visible','ordinary','withheld','unlinked']) {
         return fixture.read(day,actor);
       });
       await page.goto('https://roster.test');
-      await page.evaluate(async ({user,date})=>{
+      await page.evaluate(async ({user,date,dates})=>{
         const {staplerDates}=await import('./roster-stapler.js');
         staplerDates({tools:document.querySelector('header')},{
           user,revision:0,teacherPattern:(...args)=>window.mine(...args),status(){},
           stapler:async ({action})=>{
             if(action!=='dates') throw Error('Unexpected plan request');
-            return {today:date,dates:[]};
+            return {today:date,dates:[],publishedDates:dates};
           }
         },date);
-      },{user:actor,date:monday});
-      await page.getByRole('button',{name:'My suspended timetable'}).click();
+      },{user:actor,date:monday,dates:scenario==='visible'?[monday]:[]});
+      const released=page.getByRole('heading',{name:'My published suspensions'});
+      if(scenario==='visible') {
+        await expect(released).toBeVisible();
+        await page.getByLabel('Suspension date').fill('2027-01-07');
+        await page.getByRole('button',{name:/Today ·/}).click();
+      } else {
+        await expect(released).toHaveCount(0);
+        await page.getByRole('button',{name:'My suspended timetable'}).click();
+      }
       const dialog=page.getByRole('dialog',{name:'My suspended timetable'});
       if(scenario==='visible') {
         await expect(dialog.locator('tbody tr').first()).toContainText('Switched Science');

@@ -490,6 +490,8 @@ function access(host,state,user,call,dialog) {
 export function staplerDates(ui,ctx,date,openPlan) {
   const page=el('section',null,'stapler-dates');
   const header=el('div',null,'toolbar'), controls=el('div',null,'toolbar');
+  const outcome=el('div');
+  outcome.setAttribute('role','status');
   const refresh=button('Refresh dates',load), notice=el('p',null,'hint'), list=el('div');
   notice.setAttribute('role','status');
   header.append(el('h2','Suspended Timetable Advance PLannER'),refresh);
@@ -503,17 +505,22 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const guidance=el('span',null,'hint');
   controls.append(label,add,blank,seek);
   let personal;
-  if (ctx.teacherPattern) controls.append(button('My suspended timetable',()=>{
-    if (!live() || !input.reportValidity()) return;
+  function showPersonal(day) {
+    if (!live()) return;
     const d=personal=modal('My suspended timetable',true);
     const host=el('div');
     d.add(host,el('p','This shows your published timetable only. Changes in the planner stay private until released.','hint'));
     d.show();
-    personalTimetable(host,ctx,input.value,undefined,true);
+    personalTimetable(host,ctx,day,undefined,true);
+  }
+  if (ctx.teacherPattern) controls.append(button('My suspended timetable',()=>{
+    if (input.reportValidity()) showPersonal(input.value);
   }));
   controls.append(guidance);
+  const released=el('section');
+  released.hidden=true;
   page.append(header,el('p','Preview STAPLER shows the saved grids without locking the plan. Choose Open STAPLER to edit. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
-    controls,el('h3','Suspension dates'),notice,list);
+    controls,released,el('h3','Suspension dates'),notice,outcome,list);
   ui.tools.after(page);
   let active=true, freshness;
   const actor=ctx.user.email;
@@ -570,23 +577,48 @@ export function staplerDates(ui,ctx,date,openPlan) {
       el('p',detail+' The baseline and absences stay unchanged. Review and confirm before applying.'));
     const destination=action==='movePlan' && d.field('New suspension date','','date');
     if (destination) destination.required=true;
-    if (action==='recoverPlan') {
-      try {
-        const snapshot=await ctx.stapler({...request,action:'reviewReset'});
-        if (!live()) return d.error.closest('dialog').remove();
+    const checking=el('p','Checking the saved revision and date…','hint');
+    d.add(checking);
+    d.show();
+    const current=()=>live() && d.actions.closest('dialog')?.open;
+    try {
+      const recovering=action==='recoverPlan';
+      const snapshot=await ctx.stapler({...request,action:recovering?'reviewReset':'prepareDateChange',operation:action});
+      if (!current()) return;
+      checking.remove();
+      if (recovering) {
         const preview=el('div');
         d.add(preview);
         reviewRevision(preview,snapshot.current,snapshot.lessons,snapshot.previewSetup,'Archived revision '+row.targetVersion);
-      } catch (error) { d.error.closest('dialog').remove(); notice.textContent=error.message; return; }
+      } else if (snapshot.date!==row.date || snapshot.version!==row.version || snapshot.operation!==action)
+        throw Error('Refresh dates to verify this revision.');
+    } catch (error) {
+      if (current()) { checking.remove(); d.error.textContent=error.message; }
+      return;
     }
+    const kind={movePlan:'Moved',deletePlan:'Deleted',restorePlan:'Restored',resetPlan:'Reset',recoverPlan:'Recovered'}[action];
     d.submit(title,async()=>{
-      if (!live()) throw Error('Reopen the suspension dates.');
-      if (destination) request.destination=destination.value;
-      const receipt=await ctx.stapler(request);
-      if (receipt.version!==row.version+1 || receipt.date!==row.date) throw Error('Refresh dates to verify this change.');
+      if (!current()) throw Error('Reopen the suspension dates.');
+      const command={...request,requestId:crypto.randomUUID(),...(destination?{destination:destination.value}:{})};
+      const matches=r=>r?.date===row.date && r.version===row.version+1 && r.kind===kind && r.requestId===command.requestId;
+      const label=[kind,row.date,command.destination && 'to '+command.destination,'revision '+(row.version+1)].filter(Boolean).join(' · ');
+      outcome.replaceChildren();
+      let verified=false;
+      try { verified=matches(await ctx.stapler(command)); }
+      catch(error) {
+        if (error.status>=400 && error.status<500 && error.status!==408) throw error;
+      }
+      if (!live()) return;
+      if (!verified) {
+        try {
+          const receipt=await ctx.stapler({...command,action:'checkDateChange',operation:action});
+          verified=receipt.recorded===true && matches(receipt);
+        } catch { /* Reading the receipt must never repeat the action. */ }
+        if (live()) outcome.textContent=verified ? 'Verified after the connection was interrupted. '+label :
+          'Unable to verify '+title+' for '+row.date+'. Check the refreshed dates and revisions before trying again.';
+      } else outcome.textContent=label;
       if (live()) await load();
     });
-    d.show();
   }
   function archive(title,rows,action,today) {
     const box=el('details');
@@ -609,12 +641,24 @@ export function staplerDates(ui,ctx,date,openPlan) {
     input.oninput=null;
     guidance.textContent='';
     clearTimeout(freshness);
+    released.hidden=true;
+    released.replaceChildren();
     list.replaceChildren();
     notice.textContent='Loading suspension dates…';
     try {
-      const {dates,today,managedDates=[],deleted=[],resets=[]}=await ctx.stapler({date,action:'dates'});
+      const {dates,today,managedDates=[],deleted=[],resets=[],publishedDates=[]}=await ctx.stapler({date,action:'dates'});
       if (!live()) return;
       if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
+      if (ctx.teacherPattern && publishedDates.length) {
+        released.append(el('h3','My published suspensions'));
+        const links=el('div',null,'toolbar');
+        for (const day of publishedDates) {
+          const text=(day===today?'Today · ':'')+format.format(new Date(day));
+          links.append(button(text,()=>showPersonal(day)));
+        }
+        released.append(links);
+        released.hidden=false;
+      }
       const byDate=new Map(dates.map(row=>[row.date,row]));
       input.oninput=()=>{
         const day=input.value, current=byDate.get(day);
@@ -631,7 +675,8 @@ export function staplerDates(ui,ctx,date,openPlan) {
       const checked=time(Date.now());
       freshness=setTimeout(()=>{ if (live()) notice.textContent='Dates checked '+checked+'.'; },60000);
       if (!dates.length) {
-        list.append(el('p','No suspension dates are available to you yet. Choose a date above to get started.'));
+        list.append(el('p',publishedDates.length ? 'You have no planning dates. Your published timetables are above.' :
+          'No suspension dates are available to you yet. Choose a date above to get started.'));
       }
       const body=dates.length && table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
       for (const row of dates) {

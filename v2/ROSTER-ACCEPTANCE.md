@@ -307,3 +307,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 2. Remove an SMC sponsor through individual duty editing and through a duty period. Restore the officer. Pending and approved requests must stay expired. A fresh approval needs a new editing session. Preserve independent authority. An interrupted duty save must leave the earlier state intact.
 3. Verify both class markers for a linked group, an unaffected second group, an individual recess spanning two periods, a partial suspension, the Card Pit, undo, redo and a fresh online read. Keep the working day unchanged.
 4. Compare an amended and a suspended ordinary lesson against an imported timetable on a new release. Check exact identity, reused dates, a damaged import, an older release, a withheld date and an unrelated account. Confirm the final column matches across linked teachers on an extended day. Keep the release validator that understands the optional private original lesson list when restoring or rolling back.
+
+## STAPLER date receipts and offline review · 2 January 2027 SGT
+
+1. Open a date change after another editor starts. Verify the action is blocked before submission. Drop a reply after a move and inspect the exact receipt. Drop a reset before it arrives. Never report the missing reset as complete. Check both outcomes against fresh dates and the unchanged school day.
+2. List only current and upcoming published suspensions with a matching teacher account. Change the date picker before opening a listed date. Check that the chosen date controls the comparison. Remove the account link or withhold the release. Check again.
+3. In the original planner move one synthetic lesson. Download the Classic 4.3 file and recovery JSON. Undo. Import each file after review. Check the moved period, absence of school identifiers, and zero online writes. Confirm a group suspension prevents a lossy Classic export.

@@ -121,5 +121,26 @@ button.individual-break:hover { background:#d8c1f3; color:#331953; }
   .fit-periods .planner-grid .planner-tile { padding:3px; }
   .fit-periods .planner-grid .planner-tile strong { padding-right:0; padding-top:15px; }
   .fit-periods .planner-grid .planner-tile.ghost strong { padding-top:0; }
-  .fit-periods .planner-grid .planner-level-recess { min-width:0; padding:4px; overflow-wrap:anywhere; }
+  .fit-periods .planner-grid .planner-level-recess {
+    min-width:0;
+    inset:2px;
+    padding:3px 1px;
+    overflow-wrap:anywhere;
+    text-align:center;
+    font-size:10px;
+  }
+  .fit-periods .planner-recess-label strong { font-size:10px; margin-bottom:3px; }
+  .fit-periods .planner-recess-label small { margin-top:3px; }
+}
+@media (min-width:1280px) and (max-width:1500px) {
+  .planner-toolbar { gap:4px; }
+  .planner-toolbar :is(button,input,select) { padding-inline:5px; }
+  .planner-toolbar button { white-space:nowrap; }
+}
+@media (min-width:1280px) and (max-height:850px) {
+  /* On a short screen, keep the status, differences and all warnings.
+     The extra explanation returns when leaving the compact view. */
+  [data-stapler-app]:has(.fit-periods) [data-comparison] > p.hint:not([data-comparison-status]) { display:none; }
+  .fit-periods .planner-grid .planner-tile { line-height:1.15; }
+  .fit-periods .planner-grid .planner-tile strong { margin-bottom:2px; padding-bottom:2px; }
 }

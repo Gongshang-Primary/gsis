@@ -1,3 +1,4 @@
+import {mySuspensions} from '../server/roster-public-timetable.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { personalFixture,user,monday,saturday } from './roster-personal-fixture.mjs';
@@ -128,4 +129,18 @@ test('A released P18 sets the same final column for every linked teacher without
   assert.ok(result.daily.modified.cells[18].every(x=>!x));
   assert.ok(!JSON.stringify(result).includes('Never visible'));
   assert.equal(read(monday,as('unlinked')).daily.periods.length,17);
+});
+
+test('Personal suspension dates require a current link and a visible STAPLER release',t=>{
+  for (const opts of [{stapler:true},{stapler:true,visible:false},{stapler:false}]) {
+    const {sql,publish,contact}=school(t);
+    publish(opts);
+    const applied=new Map([[monday,2],[saturday,1]]);
+    const mine=()=>mySuspensions(sql,user,saturday,applied);
+    assert.deepEqual(mine(),opts.stapler && opts.visible!==false ? [monday] : []);
+    assert.deepEqual(mySuspensions(sql,user,'2027-01-05',applied),[]);
+    contact('ReaderPrivate001',as('replacement').email);
+    assert.deepEqual(mine(),[]);
+    assert.deepEqual(mySuspensions(sql,as('replacement'),saturday,applied),[]);
+  }
 });

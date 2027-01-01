@@ -1802,3 +1802,33 @@ test('A confirmed or applied preview reads exactly its own cards and cannot swit
   assert.equal(applied.confirmedVersion,4);
   assert.equal(f.call(admin).lessons[0].venue,'Other room');
 });
+
+test('A lost date action can be verified only against its own revision, actor and selected plan',t=>{
+  const f=fixture(t), start=confirm(f);
+  const change={version:2,previousName:'',operation:'movePlan',destination:other,requestId:crypto.randomUUID()};
+  assert.throws(()=>f.call(admin,'prepareDateChange',change),conflict);
+  f.call(officer,'release',start);
+  assert.deepEqual(f.call(admin,'prepareDateChange',change),{date,version:2,operation:'movePlan'});
+  const review=(extra={},user=admin)=>f.call(user,'checkDateChange',{...change,...extra});
+  assert.deepEqual(review(),{recorded:false});
+  assert.throws(()=>review({},author),denied);
+  const moved=f.call(admin,'movePlan',change);
+  assert.deepEqual(review(),{recorded:true,...moved});
+  assert.deepEqual(review({},officer),{recorded:false});
+  for(const patch of [{destination:'2099-01-08'},{requestId:crypto.randomUUID()},{operation:'deletePlan'}])
+    assert.deepEqual(review(patch),{recorded:false});
+  const restore={version:3,previousName:'',requestId:crypto.randomUUID()};
+  f.call(admin,'restorePlan',restore);
+  assert.deepEqual(review(),{recorded:true,...moved});
+  const restored=f.call(admin);
+  assert.ok(!JSON.stringify(restored).includes(restore.requestId));
+  assert.ok(!JSON.stringify(f.call(admin,'read',{date:other})).includes(change.requestId));
+  assert.throws(()=>f.call(admin,'movePlan',change),conflict);
+  const reset=f.call(admin,'resetPlan',{...restore,requestId:crypto.randomUUID(),version:4});
+  const recover={...restore,version:reset.version,targetVersion:4,requestId:crypto.randomUUID(),operation:'recoverPlan'};
+  const receipt=f.call(admin,'recoverPlan',recover);
+  assert.deepEqual(review(recover),{recorded:true,...receipt});
+  assert.deepEqual(review({...recover,targetVersion:3}),{recorded:false});
+  assert.equal(f.call(admin).lessons[0].venue,'Room B');
+  assert.equal(readRoster(f.sql).days[date].lessons[0].venue,'Hall');
+});

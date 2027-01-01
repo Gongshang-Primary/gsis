@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Date changes and personal suspensions · 2 January 2027 SGT
+
+Model: Codex. [PR 399](https://github.com/Gongshang-Primary/gsis/actions/runs/53196934673) passed 2,004 service tests, 775 browser cases and four regression groups. The Venues date selector failed. [PR 400](https://github.com/Gongshang-Primary/gsis/pull/400) includes the tested fix. It passed 1,863 local service tests. Cloudflare candidate 162 had no traffic when staged. Its settings and all 24 bindings matched the live Worker.
+
+Next candidate. A date action now checks the saved state before offering confirmation. A lost reply triggers one read of that change. The separate personal list uses verified published dates. The original planner exports Classic 4.3 and V2 recovery JSON. Both files restored a synthetic unsaved move after explicit review. No school changes. Retain the updated recovery checker and the existing publication boundary if rolling back. Legacy Roster remains official.
+
 ## SRC 280 and 281 · Original grids and released timetables · 2 January 2027 SGT
 
 Model: Codex. Hold PRs 398 and 399. [PR 398](https://github.com/Gongshang-Primary/gsis/actions/runs/53195939915) passed 1,986 service checks and 763 browser cases. The weekly venue review matched two Date labels. The exact field now passes all five focused checks. A separate V1 queue timeout still needs an independent regression result.

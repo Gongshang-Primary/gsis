@@ -2431,3 +2431,94 @@ test('A rejected request stays on the dates list and offers a fresh request with
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('A dropped move reply verifies only that date change and never resends it',async({page})=>{
+  const model=school([],true),actions=[];
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await editor.click('Back to dates');
+    await expect(page.getByRole('button',{name:'Change date'})).toBeEnabled();
+    page.on('request',request=>{
+      if(request.url().endsWith('/api/stapler')) actions.push(request.postDataJSON().action);
+    });
+    model.interruptAfter='movePlan';
+    await editor.click('Change date');
+    await page.getByRole('dialog').getByLabel('New suspension date').fill('2099-01-08');
+    await editor.accept('Change date');
+    await expect(page.locator('.stapler-dates')).toContainText('Verified after the connection was interrupted. Moved · 2099-01-05 · to 2099-01-08');
+    expect(actions).toEqual(['prepareDateChange','movePlan','checkDateChange','dates']);
+    const next=model.request(admin,'stapler',{date:'2099-01-08',action:'read'});
+    expect(next.lessons[0].subject).toBe('Math');
+    expect(next.lock).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('An unsent reset never claims success and an in use plan explains why it cannot change',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await editor.click('Back to dates');
+    model.interruptBefore='resetPlan';
+    await editor.click('Reset plan');
+    await editor.accept('Reset plan');
+    await expect(page.locator('.stapler-dates')).toContainText('Unable to verify Reset plan');
+    expect(model.request(admin,'stapler',{date,action:'read'}).lessons[0].subject).toBe('Math');
+    model.request(duty,'stapler',{date,action:'acquire',version:0,revision:0});
+    await editor.click('Delete plan');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.getByRole('alert')).toContainText('being edited');
+    await expect(dialog.getByRole('button',{name:'Delete plan'})).toHaveCount(0);
+    await dialog.getByRole('button',{name:'Close'}).click();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER round trips an unsaved move through Classic 4.3 and recovery JSON',async({page})=>{
+  const model=school([],true);
+  model.writes=[];
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    const dialog=name=>page.getByRole('dialog',{name,exact:true});
+    const download=async(title,button)=>{
+      await action(title);
+      const pending=page.waitForEvent('download');
+      await dialog(title).getByRole('button',{name:button,exact:true}).click();
+      const file=await pending;
+      const bytes=await readFile(await file.path());
+      expect(String(bytes)).not.toMatch(/private_|@gsps|stapler_locks|v2Import|currentAbsences/);
+      return bytes;
+    };
+    await cell(0).locator('[data-tile]').click();
+    await cell(4).click();
+    const backup=await download('Download recovery JSON','Download JSON');
+    const classic=await download('Export Classic 4.3 JSON','Download Classic JSON');
+    expect(JSON.parse(String(classic))).toMatchObject({version:'4.3',selectedDate:date,
+      tiles:[{teacher:'Alex',assignedPeriod:4,subject:'Math'}]});
+    for(const buffer of [classic,backup]) {
+      await action('Undo');
+      await expect(cell(0).locator('[data-tile]')).toContainText('Math');
+      await action('Import JSON');
+      const upload=dialog('Import JSON');
+      await upload.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',buffer});
+      await expect(upload.getByText('Review incoming lessons')).toBeVisible();
+      const replace=upload.getByRole('button',{name:'Replace draft'});
+      await expect(replace).toBeDisabled();
+      await upload.getByRole('checkbox',{name:/Replace my current draft/}).check();
+      await replace.click();
+      await expect(cell(4).locator('[data-tile]')).toContainText('Math');
+    }
+    expect(model.writes).toEqual([]);
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
