@@ -558,6 +558,7 @@ const venues = {
         'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
         'Removing the last owner or revoking that person’s Venues Power User role closes a special room. Assign a current owner and reopen the special room before approving a pending request.',
         'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions. A closed linked room can still have reservations. Keep that link unless the rooms can now be used together.',
+        'To update room settings in Excel, use Export All and keep the hidden room IDs. Leave the Shared space unit unchanged to keep the same link. Clearing that cell removes the link. If several rooms have the same unit, choose the exact room in Edit venue.',
         'If a new link or buffer would make an existing booking clash with the Roster timetable, the change cannot be saved. Check both rooms. You can shorten the buffer or remove a link to reduce an existing clash.',
         'For a special room, check that at least one current room owner is selected. Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [

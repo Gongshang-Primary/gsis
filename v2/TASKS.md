@@ -1,4 +1,12 @@
 # GSiS V2 task register
+## Room settings import · 2 January 2027 SGT
+
+Model: Codex. Deploy can reuse a closed venue unit. A new import used to change the shared room to its replacement even if only a note changed. [Import](public/suite-venues.js) now identifies exported rooms by ID and preserves each unchanged link. Require a manager to resolve ambiguous changes in Edit venue. A missing column blocks the import. A deliberately empty Shared space cell still clears a link. No automatic repair of existing school data.
+
+Six Node checks and both browser paths passed, including a full Excel export, edit, preview, save and a fresh conflict check. Undo the release by rolling the client and guide back together. Avoid room imports on an earlier client until old links are checked.
+
+The separate campus viewport test repeatedly timed out locally after loading the scene. Reading both dimensions together still exceeded the 30 second overall limit. The [test](tests/venues.spec.js) now uses the same 60 second budget as the campus viewer. It completed in 28.2 seconds. The original 20 second startup check and both viewport assertions remain. No change to the renderer.
+
 ## SRC 280 and 281 · STAPLER start and timing review · 2 January 2027 SGT
 
 Model: Codex. All five starting choices use the same review before creating the date. Open the [original editor](public/roster-stapler.js) by default. Allow plan management instead. A staff list with no lessons used to create a plan immediately. The standalone and confirmed copy routes used to stop at the setup screen.
