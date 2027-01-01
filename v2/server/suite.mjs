@@ -102,7 +102,9 @@ export async function suiteFetch(request, env, app) {
   )
     return fail('Not found', 404);
   if (file.startsWith('stapler-') && app !== 'roster') return fail('Not found', 404);
-  url.pathname = '/' + (file || (signage ? 'starlord' : app === 'roster' ? 'roster' : 'suite'));
+  // Preserve the existing script URL, authentication and cache policy.
+  const assetName = app === 'roster' && file === 'suite.js' ? 'roster-start.js' : file;
+  url.pathname = '/' + (assetName || (signage ? 'starlord' : app === 'roster' ? 'roster' : 'suite'));
   const asset = await env.ASSETS.fetch(new Request(url, request));
   const response = new Response(asset.body, asset);
   response.headers.set('Cache-Control', 'private, no-store');

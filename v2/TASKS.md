@@ -1,5 +1,12 @@
 # GSiS V2 task register
 
+## Roster startup and SMC control availability · 2 January 2027 SGT
+
+Model: Codex. An SMC lineup check timed out during school sign in under concurrent local testing. The local Worker requested 82 scripts before Add duty period appeared. [Build Roster](scripts/build-roster.mjs) now prepares one client, served at the same address with existing access and cache checks. STAPLER still loads the original editor on demand. The other suite applications keep their existing client route.
+
+The unchanged SMC test and three other local Worker checks passed with the generated client. Keep timeouts, permissions and stored plans unchanged. Reverse the Worker asset mapping and rebuild to return to separate modules. No school data migration.
+
+
 ## SRC 281 · Singapore day rollover · 2 January 2027 SGT
 
 Model: Codex. If Monday was already selected on Sunday evening, My Relief Duties could keep showing Sunday as Today after midnight without a date warning. Both foreground and returning tab checks reproduced it. Refresh only the dated duty sections and the [personal comparison](public/roster-exchange.js) when Singapore today changes. Leave the date field, open receipts and unfinished work alone. No new scheduled job or operation.

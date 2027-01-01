@@ -55,6 +55,8 @@ Each new plan starts with no authorised PAL editors. The upgrade retires automat
 
 ## Local checks
 
+The Roster Worker serves the generated client from the existing suite.js address. Run `node scripts/build-roster.mjs` after changing browser modules while a local dev server is open. Starting dev or running the full build generates it automatically. Individual source modules remain available for fixture tests. The [startup check](tests/roster-startup.spec.js) uses the real local Worker.
+
 Use Node 24 and Chromium. Set CHROMIUM if the browser is outside /usr/bin/chromium. Run npm ci, npm test, node --test server/*.test.mjs and npm run build sequentially with TZ=Asia/Singapore. The build is a dry run. Use npm run dev on loopback only. Never forward the local test server or configure LOCAL_EMAIL in production.
 
 ## Production sign in

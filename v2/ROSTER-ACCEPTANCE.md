@@ -387,3 +387,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. In [My Relief Duties](tests/roster-personal-day.spec.js), open Sunday before midnight with Monday already selected. Advance the clock into Monday in a visible tab, then repeat with a hidden tab. The comparison must load Monday once, keep focus and show the same columns and cells as Classic. The working date must remain unchanged.
 2. With [two released duties](tests/roster-personal-duties.spec.js), keep the Sunday receipt open. Check Today and Past duties after midnight. Only the original Sunday publication may be acknowledged. Advancing the clock alone makes no acknowledgement or other write.
 3. In an [isolated recovery rehearsal](tests/roster-recovery.test.mjs) include a working day falsely marked as an upload and an ordinary day carrying a STAPLER source. Stop on each discrepancy. Repeat with a missing lesson list and an incorrect baseline date. [The personal view](tests/roster-personal-applied.test.mjs) must still show the valid upper row without labelling an incomplete original. A legacy release without the marker remains supported.
+
+## Roster startup · 2 January 2027 SGT
+
+1. Open SMC Duty Roster on a fresh local school. [Require a single client script](tests/roster-startup.spec.js) through the first Add duty period control. Return Home, then open Shared STAPLER. The editor and spreadsheet tools must remain unloaded while viewing dates.
+2. [Exercise both duty roles](tests/roster-lineup.spec.js) with the original timeouts. [Open the original grids](tests/roster-stapler-worker.spec.js), save in a synthetic school, reopen in a new tab and check both personal rows. Verify the local Worker serves the generated version. Keep local request counts separate from hosted latency.
+3. Rebuild on a clean checkout. Run the other suite apps through their own entry points. The production mapping applies only to the Roster client and keeps the same response headers.

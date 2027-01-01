@@ -216,9 +216,11 @@ async function start() {
     account.replaceChildren(identity, el('span', ' · Sign out'));
   }
   if (!user.email) account.onclick = () => location.assign('./signin');
-  const mod = await import(
-    './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
-  );
+  const client = ['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app;
+  const path = './suite-' + client + '.js';
+  // A literal import lets the Roster build share one module instance for
+  // each dependency. The other apps still load their own clients by path.
+  const mod = roster ? await import('./suite-roster.js') : await import(path);
   let page;
   if (roster) {
     const loading = new Map();
