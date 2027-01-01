@@ -236,7 +236,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const header=el('div',null,'toolbar'), controls=el('div',null,'toolbar');
   const refresh=button('Refresh dates',load), notice=el('p',null,'hint'), list=el('div');
   notice.setAttribute('role','status');
-  header.append(el('h2','Suspended Timetable Advance PlannER'),refresh);
+  header.append(el('h2','Suspended Timetable Advance PLannER'),refresh);
   const label=el('label','Suspension date'), input=el('input');
   Object.assign(input,{type:'date',required:true,min:'2000-01-01',max:'2099-12-31',value:date});
   label.append(input);
