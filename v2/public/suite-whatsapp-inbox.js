@@ -71,6 +71,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
   const outcome = {
     accepted: 'WhatsApp accepted your reply. Delivery pending.',
     sending: 'Sending reply.',
+    uncertain: 'Delivery uncertain. Check delivery before sending again.',
     sent: 'Reply sent. Delivery pending.',
     delivered: 'Reply delivered.',
     read: 'Reply read.',
