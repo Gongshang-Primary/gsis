@@ -52,6 +52,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       try {
         if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
         const json = model.request(user,pathname.slice(5),body);
+        if (model.tabKey && body.tabRecovery && json.canEdit && json.initialised) json.tabKey=model.tabKey;
         if (body.action === 'save' && model.dropNextSave) {
           model.dropNextSave = false;
           return route.abort();
@@ -563,6 +564,36 @@ test('Editing the last parked lesson keeps its class row and allows a new period
     await editor.click('Save draft');
     await expect(page.locator('main')).toContainText('Saved draft');
     expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('A reloaded planner compares unsaved work in a fresh view and must acquire editing again',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Private Arts');
+    const retained=()=>page.evaluate(()=>JSON.stringify(sessionStorage));
+    await expect.poll(retained).toContain('gsis.stapler.recovery');
+    expect(await retained()).not.toContain(model.tabKey);
+    expect(await retained()).not.toMatch(/Private Arts|Alex|@gsps/);
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    page.once('dialog',d=>d.accept());
+    const again=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Recovered unsaved edits');
+    await expect(page.getByRole('table',{name:'Online versus your draft'})).toContainText('Private Arts');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await again.click('Start editing');
+    await again.click('Use my draft');
+    await again.accept('Use my draft');
+    await again.click('Preview draft');
+    await again.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    await expect.poll(retained).not.toContain('gsis.stapler.recovery');
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

@@ -10,8 +10,10 @@ import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { periods } from './suite-roster-policy.js';
 
-// Drafts survive in-app navigation only. Never persist staff data or leases
-// to web storage or reuse an editor token in another tab.
+import {tabDraft,forgetTabDrafts} from './stapler-tab.js';
+
+// Never retain a readable draft or editing token in browser storage.
+if (typeof window!=='undefined') window.addEventListener('gsis-session-ended',forgetTabDrafts);
 const drafts = new WeakMap();
 const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
@@ -509,7 +511,20 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
   let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
-  let undo = [], redo = [];
+  let undo = [], redo = [], recovery, recoveryIssue='';
+  async function loadRecovery(result) {
+    if (!result.canEdit || !result.initialised) return;
+    if (!result.tabKey) return;
+    recovery=tabDraft(date,result.tabKey);
+    delete result.tabKey;
+    if (changed()) return;
+    try {
+      const found=await recovery.read();
+      if (found && live() && !changed()) cache.set(key,{...found,recovered:true});
+    } catch {
+      recoveryIssue='A previous tab draft could not be opened in this session. Check the saved plan before editing.';
+    }
+  }
   const live = ()=>active && page.isConnected && ctx.user.email === actor;
   const mine = ()=>!!token && state?.canEdit && state.lock?.owner === actor && state.lock.expiresAt > Date.now();
   const changed = ()=>cache.has(key);
@@ -539,7 +554,15 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   function put(lessons) {
     resetReview();
-    cache.set(key,{lessons,version:state.version});
+    const draft={lessons,version:state.version};
+    cache.set(key,draft);
+    recoveryIssue='';
+    if (recovery) recovery.write(draft).catch(()=>{
+      if (live() && cache.get(key)===draft) {
+        recoveryIssue='Browser recovery is unavailable. Keep this tab open and save a draft before leaving.';
+        tell(recoveryIssue,true);
+      }
+    });
     tell('Unsaved changes. Preview before saving.');
     draw();
   }
@@ -553,6 +576,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }
   function clearDraft() {
     cache.delete(key);
+    (recovery || tabDraft(date)).clear();
+    recoveryIssue='';
     undo = [];
     redo = [];
     resetReview();
@@ -624,7 +649,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         if (live()) render();
         return;
       }
-      const result = await ctx.stapler({date,action,...extra});
+      const result = await ctx.stapler({date,action,...extra,
+        ...(['read','acquire'].includes(action) ? {tabRecovery:true} : {})});
       if (!live()) {
         if (action === 'acquire') release(result.token);
         return;
@@ -646,6 +672,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         throw Error('Decision not verified.');
       if (action === 'rename' && result.name !== extra.name) throw Error('Name not verified.');
       accept(result,action);
+      if (result.tabKey) {
+        await loadRecovery(result);
+        if (!live()) return;
+      }
       if (action === 'validate') {
         checked = result.preview;
         view.tab = 'Changes';
@@ -766,7 +796,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
     const names = new Map(state.staff.map(p=>[p.id,p.name]));
     const pending = cache.get(key);
-    const conflict = pending && pending.version !== version;
+    const conflict = pending && (pending.recovered || pending.version !== version);
+    if (recoveryIssue) host.append(el('p',recoveryIssue,'ops-warning'));
     if (state.canEdit) {
       if (mine()) {
         tools.append(button('Finish editing',()=>call('release',{token})));
@@ -787,9 +818,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
         'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint'));
       if (conflict) {
-        host.append(el('p','The online plan changed. Compare it with your unsaved edits.','ops-warning'));
+        host.append(el('p',pending.recovered ?
+          'Recovered unsaved edits from this tab. Compare version '+pending.version+' with the online plan before using them.' :
+          'The online plan changed. Compare it with your unsaved edits.','ops-warning'));
         comparison(host,state.lessons,pending.lessons,names,'Online versus your draft');
-        if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
+        if (pending.lessons.some(row=>row.teachers.some(id=>!names.has(id))))
+          host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
+        else if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
           'Replace the local view with your draft. Check every difference before saving over version '+version+'.',
           ()=>{ undo=[]; redo=[]; put(pending.lessons); })));
       }

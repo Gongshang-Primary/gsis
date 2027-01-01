@@ -17,20 +17,43 @@ function inYear(date, year) {
   return typeof date === 'string' && date.startsWith(year) && /^20\d\d-\d\d-\d\d$/.test(date) &&
     Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
 }
+// V2 stores one boundary per term. Keep only the term number and dates from
+// the visible publication. Unrecognised labels cannot establish a semester.
+function releasedTerms(year, terms) {
+  if (!Array.isArray(terms) || terms.length > 12) return [];
+  const rows = [];
+  for (const item of terms) {
+    if (!item || item.hidden || item.deletedAt || typeof item.name !== 'string') continue;
+    const match = /^(?:T(?:erm)?\s*)?(\d{1,2})$/i.exec(item.name.trim());
+    if (!match || Number(match[1]) < 1 || Number(match[1]) > 12) continue;
+    if (!inYear(item.start,year) || !inYear(item.end,year) || item.end < item.start) return [];
+    rows.push({term:Number(match[1]),from:item.start,to:item.end});
+  }
+  rows.sort((a,b)=>a.from.localeCompare(b.from));
+  if (rows.some((r,i)=>i && (r.from <= rows[i-1].to || r.term <= rows[i-1].term))) return [];
+  return rows;
+}
+
 export function rosterHolidays(sql) {
+  return rosterCalendar(sql).rosterHolidays;
+}
+
+export function rosterCalendar(sql) {
+  const dates = {}, rosterTerms = [], result = {rosterHolidays:dates, rosterTerms};
   const [calendar] = sql.exec("SELECT data FROM suite_documents WHERE module='calendar'");
-  if (typeof calendar?.data !== 'string') return {};
+  if (typeof calendar?.data !== 'string') return result;
   let years;
   try {
     years = JSON.parse(calendar.data)?.years;
   } catch (error) {
-    if (error instanceof SyntaxError) return {};
+    if (error instanceof SyntaxError) return result;
     throw error;
   }
-  if (!years || typeof years !== 'object' || Array.isArray(years)) return {};
-  const dates = {};
+  if (!years || typeof years !== 'object' || Array.isArray(years)) return result;
   for (const [year,entry] of Object.entries(years)) {
     if (!/^20\d\d$/.test(year) || !entry?.published || (entry.visible !== undefined && entry.visible !== true)) continue;
+    if (entry.archived || (typeof entry.status === 'string' && entry.status.toUpperCase()==='ARCHIVED')) continue;
+    rosterTerms.push(...releasedTerms(year,entry.published.terms));
     const {events, glossary, dayNotes} = entry.published;
     const tags = new Map();
     for (const row of Array.isArray(glossary) ? glossary : [])
@@ -52,5 +75,5 @@ export function rosterHolidays(sql) {
         mark(new Date(day).toISOString().slice(0,10),kind);
     }
   }
-  return dates;
+  return result;
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { display, emptyDay } from '../public/suite-roster-policy.js';
 import { summariseRange, statistics, statisticsTable } from '../public/roster-tools.js';
 
 const date = i => '2027-01-' + String(i).padStart(2,'0');
@@ -150,23 +151,52 @@ test('cumulative statistics count each teacher day once and retain gaps in the e
   ]);
 });
 
-test('recorded completion requires evidence, including on duplicate and uncertain duties', () => {
-  const data = fixture();
-  const first = data.published[date(1)];
-  first[0].acknowledged = true;
-  first[1].completionStatus = 'completed';
-  data.published[date(9)][0].status = 'completed';
-  let report = summariseRange(data,date(1),date(9),admin,'completed');
-  assert.equal(report.details[0].relief,'');
-  assert.equal(report.details[8].charged,1);
-  assert.equal(report.entries.filter(e=>e.type!=='Absence').length,1);
-  first[2].completionStatus = 'completed';
-  data.published[date(9)][0].accountingUnconfirmed = true;
-  report = summariseRange(data,date(1),date(9),admin,'completed');
-  assert.equal(report.details[0].relief,1);
-  assert.equal(report.details[0].combined,0);
-  assert.equal(report.details[8].charged,'');
-  assert.equal(report.entries.filter(e=>e.type!=='Absence')[0].date,date(1));
+test('published snapshots do not attest completion, even with acknowledgements or stray completion flags', () => {
+  const day=emptyDay(date(5));
+  day.staff=['a','b'].map(id=>({id,name:'Teacher '+id,group:'EO',quota:'5',available:'0-16'}));
+  day.lessons=[{id:'lesson',teachers:['a'],periods:'2',subject:'Math',className:'2A'}];
+  day.absences=[{id:'absence',staff:'a',periods:'2'}];
+  day.assignments=[{demandId:display(day)[0].id,staffId:'b',origin:'manual'}];
+  const published=display(day);
+  assert.equal(published[0].coverStaffId,'b');
+  assert.equal(published[0].completionStatus,undefined);
+  const data={days:{[day.date]:day},published:{[day.date]:published}};
+  for (const extra of [{},{acknowledged:true},{status:'completed',completionStatus:'completed'}]) {
+    Object.assign(published[0],extra);
+    const report=summariseRange(data,date(1),date(9),admin,'completed');
+    assert.equal(report.details[0].relief,'');
+    assert.equal(report.entries.filter(e=>e.type!=='Absence').length,0);
+    assert.equal(report.coverage.assigned,1);
+    assert.equal(report.coverage.completed,null);
+    assert.equal(report.coverage.unavailableDates,8);
+    assert.equal(report.coverage.hidden,1);
+    assert.equal(rowValues(statisticsTable(report,'matrix','relief'),'b').at(-1),'');
+    const all=summariseRange(data,date(1),date(9),admin);
+    assert.equal(all.details[0].charged,1);
+    assert.equal(all.entries.at(-1).evidence,'Published');
+  }
+});
+
+test('coverage counts only authorised saved dates and separates drafts from withheld publications',()=>{
+  const data=fixture();
+  delete data.onDuty[date(1)];
+  const report=summariseRange(data,date(1),date(10),officer);
+  assert.deepEqual(report.coverage,{
+    calendarDays:10,unavailableDates:2,hidden:7,visible:0,draft:1,assigned:1,completed:null,
+  });
+  assert.equal(report.details[0].status,'Draft');
+  assert.equal(report.countedDates,7);
+  assert.equal(summariseRange(data,date(2),date(1),admin).coverage.calendarDays,0);
+});
+
+test('opening balances alone never prove zero later activity or completed annual R',()=>{
+  const data=fixture();
+  Object.assign(data.days[date(2)].staff[0],{given:'5',entitlement:'10'});
+  const annual=to=>statisticsTable(summariseRange(data,date(1),to,admin),'annual');
+  assert.deepEqual(rowValues(annual(date(2)),'a'),['','New name',date(2),5,'','',10,'','','Opening only']);
+  assert.equal(rowValues(annual(date(3)),'a')[7],50);
+  data.days[date(3)].staff.shift();
+  assert.equal(rowValues(annual(date(3)),'a').at(-1),'Opening only');
 });
 
 test('annual R uses the latest opening once, excludes combined cover and stops on missing evidence', () => {

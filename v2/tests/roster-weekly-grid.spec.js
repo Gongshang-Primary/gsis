@@ -192,3 +192,69 @@ test('A baseline only class stays selectable. An admin can export all weeks in o
   expect(values).not.toMatch(/Science|PRIVATE/);
   expect(await page.evaluate(()=>window.reads.map(r=>r.type))).toEqual(['directory','class','all']);
 });
+
+test('Class, TG and administrator exports distinguish available empty days from missing days',async({page})=>{
+  await week(page,'pattern');
+  await page.evaluate(async()=>{
+    const {timetable}=await import('./roster-timetable.js');
+    const {panel}=await import('./suite-calendar-ui.js');
+    const user={role:'admin',email:'admin@gsps.edu.sg'};
+    const days=[4,5,11,12].map(n=>({
+      date:'2027-01-'+String(n).padStart(2,'0'),week:n<10?'odd':'even',
+      staff:[{id:'a',name:'Alex'},{id:'b',name:'Bailey'}],
+      lessons:[{teachers:['a'],subject:'Math',periods:'1',className:[4,11].includes(n)?'4A · Red':'5B · Green'}],
+    }));
+    const ctx={user,data:{},teacherPattern:async (date,name,type)=>{
+      if (type==='directory') return {names:{teacher:['Alex','Bailey'],class:['4A','5B'],tg:['Red','Green']}};
+      if (type==='all') return {week:'odd',days};
+      return {week:'odd',days:days.map(day=>day.lessons[0].className==='4A · Red'?
+        {...day,staff:[day.staff[0]]}:{...day,staff:[],lessons:[]})};
+    }};
+    window.print=()=>{
+      window.printed=[...document.querySelectorAll('#rosterPrint table')].map(sheet=>({
+        title:sheet.getAttribute('aria-label'),
+        rows:[...sheet.tBodies[0].rows].map(row=>[...row.cells].map(cell=>cell.textContent)),
+      }));
+    };
+    timetable({ui:panel(document.querySelector('main'),user.email),day:days[0],ctx});
+  });
+  const {default:ExcelJS}=await import('exceljs');
+  const action=name=>page.getByRole('button',{name,exact:true});
+  async function checkExports(name,index=0) {
+    await action('Save baseline PDF / Print').nth(index).click();
+    const pages=await page.evaluate(()=>window.printed);
+    const [file]=await Promise.all([
+      page.waitForEvent('download'),action('Export baseline Excel').nth(index).click(),
+    ]);
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.readFile(await file.path());
+    for (const [week,tuesday] of [['Odd week','2027-01-05'],['Even week','2027-01-12']]) {
+      const page=pages.find(p=>p.title.includes(name+' · '+week));
+      expect(page.rows[1][0]).toContain(tuesday);
+      expect(page.rows[1].slice(1)).toEqual(Array(17).fill(''));
+      expect(page.rows[2]).toEqual(['Wednesday','Unavailable']);
+      const sheet=book.getWorksheet(week);
+      const lines=sheet.getSheetValues().filter(row=>row?.[1]===name);
+      expect(lines).toHaveLength(5);
+      expect(lines[1].slice(2,4)).toEqual(['Tuesday',tuesday]);
+      expect(lines[1].slice(4)).toEqual(Array(17).fill(''));
+      expect(lines[2][4]).toBe('Unavailable');
+      if (name==='Bailey') {
+        expect(page.rows[0].slice(1)).toEqual(Array(17).fill(''));
+        expect(lines[0].slice(4)).toEqual(Array(17).fill(''));
+      } else {
+        expect(page.rows[0][2]).toContain('Math');
+        expect(lines[0][5]).toContain('Math');
+      }
+    }
+  }
+  for (const [type,name] of [['Class','4A'],['TG','Red']]) {
+    await action(type+' timetables').click();
+    await page.getByLabel(type,{exact:true}).fill(name);
+    await expect(page.locator('.roster-weekly tbody tr:nth-child(2) td')).toHaveCount(34);
+    await checkExports(name);
+  }
+  await action('Export').click();
+  await action('Show weekly exports').click();
+  await checkExports('Bailey');
+});
