@@ -103,6 +103,10 @@ function teacherPicker(input, ctx, existing = '', draft) {
       input.setCustomValidity(hint.textContent);
       return;
     }
+    if (!contacts.length && /^[a-z0-9][a-z0-9._-]*$/.test(q)) {
+      hint.textContent = address;
+      return;
+    }
     if (/^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(q)) {
       if (draft) offer({name:q, email:q});
       hint.textContent = 'Email not found in Contacts. Check the address before saving.';
