@@ -32,6 +32,7 @@ const schemas = {
   roster_slots: 'slot INTEGER PRIMARY KEY,target TEXT,outcome TEXT',
   wa_ack: 'publication TEXT,staff TEXT,at INTEGER,PRIMARY KEY(publication,staff)',
   stapler_names: 'day TEXT PRIMARY KEY,name TEXT,actor TEXT,at INTEGER',
+  stapler_comments: 'request TEXT,status TEXT,comment TEXT,PRIMARY KEY(request,status)',
   stapler_requests: 'id TEXT PRIMARY KEY,day TEXT,email TEXT,sponsor TEXT,status TEXT,created INTEGER,decidedBy TEXT,decidedAt INTEGER',
   stapler_versions: 'day TEXT,version INTEGER,actor TEXT,at INTEGER,kind TEXT,source INTEGER,PRIMARY KEY(day,version)',
   stapler_chunks: 'day TEXT,version INTEGER,seq INTEGER,content TEXT,PRIMARY KEY(day,version,seq)',

@@ -67,6 +67,7 @@ test('Classic review checks signatures, overlapping absences, clashes and keeps 
   const moved=review.resolveRelief(result,['p1'],staff);
   assert.deepEqual(moved.find(r=>r.periods==='2').teachers,['p0','p2']);
   assert.deepEqual(moved.find(r=>r.periods==='1'&&!r.pit).teachers,['p1','p2']);
+  assert.deepEqual(moved.find(r=>r.periods==='1'&&!r.pit).coverFor,['p0','p2']);
   assert.throws(()=>review.resolveRelief(result,['p2'],staff),/busy|clash/);
   file.reliefAbsences.push({teacher:'Two',periods:[1]});
   assert.throws(()=>restoreClassic(file,context),/absent/);
@@ -146,4 +147,56 @@ test('A valid signature accepts the saved card, while a stale assigned swap bloc
   assert.equal(result.relief[0].kind,'combine');
   file.reliefAbsences[0].swapPlanSignatures[1]='stale';
   assert.throws(()=>restoreClassic(file,context),/older/);
+});
+
+test('Legacy linked relief can move to another teacher or the Pit without changing source or copying reasons',()=>{
+  for (const swap of [false,true]) {
+    const plan=finalDay(swap);
+    const tileId=plan.tiles.find(t=>t.importedRelief).id;
+    const moved=legacy.apply(plan,{type:'edit',tileId,patch:{teacherId:'p2'}});
+    const result=restorePlan(moved,context);
+    assert.equal(result.relief[0].cover,'p2');
+    assert.equal(result.relief[0].teacher,'p0');
+    const converted=review.resolveRelief(result,['p2'],staff);
+    const cover=converted.find(row=>row.periods==='1'&&!row.pit&&row.subject==='Math');
+    assert.deepEqual(cover.teachers,['p2']);
+    assert.deepEqual(cover.coverFor,['p0']);
+    if (swap) assert.deepEqual(converted.find(r=>r.subject==='Art'&&r.pit).teachers,['p1']);
+    const removed=legacy.apply(moved,{type:'pit',tileId});
+    const kept=restorePlan(removed,context);
+    assert.equal(kept.relief,undefined);
+    assert.deepEqual(kept.lessons.find(r=>r.pit && r.coverFor)?.teachers,['p2']);
+    assert.deepEqual(kept.lessons.find(r=>r.pit && r.coverFor)?.coverFor,['p0']);
+    assert.deepEqual(kept.lessons.find(r=>!r.pit && r.periods==='1' && r.subject==='Math').teachers,['p0']);
+    assert.doesNotMatch(JSON.stringify([result,kept,converted]),/Secret|medical|absent —|dropped —|swapped w|for One/);
+    assert.deepEqual(restorePlan(copy(nativePlan({...context,lessons:converted})),context).lessons,converted);
+    for (const change of [
+      t=>t.source.period=4,t=>t.source.teacherId='p2',t=>t.offlineSource.teacherId='p2',
+      t=>t.offlineSource.className='4Z',t=>t.importedRelief.lesson.date='2028-02-21',
+      t=>t.importedRelief.linkedTileId='other',t=>t.subject='Other',t=>t.teacherId='p0',t=>delete t.importedRelief,
+    ]) {
+      const altered=copy(removed);
+      change(altered.tiles.find(t=>t.id===tileId));
+      assert.throws(()=>restorePlan(altered,context),/review/i);
+    }
+  }
+});
+
+test('V2 cover links retain team order and isolated aliases through recovery, including suspended and parked cards',()=>{
+  const changed={...lesson,teachers:['p1','p2'],coverFor:['p0','p2']};
+  const lessons=[changed,{...changed,id:'park',pit:true,periods:''},{...changed,id:'off',suspended:true}];
+  const file=copy(nativePlan({...context,lessons}));
+  legacy.validate(copy(file));
+  assert.doesNotMatch(JSON.stringify(file),/"p[012]"/);
+  assert.deepEqual(restorePlan(file,{...context,staff:[...staff].reverse()}).lessons,lessons);
+  const separate=restorePlan(file,{...context,separateCards:true});
+  assert.equal(separate.lessons.filter(r=>r.coverFor).length,5);
+  assert.ok(separate.lessons.every(r=>r.coverFor?.[0]==='p0' || r.teachers[0]==='p2'));
+  for (const coverFor of [['p1','p2'],['p0'],['p0','p0'],['p0','unknown'],null]) {
+    assert.throws(()=>nativePlan({...context,lessons:[{...changed,coverFor}]}),/cover/i);
+  }
+  file.tiles[0].v2CoverFor='v2:1';
+  assert.throws(()=>restorePlan(file,context),/cover/i);
+  file.tiles[0].v2CoverFor='v2:99';
+  assert.throws(()=>restorePlan(file,context),/cover/i);
 });

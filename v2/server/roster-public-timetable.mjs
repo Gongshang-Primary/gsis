@@ -13,11 +13,13 @@ function checkDate(date) {
     throw new Problem('Choose a valid timetable date.');
 }
 
-function projection(day) {
+function projection(day, { includeImportStaff = false } = {}) {
   // Exclude planning records before collecting aliases. A parked card can
   // be the only reference to a teacher in a historical plan.
   const placed = day.lessons.filter(operationalLesson);
-  const used = new Set(placed.flatMap(l => l.teachers));
+  // The administrator's weekly export keeps imported staff who have no lessons.
+  // Public snapshots and filtered views keep just the aliases on visible cards.
+  const used = new Set(includeImportStaff ? day.staff.map(p => p.id) : placed.flatMap(l => l.teachers));
   const aliases = new Map(), staff = [];
   const prefix = 'T' + day.date.replaceAll('-','') + '_';
   let serial = 0;
@@ -133,15 +135,17 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     }
   }
   if (directory) collect(current);
-  function add(day,week) {
+  function add(day,week,includeImportStaff) {
     if (directory) return collect(day);
-    if (all) return days.push({...projection(day),week});
+    if (all) return days.push({...projection(day,{includeImportStaff}),week});
     if (type!=='teacher') {
       const lessons = day.lessons.filter(lesson=>{
         const [className,group] = membership(lesson);
         return (type==='class' ? className : group || className)===name;
       });
-      if (lessons.length) days.push({...projection({...day,lessons}),week});
+      // An available date with no matching lessons is a blank row. Hidden
+      // dates never reach add() and remain unavailable.
+      days.push({...projection({...day,lessons}),week});
       return;
     }
     const matches = day.staff.filter(p=>p.name===name);
@@ -161,9 +165,12 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     // Staff can only compare against the baseline frozen at publication.
     const baseline = imported ? {...imported,staff:people} :
       day?.staplerDate ? (admin ? originalGrid(sql,row.date) : day.baseline) : day;
-    if (baseline) add(baseline,row.week);
+    if (baseline) add(baseline,row.week,!!imported);
     if (baseline || row.date===date) slots.add(key);
   }
   if (directory) return {names:Object.fromEntries(Object.entries(names).map(([key,list])=>[key,[...list]]))};
-  return {days,active:current.staplerDate===date,week:source?.sources.find(row=>row.date===date)?.week};
+  // A guessed or hidden-only label must not manufacture a week of free days.
+  const unknownGroup = (type==='class' || type==='tg') && !days.some(day=>day.lessons.length);
+  return {days:unknownGroup ? [] : days,active:current.staplerDate===date,
+    week:source?.sources.find(row=>row.date===date)?.week};
 }

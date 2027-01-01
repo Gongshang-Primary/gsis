@@ -59,3 +59,11 @@ For explicit Class · Group, verify the two lookups and their counterpart labels
 | 12 and 21 | Filtered activity, published R charges, dated opening balances and Excel. | A publication does not establish completed relief. Check school totals and archive coverage separately. |
 
 The changes do not transfer official Roster authority. Version checks, preview, save, confirmation, application, publication and delivery remain separate. Synthetic success leaves all hosted and end to end statuses above pending.
+
+### Second review for SRC 275 to 277
+
+On 1 January, PR 381 run [53148768001](https://github.com/Gongshang-Primary/gsis/actions/runs/53148768001) passed 963 services and four regression groups. The grid test sent a key during the read only preview. A delayed response reproduced 50 instead of 55 on the divider. Waiting for Finish editing passed twice. PR 382 run [53148921298](https://github.com/Gongshang-Primary/gsis/actions/runs/53148921298) at 39e42f63 passed 974 services and 408 browser cases. This evidence covers that revision only. Further review found unplaced cards without a period, a recess conflict for teaching groups, and absence merges across different relief choices. The corrected build has separate checks.
+
+Additional synthetic checks cover private decision comments, lock replacement during administrator review, recovery on reload in the same signed in session, and restoring linked cover after reopening. Verify both the plan and the unchanged operational duties. Check empty custom classes, renaming, deleting and recovering their cards. Check hidden dates separately from available dates with blank rows. Use released school terms for statistical ranges. Never infer completion from a publication.
+
+Dot 381A remains a read only check. Do not use a school plan to rehearse edits or use these fixture results as hosted acceptance. Legacy Roster remains official.

@@ -1,5 +1,5 @@
 import {arrangementPreview} from './roster-arrangements.mjs';
-import { rosterHolidays } from './roster-holidays.mjs';
+import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
 import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
@@ -148,7 +148,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   }
   return {
     absenceContacts,
-    rosterHolidays: rosterHolidays(sql),
+    ...rosterCalendar(sql),
     periodStarts,
     quotaInputs: {
       ...inputs,
@@ -635,6 +635,17 @@ export async function suiteRequest(school, request, identity, app, action) {
     const result = school.ctx.storage.transactionSync(() =>
       school.suite.run(app, action, user, body),
     );
+    // Recovery expires with this authenticated session. A tab never stores this
+    // date-specific key, sign-in material, or an editing token in web storage.
+    if (app==='roster' && action==='stapler' && sessionId && body?.tabRecovery===true &&
+        ['read','acquire'].includes(body.action) && result.initialised && result.canEdit) {
+      const encode=value=>new TextEncoder().encode(value);
+      const secret=await crypto.subtle.importKey('raw',encode(sessionId),'HKDF',false,['deriveBits']);
+      const context=[user.email,user.role,result.date];
+      const bits=await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',
+        salt:encode('gsis.stapler.tab.v1'),info:encode(JSON.stringify(context))},secret,256);
+      result.tabKey=btoa(String.fromCharCode(...new Uint8Array(bits)));
+    }
     if (app === 'calendar' && action === 'state' && setupAllowed(school.env, user)) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);

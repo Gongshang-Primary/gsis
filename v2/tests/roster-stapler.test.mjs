@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { emptyDay } from '../public/suite-roster-policy.js';
+import { display, emptyDay } from '../public/suite-roster-policy.js';
+import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { setupOptions } from '../server/wa-settings.mjs';
 import { stapler, applyStapler, guardStapler, originalGrid } from '../server/roster-stapler.mjs';
@@ -767,5 +768,121 @@ test('Moving a date expires its grants and never borrows access or overwrites an
   assert.equal(f.call(author).canRequest,true);
   assert.equal(f.call(author).canEdit,false);
   assert.deepEqual(f.call(officer).staff,guest.staff);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Dated sponsor comments are optional, bounded and private to the decision',t=>{
+  const f=fixture(t);
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  const decision={id,decision:'approve'};
+  for(const comment of [23,'x'.repeat(501),'name\nprivate'])
+    assert.throws(()=>f.call(officer,'decide',{...decision,comment}),{status:400});
+  assert.equal(f.call(author).requests[0].status,'pending');
+  f.call(officer,'decide',{...decision,comment:'  Check the hall first.  '});
+  assert.equal(f.call(author).requests[0].comment,'Check the hall first.');
+  assert.equal(f.call(admin).requests[0].comment,'Check the hall first.');
+  assert.doesNotMatch(JSON.stringify(f.call(another)),/Check the hall/);
+  assert.doesNotMatch(JSON.stringify(f.call(author,'read',{date:other})),/Check the hall/);
+  assert.doesNotMatch(JSON.stringify(f.call(author,'dates')),/Check the hall/);
+  f.call(admin,'decide',{id,decision:'revoke',comment:'Duty changed.'});
+  assert.equal(f.call(author).requests[0].comment,'Duty changed.');
+  assert.equal(f.call(author).canEdit,false);
+});
+
+test('Only admins can review and release the exact abandoned lock without changing a revision',t=>{
+  const f=fixture(t), start=f.acquire();
+  const review=()=>f.call(admin,'reviewLock',{version:0});
+  const release=lock=>f.call(admin,'releaseAbandoned',{version:0,lock},now+1);
+  const {lock}=review();
+  assert.equal(lock.owner,officer.email);
+  assert.doesNotMatch(JSON.stringify(review()),new RegExp(start.token+'|lessons|staff'));
+  for (const action of ['reviewLock','releaseAbandoned'])
+    assert.throws(()=>f.call(officer,action,{version:0,lock}),denied);
+  f.call(officer,'renew',command(start),now+1);
+  assert.throws(()=>release(lock),conflict);
+  const renewed=review().lock;
+  f.call(officer,'release',command(start),now+1);
+  const second=f.acquire(officer,0,1,now+1);
+  assert.throws(()=>release(renewed),conflict);
+  assert.throws(()=>release({...review().lock,owner:another.email}),conflict);
+  assert.deepEqual(release(review().lock),{released:true,date,version:0});
+  assert.throws(()=>release(renewed),conflict);
+  assert.throws(()=>f.call(officer,'renew',command(second),now+2),conflict);
+  assert.deepEqual(f.call(admin).lessons,start.lessons);
+});
+
+test('Imported cover keeps original aliases through draft, history and copy but applies only the new teachers',t=>{
+  const f=fixture(t);
+  f.data.days[date].staff[2].group='EO';
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(), [first,second,third]=start.staff.map(p=>p.id);
+  const team={...start.lessons[0],teachers:[third,second],coverFor:[first,second]};
+  const parked={...team,id:'waiting',pit:true,teachers:[second],coverFor:[first],periods:''};
+  const cards=[team,parked];
+  const saved=f.call(officer,'save',{...command(start),lessons:cards});
+  assert.deepEqual(saved.lessons,cards);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const history=f.call(officer,'preview',{...command(confirmed,start.token),targetVersion:saved.version});
+  assert.deepEqual(history.preview,cards);
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:confirmed.version}});
+  const [a,b,c]=copy.staff.map(p=>p.id);
+  assert.deepEqual(copy.lessons[0].teachers,[c,b]);
+  assert.deepEqual(copy.lessons[0].coverFor,[a,b]);
+  assert.deepEqual(copy.lessons[1].coverFor,[a]);
+  assert.doesNotMatch(JSON.stringify(copy.lessons),new RegExp([first,second,third,'private_'].join('|')));
+  const applied=f.activate(officer,command(confirmed,start.token));
+  const day=applied.days[date];
+  assert.equal(day.lessons.length,1);
+  assert.deepEqual(day.lessons[0].teachers,['private_2','private_1']);
+  assert.deepEqual(day.absences,f.data.days[date].absences);
+  assert.deepEqual(day.assignments,[]);
+  assert.doesNotMatch(JSON.stringify(day),/coverFor/);
+  assert.doesNotMatch(JSON.stringify(f.call(officer).operational),/coverFor/);
+  assert.deepEqual(f.call(officer).lessons,cards);
+  const rows=display(day);
+  const published={...applied,archive:[{date,id:'synthetic',rows}],published:{[date]:rows},visibility:{[date]:true}};
+  saveTimetable(f.sql,applied,published);
+  writeRoster(f.sql,published);
+  const visible=publishedTimetable(f.sql,date).day;
+  assert.deepEqual(visible.staff.map(p=>p.name),['Second','Other']);
+  assert.doesNotMatch(JSON.stringify(visible),/coverFor|private_|waiting/);
+});
+
+test('Cover references are unique local aliases aligned to each teacher, with no links on planning markers',t=>{
+  const f=fixture(t), start=f.acquire(), [first,second]=start.staff.map(p=>p.id);
+  const row=start.lessons[0];
+  const save=change=>f.call(officer,'save',{...command(start),lessons:[{...row,...change}]});
+  for (const coverFor of [null,first,[],[second,first],['private_1'],['Private note'],[{}]])
+    assert.throws(()=>save({coverFor}),{status:400});
+  for (const change of [
+    {teachers:[first,second],coverFor:[second,second]},
+    {mat:'teacher',suspended:true,coverFor:[second]},
+    {mat:'class',suspended:true,teachers:[],coverFor:[]},
+    {recess:true,teachers:[],coverFor:[],subject:'Recess',venue:'',defaultPeriods:'1,2'},
+  ]) assert.throws(()=>save(change),{status:400});
+  const held={...row,suspended:true,coverFor:[second]};
+  assert.deepEqual(f.call(officer,'validate',{...command(start),lessons:[held]}).preview,[held]);
+  const same=save({coverFor:[first]});
+  assert.deepEqual(same.lessons,start.lessons);
+  assert.deepEqual(f.call(officer).lessons,start.lessons);
+});
+
+test('Custom classes have protected revisions, retain group membership and copy independently',t=>{
+  const f=fixture(t), first=f.acquire();
+  const edit=(state,classEdit)=>f.call(officer,'configure',{...command(state,first.token),classEdit});
+  assert.throws(()=>edit(first,{action:'delete',name:'4A'}),/custom/);
+  const added=edit(first,{action:'add',name:'4B'});
+  assert.deepEqual(added.customClasses,['4B']);
+  const draft=f.call(officer,'save',{...command(added,first.token),lessons:added.lessons.map(l=>({...l,className:'4B · Group 1'}))});
+  const renamed=edit(draft,{action:'rename',name:'4B',next:'4C'});
+  assert.equal(renamed.lessons[0].className,'4C · Group 1');
+  const ready=f.call(officer,'confirm',command(renamed,first.token));
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  assert.deepEqual(copy.customClasses,['4C']);
+  const deleted=edit(ready,{action:'delete',name:'4C'});
+  assert.ok(deleted.lessons[0].pit);
+  assert.equal(deleted.lessons[0].periods,'');
+  const preview=f.call(officer,'preview',{...command(deleted,first.token),targetVersion:ready.version});
+  assert.deepEqual(preview.previewSetup.customClasses,['4C']);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });

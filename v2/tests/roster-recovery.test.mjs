@@ -50,7 +50,7 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
     const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
     const opened=action('acquire',{version:0,copyLessons:true});
     const {token}=opened;
-    action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0])]});
+    action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0],opened.staff)]});
     action('confirm',{version:1,token});
     data=applyStapler(sql,data,admin,{date,version:2,revision:0,token},0,now);
     const applied=data.days[date];
@@ -118,6 +118,7 @@ for (const [name,cards] of [
   ['Pit',lesson=>planningCards(lesson).slice(0,1)],
   ['mats',lesson=>planningCards(lesson).slice(1,3)],
   ['recess and suspension cards',planningCards],
+  ['cover links',(lesson,staff)=>[{...lesson,id:'covered',periods:'3',teachers:[staff[1].id],coverFor:lesson.teachers}]],
 ]) test('STAPLER rehearsal keeps '+name+' in history and compares only applied lessons',async t=>{
   const f=fixture(t,2,undefined,cards);
   writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
@@ -229,9 +230,11 @@ for (const [name,query,step] of [
   ['changed saved teacher count',"UPDATE roster_baseline_versions SET teachers=3",'baseline and STAPLER'],
   ['invalid saved validity',"UPDATE roster_baseline_versions SET finish='2000-01-01'",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
+  ['orphan STAPLER comment',"INSERT INTO stapler_comments VALUES('absent','approved','Trial')",'baseline and STAPLER'],
   ['unlinked STAPLER name',"INSERT INTO stapler_names VALUES('2080-12-25','Trial','admin',1)",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
+  ['unknown STAPLER cover alias',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].coverFor',json_array('missing')) WHERE version=1",'baseline and STAPLER'],
   ['STAPLER drift',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].subject','Changed') WHERE version=2",'baseline and STAPLER'],
 ]) test('A matching witness cannot hide '+name,async t=>{
   const f=fixture(t,name==='damaged indexed report key'?511:2,db=>db.exec(query));

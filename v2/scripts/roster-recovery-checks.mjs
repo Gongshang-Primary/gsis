@@ -1,10 +1,11 @@
+import {validClasses} from '../public/stapler-classes.js';
 import { isDeepStrictEqual as same } from 'node:util';
 import { view } from '../server/suite-roster.mjs';
 import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js';
 import { baselineDates, buildBaselines } from '../public/roster-import.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
-import { operationalLesson, validatedStaplerLessons } from '../server/roster-stapler.mjs';
+import { operationalLessons, validatedStaplerLessons } from '../server/roster-stapler.mjs';
 
 function check(condition) {
   if (!condition) throw Error();
@@ -130,6 +131,11 @@ function plans(table,data) {
     revisions.set(row.id,row.revision);
   }
 
+  const requests=new Set(table('stapler_requests').map(row=>row.id));
+  for (const row of table('stapler_comments')) {
+    check(requests.has(row.request) && ['approved','rejected','revoked'].includes(row.status) &&
+      text(row.comment) && row.comment.length<=500 && !/[\x00-\x1F]/.test(row.comment));
+  }
   const aliases = table('stapler_aliases');
   const versions = table('stapler_versions','day,version');
   const records = chunks(table('stapler_chunks','day,version,seq'),r=>byDay(r.day,r.version));
@@ -143,11 +149,12 @@ function plans(table,data) {
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
+    if (plan.customClasses!==undefined) check(validClasses(plan.customClasses));
     // Validate planning cards before excluding them from the applied grid.
     // Earlier plans without cards keep the original recovery checks.
-    const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row || 'defaultPeriods' in row);
-    const lessons=hasCards ? validatedStaplerLessons(day,plan.staff,plan.lessons)
-      .filter(operationalLesson) : plan.lessons;
+    const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row ||
+      'defaultPeriods' in row || 'coverFor' in row);
+    const lessons=hasCards ? operationalLessons(validatedStaplerLessons(day,plan.staff,plan.lessons)) : plan.lessons;
     const staff = timetable({staff:plan.staff,lessons});
     // Early plans held their initial grid inside version 1 and kept a
     // separate alias directory. Reverting to that start still uses source 0.

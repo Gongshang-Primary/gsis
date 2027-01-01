@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import ExcelJS from 'exceljs';
 
-async function open(page,role='admin') {
+async function open(page,role='admin',rosterTerms=[]) {
   await page.route('**/*',async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://statistics.test') return route.abort();
@@ -16,7 +16,7 @@ async function open(page,role='admin') {
       body:await readFile(new URL(file,import.meta.url))});
   });
   await page.goto('https://statistics.test/');
-  await page.evaluate(async role=>{
+  await page.evaluate(async ({role,rosterTerms})=>{
     const {panel} = await import('/suite-calendar-ui.js');
     const {statistics} = await import('/roster-tools.js');
     const user = {role,email:'test@example.com'};
@@ -30,9 +30,9 @@ async function open(page,role='admin') {
       })) : [];
       if (i===1) onDuty[date]=[user.email];
     }
-    const ctx={user,data:{days,published,onDuty},status:t=>document.querySelector('output').textContent=t};
+    const ctx={user,rosterTerms,data:{days,published,onDuty},status:t=>document.querySelector('output').textContent=t};
     statistics(panel(document.querySelector('main'),user.email),ctx,'2027-01-09',{});
-  },role);
+  },{role,rosterTerms});
 }
 
 const click = (page,name)=>page.getByRole('button',{name,exact:true}).click();
@@ -88,7 +88,10 @@ test('Date presets, cumulative, matrix and annual figures remain distinct',async
   expect((await download(page,'Export All'))[2].slice(1,9)).toEqual([1,'Teacher 0','2027-01-09',3,0,3,8,37.5]);
   await group.selectOption('activity');
   await page.getByLabel('Relief figures').selectOption('completed');
-  await expect(page.locator('output')).toContainText('0 dates with completion records');
+  await expect(page.locator('output')).toContainText('Completion unavailable');
+  await expect(page.getByText(/Completion unavailable\. Roster/).filter({visible:true})).toBeVisible();
+  await expect(page.locator('option[value="semester"]')).toBeDisabled();
+  await expect(page.locator('option[value="term"]')).toBeDisabled();
   await expect(page.locator('tbody tr:visible')).toHaveCount(9);
   await page.getByLabel('From date').fill('');
   await expect(page.locator('output')).toContainText('Choose both dates');
@@ -112,4 +115,26 @@ test('A phone duty officer can inspect one authorised day without seeing other d
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const rows = await download(page,'Export All');
   expect(rows.slice(2).map(r=>r[1])).toEqual(['2027-01-01']);
+});
+
+test('Released school presets use complete periods and display missing calendar coverage',async ({page})=>{
+  await page.clock.setFixedTime(new Date('2027-01-09T02:00:00Z'));
+  await open(page,'admin',[
+    {term:3,from:'2026-06-29',to:'2026-09-04'},
+    {term:4,from:'2026-09-14',to:'2026-11-20'},
+    {term:1,from:'2027-01-04',to:'2027-03-12'},
+  ]);
+  await page.getByText(/Data coverage/).click();
+  await expect(page.locator('details')).toContainText('9 hidden publications');
+  await expect(page.locator('details')).toContainText('41 assigned periods');
+  await page.getByLabel('Past ranges').selectOption('term');
+  await expect(page.getByLabel('From date')).toHaveValue('2026-09-14');
+  await expect(page.getByLabel('To date')).toHaveValue('2026-11-20');
+  await expect(page.locator('details')).toContainText('0 of 68 calendar dates');
+  await expect(page.locator('details')).toContainText('Do not assume zero activity');
+  await page.getByLabel('Past ranges').selectOption('semester');
+  await expect(page.getByLabel('From date')).toHaveValue('2026-06-29');
+  await expect(page.getByLabel('To date')).toHaveValue('2026-11-20');
+  await page.getByLabel('Group by').selectOption('annual');
+  await expect(page.getByLabel('Past ranges')).toBeDisabled();
 });

@@ -229,3 +229,69 @@ test('an applied STAPLER day retains its original period for comparison', t => {
   assert.equal(result.days[0].lessons[0].subject,'Math');
   assert.equal(publishedTimetable(sql,date).day.lessons[0].subject,'Special programme');
 });
+
+async function sparseWeeks(t) {
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const {sql,save,read}=school(t);
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  const reader={role:'user',email:'user@gsps.edu.sg'};
+  const sources=[];
+  let state={};
+  // Monday is taught in both parities. Tuesday has lessons for another class.
+  // Wednesday has a real publication which is withheld from ordinary staff.
+  for (const n of [5,6,7,12,13,14]) {
+    const date='2099-01-'+String(n).padStart(2,'0');
+    const day=draft(date);
+    const weekday=new Date(date).getUTCDay();
+    day.assignments=[];
+    day.absences=[];
+    day.lessons=[{...day.lessons[0],
+      className:['','4A · Red','5B · Green','6C · Blue'][weekday],
+      subject:['','Science','English','Hidden'][weekday],
+      teachers:[weekday===1?'private_A':'private_B']}];
+    const next=publish(state,day,weekday!==3);
+    save(state,next);
+    state=next;
+    sources.push({date,week:n<12?'odd':'even'});
+  }
+  rememberBaseline(sql,admin,{date,through:sources.at(-1).date,week:'odd',
+    staffIds:state.days[date].staff.map(person=>person.id),days:sources},state.days);
+  const pattern=(type,name,user=reader)=>teacherPattern(sql,user,other,name,type);
+  return {admin,reader,pattern,read};
+}
+
+test('Known classes and TGs keep empty authorised weekdays without revealing a hidden publication',async t=>{
+  const {pattern}=await sparseWeeks(t);
+  for (const [type,name] of [['class','4A'],['tg','Red']]) {
+    const {days}=pattern(type,name);
+    for (const week of ['odd','even']) {
+      const visible=days.filter(day=>day.week===week);
+      assert.equal(visible.length,2);
+      assert.equal(visible.find(day=>new Date(day.date).getUTCDay()===1).lessons[0].subject,'Science');
+      const tuesday=visible.find(day=>new Date(day.date).getUTCDay()===2);
+      assert.deepEqual(tuesday.staff,[]);
+      assert.deepEqual(tuesday.lessons,[]);
+    }
+    assert.doesNotMatch(JSON.stringify(days),/English|Hidden|private|Name B|2099-01-07|2099-01-14/);
+  }
+  for (const [type,name] of [['tg','Blue'],['class','6C'],['class','Unknown'],['tg','Unknown']])
+    assert.deepEqual(pattern(type,name).days,[]);
+});
+
+test('Only administrator bulk weeks retain all imported teachers, including those with no lessons',async t=>{
+  const {admin,pattern,read}=await sparseWeeks(t);
+  const bulk=pattern('all',undefined,admin);
+  assert.equal(bulk.days.length,6);
+  for (const day of bulk.days) {
+    assert.deepEqual(day.staff.map(p=>p.name),['Name A','Name B','Name C','Name D']);
+    assert.ok(day.lessons.every(l=>l.teachers.every(id=>day.staff.some(p=>p.id===id))));
+  }
+  assert.doesNotMatch(JSON.stringify(bulk),/private|available|email|quota|mobile/);
+  assert.throws(()=>pattern('all'),{status:403});
+  assert.deepEqual(pattern('teacher','Name C').days,[]);
+  assert.deepEqual(pattern('directory').names.teacher.sort(),['Name A','Name B']);
+  assert.deepEqual(read(other).day.staff.map(p=>p.name),['Name B']);
+  assert.deepEqual(pattern('teacher','Name A').days.map(day=>day.week),['odd','even']);
+  const empty=pattern('teacher','Name A',admin).days.filter(day=>new Date(day.date).getUTCDay()===2);
+  assert.deepEqual(empty.map(day=>day.lessons),[[],[]]);
+});

@@ -1,3 +1,4 @@
+import {changeTeam} from './stapler-review.js';
 import {classKey,membership} from './roster-membership.js';
 import {periods} from './suite-roster-policy.js';
 import {periodTime} from './roster-period-time.js';
@@ -43,8 +44,10 @@ export function moveCard(rows,card,from,teacher,target) {
     }
     if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===target.key)) return rows;
   }
-  if (card.pit) return rows.map(r=>r===card ? {...card,...patch} : r);
-  return rows.flatMap(r=>r===card ? split(r,slots,patch) : [r]);
+  const applyTeam=piece=>patch.teachers && card.coverFor ?
+    {...changeTeam(card,piece.teachers),periods:piece.periods,pit:piece.pit,id:piece.id} : piece;
+  if (card.pit) return rows.map(r=>r===card ? applyTeam({...card,...patch}) : r);
+  return rows.flatMap(r=>r===card ? split(r,slots,patch).map(applyTeam) : [r]);
 }
 
 export function fillEmpty(rows,template,slots) {

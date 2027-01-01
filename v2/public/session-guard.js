@@ -2,6 +2,7 @@
 // remains authoritative for each module's role, including after a promotion.
 const marker = 'gsis-school-v2-session';
 export function sessionChanged(action = 'changed') {
+  if (action==='logout') window.dispatchEvent(new Event('gsis-session-ended'));
   try {
     localStorage.setItem(marker, action + ':' + crypto.randomUUID());
   } catch {
@@ -13,6 +14,7 @@ let clearing = false;
 export function clearSession() {
   if (clearing) return;
   clearing = true;
+  window.dispatchEvent(new Event('gsis-session-ended'));
   document.body.replaceChildren();
   location.reload();
 }

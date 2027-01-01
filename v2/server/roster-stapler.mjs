@@ -1,3 +1,4 @@
+import {changeClass} from '../public/stapler-classes.js';
 import {classKey} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
@@ -23,6 +24,7 @@ function checkUser(user,date) {
 function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_requests(
     id TEXT PRIMARY KEY,day TEXT,email TEXT,sponsor TEXT,status TEXT,created INTEGER,decidedBy TEXT,decidedAt INTEGER)`);
+  sql.exec('CREATE TABLE IF NOT EXISTS stapler_comments(request TEXT,status TEXT,comment TEXT,PRIMARY KEY(request,status))');
   sql.exec('CREATE INDEX IF NOT EXISTS stapler_requests_day ON stapler_requests(day,email)');
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_names(day TEXT PRIMARY KEY,name TEXT,actor TEXT,at INTEGER)');
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_locks(day TEXT PRIMARY KEY,owner TEXT,token TEXT,expiresAt INTEGER)');
@@ -97,8 +99,13 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods'];
+const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
+// Imported cover describes the planning change only. Neither Apply nor
+// recovery may interpret the original teachers as assigned staff.
+export function operationalLessons(rows) {
+  return rows.filter(operationalLesson).map(({coverFor,...lesson})=>lesson);
+}
 function planPeriods(value,blank=false) {
   check(typeof value==='string' && value.length<=240,'Check the period range.');
   let slots;
@@ -109,7 +116,7 @@ function planPeriods(value,blank=false) {
 }
 function validated(date,staff,rows) {
   check(Array.isArray(rows) && rows.length<=5000,'Use at most 5000 lessons.');
-  const occupied=new Map(), recessClasses=new Set();
+  const occupied=new Map(), recessClasses=new Set(), aliases=new Set(staff.map(p=>p.id));
   const lessons=rows.map(r=>{
     check(r && typeof r==='object' && Object.keys(r).every(k=>fields.includes(k)) &&
       typeof r.className==='string' &&
@@ -122,6 +129,11 @@ function validated(date,staff,rows) {
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
     const group=classKey(r);
+    const {coverFor}=r;
+    if (coverFor!==undefined)
+      check(!r.mat && !r.recess && Array.isArray(coverFor) && coverFor.length===r.teachers.length &&
+        new Set(coverFor).size===coverFor.length && coverFor.every(id=>aliases.has(id)),
+        'Check the original teachers for this cover.');
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods);
       check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
@@ -136,6 +148,7 @@ function validated(date,staff,rows) {
     }
     return {id:r.id,className:r.className,subject:r.subject,venue:r.venue ?? '',periods:r.periods,
       teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {}),
+      ...(coverFor?.some((id,i)=>id!==r.teachers[i]) ? {coverFor} : {}),
       ...(r.recess ? {recess:true,defaultPeriods:r.defaultPeriods} : {})};
   });
   // Validate the timetable alone. Planning users cannot infer availability
@@ -162,7 +175,7 @@ function blocked(sql,data,date,now) {
   return '';
 }
 function held(sql,date,now) {
-  return first(sql,'SELECT owner,token,expiresAt FROM stapler_locks WHERE day=? AND expiresAt>?',date,now);
+  return first(sql,'SELECT owner,token,expiresAt,CAST(rowid AS TEXT) AS fence FROM stapler_locks WHERE day=? AND expiresAt>?',date,now);
 }
 function requireLock(lock,user,command) {
   check(lock && lock.owner===user.email && uuid(command.token) && command.token===lock.token,
@@ -173,8 +186,10 @@ function requireLock(lock,user,command) {
 function previewSetup(current,selected,manager) {
   const staffChanged=!same(current.staff,selected.staff) || !same(current.members,selected.members);
   const timesChanged=!same(current.starts,selected.starts);
+  const classChange=!same(current.customClasses || [],selected.customClasses || []);
   return {staff:selected.staff,starts:selected.starts ?? null,staffChanged,timesChanged,
-    canRestore:manager || !(staffChanged || timesChanged)};
+    ...(classChange ? {customClasses:selected.customClasses || []} : {}),
+    canRestore:manager || !(staffChanged || timesChanged || classChange)};
 }
 // Retain all snapshots. No confirmation crosses a deletion, move or reset.
 const boundary = ['Deleted','Moved','Restored','Reset','Recovered'];
@@ -305,13 +320,16 @@ function independentPlan(sql,date,plan) {
   });
   const lessons=plan.lessons.map(l=>({...l,id:crypto.randomUUID(),teachers:l.teachers.map(id=>members.get(id)?.id)}));
   const snapshot=source(sql,date,{staff,lessons},false);
+  const aliases=new Map(snapshot.members.map(m=>[m.id,m.alias]));
   snapshot.lessons.forEach((row,i)=>{
-    const {pit,mat,recess,defaultPeriods}=lessons[i];
+    const {pit,mat,recess,defaultPeriods,coverFor}=lessons[i];
+    if (coverFor) row.coverFor=coverFor.map(id=>aliases.get(members.get(id)?.id));
     if (pit) row.pit=true;
     if (mat) row.mat=mat;
     if (recess) Object.assign(row,{recess,defaultPeriods});
   });
   if (plan.starts) snapshot.starts=plan.starts;
+  if (plan.customClasses) snapshot.customClasses=plan.customClasses;
   for (const guest of plan.members.filter(m=>m.guest)) {
     const entry=snapshot.members.find(m=>m.id===guest.id);
     entry.guest=true;
@@ -327,12 +345,15 @@ function access(sql,user,date,data,now) {
   const {email,role}=user, manager=manages(user,data,date);
   const options=sponsors(sql,data,date);
   const upcoming=date>=new Date(now+8*3600000).toISOString().slice(0,10);
-  const requests=[...sql.exec(`SELECT id,email,sponsor,status FROM stapler_requests
+  const requests=[...sql.exec(`SELECT id,email,sponsor,status,
+    (SELECT comment FROM stapler_comments c WHERE c.request=r.id AND c.status=r.status) AS comment FROM stapler_requests r
     WHERE day=? AND (email=? OR sponsor=? OR ?=1) ORDER BY created DESC,rowid DESC`,
     date,email,manager ? email : '',Number(role==='admin'))];
-  for (const r of requests)
+  for (const r of requests) {
     if (['pending','approved'].includes(r.status) && (!upcoming || !options.includes(r.sponsor)))
       r.status='expired';
+    if (!r.comment || r.status==='expired') delete r.comment;
+  }
   const active=requests.find(r=>r.email===email && ['pending','approved'].includes(r.status));
   const permitted=manager || active?.status==='approved';
   // A sponsor may expose this date's plan, never fetch the entire Deploy
@@ -358,12 +379,15 @@ function authority(sql,user,date,body,rights,now) {
   const row=rights.requests.find(r=>r.id===body.id);
   check(rights.canSponsor && row && row.email!==user.email &&
     (user.role==='admin' || row.sponsor===user.email),'Only the sponsor or an administrator may decide.',403);
-  const {decision}=body;
+  const {decision,comment=''}=body;
+  check(typeof comment==='string' && comment.length<=500 && !/[\x00-\x1F]/.test(comment),
+    'Use one line and at most 500 characters for the comment.');
   check(['approve','reject','revoke'].includes(decision),'Choose an access decision.');
   check(row.status===(decision==='revoke'?'approved':'pending') &&
     (decision!=='approve' || rights.sponsors.includes(row.sponsor)),'The request changed. Refresh the date.',409);
   const status=decision==='approve'?'approved':decision==='reject'?'rejected':'revoked';
   sql.exec('UPDATE stapler_requests SET status=?,decidedBy=?,decidedAt=? WHERE id=?',status,user.email,now,row.id);
+  if (comment.trim()) sql.exec('INSERT INTO stapler_comments(request,status,comment) VALUES(?,?,?)',row.id,status,comment.trim());
   if (decision==='revoke') sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,row.email);
 }
 
@@ -441,6 +465,17 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     return lifecycle(sql,user,body,now,data);
   check(!removed(first(sql,'SELECT kind FROM stapler_versions WHERE day=? ORDER BY version DESC LIMIT 1',date)?.kind),
     'Plan unavailable. Return to suspension dates.',409);
+  if (action==='reviewLock' || action==='releaseAbandoned') {
+    check(user.role==='admin','Only an administrator can release an abandoned lock.',403);
+    const lock=held(sql,date,now), {version}=current(sql,date);
+    check(lock && version===body.version,'Editing changed. Refresh dates.',409);
+    const {fence,owner,expiresAt}=lock;
+    if (action==='reviewLock') return {date,version,lock:{fence,owner,expiresAt}};
+    check(body.lock?.fence===fence && body.lock.owner===owner && body.lock.expiresAt===expiresAt,
+      'The editor changed or renewed the lock. Refresh dates.',409);
+    sql.exec('DELETE FROM stapler_locks WHERE day=? AND token=?',date,lock.token);
+    return {released:true,date,version};
+  }
   let rights=access(sql,user,date,data,now);
   if (action==='request' || action==='decide') {
     authority(sql,user,date,body,rights,now);
@@ -484,12 +519,21 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         plan=initial;
       }
       output.token=crypto.randomUUID();
-      sql.exec('INSERT OR REPLACE INTO stapler_locks VALUES(?,?,?,?)',date,user.email,output.token,now+lease);
+      // A new row must have a distinct public reference even for immediate reacquisition
+      // by the same editor. The private edit token never leaves the owning tab.
+      sql.exec('DELETE FROM stapler_locks WHERE day=? AND expiresAt<=?',date,now);
+      sql.exec('INSERT INTO stapler_locks(rowid,day,owner,token,expiresAt) VALUES(random(),?,?,?,?)',
+        date,user.email,output.token,now+lease);
     } else {
       requireLock(lock,user,body);
       if (action==='configure') {
         check(rights.canApply && initial,'Only plan managers may change setup.',403);
-        plan=configure(sql,plan,body);
+        if (body.classEdit!==undefined) {
+          check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
+          try { plan=changeClass(plan,body.classEdit); }
+          catch (error) { throw new Problem(error.message); }
+          plan.lessons=validated(date,plan.staff,plan.lessons);
+        } else plan=configure(sql,plan,body);
         save(sql,date,state.version+1,user.email,now,'configure',null,plan);
         state=current(sql,date);
       } else if (action==='rename') {
@@ -542,6 +586,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
+    ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
     ...(plan.starts ? {starts:plan.starts} : {}),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });
@@ -570,7 +615,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   check(!issue,issue,409);
   const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
-  const lessons=validated(date,plan.staff,plan.lessons).filter(operationalLesson).map(row=>({...row,teachers:row.teachers.map(id=>{
+  const lessons=operationalLessons(validated(date,plan.staff,plan.lessons)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
     return teachers.get(id);
   })}));
@@ -627,7 +672,7 @@ export function originalGrid(sql,date) {
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'") ||
       !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date) || !hasOwnBaseline(sql,date)) return null;
   const plan=initialPlan(sql,date,{version:1});
-  const lessons=plan?.lessons?.filter(operationalLesson);
+  const lessons=operationalLessons(plan?.lessons || []);
   return lessons?.length ? {date,staff:plan.staff,lessons} : null;
 }
 

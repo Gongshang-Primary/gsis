@@ -120,6 +120,7 @@ async function start() {
           ctx.rosterInbox = saved.rosterInbox;
           ctx.rosterSummary = saved.rosterSummary;
           if (saved.rosterHolidays) ctx.rosterHolidays = saved.rosterHolidays;
+          ctx.rosterTerms = saved.rosterTerms ?? [];
           ctx.quotaInputs = saved.quotaInputs;
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];

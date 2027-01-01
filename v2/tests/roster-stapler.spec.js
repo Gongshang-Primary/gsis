@@ -52,6 +52,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       try {
         if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
         const json = model.request(user,pathname.slice(5),body);
+        if (model.tabKey && body.tabRecovery && json.canEdit && json.initialised) json.tabKey=model.tabKey;
         if (body.action === 'save' && model.dropNextSave) {
           model.dropNextSave = false;
           return route.abort();
@@ -125,9 +126,11 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     const other = await context.newPage();
     const officer = await open(other,model,duty);
     await officer.click('Approve');
+    await other.getByLabel('Comment, optional').fill('Check hall use');
     await officer.accept('Approve access');
     await expect(other.locator('main')).toContainText('approved');
     await teacher.click('Refresh plan');
+    await expect(page.locator('main')).toContainText('Check hall use');
     await teacher.click('Copy these lessons once');
     await teacher.edit('Art');
     await teacher.click('Undo');
@@ -228,6 +231,7 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     await expect(page.getByRole('table',{name:'Teachers timetable'})).not.toContainText('Coding');
     await expect(page.getByRole('table',{name:'Classes timetable'})).toContainText('Coding');
     const pending=page.waitForEvent('download');
+    await page.getByText('Files',{exact:true}).click();
     await editor.click('Export day to Excel');
     const xlsx=await pending;
     expect(xlsx.suggestedFilename()).toBe('GSiS STAPLER '+day+'.xlsx');
@@ -327,6 +331,7 @@ test('Shared STAPLER lists suspension dates, copies one baseline and reopens the
     await expect(page.locator('main')).toContainText('Choose a starting point for '+date);
     await editor.click('Copy these lessons once');
     await expect(page.locator('main')).toContainText('This plan belongs to '+date);
+    await page.getByText('Plan settings',{exact:true}).click();
     await editor.click('Rename');
     await page.getByLabel('Plan name').fill('Sports Day');
     await editor.accept('Save name');
@@ -466,10 +471,24 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     await expect(teachers).toBeVisible();
     await expect(classes).toBeVisible();
     const bar=page.getByRole('separator',{name:/Resize teacher/});
+    await editor.click('Expand grids');
+    await expect(page.locator('.stapler-board')).toHaveClass(/expanded/);
+    const expanded=page.getByRole('dialog',{name:'Expanded timetables'});
+    await expect(expanded).toBeVisible();
+    await cell(teachers,'Alex P0').getByRole('button').click();
+    await page.keyboard.press('Escape');
+    await expect(expanded).toBeVisible();
+    await expect(expanded.getByRole('button',{name:'Cancel move'})).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.stapler-board')).not.toHaveClass(/expanded/);
+    await expect(page.getByRole('button',{name:'Expand grids'})).toBeFocused();
     await bar.press('ArrowDown');
     await expect(bar).toHaveAttribute('aria-valuenow','55');
     await cell(teachers,'Alex P0').getByRole('button').click();
-    await cell(teachers,'Beta P1').press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await expect(cell(teachers,'Beta P1')).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(cell(classes,'4A P1')).toContainText('Beta');
     await cell(classes,'4A P1').getByRole('button').dragTo(page.locator('.stapler-bin'));
     await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
@@ -495,6 +514,25 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     await editor.click('Both');
     await expect(cell(classes,'4A P0')).toContainText('Recess');
     expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('An administrator checks the editor before releasing an abandoned lock from suspension dates',async({page})=>{
+  const model=school();
+  try {
+    model.request(duty,'stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
+    const editor=await open(page,model,admin,date,true);
+    await expect(page.locator('main')).not.toContainText(duty.email);
+    await editor.click('Release abandoned lock');
+    await expect(page.getByRole('dialog')).toContainText(duty.email);
+    await editor.accept('Cancel');
+    await editor.click('Release abandoned lock');
+    await editor.accept('Release lock');
+    await expect(page.locator('.stapler-dates tbody')).toContainText('Available');
+    await editor.click('Open plan');
+    await editor.click('Start editing');
+    await expect(page.locator('main')).toContainText('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
@@ -526,6 +564,100 @@ test('Editing the last parked lesson keeps its class row and allows a new period
     await editor.click('Save draft');
     await expect(page.locator('main')).toContainText('Saved draft');
     expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('A reloaded planner compares unsaved work in a fresh view and must acquire editing again',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Private Arts');
+    const retained=()=>page.evaluate(()=>JSON.stringify(sessionStorage));
+    await expect.poll(retained).toContain('gsis.stapler.recovery');
+    expect(await retained()).not.toContain(model.tabKey);
+    expect(await retained()).not.toMatch(/Private Arts|Alex|@gsps/);
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    page.once('dialog',d=>d.accept());
+    const again=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Recovered unsaved edits');
+    await expect(page.getByRole('table',{name:'Online versus your draft'})).toContainText('Private Arts');
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await again.click('Start editing');
+    await again.click('Use my draft');
+    await again.accept('Use my draft');
+    await again.click('Preview draft');
+    await again.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    await expect.poll(retained).not.toContain('gsis.stapler.recovery');
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Reopen existing relief and restore the original without changing operational duties',async({page})=>{
+  const model=school();
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const lesson=plan.lessons[0], beta=plan.staff.find(p=>p.name==='Beta');
+    const saved=act('save',{version:0,token:plan.token,lessons:[
+      {...lesson,teachers:[beta.id],coverFor:lesson.teachers},
+    ]});
+    act('release',{version:saved.version,token:plan.token});
+    const editor=await open(page,model,admin);
+    await editor.click('Start editing');
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).toContainText('For Alex');
+    await editor.click('Review existing relief');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Beta for Alex');
+    await dialog.getByRole('combobox').selectOption('restore');
+    await editor.accept('Update draft');
+    await expect(page.getByRole('cell',{name:'Alex P0',exact:true})).toContainText('Math');
+    await editor.click('Undo');
+    await expect(page.getByRole('cell',{name:'Beta P0',exact:true})).toContainText('For Alex');
+    await editor.click('Redo');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(act('read').lessons[0].coverFor).toBeUndefined();
+    expect(model.read().days[date].lessons[0].teachers).toEqual(['private_Alex']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('An empty custom class can receive a card, change name and return its card to the Pit',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const manage=async(action,name)=>{
+      await page.getByText('Plan settings',{exact:true}).click();
+      await editor.click('Plan classes');
+      const dialog=page.getByRole('dialog');
+      await dialog.getByLabel('Class action').selectOption(action);
+      if (name) await dialog.getByLabel('Class name').fill(name);
+      await editor.accept('Save class revision');
+    };
+    await manage('add','4B');
+    const cell=label=>classes.getByRole('cell',{name:label,exact:true});
+    await expect(cell('4B P1')).toBeVisible();
+    await cell('4A P0').getByRole('button').click();
+    await cell('4B P1').click();
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Both');
+    await manage('rename','4C');
+    await expect(cell('4C P1')).toContainText('Math');
+    await manage('delete');
+    await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
+    await expect(cell('4C P1')).toHaveCount(0);
+    expect(model.read().days[date].lessons[0].className).toBe('4A');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
