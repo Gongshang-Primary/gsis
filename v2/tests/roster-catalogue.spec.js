@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import { fileURLToPath } from 'node:url';
 
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
-async function openCatalogue(page,occupied=false) {
+async function openCatalogue(page,occupied=false,settings={}) {
   await page.route('**/*',route=>{
     const {origin,pathname}=new URL(route.request().url());
     if(origin!=='https://roster.test') return route.abort();
@@ -14,11 +14,11 @@ async function openCatalogue(page,occupied=false) {
     return route.fulfill({path:fileURLToPath(new URL(path,import.meta.url))});
   });
   await page.goto('https://roster.test/');
-  await page.evaluate(async occupied=>{
+  await page.evaluate(async ({occupied,settings})=>{
     const {catalogue}=await import('/roster-baselines.js');
     const date='2027-01-04',today='2027-01-18';
     const staff=[{id:'a',name:'Teacher A',email:'PRIVATE'},{id:'b',name:'Teacher B'}];
-    const days=[{date,week:'odd',lessons:[{teachers:['a'],periods:'0-1',subject:'=Math',className:'1A',venue:'Hall'}]}];
+    const days=[{date,week:'odd',lessons:[{teachers:['a'],periods:'0-1',subject:'=Math',className:'1A',venue:'Hall'}],...settings}];
     const item={name:'Term 1',id:'item',start:date,originalStart:date,finish:'2027-03-12',week:'odd',
       teachers:2,pruned:false,revision:0,sources:[{date,week:'odd',count:1}]};
     window.saves=[];
@@ -36,7 +36,7 @@ async function openCatalogue(page,occupied=false) {
         return {item:{...item}};
       }};
     catalogue(document.querySelector('main'),ctx,today,()=>{});
-  },occupied);
+  },{occupied,settings});
 }
 
 test('Saved timetable edits, Excel, prune and restore preserve original imported lessons',async({page})=>{
@@ -114,16 +114,48 @@ test('Changing list filters keeps local edits, and pruning cannot discard them',
 });
 
 test('Original baseline preview shows class and group with authorised teachers only',async({page})=>{
-  await openCatalogue(page);
+  await openCatalogue(page,false,{lessons:[
+    {teachers:['a'],periods:'0-1',subject:'Music',className:'1A · G1',venue:'Hall'},
+    {teachers:['b'],periods:'2',subject:'Math',className:'2B',venue:''},
+  ]});
   await button(page,'View timetable').click();
   const dialog=page.locator('dialog[open]');
-  for (const [type,name] of [['class','Class'],['tg','TG']]) {
+  for (const [type,name,value] of [['class','Class','1A'],['tg','TG','1A · G1']]) {
     await dialog.getByLabel('View by').selectOption(type);
-    await expect(dialog.getByRole('combobox',{name,exact:true})).toHaveValue('1A');
+    const picker=dialog.getByRole('combobox',{name,exact:true});
+    await expect(picker).toHaveValue(value);
+    if (type==='tg') await expect(picker.locator('option')).toHaveCount(1);
     await expect(dialog.getByRole('table')).toContainText('Teacher A');
     await expect(dialog.getByRole('table')).not.toContainText(/Teacher B|PRIVATE/);
     await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(5);
     await expect(dialog.getByRole('table').locator('tbody tr').last()).toContainText('Unavailable');
   }
+  expect(await page.evaluate(()=>window.saves)).toEqual([]);
+});
+
+test('Review shows only the selected source settings and clears them on skip',async({page})=>{
+  await openCatalogue(page,false,{formClasses:[{name:'4A',level:4,venue:'Apple'}],baselineRecess:{4:[6,7],5:[]}});
+  await button(page,'Activate today').click();
+  const dialog=page.locator('dialog[open]');
+  await button(page,'Review form classes and recess').click();
+  await expect(dialog).toContainText('4A (Apple)');
+  await expect(dialog).toContainText('Primary 4 · P6 to P7');
+  await expect(dialog).toContainText('Primary 5 · None');
+  await expect(dialog).toContainText('Primary 6 · Not recorded');
+  await dialog.getByLabel(/Mon 2027-01-18/).selectOption('');
+  await expect(dialog).not.toContainText('Apple');
+  await expect(button(page,'Review form classes and recess')).toBeDisabled();
+  expect(await page.evaluate(()=>window.saves)).toEqual([]);
+});
+
+test('Weekly preview retains empty form classes without inventing missing timings',async({page})=>{
+  await openCatalogue(page,false,{formClasses:[{name:'2B',level:2}]});
+  await button(page,'View timetable').click();
+  const dialog=page.locator('dialog[open]');
+  await dialog.getByText('Recess and form classes for this week').click();
+  await expect(dialog).toContainText('Primary 2 · Not recorded');
+  await dialog.getByLabel('View by').selectOption('class');
+  await dialog.getByRole('combobox',{name:'Class',exact:true}).selectOption('2B');
+  await expect(dialog).not.toContainText('=Math');
   expect(await page.evaluate(()=>window.saves)).toEqual([]);
 });

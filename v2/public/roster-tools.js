@@ -47,7 +47,7 @@ export function dutyEditor(ctx, date, render, before = undefined) {
   dialog.add(el('p','Choose a team for this duty period. Saving grants access immediately. Officers can edit and publish relief on the selected dates.'));
   const start = dialog.field('Start date', date, 'date');
   const end = dialog.field('End date', before?.to || date, 'date');
-  if (grouped) start.min = today();
+  start.min = today();
   if (before?.from < date) dialog.add(el('p','Earlier dates stay in the lineup with their original officers.'));
   start.required = end.required = true;
   const period = el('div',null,'duty-period-dates');

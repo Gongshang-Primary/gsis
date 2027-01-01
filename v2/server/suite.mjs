@@ -167,16 +167,43 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   };
 }
 
-// Home and Report Absence do not need timetable IDs or historical plans.
-// Single date review adds just the authorised draft, publication and lineup.
-// A partial projection is never a source document for a write.
+// Store the duty change with its existing actor, revision and timestamp.
+// The same audit row goes through recovery and cannot outlive a failed save.
+const dutyPrefix = 'SMC duty v1 ';
+function dutyAction(previous, data, period) {
+  const row = period?.after || period?.before;
+  const action = row
+    ? (period.after ? period.before ? 'Edited' : 'Added' : 'Removed') +
+      ' SMC duty period ' + row.from + ' to ' + row.to
+    : 'Edited SMC duty dates';
+  // Group identical handovers so a year of dates stores the team only once.
+  const changes = new Map();
+  const dates = new Set([...Object.keys(previous.onDuty || {}), ...Object.keys(data.onDuty || {})]);
+  for (const date of [...dates].sort()) {
+    const before = [...(previous.onDuty?.[date] || [])].sort();
+    const after = [...(data.onDuty?.[date] || [])].sort();
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+    const key = JSON.stringify([before,after]);
+    if (!changes.has(key)) changes.set(key,{dates:[],before,after});
+    changes.get(key).dates.push(date);
+  }
+  return dutyPrefix + JSON.stringify({action,changes:[...changes.values()]});
+}
+function readDutyAction(row, details) {
+  if (!row.action?.startsWith(dutyPrefix)) return row;
+  const {action,changes} = JSON.parse(row.action.slice(dutyPrefix.length));
+  return {...row,action,...(details ? {changes} : {})};
+}
 function dutyAudit(sql,user) {
   if (user.role!=='admin') return {};
   const dutyHistory=[...sql.exec(`SELECT revision,actor,at,action FROM suite_history
-    WHERE module='roster' AND (action LIKE '% SMC duty period %' OR action='Edited SMC duty dates')
-    ORDER BY revision DESC LIMIT 100`)];
+    WHERE module='roster' AND (action LIKE ? OR action LIKE '% SMC duty period %' OR action='Edited SMC duty dates')
+    ORDER BY revision DESC LIMIT 100`,dutyPrefix+'%')].map(row=>readDutyAction(row,true));
   return {dutyHistory};
 }
+// Home and Report Absence do not need timetable IDs or historical plans.
+// Single date review adds just the authorised draft, publication and lineup.
+// A partial projection is never a source document for a write.
 function rosterStart(sql, user, revision, reviewDate) {
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
   const index=reportIndex(sql,user);
@@ -491,7 +518,8 @@ export class Suite {
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts, Date.now(),
           providerAvailability(this.sql, data.absenceCalendar || [],profiles));
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
-        if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
+        if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data,
+          Object.hasOwn(body.data,'importBaseline') || Object.hasOwn(body.data,'reuseBaseline'));
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
         if (confirmation) confirmation.save(data.days[confirmation.date],data.exchange);
         else {
@@ -517,12 +545,9 @@ export class Suite {
         revision + 1,
         email,
         Date.now(),
-        app === 'venues' ? venueAudit(previous,data,email) : app === 'roster' && body.data.dutyPeriod
-          ? (body.data.dutyPeriod.after ? body.data.dutyPeriod.before ? 'Edited' : 'Added' : 'Removed') +
-            ' SMC duty period ' + (body.data.dutyPeriod.after || body.data.dutyPeriod.before).from + ' to ' +
-            (body.data.dutyPeriod.after || body.data.dutyPeriod.before).to
-        : app === 'roster' && Object.keys(body.data).length===1 && body.data.onDuty
-          ? 'Edited SMC duty dates'
+        app === 'venues' ? venueAudit(previous,data,email)
+        : app === 'roster' && Object.keys(body.data).length===1 && (body.data.dutyPeriod || body.data.onDuty)
+          ? dutyAction(previous,data,body.data.dutyPeriod)
         : app === 'roster' && body.data.applyStapler
           ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
         : app === 'roster' && body.data.reuseBaseline
@@ -590,6 +615,7 @@ export class Suite {
       result.history = this.sql
         .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
         .toArray();
+      if (app === 'roster') result.history = result.history.map(row=>readDutyAction(row,false));
     }
     if (app === 'roster')
       Object.assign(result,rosterProjection(this.sql,previous,user));

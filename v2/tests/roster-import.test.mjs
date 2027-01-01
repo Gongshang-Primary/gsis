@@ -404,3 +404,21 @@ test('aSc preserves a group without a form class, including a class shaped group
   for (const patch of [{groupOnly:1},{groupOnly:false},{className:''},{className:'4A · 5B'}])
     assert.throws(()=>buildBaseline({...input,lessons:[{...input.lessons[0],...patch}]},deploy));
 });
+
+test('Both weeks supply form classes even for one imported day. Group labels and lesson venues are excluded',async()=>{
+  const {baselineForms}=await import('../public/roster-import.js');
+  const model={layoutMode:'odd-even',odd:week(),even:week()};
+  model.even.blocks[0].cells[6]=['Math','P4A, 6Brave','Shared hall','5B'];
+  model.even.blocks[1].cells[7]=['Art','','Hall','1A'];
+  const forms=baselineForms(model);
+  assert.deepEqual(forms,[{name:'4A',level:4,suffix:'A'},{name:'4B',level:4,suffix:'B'},
+    {name:'6Brave',level:6,suffix:'Brave'}]);
+  const metadata={baselineRecess:{4:[5,6],6:[]},formClasses:forms};
+  const one=baselineRangeCommand([{date,week:'odd',rows:baselineRows(model,date,'odd')}],staffIds,metadata);
+  const [day]=buildBaselines(one,deploy);
+  assert.deepEqual(day.formClasses,forms);
+  assert.deepEqual(day.baselineRecess,metadata.baselineRecess);
+  day.baselineRecess[4].push(7);
+  assert.deepEqual(one.baselineRecess[4],[5,6]);
+  for(const k of ['formClasses','baselineRecess']) assert.equal(Object.hasOwn(buildBaseline(command(),deploy),k),false);
+});

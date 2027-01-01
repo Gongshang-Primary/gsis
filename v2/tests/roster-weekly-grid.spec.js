@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
-async function week(page, role, readOnly = false) {
+async function localTimetable(page) {
   await page.setViewportSize({width:360,height:740});
   await page.route('**/*', route => {
     const {origin,pathname} = new URL(route.request().url());
@@ -12,6 +12,10 @@ async function week(page, role, readOnly = false) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/');
+}
+
+async function week(page, role, readOnly = false) {
+  await localTimetable(page);
   await page.evaluate(async ({role,readOnly})=>{
     const {timetable} = await import('./roster-timetable.js');
     const {panel} = await import('./suite-calendar-ui.js');
@@ -56,10 +60,11 @@ async function week(page, role, readOnly = false) {
 for (const readOnly of [true,false]) {
   test('Teacher week respects publication boundaries for '+(readOnly?'staff':'duty officers'),async ({page})=>{
     const {table,toggle}=await week(page,'user',readOnly);
-    await expect(table.locator('tbody tr')).toHaveCount(2);
+    await expect(table.locator('tbody tr')).toHaveCount(5);
+    await expect(table.getByText('Unavailable',{exact:true})).toHaveCount(3);
     await expect(table).toContainText('Published lesson');
     await expect(table).not.toContainText(/Private draft|Wrong date|Next week/);
-    await expect(table.locator('tbody tr').last().locator('td').nth(11).locator('div > *'))
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(11).locator('div > *'))
       .toHaveText(['Tuesday class','4A','Hall','G1']);
     await expect(table.locator('thead tr').first().locator('th').nth(12).locator('span'))
       .toHaveText(['12:40','13:10']);
@@ -98,7 +103,7 @@ test('Teacher sees the applied day above the original and both weeks automatical
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });
 
-for (const [type,selected,counterpart] of [['Class','4A','G1'],['TG','G1','4A']]) {
+for (const [type,selected,counterpart] of [['Class','4A','G1'],['TG','4A · G1','4A']]) {
   test(type+' shows both weekly patterns, correct counterpart, and separate suspension',async ({page})=>{
     await week(page,'pattern');
     await page.getByRole('button',{name:type+' timetables'}).click();
@@ -146,7 +151,7 @@ test('Weekly PDF and Excel preserve separate parities, hidden fields, and the la
 });
 
 test('A baseline only class stays selectable. An admin can export all weeks in one read.',async({page})=>{
-  await week(page,'pattern');
+  await localTimetable(page);
   await page.evaluate(async()=>{
     const {timetable}=await import('./roster-timetable.js');
     const {panel}=await import('./suite-calendar-ui.js');
@@ -158,7 +163,7 @@ test('A baseline only class stays selectable. An admin can export all weeks in o
     window.reads=[];
     const ctx={user,data:{},teacherPattern:async (when,name,type)=>{
       window.reads.push({when,name,type});
-      if (type==='directory') return {names:{teacher:['Alex'],class:['2B'],tg:['Red']}};
+      if (type==='directory') return {names:{teacher:['Alex'],class:['2B'],tg:['2B · Red']}};
       const original=make('2B · Red','Original');
       original.lessons[0].periods='0,19';
       return {active:true,week:'single',days:[original]};
@@ -194,7 +199,7 @@ test('A baseline only class stays selectable. An admin can export all weeks in o
 });
 
 test('Class, TG and administrator exports distinguish available empty days from missing days',async({page})=>{
-  await week(page,'pattern');
+  await localTimetable(page);
   await page.evaluate(async()=>{
     const {timetable}=await import('./roster-timetable.js');
     const {panel}=await import('./suite-calendar-ui.js');
@@ -205,7 +210,7 @@ test('Class, TG and administrator exports distinguish available empty days from 
       lessons:[{teachers:['a'],subject:'Math',periods:'1',className:[4,11].includes(n)?'4A · Red':'5B · Green'}],
     }));
     const ctx={user,data:{},teacherPattern:async (date,name,type)=>{
-      if (type==='directory') return {names:{teacher:['Alex','Bailey'],class:['4A','5B'],tg:['Red','Green']}};
+      if (type==='directory') return {names:{teacher:['Alex','Bailey'],class:['4A','5B'],tg:['4A · Red','5B · Green']}};
       if (type==='all') return {week:'odd',days};
       return {week:'odd',days:days.map(day=>day.lessons[0].className==='4A · Red'?
         {...day,staff:[day.staff[0]]}:{...day,staff:[],lessons:[]})};
@@ -248,7 +253,7 @@ test('Class, TG and administrator exports distinguish available empty days from 
       }
     }
   }
-  for (const [type,name] of [['Class','4A'],['TG','Red']]) {
+  for (const [type,name] of [['Class','4A'],['TG','4A · Red']]) {
     await action(type+' timetables').click();
     await page.getByLabel(type,{exact:true}).fill(name);
     await expect(page.locator('.roster-weekly tbody tr:nth-child(2) td')).toHaveCount(34);
@@ -257,4 +262,98 @@ test('Class, TG and administrator exports distinguish available empty days from 
   await action('Export').click();
   await action('Show weekly exports').click();
   await checkExports('Bailey');
+  await checkExports('4A · Red',2);
+});
+
+test('Suspended changes survive hidden fields and ignore lesson order, class order and dated teacher aliases',async({page})=>{
+  await localTimetable(page);
+  await page.evaluate(async()=>{
+    const {timetable}=await import('./roster-timetable.js');
+    const {panel}=await import('./suite-calendar-ui.js');
+    const user={role:'admin',email:'demo@gsps.edu.sg'};
+    const date='2027-01-05';
+    function make(applied) {
+      const a=applied?'x':'a',b=applied?'y':'b';
+      const lesson=(periods,subject,fields={})=>({periods,subject,className:'4A · CL1',teachers:[a],venue:'Hall',...fields});
+      const same=[
+        lesson('2','Reading',{className:applied?'4A, 4B · CL1':'4B,4A · CL1',teachers:applied?[b,a]:[a,b]}),
+        lesson('2','Writing',{teachers:[b]}),
+      ];
+      return {date,week:'single',staff:[{id:a,name:'Alex'},{id:b,name:'Bert'}],lessons:[
+        lesson('1','Music',{venue:applied?'Field':'Hall'}),
+        ...(applied?same.reverse():same),
+        lesson('3','Science',{teachers:applied?[b]:[a]}),
+        lesson('4','Math',{suspended:applied}),
+        lesson('5',applied?'Reading':'Writing'),
+        lesson(applied?'6':'7','Art'),
+      ]};
+    }
+    const ctx={user,data:{},teacherPattern:async()=>({active:true,week:'single',days:[make(false)]})};
+    timetable({ui:panel(document.querySelector('main'),user.email),day:{...make(true),staplerDate:date},ctx});
+  });
+  const changed=()=>page.locator('.roster-weekly table').first().locator('.weekly-change')
+    .evaluateAll(nodes=>nodes.map(node=>node.parentElement.cellIndex-1));
+  for (const [type,name] of [['Class','4A'],['TG','P4 · CL1']]) {
+    await page.getByRole('button',{name:type+' timetables'}).click();
+    await page.getByLabel(type,{exact:true}).fill(name);
+    await expect.poll(changed).toEqual([1,3,4,5,6,7]);
+    for (const label of ['Venue','Teachers','Subject']) {
+      await page.getByLabel(label,{exact:true}).uncheck();
+      await expect.poll(changed).toEqual([1,3,4,5,6,7]);
+    }
+    await expect(page.locator('.roster-weekly tbody').first()).not.toContainText(/Field|Hall|Alex|Bert|Reading|Writing/);
+  }
+});
+
+test('A blank staff publication can show authorised weekly TGs while omitted dates remain unavailable',async({page})=>{
+  await localTimetable(page);
+  await page.evaluate(async()=>{
+    const {mount}=await import('./suite-roster.js');
+    const user={role:'user',email:'reader@gsps.edu.sg'};
+    const day={date:'2027-01-05',staff:[],lessons:[]};
+    const make=(date,week,cls)=>({date,week,staff:[{id:'t',name:'Alex'}],lessons:[
+      {subject:'Chinese',teachers:['t'],periods:'4',className:cls+' · CL1'},
+    ]});
+    window.reads=[];
+    const ctx={user,data:{},teacherPattern:async(date,name,type)=>{
+      window.reads.push([date,name,type]);
+      if (type==='directory') return {names:{teacher:['Alex'],class:['4A','4B'],tg:['P4 · CL1']}};
+      return {week:'odd',days:[{...day,week:'odd'},make('2027-01-04','odd','4A'),make('2027-01-11','even','4B')]};
+    }};
+    window.print=()=>{window.printed=document.querySelector('#rosterPrint').textContent;};
+    history.replaceState(null,'','?date='+day.date+'#timetable');
+    ctx.readTimetable=async date=>({day:date===day.date?day:null});
+    ctx.status=()=>{};
+    mount(document.querySelector('main'),ctx);
+  });
+  await page.getByRole('button',{name:'TG timetables'}).click();
+  await expect(page.locator('#nameOptions option')).toHaveCount(1);
+  await page.getByLabel('TG',{exact:true}).fill('P4 · CL1');
+  const sheets=page.locator('.roster-weekly table');
+  await expect(sheets).toHaveCount(2);
+  await expect(sheets.first()).toContainText('4A');
+  await expect(sheets.last()).toContainText('4B');
+  await expect(sheets.first().locator('tbody tr').nth(1)).not.toContainText('Unavailable');
+  await expect(sheets.last().locator('tbody tr').nth(1)).toContainText('Unavailable');
+  await expect(page.getByRole('button',{name:'Export Excel',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Save baseline PDF / Print'}).click();
+  expect(await page.evaluate(()=>window.printed)).toMatch(/P4 · CL1.*4A.*Unavailable.*P4 · CL1.*4B/s);
+  const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export baseline Excel'}).click()]);
+  const {default:ExcelJS}=await import('exceljs');
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await file.path());
+  for (const [week,cls] of [['Odd week','4A'],['Even week','4B']]) {
+    const sheet=book.getWorksheet(week);
+    expect(sheet.getCell('A3').text).toBe('P4 · CL1');
+    expect(sheet.getCell('H3').text).toContain(cls);
+    expect(sheet.getCell('D5').text).toBe('Unavailable');
+  }
+  await page.getByRole('button',{name:'Export',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Show weekly exports'})).toHaveCount(0);
+  await page.locator('input[type=date]').first().fill('2027-01-06');
+  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.locator('#nameSearch')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.reads)).toEqual([
+    ['2027-01-05',undefined,'directory'],['2027-01-05','P4 · CL1','tg'],
+  ]);
 });

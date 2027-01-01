@@ -133,3 +133,19 @@ test('System Health shows missing weekdays and skips closed or suspended dates w
   assert.match(label,/No active timetable.*Mon.*11 Jan 2027.*No later active timetable/);
   assert.doesNotMatch(label,/weekend/);
 });
+
+test('The officer sees the same draft window as the Worker including the final minute and evening rollover',async t=>{
+  const {draftStatus}=await import('../public/roster-draft-time.js');
+  const day={date,lessons:[{periods:'5'}]};
+  const when=hhmm=>Date.parse(date+'T'+hhmm+':00+08:00');
+  assert.match(draftStatus(day,when('05:44')),/05:45/);
+  assert.match(draftStatus(day,when('05:59')),/06:00/);
+  assert.match(draftStatus(day,when('06:15')),/06:29/);
+  assert.match(draftStatus(day,when('06:29')),/Final.*06:29/);
+  assert.match(draftStatus(day,when('06:30')),/ended/);
+  assert.match(draftStatus({...day,date:'2027-01-05'},when('16:01')),/16:30/);
+  assert.match(draftStatus({...day,date:'2027-01-05'},when('23:59')),/00:00/);
+  assert.match(draftStatus({...day,date:'2027-01-06'},when('16:01')),/2027-01-05.*16:00/);
+  assert.match(draftStatus({...day,schoolDay:false},when('05:44')),/closed/);
+  assert.match(draftStatus({...day,lessons:[{suspended:true}]},when('05:44')),/active lessons/);
+});

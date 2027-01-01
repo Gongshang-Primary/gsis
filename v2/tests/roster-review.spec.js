@@ -11,7 +11,7 @@ const opener=origin+'/v2/roster/?date='+first;
 const admin={email:'admin@gsps.edu.sg',role:'admin'};
 
 // Real page, API handlers and SQLite. No external resources or messages.
-async function harness(page,{dropPublication=false,dropCheck=false}={}) {
+async function harness(page,{dropPublication=false,dropCheck=false,shared=false}={}) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(q,...params){
     const rows=db.prepare(q).all(...params);
@@ -25,6 +25,13 @@ async function harness(page,{dropPublication=false,dropCheck=false}={}) {
   const day=emptyDay(first);
   day.staff=[{id:'teacher',name:'Example',group:'EO',quota:'5',available:'0-16'}];
   day.lessons=[{id:'one',teachers:['teacher'],periods:'2-3',subject:'Math',className:'2A'}];
+  if (shared) {
+    day.policy.sharedCoverSubjects=['Math'];
+    day.staff.push({...day.staff[0],id:'second',name:'Example Two'});
+    day.lessons[0].venue='Hall';
+    day.lessons.push({...day.lessons[0],id:'two',className:'2B',teachers:['second']});
+    day.absences=day.staff.map(p=>({id:p.id,staff:p.id,periods:'2-3'}));
+  }
   const days={[first]:day,[second]:{...day,date:second}};
   const absenceCalendar=[first,second].map(date=>({id:crypto.randomUUID(),date,periods:[2,3],
     email:'teacher@gsps.edu.sg',by:admin.email,at:'2098-01-01T00:00:00.000Z'}));
@@ -88,6 +95,7 @@ test('Dated Absences deep link confirms from one date, then loads the full edito
 });
 
 test('SMC lineup can save an isolated period before opening the full relief editor',async({page})=>{
+  await page.setViewportSize({width:320,height:640});
   const f=await harness(page);
   try {
     await page.goto(opener+'#smcDuty');
@@ -100,6 +108,11 @@ test('SMC lineup can save an isolated period before opening the full relief edit
     await page.getByRole('button',{name:'Duty change history'}).click();
     await expect(page.getByRole('dialog')).toContainText('Added SMC duty period');
     await expect(page.getByRole('dialog')).toContainText('Revision 1');
+    await page.getByRole('dialog').getByText('1 changed date').click();
+    await expect(page.getByRole('dialog')).toContainText('Before · No officers');
+    await expect(page.getByRole('dialog')).toContainText('After · officer@gsps.edu.sg');
+    await expect(page.getByRole('dialog')).toContainText(first);
+    expect(await page.getByRole('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
     await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
     expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save']);
     expect(Object.keys(f.traffic[2].body.data)).toEqual(['dutyPeriod']);
@@ -145,9 +158,9 @@ test('A late single date response cannot replace an editor opened while the date
   } finally { released.resolve(); f.close(); }
 });
 
-for (const dropCheck of [true,false])
-test('Interrupted quiet publication never publishes twice when the first check '+(dropCheck?'fails':'succeeds'),async({page})=>{
-  const f=await harness(page,{dropPublication:true,dropCheck});
+for (const dropCheck of [true,false]) for (const shared of [true,false])
+test('Interrupted '+(shared?'shared ':'')+'quiet publication never publishes twice when the first check '+(dropCheck?'fails':'succeeds'),async({page})=>{
+  const f=await harness(page,{dropPublication:true,dropCheck,shared});
   try {
     await page.goto(opener+'#assignRelief');
     await page.getByRole('button',{name:'Publish',exact:true}).click();
@@ -160,6 +173,7 @@ test('Interrupted quiet publication never publishes twice when the first check '
     expect(f.traffic.map(x=>x.action)).toEqual(['state','save','state',...(dropCheck?['state']:[])]);
     expect(f.read().archive).toHaveLength(1);
     expect(f.read().archive[0].noticeMode).toBe('quiet');
+    if (shared) expect(f.read().archive[0].sharedAbsences['one_2:shared']).toEqual(['second','teacher']);
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
 });

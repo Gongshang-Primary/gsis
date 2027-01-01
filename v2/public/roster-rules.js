@@ -1,6 +1,7 @@
 // Shared by the editor and the server. No user-provided labels become markup.
 import { el, button, modal } from './ui.js';
 import { classNames } from './roster-membership.js';
+import { periods as lessonPeriods } from './roster-periods.js';
 
 const periods = Array.from({ length: 17 }, (_, i) => i);
 const levels = [1, 2, 3, 4, 5, 6];
@@ -81,18 +82,32 @@ export function validateAbsenceType(types = [], input, starts, now = Date.now())
     ...(type.leaveSchoolEarly === true ? { leaveSchoolEarly:true } : {}) };
 }
 
+const recessBlock = values => picks(values, periods) &&
+  values.every((p,i)=>!i || p===values[i-1]+1);
+
+// A supplied level has either an ordered interval or an explicit None [].
+// An omitted level has no recorded timing. Older uploads omit this field.
+export function validateBaselineRecess(value) {
+  if (!fields(value,levels.map(String)) ||
+      !Object.values(value).every(v=>Array.isArray(v) && (!v.length || recessBlock(v))))
+    throw Error('Choose consecutive periods from P0 to P16 or None for each recess level.');
+  return value;
+}
+
 export function validateRecess(recess) {
   if (!fields(recess, ['baseName','activations']) || !named(recess.baseName,80) ||
     !Array.isArray(recess.activations) || recess.activations.length > 366)
     throw Error('Enter a group name and up to 366 recess plans.');
   const ids = new Set();
   for (const a of recess.activations) {
-    if (!fields(a, ['id','from','to','levels','periodsByLevel']) || !validId(a.id) ||
+    if (!fields(a, ['id','from','to','levels','periodsByLevel','followLevels']) || !validId(a.id) ||
       ids.has(a.id) || !date(a.from) || !date(a.to) || a.from > a.to)
       throw Error('Check the recess dates.');
     if (!picks(a.levels, levels) || !fields(a.periodsByLevel, a.levels.map(String)) ||
-      !a.levels.every(l => picks(a.periodsByLevel[l], periods)))
-      throw Error('Choose a level and at least one recess period per selected level.');
+      (Object.hasOwn(a,'followLevels') && !picks(a.followLevels,a.levels)) ||
+      !a.levels.every(l => a.followLevels?.includes(l)
+        ? !Object.hasOwn(a.periodsByLevel,l) : picks(a.periodsByLevel[l], periods)))
+      throw Error('Choose periods or follow the timetable for each selected level.');
     ids.add(a.id);
   }
   return recess;
@@ -100,15 +115,18 @@ export function validateRecess(recess) {
 
 // A form still exists when its lesson is suspended. A venue for a lesson
 // (for example a shared hall) does not establish a form classroom.
-const formKey = name => name.toLowerCase().replace(/[ _-]/g,'').replace(/^(?:primary|pri|p)(?=[1-6])/,'');
-function formClasses(day) {
+export const recessFormKey = name => name.normalize('NFKC').toLowerCase()
+  .replace(/[ ._'-]/g,'').replace(/^(?:primary|pri|p)(?=[1-6])/,'');
+// Return the canonical forms from the supplied roster, including explicit
+// empty classrooms. Each row contains name, key, level, suffix and venue.
+export function recessForms(day) {
   const forms = new Map();
   function add(name, explicit) {
-    const match = /^(?:(?:primary|pri|p)\s*)?([1-6])[ _-]*([a-z]+(?: [a-z]+)*)$/i.exec(name);
+    const match = /^(?:(?:primary|pri|p)\s*)?([1-6])[ ._-]*([a-z]+(?:[ '-][a-z]+)*)$/i.exec(name);
     if (!explicit && (!match || /\bTG\b/i.test(name))) return;
     const level = Number(explicit?.level || match?.[1]);
     if (!name || !levels.includes(level)) return;
-    const key = formKey(name), existing = forms.get(key);
+    const key = recessFormKey(name), existing = forms.get(key);
     if (existing && (existing.explicit || existing.name.length < name.length ||
         existing.name.length === name.length && existing.name <= name)) return;
     const suffix = explicit?.suffix?.trim() || match?.[2] ||
@@ -120,7 +138,7 @@ function formClasses(day) {
     if (lesson.groupOnly || lesson.tg || lesson.teachingGroup || lesson.recess || lesson.pit || lesson.mat) continue;
     for (const name of classNames(lesson)) add(name);
   }
-  return [...forms.values()].sort((a,b)=>a.key.localeCompare(b.key,'en'));
+  return [...forms.values()].map(({explicit,...form})=>form).sort((a,b)=>a.key.localeCompare(b.key,'en'));
 }
 
 // Old plans used the original prefix in the demand ID. Preserve each
@@ -130,7 +148,7 @@ function recessDecisions(day) {
   for (const id of [...(day.assignments || []).map(a=>a.demandId), ...(day.manualNoCover || [])]) {
     const match = /^recess:([a-z0-9]{1,60}):(\d+)$/.exec(id);
     if (!match) continue;
-    const key = 'recess:' + formKey(match[1]) + ':' + match[2];
+    const key = 'recess:' + recessFormKey(match[1]) + ':' + match[2];
     if (!saved.has(key)) saved.set(key,new Set());
     saved.get(key).add(id);
   }
@@ -150,31 +168,167 @@ export function guardRecessDecisions(day, prior) {
   }
 }
 
-export function recessSlots(recess, day) {
-  if (!recess?.activations?.length || !day || day.schoolDay === false || day.verified === false) return [];
-  const enabled = new Map();
-  for (const a of recess.activations) {
-    if (day.date < a.from || day.date > a.to) continue;
-    for (const l of a.levels)
-      enabled.set(l, new Set([...(enabled.get(l) || []), ...a.periodsByLevel[l]]));
-  }
-  if (!enabled.size) return [];
-  const slots = [], saved = recessDecisions(day);
-  for (const c of formClasses(day)) {
-    if (!enabled.has(c.level)) continue;
-    if (!/^[a-z0-9]{1,60}$/.test(c.key)) throw Error('Check the recess class name for ' + c.name + '.');
-    for (const period of [...enabled.get(c.level)].sort((a,b) => a-b)) {
-      const key = 'recess:' + c.key + ':' + period;
-      for (const id of saved.get(key) || [key])
-        slots.push({id, className:c.name, level:c.level, subject:'Recess', venue:c.venue,
-          period, group:recess.baseName + ' ' + c.suffix});
-    }
-  }
-  return slots;
-}
-
 const singaporeToday = () => new Date(Date.now()+28800000).toISOString().slice(0,10);
 const validStart = time => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+const startAt = (times,p) => times[p] ?? times['P'+p];
+
+// A move must preserve the number of minutes, even on a nonuniform timetable.
+// P16 is the final school period and lasts 30 minutes.
+function duration(ps, times, label, issues) {
+  let total = 0;
+  for (const p of ps) {
+    const start = startAt(times,p), end = startAt(times,p+1);
+    if (!validStart(start) || p<16 && !validStart(end)) {
+      issues.add(label+' P'+(!validStart(start) ? p : p+1)+' needs a start time. Check school timings.');
+      return;
+    }
+    const length = p===16 ? 30 : minutes(end)-minutes(start);
+    if (length<=0 || minutes(start)+length>1440) {
+      issues.add(label+' P'+p+' needs a valid end time. Check school timings.');
+      return;
+    }
+    total += length;
+  }
+  return total;
+}
+
+// An applied plan owns its default times. Never borrow a new baseline for
+// a missing marker, infer a period from a peer class or use an editor draft.
+function followedBreak(day, form, markers, times, issues) {
+  const applied = day.appliedRecess;
+  const marker = markers.get(form.key);
+  if (marker) {
+    const {periods:ps,defaultPeriods:original} = marker;
+    if (!recessBlock(ps) || !recessBlock(original) || ps.length!==original.length) {
+      issues.add(form.name+' has an invalid STAPLER break. Review its periods and original timing.');
+      return;
+    }
+    if (times) {
+      const current = duration(ps,times,form.name,issues);
+      const expected = duration(original,times,form.name,issues);
+      if (current && expected && current!==expected)
+        issues.add(form.name+' has changed recess duration. Check the moved break before applying.');
+    }
+    return {ps,source:'Applied STAPLER v'+applied.version};
+  }
+  const defaults = applied ? applied.defaults : day.baselineRecess;
+  const ps = defaults?.[form.level];
+  if (Array.isArray(ps) && !ps.length) return {ps,source:'No recess'};
+  if (!recessBlock(ps)) {
+    issues.add(form.name+' has no verified recess timing. Check the timetable or choose explicit periods.');
+    return;
+  }
+  if (times) duration(ps,times,form.name,issues);
+  return {ps,source:applied ? 'Plan default v'+applied.version : 'Baseline'};
+}
+
+// Use the same occupied classes when seeding STAPLER and checking a
+// supervision plan. A shared teaching group can involve several forms.
+export function recessTeachingSlots(lessons) {
+  const busy = new Set();
+  for (const lesson of lessons || []) {
+    if (lesson.recess || lesson.pit || lesson.suspended || lesson.mat) continue;
+    const names = classNames(lesson);
+    if (!names.length) continue;
+    const slots = lessonPeriods(lesson.periods,false);
+    for (const name of names) {
+      const key = recessFormKey(name);
+      for (const p of slots) busy.add(key+':'+p);
+    }
+  }
+  return busy;
+}
+
+function resolveRecess(recess, day, times) {
+  const slots = [], issues = new Set(), empty = {slots,issues:[],classes:[]};
+  if (!day || !recess?.activations?.length) return empty;
+  const active = recess.activations.filter(a=>a.from<=day.date && day.date<=a.to);
+  if (!active.length || day.schoolDay===false) return empty;
+  if (day.verified===false)
+    return {...empty,issues:times ? ['Verify the school calendar and dated timetable.'] : []};
+  const applied = day.appliedRecess;
+  const following = active.some(a=>a.followLevels?.length);
+  if (following && (day.staplerDate || applied) &&
+      (day.staplerDate!==day.date || !Number.isSafeInteger(applied?.version) || applied.version<1 ||
+       !Array.isArray(applied.forms) || !Array.isArray(applied.breaks)))
+    return {...empty,issues:['Applied STAPLER recess details are unavailable. Review this date or choose explicit periods.']};
+  const classes = applied ? recessForms({formClasses:applied.forms}) : recessForms(day);
+  const markers = new Map(), noRecess = new Set();
+  if (following && applied) {
+    if (classes.length!==applied.forms.length)
+      issues.add('Check for missing or duplicate form classes in the applied STAPLER plan.');
+    for (const marker of applied.breaks) {
+      if (typeof marker?.className!=='string' || !marker.className.trim()) {
+        issues.add('Check class names on the applied STAPLER breaks.');
+        continue;
+      }
+      const key = recessFormKey(marker.className);
+      if (markers.has(key)) issues.add(marker.className+' has multiple STAPLER breaks. Check class aliases.');
+      markers.set(key,marker);
+    }
+  }
+  let teaching;
+  if (following) {
+    try { teaching = recessTeachingSlots(day.lessons); }
+    catch { issues.add('Check the lesson periods before following the timetable.'); }
+  }
+  const saved = recessDecisions(day);
+  for (const level of levels) {
+    const plans = active.filter(a=>a.levels.includes(level));
+    if (!plans.length) continue;
+    const follow = plans.some(a=>a.followLevels?.includes(level));
+    const forms = classes.filter(c=>c.level===level);
+    const label = 'Primary '+level;
+    if ((times || follow) && !forms.length)
+      issues.add(label+' has no form classes. Check the timetable or remove this level.');
+    const fixed = new Set(plans.flatMap(a=>a.periodsByLevel[level] || []));
+    if (!fixed.size && !follow) issues.add(label+' needs a recess period.');
+    if (times) for (const p of fixed) if (!validStart(startAt(times,p)))
+      issues.add(label+' P'+p+' needs a start time. Configure timings or choose another period.');
+    for (const c of forms) {
+      if (!/^[a-z0-9]{1,60}$/.test(c.key)) {
+        issues.add('Check the recess class name for '+c.name+'.');
+        continue;
+      }
+      const timed = follow ? followedBreak(day,c,markers,times,issues) : null;
+      if (timed?.ps.length===0) noRecess.add(c.key);
+      const selected = new Set([...fixed,...(timed?.ps || [])]);
+      for (const period of [...selected].sort((a,b)=>a-b)) {
+        const key = 'recess:'+c.key+':'+period;
+        if (times && saved.get(key)?.size>1)
+          issues.add(c.name+' P'+period+' has multiple saved decisions. Review class aliases in Assign Relief.');
+        const sources = [];
+        if (fixed.has(period)) sources.push('Explicit periods');
+        if (timed?.ps.includes(period)) {
+          sources.push(timed.source);
+          if (teaching?.has(c.key+':'+period))
+            issues.add(c.name+' has a lesson during recess at P'+period+'. Check the lesson or move the break.');
+        }
+        for (const id of saved.get(key) || [key])
+          slots.push({id,className:c.name,level,subject:'Recess',venue:c.venue,period,
+            group:recess.baseName+' '+c.suffix,sources});
+      }
+    }
+  }
+  return {slots,issues:[...issues],classes,noRecess};
+}
+
+// Returns {slots,issues} for one date. Each slot includes class, level,
+// period, venue, display group and timing sources. Issues are blocking
+// messages. A caller must never apply a partial preview with issues.
+export function reviewRecessDay(recess,day,starts) {
+  const times = starts?.[day?.date] || starts || day?.periodStarts || {};
+  const {slots,issues} = resolveRecess(recess,day,times);
+  return {slots,issues};
+}
+
+// Saved schedules already passed the time checks at the write boundary.
+// A missing source must not silently shorten the operational duty list.
+export function recessSlots(recess,day) {
+  const {slots,issues} = resolveRecess(recess,day);
+  if (issues.length) throw Error(issues[0]);
+  return slots;
+}
 
 // The preview and save check the same dated timetables. A weekend with
 // an actual timetable is a school day unless explicitly marked closed.
@@ -204,28 +358,19 @@ function* recessRange(row, days, starts, today) {
       yield {date,note:'Weekend without a timetable. No duties.'};
       continue;
     }
-    if (!day && !setup) {
+    if (!day && (!setup || row.followLevels?.length)) {
       yield {date,issues:['No timetable. Save it or change the dates.']};
       continue;
     }
     count++;
-    const classes = day ? formClasses(day) : [], issues = [];
     const times = starts?.[date] || starts || day?.periodStarts || {};
-    const saved = day && recessDecisions(day);
-    for (const level of row.levels) {
-      const prefix = 'Primary ' + level;
-      if (day && !classes.some(c=>c.level===level))
-        issues.push(prefix + ' has no form classes. Check the timetable or remove this level.');
-      const selected = row.periodsByLevel[level];
-      if (!selected.length) issues.push(prefix + ' needs a recess period.');
-      for (const p of selected) {
-        if (!validStart(times[p] ?? times['P'+p]))
-          issues.push(prefix + ' P' + p + ' needs a start time. Configure timings or choose another period.');
-        for (const c of classes) if (c.level===level && saved.get('recess:'+c.key+':'+p)?.size > 1)
-          issues.push(c.name+' P'+p+' has multiple saved decisions. Review class aliases in Assign Relief.');
-      }
+    if (day) yield {date,...resolveRecess({activations:[row],baseName:''},day,times)};
+    else {
+      const issues = [];
+      for (const level of row.levels) for (const p of row.periodsByLevel[level])
+        if (!validStart(startAt(times,p))) issues.push('Primary '+level+' P'+p+' needs a start time.');
+      yield {date,issues,note:'Settings only. No timetables or duties yet.'};
     }
-    yield {date,classes,issues,...(setup ? {note:'Settings only. No timetables or duties yet.'} : {})};
     if (setup) return;
   }
   if (!count) yield {date:first,issues:['Select a range with a school day.']};
@@ -375,7 +520,9 @@ function reviewRecessEdit(row, next, days, published, save) {
     const retained = new Set(recessSlots(next,day).map(s=>s.id));
     const assigned = new Map((day.assignments || []).map(a=>[a.demandId,a.staffId]));
     const visible = new Map((published[date] || []).map(r=>[r.id,r]));
-    for (const slot of recessSlots({...next,activations:[row]},day)) {
+    const prior = resolveRecess({...next,activations:[row]},day);
+    for (const issue of prior.issues) list.append(el('li',date+' · Previous plan · '+issue,'ops-warning'));
+    for (const slot of prior.slots) {
       const kept = retained.has(slot.id), staff = assigned.get(slot.id);
       const skipped = day.manualNoCover?.includes(slot.id);
       const supervisor = day.staff?.find(p=>p.id===staff)?.name;
@@ -393,6 +540,11 @@ function reviewRecessEdit(row, next, days, published, save) {
   if (blocked) dialog.error.textContent = 'Clear the affected assignments or No relief decisions before changing this plan.';
   else dialog.submit(removing ? 'Deactivate' : 'Save changes', save);
   dialog.show();
+}
+
+function periodLabel(row,level) {
+  if (row.followLevels?.includes(level)) return 'Follow timetable';
+  return row.periodsByLevel[level].map(p=>'P'+p).join(', ') || 'Select periods';
 }
 
 function recessEditor(host, recess, day, starts, submit, days, published) {
@@ -426,7 +578,8 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
     const end = control(range,'To','date',row.to,v => { row.to = v; show(); });
     end.min = row.from;
     const fields = el('fieldset');
-    fields.append(el('legend','Levels and recess periods'));
+    fields.append(el('legend','Levels and recess periods'),
+      el('p','Follow timetable uses each class’s break in the applied STAPLER plan or the baseline for that day. Selected periods stay fixed when breaks move.', 'hint'));
     const preview = el('div', null, 'ops-recess-groups');
     preview.setAttribute('aria-live','polite');
     showPreview = show;
@@ -443,11 +596,18 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
         for (const level of row.levels) {
           const classes = entry.classes?.filter(c=>c.level===level);
           if (!classes?.length) continue;
-          const periods = row.periodsByLevel[level];
-          card.append(el('strong','Primary '+level+' · '+classes.length * periods.length+' duties'));
-          for (const c of classes)
-            card.append(el('span',[c.name,recess.baseName.trim()+' '+c.suffix,
-              c.venue || 'Venue unconfirmed'].join(' · ')));
+          const duties = entry.slots.filter(s=>s.level===level);
+          const times = starts?.[entry.date] || starts || days[entry.date]?.periodStarts || {};
+          const count = entry.issues.length ? 'Check timetable' : duties.length+(duties.length===1?' duty':' duties');
+          card.append(el('strong','Primary '+level+' · '+count));
+          for (const c of classes) {
+            const slots = duties.filter(s=>s.className===c.name);
+            const details = [c.name,recess.baseName.trim()+' '+c.suffix,c.venue || 'Venue unconfirmed'];
+            if (slots.length) details.push(slots[0].sources.join(', '),
+              slots.map(s=>'P'+s.period+' '+(startAt(times,s.period) || '')).join(', '));
+            else if (entry.noRecess.has(c.key)) details.push('No recess');
+            card.append(el('span',details.join(' · ')));
+          }
         }
         preview.append(card);
       }
@@ -456,32 +616,38 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
       const line = el('div',null,'ops-recess-level');
       const holder = el('div');
       const previewTimes = el('span');
-      const times = () => {
-        previewTimes.textContent = row.levels.includes(l)
-          ? row.periodsByLevel[l].map(p => 'P'+p).join(', ') || 'Select periods'
-          : '';
-      };
-      const toggle = on => {
-        if (on) {
-          row.levels = levels.filter(n => n === l || row.levels.includes(n));
-          row.periodsByLevel[l] ??= [];
-          holder.replaceChildren(periodGrid(starts,row.periodsByLevel[l],v => {
-            row.periodsByLevel[l] = v;
-            times();
+      const choice = el('div',null,'ops-recess-level');
+      const grid = el('div');
+      let fixed = row.periodsByLevel[l] || [];
+      const follow = control(choice,'Follow timetable for P'+l,'checkbox',
+        row.followLevels?.includes(l) || false,()=>refresh());
+      holder.append(choice,grid);
+      function refresh() {
+        const selected = row.levels.includes(l);
+        holder.hidden = !selected;
+        const followed = row.levels.filter(level=>level===l ? follow.checked : row.followLevels?.includes(level));
+        if (followed.length) row.followLevels = followed;
+        else delete row.followLevels;
+        grid.replaceChildren();
+        if (selected && !follow.checked) {
+          row.periodsByLevel[l] = fixed;
+          grid.append(periodGrid(starts,fixed,v=>{
+            row.periodsByLevel[l] = fixed = v;
+            previewTimes.textContent = periodLabel(row,l);
             show();
           }));
-        } else {
-          row.levels = row.levels.filter(n => n !== l);
-          delete row.periodsByLevel[l];
-          holder.replaceChildren();
-        }
-        times();
+        } else delete row.periodsByLevel[l];
+        previewTimes.textContent = selected ? periodLabel(row,l) : '';
         show();
-      };
-      control(line,'Primary '+l, 'checkbox', row.levels.includes(l), toggle);
+      }
+      control(line,'Primary '+l, 'checkbox', row.levels.includes(l), on=>{
+        row.levels = levels.filter(n=>n===l ? on : row.levels.includes(n));
+        refresh();
+      });
       line.append(previewTimes);
       fields.append(line,holder);
-      if (row.levels.includes(l)) toggle(true);
+      holder.hidden = !row.levels.includes(l);
+      if (!holder.hidden) refresh();
     }
     const actions = el('div',null,'ops-actions');
     actions.append(button(existing ? 'Save changes' : 'Activate', () => persist(existing
@@ -494,7 +660,7 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
   if (!recess.activations.length) list.append(el('p','No recess plans yet.', 'hint'));
   for (const row of recess.activations) {
     const panel = el('div', null, 'ops-toolbar');
-    const labels = row.levels.map(l => 'Primary '+ l + ' · ' + row.periodsByLevel[l].map(p=>'P'+p).join(', '));
+    const labels = row.levels.map(l => 'Primary '+l+' · '+periodLabel(row,l));
     panel.append(el('strong', row.from === row.to ? row.from : row.from+' to '+row.to),
       el('span', labels.join(' / ')),
       button('Edit', () => { edit(row); draft.querySelector('input').focus(); }),

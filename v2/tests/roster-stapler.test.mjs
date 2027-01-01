@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { display, emptyDay } from '../public/suite-roster-policy.js';
+import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
 import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { setupOptions } from '../server/wa-settings.mjs';
@@ -1007,4 +1007,153 @@ test('Workbook review receives just the imported week for the selected date, inc
   assert.ok(!('sources' in plan));
   assert.equal(f.call(officer,'read').parity,'even');
   assert.ok(!('parity' in f.call(author,'read')));
+});
+
+test('Manager reviews and restores native guests and times with the cards in one reversible revision',t=>{
+  const f=fixture(t), start=f.acquire(), auth=command(start);
+  const guest={id:'guest_'+crypto.randomUUID(),name:'Drama teacher'};
+  const starts=Array.from({length:17},(_,p)=>String(8+Math.floor(p/2)).padStart(2,'0')+':'+(p%2?'30':'00'));
+  const classImport={customClasses:['Stage'],emptyClasses:[],guests:[guest],starts};
+  const lessons=[{...start.lessons[0],className:'Stage',teachers:[guest.id]}];
+  const props={...auth,lessons,classImport};
+  const preview=f.call(officer,'validate',props);
+  assert.equal(preview.previewSetup.staffChanged,true);
+  assert.equal(preview.previewSetup.timesChanged,true);
+  assert.deepEqual(preview.previewSetup.staff,[...start.staff,{...guest,guest:true}]);
+  assert.deepEqual(preview.previewSetup.starts,starts);
+  assert.match(preview.blocked,/Custom times/);
+  assert.equal(preview.version,0);
+  assert.deepEqual(f.call(officer).staff,start.staff);
+  assert.equal(f.call(officer).starts,undefined);
+  const saved=f.call(officer,'save',props);
+  assert.equal(saved.version,1);
+  assert.deepEqual(saved.staff,preview.previewSetup.staff);
+  assert.deepEqual(saved.lessons,lessons);
+  assert.deepEqual(f.call(officer).starts,starts);
+  assert.throws(()=>f.call(officer,'save',props),conflict);
+  const standard=f.call(officer,'configure',{...command(saved,start.token),starts:null});
+  assert.match(standard.blocked,/Link custom teachers/);
+  const confirmed=f.call(officer,'confirm',command(standard,start.token));
+  assert.throws(()=>f.activate(officer,command(confirmed,start.token)),/Link custom teachers/);
+  const restored=f.call(officer,'revert',{...command(confirmed,start.token),targetVersion:0});
+  assert.deepEqual(restored.staff,start.staff);
+  assert.equal(restored.starts,undefined);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Native setup cannot replace staff, link visitors, import private data or bypass sponsorship',t=>{
+  const f=fixture(t), start=f.acquire(), guest={id:'guest_'+crypto.randomUUID(),name:'New staff'};
+  const base={customClasses:[],emptyClasses:[],guests:[guest]};
+  for (const invalid of [{staff:[guest]},{members:[]},{confirmed:true},{starts:null},{starts:['12:30']},
+      {guests:[{...guest,email:'other@gsps.edu.sg'}]},{guests:[{...guest,link:true}]},
+      {guests:[{...guest,id:start.staff[0].id}]},{guests:[guest,{...guest,name:'Other'}]},
+      {guests:[{...guest,name:'  FIRST  '}]},{guests:[guest,{...guest,id:'guest_'+crypto.randomUUID()}]}]) {
+    assert.throws(()=>f.call(officer,'save',{...command(start),classImport:{...base,...invalid},lessons:start.lessons}),{status:400});
+  }
+  assert.equal(f.call(officer).version,0);
+  const request=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id:request.id,decision:'approve'});
+  f.call(officer,'release',command(start));
+  const editor=f.acquire(author);
+  for (const action of ['validate','save']) assert.throws(()=>f.call(author,action,
+    {...command(editor),classImport:base,lessons:start.lessons}),denied);
+  assert.deepEqual(f.call(officer).staff,start.staff);
+});
+
+function followRecess(f) {
+  const day=f.data.days[date];
+  day.recess={baseName:'Break',activations:[{id:'follow',from:date,to:date,
+    levels:[4],periodsByLevel:{},followLevels:[4]}]};
+  day.formClasses=[{name:'4A',level:4,venue:'Room A',suffix:'Apple'},{name:'4B',level:4}];
+  day.baselineRecess={4:[6]};
+  writeRoster(f.sql,f.data);
+  return day;
+}
+const breakCard=(name,period)=>({id:'break_'+name,className:name,recess:true,periods:String(period),
+  defaultPeriods:'6',teachers:[],subject:'Recess',suspended:false,venue:'Private planning label'});
+const duties=day=>schedule(day).demands.filter(d=>d.recessGroup)
+  .map(d=>[d.classId,d.period,d.venueId,d.recessGroup]);
+
+test('Only Apply changes dated recess duties. A new version restores defaults and keeps explicit rules',t=>{
+  const f=fixture(t), day=followRecess(f);
+  day.recess.activations.push({id:'extra',from:date,to:date,levels:[4],periodsByLevel:{4:[8]}});
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(), token=start.token;
+  const lessons=[...start.lessons.filter(r=>!r.recess),breakCard('4A',8)];
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  const ready=f.call(officer,'confirm',command(saved,token));
+  assert.deepEqual(duties(readRoster(f.sql).days[date]),duties(day));
+  assert.equal(ready.recessReview.before.length,4);
+  assert.equal(ready.recessReview.after.length,3);
+  assert.equal(ready.recessReview.after[0].sources.length,2);
+  const a=f.activate(officer,command(ready,token));
+  assert.deepEqual(duties(a.days[date]),[['4B',6,'','Break B'],['4A',8,'Room A','Break Apple'],['4B',8,'','Break B']]);
+  const applied=a.days[date].appliedRecess;
+  assert.equal(applied.version,ready.version);
+  assert.doesNotMatch(JSON.stringify(applied),/Private|teacher|break_4A|medical|@|note/);
+  assert.deepEqual(readRoster(f.sql).days[date].appliedRecess,applied);
+  const again=f.acquire(officer,ready.version,2);
+  const clean=f.call(officer,'save',{...command(again),lessons:lessons.filter(l=>!l.recess)},now,2);
+  const reset=f.call(officer,'confirm',command(clean,again.token),now,2);
+  assert.deepEqual(duties(readRoster(f.sql).days[date]),duties(a.days[date]));
+  const b=f.activate(officer,command(reset,again.token),a,2);
+  assert.deepEqual(duties(b.days[date]),duties(day));
+  assert.equal(b.days[date].appliedRecess.version,reset.version);
+  assert.deepEqual(b.days[date].appliedRecess.breaks,[]);
+});
+
+test('Missing break information stops the entire application and keeps the lease',t=>{
+  const f=fixture(t), day=followRecess(f);
+  delete day.baselineRecess;
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(),token=start.token;
+  const saved=f.call(officer,'save',{...command(start),lessons:[...start.lessons,breakCard('4A',8)]});
+  const ready=f.call(officer,'confirm',command(saved,token));
+  assert.match(ready.blocked,/4B.*timing/);
+  assert.throws(()=>f.activate(officer,command(ready,token)),{status:409,message:/4B.*timing/});
+  assert.equal(f.call(officer).lock.owner,officer.email);
+  assert.equal(f.call(officer).appliedVersion,null);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+  const fixed=f.call(officer,'save',{...command(ready,token),lessons:[...ready.lessons,breakCard('4B',6)]});
+  const complete=f.call(officer,'confirm',command(fixed,token));
+  const result=f.activate(officer,command(complete,token));
+  assert.equal(duties(result.days[date]).length,2);
+});
+
+test('Ordinary saves cannot add or amend the applied break evidence or the verified baseline',t=>{
+  const f=fixture(t);
+  const day=followRecess(f);
+  for (const patch of [{appliedRecess:{version:5}},{formClasses:[]},{baselineRecess:{4:[3]}}])
+    assert.throws(()=>guardStapler(f.sql,f.data,{days:{[date]:{...day,...patch}}}),conflict);
+  const result=f.activate(officer,confirm(f));
+  const after=result.days[date];
+  assert.throws(()=>guardStapler(f.sql,result,{days:{[date]:{...after,appliedRecess:undefined}}}),conflict);
+  assert.deepEqual(duties(day),duties(after));
+});
+
+test('Starting from lessons seeds only evidenced recesses and never parks a real lesson automatically',t=>{
+  const f=fixture(t), day=followRecess(f);
+  day.formClasses.push({name:'4C',level:4});
+  day.lessons.push({...day.lessons[0],id:'busy',periods:'6',className:'P4C'});
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  assert.deepEqual(start.lessons.filter(l=>l.recess).map(l=>[l.className,l.periods,l.defaultPeriods]),
+    [['4A','6','6'],['4B','6','6']]);
+  assert.ok(start.lessons.some(l=>l.id==='busy' && !l.pit));
+  assert.match(start.blocked,/4C.*P6/);
+  assert.deepEqual(readRoster(f.sql).days[date],day);
+  const cards=[...start.lessons,breakCard('4C',8),breakCard('4Z',9)];
+  const saved=f.call(officer,'save',{...command(start),lessons:cards});
+  const ready=f.call(officer,'confirm',command(saved,start.token));
+  const result=f.activate(officer,command(ready,start.token));
+  assert.deepEqual(duties(result.days[date]).map(d=>d.slice(0,2)),[['4A',6],['4B',6],['4C',8]]);
+  assert.ok(!result.days[date].appliedRecess.forms.some(f=>f.name==='4Z'));
+  assert.deepEqual(originalGrid(f.sql,date).lessons,start.lessons.filter(l=>!l.recess));
+});
+
+test('Two aliases for the same class cannot carry competing break markers',t=>{
+  const f=fixture(t), start=f.acquire();
+  assert.throws(()=>f.call(officer,'save',{...command(start),lessons:[
+    ...start.lessons,breakCard('4A',5),breakCard('P4A',7),
+  ]}),/recess/i);
 });

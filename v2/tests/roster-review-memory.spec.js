@@ -57,13 +57,15 @@ test('a changed lesson warns on a visited date and never inherits the old note',
   await expect(page.getByLabel(/Instructions for P1/)).toHaveValue('');
   const submit=page.getByRole('button',{name:'Submit absence'});
   const prompts=[];
-  page.on('dialog',async dialog=>{prompts.push(dialog.message());await dialog.dismiss();});
+  page.once('dialog',async dialog=>{prompts.push(dialog.message());await dialog.dismiss();});
   await submit.click();
   expect(prompts).toEqual([expect.stringContaining('no matching lesson')]);
   expect(await page.evaluate(()=>window.receipt)).toBeUndefined();
+  page.on('dialog',async dialog=>{prompts.push(dialog.message());await dialog.accept();});
   await page.getByRole('button',{name:'No relief instructions'}).click();
   await submit.click();
-  expect(prompts).toHaveLength(1);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain('all selected teachers and dates');
   expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2,3]});
 });
 
@@ -91,6 +93,8 @@ test('instruction opt out retains private drafts, including general notes, witho
   const general=page.getByLabel('General note for this absence');
   await text.fill('Keep this note');
   await general.fill('Everyone');
+  const prompts=[];
+  page.on('dialog',async dialog=>{prompts.push(dialog.message());await dialog.accept();});
   const skip=page.getByRole('button',{name:'No relief instructions'});
   await skip.click();
   await expect(text).toHaveValue('Keep this note');
@@ -99,7 +103,9 @@ test('instruction opt out retains private drafts, including general notes, witho
   await skip.click();
   await expect(text).toBeEditable();
   await expect(general).toHaveValue('Everyone');
+  expect(prompts).toHaveLength(1);
   await skip.click();
+  expect(prompts).toHaveLength(2);
   await page.getByRole('button',{name:'Submit absence'}).click();
   expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2]});
 });
@@ -174,4 +180,49 @@ test('one colleague cannot cover simultaneous periods for two teachers in a repo
   await expect(page.getByRole('button',{name:'Cover by Tim · P1'})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Combine with Pat · P1'})).toBeVisible();
   expect(await page.evaluate(()=>window.receipt)).toBeUndefined();
+});
+
+for (const label of ['Instructions for P1 to P2','Note for this teacher and date','General note for this absence'])
+test('confirm omission of '+label+' across teachers and dates and restore the draft',async({page})=>{
+  await openReview(page);
+  const text=page.getByLabel(label);
+  await text.fill('Keep my draft');
+  await page.getByLabel('Absent teacher').selectOption({label:'Ben'});
+  await page.getByLabel('Absence date').selectOption('2027-01-05');
+  const skip=page.getByRole('button',{name:'No relief instructions'});
+  const prompts=[];
+  page.on('dialog',async d=>{
+    prompts.push(d.message());
+    if(prompts.length===1) await d.dismiss();
+    else await d.accept();
+  });
+  await skip.click();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('all selected teachers and dates');
+  expect(prompts[0]).not.toContain('Keep my draft');
+  await expect(skip).toHaveAttribute('aria-pressed','false');
+  await expect(text).toBeEditable();
+  await skip.click();
+  await expect(text).not.toBeEditable();
+  await skip.click();
+  expect(prompts).toHaveLength(2);
+  await page.getByLabel('Absent teacher').selectOption({label:'Amy'});
+  await page.getByLabel('Absence date').selectOption('2027-01-04');
+  await expect(text).toHaveValue('Keep my draft');
+  expect(await page.evaluate(()=>window.receipt)).toBeUndefined();
+});
+
+test('empty, whitespace, deselected periods and removed teachers do not trigger omission prompts',async({page})=>{
+  await openReview(page);
+  await page.getByLabel('Instructions for P1 to P2').fill('Unselected');
+  await page.getByLabel('Absent teacher').selectOption({label:'Ben'});
+  await page.getByLabel('Note for this teacher and date').fill('Removed');
+  await page.evaluate(()=>{window.singleDay=true;window.justAmy=true;return window.reopen([3]);});
+  await page.getByLabel('General note for this absence').fill('   ');
+  const prompts=[];
+  page.on('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
+  await page.getByRole('button',{name:'No relief instructions'}).click();
+  await page.getByRole('button',{name:'Submit absence'}).click();
+  expect(prompts).toEqual([]);
+  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[3]});
 });

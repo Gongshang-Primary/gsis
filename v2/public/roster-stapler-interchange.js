@@ -1,3 +1,4 @@
+import {inspectNativeSetup,nativeScope,reviewNativeSetup} from './stapler-native-setup.js';
 import {readClassicWorkbook,mergeWorkbook} from './stapler-workbook.js';
 import {validClasses} from './stapler-classes.js';
 import {classNames} from './roster-membership.js';
@@ -167,7 +168,7 @@ export function interchange(tools,options) {
   tools.append(button('Import JSON',()=>{
     const d=dialog('Import JSON');
     d.add(el('p','Choose a Classic 4.3 plan, V2 offline backup, native STAPLER plan or recovery file for '+date+'. The file stays on this device. Review lesson cards, Card Pit, suspension markers, recess and any relief decisions. Staff are matched by unique timetable or full name.'),
-      el('p','Roster keeps its staff list and period settings. The original baseline, card history, workload rules, catalogues, approval and pending requests stay in the file.'));
+      el('p','Only a plan manager can restore compatible native setup. Existing staff links, school settings, the uploaded baseline and access stay unchanged. File approvals, pending actions, private notes and absence records stay in the file.'));
     const input=d.field('Recovery JSON','','file');
     input.accept='.json,application/json';
     input.required=true;
@@ -207,19 +208,25 @@ export function interchange(tools,options) {
           finally { progress.remove(); }
           if (pending!==ticket || !input.isConnected) return;
         }
-        function review(separateCards) {
+        const setup=classic ? null : inspectNativeSetup(payload,options);
+        function review(mode,separateCards=false) {
           if (pending!==ticket || !input.isConnected) return;
+          result=null;
+          agree.checked=false;
+          agree.disabled=submit.disabled=true;
           preview.replaceChildren();
           d.error.textContent='';
+          if (!reviewNativeSetup(preview,setup,options,mode,separateCards,render)) return;
+          const source=nativeScope(setup,options,mode);
           const restore=classic ? restoreClassic : restorePlan;
-          const candidate=restore(payload,{...options,workbook,separateCards});
+          const candidate=restore(payload,{...source,workbook,separateCards});
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
           const incomingNames=new Set(candidate.lessons.flatMap(classNames));
           if (!candidate.lessons.length) {
             candidate.lessons=lessons;
             preview.append(el('p','This file contains only class names. Your existing lessons will stay in the draft.','ops-warning'));
           }
-          let classImport;
+          let classImport=source.classImport;
           if (candidate.customClasses || candidate.emptyClasses || options.customClasses?.length || options.emptyClasses?.length) {
             const current={customClasses:options.customClasses || [],emptyClasses:options.emptyClasses || []};
             if (payload.format!=='gsis-stapler/2' && current.customClasses.some(name=>
@@ -236,11 +243,12 @@ export function interchange(tools,options) {
               el('p','Additional class rows · '+(emptyClasses.join(', ') || 'None')));
             if (changed) {
               if (!options.canConfigure) throw Error('Only a plan manager can import a changed class list.');
-              classImport={customClasses,emptyClasses};
+              classImport={...classImport,customClasses,emptyClasses};
               preview.append(el('p','Saving this draft also adds the new class names to this plan.','ops-warning'));
             }
           }
-          const names=new Map(options.staff.map(p=>[p.id,p.name]));
+          if (mode==='setup') preview.append(el('p','Saving adds the reviewed setup to this plan. The import remains a draft until you preview and save.','ops-warning'));
+          const names=new Map(source.staff.map(p=>[p.id,p.name]));
           const incoming=el('section');
           let previous=[];
           const selection=workbook && reviewWorkbook(preview,workbook,candidate,options,()=>update(previous));
@@ -255,7 +263,7 @@ export function interchange(tools,options) {
             try {
               const scope=selection ? selection() : 'replace';
               if (!scope) return;
-              let rows=resolveRelief(candidate,choices,options.staff);
+              let rows=resolveRelief(candidate,choices,source.staff);
               if (scope==='keep') rows=mergeWorkbook(lessons,rows,candidate.represented,classImport || options);
               const pit=rows.filter(r=>r.pit).length, suspended=rows.filter(r=>r.suspended && !r.pit).length;
               incoming.append(el('p','Current draft · '+lessons.length+' cards. Incoming · '+rows.length+
@@ -277,15 +285,15 @@ export function interchange(tools,options) {
           else update([]);
           preview.append(incoming);
         }
-        try { review(false); }
-        catch (error) {
-          if (error.code!=='CHANGED_CARDS') throw error;
-          preview.append(el('p',error.message+' This discards the old grouping and suspension flags.','ops-warning'),
-            button('Review as separate cards',()=>{
-              try { review(true); }
-              catch (error) { d.error.textContent=error.message; }
-            }));
+        function render(mode,separateCards=false) {
+          try { review(mode,separateCards); }
+          catch (error) {
+            if (error.code!=='CHANGED_CARDS' || separateCards) { d.error.textContent=error.message; return; }
+            preview.append(el('p',error.message+' This discards the old grouping and suspension flags.','ops-warning'),
+              button('Review as separate cards',()=>render(mode,true)));
+          }
         }
+        render('');
       } catch(error) {
         if (pending===ticket) d.error.textContent=error instanceof SyntaxError ?
           'This file does not contain valid JSON.' : error.message;

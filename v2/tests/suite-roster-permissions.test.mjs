@@ -185,7 +185,8 @@ test('On duty editor can allocate and publish while previous private evidence re
   assert.throws(() => apply(projected, { ...base, onDuty: {} }, smc));
 });
 
-test('Admin alone edits R and layer policy. Power schedules individuals. Any scheduled account works only its date.', () => {
+test('Admin alone edits R and layer policy. Power schedules individuals. Any scheduled account works only its date.', t => {
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-03T15:00:00+08:00')});
   const policy = emptyDay(date).policy;
   policy.layers[0].maxTotal = 10;
   const quotaSettings = { maximum: 10 };

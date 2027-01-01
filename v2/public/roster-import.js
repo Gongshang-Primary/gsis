@@ -1,6 +1,8 @@
+import { recessForms, recessFormKey, validateBaselineRecess } from './roster-rules.js';
 import { validMembership } from './roster-membership.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
+import { baselineEditor } from './roster-baseline-forms.js';
 import { ascGuide } from './roster-asc-guide.js';
 import { openingCap, rosterGroup } from './roster-quota.js';
 import { emptyDay, groups, requireThat, schedule } from './suite-roster-policy.js';
@@ -18,10 +20,54 @@ const weekday = date => {
 };
 const key = name => name.trim().toLowerCase();
 
+// Only the aSc class field can supply form identity. Keep the complete
+// source catalogue even if this upload selects one weekday or one parity.
+export function baselineForms(model) {
+  const names=new Set();
+  const weeks=model.layoutMode==='single-week' ? [model.single] : [model.odd,model.even];
+  for (const week of weeks) for (const {cells} of week.blocks) for (const cell of cells)
+    for (const text of (cell[1] || '').split(/[\n,;\/]+/)) {
+      const name=text.trim();
+      if (name && name.length<=120 && !name.includes(' · ')) names.add(name);
+    }
+  return recessForms({lessons:[...names].map(className=>({className}))})
+    .filter(row=>row.key.length<=60)
+    .map(({name,level,suffix})=>({name,level,suffix}));
+}
+
+// This metadata is independent of the current supervisor rules. No times
+// or classes are inferred for old imports without a saved catalogue.
+const setupKeys=['baselineRecess','formClasses'];
+const plain=s=>typeof s==='string' && s===s.trim() && s.length<=120 && !/[\x00-\x1f\x7f]/.test(s);
+function baselineSetup(input) {
+  const result={};
+  if (Object.hasOwn(input,'baselineRecess')) {
+    const times=validateBaselineRecess(input.baselineRecess);
+    if (Object.keys(times).length) result.baselineRecess=structuredClone(times);
+  }
+  if (Object.hasOwn(input,'formClasses')) {
+    const rows=input.formClasses;
+    requireThat(Array.isArray(rows) && rows.length<=500,'Check the timetable form classes.');
+    const keys=new Set();
+    for (const row of rows) {
+      requireThat(fields(row,['name','level','venue','suffix']) && plain(row.name) &&
+        (row.venue===undefined || plain(row.venue)) && (row.suffix===undefined || plain(row.suffix)),
+        'Check the form class name, suffix and classroom.');
+      const key=recessFormKey(row.name);
+      const [form]=recessForms({lessons:[{className:row.name}]});
+      requireThat(form && form.key===key && key.length<=60 && form.level===row.level && !keys.has(key),
+        'Use distinct form class names with matching levels.');
+      keys.add(key);
+    }
+    result.formClasses=structuredClone(rows);
+  }
+  return result;
+}
+
 // Server and preview use the same command. Rebuild staff on the server using
 // the latest published Deploy IDs, never a name or a quota supplied by a file.
 export function buildBaseline(input, deployStaff, policy, recess) {
-  requireThat(fields(input, ['date','week','staffIds','lessons']), 'Check the timetable import.');
+  requireThat(fields(input, ['date','week','staffIds','lessons',...setupKeys]), 'Check the timetable import.');
   const { date, week, staffIds, lessons } = input;
   weekday(date);
   requireThat(['single','odd','even'].includes(week), 'Choose the timetable week.');
@@ -29,7 +75,7 @@ export function buildBaseline(input, deployStaff, policy, recess) {
     new Set(staffIds).size === staffIds.length, 'Link each teacher to a different Deploy record.');
   requireThat(Array.isArray(lessons) && lessons.length && lessons.length <= 5000,
     'Import 1 to 5000 lessons for the chosen day.');
-  const roster = emptyDay(date);
+  const roster = {...emptyDay(date),...baselineSetup(input)};
   if (policy) roster.policy = structuredClone(policy);
   if (recess) roster.recess = structuredClone(recess);
   const published = new Map();
@@ -162,11 +208,12 @@ export function baselineDates(date, through, week, weeks = 12, weekParity = {}) 
   return result;
 }
 
-export function baselineRangeCommand(selection, staffIds) {
+export function baselineRangeCommand(selection, staffIds, setup = {}) {
+  const metadata=baselineSetup(setup);
   const included = selection.filter(day => day.skip !== true);
   requireThat(included.length, 'Choose at least one weekday.');
   const commands = included.map(({date,week,rows}) => baselineCommand(date,week,staffIds,rows));
-  if (selection.length === 1) return commands[0];
+  if (selection.length === 1) return {...commands[0],...metadata};
   // Preserve the original calendar span, even when the entire first week closes.
   const {date, week} = selection[0];
   const skipped = selection.filter(day => day.skip === true).map(day => day.date);
@@ -175,7 +222,7 @@ export function baselineRangeCommand(selection, staffIds) {
   for (const [i,day] of selection.entries()) {
     if (base[i]?.week !== day.week) weekParity[advance(day.date,-weekday(day.date))] = day.week;
   }
-  return { date, through:selection.at(-1).date, week, staffIds:[...staffIds],
+  return { date, through:selection.at(-1).date, week, staffIds:[...staffIds],...metadata,
     ...(skipped.length ? {skipped} : {}),
     ...(Object.keys(weekParity).length ? {weekParity} : {}),
     days:commands.map(({date,week,lessons}) => ({date,week,lessons})) };
@@ -186,7 +233,7 @@ export function buildBaselines(input, deployStaff, previous = {}) {
   const { date, through, week, staffIds } = input || {};
   let commands = [input];
   if (input && Object.hasOwn(input,'days')) {
-    requireThat(fields(input,['date','through','week','staffIds','days','skipped','weekParity']) && Array.isArray(input.days),
+    requireThat(fields(input,['date','through','week','staffIds','days','skipped','weekParity',...setupKeys]) && Array.isArray(input.days),
       'Check the timetable range.');
     const span = baselineDates(date,through,week,12,input.weekParity);
     requireThat(span[0].week === week, 'Check the first timetable week.');
@@ -202,11 +249,13 @@ export function buildBaselines(input, deployStaff, previous = {}) {
     });
     requireThat(i === skipped.length && span.length > 1 && input.days.length === expected.length,
       'Include or skip each weekday in the range exactly once.');
+    const metadata=baselineSetup(input);
     commands = expected.map(({date,week},i) => {
       const day = input.days[i];
-      requireThat(fields(day,['date','week','lessons']) && day.date === date && day.week === week,
+      requireThat(fields(day,['date','week','lessons',...setupKeys]) &&
+        !setupKeys.some(k=>Object.hasOwn(day,k) && Object.hasOwn(input,k)) && day.date === date && day.week === week,
         'Check the date and timetable week for ' + date + '.');
-      return { ...day, staffIds };
+      return { ...day, ...metadata, staffIds };
     });
     if (through > lastFriday(date,2)) {
       const total = commands.reduce((sum,day) => sum + (Array.isArray(day.lessons) ? day.lessons.length : 0),0);
@@ -391,11 +440,13 @@ function resolveSlots(host, clashes, starts, complete) {
   update();
 }
 
-function checkLabels(host, {rows, date, week}, names, changed, corrections) {
+function checkLabels(host, day, names, changed, corrections) {
+  const {rows,date,week}=day;
   const invalid = (value) => value.length > 120 || /[\x00-\x1F]/.test(value);
   const keys = ['subject','className','venue'];
   const fixes = rows.filter(row => keys.some(k => invalid(row[k])));
   if (!fixes.length) return;
+  day.corrected=fixes.filter(row=>invalid(row.className));
   host.append(el('h3', date + ' · Check long or invalid labels'),
     el('p', 'Blank fields are allowed. Use up to 120 characters without control characters.'));
   const body = table(host, ['Teacher', 'Periods', 'Subject', 'Class / TG', 'Venue']);
@@ -499,7 +550,7 @@ export function importRoster(ctx, date, render) {
   const actions = el('div',null,'toolbar');
   const recap = el('span');
   const corrections = new Map();
-  let selection, modelForDates, namesForDates;
+  let selection, modelForDates, namesForDates, sourceForms;
   const fixes = el('div');
   function updateCount() {
     const total = selection?.length || 0;
@@ -526,10 +577,18 @@ export function importRoster(ctx, date, render) {
   status.setAttribute('role', 'status');
   const clashes = el('div'), form = el('div'), preview = el('div');
   dialog.add(status, clashes, form, preview);
-  let ticket = 0, selectedStaff;
+  let ticket = 0, selectedStaff, setup;
   function clear() {
     preview.replaceChildren();
     dialog.error.textContent = '';
+  }
+  function reviewForms() {
+    if (!modelForDates) return;
+    // Date corrections to an invalid class label belong only to selected
+    // days. A corrected group label never becomes a form.
+    const extras=selection?.filter(day=>!day.skip).flatMap(day=>day.corrected || []) || [];
+    const forms=recessForms({formClasses:sourceForms,lessons:extras});
+    setup.review(forms.filter(form=>form.key.length<=60).map(({name,level,suffix})=>({name,level,suffix})));
   }
   function dayChoice(day) {
     const holiday = ctx.rosterHolidays?.[day.date];
@@ -537,7 +596,7 @@ export function importRoster(ctx, date, render) {
     const labels = el('div');
     if (modelForDates && week.value) {
       day.rows = baselineRows(modelForDates,day.date,day.week);
-      checkLabels(labels, day, namesForDates, clear, corrections);
+      checkLabels(labels, day, namesForDates, ()=>{ clear(); reviewForms(); }, corrections);
       labels.hidden = day.skip;
       fixes.append(labels);
     }
@@ -558,6 +617,7 @@ export function importRoster(ctx, date, render) {
       clear();
       day.skip = labels.hidden = !box.checked;
       included.set(day.date,box.checked);
+      if (day.corrected?.length) reviewForms();
       updateCount();
     };
     return choice;
@@ -642,6 +702,7 @@ export function importRoster(ctx, date, render) {
     } catch (error) {
       span.textContent = dialog.error.textContent = error.message;
     }
+    reviewForms();
     updateCount();
   }
   let previousStart = date;
@@ -659,6 +720,7 @@ export function importRoster(ctx, date, render) {
   };
   chooseWeek();
   function review(model) {
+    sourceForms = baselineForms(model);
     const single = model.layoutMode === 'single-week';
     const names = (single ? model.single : model.odd).blocks.map(b => b.name);
     // Revising a clash in the same upload changes lessons, not reviewed teacher links.
@@ -683,6 +745,7 @@ export function importRoster(ctx, date, render) {
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
     form.append(links, fixes);
     selectedStaff = linkStaff(links, names, staff, clear);
+    setup = baselineEditor(form, ctx.periodStarts, clear);
     modelForDates = model;
     namesForDates = names;
     chooseWeek();
@@ -723,7 +786,7 @@ export function importRoster(ctx, date, render) {
       week.setAttribute('aria-invalid','true');
       throw Error(dialog.error.textContent || 'Check the timetable dates.');
     }
-    const command = baselineRangeCommand(selection, selectedStaff());
+    const command = baselineRangeCommand(selection, selectedStaff(), setup.read());
     return {command, dates:buildBaselines(command,staff,ctx.data)};
 
   }

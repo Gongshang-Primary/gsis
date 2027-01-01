@@ -30,7 +30,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
       if (!edit(moveRecess(rows,card,Number(at.value),mode.value==='level',starts))) throw Error('Refresh before editing.');
     });
   } else {
-    d.add(el('p','Choose classes. Overlapping lessons move to the Card Pit. Recess is a planning block only.'));
+    d.add(el('p','Choose classes. Overlapping lessons move to the Card Pit. When an officer applies the plan, only supervision rules that follow the timetable use the moved breaks. Fixed periods stay in place.'));
     const selected=available.map(name=>{
       const label=el('label',null,'check'), input=el('input');
       input.type='checkbox';

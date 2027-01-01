@@ -5,8 +5,7 @@ import { confirmationDay, readRoster } from './suite-roster-storage.mjs';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { withPeerReservations } from './roster-exchange.mjs';
 import { previewRelief } from '../public/roster-confirm.js';
-import { schedule, periods } from '../public/suite-roster-policy.js';
-import { matches } from '../public/suite-roster-engine.js';
+import { schedule, periods, combinableLesson } from '../public/suite-roster-policy.js';
 import { lessonDetails, combinationDetails, lessonScope } from '../public/roster-arrangements.js';
 
 const empty = message => ({name:'', lessons:[], colleagues:[], message});
@@ -74,7 +73,7 @@ export function arrangementPreview(sql,user,{date,email,periods:requested,report
           reservations.some(a=>a.staffId===id && a.periods.includes(period))) continue;
       const base=timetable.find(l=>l.period===period);
       if (!base) available.push(period);
-      else if (base.className.trim() && !matches(base.subject,['BLK*','BLOCK','PD*','DUTY*','IMP'])) combine.push(period);
+      else if (combinableLesson(base)) combine.push(period);
     }
     if (available.length || combine.length)
       colleagues.push({id,name:names.get(id),lessons:timetable,available,combine});

@@ -1,3 +1,4 @@
+import {recessSnapshot} from '../public/recess-snapshot.js';
 import { baselineRows } from '../public/roster-import.js';
 import { emptyDay, schedule } from '../public/suite-roster-policy.js';
 
@@ -34,10 +35,11 @@ export function standaloneDay(day) {
     ...(typeof day.verified === 'boolean' ? { verified: day.verified } : {}),
     ...(day.reportedAway?.length ? {reportedAway:day.reportedAway.map(pick(['staffId','periods']))} : {}),
     ...(day.staplerDate === date ? {staplerDate:date} : {}),
+    ...recessSnapshot(day),
     ...(day.recess ? {recess:{
       baseName:day.recess.baseName,
       activations:day.recess.activations.filter(r=>r.from<=date && date<=r.to)
-        .map(r=>({...pick(['id','levels','periodsByLevel'])(r),from:date,to:date})),
+        .map(r=>({...pick(['id','levels','periodsByLevel','followLevels'])(r),from:date,to:date})),
     }} : {}),
     ...(day.formClasses ? {formClasses:day.formClasses.map(pick(['name','className','level','venue','suffix']))} : {}),
     ...(day.peerReservations ? {peerReservations:day.peerReservations.map(pick(['staffId','periods','status']))} : {}),

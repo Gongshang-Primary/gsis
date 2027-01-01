@@ -1,3 +1,4 @@
+import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
 import { isDeepStrictEqual as same } from 'node:util';
 import { view } from '../server/suite-roster.mjs';
@@ -120,6 +121,19 @@ function plans(table,data) {
     buildBaselines(input,staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));
   }
 
+  const originals=new Set([...baselines.values()].flatMap(plan=>plan.days.map(day=>day.date)));
+  const batches=new Map();
+  for (const row of table('roster_baseline_reuse','date')) {
+    const original=baselines.get(row.id)?.days.find(day=>day.date===row.source);
+    check(original && text(row.batch) && date(row.date) && data.days[row.date] && !originals.has(row.date) &&
+      new Date(row.date).getUTCDay()===new Date(row.source).getUTCDay());
+    const batch=batches.get(row.batch) || {id:row.id,dates:[]};
+    batch.dates.push(row.date);
+    check(row.id===batch.id && batch.dates.length<=10);
+    baselineDates(batch.dates[0],row.date,'single',2);
+    batches.set(row.batch,batch);
+  }
+
   const revisions=new Map();
   for (const row of table('roster_baseline_versions','id,revision')) {
     const source=baselines.get(row.id);
@@ -174,13 +188,21 @@ function plans(table,data) {
       })));
     }
   }
+  const appliedVersions = new Map();
   const active = new Map();
   for (const {day,version} of table('stapler_applied','day,version')) {
     check(confirmed.has(byDay(day,version)));
+    appliedVersions.set(day,version);
     active.set(day,confirmed.get(byDay(day,version)));
   }
   for (const [day,lessons] of active) check(data.days[day]?.staplerDate===day && same(data.days[day].lessons,lessons));
-  for (const day of Object.values(data.days)) if (day.staplerDate) check(active.has(day.date) && day.staplerDate===day.date);
+  for (const day of Object.values(data.days)) {
+    if (day.staplerDate) check(active.has(day.date) && day.staplerDate===day.date);
+    if (day.appliedRecess!==undefined) {
+      const version=appliedVersions.get(day.date);
+      check(version && same(day.appliedRecess,appliedBreaks(day,records.get(byDay(day.date,version)),version)));
+    }
+  }
   return {baselines:saved.length,versions:versions.length,appliedDays:active.size};
 }
 

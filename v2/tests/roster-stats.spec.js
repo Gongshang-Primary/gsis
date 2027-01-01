@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import ExcelJS from 'exceljs';
 
-async function open(page,role='admin',rosterTerms=[]) {
+async function open(page,role='admin',rosterTerms=[],unconfirmed=false) {
   await page.route('**/*',async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://statistics.test') return route.abort();
@@ -16,7 +16,7 @@ async function open(page,role='admin',rosterTerms=[]) {
       body:await readFile(new URL(file,import.meta.url))});
   });
   await page.goto('https://statistics.test/');
-  await page.evaluate(async ({role,rosterTerms})=>{
+  await page.evaluate(async ({role,rosterTerms,unconfirmed})=>{
     const {panel} = await import('/suite-calendar-ui.js');
     const {statistics} = await import('/roster-tools.js');
     const user = {role,email:'test@example.com'};
@@ -30,9 +30,13 @@ async function open(page,role='admin',rosterTerms=[]) {
       })) : [];
       if (i===1) onDuty[date]=[user.email];
     }
+    if (unconfirmed) {
+      published['2027-01-01'][0].accountingUnconfirmed=true;
+      published['2027-01-02']=[{coverStaffId:'id2',cover:'Teacher 2',period:2,actualReviewRequired:true,reason:'Private'}];
+    }
     const ctx={user,rosterTerms,data:{days,published,onDuty},status:t=>document.querySelector('output').textContent=t};
     statistics(panel(document.querySelector('main'),user.email),ctx,'2027-01-09',{});
-  },{role,rosterTerms});
+  },{role,rosterTerms,unconfirmed});
 }
 
 const click = (page,name)=>page.getByRole('button',{name,exact:true}).click();
@@ -44,6 +48,37 @@ async function download(page,choice) {
   await book.xlsx.load(await readFile(await (await downloaded).path()));
   return book.worksheets[0].getSheetValues();
 }
+
+test('unverified cover stays explicit on screen and in visible and full workbooks',async({page})=>{
+  await open(page,'admin',[],true);
+  await expect(page.getByText(/Absences count timetable entries only/)).toBeVisible();
+  await expect(page.getByText('40 known cover periods')).toBeVisible();
+  const first=page.getByRole('row').filter({has:page.getByRole('button',{name:'Teacher 1',exact:true})});
+  await expect(first.getByText('Unavailable',{exact:true})).toHaveCount(3);
+  await click(page,'Show chart');
+  await expect(page.locator('section').getByRole('button',{name:/^Teacher (1|2)\b/})).toHaveCount(0);
+  await expect(page.getByText('Bars 1 to 20 of 40')).toBeVisible();
+  await expect(page.locator('section').getByRole('button',{name:/^Teacher 10\b/})).toHaveCount(1);
+  const sheet=await download(page,'Export Visible');
+  expect(sheet[1][2]).toMatch(/timetable/i);
+  expect(sheet.find(r=>r?.[1]==='Teacher 1').slice(-3)).toEqual(Array(3).fill('Unavailable'));
+  expect(sheet.find(r=>r?.[1]==='Teacher 2').slice(-3)).toEqual(['1 known','0 known','1 known']);
+  // Export Visible uses the table's display values. Export All retains numbers.
+  expect(sheet.find(r=>r?.[1]==='Teacher 3').slice(-3)).toEqual(['1','0','1']);
+  const group=page.getByLabel('Group by');
+  await group.selectOption('matrix');
+  await page.getByLabel('Measure',{exact:true}).selectOption('charged');
+  const matrix=await download(page,'Export All');
+  expect(matrix.find(r=>r?.[1]==='Teacher 2').slice(2,5)).toEqual(['1 known',1,'Unavailable']);
+  await group.selectOption('date');
+  const daily=await download(page,'Export All');
+  expect(daily[2].slice(-3)).toEqual(['40 known','0 known','40 known']);
+  expect(daily[3].slice(-3)).toEqual(Array(3).fill('Unavailable'));
+  await group.selectOption('activity');
+  const activity=await download(page,'Export All');
+  expect(JSON.stringify(activity)).toContain('Unverified cover');
+  expect(JSON.stringify(activity)).not.toContain('Private');
+});
 
 test('Teacher filters update the chart, totals and Excel across row pages', async ({page})=>{
   await open(page);
@@ -108,7 +143,7 @@ test('A phone duty officer can inspect one authorised day without seeing other d
   await expect(page.getByLabel('Group by').locator('option[value="annual"]')).toHaveCount(0);
   await page.getByLabel('Group by').selectOption('date');
   await click(page,'2027-01-01');
-  await expect(page.getByRole('dialog')).toContainText('Teacher 0 · Absence · Periods 1, 2, 3');
+  await expect(page.getByRole('dialog')).toContainText('Teacher 0 · Timetable absence · Periods 1, 2, 3');
   await expect(page.getByRole('dialog')).not.toContainText('Private');
   await click(page,'Close');
   await click(page,'Show chart');

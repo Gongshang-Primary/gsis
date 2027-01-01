@@ -90,10 +90,15 @@ export function mount(root, ctx) {
   function revealTab() {
     const current = nav.querySelector('[aria-current]');
     if (!current || !nav.isConnected) return;
-    const {left,right} = nav.getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
     const tab = current.getBoundingClientRect();
-    if (tab.left < left) nav.scrollLeft += tab.left - left;
-    else if (tab.right > right) nav.scrollLeft += tab.right - right;
+    // Fractional text widths can leave part of the button clipped after the
+    // browser rounds scrollLeft. Keep room for its focus outline on both sides.
+    const inset = Math.max(0, Math.min(6, (nav.clientWidth - tab.width) / 2));
+    const left = box.left + nav.clientLeft + inset;
+    const right = box.left + nav.clientLeft + nav.clientWidth - inset;
+    if (tab.left < left) nav.scrollLeft += Math.floor(tab.left - left);
+    else if (tab.right > right) nav.scrollLeft += Math.ceil(tab.right - right);
   }
   const navSize = new ResizeObserver(revealTab);
   navSize.observe(nav);

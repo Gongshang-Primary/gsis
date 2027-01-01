@@ -41,18 +41,65 @@ const rowValues = (report, id) => {
   return report.columns.map(c => c.excel(row));
 };
 
+test('unverified charges never appear as zero for the affected teacher or date',()=>{
+  for (const flag of [{accountingUnconfirmed:true},{actualReviewRequired:true},{status:'unconfirmed'},{charge:9}]) {
+    const data=fixture();
+    data.published[date(1)]=[{coverStaffId:'b',cover:'Sam',period:0,...flag}];
+    const summary=summariseRange(data,date(1),date(1),admin);
+    assert.equal(summary.unknown,1);
+    assert.equal(summary.totals.find(p=>p.id==='b').charged,'');
+    assert.equal(summary.details[0].relief,'');
+    for (const [view,id] of [['teacher','b'],['date',date(1)],['running',date(1)]])
+      assert.deepEqual(rowValues(statisticsTable(summary,view),id).slice(-3),Array(3).fill('Unavailable'));
+    for (const metric of ['relief','combined','charged']) {
+      const table=statisticsTable(summary,'matrix',metric);
+      assert.deepEqual(rowValues(table,'b'),['Sam','Unavailable','Unavailable']);
+      assert.deepEqual(rowValues(table,'a'),['Sam',0,0]);
+    }
+    assert.deepEqual(rowValues(statisticsTable(summary,'matrix','absent'),'a'),['Sam',4,4]);
+    const completed=summariseRange(data,date(1),date(1),admin,'completed');
+    assert.deepEqual(rowValues(statisticsTable(completed,'matrix','charged'),'b'),['Sam','','']);
+  }
+});
+
+test('mixed evidence follows a teacher across days without marking unrelated staff or periods',()=>{
+  const data=fixture();
+  data.published[date(1)]=[{coverStaffId:'a',cover:'Sam',period:0,accountingUnconfirmed:true},
+    {coverStaffId:'b',cover:'Sam',period:1,charge:0}];
+  const summary=summariseRange(data,date(1),date(9),admin);
+  const matrix=statisticsTable(summary,'matrix','charged');
+  assert.deepEqual(rowValues(matrix,'a'),['New name','1 known','Unavailable','',0,0,0,0,0,0,1]);
+  assert.deepEqual(rowValues(matrix,'b'),['Sam',0,0,'',0,0,0,0,0,'',0]);
+  assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)).slice(-3),['1 known','1 known','0 known']);
+  assert.deepEqual(rowValues(statisticsTable(summary,'running'),date(9)).slice(-3),['2 known','1 known','1 known']);
+  assert.equal(summary.coverage.assigned,2);
+});
+
+test('timetable absence labels and exports exclude calendar reports and private reasons',()=>{
+  const data=fixture();
+  data.absenceCalendar=[{date:date(3),email:'private@gsps.edu.sg',periods:[1,2],reliefRequired:false,reason:'Private reason'}];
+  const summary=summariseRange(data,date(2),date(3),admin);
+  const matrix=statisticsTable(summary,'matrix','absent');
+  assert.match(matrix.columns[1].label,/timetable/i);
+  assert.deepEqual(rowValues(matrix,'a'),['New name',0,0,0]);
+  assert.deepEqual(rowValues(matrix,'b'),['Sam',2,2,0]);
+  assert.doesNotMatch(JSON.stringify(summary),/private/i);
+  assert.equal(summary.entries[0].type,'Timetable absence');
+});
+
 test('daily activity uses latest publication, counts unique periods and keeps combined cover free', () => {
   const data = fixture(), before = structuredClone(data);
   const summary = summariseRange(data,date(1),date(9),admin);
   assert.deepEqual(data,before);
   assert.equal(summary.unknown,4);
   const daily = statisticsTable(summary,'date');
-  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,2,1,1]);
+  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,'2 known','1 known','1 known']);
   assert.deepEqual(rowValues(daily,date(2)),[date(2),'Draft',1,2,'','','']);
   assert.deepEqual(rowValues(daily,date(3)),[date(3),'Hidden',0,0,0,0,0]);
   const teachers = statisticsTable(summary,'teacher');
-  assert.deepEqual(rowValues(teachers,'a'),['New name',1,4,1,0,1]);
-  assert.deepEqual(rowValues(teachers,'b'),['Sam',1,2,2,1,1]);
+  // A publication with a missing teacher ID cannot be assigned by display name.
+  assert.deepEqual(rowValues(teachers,'a'),['New name',1,4,'1 known','0 known','1 known']);
+  assert.deepEqual(rowValues(teachers,'b'),['Sam',1,2,'2 known','1 known','1 known']);
   assert.doesNotMatch(JSON.stringify(summary),/private|draft-only/i);
 });
 
@@ -66,10 +113,11 @@ test('matrix pages seven dates, exports all, distinguishes unknown from zero and
   assert.deepEqual(first.columns.map(c=>c.label),last.columns.map(c=>c.label));
   assert.match(first.columns[3].label,/2027-01-02.*Draft/);
   assert.match(first.columns.at(-1).label,/2027-01-09.*Hidden/);
-  assert.deepEqual(rowValues(first,'b'),['Sam',1,1,'',0,0,0,0,0,'',0]);
+  assert.deepEqual(rowValues(first,'b'),['Sam','1 known','1 known','',0,0,0,0,0,'',0]);
+  assert.equal(rowValues(first,'a')[2],'Unavailable');
   assert.equal(rowValues(last,'a').at(-1),1);
-  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','combined'),'b').slice(1,4),[1,1,'']);
-  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','relief'),'b').slice(1,4),[2,2,'']);
+  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','combined'),'b').slice(1,4),['1 known','1 known','']);
+  assert.deepEqual(rowValues(statisticsTable(summary,'matrix','relief'),'b').slice(1,4),['2 known','2 known','']);
   assert.deepEqual(rowValues(statisticsTable(summary,'matrix','absent'),'b').slice(1,4),[2,0,2]);
   const draft = summariseRange(fixture(),date(2),date(2),admin);
   assert.deepEqual(rowValues(statisticsTable(draft,'matrix','charged'),'b'),['Sam','','']);
@@ -100,7 +148,7 @@ test('conflicting R for the same staff period is excluded irrespective of input 
     if (reverse) data.published[date(1)].reverse();
     const summary = summariseRange(data,date(1),date(1),admin);
     assert.equal(summary.unknown,6);
-    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,1,0,1]);
+    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,'1 known','0 known','1 known']);
   }
 });
 
@@ -128,7 +176,7 @@ test('matrix controls page locally and pass the entire range to Export All', t =
   assert.equal(table.columns.length,11);
   const a = table.rows.find(r => r.id === 'a');
   assert.equal(table.fields.at(-1)[3](a),1);
-  assert.match(table.fields[1][2](a).style.background,/100%/);
+  assert.equal(table.fields[1][2](a),'1 known');
   back.onclick();
   assert.equal(table.fields.length,9);
   assert.equal(table.columns.length,11);
@@ -139,15 +187,16 @@ test('cumulative statistics count each teacher day once and retain gaps in the e
   data.days[date(2)].absences[0].periods = '';
   const summary = summariseRange(data,date(1),date(9),admin);
   const table = statisticsTable(summary,'running');
-  assert.deepEqual(rowValues(table,date(1)), [date(1),'Visible',1,4,0,2,1,1]);
-  assert.deepEqual(rowValues(table,date(2)), [date(2),'Draft',2,4,1,2,1,1]);
-  assert.deepEqual(rowValues(table,date(9)), [date(9),'Hidden',2,4,1,3,1,2]);
+  assert.deepEqual(rowValues(table,date(1)), [date(1),'Visible',1,4,0,'2 known','1 known','1 known']);
+  assert.deepEqual(rowValues(table,date(2)), [date(2),'Draft',2,4,1,'2 known','1 known','1 known']);
+  assert.deepEqual(rowValues(table,date(9)), [date(9),'Hidden',2,4,1,'3 known','1 known','2 known']);
   const draft = summariseRange(data,date(2),date(2),admin);
   assert.deepEqual(rowValues(statisticsTable(draft,'running'),date(2)), [date(2),'Draft',1,0,1,'','','']);
   assert.equal(rowValues(statisticsTable(draft,'matrix','absent'),'b').at(-1),'');
   assert.deepEqual(statisticsTable(summary,'activity').rows.map(r=>[r.date,r.name,r.type,r.slots]),[
-    [date(1),'Sam','Absence','0, 1, 2, 4'], [date(1),'Sam','Combined','0'], [date(1),'Sam','Relief','1'],
-    [date(2),'Sam','Absence','Unknown'], [date(9),'New name','Relief','4']
+    [date(1),'Sam','Timetable absence','0, 1, 2, 4'], [date(1),'Unknown','Unverified cover','2'],
+    [date(1),'Sam','Unverified cover','Unknown'], [date(1),'Sam','Combined','0'], [date(1),'Sam','Relief','1'],
+    [date(1),'Sam','Unverified cover','3'], [date(2),'Sam','Timetable absence','Unknown'], [date(9),'New name','Relief','4']
   ]);
 });
 
@@ -165,7 +214,7 @@ test('published snapshots do not attest completion, even with acknowledgements o
     Object.assign(published[0],extra);
     const report=summariseRange(data,date(1),date(9),admin,'completed');
     assert.equal(report.details[0].relief,'');
-    assert.equal(report.entries.filter(e=>e.type!=='Absence').length,0);
+    assert.equal(report.entries.filter(e=>e.type!=='Timetable absence').length,0);
     assert.equal(report.coverage.assigned,1);
     assert.equal(report.coverage.completed,null);
     assert.equal(report.coverage.unavailableDates,8);

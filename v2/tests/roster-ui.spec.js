@@ -397,6 +397,8 @@ test('Daily Notify can review working groups by either teacher without selecting
 
 test('The full Assign Relief route selects the proposed class and leaves the decision to SMC',async({page})=>{
   const errors=await open(page,'admin','&reviewFixture&proposal=review2#assignRelief','2099-01-05');
+  await page.getByText(/Scheduled drafts ·/).click();
+  await expect(page.getByText(/Saved manual choices stay in place/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Example A',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Assign Teacher · P2'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Combine Example B for P2'})).toBeVisible();

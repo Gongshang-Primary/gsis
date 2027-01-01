@@ -748,7 +748,17 @@ test('Phone approval retains the active tab and identifies the request before a 
   read().bookings=[booking];
   await page.reload();
   await button(page,'Approvals').click();
-  await expect(button(page,'Approvals')).toBeInViewport({ratio:1});
+  const active=button(page,'Approvals');
+  for (const width of [320,375,319,320]) {
+    await page.setViewportSize({width,height:568});
+    await expect(active).toBeInViewport({ratio:1});
+    // Preserve a visible focus outline at fractional tab widths. Check the
+    // inner scroller edges as well as the physical screen.
+    await expect.poll(()=>active.evaluate(el=>{
+      const box=el.getBoundingClientRect(), nav=el.parentElement.getBoundingClientRect();
+      return Math.min(box.left-nav.left,nav.right-box.right);
+    })).toBeGreaterThanOrEqual(2);
+  }
   for (const action of ['Approve','Decline']) {
     await button(page,action).click();
     const dialog = page.getByRole('dialog');

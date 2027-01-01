@@ -122,3 +122,22 @@ test('Both offline routes preserve calendar verification and the form classroom 
     }
   }
 });
+
+test('Both offline routes keep applied recess timing and explicit overrides without private fields',()=>{
+  const day=emptyDay(date);
+  const form={name:'1A',level:1,suffix:'Apple',venue:'Room A',contact:'hidden@school'};
+  day.formClasses=[form];
+  day.baselineRecess={1:[6]};
+  day.staplerDate=date;
+  day.appliedRecess={version:5,forms:[form],defaults:{1:[6]},owner:'private',
+    breaks:[{className:'1A',periods:[7],defaultPeriods:[6],note:'private'}]};
+  day.recess={baseName:'Lunch',activations:[
+    {id:'auto',from:date,to:date,levels:[1],followLevels:[1],periodsByLevel:{}},
+    {id:'override',from:date,to:date,levels:[1],periodsByLevel:{1:[8]}}]};
+  const snapshot=staplerSnapshot(day).data.days[date];
+  for (const copy of [snapshot,standaloneDay(day),standaloneDay(JSON.parse(JSON.stringify(snapshot)))]) {
+    assert.deepEqual(copy.baselineRecess,{1:[6]});
+    assert.doesNotMatch(JSON.stringify(copy),/hidden@school|private/);
+    assert.deepEqual(schedule(copy).demands.map(d=>[d.classId,d.period,d.venueId]),[['1A',7,'Room A'],['1A',8,'Room A']]);
+  }
+});

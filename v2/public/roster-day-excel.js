@@ -1,5 +1,5 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
-import { classNames, membership } from './roster-membership.js';
+import { classNames, membership, timetableGroup } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
 import { periodTime } from './roster-period-time.js';
@@ -41,7 +41,8 @@ function projectMembership(classes,groups,row,p,details) {
   for (const member of row.members || [row]) {
     const [base,group]=membership(member);
     for (const name of classNames(member)) add(linked,name,group);
-    if (group) add(labels,group,base);
+    const scoped=timetableGroup({...member,subject:member.subject ?? row.subject});
+    if (scoped) add(labels,scoped,base);
   }
   for (const [name,tgs] of linked) cell(classes,name,p,words(details,...tgs));
   for (const [name,forms] of labels) cell(groups,name,p,words(details,...forms));
@@ -191,6 +192,18 @@ export function patternSheets({item,staff,days}) {
       rows.push([date,week,label,l.subject,displayLabel(l),l.venue||'',teachers.join(', ')]);
     }
   }
+  const forms=[];
+  for (const {date,week,formClasses=[],baselineRecess={}} of days) {
+    const recorded=new Set();
+    const add=({name='',level,suffix='',venue=''})=>{
+      const timing=baselineRecess[level];
+      const label=!timing ? 'Not recorded' : timing.length ? timing.map(p=>'P'+p).join(', ') : 'None';
+      forms.push([date,week,name,level,suffix,venue,label]);
+      recorded.add(level);
+    };
+    for (const row of formClasses) add(row);
+    for (const level of Object.keys(baselineRecess).map(Number)) if (!recorded.has(level)) add({level});
+  }
   return [
     {name:'Saved timetable',headers:['Name','Valid from','Valid till','Teachers','Status'],
       widths:[52,18,18,14,18],rows:[[item.name,item.start,item.finish,staff.length,item.pruned?'Pruned':'Saved']]},
@@ -198,6 +211,8 @@ export function patternSheets({item,staff,days}) {
       widths:[17,12,18,22,24,24,36],rows},
     {name:'Teachers',headers:['Teacher','Periods'],widths:[54,26],
       rows:staff.map(p=>[p.name,counts.get(p.id)||0])},
+    ...(forms.length ? [{name:'Form classes',headers:['Date','Week','Class','Level','Suffix','Classroom','Baseline recess'],
+      widths:[17,12,22,12,22,24,25],rows:forms}] : []),
   ];
 }
 

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
-async function open(page, { released = false, evidence = true, reopened = false } = {}) {
+async function open(page, { released = false, evidence = true, reopened = false, replaced = false } = {}) {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://allocation.test') return route.abort();
@@ -15,7 +15,7 @@ async function open(page, { released = false, evidence = true, reopened = false 
     return route.fulfill({path:fileURLToPath(new URL('../public' + url.pathname, import.meta.url))});
   });
   await page.goto('https://allocation.test/?date=2099-01-05#assignRelief');
-  await page.evaluate(async ({released,evidence,reopened}) => {
+  await page.evaluate(async ({released,evidence,reopened,replaced}) => {
     const {planner} = await import('/roster-planner.js');
     const {display,emptyDay,schedule} = await import('/suite-roster-policy.js');
     const day=emptyDay('2099-01-05');
@@ -47,6 +47,12 @@ async function open(page, { released = false, evidence = true, reopened = false 
       trail.push({revision:4,heading:'Cover released by Admin',rows:[{...row,text:'Released Teacher C'}]});
     } else day.assignments=[{demandId:first.id,staffId:'C',origin:'smc'},
       {demandId:second.id,staffId:'C',origin:'automatic'}];
+    if (replaced) {
+      day.lessons[0].subject='Drama';
+      trail.push({revision:4,heading:'Lesson changed by Admin',rows:[
+        {id:first.id,lesson:'P2 · 1P · Drama',reset:true,unchanged:true,text:'Earlier decisions no longer apply.'},
+      ]});
+    }
     if (evidence && !released) {
       const {mount}=await import('/suite-roster.js');
       mount(document.querySelector('main'),{
@@ -59,8 +65,24 @@ async function open(page, { released = false, evidence = true, reopened = false 
       ui:{tools:document.querySelector('main'),render(){}}, day, rows:display(day), schedule:schedule(day),
       state:{id:'A',period:2,date:day.date}, assign:()=>{}, allocationTrail:evidence ? trail : undefined,
     });
-  },{released,evidence,reopened});
+  },{released,evidence,reopened,replaced});
 }
+
+test('A replacement lesson starts without attribution and preserves the prior lesson in Day history',async({page})=>{
+  await open(page,{replaced:true});
+  const detail=page.locator('.ops-selected-relief');
+  await expect(detail).toContainText('Drama');
+  await expect(detail).toContainText('No verified decision');
+  await detail.getByRole('button',{name:'Decision history'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Earlier decisions no longer apply');
+  await expect(dialog).not.toContainText('Ryan');
+  await expect(dialog).not.toContainText('Math');
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'Day history'}).click();
+  await expect(dialog).toContainText('Ryan');
+  await expect(dialog).toContainText('Lesson changed by Admin');
+});
 
 test('Latest decision follows a reopened duty and preserves manual No relief through another retry',async ({page})=>{
   await open(page,{reopened:true});

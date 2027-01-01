@@ -1,3 +1,4 @@
+import {recessSnapshot} from './recess-snapshot.js';
 import { reportedAway } from './roster-confirm.js';
 import { el, modal } from './ui.js';
 import { emptyDay, schedule } from './suite-roster-policy.js';
@@ -73,10 +74,12 @@ export function staplerSnapshot(day, ctx = {}) {
       staffId: ids.get(r.staffId), periods: r.periods, status: 'pending',
     })) } : {}),
     ...(day.formClasses ? { formClasses: day.formClasses.map(c => fields(c, ['name','className','level','venue','suffix'])) } : {}),
+    ...recessSnapshot(day),
     ...(day.recess ? { recess: {
       baseName: day.recess.baseName,
       activations: day.recess.activations.filter(a => a.from <= date && date <= a.to)
-        .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
+        .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel,
+          ...(a.followLevels ? {followLevels:a.followLevels} : {}) })),
     }} : {}),
     ...(typeof day.verified === 'boolean' ? { verified: day.verified } : {}),
     ...(day.schoolDay === false ? { schoolDay: false } : {}),

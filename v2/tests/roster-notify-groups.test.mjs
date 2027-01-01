@@ -16,3 +16,15 @@ test('Daily Notify groups shared absences by staff identity without doubling cov
   assert.deepEqual(relief.map(group=>group.name),['Sam','Unfilled','No relief']);
   assert.equal(rows[0].period,3);
 });
+
+test('Recess remains visible in both review tabs without inventing an absent colleague',()=>{
+  const staff=[{id:'a',name:'Teacher One'}];
+  const rows=[{id:'break',period:6,className:'4A',coverStaffId:'a',origin:'manual'},
+    {id:'other',period:4,className:'4B',origin:'Unfilled'}];
+  const demands=rows.map(r=>({id:r.id,absentStaffIds:[],recessGroup:'Lunch'}));
+  const absent=noticeGroups(rows,demands,staff,'absent');
+  assert.deepEqual(absent,[{name:'Recess supervision',rows:[rows[1],rows[0]]}]);
+  assert.deepEqual(noticeGroups(rows,demands,staff,'relief').map(g=>g.name),['Teacher One','Unfilled']);
+  assert.deepEqual(noticeGroups(rows,[],staff,'absent').map(g=>g.name),['No linked absence']);
+  assert.equal(rows[0].period,6);
+});

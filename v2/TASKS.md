@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## Roster regression and supervision · 1 January 2027 at 23:56 SGT
+
+[PR 387 passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53158235741). Keep it on hold for absence conflicts. [PR 388](https://github.com/Gongshang-Primary/gsis/actions/runs/53159713645) missed full visibility of the Approvals tab on a phone. Its staged version `dd051123-0496-4b06-a3f1-ef2fd0b125a7` has no traffic. The correction checks a focus margin on four viewport changes and keeps the original visibility requirement. No operational changes.
+
+[Current checks](ROSTER-ACCEPTANCE.md#dated-supervision-publication-and-recovery) include dated recess rules, native recovery, teacher selection and consent, statistics, publication receipts, duty history, worksheet labels and timetable reuse. New reuse choices add an internal SQLite source mapping. Earlier days lack this evidence. Preserve existing dates. Roll back V2 traffic to the verified PR 382 Worker if required. Do not remove storage or replay jobs.
+
 ## Roster and suite checks · 1 January 2027 at 23:35 SGT
 
 The last verified V2 deployment is [PR 382](https://github.com/Gongshang-Primary/gsis/pull/382), revision `be0817d7`, Worker `2fb31327-934a-4184-b0c6-72ebc8ae4838`. All 45 public assets matched, including 34 approved manual images. [Run 53151170487](https://github.com/Gongshang-Primary/gsis/actions/runs/53151170487) passed 979 services, 410 browser cases and four regression groups. The previous Worker is `29faeb73-e7dd-4733-8b7e-60eaf1d65c90`. Legacy Roster remains official.

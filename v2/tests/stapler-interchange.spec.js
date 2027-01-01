@@ -20,8 +20,13 @@ async function open(page,file,options=context) {
   await page.goto('https://local.test/');
   await page.evaluate(async options=>{
     const {interchange}=await import('/roster-stapler-interchange.js'), {modal}=await import('/ui.js');
-    interchange(document.querySelector('main'),{...options,dialog:modal,editing:true,isCurrent:()=>true,
-      edit:rows=>document.querySelector('output').textContent=JSON.stringify(rows)});
+    const host=document.querySelector('main'), output=document.querySelector('output');
+    interchange(host,{...options,dialog:modal,editing:true,isCurrent:()=>!host.dataset.stale,
+      edit:(rows,setup)=>{
+        if (setup) output.dataset.setup=JSON.stringify(setup);
+        output.textContent=JSON.stringify(rows);
+        return true;
+      }});
   },options);
   await page.getByRole('button',{name:'Import JSON'}).click();
   await page.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
@@ -137,4 +142,81 @@ test('Group suspension can download V2 recovery and warns before Classic export'
   await page.getByRole('button',{name:'Export Classic 4.3 JSON'}).click();
   await expect(page.getByText(/Classic cannot retain suspension markers/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Download Classic JSON'})).toHaveCount(0);
+});
+
+function recovery({changedTime=true,active=true}={}) {
+  const name='Extra',staff=[...context.staff,{id:'private_teacher',name}];
+  const starts=changedTime ? context.starts.map(t=>t.replace(/0$/,'5')) : context.starts;
+  const card={...context.lessons[0],teachers:[active?'private_teacher':'p0']};
+  const plan=nativePlan({...context,staff,starts,lessons:[card],customClasses:['Band']});
+  return {schema:2,plan:{...plan,status:'confirmed',notes:'Private notes',approver:'Private identity'},
+    pendingOperations:[{action:'confirm'}],absences:[{reason:'Private absence'}]};
+}
+
+test('Manager chooses compatible setup explicitly and reviews the changed time and new staff',async({page})=>{
+  await open(page,recovery(),{...context,canConfigure:true});
+  const scope=page.getByLabel('Import scope'), agree=page.getByRole('checkbox');
+  await expect(page.getByText('Review native setup')).toBeVisible();
+  await expect(page.getByText('Extra',{exact:true})).toBeVisible();
+  await expect(page.getByText('Band',{exact:true})).toBeVisible();
+  await page.getByText('Period changes · 17').click();
+  await expect(page.getByText(/P0 07:00 to 07:30 → 07:05 to 07:35/)).toBeVisible();
+  await expect(agree).toBeDisabled();
+  await scope.selectOption('lessons');
+  await expect(page.getByRole('alert')).toContainText('period times differ');
+  await expect(agree).toBeDisabled();
+  await scope.selectOption('setup');
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await expect(page.locator('body')).not.toContainText('Private');
+  await agree.check();
+  await scope.selectOption('lessons');
+  await expect(agree).not.toBeChecked();
+  await expect(agree).toBeDisabled();
+  await scope.selectOption('setup');
+  await agree.check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  const output=page.locator('output'), setup=JSON.parse(await output.getAttribute('data-setup'));
+  expect(Object.keys(setup).sort()).toEqual(['customClasses','emptyClasses','guests','starts']);
+  expect(setup.customClasses).toEqual(['Band']);
+  expect(setup.starts[0]).toBe('07:05');
+  expect(setup.guests).toEqual([{id:expect.stringMatching(/^guest_[\da-f-]{36}$/),name:'Extra'}]);
+  expect(JSON.parse(await output.textContent())[0].teachers).toEqual([setup.guests[0].id]);
+  expect(await output.innerHTML()).not.toMatch(/private|confirm|absence/i);
+});
+
+test('Lessons with current staff leave an unused teacher in the file and retain earlier pending setup',async({page})=>{
+  const classImport={customClasses:['Music'],emptyClasses:['4C'],guests:[{id:'p2',name:'Three'}]};
+  await open(page,recovery({changedTime:false,active:false}),{...context,canConfigure:true,...classImport,classImport});
+  await page.getByLabel('Import scope').selectOption('lessons');
+  await expect(page.getByText(/unmatched teachers without cards/)).toBeVisible();
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  const output=page.locator('output');
+  expect(JSON.parse(await output.getAttribute('data-setup'))).toEqual({...classImport,customClasses:['Music','Band']});
+  expect(JSON.parse(await output.textContent())).toEqual(context.lessons);
+});
+
+test('A newer revision or cancelled setup review cannot replace a draft',async({page})=>{
+  await open(page,recovery(),{...context,canConfigure:true});
+  await page.getByLabel('Import scope').selectOption('setup');
+  await page.getByRole('checkbox').check();
+  await page.locator('main').evaluate(host=>host.dataset.stale='1');
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  await expect(page.getByRole('alert')).toContainText('no longer current');
+  await page.getByRole('button',{name:'Cancel'}).click();
+  await expect(page.locator('output')).toBeEmpty();
+  await expect(page.locator('output')).not.toHaveAttribute('data-setup');
+});
+
+test('A sponsored editor cannot import missing staff and a parked recess is named for review',async({page})=>{
+  const file=recovery({changedTime:false});
+  await open(page,file);
+  await expect(page.getByLabel('Import scope')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('No unique current match for Extra');
+  await expect(page.getByRole('checkbox')).toBeDisabled();
+  const recess={id:'break',recess:true,className:'4A',subject:'Recess',venue:'',teachers:[],periods:'3',defaultPeriods:'3',suspended:false};
+  const plan=nativePlan({...context,lessons:[...context.lessons,recess]});
+  const parked=legacy.apply(plan,{type:'pit',tileId:plan.tiles.find(t=>t.kind==='recess').id});
+  await page.getByLabel('Recovery JSON').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(parked))});
+  await expect(page.getByText(/Parked recess stays in the file. Recreate recess for 4A/)).toBeVisible();
 });

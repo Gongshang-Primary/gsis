@@ -130,7 +130,18 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const teacher = people.length > 1
       ? selector('Absent teacher', people.map(person => [person.email, person.name || person.email])) : null;
     const date = selector('Absence date', dates.map(day => [day, dateText(day)]));
+    function hasInstructions() {
+      if (memory.general.trim() || [...personal.values()].some(row=>included(row.date,row.email))) return true;
+      for (const key of notes.keys()) {
+        const [day,address,,period] = JSON.parse(key);
+        if (included(day,address) && input.periods?.includes(period)) return true;
+      }
+      return false;
+    }
     const skip = button('No relief instructions', () => {
+      if (!memory.omit && hasInstructions() && !window.confirm(
+          'Omit instructions and notes for ' + (multiple ? 'all selected teachers and dates' : 'this absence') +
+          '? Your text stays in this form. Relief arrangements are unchanged.')) return;
       memory.omit = !memory.omit;
       describe();
     });

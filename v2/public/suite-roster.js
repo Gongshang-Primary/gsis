@@ -1,3 +1,4 @@
+import {draftStatus} from './roster-draft-time.js';
 import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
 import { periodDates } from './roster-duty-periods.js';
@@ -1019,11 +1020,12 @@ export function mount(root, ctx) {
     try {
       const result=await ctx.readTimetable(requested);
       if (destroyed || target!==ui || date!==requested || tab!==screen || !status.isConnected) return;
-      if (!result.day?.lessons?.length) {
+      if (!result.day || result.day.date!==requested || (!result.day.lessons?.length &&
+          (screen==='Capacity' || !ctx.teacherPattern))) {
         status.textContent='No published timetable for this date.';
         return;
       }
-      status.textContent='Published lessons · '+requested;
+      status.textContent=(result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
       if (screen==='Capacity') meetingAvailability(target,result.day);
       else timetable({ui:target,day:result.day,ctx,go,readOnly:true});
     } catch (e) {
@@ -1273,9 +1275,9 @@ export function mount(root, ctx) {
     if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null,
       !offline && admin && ctx.googlePickerApiKey && ctx.googleClientId ? () => pickOpeningCsv(ctx) : null);
     const editDuty = (d) => {
+      if (d < today()) return ctx.status('Completed duty dates are kept for reference.');
       const existing = teamAt(ctx.data,d);
-      if (existing && existing.to < today()) return ctx.status('Completed duty periods are kept for reference.');
-      dutyEditor(ctx,d,render,existing || (ctx.data.onDuty?.[d]?.length || d<today() ? undefined : null));
+      dutyEditor(ctx,d,render,existing || (ctx.data.onDuty?.[d]?.length ? undefined : null));
     };
     if (!offline && ['Relief', 'Duty roster'].includes(tab) && (admin || power))
       ui.tools.append(button('On duty SMC', () => editDuty(date)));
@@ -1308,10 +1310,26 @@ export function mount(root, ctx) {
           const review=modal('Duty change history',true);
           review.add(el('p','Up to 100 recorded changes, newest first. Times are in Singapore.'));
           const items=el('ol');
+          items.style.overflowWrap = 'anywhere';
           const format=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'});
           for (const row of ctx.dutyHistory) {
             const item=el('li');
             item.append(el('strong',row.action),el('p','Revision '+row.revision+' · '+format.format(row.at)+' · '+row.actor));
+            if (!row.changes) item.append(el('p','Earlier record. Team details were not recorded.'));
+            else if (!row.changes.length) item.append(el('p','No change to duty access.'));
+            else {
+              const count = row.changes.reduce((total,change)=>total+change.dates.length,0);
+              const details = el('details');
+              details.append(el('summary',count + (count===1 ? ' changed date' : ' changed dates')));
+              for (const {dates,before,after} of row.changes) {
+                const change = el('section');
+                change.append(el('strong',dates.join(', ')),
+                  el('p','Before · '+(before.join(', ') || 'No officers')),
+                  el('p','After · '+(after.join(', ') || 'No officers')));
+                details.append(change);
+              }
+              item.append(details);
+            }
             items.append(item);
           }
           review.add(items);
@@ -1353,7 +1371,7 @@ export function mount(root, ctx) {
         [
           ['date', 'Date', (r) => button(r.date, () => changeDate(r.date), 'roster-link')],
           ['officers', 'SMC on duty'],
-          ['actions', '', (r) => button('Edit dates', () => editDuty(r.date))],
+          ['actions', '', (r) => r.date < today() ? el('span','Completed') : button('Edit dates', () => editDuty(r.date))],
         ],
       );
     }
@@ -1558,6 +1576,11 @@ export function mount(root, ctx) {
         ui.tools.append(warning);
       }
       if (!offline && tab === 'Relief') {
+        const timing=el('details');
+        timing.append(el('summary','Scheduled drafts · '+draftStatus(day)),
+          el('p','Times follow the Singapore school clock. Scheduled checks fill eligible gaps. Saved manual choices stay in place. These checks do not publish or send messages. Refresh before acting on a changed roster.'));
+        timing.ontoggle=()=>{timing.firstChild.textContent='Scheduled drafts · '+draftStatus(day);};
+        ui.tools.append(timing);
         proposalPanel(ui.tools,ctx,date,{schedule:s,state:plannerState});
         const started = new Set(periods(freezeStarted(day,ctx.periodStarts).started));
         for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
