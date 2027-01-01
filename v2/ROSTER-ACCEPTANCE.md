@@ -362,3 +362,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. With a matching upload and again without any upload, open Copy these lessons once. Check the date and counts, then cancel. Require a date list read, a plan read and no creation or lock. Start again. Require a single acquisition and both original grids. Exit to Suspension dates and verify release.
 2. For Plan management, explicitly choose Stay in plan management. Run the existing [grid and recovery cases](tests/roster-stapler.spec.js) through that control. A change in the teacher list alone must count as a difference in [the source check](tests/roster-baselines.test.mjs).
 3. Check the label on a past date that was never published and on a date after Apply. Neither status demonstrates publication. Inspect the prior version on History. Reset a confirmed draft only in a synthetic school. Verify Originally confirmed, then verify the recovered draft needs fresh confirmation.
+
+## SRC 280 · Original grids after every start · 2 January 2027 SGT
+
+1. Check a date with teachers but no lessons. Choose Start blank and cancel. No plan or lease may exist. Repeat and accept. Both original grids and Card Pit should open. Confirm the suspension list still includes eligible teachers.
+2. Copy a confirmed day and create a named standalone plan. Check After starting in both reviews. Open STAPLER should be the default. Choose Stay in plan management to check staff and timing before opening the editor. Confirm neither route changes the working timetable or releases staff duties.
+3. In a synthetic school with P16 at 23:50, [check both grids](tests/roster-stapler.spec.js) in upload preview and the saved plan. The day ends at 24:00 as in My Relief Duties. Check that an invalid school day ending before 07:30 cannot create a saved date or lock it. Valid standalone hours still work.

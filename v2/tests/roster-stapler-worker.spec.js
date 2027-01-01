@@ -32,7 +32,6 @@ test('The built original STAPLER editor saves through the local Worker and reope
     if(await standalone.isEnabled()) await standalone.check();
     await setup.getByLabel('Plan name').fill('Synthetic gallery visit');
     await setup.getByRole('button',{name:'Create plan'}).click();
-    await click('Open STAPLER');
     await press('Add teacher');
     await frame.locator('[data-new-teacher]').click();
     await frame.getByLabel('Guest name').fill('Gallery guide');

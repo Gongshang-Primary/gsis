@@ -87,7 +87,7 @@ export function timingEditor(d,timing,custom=false) {
   };
 }
 
-export function createPlan(dialog,date,state,ctx,acquire) {
+export function standaloneSetup(dialog,date,state,ctx) {
   const d=dialog('Create blank standalone plan');
   const size=state.staff.length;
   d.add(el('p','Start '+date+' with no lessons. The working timetable stays unchanged.'));
@@ -106,13 +106,12 @@ export function createPlan(dialog,date,state,ctx,acquire) {
   explain();
   d.add(description);
   const read=timingEditor(d,{starts:schoolStarts(ctx)});
-  d.submit('Create plan',()=>{
+  function readSetup() {
     const timing=read();
     const label=name.value.trim();
     if (!label && independent.checked) throw Error('Enter a plan name.');
-    return acquire({version:state.version,revision:state.revision,blank:true,
-      ...(independent.checked ? {standalone:true} : {}),...(label ? {name:label} : {}),
-      ...(timing.starts ? timing : {})});
-  });
-  d.show();
+    return {blank:true,...(independent.checked ? {standalone:true} : {}),...(label ? {name:label} : {}),
+      ...(timing.starts ? timing : {})};
+  }
+  return {review:d,readSetup};
 }

@@ -1586,7 +1586,10 @@ test('older school timing outside the planning day leaves review accessible with
   const school={periodStarts:defaultPeriodStarts};
   assert.equal(usesSchoolDay({starts:defaultPeriodStarts},school),true);
   assert.equal(schoolTimingIssue(school),'');
-  for (const starts of [{...defaultPeriodStarts,16:'23:45'},
+  const late={...defaultPeriodStarts,16:'23:50'};
+  assert.equal(usesSchoolDay({starts:late},{periodStarts:late}),true);
+  assert.equal(schoolTimingIssue({periodStarts:late}),'');
+  for (const starts of [{...defaultPeriodStarts,16:'24:00'},
       Array.from({length:17},(_,n)=>'06:'+String(2*n).padStart(2,'0'))]) {
     const ctx={periodStarts:starts};
     assert.equal(usesSchoolDay({starts},ctx),false);
@@ -1884,4 +1887,25 @@ test('Reset history distinguishes a confirmed archive from its later draft witho
   const current=f.call(officer);
   assert.equal(current.confirmedVersion,null);
   assert.deepEqual(f.call(officer,'dates').resets.map(row=>row.originallyConfirmed),[false,true]);
+});
+
+test('An invalid school clock cannot strand a moved date or replace valid custom times',t=>{
+  const f=fixture(t);
+  const confirmed=confirm(f,admin);
+  f.call(admin,'release',confirmed);
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  for (let p=0;p<17;p++) settings.timing.periodStarts[p]='06:'+String(p*2).padStart(2,'0');
+  savePreferences(f.sql,settings);
+  const before=f.call(admin);
+  assert.throws(()=>f.call(admin,'movePlan',{destination:other,version:before.version,previousName:''}),/07:30/);
+  assert.equal(f.call(admin).confirmedVersion,before.confirmedVersion);
+  assert.equal(f.call(admin,'read',{date:other}).initialised,false);
+  const acquired=f.acquire(admin,before.version);
+  const fixed=f.call(admin,'configure',{...command(acquired),starts:['08:00','08:30','09:00'],
+    ends:['08:30','09:00','09:30'],endOfDayMinutes:570});
+  assert.throws(()=>f.call(admin,'configure',{...command(fixed,acquired.token),starts:null}),/07:30/);
+  const current=f.call(admin);
+  assert.equal(current.version,fixed.version);
+  assert.deepEqual(current.starts,fixed.starts);
 });

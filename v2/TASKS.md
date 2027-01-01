@@ -1,4 +1,22 @@
 # GSiS V2 task register
+## Room settings import · 2 January 2027 SGT
+
+Model: Codex. Deploy can reuse a closed venue unit. A new import used to change the shared room to its replacement even if only a note changed. [Import](public/suite-venues.js) now identifies exported rooms by ID and preserves each unchanged link. Require a manager to resolve ambiguous changes in Edit venue. A missing column blocks the import. A deliberately empty Shared space cell still clears a link. No automatic repair of existing school data.
+
+Six Node checks and both browser paths passed, including a full Excel export, edit, preview, save and a fresh conflict check. Undo the release by rolling the client and guide back together. Avoid room imports on an earlier client until old links are checked.
+
+The separate campus viewport test repeatedly timed out locally after loading the scene. Reading both dimensions together still exceeded the 30 second overall limit. The [test](tests/venues.spec.js) now uses the same 60 second budget as the campus viewer. It completed in 28.2 seconds. The original 20 second startup check and both viewport assertions remain. No change to the renderer.
+
+## SRC 280 and 281 · STAPLER start and timing review · 2 January 2027 SGT
+
+Model: Codex. All five starting choices use the same review before creating the date. Open the [original editor](public/roster-stapler.js) by default. Allow plan management instead. A staff list with no lessons used to create a plan immediately. The standalone and confirmed copy routes used to stop at the setup screen.
+
+Use the same last bell as My Relief Duties. The [service](server/roster-stapler.mjs) checks inherited hours when saving a version, including moves and a switch back to school times. An incompatible earlier date stays available for correction in plan management. Opening the editor must not take a lease on such a date. No change to the working timetable, publication authority, bindings or stored data format.
+
+Two initial timing checks and four browser journeys reproduced the problems. Two further cases caught a move onto invalid hours and a lock on an older date. After correction 157 service checks passed. Fourteen browser journeys passed, including both built Worker screens. Three further cases passed with the final timing guard. The PR 409 drag failure reproduced in three of eight window heights. In each failure the browser scrolled between pressing the card and starting the drag. With the Pit in view first, all eight reached a native drop. The full keyboard, drag, recess and save case also passed.
+
+Rollback requires a compatible client and service. Keep the explicit revision review, recovery reader and support for saved midnight intervals. Earlier clients may need a manager to open plan settings for a late final period. Keep legacy Roster official.
+
 ## Shared spaces, series dates and device counts · 2 January 2027 SGT
 
 Model: Codex. A routine [venue edit](public/suite-venues.js) lost the link to a room removed from Deploy. Preserve the closed option for its existing link. Existing reservations still block the linked space. Only an explicit selection changes that value. Do not infer missing historical links.

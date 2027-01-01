@@ -1,5 +1,6 @@
 import { signIn } from '../server/auth.mjs';
 import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { clock, periodCount } from '../public/lord-schedule.js';
@@ -54,6 +55,12 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
     powerUsers: [person('power').email],
     deployedIds: setup.deployed ? [studio.id] : undefined,
   };
+  if (setup.reusedUnit) {
+    const replacement = room(hall.unit, 'Replacement');
+    linked.enabled = false;
+    data.rooms.unshift(replacement);
+    options.deployedIds.push(replacement.id);
+  }
   const state = () => ({
     user,
     revision,
@@ -1339,4 +1346,41 @@ test('A venue notes edit preserves the link and reservations of a room retired f
   await button(dialog, 'Save changes').click();
   await expect(dialog).toHaveCount(0);
   expect(read().rooms.find(r => r.id === studio.id).link).toBe('');
+});
+
+test('Room settings Excel keeps a retired shared space when Deploy reuses its unit', async ({ page }) => {
+  const {read,studio,hall,other}=await fixture(page,'admin',[],{
+    deployed:true,retiredLink:true,reusedUnit:true,studio:{restricted:false},
+  });
+  const before=structuredClone(read());
+  await button(page,'Room settings').click();
+  await button(page,'Export Excel').click();
+  const [download]=await Promise.all([page.waitForEvent('download'),button(page,'Export All').click()]);
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await download.path());
+  const sheet=book.worksheets[0];
+  const ids=sheet.getColumn(sheet.columnCount);
+  expect(ids.hidden).toBe(true);
+  expect(ids.values[1]).toBe('_PlanRowId');
+  expect(ids.values).toContain(hall.id);
+  const row=sheet.getRow(ids.values.indexOf(studio.id));
+  expect(row.getCell(6).value).toBe(hall.unit);
+  row.getCell(7).value='Leave by the side door';
+  await button(page,'Import Excel').click();
+  await page.getByLabel('Workbook (.xlsx)').setInputFiles({
+    name:'Rooms.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:await book.xlsx.writeBuffer(),
+  });
+  const preview=page.getByRole('dialog',{name:'Preview room settings'});
+  await expect(preview).toContainText('Leave by the side door');
+  expect(read()).toEqual(before);
+  await button(preview,'Save rooms').click();
+  await expect(preview).toHaveCount(0);
+  before.rooms.find(r=>r.id===studio.id).notes='Leave by the side door';
+  expect(read()).toEqual(before);
+  const clash={...other,id:randomUUID(),room:studio.id};
+  const deployedIds=[studio.id,before.rooms.find(r=>r.name==='Replacement').id];
+  expect(()=>validate({...read(),bookings:[other,clash]},read(),person('admin'),{
+    deployedIds,powerUsers:[person('power').email],
+  })).toThrow(/unavailable.*linked rooms/i);
 });

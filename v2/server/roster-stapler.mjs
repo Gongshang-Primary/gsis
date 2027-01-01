@@ -53,11 +53,13 @@ function setup(sql) {
 // Historical plans contain the full lesson grid and teacher labels, never a
 // pointer to a mutable source, absence reasons, relief work or the staff directory.
 function save(sql,date,version,actor,at,kind,source,snapshot) {
-  // Preserve the comparison clock on the initial snapshot, independently of
-  // whether the editable plan follows future school timing changes.
-  if (!version && !hasTiming(snapshot)) {
-    const school=preferences(sql).timing.periodStarts;
-    snapshot={...snapshot,initialStarts:Array.from({length:17},(_,p)=>school[p])};
+  // A new or restored date, a move and a return to school times must
+  // all open in the original grids. Allow removal and explicit repairs.
+  if (!hasTiming(snapshot) && !removed(kind)) {
+    const starts=reviewedClock(sql);
+    timing({starts});
+    // Preserve the comparison clock separately from the editable plan.
+    if (!version) snapshot={...snapshot,initialStarts:starts};
   }
   // Keep export evidence on the starting version only. A later draft,
   // reset or independent copy cannot supply a different import identity.
@@ -159,10 +161,7 @@ function timing(plan) {
   check(Array.isArray(starts),'Choose a start time for each period.');
   try { planTiming(plan); }
   catch (error) { throw new Problem(error.message); }
-  if (ends===undefined) {
-    check(starts[16]<='23:29','The final school period must end before midnight.');
-    return {starts};
-  }
+  if (ends===undefined) return {starts};
   return {starts,ends,endOfDayMinutes};
 }
 function planPeriods(value,count,blank=false) {

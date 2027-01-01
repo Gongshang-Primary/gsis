@@ -16,7 +16,7 @@ import {workspace,recessDialog} from './stapler-workspace.js';
 import {lessonFields} from './stapler-lesson.js';
 import {clock,planCount,planTime} from './stapler-times.js';
 import {planPeriods,fillEmpty} from './stapler-board.js';
-import {createPlan,schoolStarts,usesSchoolDay,schoolTimingIssue} from './stapler-timing-editor.js';
+import {standaloneSetup,schoolStarts,usesSchoolDay,schoolTimingIssue} from './stapler-timing-editor.js';
 import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
@@ -815,6 +815,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   }
   async function openClassic() {
     if (!live() || busy || opening || classic || !state?.initialised || clockChanged(state)) return;
+    const issue=!state.starts && schoolTimingIssue(ctx);
+    if (issue) return tell(issue+' A plan manager can correct the hours in Plan settings under Period setup.',true);
     opening=true;
     try {
       if (state.canEdit && !mine() && !state.lock &&
@@ -1264,13 +1266,24 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     }
   }
 
+  function reviewStart(review,label,read) {
+    const reviewed=state;
+    const target=pick('After starting',[['planner','Open STAPLER'],['management','Stay in plan management']],'planner');
+    const choice=el('label','After starting');
+    choice.append(target);
+    review.add(el('p','Starting creates a dated plan and takes the editing lock. The uploaded baseline stays unchanged.'),choice);
+    review.submit(label,async()=>{
+      if (!live() || busy || reviewed!==state) throw Error('Refresh and review this date again.');
+      const planner=target.value==='planner';
+      const {version,revision}=reviewed;
+      if (await call('acquire',{version,revision,...read()}) && planner) await openClassic();
+    });
+    review.show();
+  }
   function startStandalone() {
     if (!state.canApply || !state.canEdit || state.initialised || state.lock) return;
-    const currentState=state;
-    createPlan(dialog,date,state,ctx,fields=>{
-      if (!live() || busy || currentState!==state) throw Error('Refresh the plan and try again.');
-      return call('acquire',fields);
-    });
+    const {review,readSetup}=standaloneSetup(dialog,date,state,ctx);
+    reviewStart(review,'Create plan',readSetup);
   }
   let uploadPreview;
   async function previewUpload(reviewed) {
@@ -1290,8 +1303,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     } finally {opening=false;}
   }
   function startingPoints(host,tools) {
-    const {upload,version,revision,staff,lessons}=state;
-    const acquire=extra=>call('acquire',{version,revision,...extra});
+    const {upload,staff,lessons}=state;
     if (upload) {
       const panel=el('section',null,'stapler-source');
       const heading=el('h3','Uploaded baseline · '+({single:'Single week',odd:'Odd week',even:'Even week'})[upload.week]);
@@ -1304,10 +1316,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         'The teachers and lessons match. Choose the upload to record it as the source, or use the working day as your starting point.','hint'));
       const open=button('Start from uploaded baseline',()=>{
         if (busy || state.upload!==upload) return;
-        ask('Start STAPLER','Copy the uploaded '+({single:'single week',odd:'odd week',even:'even week'})[upload.week]+
-          ' timetable for '+date+' into a new plan? '+summary+'. The working day stays unchanged until Apply.',async()=>{
-          if (await acquire({copyLessons:true,upload})) await openClassic();
-        });
+        const review=dialog('Start STAPLER');
+        review.add(el('p','Copy the uploaded '+({single:'single week',odd:'odd week',even:'even week'})[upload.week]+
+          ' timetable for '+date+' into a new plan? '+summary+'. The working day stays unchanged until Apply.'));
+        reviewStart(review,'Start STAPLER',()=>({copyLessons:true,upload}));
       },'primary');
       const actions=el('div',null,'toolbar');
       const reviewed=state;
@@ -1318,29 +1330,20 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       host.append(el('p','The upload for this date could not be verified. Check the baseline and teacher links before starting from the working day.','ops-warning'));
     }
     if (lessons.length) tools.append(button('Copy these lessons once',()=>{
-      const reviewed=state;
       const review=dialog('Start from working day');
-      const target=pick('After starting',[['planner','Open STAPLER'],['management','Stay in plan management']],'planner');
-      const choice=el('label','After starting');
-      choice.append(target);
       const summary=staff.length+' teacher'+(staff.length===1?'':'s')+' · '+
         lessons.length+' lesson'+(lessons.length===1?'':'s');
       review.add(el('strong',date+' · '+summary),
         el('p',upload?.changed ? 'Use the working staff list and edited lessons shown below?' :
           'Copy the teachers and lessons shown below?'),
-        el('p','This creates a dated plan and takes the editing lock. The comparison starts with the working day. The uploaded baseline stays unchanged.'),choice);
-      review.submit('Start from working day',async()=>{
-        if (!live() || busy || reviewed!==state) throw Error('Refresh and review this date again.');
-        const planner=target.value==='planner';
-        if (await acquire({copyLessons:true}) && planner) await openClassic();
-      });
-      review.show();
+        el('p','The comparison starts with the working day.'));
+      reviewStart(review,'Start from working day',()=>({copyLessons:true}));
     },upload?'':'primary'));
     if (staff.length) tools.append(button('Start blank',()=>{
-      const start=()=>acquire({blank:true});
-      if (!lessons.length && !upload) return start();
-      ask('Start blank plan','Keep the staff list for '+date+' without lessons or a starting comparison? '+
-        'This creates the plan immediately. You cannot choose a different starting point afterwards.',start);
+      const review=dialog('Start blank plan');
+      review.add(el('p','Keep the staff list for '+date+' without lessons or a starting comparison? '+
+        'You cannot choose a different starting point afterwards.'));
+      reviewStart(review,'Start blank plan',()=>({blank:true}));
     }));
     if (state.canApply) tools.append(button('New standalone plan',startStandalone));
     if (state.copies?.length) tools.append(button('Copy a confirmed day',startCopy));
@@ -1351,13 +1354,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     const d=dialog('Copy a confirmed day');
     const choices=state.copies;
     const from=pick('Confirmed day',choices.map((row,i)=>[String(i),row.date+' · v'+row.version]),'0');
-    const check=guarded();
     d.add(el('p','Copy lessons and teachers to '+date+'. Later edits stay on their own date.'),from);
-    d.submit('Start with copy',()=>{
-      if (!live() || busy) throw Error('Wait for the current check.');
-      call('acquire',{...check,copy:choices[Number(from.value)]});
-    });
-    d.show();
+    reviewStart(d,'Start with copy',()=>({copy:choices[Number(from.value)]}));
   }
   function applyPlan(names) {
     const d=dialog('Apply to Roster');

@@ -7,6 +7,7 @@ import {
   periodRange,
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
+import { unitKey } from './venue-fields.js';
 import { firstOccurrences, interval, linkedRooms, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
@@ -47,6 +48,70 @@ const blankRoom = () => ({
   owners: [],
   notes: '',
 });
+
+// A retired room can keep its bookings after Deploy gives its unit to
+// another room. Resolve the entire sheet before previewing or saving it.
+export function roomSettingsImport(current, deployedIds, matrix) {
+  const rooms = structuredClone(current);
+  const live = deployedIds && new Set(deployedIds);
+  const byId = new Map(current.map(r => [r.id, r]));
+  const units = new Map(), matches = new Map(), links = new Map();
+  function index(room) {
+    const key = unitKey(room.unit);
+    if (!units.has(key)) units.set(key, []);
+    units.get(key).push(room);
+  }
+  rooms.forEach(index);
+  const seen = new Set();
+  for (const [i, row] of matrix.entries()) {
+    const [unit, name, enabled, capacity, buffer, linked, notes] = row;
+    const label = 'Row ' + (i + 1) + ' · ';
+    if (![unit, name, enabled, capacity, buffer, linked, notes].every(value => typeof value === 'string'))
+      throw Error(label + 'Keep all room settings columns, including Shared space and Booking conditions.');
+    if (!unit.trim() || !name.trim() || !['Yes', 'No'].includes(enabled))
+      throw Error(label + 'Enter a unit and venue name. Use Yes or No for Open.');
+    if (!/^\d+$/.test(capacity) || Number(capacity) > 10000)
+      throw Error(label + 'Enter a whole capacity from 0 to 10000. Use 0 if unknown.');
+    if (!/^\d+$/.test(buffer) || Number(buffer) > 180)
+      throw Error(label + 'Enter a whole buffer from 0 to 180 minutes.');
+    const candidates = units.get(unitKey(unit)) || [];
+    if (!row.rowId && candidates.length > 1)
+      throw Error(label + 'More than one room uses unit ' + unit + '. Use Export All or Edit venue.');
+    let found = row.rowId ? candidates.find(r => r.id === row.rowId) : candidates[0];
+    if (row.rowId && !found) throw Error('Room ID does not match unit ' + unit + '. Use a fresh Export All.');
+    if (!found) {
+      if (live) throw Error('Add new venues in Deploy.');
+      found = { ...blankRoom(), unit };
+      rooms.push(found);
+      index(found);
+    }
+    if (seen.has(found.id)) throw Error('Duplicate unit ' + unit + '. Keep one row per room.');
+    seen.add(found.id);
+    matches.set(row, byId.get(found.id));
+    if (live && !live.has(found.id)) continue;
+    if (live && found.name !== name) throw Error('Change published venue names in Deploy.');
+    Object.assign(found, { name, enabled: enabled === 'Yes', capacity: Number(capacity), buffer: Number(buffer), notes });
+    links.set(found, linked);
+  }
+  // Resolve after indexing new local rooms, including forward references.
+  for (const [room, linked] of links) {
+    if (!linked) {
+      room.link = '';
+      continue;
+    }
+    const key = unitKey(linked), prior = byId.get(room.link);
+    if (prior && unitKey(prior.unit) === key) continue;
+    const targets = units.get(key);
+    if (!targets) throw Error('Unknown shared space ' + linked);
+    if (targets.length !== 1)
+      throw Error('Shared space ' + linked + ' matches more than one room. Choose the room in Edit venue.');
+    const [target] = targets;
+    if (target === room) throw Error('A room cannot share space with itself.');
+    if (live && !live.has(target.id)) throw Error('Shared space ' + linked + ' is closed in Deploy.');
+    room.link = target.id;
+  }
+  return { rooms, previewRow: row => matches.get(row) };
+}
 const slots = Array.from({ length: periodCount }, (_, i) => ({ from: clock(i), to: clock(i + 1) }));
 const options = (key) => slots.map((slot, i) => [slot[key], 'P' + i + ' · ' + slot[key]]);
 const display = (key, time) => options(key).find(([value]) => value === time)?.[1] || time;
@@ -1133,42 +1198,22 @@ export function mount(root, ctx) {
             ),
         ],
       ];
+      let plan;
+      const revision = ctx.revision;
       board.render('Room settings', visible, fields, {
-        hint: 'Match rooms by unit number. Use Yes or No for Open. Omitted rooms remain.',
+        rowIds: true,
+        hint: 'Match rooms by unit number. Keep the hidden IDs from Export All for reused units. Use Yes or No for Open.',
         applyLabel: 'Save rooms',
-        previewText: 'Apply these room settings. Omitted rooms remain.',
-        validate: (matrix) => matrix,
-        onImport: (matrix) =>
+        previewText: 'Omitted and retired rooms stay unchanged. Use Edit venue for room owners and approval rules. An unchanged shared unit keeps its current link.',
+        validate: (matrix) => {
+          plan = roomSettingsImport(ctx.data.rooms || [], ctx.deployedIds, matrix);
+          return matrix;
+        },
+        previewRow: (row) => plan.previewRow(row),
+        onImport: () =>
           save((data) => {
-            const seen = new Set();
-            for (const [unit, name, enabled, capacity, buffer, , notes] of matrix) {
-              if (seen.has(unit) || !['Yes', 'No'].includes(enabled))
-                throw Error('Check duplicate units and use Yes or No for Open.');
-              seen.add(unit);
-              let found = data.rooms.find((r) => r.unit === unit);
-              if (found && published() && !deployed(found.id)) continue;
-              if (found && deployed(found.id) && found.name !== name)
-                throw Error('Change published venue names in Deploy.');
-              if (!found) {
-                if (published()) throw Error('Add new venues in Deploy.');
-                found = blankRoom();
-                data.rooms.push(found);
-              }
-              Object.assign(found, {
-                unit,
-                name,
-                enabled: enabled === 'Yes',
-                capacity: Number(capacity),
-                buffer: Number(buffer),
-                notes,
-              });
-            }
-            for (const [unit, , , , , linked] of matrix) {
-              if (published() && !deployed(data.rooms.find((r) => r.unit === unit)?.id)) continue;
-              const target = data.rooms.find((r) => r.unit === linked);
-              if (linked && !target) throw Error('Unknown shared space ' + linked);
-              data.rooms.find((r) => r.unit === unit).link = target?.id || '';
-            }
+            if (ctx.revision !== revision) throw Error('Rooms changed. Review the workbook again.');
+            data.rooms = plan.rooms;
           }, 'Room settings saved.'),
       });
       return;

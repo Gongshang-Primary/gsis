@@ -121,16 +121,22 @@ test('PAL persists for Administrators and is read only for Power users', async (
   await expect(toggle).toBeDisabled();
 });
 test('3D uses same origin protected viewport', async ({ page }) => {
+  // Allow the same software rendering budget as campus-viewer.spec.js.
+  // Keep the startup deadline and check both desktop and phone geometry.
+  test.setTimeout(60_000);
   await create(page);
   await visit(page, '3D');
   await expect(page.frameLocator('.campus-viewer').locator('#canvas')).toBeVisible();
   await expect(page.locator('#history')).toContainText('3D campus loaded', { timeout: 20000 });
   for (const width of [1096, 375]) {
     await page.setViewportSize({ width, height: 640 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    expect(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().bottom)).toBe(
-      640,
-    );
+    // Read both dimensions in the same layout. A software graphics pass
+    // between separate browser calls can otherwise measure two frames.
+    const size = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      bottom: document.querySelector('iframe.campus-viewer').getBoundingClientRect().bottom,
+    }));
+    expect(size).toEqual({ width, bottom: 640 });
   }
 });
 

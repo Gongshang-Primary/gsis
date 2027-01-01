@@ -841,3 +841,20 @@ test('A new working teacher without lessons still changes the choice of STAPLER 
   assert.equal(result.initialised,false);
   assert.equal(result.lock,null);
 });
+
+test('Incompatible school hours cannot create a plan or acquire a lock. Explicit valid times still work',async t=>{
+  const {admin,save,sql,original}=fixture(t);
+  save(original,0);
+  const date=original.importBaseline.date, now=Date.parse('2027-01-05T15:00:00+08:00');
+  const run=(action,extra={})=>stapler(sql,admin,{date,action,revision:1,version:0,...extra},1,now);
+  const {preferences,savePreferences}=await import('../server/wa-settings.mjs');
+  const prefs=preferences(sql);
+  for (let p=0;p<17;p++) prefs.timing.periodStarts[p]='06:'+String(p*2).padStart(2,'0');
+  savePreferences(sql,prefs);
+  const before=run('read');
+  assert.throws(()=>run('acquire',{copyLessons:true,reviewedStarts:before.schoolPeriodStarts}),/07:30/);
+  assert.equal(run('read').lock,null);
+  assert.equal(run('read').initialised,false);
+  const ok=run('acquire',{blank:true,starts:['08:00'],ends:['08:30'],endOfDayMinutes:510});
+  assert.equal(ok.initialised,true);
+});
