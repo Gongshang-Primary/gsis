@@ -28,7 +28,7 @@ test('Google review waits for a receipt before reporting progress', async t => {
         data: { calendars: { school: {}, parent: {} }, years: { 2027: { published: { events: [] } } } },
         status() {},
         helperSync: ({ operation }) => operation === 'preview'
-          ? Promise.resolve({ reviewId: 'review', rows })
+          ? new Promise(resolve => { window.preview = () => resolve({reviewId:'review', rows}); })
           : new Promise((resolve, reject) => {
               window.finish = () => target === 'school'
                 ? resolve({ count: 2, completed: 1 }) : reject(Error('Offline'));
@@ -37,6 +37,12 @@ test('Google review waits for a receipt before reporting progress', async t => {
       const board = { tools: document.querySelector('main'), render() {} };
       calendarControls({ board, ctx, year: '2027', draw() {}, reviewTarget: target });
     }, target);
+    const reading = page.getByRole('progressbar',{name:'Reading '+(target==='school'?'School':'Parent')+' calendar'});
+    await reading.waitFor();
+    assert.equal(await reading.getAttribute('value'),null);
+    assert.equal(await page.getByRole('button',{name:'Sync selected changes'}).isEnabled(),false);
+    await page.evaluate(()=>window.preview());
+    await reading.waitFor({state:'hidden'});
     await page.getByLabel(/I verified/).check();
     await page.getByRole('button', { name: 'Sync selected changes' }).click();
     const bar = page.locator('progress');
