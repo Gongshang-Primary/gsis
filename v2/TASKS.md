@@ -336,3 +336,6 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | --- | --- | --- | --- |
 | 240 | Deploy and Roster | Leave vertical space around all displayed equations, including Allowance and Workload. | [Equation checks](RECOVERY-UAT.md#equation-spacing) passed at 320, 360 and 1280 pixels. Dot 355A verified both modules on desktop. |
 | Regression | LORD | Keep the focused booking cell visible when a larger font changes the header height. | Four equipment tests and eight [repeat checks](RECOVERY-UAT.md#lord-header-resizing) passed locally. |
+
+SRC254 to SRC258 • Roster V2 review candidate
+Shared STAPLER date list and blank plans, Manage school-wide absences, saved baseline catalogue, lesson clash cards and weekly timetable. Verify manager and teacher access, export and phone layouts before release. Pruning preserves files. Validity edits leave operational days intact. Legacy reset history and advanced editing remain open. Roll back the client and service together and retain catalogue metadata.

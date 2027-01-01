@@ -332,7 +332,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
   if (teachers.size) heading.append(all);
   const cards = el('div', null, 'ops-absence-cards');
   bank.append(heading, cards);
-  if (!teachers.size) bank.append(el('p', 'No confirmed absences match this timetable. Check Absences by date for all reports.'));
+  if (!teachers.size) bank.append(el('p', 'No confirmed absences match this timetable. Check Manage school-wide absences for all reports.'));
   const workspace = el('div');
   area.append(bank, workspace);
   const buttons = new Map();

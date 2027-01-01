@@ -7,7 +7,7 @@ const tasks = [
   ['Mine', 'Manage my absences', 'absence-manage', 'Absences'],
   ['Relief', 'Assign Relief', 'assign-relief', 'Relief', 'duty'],
   ['Notify', 'Daily Notify', 'daily-notify', 'Relief', 'duty'],
-  ['Absences', 'Absences by date', 'absences-date', 'Absences', 'manage'],
+  ['Absences', 'Manage school-wide absences', 'absences-date', 'Absences', 'manage'],
   ['Manage ad hoc relief', 'Manage ad hoc relief', 'relief-adhoc', 'Relief', 'duty'],
   ['Stapler', 'Shared STAPLER', 'stapler', 'Timetable'],
   ['WhatsApp Inbox', 'WhatsApp Inbox', 'whatsapp-inbox', 'WhatsApp', 'inbox'],

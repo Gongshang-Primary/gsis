@@ -120,3 +120,30 @@ header h1 a{color:inherit;text-underline-offset:4px}
 .ops-opening .ops-actions{align-items:end}.opening-grid{min-width:760px}.opening-grid th:first-child{min-width:190px}.opening-grid th small{display:block;font-weight:400;color:var(--muted,#5f7484)}.opening-grid input{width:100%;min-width:100px;min-height:40px}.opening-grid input[type=date]{min-width:145px}.opening-grid th button{width:100%;text-align:left}.opening-grid input[aria-invalid=true]{outline:2px solid #ad3430;outline-offset:-2px}.ops-opening textarea{display:block;width:100%;max-width:900px;font-family:ui-monospace,monospace}.opening-reason{display:grid;gap:6px;max-width:700px;margin:20px 0 12px}.opening-reason input{width:100%;min-height:44px}.ops-opening details{margin:16px 0}.ops-opening [data-opening-preview-result]{max-height:300px;overflow:auto}.ops-opening .table-scroll{max-height:65vh}.opening-grid thead th{position:sticky;top:0;background:var(--surface,#fff);z-index:1}
 .opening-grid tbody th small{color:inherit;opacity:.85}
 .opening-grid{table-layout:fixed;min-width:1080px}.opening-grid th:nth-child(1){width:205px}.opening-grid th:nth-child(2),.opening-grid th:nth-child(3){width:230px}.opening-grid th:nth-child(4){width:175px}.opening-grid th:nth-child(5){width:240px}.opening-grid tbody th{position:sticky;left:0;z-index:1;background:#eef4f9;color:#304a5c}.opening-grid thead th:first-child{left:0;z-index:2}.opening-grid tbody th,.opening-grid td{padding:6px 8px}.opening-grid tbody th small{color:#405e75;opacity:1}.opening-grid thead th button{min-height:62px}.opening-grid tbody th small{line-height:1.3}
+.stapler-dates .toolbar {display:flex; flex-wrap:wrap; align-items:center; gap:12px}
+.stapler-dates .toolbar label {display:grid; gap:4px}
+.stapler-dates .toolbar h2 {margin:0}
+.stapler-dates button {min-height:44px; white-space:normal}
+.stapler-dates .table-scroll {max-width:100%; overflow:auto}
+.stapler-dates table {width:100%}
+.stapler-dates td {vertical-align:middle}
+@media (max-width:640px) {
+  .stapler-dates .toolbar > * {width:100%; min-width:0}
+  .stapler-dates table,.stapler-dates tbody {display:block}
+  .stapler-dates thead {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden}
+  .stapler-dates tr {display:grid; grid-template-columns:1fr 1fr; margin-bottom:12px; border:1px solid #c7d9e8}
+  .stapler-dates td:first-child,.stapler-dates td:last-child {grid-column:1 / -1}
+  .stapler-dates td {white-space:normal; overflow-wrap:anywhere}
+  .stapler-dates td button {width:100%}
+}
+.baseline-catalogue {margin:12px 0 24px}
+.baseline-summary {background:#e8f3fc; padding:14px; border-radius:5px}
+.baseline-catalogue .toolbar {justify-content:space-between;align-items:center;display:flex;flex-wrap:wrap}
+.baseline-list {overflow:auto;max-width:100%}
+.baseline-list table {width:100%;border-collapse:collapse}
+.baseline-list th {background:#255f89;color:white;text-align:left}
+.baseline-list td,.baseline-list th {border:1px solid #cad8e5;padding:8px}
+.baseline-list input {min-width:9rem;width:100%;box-sizing:border-box}
+.baseline-list td:first-child {min-width:14rem}
+.baseline-list td:last-child {min-width:18rem}
+.baseline-list button {margin:3px;white-space:nowrap}

@@ -40,7 +40,8 @@ function fixture(t) {
   const original={deployRevision:revision(),importBaseline:{date,through,week:'odd',staffIds:['teacher'],days}};
   const reuse=id=>({deployRevision:revision(),reuseBaseline:{id,date:'2027-01-22',through:'2027-01-25',week:'odd',
     links:[{date:'2027-01-22',source:date},{date:'2027-01-25',source:through}]}});
-  return {staff,list,save,sql,publish,original,reuse,db,revision};
+  const manage=(action,values={},user=admin)=>suite.run('roster','saved-baselines',user,{action,expectedActor:user.email,...values});
+  return {staff,list,save,sql,publish,original,reuse,db,revision,manage};
 }
 
 test('An administrator reuses the original timetable with current Deploy names and no operational edits',t=>{
@@ -149,4 +150,60 @@ test('Reuse validates a reviewed week independently when the first week is skipp
   const saved=readRoster(sql).days;
   assert.equal(saved['2027-01-22'],undefined);
   assert.equal(saved['2027-01-25'].lessons[0].subject,'EL');
+});
+
+test('Saved timetable metadata is audited and revision protected, preserving operational days and original export',t=>{
+  const {staff,list,save,sql,publish,original,reuse,manage}=fixture(t);
+  save(original,0);
+  const [source]=list(), {id,revision}=source;
+  assert.equal(source.teachers,1);
+  assert.equal(source.pruned,false);
+  const previous=readRoster(sql);
+  const changes={id,revision,name:'  Trial  ',start:'2027-02-01',finish:'2027-02-28'};
+  for (const action of ['list','save','prune','restore','export'])
+    assert.throws(()=>manage(action,changes,staff),{status:403});
+  for (const patch of [{name:''},{name:'x'.repeat(161)},{name:'A\nB'},{start:'2027-02-29'},
+    {start:'2027-03-01'},{finish:null},{revision:-1},{revision:undefined}])
+    assert.throws(()=>manage('save',{...changes,...patch}),{status:400});
+  const {item}=manage('save',changes);
+  assert.deepEqual(item,{...source,name:'Trial',start:changes.start,finish:changes.finish,revision:1});
+  assert.deepEqual(list(),[item]);
+  for (const action of ['save','prune','export']) assert.throws(()=>manage(action,changes),{status:409});
+  const stale=reuse(id);
+  assert.throws(()=>save(stale),{status:409});
+  const pruned=manage('prune',{id,revision:1}).item;
+  assert.equal(pruned.pruned,true);
+  assert.deepEqual(list(),[]);
+  assert.deepEqual(manage('list',{showPruned:true}).items,[pruned]);
+  stale.reuseBaseline.sourceRevision=pruned.revision;
+  assert.throws(()=>save(stale),/Restore/);
+  publish(4,'Updated');
+  const workbook=manage('export',{id,revision:2});
+  assert.deepEqual(workbook.staff,[{id:'teacher',name:'School name'}]);
+  assert.deepEqual(workbook.days.map(d=>d.date),source.sources.map(s=>s.date));
+  assert.equal(workbook.days[0].lessons[0].subject,'Math');
+  assert.doesNotMatch(JSON.stringify(workbook),/admin@|assignments|absences|quota|available/);
+  const restored=manage('restore',{id,revision:2}).item;
+  assert.equal(restored.revision,3);
+  assert.equal(restored.pruned,false);
+  assert.deepEqual(readRoster(sql),previous);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_baseline_versions WHERE id=?',id)[0].n,4);
+  const current=reuse(id);
+  current.reuseBaseline.sourceRevision=restored.revision;
+  assert.equal(save(current).revision,2);
+});
+
+test('Legacy saved timetables retain counts and resolve display names only by stable ID',t=>{
+  const {list,save,sql,publish,original,manage}=fixture(t);
+  save(original,0);
+  sql.exec('DROP TABLE roster_baseline_versions');
+  sql.exec("UPDATE roster_baseline_parts SET content=json_remove(content,'$.names')");
+  const [{id,teachers,revision}]=list();
+  assert.equal(teachers,1);
+  assert.equal(revision,0);
+  publish(5,'Renamed');
+  assert.equal(manage('export',{id,revision}).staff[0].name,'Renamed');
+  publish(6,'Renamed','someoneElse');
+  assert.equal(manage('export',{id,revision}).staff[0].name,'teacher');
+  assert.equal(manage('prune',{id,revision}).item.pruned,true);
 });

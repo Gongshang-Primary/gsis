@@ -118,6 +118,17 @@ function plans(table,data) {
     buildBaselines(input,staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));
   }
 
+  const revisions=new Map();
+  for (const row of table('roster_baseline_versions','id,revision')) {
+    const source=baselines.get(row.id);
+    // Legacy imports first gain metadata at revision 1 on their first edit.
+    check(source && row.teachers===source.staffIds.length && [0,1].includes(row.pruned) &&
+      date(row.start) && date(row.finish) && row.start<=row.finish &&
+      text(row.name) && row.name.length<=160 && text(row.actor) && Number.isSafeInteger(row.at));
+    check(revisions.has(row.id) ? row.revision===revisions.get(row.id)+1 : [0,1].includes(row.revision));
+    revisions.set(row.id,row.revision);
+  }
+
   const aliases = table('stapler_aliases');
   const versions = table('stapler_versions','day,version');
   const records = chunks(table('stapler_chunks','day,version,seq'),r=>byDay(r.day,r.version));

@@ -1126,7 +1126,7 @@ export function mount(root, ctx) {
       if (back) back.onclick = () => go('Home');
       if (tab !== 'Home') breadcrumb(ui, items, tab, go);
     }
-    ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, draft)));
+    ui.tools.replaceChildren(dateControl('Roster date', date, (d) => changeDate(d, tab==='Stapler' ? {staplerMode:'open'} : draft)));
     rosterWarnings();
     if (ctx.rosterWarning) ui.tools.before(el('p','Saved. ' + ctx.rosterWarning,'ops-warning'));
     if (reportView.tab !== tab || reportView.date !== date)
@@ -1143,10 +1143,14 @@ export function mount(root, ctx) {
     }
     if (!offline && tab === 'Stapler') {
       const host = ui;
-      ctx.status('Loading shared plan…');
-      import('./roster-stapler.js').then(({sharedStapler}) => {
+      const mode = draft.staplerMode;
+      if (!mode) ui.tools.replaceChildren();
+      ctx.status(mode ? 'Loading shared plan…' : 'Loading suspension dates…');
+      import('./roster-stapler.js').then(({sharedStapler,staplerDates}) => {
         if (destroyed || ui !== host) return;
-        stopPlanning = sharedStapler(ui,ctx,date,render);
+        stopPlanning = mode
+          ? sharedStapler(ui,ctx,date,render,{mode,back:()=>render()})
+          : staplerDates(ui,ctx,date,(day,choice)=>changeDate(day,{staplerMode:choice}));
       }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
       return;
     }
@@ -1196,7 +1200,17 @@ export function mount(root, ctx) {
     if (tab === 'Learn') return learn(ui, day, go);
     if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
     if (tab === 'Baseline') {
-      if (admin && !offline) ui.tools.append(button('Import aSc', async event => {
+      if (admin && !offline) {
+        const host=el('section',null,'baseline-catalogue');
+        const tabs=el('div',null,'subnav');
+        const saved=button('Saved timetables',()=>render(),'primary');
+        saved.setAttribute('aria-current','page');
+        tabs.append(saved);
+        ui.tools.before(el('h2','Baseline Timetable'),tabs,host,el('h3','Roster days'));
+        if (ctx.savedBaselines) import('./roster-baselines.js').then(({catalogue})=>{
+          if (host.isConnected) catalogue(host,ctx,today(),render);
+        }).catch(error=>{ if (host.isConnected) host.textContent=error.message; });
+        tabs.append(button('Baseline upload', async event => {
         const trigger = event.currentTarget;
         trigger.disabled = true;
         try {
@@ -1207,7 +1221,8 @@ export function mount(root, ctx) {
         } finally {
           trigger.disabled = false;
         }
-      }, 'primary'));
+      }));
+      }
       if (admin && !offline && ctx.savedBaselines) ui.tools.append(button('Reuse saved timetable', async event => {
         const trigger = event.currentTarget;
         trigger.disabled = true;

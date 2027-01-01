@@ -124,6 +124,9 @@ function writer(sql, records) {
   };
 }
 
+const suspended = (day,date) => day.staplerDate===date || day.lessons?.some(l=>l.suspended===true);
+const planningStaff = day => day.staff?.some(p=>p.group!=='Daily ad hoc');
+
 export function writeRoster(sql, data, source = null) {
   const records = originals.get(source) || stored(sql);
   if (source) originals.delete(source);
@@ -147,6 +150,8 @@ export function writeRoster(sql, data, source = null) {
     runs: ids,
     archive: publications,
     noticeIndex: {
+      suspendedDates: Object.keys(days).filter(date => suspended(days[date],date)),
+      planningStaffDates: Object.keys(days).filter(date => planningStaff(days[date])),
       schoolDates: Object.keys(days).filter(date => configuredSchoolDay(days[date])),
       absenceDates: Object.keys(days).filter((date) => days[date].absences?.length),
       archiveDates: (archive || []).map((r) => r.date),
@@ -260,6 +265,28 @@ function manifest(sql) {
     days: [], published: [], runs: [], noticeIndex: {latest:{},runs:[]}, other: {},
   };
   return {index,write:writer(sql,records)};
+}
+
+// List planning dates without loading reports, lessons, or saved plan contents.
+// Older manifests need a bounded read of the relevant days until the next save.
+export function staplerIndex(sql,user) {
+  const {index} = manifest(sql);
+  const onDuty=index.other.onDuty || {};
+  const {suspendedDates,planningStaffDates}=index.noticeIndex || {};
+  if (Array.isArray(suspendedDates) && Array.isArray(planningStaffDates))
+    return {onDuty,suspendedDates,planningStaffDates};
+  const result={onDuty,suspendedDates:[],planningStaffDates:[]};
+  const requests=new Set([...sql.exec(
+    "SELECT day FROM stapler_requests WHERE email=? AND status='approved'",user.email)].map(r=>r.day));
+  for (const date of index.days) {
+    if (user.role!=='admin' && !onDuty[date]?.includes(user.email) && !requests.has(date)) continue;
+    const parts=new Map(), key='day/'+date;
+    readChunks(sql,parts,[key]);
+    const day=JSON.parse(parts.get(key).join(''));
+    if (suspended(day,date)) result.suspendedDates.push(date);
+    if (planningStaff(day)) result.planningStaffDates.push(date);
+  }
+  return result;
 }
 
 // Confirming a report only appends a timetable absence to the selected draft.

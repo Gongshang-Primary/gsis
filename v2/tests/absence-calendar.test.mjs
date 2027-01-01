@@ -142,7 +142,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
     { name: 'Demo South', email: 'second@gsps.edu.sg' },
   ];
   await page.reload();
-  await click('Absences by date');
+  await click('Manage school-wide absences');
   await click('Record absence');
   await alias.fill('emo nor');
   await dialog.getByRole('button', { name: /Demo North/ }).click();

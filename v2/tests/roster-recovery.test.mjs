@@ -195,6 +195,8 @@ for (const [name,query,step] of [
   ['baseline without a lesson teacher',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days[0].lessons[0].teachers',json('[]'))",'baseline and STAPLER'],
   ['invalid baseline period',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days[0].lessons[0].periods','999')",'baseline and STAPLER'],
   ['empty baseline',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days',json('[]')); UPDATE roster_baselines SET sources='[]'",'baseline and STAPLER'],
+  ['changed saved teacher count',"UPDATE roster_baseline_versions SET teachers=3",'baseline and STAPLER'],
+  ['invalid saved validity',"UPDATE roster_baseline_versions SET finish='2000-01-01'",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],

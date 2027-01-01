@@ -17,6 +17,7 @@ const schemas = {
   roster_absence_rows: 'id TEXT UNIQUE,email TEXT,date TEXT,content TEXT',
   roster_report_receipts: 'actor TEXT,request TEXT,payload TEXT,revision INTEGER,PRIMARY KEY(actor,request)',
   roster_baselines: 'id TEXT PRIMARY KEY,name TEXT,start TEXT,finish TEXT,week TEXT,sources TEXT,actor TEXT,saved INTEGER',
+  roster_baseline_versions: 'id TEXT,revision INTEGER,name TEXT,start TEXT,finish TEXT,teachers INTEGER,pruned INTEGER,actor TEXT,at INTEGER,PRIMARY KEY(id,revision)',
   roster_baseline_parts: 'id TEXT,seq INTEGER,content TEXT,PRIMARY KEY(id,seq)',
   roster_public_timetables: 'publication TEXT,date TEXT,seq INTEGER,content TEXT,PRIMARY KEY(publication,seq)',
   roster_daily_originals: 'day TEXT PRIMARY KEY,publication TEXT,visible INTEGER,content TEXT',
