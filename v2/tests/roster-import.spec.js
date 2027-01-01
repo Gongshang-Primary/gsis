@@ -130,6 +130,7 @@ for (const rows of [4,5]) {
       await expect(dialog.getByRole('cell',{name:'5A · G2'})).toBeVisible();
       expect(saves).toEqual([]);
       await expect(dialog.getByRole('checkbox')).toHaveCount(1); // The selected weekday only.
+    await expect(dialog.getByText(/can cancel confirmed venue bookings/)).toBeVisible();
       await click('Save timetable');
       await expect(dialog).toHaveCount(0);
       expect(saves).toHaveLength(1);
