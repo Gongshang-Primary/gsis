@@ -118,7 +118,7 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
   }
   // Booking slots are fixed, but a lesson runs until the next Roster period.
   const times = Array.from({length:Math.max(...limits.values())},(_,p)=>periodTime(p,starts));
-  const days = {};
+  const days = {}, sources = {};
   function dayRows(day) {
     if (day.schoolDay === false) return;
     const busy = {};
@@ -129,11 +129,14 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
         for (const p of periods(lesson.periods)) if (p < limits.get(room)) busy[key] |= 1 << p;
       }
     }
-    if (Object.keys(busy).length) days[day.date] = busy;
+    if (Object.keys(busy).length) {
+      days[day.date] = busy;
+      sources[day.date] = day.staplerDate ? 'suspended' : 'baseline';
+    }
   }
   if (selectedDays) {
     selectedDays.forEach(dayRows);
-    return {rooms:ids,times,days};
+    return {rooms:ids,times,days,sources};
   }
   let key, chunks = [];
   for (const {part,seq,content} of sql.exec("SELECT part,seq,content FROM suite_roster_data WHERE part GLOB 'day/*' ORDER BY part,seq")) {
@@ -146,7 +149,7 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
     chunks.push(content);
   }
   if (key) dayRows(JSON.parse(chunks.join('')));
-  return {rooms:ids,times,days};
+  return {rooms:ids,times,days,sources};
 }
 
 export function checkOccupancy(data, previous, slots) {
@@ -250,8 +253,7 @@ export function cancelTimetableConflicts(sql, before, after, starts, actor, now,
     const request = span(b);
     const hit = cache.get(b.date).find(row=>venueConflict(request,span(row)));
     if (!hit) continue;
-    const reason = after.days[hit.date].staplerDate ? 'suspended' : 'baseline';
-    cancelled.set(id,{...b,status:'Cancelled',timetableConflict:reason});
+    cancelled.set(id,{...b,status:'Cancelled',timetableConflict:hit.timetableSource});
   }
   if (!cancelled.size) return;
   const data = {...previous,bookings:previous.bookings.map(b=>cancelled.get(b.id) || b)};

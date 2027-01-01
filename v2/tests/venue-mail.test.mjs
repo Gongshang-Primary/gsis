@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { generateKeyPair, SignJWT } from 'jose';
 import { changeNotices, setupDispatch } from '../server/wa.mjs';
 import { venueMailConnected, venueMailRequest } from '../server/venue-mail.mjs';
+import { validate } from '../server/suite-venues.mjs';
 
 const {privateKey, publicKey} = await generateKeyPair('RS256');
 const url = 'https://gsis.gsps.edu.sg/v2/venue-mail';
@@ -131,6 +132,28 @@ for (const retain of [true,false]) {
     const recipients=[];
     for(let job=await claim();job;job=await claim()) recipients.push(job.to);
     assert.deepEqual(recipients.sort(),data.rooms[0].owners.slice().sort());
+  });
+}
+
+for (const source of ['baseline','suspended']) {
+  test('A retired room retains its queued ' + source + ' cancellation email exactly once', async t => {
+    const {claim,sql,data}=fixture(t);
+    const b=data.bookings[0];
+    Object.assign(b,{id:crypto.randomUUID(),status:'Confirmed'});
+    Object.assign(data.rooms[0],{name:'Science room',enabled:false});
+    const previous=structuredClone(data);
+    Object.assign(b,{status:'Cancelled',timetableConflict:source});
+    changeNotices(sql,'venues',data,previous,owner,2,Date.now(),env);
+    const next={rooms:[],bookings:structuredClone(data.bookings)};
+    validate(next,data,{role:'admin'});
+    changeNotices(sql,'venues',next,data,owner,3,Date.now(),env);
+    sql.exec('UPDATE suite_documents SET data=?',JSON.stringify(next));
+    const job=await claim();
+    assert.equal(job?.to,b.owner);
+    assert.ok(job.text.includes('the ' + source + ' timetable requires the room'));
+    assert.match(job.text,/Venue: Lab · Science room/);
+    assert.doesNotMatch(job.text,/private/);
+    assert.equal(await claim(),null);
   });
 }
 

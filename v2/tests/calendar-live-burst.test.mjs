@@ -42,6 +42,17 @@ test('A failed Calendar reload cannot erase a confirmed Google receipt',async t=
   assert.equal(ctx.calendarBusy(),false);
 });
 
+for (const status of [401,403]) {
+  test('A ' + status + ' on refresh after apply returns only the confirmed counts and access warning',async t=>{
+    const {ctx}=calendar(t,()=>{throw Object.assign(Error('No access'),{status});},
+      ()=>({count:3,completed:2,error:'Private detail'}));
+    const result=await ctx.helperSync({operation:'apply'});
+    assert.deepEqual(result,{count:3,completed:2,accessChanged:true});
+    assert.equal(ctx.revision,1);
+    assert.equal(ctx.calendarBusy(),false);
+  });
+}
+
 test('A newer shared revision received during review blocks sync until the dialog closes',async t=>{
   let sent = 0;
   const {ctx,notify,doc}=calendar(t,()=>2,()=>{ sent++; return {count:1,completed:1}; });

@@ -123,3 +123,27 @@ test('A revoked manager loses the reports and controls on a denied refresh',asyn
   await expect(page.locator('[data-absence-marker]')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('One · P2');
 });
+
+test('A changed placement updates its warning on move, refresh, undo and retry without saving',async({page})=>{
+  await open(page);
+  await click(page,'Start editing');
+  const warning=page.locator('.ops-warning').filter({hasText:'Reassign new lessons'});
+  await expect(warning).toHaveCount(0);
+  await cell(page,1).getByRole('button').click();
+  await cell(page,2).click();
+  await expect(warning).toContainText('One · P2');
+  await click(page,'Undo');
+  await expect(warning).toHaveCount(0);
+  await click(page,'Redo');
+  await expect(warning).toContainText('One · P2');
+  await click(page,'Refresh absences');
+  await expect(warning).toHaveCount(0);
+  await page.evaluate(()=>{window.refresh=()=>{throw Error('Private details');};});
+  await click(page,'Refresh absences');
+  await expect(page.locator('body')).toContainText('Current absences are unavailable');
+  await page.evaluate(()=>{window.refresh=()=>window.snapshot(5,2);});
+  await click(page,'Retry absences');
+  await expect(warning).toContainText('One · P2');
+  await expect(page.locator('body')).not.toContainText('Private details');
+  await expect(page.getByRole('button',{name:'Undo'})).toBeEnabled();
+});

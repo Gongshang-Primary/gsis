@@ -2,7 +2,7 @@ import {button,el} from './ui.js';
 
 // This layer lives only for the open date. It never enters the editable rows,
 // undo history, tab recovery, downloads or the revision used to apply a plan.
-export function absenceLayer(date,host,live,request,reload) {
+export function absenceLayer(date,host,live,request,reload,update) {
   const panel=el('div',null,'toolbar'), status=el('span'), refresh=button('Refresh absences',check);
   const details=el('details');
   status.setAttribute('role','status');
@@ -53,6 +53,7 @@ export function absenceLayer(date,host,live,request,reload) {
       details.append(el('summary','Reported periods ('+current.length+')'),list);
     } else if (current) status.append(' · No matched periods');
     for (const cell of host.querySelectorAll('[data-absence-slot]')) mark(cell);
+    update?.();
   }
   async function check() {
     if (!live() || !names || loading) return;
@@ -78,6 +79,7 @@ export function absenceLayer(date,host,live,request,reload) {
   }
   return {
     panel,
+    snapshot:()=>current && {records:current,revision},
     cell(cell,id,period) {
       if (!names) return;
       cell.dataset.absenceSlot=id+':'+period;

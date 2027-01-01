@@ -102,7 +102,7 @@ export function liveCalendar(ctx, api, redraw) {
     document.activeElement?.matches('input, textarea, select, [contenteditable=true]');
   function verify(state) {
     if (state.user.email !== ctx.user.email || state.user.role !== ctx.user.role)
-      throw Error('Your Calendar access changed. Reload before editing.');
+      throw Object.assign(Error('Your Calendar access changed. Reload before editing.'), {status:403});
     return state;
   }
   function installState(state) {
@@ -177,14 +177,15 @@ export function liveCalendar(ctx, api, redraw) {
       const result = await api('helper', { ...body, expectedActor: ctx.user.email, revision: ctx.revision });
       if (body.operation === 'apply') {
         // The batch receipt and the subsequent Calendar refresh are separate outcomes.
-        let latest;
+        let state;
         try {
-          latest = await api('state');
+          state = verify(await api('state'));
         } catch (error) {
-          if (error.status === 401 || error.status === 403) throw error;
+          // Do not repeat event details or the provider error after losing access.
+          if (error.status === 401 || error.status === 403)
+            return {count:result?.count, completed:result?.completed, accessChanged:true};
           return { ...result, refreshFailed:true };
         }
-        const state = verify(latest);
         if (!draft.dirty && state.revision >= ctx.revision) {
           installState(state);
         }

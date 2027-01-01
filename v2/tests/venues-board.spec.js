@@ -62,6 +62,7 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
           rooms: [studio.id],
           times: Array.from({ length: periodCount }, (_, i) => [clock(i), clock(i + 1)]),
           days: { [today]: { 0: 1 << 4 } },
+          sources: { [today]: setup.source },
         }
       : [],
   });
@@ -726,6 +727,39 @@ test('Roster occupancy follows date changes, weekly requests and the dashboard d
 });
 
 const reviewUrl = (id) => origin + '/v2/venues/?booking=' + id;
+for (const source of ['baseline','suspended']) {
+  test('Room dashboard distinguishes the ' + source + ' timetable in both views', async ({page}) => {
+    await fixture(page,'user',[],{roster:true,source});
+    await button(page,'Room dashboard').click();
+    await page.getByLabel('Find rooms').fill('Studio');
+    await button(page,'Select filtered').click();
+    const label = source === 'baseline' ? 'Baseline timetable' : 'Suspended timetable';
+    await expect(page.locator('.booking-row')).toContainText(label);
+    await expect(page.getByRole('row').filter({hasText:'Studio'})).toContainText(label);
+    await expect(page.locator('.booking-row')).toContainText('P4 (09:00 to 09:30)');
+    await expect(page.locator('body')).not.toContainText('Private meeting');
+  });
+}
+
+test('Phone approval retains the active tab and identifies the request before a decision',async ({page})=>{
+  await page.setViewportSize({width:320,height:568});
+  const {studio,read,other}=await fixture(page,'admin',[],{studio:{special:true}});
+  const booking={...other,room:studio.id,status:'Pending',owner:'synthetic.staff.member.with.long.name@gsps.edu.sg'};
+  read().bookings=[booking];
+  await page.reload();
+  await button(page,'Approvals').click();
+  await expect(button(page,'Approvals')).toBeInViewport({ratio:1});
+  for (const action of ['Approve','Decline']) {
+    await button(page,action).click();
+    const dialog = page.getByRole('dialog');
+    for (const text of ['B1 · Studio',booking.owner,'Group size 4','P4 (09:00 to 09:30)',booking.purpose])
+      await expect(dialog).toContainText(text);
+    expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+    await button(dialog,'Cancel').click();
+  }
+  expect(read().bookings[0].status).toBe('Pending');
+});
+
 test('A review link survives sign in and opens only the assigned approval on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 760 });
   const { studio, read, other } = await fixture(page, 'power', [], {
@@ -764,6 +798,7 @@ test('A review link survives sign in and opens only the assigned approval on a p
   await expect(page.getByRole('heading', { name: 'Review booking' })).toBeVisible();
   await expect(page).toHaveURL(link);
   await expect(button(page, 'Approvals')).toHaveAttribute('aria-current', 'page');
+  await expect(button(page, 'Approvals')).toBeInViewport({ratio:1});
   await expect(page.locator('body')).toContainText('Music practice');
   await expect(page.locator('body')).not.toContainText('Different request');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);

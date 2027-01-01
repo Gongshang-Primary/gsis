@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## Roster and suite checks · 1 January 2027 at 23:35 SGT
+
+The last verified V2 deployment is [PR 382](https://github.com/Gongshang-Primary/gsis/pull/382), revision `be0817d7`, Worker `2fb31327-934a-4184-b0c6-72ebc8ae4838`. All 45 public assets matched, including 34 approved manual images. [Run 53151170487](https://github.com/Gongshang-Primary/gsis/actions/runs/53151170487) passed 979 services, 410 browser cases and four regression groups. The previous Worker is `29faeb73-e7dd-4733-8b7e-60eaf1d65c90`. Legacy Roster remains official.
+
+Review [Roster acceptance](ROSTER-ACCEPTANCE.md) for release holds and synthetic evidence. Current work checks linked covers, reported absence conflicts at Apply, missing teachers in Classic workbooks, shared lessons, weekly timetables and Report Absence. Suite checks include Calendar phone receipts, Venues timetable sources and approval details, cancellation notices for retired rooms and the original stock cart lock in OverLORD. A queued notice gives no evidence of delivery. No route, binding, schedule, authority or school record changes are needed. Keep the existing build available for rollback.
+
 ## Public manual · 1 January 2027 at 13:36:54 SGT
 
 Cloudflare routed 100% of traffic to [PR 369](https://github.com/Gongshang-Primary/gsis/pull/369), revision `1860c076`, version `29faeb73-e7dd-4733-8b7e-60eaf1d65c90`. Rollback is PR 367, version `5a812ff5-901a-4b13-9965-d4248f0abdce`. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53093692827), including 886 service tests and 372 browser checks.

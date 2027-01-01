@@ -87,7 +87,9 @@ export function apply(cmd, data, user, app) {
     const lower = (s) => s.trim().toLowerCase();
     check(!items.some((i) => i.id !== id && lower(i.name) === lower(value.name)), 'Use a unique asset name.');
     check(
-      !bookings.some(b => locksStock(b, value)),
+      // A disabled sibling can belong to the reserved cart without appearing
+      // in the loan snapshot. Check both ends of a move.
+      !bookings.some(b => locksStock(b, value) || (original && locksStock(b, original))),
       'Resolve open reservations and outstanding returns before changing this cart.',
     );
     if (value.enabled && value.cart)

@@ -1,4 +1,4 @@
-import {changeTeam} from './stapler-review.js';
+import {guardCoverEdit,moveLinkedCover} from './stapler-review.js';
 import {classKey,membership,classNames,classKeys,sharesClass} from './roster-membership.js';
 import {periods} from './suite-roster-policy.js';
 import {periodTime} from './roster-period-time.js';
@@ -55,10 +55,11 @@ export function moveCard(rows,card,from,teacher,target) {
     }
     if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===patch.className)) return rows;
   }
-  const applyTeam=piece=>patch.teachers && card.coverFor ?
-    {...changeTeam(card,piece.teachers),periods:piece.periods,pit:piece.pit,id:piece.id} : piece;
-  if (card.pit) return rows.map(r=>r===card ? applyTeam(changedCard(card,patch)) : r);
-  return rows.flatMap(r=>r===card ? split(r,slots,patch).map(applyTeam) : [r]);
+  if (card.coverFor) return moveLinkedCover(rows,card,slots[0],patch);
+  const next=card.pit ? rows.map(r=>r===card ? changedCard(card,patch) : r) :
+    rows.flatMap(r=>r===card ? split(r,slots,patch) : [r]);
+  guardCoverEdit(rows,next);
+  return next;
 }
 
 export function freePeriods(rows,template,slots) {
@@ -71,12 +72,14 @@ export function fillEmpty(rows,template,slots) {
   return [...rows,...free.map(n=>({...template,id:uid(),periods:String(n)}))];
 }
 function clearRecessSlots(rows,markers) {
-  return rows.flatMap(row=>{
+  const next=rows.flatMap(row=>{
     if (row.recess || !placed(row)) return [row];
     const blocked=markers.filter(m=>sharesClass(m,row)).flatMap(m=>periods(m.periods));
     const overlap=periods(row.periods).filter(n=>blocked.includes(n));
     return overlap.length ? split(row,overlap,{pit:true}) : [row];
   });
+  guardCoverEdit(rows,next);
+  return next;
 }
 export function placeRecess(rows,classes,from,to) {
   if (!classes.length || from>to) throw Error('Choose classes and a valid period range.');
@@ -95,6 +98,7 @@ export function resetRecess(rows) {
 
 // Shift the whole cohort before testing teacher clashes. Never mutate the saved board.
 export function moveRecess(rows,card,target,cohort,starts) {
+  const initial=rows;
   if (!card.recess || !rows.includes(card)) throw Error('The recess has changed.');
   const original=planPeriods(card.periods);
   const grade=level(card.className);
@@ -130,5 +134,6 @@ export function moveRecess(rows,card,target,cohort,starts) {
       return {...row,pit:true,periods:String(added)};
     });
   }
+  guardCoverEdit(initial,rows);
   return rows;
 }

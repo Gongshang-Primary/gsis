@@ -34,7 +34,8 @@ test('Original workbook backups use the selected weekday only and retain Classic
   file.tiles[0].colour='red';
   file.teacherSuspensions=[{teacher:'One',from:1,to:1}];
   file.reliefAbsences=[{teacher:'Two',periods:[3]}];
-  const {lessons:rows,warnings}=restoreClassic(file,context);
+  const workbook={sheet:'Week',day:'Monday',week:'single',perDay:17,names:['One','Two']};
+  const {lessons:rows,warnings}=restoreClassic(file,{...context,workbook});
   assert.equal(rows.length,9);
   assert.equal(rows.at(-1).mat,'teacher');
   assert.deepEqual(rows.at(-1).teachers,['a']);

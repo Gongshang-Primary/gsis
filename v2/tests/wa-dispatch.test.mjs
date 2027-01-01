@@ -735,7 +735,8 @@ test('Repeated venue date reversals retain one pending update per booking, recip
   assert.equal(sql.exec("SELECT count(*) AS n FROM wa_jobs WHERE status='cancelled' AND payload IS NULL")[0].n,8);
 });
 
-for (const source of ['baseline','suspended','reinstated','changed booking holder']) {
+for (const source of ['baseline','suspended','reinstated','changed booking holder','retired baseline',
+  'retired suspended','retired changed reason','retired changed holder','missing room']) {
   test('Automatic venue cancellation rechecks current holder and reason before WhatsApp: '+source,async t=>{
     const {school,sql,call}=fixture(t);
     const {venueTemplate}=await import('../server/wa-catalog.mjs');
@@ -750,8 +751,14 @@ for (const source of ['baseline','suspended','reinstated','changed booking holde
     const previous=structuredClone(data);
     const b=data.bookings[0];
     b.status='Cancelled';
-    b.timetableConflict=source==='suspended' ? 'suspended' : 'baseline';
+    const reason=source.endsWith('suspended') ? 'suspended' : 'baseline';
+    b.timetableConflict=reason;
     changeNotices(sql,'venues',data,previous,admin.email,2);
+    const retired=source.startsWith('retired');
+    if (retired || source==='missing room') data.rooms=[];
+    if (retired) b.roomLabel='Lab · Science room';
+    if (source==='retired changed reason') b.timetableConflict='suspended';
+    if (source==='retired changed holder') b.owner=admin.email;
     if (source==='reinstated') b.status='Confirmed';
     if (source==='changed booking holder') b.owner=admin.email;
     sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
@@ -759,10 +766,11 @@ for (const source of ['baseline','suspended','reinstated','changed booking holde
     await dispatch(school,async (_,options)=>{
       const {to,template}=JSON.parse(options.body);
       assert.doesNotMatch(options.body,/Private/);
-      rendered.push([to,template.components.find(c=>c.type==='body').parameters[1].text]);
+      const parameters=template.components.find(c=>c.type==='body').parameters;
+      rendered.push([to,parameters[1].text,parameters[2].text]);
       return ok();
     });
-    assert.deepEqual(rendered,['baseline','suspended'].includes(source)
-      ? [['6580000000','cancelled because the '+source+' timetable requires the room']] : []);
+    assert.deepEqual(rendered,['baseline','suspended','retired baseline','retired suspended'].includes(source)
+      ? [['6580000000','cancelled because the '+reason+' timetable requires the room',retired?'Lab · Science room':'Lab']] : []);
   });
 }

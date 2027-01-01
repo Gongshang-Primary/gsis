@@ -4,7 +4,7 @@ import {legacyClassKey,validClasses} from './stapler-classes.js';
 // the current plan in schema 2 alongside private data and pending actions.
 // Never copy that envelope, staff credentials or confirmation into a draft.
 import { periods, schedule } from './suite-roster-policy.js';
-import { nativeRelief, privateText } from './roster-stapler-relief.js';
+import { nativeRelief, privateText, validateCoverRefs } from './roster-stapler-relief.js';
 import { periodEnd } from './absence-periods.js';
 
 const check=(ok,error)=>{if (!ok) throw Error(error);};
@@ -35,7 +35,7 @@ function unique(rows,field) {
     ids.add(id);
   }
 }
-const rowFields=['id','teachers','periods','subject','venue','className','groupOnly','pit','suspended','mat','recess','defaultPeriods','coverFor'];
+const rowFields=['id','teachers','periods','subject','venue','className','groupOnly','pit','suspended','mat','recess','defaultPeriods','coverFor','coverRefs'];
 function validateRows(rows,staff) {
   check(rows.length<=5000,'V2 supports up to 5000 lessons.');
   unique(rows,'id');
@@ -87,6 +87,7 @@ function validateRows(rows,staff) {
       assigned.add(slot);
     }
   }
+  validateCoverRefs(rows);
 }
 
 // Native cards have one teacher and one period. Keep V2 row boundaries in
@@ -164,6 +165,7 @@ export function nativePlan({date,staff,lessons,starts,customClasses=[],emptyClas
       const original=row.coverFor?.[i];
       tiles.push({...fields,id:card,kind:'lesson',period:unplaced ? null : period,
         ...(original && original!==t ? {v2CoverFor:ids.get(original)} : {}),
+        ...(row.coverRefs?.[i] ? {v2CoverRef:{...row.coverRefs[i]}} : {}),
         location:unplaced ? 'pit' : 'grid',baselineId:null,source:fields});
       check(tiles.length<=20000,'Too many cards for native recovery.');
     }
@@ -188,7 +190,7 @@ function grouped(index,rows) {
       typeof group.pit==='boolean' && typeof group.suspended==='boolean',message);
     const slots=periods(group.periods,group.pit);
     if (!slots.length) slots.push(null);
-    const people=[],original=[];
+    const people=[],original=[],refs=[];
     let first;
     for (let i=0;i<group.cards.length;i++) {
       const id=group.cards[i], row=remaining.get(id);
@@ -198,6 +200,7 @@ function grouped(index,rows) {
       if (i%slots.length===0) {
         people.push(row.teacher);
         original.push(row.coverFor ?? row.teacher);
+        refs.push(row.ref ?? null);
       }
       check((row.coverFor ?? row.teacher)===original.at(-1),'Inconsistent cover links in a lesson group.');
       check(row.teacher===people.at(-1) && row.subject===first.subject && row.className===first.className && row.groupOnly===first.groupOnly &&
@@ -210,6 +213,7 @@ function grouped(index,rows) {
     result.push({id:group.id,subject:first.subject,className:group.className ?? first.className,venue:first.venue,
       ...(first.groupOnly ? {groupOnly:true} : {}),
       ...(original.some((id,i)=>id!==people[i]) ? {coverFor:original} : {}),
+      ...(refs.some(Boolean) ? {coverRefs:refs} : {}),
       teachers:people,periods:group.periods,suspended:group.suspended,...(group.pit ? {pit:true} : {})});
   }
   check(!remaining.size,message);
@@ -385,6 +389,9 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
       check(plan.baselineId==='v2:'+date && /^v2:\d+$/.test(t.id) && t.kind==='lesson' &&
         !t.importedRelief && !t.offlineSource && !t.baselineId && t.source?.teacherId===t.teacherId &&
         teachers.has(t.v2CoverFor) && t.teacherId!==t.v2CoverFor,'Check the V2 cover link and original teacher.');
+    if (t.v2CoverRef!==undefined) check(t.v2CoverFor && t.v2CoverRef &&
+      Array.isArray(plan.v2Groups) && !separateCards,
+      'Recover linked cover with the original V2 lesson index. Separate cards would lose the original period.');
     if (t.kind==='recess') {
       if (t.location==='pit') unplaced++;
       else recess.push(restoreRecess(t,plan,classes,recess.length));
@@ -392,7 +399,7 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     }
     check(t.kind==='lesson' && teachers.has(t.teacherId) && t.source && typeof t.group==='string','Invalid teacher or lesson card.');
     for (const field of Object.keys(t))
-      if (!['id','kind','location','teacherId','classIds','period','subject','venue','group','source','baselineId','offlineSource','importedRelief','v2CoverFor'].includes(field))
+      if (!['id','kind','location','teacherId','classIds','period','subject','venue','group','source','baselineId','offlineSource','importedRelief','v2CoverFor','v2CoverRef'].includes(field))
         extras.add(field);
     check(!t.group || (t.group===t.group.trim() && !t.group.includes(' · ')),
       'A native teaching group needs an unambiguous class mapping. Review the original plan.');
@@ -403,7 +410,8 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     check(period===null || (Number.isInteger(period) && !!plan.periods[period]),'Invalid original period.');
     rows.push({card:t.id,teacher:teachers.get(t.teacherId),period,pit,subject:label(t.subject),
       ...(t.group && !t.classIds.length ? {groupOnly:true} : {}),
-      coverFor:parked.get(t) ?? teachers.get(t.v2CoverFor),
+      coverFor:parked.get(t)?.teacher ?? teachers.get(t.v2CoverFor),ref:t.v2CoverRef,
+      parkedOriginal:parked.get(t)?.original,
       venue:label(t.venue),className:label([t.classIds.map(id=>classes.get(id)).join(', '),t.group].filter(Boolean).join(' · '))});
   }
   if (extras.size) warnings.push('Additional card fields will not transfer: '+[...extras].slice(0,8).join(', ')+'.');
@@ -428,10 +436,12 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
     }
   }
   if (separateCards) warnings.push('Separate cards selected. Review every team and suspended lesson. Unplaced cards remain in the Pit.');
+  const ids=new Map(rows.map((r,i)=>[r.card,'native_'+i]));
   lessons ??= rows.map((r,i)=>({
     id:'native_'+i,subject:r.subject,venue:r.venue,className:r.className,teachers:[r.teacher],
     ...(r.groupOnly ? {groupOnly:true} : {}),
     ...(r.coverFor ? {coverFor:[r.coverFor]} : {}),
+    ...(r.parkedOriginal ? {coverRefs:[{period:r.period,original:ids.get(r.parkedOriginal)}]} : {}),
     periods:r.period===null ? '' : String(r.period),suspended:false,...(r.pit ? {pit:true} : {}),
   }));
   for (const mat of plan.mats) {

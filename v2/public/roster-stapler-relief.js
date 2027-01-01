@@ -11,11 +11,63 @@ const annotation=/^(.+) \((for|swapped w\/) (.+)\)$/;
 export const privateText=/(?:^absent\s*[—–-]|\(absent\s*[—–-])/i;
 const uncertain='Needs review. A relief link is missing, ambiguous or edited. Check the original Offline JSON before importing.';
 
+// A conversion is local to one period. While the cover occupies its source
+// slot the lesson itself is the original. Elsewhere it points to a separate
+// active original. A combination may point to one parked lesson for the cover.
+// Both references are plan card IDs only. Existing unindexed plans still open.
+export function validateCoverRefs(rows) {
+  const byId=new Map(rows.map(row=>[row.id,row])), used=new Set();
+  const invalid='Check linked originals and displaced lessons in Review existing relief.';
+  for (const row of rows) {
+    const refs=row.coverRefs;
+    if (refs===undefined) continue;
+    check(!row.mat && !row.recess && !row.suspended && (!row.pit || row.teachers.length===1) && Array.isArray(row.coverFor) &&
+      Array.isArray(refs) && refs.length===row.teachers.length && refs.some(Boolean) &&
+      row.coverFor.length===refs.length && /^(?:[0-9]|1[0-6])$/.test(row.periods),invalid);
+    for (const [i,ref] of refs.entries()) {
+      const original=row.coverFor[i], current=row.teachers[i];
+      if (original===current) { check(ref===null,invalid); continue; }
+      check(ref && typeof ref==='object' && !Array.isArray(ref) &&
+        Object.keys(ref).every(k=>['period','original','displaced'].includes(k)) &&
+        Number.isInteger(ref.period) && ref.period>=0 && ref.period<=16,invalid);
+      const separate=!!row.pit || String(ref.period)!==row.periods;
+      check(Object.hasOwn(ref,'original')===separate && !(separate && Object.hasOwn(ref,'displaced')),invalid);
+      for (const field of ['original','displaced']) {
+        if (!Object.hasOwn(ref,field)) continue;
+        const id=ref[field], target=byId.get(id), parked=field==='displaced';
+        check(typeof id==='string' && /^[\w-]{1,54}$/.test(id) && target && target!==row &&
+          !used.has(id) && !target.mat && !target.recess && !target.suspended && !target.coverFor &&
+          !!target.pit===parked && target.periods===String(ref.period) &&
+          target.teachers.length===1 && target.teachers[0]===(parked ? current : original) &&
+          (parked || (row.subject===target.subject && row.className===target.className &&
+            !!row.groupOnly===!!target.groupOnly && (row.venue || '')===(target.venue || ''))),invalid);
+        used.add(id);
+      }
+    }
+  }
+}
+
+export function remapCoverRefs(row,resolveCardId) {
+  return row.coverRefs?.map(ref=>ref && {...ref,
+    ...(ref.original ? {original:resolveCardId(ref.original)} : {}),
+    ...(ref.displaced ? {displaced:resolveCardId(ref.displaced)} : {})});
+}
+
 // A linked legacy card may be parked or reassigned. The date, period,
 // lesson details, original teacher and linked source must still agree.
 export function nativeRelief(plan,teachers) {
   const slots=new Map(), absent=new Set(), links=new Set(), relief=[], replacements=new Map();
-  const names=new Map(), parked=new Map(), displaced=[];
+  const names=new Map(), parked=new Map(), displaced=[], issues=new Set();
+  function inspectCards(inspect) {
+    for (const [n,t] of plan.tiles.entries()) {
+      try { inspect(t); }
+      catch {
+        // Never quote an arbitrary name, subject, reason or ID from a file.
+        const p=t.source?.period;
+        issues.add('Card '+(n+1)+(Number.isInteger(p) && p>=0 && p<=16 ? ' · P'+p : ''));
+      }
+    }
+  }
   const classes=new Map(plan.classes.map(c=>[c.id,c.name]));
   for (const t of plan.teachers) for (const name of new Set([t.name,t.timetableName].map(normalize))) {
     names.set(name,names.has(name) ? null : t.staffId);
@@ -29,10 +81,11 @@ export function nativeRelief(plan,teachers) {
       s.classIds.map(id=>classes.get(id)).join(', ')===o.className && sameClass(t,s) &&
       t.subject===s.subject && ['period','subject','venue','group'].every(k=>s[k]===o[k]) &&
       (linked || t.teacherId===s.teacherId) &&
-      (t.location==='grid' && t.period===s.period || linked && t.location==='pit' && t.period===null);
+      (t.location==='grid' && (t.period===s.period || linked && Number.isInteger(t.period) && !!plan.periods[t.period]) ||
+        linked && t.location==='pit' && t.period===null);
   }
-  for (const t of plan.tiles) {
-    if (t.kind!=='lesson') continue;
+  inspectCards(t=>{
+    if (t.kind!=='lesson') return;
     if (t.offlineSource) {
       const id=slot(t.source?.teacherId,t.source?.period);
       slots.set(id,slots.has(id) ? null : t);
@@ -44,10 +97,10 @@ export function nativeRelief(plan,teachers) {
       absent.add(slot(teachers.get(t.teacherId),t.period));
       replacements.set(t,match ? {...t,subject:match[1]} : null);
     }
-  }
-  for (const t of plan.tiles) {
+  });
+  inspectCards(t=>{
     const r=t.importedRelief, mark=annotation.exec(t.source?.subject);
-    if (!r && !((mark || annotation.test(t.subject)) && (t.offlineSource || plan.importSource?.mode==='final-day'))) continue;
+    if (!r && !((mark || annotation.test(t.subject)) && (t.offlineSource || plan.importSource?.mode==='final-day'))) return;
     check(mark && plan.importSource?.mode==='final-day' && verified(t,!!r),uncertain);
     const {period,teacherId:sourceTeacher}=t.source;
     const id=names.get(normalize(mark[3])), original=slots.get(slot(id,period));
@@ -78,15 +131,19 @@ export function nativeRelief(plan,teachers) {
       // A removed cover must never become an active lesson on import.
       const card={...t,subject};
       replacements.set(t,card);
-      parked.set(card,teacher);
-      if (own) displaced.push({...own,id:'displaced:'+t.id,location:'pit',period:null});
-      continue;
+      parked.set(card,{teacher,original:original.id});
+      if (own) displaced.push({...own,id:'displaced:'+t.id});
+      return;
     }
     replacements.set(t,own ?? null);
     relief.push({teacher,cover:teachers.get(t.teacherId),period,
       ...(own ? {displaced:teachers.get(sourceTeacher)} : {}),
-      kind:combine?'combine':'cover',status:r?'Already converted':'Ready to convert'});
-  }
+      kind:combine?'combine':'cover',status:r?'Already converted':'Ready to convert',
+      ...(t.period!==period ? {targetPeriod:t.period,
+        status:'Already converted · Keep original at P'+period+' and place cover at P'+t.period} : {})});
+  });
+  if (issues.size) throw Error(uncertain+' '+[...issues].slice(0,20).join(' • ')+
+    (issues.size>20 ? ' and '+(issues.size-20)+' more.' : ''));
   const tiles=plan.tiles.map(t=>replacements.has(t)?replacements.get(t):t).filter(Boolean).concat(displaced);
   for (const t of tiles) check(!privateText.test(t.subject) && !/\(dropped — swapped w\/ /.test(t.subject),uncertain);
   return {tiles,relief,absent,parked};
@@ -144,18 +201,31 @@ export function resolveRelief({lessons,relief,absent},choices,staff) {
   const moves=new Map(), reserved=new Set(), busy=new Set();
   for (const row of lessons) if (!row.pit && !row.suspended)
     for (const p of periods(row.periods)) for (const id of row.teachers) busy.add(slot(id,p));
-  relief.forEach(({teacher,period,cover,kind,displaced},i)=>{
+  relief.forEach(({teacher,period,cover,kind,displaced,targetPeriod=period},i)=>{
     const id=choices[i];
-    if (id===null) return; // remove cover and keep the original lesson
-    check(id && staff.some(s=>s.id===id),'Choose what to do with each relief assignment.');
-    const target=slot(id,period), from=slot(teacher,period);
+    const target=slot(id,targetPeriod), from=slot(teacher,period);
     check(busy.has(from) && !moves.has(from),'Check the original lesson.');
+    if (id===null) {
+      moves.set(from,{separate:cover,targetPeriod,pit:true});
+      return;
+    }
+    check(id && staff.some(s=>s.id===id),'Choose what to do with each relief assignment.');
     check(!reserved.has(target) && !absent.has(target),'The selected teacher is absent or already assigned.');
+    reserved.add(target);
+    if (targetPeriod!==period) {
+      check(!busy.has(target),'The selected teacher is busy.');
+      moves.set(from,{separate:id,targetPeriod});
+      return;
+    }
     const own=slot(displaced ?? cover,period);
     if (busy.has(target)) check(kind==='combine' && target===own,'The selected teacher is busy.');
-    if (kind==='combine' && busy.has(own) && (displaced || target===own)) moves.set(own,null);
-    reserved.add(target);
-    moves.set(from,id);
+    const ref={period};
+    if (kind==='combine' && busy.has(own) && target===own) {
+      check(!moves.has(own),'Check the displaced lesson.');
+      ref.displaced=crypto.randomUUID();
+      moves.set(own,{park:ref.displaced});
+    }
+    moves.set(from,{id,ref});
   });
   if (!moves.size) return lessons;
   const result=lessons.flatMap(row=>{
@@ -163,20 +233,27 @@ export function resolveRelief({lessons,relief,absent},choices,staff) {
     const kept=[], changed=[];
     for (const p of periods(row.periods)) {
       if (!row.teachers.some(id=>moves.has(slot(id,p)))) {kept.push(p);continue;}
-      const next=[], original=[], parked=[];
+      check(!row.coverFor,'Review existing links before converting this lesson.');
+      const next=[], original=[], refs=[];
+      const piece={...row,periods:String(p)};
       for (const id of row.teachers) {
         const to=moves.get(slot(id,p));
-        if (to===null) parked.push(id);
-        else { next.push(to ?? id); original.push(id); }
+        if (to?.park) changed.push({...piece,id:to.park,teachers:[id],pit:true});
+        else if (to?.separate) {
+          const card=crypto.randomUUID();
+          changed.push({...piece,id:card,teachers:[id]},
+            {...piece,id:crypto.randomUUID(),teachers:[to.separate],periods:String(to.targetPeriod),
+              ...(to.pit ? {pit:true} : {}),coverFor:[id],
+              coverRefs:[{period:p,original:card}]});
+        } else { next.push(to?.id ?? id); original.push(id); refs.push(to?.ref ?? null); }
       }
-      const piece={...row,periods:String(p)};
-      const link=original.some((id,i)=>id!==next[i]) ? {coverFor:original} : {};
+      const link=refs.some(Boolean) ? {coverFor:original,coverRefs:refs} : {};
       if (next.length) changed.push({...piece,id:crypto.randomUUID(),teachers:next,...link});
-      if (parked.length) changed.push({...piece,id:crypto.randomUUID(),teachers:parked,pit:true});
     }
     if (!changed.length) return [row];
     return kept.length ? [{...row,periods:kept.join(',')},...changed] : changed;
   });
   check(result.length<=5000,'Too many lessons after splitting relief periods.');
+  validateCoverRefs(result);
   return result;
 }

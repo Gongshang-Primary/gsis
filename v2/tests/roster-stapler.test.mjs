@@ -266,7 +266,7 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   f.sql.exec("INSERT INTO suite_documents VALUES ('venues',1,?)",JSON.stringify({
     rooms:[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}],bookings:[booking]}));
   const current=()=>suite.run('venues','state',admin).data.bookings[0];
-  const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],className:'5B',venue:'A1'}]});
+  const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],teachers:[open.staff[1].id],className:'5B',venue:'A1'}]});
   const confirmed=run('stapler',{...command(saved,open.token),action:'confirm'});
   const apply={applyStapler:command(confirmed,open.token)};
   assert.throws(()=>run('save',{revision:0,data:{...apply,days:{}}}));
@@ -455,6 +455,10 @@ test('Old versions can still be applied and restored. The next saved version omi
   }
   const open=f.acquire(admin,2);
   assert.equal(open.startLessons[0].subject,'Art');
+  // Historical drafts must also pass today's availability check.
+  assert.throws(()=>f.activate(admin,command(open)),{status:409,message:/First · P1/});
+  f.data.days[date].absences[0].periods='3';
+  writeRoster(f.sql,f.data);
   const applied=f.activate(admin,command(open));
   assert.deepEqual(applied.days[date].lessons[0].teachers,['private_0']);
   assert.equal(applied.days[date].lessons[0].subject,'Music');
@@ -954,4 +958,53 @@ test('STAPLER keeps group only lessons distinct from a named class through apply
   assert.equal(next.days[date].lessons.length,1);
   assert.equal(next.days[date].lessons[0].groupOnly,true);
   assert.equal(originalGrid(f.sql,date).lessons[0].groupOnly,true);
+});
+
+test('Linked cover survives a new revision and a dated copy without sharing card IDs or operational metadata',t=>{
+  const f=fixture(t), start=f.acquire();
+  const [first,second]=start.staff.map(p=>p.id);
+  const base={...start.lessons[0],periods:'1'};
+  const replacement={...base,teachers:[second],coverFor:[first],coverRefs:[{period:1,displaced:'other'}]};
+  const displaced={...base,id:'other',className:'5B',teachers:[second],subject:'Music',pit:true};
+  const save=refs=>f.call(officer,'save',{...command(start),lessons:[{...replacement,coverRefs:refs},displaced]});
+  for (const refs of [null,[],[null],[{period:1,displaced:'missing'}],[{period:1,displaced:'other',note:'private'}],
+    [{period:2,original:'other'}],[{period:1,displaced:replacement.id}]])
+    assert.throws(()=>save(refs),{status:400});
+  const saved=save(replacement.coverRefs);
+  const ready=f.call(officer,'confirm',command(saved,start.token));
+  assert.deepEqual(ready.lessons[0].coverRefs,replacement.coverRefs);
+  const copy=f.call(officer,'acquire',{version:0,date:other,revision:1,copy:{date,version:ready.version}});
+  assert.notEqual(copy.lessons[1].id,'other');
+  assert.equal(copy.lessons[0].coverRefs[0].displaced,copy.lessons[1].id);
+  assert.doesNotMatch(JSON.stringify(copy.lessons),/private_|"other"/);
+  const copied=f.call(officer,'save',{...command(copy),lessons:copy.lessons});
+  assert.deepEqual(copied.lessons,copy.lessons);
+  const live=f.activate(officer,command(ready,start.token));
+  assert.deepEqual(live.days[date].lessons.map(r=>r.teachers),[['private_1']]);
+  assert.doesNotMatch(JSON.stringify(live.days[date].lessons),/coverRefs|coverFor|displaced|other/);
+});
+
+test('Linked original must be a unique placed card in the correct slot',t=>{
+  const f=fixture(t), start=f.acquire();
+  const [first,second]=start.staff.map(p=>p.id);
+  const original={...start.lessons[0],periods:'1'};
+  const cover={...original,id:'replacement',teachers:[second],pit:true,coverFor:[first],
+    coverRefs:[{period:1,original:original.id}]};
+  const validate=row=>f.call(officer,'validate',{...command(start),lessons:[row,cover]});
+  assert.deepEqual(validate(original).preview[1],cover);
+  for (const patch of [{periods:'2'},{pit:true},{suspended:true},{className:'4B'},{teachers:[second]},{groupOnly:true}])
+    assert.throws(()=>validate({...original,...patch}),{status:400});
+});
+
+test('Workbook review receives just the imported week for the selected date, including an override',t=>{
+  const f=fixture(t);
+  f.sql.exec('CREATE TABLE roster_baselines(id TEXT,start TEXT,finish TEXT,saved INTEGER,sources TEXT)');
+  f.sql.exec('INSERT INTO roster_baselines VALUES(?,?,?,?,?)','older',date,other,1,JSON.stringify([{date,week:'odd'}]));
+  f.sql.exec('INSERT INTO roster_baselines VALUES(?,?,?,?,?)','new',date,other,2,
+    JSON.stringify([{date,week:'even'},{date:other,week:'odd'}]));
+  const plan=f.acquire(officer);
+  assert.equal(plan.parity,'even');
+  assert.ok(!('sources' in plan));
+  assert.equal(f.call(officer,'read').parity,'even');
+  assert.ok(!('parity' in f.call(author,'read')));
 });

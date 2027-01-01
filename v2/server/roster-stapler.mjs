@@ -1,3 +1,6 @@
+import {sourceWeeks} from './roster-baselines.mjs';
+import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
+import {placementIssue} from '../public/stapler-placement.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
 import {changeClass,validClasses} from '../public/stapler-classes.js';
@@ -101,12 +104,12 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor'];
+const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor','coverRefs'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
 // Imported cover describes the planning change only. Neither Apply nor
 // recovery may interpret the original teachers as assigned staff.
 export function operationalLessons(rows) {
-  return rows.filter(operationalLesson).map(({coverFor,...lesson})=>lesson);
+  return rows.filter(operationalLesson).map(({coverFor,coverRefs,...lesson})=>lesson);
 }
 function planPeriods(value,blank=false) {
   check(typeof value==='string' && value.length<=240,'Check the period range.');
@@ -152,6 +155,7 @@ function validated(date,staff,rows) {
     return {id:r.id,className:r.className,...(r.groupOnly ? {groupOnly:true} : {}),subject:r.subject,venue:r.venue ?? '',periods:r.periods,
       teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {}),
       ...(coverFor?.some((id,i)=>id!==r.teachers[i]) ? {coverFor} : {}),
+      ...(r.coverRefs!==undefined ? {coverRefs:r.coverRefs} : {}),
       ...(r.recess ? {recess:true,defaultPeriods:r.defaultPeriods} : {})};
   });
   // Validate the timetable alone. Planning users cannot infer availability
@@ -160,7 +164,10 @@ function validated(date,staff,rows) {
   // Validate unplaced cards without reserving a teacher period.
   const grid=lessons.map(row=>row.pit ? {...row,suspended:true,periods:row.periods || '0'} :
     row.mat==='class' || row.recess ? {...row,suspended:true,teachers:[staff[0]?.id]} : row);
-  try { schedule({...emptyDay(date),staff:people,lessons:grid}); }
+  try {
+    schedule({...emptyDay(date),staff:people,lessons:grid});
+    validateCoverRefs(lessons);
+  }
   catch (error) { throw new Problem(error.message); }
   return lessons;
 }
@@ -322,11 +329,13 @@ function independentPlan(sql,date,plan) {
     check(member?.id,'Check the staff for the selected plan.',409);
     return {...member,name:p.name};
   });
-  const lessons=plan.lessons.map(l=>({...l,id:crypto.randomUUID(),teachers:l.teachers.map(id=>members.get(id)?.id)}));
+  const cardIds=new Map(plan.lessons.map(row=>[row.id,crypto.randomUUID()]));
+  const lessons=plan.lessons.map(l=>({...l,id:cardIds.get(l.id),teachers:l.teachers.map(id=>members.get(id)?.id)}));
   const snapshot=source(sql,date,{staff,lessons},false);
   const aliases=new Map(snapshot.members.map(m=>[m.id,m.alias]));
   snapshot.lessons.forEach((row,i)=>{
     const {pit,mat,recess,defaultPeriods,coverFor}=lessons[i];
+    if (lessons[i].coverRefs) row.coverRefs=remapCoverRefs(lessons[i],id=>cardIds.get(id));
     if (coverFor) row.coverFor=coverFor.map(id=>aliases.get(members.get(id)?.id));
     if (pit) row.pit=true;
     if (mat) row.mat=mat;
@@ -612,10 +621,22 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     try { output.currentAbsences=currentAbsences(sql,date,revision,state.version,now,plan,day); }
     catch { output.currentAbsences=null; }
     if (initial) {
+      // Give Classic only this date's stored parity. Manual overrides can
+      // differ from the calendar week. Missing history needs explicit review.
+      try {
+        const week=sourceWeeks(sql,date)?.sources.find(s=>s.date===date)?.week;
+        if (['odd','even'].includes(week)) output.parity=week;
+      } catch { /* A workbook import will require a manual week choice. */ }
       try { output.weeklyLoad=weeklyLoad(sql,user,date,data,plan); }
       catch { output.weeklyLoad={date,reason:'Check the imported timetable and published Deploy settings.'}; }
     }
-    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,plan);
+    const proposed=action==='validate' ? {...plan,lessons:output.preview} : plan;
+    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed);
+    if (!output.blocked) {
+      output.blocked=placementIssue(proposed.lessons,
+        operational.lessons,plan.staff,output.currentAbsences);
+      if (output.blocked) output.placementBlocked=true;
+    }
   }
   if (initial && state.version>=0)
     output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
@@ -651,6 +672,13 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const issue=setupIssue(sql,plan);
   check(!issue,issue,409);
   const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
+  // Recheck inside the applying transaction. A saved version, an earlier
+  // preview and even the user's editing lease are not availability evidence.
+  let availability;
+  try { availability=currentAbsences(sql,date,revision,state.version,now,plan,day); }
+  catch { throw new Problem('Current absences are unavailable. Refresh the plan before applying.',503); }
+  const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability);
+  check(!conflict,conflict,409);
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
   const lessons=operationalLessons(validated(date,plan.staff,plan.lessons)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);

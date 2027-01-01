@@ -247,6 +247,8 @@ for (const admin of [true, false]) {
     try {
       const b = f.existing[0];
       f.put({...b,status:'Returned',[admin ? 'unverifiedReturn' : 'unverifiedClosure']:true});
+      const sibling = {...f.carts[1], cart:b.name, enabled:false};
+      f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?',JSON.stringify(sibling),sibling.id);
       await page.setViewportSize({width:320,height:568});
       const writes = await inventory(page,baseURL,f,admin ? f.admin : 'fixture-power@gsps.edu.sg');
       await button(tray(page,0),'Edit').click();
@@ -256,6 +258,12 @@ for (const admin of [true, false]) {
       await expect(guidance).toBeInViewport({ratio:1});
       await expect(button(dialog,'Save changes')).toBeDisabled();
       await dialog.getByLabel('Cart name').fill('Other');
+      await expect(button(dialog,'Save changes')).toBeDisabled();
+      if (admin) await expect(button(dialog,'Delete asset')).toBeDisabled();
+      await button(dialog,'Cancel').click();
+      await button(tray(page,1),'Edit').click();
+      await dialog.getByLabel('Cart name').fill('Other');
+      await expect(guidance).toContainText('physical check');
       await expect(button(dialog,'Save changes')).toBeDisabled();
       if (admin) await expect(button(dialog,'Delete asset')).toBeDisabled();
       await button(dialog,'Cancel').click();
