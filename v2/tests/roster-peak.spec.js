@@ -129,7 +129,8 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
       throw Error('No report within 20 seconds from browser sessions ' + missing.join(', '));
     });
     await Promise.all([allArrived, ...pages.map(async page => {
-      await page.getByRole('button', { name:'Save absence' }).click();
+      await page.getByRole('button', { name:"I'm not available during the above selected periods" }).click();
+      await page.getByRole('button', { name:'Submit absence' }).click();
       await expect(page.locator('output')).toContainText('Absence saved', { timeout: 30000 });
       await expect(page.locator('tbody')).toContainText('P1, P3, P6');
     })]);
@@ -155,7 +156,7 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
     const click = name => first.getByRole('button', { name,exact:true }).click();
     const choose = async picks => {
       for (const n of picks) await first.locator('[data-period="' + n + '"]').click();
-      await click('Save absence');
+      await click("I'm not available during the above selected periods");
     };
     await choose([1, 3, 6]);
     await expect(first.getByRole('alert')).toContainText('already saved');

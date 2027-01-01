@@ -122,15 +122,14 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   const own = page.getByLabel(/School alias/);
   assert.equal(await own.inputValue(), 'tan');
   assert.equal(await own.isEditable(), false);
-  await click('Save absence');
+  await click("I'm not available during the above selected periods");
+  await click('Submit absence');
   await page.getByText(/Absence saved/).waitFor();
   assert.equal(state.days, undefined);
   await page.reload();
   assert.match(await page.locator('tbody').innerText(), /All day/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await click('Next month');
-  await click('Previous month');
-  await click(date + ' · 1 absence');
+  assert.equal(await page.locator('.absence-month').count(), 0);
   await click('Edit');
   await dialog.getByLabel(/Start time/).fill('09:15');
   await dialog.getByLabel('End time').fill('10:45');
@@ -155,7 +154,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await own.fill('  EMo ');
   const matches = page.locator('.absence-matches button');
   assert.equal(await matches.count(), 2);
-  await click('Save absence');
+  await click("I'm not available during the above selected periods");
   assert.equal(state.absenceCalendar.length, 2);
   await own.fill('wrong');
   assert.equal(await matches.count(), 0);
@@ -167,7 +166,8 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await own.press('Enter');
   assert.equal(await own.inputValue(), 'second@gsps.edu.sg');
   assert.equal(state.absenceCalendar.length, 2);
-  await click('Save absence');
+  await click("I'm not available during the above selected periods");
+  await click('Submit absence');
   await page.getByText(/Absence saved/).waitFor();
   assert.equal(state.absenceCalendar.at(-1).email, 'second@gsps.edu.sg');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -188,7 +188,8 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await page.getByLabel('Start time', { exact: true }).fill('09:00');
   await page.getByLabel('End time', { exact: true }).fill('10:30');
   page.once('dialog', (prompt) => prompt.accept());
-  await click('Save absence');
+  await click("I'm not available during the above selected periods");
+  await click('Submit absence');
   await page.getByText(/Absence saved/).waitFor();
   assert.deepEqual(
     state.absenceCalendar
@@ -214,7 +215,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await page.reload();
   await page.getByLabel(/School alias/).fill('another');
   await page.getByLabel('End date', { exact: true }).fill('2027-01-09');
-  await click('Save absence');
+  await click("I'm not available during the above selected periods");
   await page.getByText(/only report your own absence/).waitFor();
   assert.equal(state.absenceCalendar.length, 2);
   assert.deepEqual(errors, []);

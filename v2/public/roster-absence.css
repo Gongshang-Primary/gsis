@@ -1,39 +1,5 @@
-/* Keep the added month navigator inside the classic Roster form width. */
-.roster-absence .absence-month {
-  max-width: 520px;
-  margin: 14px 0;
-}
-.roster-absence .absence-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.roster-absence .absence-heading strong {
-  flex: 1;
-  text-align: center;
-}
-.roster-absence .absence-dates {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-  text-align: center;
-}
-.roster-absence .absence-dates button {
-  position: relative;
-  padding: 4px 0;
-  min-width: 0;
-}
-.roster-absence .absence-dates span {
-  font-size: 13px;
-}
-.roster-absence .absence-dates button span {
-  position: absolute;
-  right: 2px;
-  top: 0;
-  font-size: 10px;
-  font-weight: bold;
-}
+@import './report-form.css';
+@import './report-review.css';
 .roster-absence .ops-record-scroll {
   overflow: auto;
   max-width: 100%;
@@ -78,23 +44,11 @@
   .roster-absence .ops-daily-tabs {
     flex-wrap: wrap;
   }
-  .roster-absence .absence-heading {
-    gap: 4px;
-  }
-  .roster-absence .absence-heading button {
-    padding: 5px 9px;
-  }
-  .roster-absence .absence-heading strong {
-    font-size: 14px;
-  }
 }
 /* The fourth field in the old form was a relief toggle. Dates remain side by side here. */
 .roster-absence.ops-report-page .ops-form-top > label:last-child {
   grid-column: auto;
   width: auto;
-}
-.roster-absence .absence-dates button span {
-  inset: 2px 3px auto auto;
 }
 .roster-absence .ops-form-top input[type='date'] {
   width: 100%;
