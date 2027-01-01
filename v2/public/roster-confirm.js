@@ -66,6 +66,7 @@ export function reliefTeacher(day, staffId, selected) {
 }
 
 function selection(report, day, directory, starts, now) {
+  requireThat(report?.reliefRequired!==false, 'No relief requested for this report.');
   requireThat(report?.periods?.length, 'Only reports with explicit periods can be confirmed.');
   requireThat(day?.date === report.date && day.schoolDay !== false && day.lessons.some((l) => !l.suspended),
     'No active timetable for this date.');

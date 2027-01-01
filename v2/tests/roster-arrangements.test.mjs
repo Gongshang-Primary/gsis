@@ -18,7 +18,7 @@ function fixture(t) {
     rows.toArray=()=>rows.slice();
     return rows;
   }};
-  new Suite(sql,{ADMIN_EMAILS:'admin@gsps.edu.sg,second@gsps.edu.sg'});
+  const suite=new Suite(sql,{ADMIN_EMAILS:'admin@gsps.edu.sg,second@gsps.edu.sg'});
   sql.exec('CREATE TABLE publications(data TEXT)');
   sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   const day=emptyDay(date);
@@ -33,7 +33,7 @@ function fixture(t) {
   const data={days:{[date]:day},onDuty:{[date]:[user('duty').email]},
     absenceCalendar:[{id:'report',date,email:user('other').email,periods:[2],reason:'private'}]};
   writeRoster(sql,data);
-  return {sql,day,data};
+  return {sql,day,data,suite};
 }
 test('Preview gives full timetable for eligible colleagues and limits choices to the selected lessons',t=>{
   const {sql}=fixture(t);
@@ -73,4 +73,28 @@ test('Stale lesson, availability changes and incorrect combine flag require new 
   day.lessons[0].id='replacement';
   writeRoster(sql,data);
   assert.throws(()=>checkPlan(current(),[{lessonId:'one',period:3,text:'Read'}]),conflict);
+});
+
+test('A batch is atomic and allows blank instructions, including an exact retry',t=>{
+  const {suite}=fixture(t), admin=user('admin','admin');
+  const aliases=[user('teacher').email,user('peer').email];
+  const input={date,alias:aliases[0],aliases,periods:[3]};
+  const send=(actor,absenceEntry,requestId=crypto.randomUUID())=>suite.run('roster','report',actor,
+    {expectedActor:actor.email,revision:0,requestId,absenceEntry});
+  assert.throws(()=>send(user('teacher'),input),/own absence/);
+  const item={date,email:aliases[0],period:3,lessonId:'one',staffId:'peer'};
+  assert.throws(()=>send(admin,{...input,plan:[item]}),/cannot provide cover/);
+  const id=crypto.randomUUID(), result=send(admin,input,id);
+  assert.equal(result.rows.filter(r=>aliases.includes(r.email)).length,2);
+  assert.equal(send(admin,input,id).applied,result.applied);
+});
+
+test('Lesson text belongs only to the selected teacher, period and date',t=>{
+  const {suite}=fixture(t), admin=user('admin','admin');
+  const aliases=[user('teacher').email,user('peer').email];
+  const item={date,email:aliases[0],period:3,lessonId:'one',text:'Read chapter 2'};
+  const result=suite.run('roster','report',admin,{expectedActor:admin.email,revision:0,
+    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],plan:[item]}});
+  assert.equal(result.rows.find(r=>r.email===aliases[0]).plan[0].text,item.text);
+  assert.equal(result.rows.find(r=>r.email===aliases[1]).plan,undefined);
 });

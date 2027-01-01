@@ -641,6 +641,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         'Assignments and publications stay unchanged.'),
       el('strong', lessons.length + ' lesson periods requiring relief'),
     );
+    if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote));
+    for(const item of row.plan || []) {
+      const name=ctx.data.days[row.date].staff.find(p=>p.id===item.staffId)?.name;
+      dialog.add(el('p',['P'+item.period,item.text,name && (item.combine?'Proposed combination with ':'Cover request for ')+name].filter(Boolean).join(' · ')));
+    }
     for (const d of lessons)
       dialog.add(el('p', ['P' + d.period, d.classId, d.subject, d.venueId].filter(Boolean).join(' · ')));
     dialog.submit('Confirm relief periods', async () => {
@@ -967,8 +972,13 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (submit.disabled) return;
     if (command.pending()) return commit();
     clearError();
-    const who = alias.value.trim().toLowerCase(),
-      target = who.includes('@') ? who : who + '@gsps.edu.sg';
+    const teachers=manage ? [...(draft.teachers || [])] : [];
+    const typed=alias.value.trim().toLowerCase();
+    const address=typed.includes('@') ? typed : typed+'@gsps.edu.sg';
+    if(typed && !teachers.some(p=>p.email===address))
+      teachers.push({email:address,name:ctx.absenceContacts?.find(p=>p.email===address)?.name || typed});
+    if(!teachers.length){error.textContent='Choose an absent teacher.';return;}
+    const target=teachers[0].email, who=teachers.length===1 && typed ? typed : target;
     if (starts && !draft.periods.length) {
       error.textContent = missingPeriods;
       return;
@@ -990,7 +1000,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const dates = [];
     for (let d = date; d <= to.value; d = plusDays(d, 1)) {
-      if (target !== email && !canManage(d)) {
+      if (teachers.some(p=>p.email!==email) && !canManage(d)) {
         error.textContent = 'You can only report your own absence on ' + dateText(d) + '.';
         return;
       }
@@ -998,14 +1008,20 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const range = dates.length > 1 ? { until: to.value } : {};
     const input = { alias: who, date, ...values, ...range };
-    const plan = reviewAbsence(entries, input, starts);
-    if (plan.conflicts.length) return resolveOverlap(plan);
-    if (
-      dates.length > 1 &&
-      !window.confirm('Save ' + dates.length + ' calendar days, including weekends, for ' + target + '?')
-    )
+    if(draft.reliefRequired===false) input.reliefRequired=false;
+    if(draft.otherReason?.trim()) input.otherReason=draft.otherReason.trim();
+    if(teachers.length>1) input.aliases=teachers.map(p=>p.email);
+    for(const person of teachers){
+      const plan=reviewAbsence(entries,{...input,alias:person.email},starts);
+      if(!plan.conflicts.length) continue;
+      if(teachers.length===1) {
+        if(plan.merge){delete plan.merge.reliefRequired;delete plan.merge.otherReason;}
+        return resolveOverlap(plan);
+      }
+      error.textContent=person.name+' already has an overlapping absence. Check the selected teachers.';
       return;
-    return commit(input);
+    }
+    return reliefReview.show(input,target,dates,commit,teachers);
   };
   records(body, 'Absence calendar', rows, columns, { actions });
 }
