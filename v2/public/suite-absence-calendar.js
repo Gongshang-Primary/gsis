@@ -27,18 +27,50 @@ function field(label, input) {
 }
 
 // Keep typed fragments separate from the address committed to the absence.
-function teacherPicker(input, ctx, existing = '') {
-  if (input.readOnly || !ctx.absenceContacts?.length) return;
-  const contacts = ctx.absenceContacts;
+function teacherPicker(input, ctx, existing = '', draft) {
+  if (input.readOnly || (!draft && !ctx.absenceContacts?.length)) return;
+  const contacts = ctx.absenceContacts || [];
   const matches = el('div', null, 'absence-matches');
   const hint = el('small', null, 'hint');
   hint.setAttribute('aria-live', 'polite');
   input.autocomplete = 'off';
-  input.placeholder = 'Name, school alias or email';
+  input.placeholder = draft ? 'Search and add teachers' : 'Name, school alias or email';
   input.closest('label').after(hint, matches);
   const choices = () => [...matches.querySelectorAll('button')];
+  const chips = el('div', null, 'report-teacher-chips');
+  if (draft) {
+    draft.teachers ??= [];
+    matches.after(chips);
+    renderChips();
+  }
+  const selected = email => draft?.teachers.some(person => person.email === email);
+  function renderChips() {
+    input.required = draft.teachers.length === 0;
+    chips.replaceChildren();
+    for (const person of draft.teachers) {
+      const remove = button(person.name + ' ×', () => {
+        draft.teachers = draft.teachers.filter(item => item.email !== person.email);
+        renderChips();
+        change(input.value);
+      });
+      remove.title = person.email;
+      remove.setAttribute('aria-label', 'Remove ' + person.name + ' · ' + person.email);
+      chips.append(remove);
+    }
+  }
   function choose(person) {
-    input.value = person.email;
+    if (draft && !selected(person.email) && contacts.filter(item => item.email === person.email).length <= 1) {
+      draft.teachers.push({ name: person.name, email: person.email });
+      renderChips();
+      change('');
+    } else change(person.email);
+  }
+  function offer(person) {
+    if (!selected(person.email))
+      matches.append(button(person.name === person.email ? person.email : person.name + ' · ' + person.email, () => choose(person)));
+  }
+  function change(value) {
+    input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus();
   }
@@ -48,11 +80,17 @@ function teacherPicker(input, ctx, existing = '') {
     const exact = contacts.filter((person) => person.email === address);
     matches.replaceChildren();
     input.setCustomValidity('');
+    if (selected(address)) {
+      hint.textContent = 'Already selected. Clear the search or choose another teacher.';
+      return;
+    }
     if (exact.length === 1) {
+      if (draft && document.activeElement === input) offer(exact[0]);
       hint.textContent = exact[0].name + ' · ' + address;
       return;
     }
-    if (address === ctx.user.email || address === existing) {
+    if (!exact.length && (address === ctx.user.email || address === existing)) {
+      if (draft && document.activeElement === input) offer({ name: ctx.user.name || address, email: address });
       hint.textContent = address;
       return;
     }
@@ -66,24 +104,45 @@ function teacherPicker(input, ctx, existing = '') {
       return;
     }
     if (/^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(q)) {
+      if (draft) offer({name:q, email:q});
       hint.textContent = 'Email not found in Contacts. Check the address before saving.';
       return;
     }
     const found = contacts.filter(({ name, email }) =>
-      name.toLowerCase().includes(q) || email.split('@')[0].includes(q),
+      !selected(email) && (name.toLowerCase().includes(q) || email.split('@')[0].includes(q)),
     );
     const message = found.length
       ? 'Choose a teacher or enter a full school email.'
       : 'No match. Enter a full school email.';
     input.setCustomValidity(message);
     hint.textContent = message;
-    for (const person of found)
-      matches.append(button(person.name + ' · ' + person.email, () => choose(person)));
+    for (const person of found) offer(person);
+  }
+  const container = input.closest('[data-absence-teacher]');
+  if (container) {
+    const buttons = el('div', null, 'report-teacher-actions');
+    const clear = button('×', () => change(''));
+    clear.setAttribute('aria-label', 'Clear absent teacher');
+    const list = button('▾', () => {
+      if (matches.childElementCount) matches.replaceChildren();
+      else for (const person of contacts) offer(person);
+      input.focus();
+    });
+    list.setAttribute('aria-label', 'Show teachers');
+    buttons.append(clear, list);
+    container.classList.add('report-teacher-picker');
+    container.append(buttons);
+    container.addEventListener('focusout', event => {
+      if (!container.contains(event.relatedTarget)) matches.replaceChildren();
+    });
   }
   input.addEventListener('input', search);
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'ArrowDown' && matches.firstChild) {
+    if (e.key === 'Escape' && matches.firstChild) {
+      e.preventDefault();
+      matches.replaceChildren();
+    } else if (e.key === 'ArrowDown' && matches.firstChild) {
       e.preventDefault();
       matches.firstChild.focus();
     } else if (e.key === 'Enter' && matches.childElementCount === 1) {
@@ -97,6 +156,7 @@ function teacherPicker(input, ctx, existing = '') {
     const buttons = choices();
     const next = buttons.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
     (e.key === 'Escape' ? input : buttons[next] || input).focus();
+    if (e.key === 'Escape') matches.replaceChildren();
   };
   search();
 }
