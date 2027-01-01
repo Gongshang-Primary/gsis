@@ -13,10 +13,11 @@ const order = new Intl.Collator('en', { numeric: true });
 // Restore only presentation choices for this account in this tab. Search
 // terms, selected records and lesson data stay out of browser storage.
 function displaySettings(ctx) {
+  const owner=ctx.user?.email;
   const cached=preferences.get(ctx);
-  if (cached && cached.owner===ctx.user.email) return cached;
-  const key=ctx.user.email && 'gsis:roster:timetable:'+ctx.user.email;
-  const settings={owner:ctx.user.email,type:'teacher',chosen:{},hidden:{}};
+  if (cached && cached.owner===owner) return cached;
+  const key=owner && 'gsis:roster:timetable:'+owner;
+  const settings={owner,type:'teacher',chosen:{},hidden:{}};
   if (key) try {
     const saved=JSON.parse(sessionStorage.getItem(key));
     if (Number.isInteger(saved?.last) && saved.last>=0 && saved.last<40) settings.last=saved.last;

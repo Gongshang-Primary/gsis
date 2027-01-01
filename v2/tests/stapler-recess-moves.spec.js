@@ -63,7 +63,7 @@ for (const action of ['click','drag','keyboard','dialog']) for (const clash of [
     }
     if (clash) {
       const message=action==='dialog' ? page.getByRole('dialog').getByRole('alert') :
-        page.locator('.stapler-selection [role=status]');
+        page.locator('.stapler-selection > [role=status]');
       await expect(message).toContainText(/teacher.*P3/);
       if (action==='dialog') await button('Cancel').click();
       await expect(button('Undo')).toBeDisabled();
@@ -90,7 +90,7 @@ for (const start of [4,15]) test('Recess last tile drop on P'+(start+1)+' has no
   await expect(tile).toContainText('Recess');
   await expect(cell('4A P'+start)).toContainText('Recess');
   await expect(cell('4A P6')).toContainText('Music');
-  await expect(page.locator('.stapler-selection [role=status]')).toContainText('Drag a card');
+  await expect(page.locator('.stapler-selection > [role=status]')).toContainText('Drag a card');
 });
 
 test('Recess level movement identifies every affected class before it parks a lesson',async ({page})=>{
@@ -192,4 +192,21 @@ test('The recess dialog distinguishes park, place, remove, and reintroducing a b
   await expect(pit).toContainText('Music');
   await expect(cell('4A P2')).toContainText('Recess');
   await expect(cell('4B P2')).not.toContainText('Music');
+});
+
+test('A collapsed toolbar stays closed when a teacher drags a shared lesson on the compact grid',async ({page})=>{
+  await page.setViewportSize({width:640,height:900});
+  const {button,cell}=await open(page);
+  const options=page.locator('.stapler-selection > details');
+  if (await options.evaluate(el=>el.open)) await options.locator('summary').first().click();
+  const edits=page.locator('.stapler-edit-tools > details');
+  await expect(edits).toHaveJSProperty('open',false);
+  await expect(options).toHaveJSProperty('open',false);
+  await cell('One P2').getByRole('button',{name:/Music/}).dragTo(cell('One P1'));
+  await expect(edits).toHaveJSProperty('open',false);
+  await expect(options).toBeVisible();
+  for (const name of ['One','Two','4A','4B']) await expect(cell(name+' P1')).toContainText('Music');
+  await button('Undo').click();
+  await expect(cell('One P2')).toContainText('Music');
+  await expect(button('Undo')).toBeDisabled();
 });

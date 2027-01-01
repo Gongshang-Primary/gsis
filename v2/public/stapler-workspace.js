@@ -244,8 +244,10 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     cell.ondrop=e=>{
       e.preventDefault();
       cell.classList.remove('drop-here');
-      if (dragging) place(target);
-      dragging=false;
+      if (!dragging) return;
+      select(dragging);
+      dragging=null;
+      place(target);
     };
   }
   function bind(b,card,from=null,teacher=null) {
@@ -261,14 +263,14 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     };
 
     b.ondragstart=e=>{
-      dragging=true;
-      select(value);
+      // Opening the selection toolbar here can move the grid out from
+      // under the pointer. Keep the source stable until a cell accepts it.
+      dragging=value;
       e.dataTransfer.setData('text/plain','STAPLER');
       e.dataTransfer.effectAllowed='move';
     };
     b.ondragend=()=>{
-      if (dragging) select(null);
-      dragging=false;
+      dragging=null;
       for (const cell of board.querySelectorAll('.drop-here')) cell.classList.remove('drop-here');
     };
   }
