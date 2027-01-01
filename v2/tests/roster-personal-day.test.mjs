@@ -113,3 +113,19 @@ test('A later hide clears the publication, schedule, history and issued hours to
   writeRoster(sql,data);
   assert.deepEqual(read(),empty);
 });
+
+test('A released P18 sets the same final column for every linked teacher without sharing lessons',t=>{
+  const {publish,read}=school(t);
+  publish({extended:true,stapler:true});
+  const result=read();
+  for(const who of [user,as('otherstaff'),as('empty')]) {
+    const {daily}=read(monday,who);
+    assert.equal(daily.periods.length,19);
+    assert.equal(daily.modified.cells.length,19);
+    assert.equal(daily.baseline.cells.length,19);
+  }
+  assert.equal(result.daily.periods[18].start,'');
+  assert.ok(result.daily.modified.cells[18].every(x=>!x));
+  assert.ok(!JSON.stringify(result).includes('Never visible'));
+  assert.equal(read(monday,as('unlinked')).daily.periods.length,17);
+});

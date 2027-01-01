@@ -224,9 +224,11 @@ function projection(data,model) {
   }
   plan.baseline={...plan.baseline,parity:plan.parity,teachers:clone(plan.teachers),
     classes:clone(plan.classes.filter(c=>!c.adhoc))};
-  if (plan.v2Recesses?.length || plan.v2Mats?.length)
+  if (plan.v2Recesses?.length || plan.v2Mats?.length) {
+    plan.v2Supplementary=true;
     plan.warnings.push('V2 keeps '+(plan.v2Recesses?.length || 0)+' individual breaks and '+
-      (plan.v2Mats?.length || 0)+' special suspension markers outside this grid. Review them in V2 before applying.');
+      (plan.v2Mats?.length || 0)+' special suspension markers. Use Manage recess or Manage suspensions to review them.');
+  }
   if (plan.v2Recesses?.length && data.customClasses?.length)
     plan.warnings.push('Deleting a custom class also removes its individual break in V2.');
   if (lessons.some(row=>row.coverFor)) plan.warnings.push('Use Review existing relief in V2 to change linked cover.');
@@ -412,7 +414,7 @@ function rebuild(row,ids,before,after,classes,nextId) {
 }
 
 function breakRow(row,tile,model,plan) {
-  if (!tile) return clone(row); // An individual V2 break outside the Classic grid.
+  if (!tile) return clone(row); // An individual break edited by V2.
   if (tile.location==='pit') return {...row,pit:true};
   const slots=model.tilePeriods(plan,tile);
   const result={...row,periods:same(periods(row.periods),slots) ? row.periods : slots.join(',')};

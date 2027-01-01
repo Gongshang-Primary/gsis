@@ -594,10 +594,10 @@ test('Singapore midnight preserves the weekly draft and warns in the open review
   await page.clock.fastForward(75000);
   await expect(purpose).toBeFocused();
   await expect(purpose).toHaveValue('Revised rehearsal');
-  await expect(dialog.getByLabel('Date')).toHaveValue(today);
+  await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(today);
   await expect(dialog.getByLabel('Number of weekly occurrences')).toHaveValue('3');
   await expect(dialog.getByRole('status')).toContainText('2027-02-02');
-  await dialog.getByLabel('Date').fill('2027-02-02');
+  await dialog.getByLabel('Date', { exact: true }).fill('2027-02-02');
   await expect(dialog.getByRole('status')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('Purpose or preparation')).toHaveValue('Draft rehearsal');
@@ -622,7 +622,7 @@ test('My bookings updates Upcoming and defaults new requests to the new date', a
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('2027-02-02');
   await button(page, 'Book venue').click();
-  await expect(page.getByRole('dialog').getByLabel('Date')).toHaveValue('2027-02-02');
+  await expect(page.getByRole('dialog').getByLabel('Date', { exact: true })).toHaveValue('2027-02-02');
 });
 
 test('Filtering a selected venue out clears the room and range anchor but keeps preparation', async ({

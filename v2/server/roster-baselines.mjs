@@ -3,7 +3,7 @@
 import {sourceText} from '../public/roster-source-pattern.js';
 import {sourceEvidence,validateSavedPattern} from './roster-source-evidence.mjs';
 import { Problem, uuid } from './classes.mjs';
-import { baselineDates } from '../public/roster-import.js';
+import { baselineDates, buildBaseline } from '../public/roster-import.js';
 import { quotaInputs } from '../public/roster-quota.js';
 import { importBaseline, rosterPublication } from './roster-operations.mjs';
 
@@ -281,4 +281,37 @@ export function sourceWeeks(sql,date,identity=false) {
     if (sources.some(s=>s.date===date)) return {sources,...(identity ? {importId:row.id} : {}),load:()=>pattern(sql,row.id)};
   }
   return null;
+}
+
+// Only publication and offline recovery open this source. No import means
+// a regular timetable. A broken import must not certify an amended lesson.
+export function importedLessonsByTeacher(sql,date) {
+  let source,saved;
+  try {
+    source=sourceWeeks(sql,date);
+    if (!source) return;
+    saved=source.load();
+  } catch (error) {
+    // Damaged imports are unavailable. Storage faults still abort the save.
+    if (error instanceof Problem || error instanceof SyntaxError || error instanceof TypeError) return new Map();
+    throw error;
+  }
+  try {
+    const selected=source.sources.filter(row=>row.date===date && !row.fallbackOriginal);
+    const {staffIds,days,maxPeriod}=saved;
+    const matches=days.filter(day=>day.date===date);
+    if (selected.length!==1 || matches.length!==1 || selected[0].week!==matches[0].week ||
+        selected[0].count!==matches[0].lessons.length) return new Map();
+    // Revalidate each original lesson against the saved IDs. Display names
+    // and current Contacts are never evidence of who taught that lesson.
+    const {lessons}=buildBaseline({...matches[0],staffIds,maxPeriod},
+      staffIds.map((id,i)=>({id,name:'Teacher '+i,employment:'Full time'})));
+    const byTeacher=new Map(staffIds.map(id=>[id,[]]));
+    for (const {teachers,subject,className,groupOnly,venue,periods} of lessons)
+      byTeacher.get(teachers[0]).push({subject,className,...(groupOnly ? {groupOnly:true} : {}),venue,periods});
+    return byTeacher;
+  } catch {
+    // A missing or invalid source leaves the comparison unavailable.
+    return new Map();
+  }
 }

@@ -88,3 +88,38 @@ main { padding:8px 14px; }
   .planner-grid .planner-class-fields :is(input,button) { min-height:22px; height:22px; }
   .planner-grid .planner-name { padding:3px; }
 }
+.individual-break {
+  display:block;
+  width:100%;
+  min-width:0;
+  background:#e7d9f7;
+  color:#44295f;
+  border:1px solid #a888c5;
+  border-radius:4px;
+  padding:5px;
+  text-align:left;
+  overflow-wrap:anywhere;
+  font-size:12px;
+}
+.individual-break small { display:block; font-size:11px; }
+button.individual-break:hover { background:#d8c1f3; color:#331953; }
+/* Fit a standard school day on a laptop without scaling the labels or
+   shrinking the buttons used to work on individual lessons. */
+@media (max-width:1279px) { [data-fit-periods] { display:none; } }
+@media (min-width:1280px) {
+  .fit-periods .planner-grid { width:100%; table-layout:fixed; }
+  .fit-periods .planner-grid .planner-name { width:130px; min-width:130px; max-width:130px; }
+  .fit-periods .planner-grid :is(td,th):not(.planner-name) {
+    width:auto;
+    min-width:0;
+    max-width:none;
+    padding-inline:2px;
+    overflow-wrap:anywhere;
+    white-space:normal;
+  }
+  .fit-periods .planner-grid :is(thead,tfoot) th:not(.planner-name) { overflow-wrap:normal; }
+  .fit-periods .planner-grid .planner-tile { padding:3px; }
+  .fit-periods .planner-grid .planner-tile strong { padding-right:0; padding-top:15px; }
+  .fit-periods .planner-grid .planner-tile.ghost strong { padding-top:0; }
+  .fit-periods .planner-grid .planner-level-recess { min-width:0; padding:4px; overflow-wrap:anywhere; }
+}

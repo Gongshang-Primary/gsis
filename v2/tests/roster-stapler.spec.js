@@ -2046,6 +2046,12 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>lower.evaluate(node=>node.clientHeight)).toBeGreaterThan(175);
+    const fit=frame.getByRole('button',{name:'Fit periods'});
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed','true');
+    for(const grid of [upper,lower])
+      await expect.poll(()=>grid.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
+    await fit.click();
     await page.setViewportSize({width:1366,height:900});
     await upper.evaluate(node=>node.scrollLeft=260);
     await expect.poll(()=>lower.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
@@ -2263,6 +2269,165 @@ test('Original STAPLER exports only the verified week and uses the unsaved plan 
     model.db.exec("UPDATE stapler_chunks SET content=json_remove(content,'$.weekBasis') WHERE version=0");
     await exportWeek.click();
     await expect(frame.locator('[data-stapler-message]')).toContainText(/original import cannot be verified/i);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER edits a custom class break through the grid, Pit and save',async({page})=>{
+  const model=school([],true);
+  page.on('dialog',d=>d.accept());
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    const modal=name=>page.getByRole('dialog',{name,exact:true});
+    await frame.locator('[data-add-class]').click();
+    await frame.locator('dialog').getByLabel('Class name').fill('Dance');
+    await frame.locator('dialog button.primary').click();
+    await action('Manage recess');
+    const breaks=modal('Manage recess');
+    await breaks.getByLabel('Dance').check();
+    await breaks.getByLabel('From period').selectOption('1');
+    await breaks.getByLabel('Through period').selectOption('2');
+    await breaks.getByRole('button',{name:'Add recess'}).click();
+    const row=frame.locator('[data-pane=class] tbody tr').filter({hasText:'Dance'});
+    const cell=n=>row.locator('[data-period="'+n+'"]');
+    await expect(cell(1)).toContainText('Recess');
+    await expect(cell(2)).toContainText('Recess continues');
+    await action('Move recess for Dance');
+    await modal('Move recess').getByRole('button',{name:'Send recess to Pit'}).click();
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Dance');
+    await expect(cell(1)).not.toContainText('Recess');
+    await action('Place recess for Dance');
+    const place=modal('Place recess');
+    await place.getByLabel('Start at').selectOption('4');
+    await place.getByRole('button',{name:'Place recess'}).click();
+    await expect(cell(4)).toContainText('Recess');
+    await action('Undo');
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Dance');
+    await action('Redo');
+    await expect(cell(5)).toContainText('Recess continues');
+    await action('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
+    await expect(cell(4)).toContainText('Recess');
+    const marker=frame.getByRole('button',{name:'Move recess for Dance'});
+    await marker.dragTo(cell(7));
+    await expect(cell(7)).toContainText('Recess');
+    await marker.dragTo(frame.locator('[data-pit-cards]'));
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Dance');
+    await action('Reset recesses');
+    await modal('Reset recesses').getByRole('button',{name:'Reset recesses'}).click();
+    await expect(cell(1)).toContainText('Recess');
+    await frame.locator('[data-suspend]').click();
+    const dialog=frame.locator('dialog');
+    await dialog.getByLabel('Target').selectOption('class');
+    await dialog.getByLabel('Name').selectOption({label:'Dance'});
+    await dialog.getByLabel('From').selectOption('2');
+    await dialog.getByLabel('Through').selectOption('2');
+    await dialog.getByLabel('Reason').fill('Assembly');
+    await action('Suspend in draft');
+    await expect(cell(2)).toContainText('Assembly');
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Dance');
+    await action('Undo');
+    await expect(cell(2)).toContainText('Recess continues');
+    const online=model.request(admin,'stapler',{action:'read',date});
+    expect(online.lessons.filter(r=>r.recess)).toMatchObject([{className:'Dance',periods:'4,5',defaultPeriods:'1,2'}]);
+    expect(model.read().days[date].lessons).toHaveLength(1);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER marks only the linked group and removes the mat independently',async({page})=>{
+  const group='4A, 4B · Blue';
+  const model=school([{id:'r',className:'4A · Red',subject:'Music',periods:'0',venue:'Hall',teachers:['private_Beta']}],
+    true,day=>day.lessons[0].className=group);
+  page.on('dialog',d=>d.accept());
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    const modal=name=>page.getByRole('dialog',{name,exact:true});
+    const manage=modal('Manage suspensions');
+    await action('Manage suspensions');
+    await manage.getByRole('button',{name:/Suspend teacher/}).click();
+    const form=modal('Suspend teacher or class');
+    await form.getByLabel('Target').selectOption('class');
+    await form.getByLabel('Name').selectOption(group);
+    await form.getByLabel('Through period').selectOption('1');
+    await form.getByLabel('Reason').fill('Trip');
+    await form.getByRole('button',{name:'Suspend in draft'}).click();
+    const cells=n=>frame.locator('[data-pane=class] tbody tr [data-period="'+n+'"]').filter({hasText:'Blue · Trip'});
+    const pit=frame.locator('[data-pit-cards]');
+    await expect(cells(0)).toHaveCount(2);
+    await expect(cells(1)).toHaveCount(2);
+    await expect(cells(2)).toHaveCount(0);
+    await expect(pit).toContainText('Math');
+    await expect(pit).not.toContainText('Music');
+    await action('Undo');
+    await expect(cells(0)).toHaveCount(0);
+    await action('Redo');
+    await action('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
+    await expect(cells(1)).toHaveCount(2);
+    const online=model.request(admin,'stapler',{action:'read',date});
+    expect(online.lessons.filter(r=>r.mat)).toMatchObject([{className:group,subject:'Trip'}]);
+    await action('Manage suspensions');
+    await manage.getByRole('button',{name:'Remove mat'}).click();
+    await modal('Remove suspension mat').getByRole('button',{name:'Remove mat'}).click();
+    await expect(cells(0)).toHaveCount(0);
+    await expect(pit).toContainText('Math');
+    expect(model.read().days[date].lessons).toHaveLength(2);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER previews an older confirmation with its own lessons and no lock',async({page})=>{
+  const model=school([],true);
+  try {
+    const request=(action,extra)=>model.request(admin,'stapler',{date,action,revision:0,...extra});
+    const start=request('acquire',{version:0,copyLessons:true});
+    const command={token:start.token,reviewedStarts:start.schoolPeriodStarts};
+    request('save',{...command,version:0,lessons:start.lessons});
+    request('confirm',{...command,version:1});
+    request('save',{...command,version:2,lessons:[{...start.lessons[0],subject:'New subject'}]});
+    request('release',{...command,version:3});
+    const {click}=await open(page,model,admin,date,true);
+    await click('Preview confirmed revision 2');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-editing-lock]')).toContainText('Confirmed revision 2 · Latest saved revision 3');
+    await expect(frame.locator('[data-pane=class] [data-tile]')).toContainText('Math');
+    await expect(frame.locator('[data-save]')).toBeDisabled();
+    await frame.locator('[data-refresh-lock]').click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed · Revision 2');
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    await click('Preview STAPLER');
+    await expect(frame.locator('[data-plan-meta]')).toContainText('Viewing revision 3 · Confirmed revision 2');
+    await expect(frame.locator('[data-pane=class] [data-tile]')).toContainText('New subject');
+    expect(request('read').lock).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('A rejected request stays on the dates list and offers a fresh request without plan details',async({page})=>{
+  const model=school([],true);
+  try {
+    const request=model.request(staff,'stapler',{date,action:'request',sponsor:duty.email}).requests[0];
+    model.request(duty,'stapler',{date,action:'decide',id:request.id,decision:'reject',comment:'Please check dates'});
+    const {click}=await open(page,model,staff,date,true);
+    await expect(page.locator('.stapler-dates tbody')).toContainText('Request rejected');
+    await expect(page.locator('.stapler-dates tbody')).not.toContainText('No saved plan');
+    await click('View request');
+    await expect(page.locator('main')).toContainText('Please check dates');
+    await page.getByLabel('SMC sponsor').selectOption(duty.email);
+    await click('Request planning access');
+    await expect(page.locator('main')).toContainText('pending');
+    await click('Back to dates');
+    await expect(page.locator('.stapler-dates tbody')).toContainText('Access requested');
+    await expect(page.locator('main')).not.toContainText('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

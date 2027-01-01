@@ -65,7 +65,7 @@ function render(body,daily) {
   installTableScroll(wrap,table);
 }
 
-export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,date)) {
+export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,date),suspensionOnly=false) {
   const host=el('section'), body=el('div');
   const revision=ctx.revision, owner=ctx.user?.email, role=ctx.user?.role;
   host.append(el('h3','Your timetable · '+dateLabel(date)),body);
@@ -80,6 +80,8 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
           currentRelease(ctx,date)!==expected || (expected && reply.publication!==expected) ||
           (reply.daily && reply.daily.date!==date) || (reply.day && reply.day.date!==date))
         return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
+      if (suspensionOnly && (!reply.suspendedTimetable || !reply.daily?.linked || !reply.publication))
+        return body.replaceChildren(el('p','No published suspended timetable is linked to your account for this date.','hint'));
       // Older servers return the same authorised personal view without a
       // comparison. Do not infer an original row from a modified one.
       const duty=ctx.waDuties?.[date];

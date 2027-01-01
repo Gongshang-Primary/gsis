@@ -429,3 +429,53 @@ test('Monthly mail review checks the original release and excludes open or uncer
   assert.doesNotMatch(JSON.stringify(result),/secret|private|uncertain|claimed/);
   assert.equal([...sql.exec("SELECT count(*) AS n FROM roster_daily_mail WHERE status='claimed'")][0].n,1);
 });
+
+test('Restoring an SMC line up does not reopen expired sponsorships or an old editing session',t=>{
+  const {command,save,sql,db}=fixture(t);
+  const planner=actor('planner'),waiting=actor('waiting'),other=actor('other');
+  const plan=(user,action,extra={})=>command(user,'stapler',{date,action,...extra});
+  const ask=(user,sponsor=duty)=>plan(user,'request',{sponsor:sponsor.email}).requests[0];
+  const prior=ask(planner);
+  plan(duty,'decide',{id:prior.id,decision:'approve'});
+  ask(waiting);
+  const separate=ask(other,admin);
+  const start=plan(planner,'acquire',{version:0,revision:0,copyLessons:true});
+  const remove={onDuty:{[date]:[admin.email]}};
+  db.exec("CREATE TRIGGER stop_save BEFORE INSERT ON suite_history BEGIN SELECT RAISE(ABORT, 'interruption'); END");
+  assert.throws(()=>save(admin,remove),/interruption/);
+  assert.equal(plan(planner,'read').canEdit,true);
+  db.exec('DROP TRIGGER stop_save');
+  save(admin,remove);
+  assert.equal(plan(planner,'read').requests[0].status,'expired');
+  assert.equal(plan(admin,'read').lock,null);
+  save(admin,{onDuty:{[date]:[duty.email]}},1);
+  for(const user of [planner,waiting]) {
+    const response=plan(user,'read');
+    assert.equal(response.canEdit,false);
+    assert.equal(response.canRequest,true);
+    assert.equal(response.requests[0].status,'expired');
+    assert.equal(plan(user,'dates').dates[0].requestStatus,'expired');
+  }
+  assert.equal(plan(other,'read').requests[0].id,separate.id);
+  assert.equal(plan(other,'read').requests[0].status,'pending');
+  const fresh=ask(planner);
+  assert.notEqual(fresh.id,prior.id);
+  plan(duty,'decide',{id:fresh.id,decision:'approve'});
+  assert.throws(()=>plan(planner,'renew',{token:start.token}),{status:409});
+  assert.ok(plan(planner,'read').canEdit);
+  assert.equal(sql.exec("SELECT count(*) AS n FROM stapler_requests WHERE status='expired'")[0].n,2);
+});
+
+test('SMC period removal retires its requests and keeps independent duty authority',t=>{
+  const {command,save}=fixture(t);
+  const planner=actor('planner'), day='2099-02-02';
+  const row={id:crypto.randomUUID(),from:day,to:day,emails:[duty.email],weekdays:false,exclude:''};
+  const period=(before,after,rev)=>save(admin,{dutyPeriod:{before,after}},rev);
+  period(null,row,0);
+  const plan=(user,action,extra={})=>command(user,'stapler',{date:day,action,...extra});
+  plan(planner,'request',{sponsor:duty.email});
+  period(row,null,1);
+  period(null,row,2);
+  assert.equal(plan(planner,'read').requests[0].status,'expired');
+  assert.equal(plan(duty,'read').canApply,true);
+});
