@@ -4,7 +4,7 @@ import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap } from './absence-periods.js';
 import { periodTime } from './roster-period-time.js';
-import { reportReview } from './report-review.js';
+import { reportReview, editReportInstructions } from './report-review.js';
 import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
@@ -792,6 +792,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const editButton = button('Edit', () => edit(row)),
       remove = button('Delete', () => cancel([row]), 'ops-danger-text');
     remove.setAttribute('aria-label', 'Cancel absence');
+    if (row.periods?.length && row.reliefRequired !== false && ctx.arrangementPreview)
+      choices.append(button('Edit relief instructions', () => {
+        const {time,...saved} = row;
+        editReportInstructions(ctx, saved, starts, reportSubmitter(ctx), refresh);
+      }));
     if (report) {
       choices.className = 'ops-actions';
       choices.append(editButton, remove);

@@ -256,3 +256,27 @@ body:has(dialog.stapler-screen[open]) {overflow:hidden}
   .stapler-header > button, .stapler-edits > button {min-height:44px;font-size:.9rem}
   .stapler-header > strong {width:100%}
 }
+.stapler-board [data-compare-start][aria-pressed=true] {background:#184f75;color:white}
+.stapler-original {display:block;color:#4e5f71;background:#f0f4f9;border:1px dashed #8496ab;border-radius:5px;padding:4px;margin:2px;white-space:normal;font-size:.79rem;line-height:1.35;overflow-wrap:anywhere;pointer-events:none}
+.stapler-header > strong {font-size:1.1rem;overflow-wrap:anywhere}
+.stapler-related summary {padding:.7rem 0;color:#214f70}
+.stapler-menus .stapler-actions[open] {flex-basis:100%}
+@media(max-width:700px) {
+  [data-stapler-app] .stapler-header > strong {flex-basis:100%}
+  [data-stapler-app] :is(.stapler-header,.stapler-edits,.stapler-selection,.stapler-tabs) {gap:5px}
+  [data-stapler-app] :is(.stapler-header,.stapler-edits,.stapler-selection,.stapler-tabs) :is(button,summary) {
+    box-sizing:border-box;min-height:44px;font-size:.875rem;padding:10px 4px
+  }
+  [data-stapler-app] .stapler-actions {margin:0;border:0;padding:0}
+  .stapler-actions[open]>.toolbar {display:flex;flex-wrap:wrap;gap:6px}
+  .stapler-tabs button {flex:1 0 auto}
+  [data-stapler-app] .stapler-tabs {gap:3px}
+  .stapler-tabs {padding-bottom:5px}
+  .stapler-selection:has(details[open]) {position:static}
+  .stapler-board.expanded .stapler-panes.both {min-height:min(480px,70dvh)}
+  .stapler-board.expanded .stapler-bin:has(summary:only-child) {max-height:16dvh}
+  .stapler-board.placing .stapler-selection > details {display:none}
+}
+details.stapler-related {margin:0;padding:0;border:none;background:none;font-size:.9rem}
+.stapler-related button {margin-right:6px}
+.stapler-related summary {padding:8px 5px;min-height:36px}

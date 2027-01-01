@@ -1,4 +1,4 @@
-import { membership } from './roster-membership.js';
+import { classNames, membership } from './roster-membership.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
@@ -26,9 +26,10 @@ function indexDay(day) {
   let last = 0;
   for (const lesson of day.lessons) {
     const [className, group] = membership(lesson);
-    const tg = group || className;
-    if (className && !classes.has(className)) classes.set(className, new Map());
-    if (tg && !groups.has(tg)) groups.set(tg, new Map());
+    const linked = new Set(classNames(lesson));
+    const tg = group ? [group] : linked;
+    for (const name of linked) if (!classes.has(name)) classes.set(name,new Map());
+    for (const name of tg) if (!groups.has(name)) groups.set(name,new Map());
     const people = lesson.teachers.map((id) => names.get(id)).sort(order.compare);
     const card = {
       subject: lesson.subject,
@@ -39,7 +40,7 @@ function indexDay(day) {
       venue: lesson.venue,
       suspended: lesson.suspended,
     };
-    const destinations = [classes.get(className), groups.get(tg), ...people.map(name => teachers.get(name))].filter(Boolean);
+    const destinations = [...Array.from(linked,name=>classes.get(name)), ...Array.from(tg,name=>groups.get(name)), ...people.map(name => teachers.get(name))].filter(Boolean);
     for (const period of periods(lesson.periods)) {
       last = Math.max(last, period);
       for (const slots of destinations) {

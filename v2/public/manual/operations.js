@@ -217,6 +217,7 @@ const roster = {
         'Repeat for each period, even when two periods share one lesson note. Choose Keep arrangements to return to your draft. This does not contact colleagues or submit the report.',
         'Check the teacher, dates, periods and arrangements. Submit the report and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
         'After a reload, use Check last save or My save receipts. Look for your save time and number. A save receipt confirms the report only. Check Manage my absences for the current entry before you submit again.',
+        'In Manage my absences, open Edit relief instructions to update notes or withdraw an arrangement before confirmation. Check changed lessons and colleagues again. For confirmed periods use Lesson cover.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
       ], ['If you have permission to submit for someone else, check their school email before saving.']),
     chapter('relief', 'Turn a report into relief periods', duty, 'Roster › Manage school-wide absences',
@@ -280,6 +281,8 @@ const roster = {
         'Open Calculation formulas for the symbol key. Tᵢ means weekly teaching periods for teacher i. Compare Allowance and Workload with the worked example. Use Tab to reach a long equation. Press the left and right arrow keys to read it without moving the teacher table. Check the staff list and the published workload. Review teaching, form teacher time, duties, offload and any applicable weekly cap.',
         'As Admin, review the budget and preparation allowance before changing the formula. Choose Apply settings to use a change, or Reset fields to return to the saved figures.',
         'Choose Apply R. Review who will change. Retain existing values unless replacement is intended. Select Confirm apply R only after checking the preview.',
+        'In Opening balances, choose Paste balances to enter rows or open a local CSV. When configured, Open CSV from Drive reads one chosen export. Check the previous day and accounting year. Compare each match and review every exclusion. Applying matches changes the draft only.',
+        'Export opening CSV uses whole annual values from this draft. Keep the file private. Use Excel for blanks, fractions or weekly R. A CSV export cannot verify a historical archive.',
         'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date before Save opening balances. Compare the result with Workload.'
       ], ['A teacher with a baseline timetable and no remaining R is ineligible for automatic relief. Check employment caps and earlier duties again after a deployment change.']),
     chapter('ad-hoc', 'Add an ad hoc teacher and share duties', duty, 'Roster › Manage ad hoc relief',
@@ -346,8 +349,13 @@ const roster = {
         'Choose Both to see the teacher and class grids together. Drag the divider to resize them. Select a card and choose a destination cell, or drag the card. A move from a lesson block changes only the chosen period. Use the arrow keys to move between cells and Enter to place a card. Expand grids fills the screen. Escape cancels a move or returns to the plan.',
         'Under Add lesson, choose Fill empty periods only to skip occupied cells. To prepare several unplaced cards, choose Keep in Card Pit and enter up to 100 copies.',
         'Use Manage recess to add breaks. Move a single class or choose Move level together for classes with the same recess. Check the Pit for displaced cards. Reset recesses restores the original breaks. These blocks do not assign supervision.',
+        'On a phone, open Plan tools for Files and Plan settings. Edit cards contains lesson, recess and suspension actions. Open Grid and absences for comparison and refresh.',
+        'Use Compare day timetable to see the original period beside your changes. Compare plan start refers to a separate starting plan. Earlier cards cannot be dragged. In an expanded view, use Escape to cancel a move or return to the plan.',
+        'Managers can choose Refresh absences without losing draft changes. If verification fails, retry before assigning cover. Weekly workload estimates use this plan for the selected date and baseline lessons for the other days. Check unavailable values and cap warnings. Relief is excluded.',
+        'To change only a group, choose Edit multiple cards, then a class. Under Period choose Choose several. Enter 2,4 for P2 and P4. Select Change fields and enter New group. Check the number of changed and created periods before Update draft.',
         'Choose Edit multiple cards to change matching periods together. Undo and Redo work until the revision is saved. The Excel day sheet excludes unplaced cards.',
         'Open Files and download recovery JSON before making large changes. Store it securely. To recover, start editing, select Import JSON, review the date, names, timings and warnings, then replace the draft. Review existing relief separately. Keeping the original lesson or converting cover to a timetable card does not file an absence or assign relief. Preview and save separately.',
+        'Before replacing a draft, review current cards that change or disappear, including teachers missing from the file. For a shared class check each linked class and its group. A manager must review new class names. Classic restores the selected sheet and day from its saved cards. It does not read an embedded workbook.',
         'If a saved plan has linked cover, choose Review existing relief. Keep or replace the covering teacher, restore the original teacher or make the current teacher permanent on that card. Check the Pit for displaced cards. Classic export drops these links.',
         'After reloading the same tab, compare recovered edits with the online plan. Start editing and choose Use my draft only after checking the date, teachers and version. A tab copy expires with your session. Keep a secure file for longer recovery.',
         'For an existing plan choose Start editing. Use Add lesson, or select a card and choose Edit selected. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
@@ -430,6 +438,7 @@ const roster = {
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
       'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [
         'Choose Check again. Check the roster date, latest draft outcome and next check. A report receipt and a draft run are separate records.',
+        'Choose Storage and monthly checks. Open a month and use More records to inspect checks older than 30 days. Times are in Singapore time. This view keeps the original receipts in place. It does not delete data or rerun anything.',
         'From 4 pm Singapore time the scheduler checks the next calendar day. For example, a Friday evening check can show no active timetable for Saturday even when Monday is saved. Check the next saved date. If a lesson is missing, open Baseline Timetable and inspect Roster days. An earlier check keeps its original result after a later upload.',
         'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
         'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',

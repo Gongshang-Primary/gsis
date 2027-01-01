@@ -1,0 +1,186 @@
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Suite } from '../server/suite.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
+import { emptyDay } from '../public/suite-roster-policy.js';
+
+const date='2099-01-05';
+const person=(id,role='user')=>({email:id+'@gsps.edu.sg',role});
+const teacher=person('teacher'), admin=person('admin','admin'), duty=person('duty'), peer=person('peer');
+const lessons=[2,3].map(period=>({period,lessonId:'math',lessonDetails:['Math','2A','Hall',''],text:'Teach chapter '+period}));
+const changed={staffId:'teacher',generalNote:'Private for duty',lessons,withdraw:[]};
+
+function fixture(t,withPlan=true,indexed=false) {
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql={exec(query,...args){
+    const rows=db.prepare(query).all(...args);
+    rows.toArray=()=>rows.slice();
+    return rows;
+  }};
+  const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  db.exec('CREATE TABLE publications(data TEXT);CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  const day=emptyDay(date);
+  day.staff=['teacher','peer','other'].map(id=>({id,name:id,group:'EO',quota:'5',available:'0-16'}));
+  for(const p of day.staff) sql.exec('INSERT INTO contact_profiles VALUES(?,?)',p.id,
+    JSON.stringify({directoryName:p.name,email:person(p.id).email}));
+  day.lessons=[{id:'math',teachers:['teacher'],periods:'2-3',subject:'Math',className:'2A',venue:'Hall'},
+    {id:'art',teachers:['peer'],periods:'2',subject:'Art',className:'3B'}];
+  const absenceCalendar=indexed?Array.from({length:512},(_,i)=>({id:'old'+i,date:'2025-05-01',email:person('other').email,periods:[1]})):[];
+  writeRoster(sql,{days:{[date]:day},onDuty:{[date]:[duty.email]},absenceCalendar});
+  const call=(user,action,body)=>suite.run('roster',action,user,body && {expectedActor:user.email,expectedRole:user.role,...body});
+  const plan=withPlan ? lessons.map(item=>({...item,date,email:teacher.email,staffId:'peer',combine:item.period===2,text:'Old '+item.period})) : [];
+  const initial=call(teacher,'report',{revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:teacher.email,periods:[2,3],plan,otherReason:'Private reason',generalNote:'Old note'}});
+  const [row]=initial.rows;
+  const edit=(instructions=changed,extra={})=>({requestId:crypto.randomUUID(),revision:1,before:row,
+    absenceEntry:{id:row.id,instructions},...extra});
+  const confirm=(revision=1)=>call(admin,'save',{revision,data:{confirmRelief:{confirmed:true,date,id:row.id,staffId:'teacher',periods:[2,3]}}});
+  const mutate=fn=>{const data=readRoster(sql);fn(data.days[date],data);writeRoster(sql,data);};
+  return {call,row,edit,confirm,mutate,sql};
+}
+
+for(const indexed of [false,true]) test('preconfirmation edits retain reviewed proposals, support exact receipts and limit forwarded text · indexed '+indexed,t=>{
+  const {call,row,edit,confirm,sql}=fixture(t,true,indexed);
+  const request=edit();
+  const result=call(teacher,'report',request);
+  const [saved]=result.rows;
+  assert.deepEqual(saved,{...row,generalNote:changed.generalNote,plan:row.plan.map((p,i)=>({...p,text:lessons[i].text}))});
+  assert.equal(call(teacher,'report',request).applied,result.applied);
+  assert.throws(()=>call(teacher,'report',{...request,absenceEntry:{id:row.id,instructions:{...changed,generalNote:'different'}}}),{status:409});
+  assert.equal(call(teacher,'report-receipts',{pending:request.requestId}).matched,result.applied);
+  assert.equal(readRoster(sql).days[date].absences.length,0);
+  assert.equal(call(peer,'state').data.absenceCalendar,undefined);
+  const confirmed=confirm(result.revision);
+  const exchange=readRoster(sql).exchange;
+  assert.deepEqual(exchange.notes.map(n=>n.text),lessons.map(i=>i.text));
+  assert.equal(exchange.requests.length,0);
+  assert.deepEqual(confirmed.exchange[date].proposals.map(p=>p.outcome),['review','ready']);
+  assert.doesNotMatch(JSON.stringify(exchange),/Private for duty|Private reason|Old note/);
+  assert.equal(call(teacher,'report',request).applied,result.applied);
+  assert.throws(()=>call(teacher,'report',edit(changed,{revision:confirmed.revision,before:saved})),/Lesson cover/);
+});
+
+test('the duty officer can clear private and teaching notes independently and withdraw just one proposal',t=>{
+  const {call,row,edit}=fixture(t);
+  const command=edit({...changed,generalNote:'   ',lessons:lessons.map(l=>({...l,text:' '})),withdraw:[2]});
+  const [saved]=call(duty,'report',command).rows;
+  const {text,...retained}=row.plan[1];
+  assert.deepEqual(saved.plan,[retained]);
+  assert.equal(saved.generalNote,undefined);
+  assert.equal(saved.otherReason,row.otherReason);
+  assert.equal(saved.by,row.by);
+});
+
+test('a report without a plan can add a note, then remove it without changing periods or identity',t=>{
+  const {call,row,edit}=fixture(t,false);
+  const [updated]=call(teacher,'report',edit()).rows;
+  assert.deepEqual(updated.plan,lessons);
+  const [cleared]=call(teacher,'report',edit({...changed,generalNote:'',lessons:lessons.map(l=>({...l,text:''}))},
+    {revision:2,before:updated})).rows;
+  const {generalNote,...original}=row;
+  assert.deepEqual(cleared,original);
+});
+
+test('reject unauthorized, stale, mixed and forged instruction writes without changing the saved report',t=>{
+  const {call,row,edit,sql,mutate}=fixture(t);
+  assert.throws(()=>call(peer,'report',edit()));
+  assert.throws(()=>call(teacher,'report',edit(changed,{before:{...row,generalNote:'wrong'}})),{status:409});
+  assert.throws(()=>call(teacher,'report',edit(changed,{revision:0})),{status:409});
+  for(const patch of [{periods:[2]},{alias:peer.email},{cancel:true},{otherReason:'new'},{plan:[]}])
+    assert.throws(()=>call(teacher,'report',edit(changed,{absenceEntry:{id:row.id,instructions:changed,...patch}})));
+  for(const patch of [{staffId:'peer'},{generalNote:'x'.repeat(1001)},{withdraw:[2,2]},{withdraw:[9]},
+    {lessons:[lessons[0]]},{lessons:[lessons[0],lessons[0]]},{lessons:lessons.map(l=>({...l,text:'x'.repeat(501)}))},
+    {lessons:lessons.map(l=>({...l,staffId:'other'}))},{lessons:lessons.map(l=>({...l,lessonDetails:undefined}))}])
+    assert.throws(()=>call(teacher,'report',edit({...changed,...patch})));
+  mutate((day,data)=>{data.onDuty[date]=[];});
+  assert.throws(()=>call(duty,'report',edit()));
+  assert.deepEqual(readRoster(sql).absenceCalendar,[row]);
+});
+
+test('a changed colleague class must be reviewed and explicitly withdrawn, and former lessons cannot receive old instructions',t=>{
+  const {call,row,mutate,edit}=fixture(t);
+  mutate(day=>{day.lessons[1].className='4C';});
+  assert.throws(()=>call(teacher,'report',edit()),{status:409});
+  const [saved]=call(teacher,'report',edit({...changed,withdraw:[2]})).rows;
+  assert.deepEqual(saved.plan[0],lessons[0]);
+  assert.equal(saved.plan[1].staffId,row.plan[1].staffId);
+  mutate(day=>{day.lessons[0].venue='Library';});
+  assert.throws(()=>call(teacher,'report',edit(changed,{revision:2,before:saved})),{status:409});
+});
+
+test('an overlapping timetable absence locks the entire report even when one lesson is still open',t=>{
+  const {call,mutate,edit}=fixture(t);
+  mutate(day=>day.absences.push({id:'part',staff:'teacher',periods:'2'}));
+  assert.throws(()=>call(teacher,'report',edit()),/Lesson cover/);
+});
+
+test('a reused lesson ID needs explicit retirement and a new review before it gets any instructions',t=>{
+  const {call,row,edit,mutate,sql}=fixture(t);
+  mutate(day=>{day.lessons[0].className='3D';});
+  assert.throws(()=>call(teacher,'report',edit({...changed,withdraw:[2,3]})),{status:409});
+  const current=lessons.map(l=>({...l,lessonDetails:['Math','3D','Hall',''],text:''}));
+  assert.throws(()=>call(teacher,'report',edit({...changed,lessons:current})),{status:409});
+  assert.deepEqual(readRoster(sql).absenceCalendar,[row]);
+  const result=call(teacher,'report',edit({...changed,withdraw:[2,3],lessons:current}));
+  assert.equal(result.rows[0].plan,undefined);
+  assert.equal(result.rows[0].generalNote,changed.generalNote);
+});
+
+import { display } from '../public/suite-roster-policy.js';
+import { exchangeEvents } from '../server/roster-exchange.mjs';
+import { defaultPeriodStarts } from '../server/wa-roster.mjs';
+
+test('private instruction versions distinguish writer, absent teacher and confirmer for each lesson',t=>{
+  const {call,sql,row,edit,confirm}=fixture(t,true,true);
+  const changes={...changed,lessons:[lessons[0],{...lessons[1],text:row.plan[1].text}]};
+  const request=edit(changes);
+  const [saved]=call(duty,'report',request).rows;
+  assert.equal(call(duty,'report',request).applied,2);
+  assert.equal(saved.by,teacher.email);
+  assert.doesNotMatch(JSON.stringify(saved.plan),/@gsps|editor|Revision/);
+  const result=confirm(2);
+  const records=sql.exec('SELECT period,revision,editor,action FROM roster_instruction_versions WHERE report=? ORDER BY revision,period',row.id);
+  assert.deepEqual(records.map(r=>[r.period,r.revision,r.editor,r.action]),
+    [[2,1,teacher.email,'added'],[3,1,teacher.email,'added'],[2,2,duty.email,'revised']]);
+  const data=readRoster(sql);
+  const notes=data.exchange.notes;
+  assert.deepEqual(notes.map(n=>[n.from,n.fromName,n.source]),[2,3].map(period=>['teacher','teacher',
+    {reportId:row.id,period,instructionRevision:period===2?2:1,confirmationRevision:result.revision}]));
+  assert.doesNotMatch(JSON.stringify(notes),/@gsps|Private for duty/);
+  assert.equal(sql.exec("SELECT actor FROM suite_history WHERE module='roster' AND revision=?",notes[0].source.confirmationRevision)[0].actor,admin.email);
+  const day=data.days[date];
+  day.assignments=[{demandId:notes[0].rows[0],staffId:'other',origin:'manual'}];
+  const rows=display(day);
+  const published={...data,published:{[date]:rows},visibility:{[date]:true},
+    archive:[{id:crypto.randomUUID(),date,at:new Date().toISOString(),rows}]};
+  writeRoster(sql,published);
+  const recipient=call(person('other'),'state');
+  assert.equal(recipient.waDuties[date].periods[0].instruction,'teacher · Teach chapter 2');
+  const events=exchangeEvents(published,data,defaultPeriodStarts,Date.now());
+  assert.equal(events[0].instruction,'Teach chapter 2');
+  assert.doesNotMatch(JSON.stringify([recipient.data.published,recipient.waDuties,events]),
+    /@gsps|Private for duty|instructionRevision|confirmationRevision|reportId/);
+});
+
+test('clearing and restoring the same words appends versions without changing authors of untouched lessons',t=>{
+  const {call,sql,row,edit,confirm}=fixture(t);
+  const [cleared]=call(duty,'report',edit({...changed,lessons:lessons.map(l=>({...l,text:''}))})).rows;
+  const [restored]=call(teacher,'report',edit(changed,{revision:2,before:cleared})).rows;
+  call(duty,'report',edit({...changed,generalNote:'Private only'},{revision:3,before:restored}));
+  confirm(4);
+  const versions=sql.exec('SELECT revision,editor,action FROM roster_instruction_versions WHERE report=? AND period=2 ORDER BY revision',row.id);
+  assert.deepEqual(versions.map(r=>[r.revision,r.editor,r.action]),
+    [[1,teacher.email,'added'],[2,duty.email,'cleared'],[3,teacher.email,'added']]);
+  assert.deepEqual(readRoster(sql).exchange.notes.map(n=>n.source.instructionRevision),[3,3]);
+});
+
+test('legacy reports without author evidence remain usable and receive no guessed editor',t=>{
+  const {sql,confirm}=fixture(t);
+  sql.exec('DROP TABLE roster_instruction_versions');
+  confirm();
+  const notes=readRoster(sql).exchange.notes;
+  assert.equal(notes.length,2);
+  assert.ok(notes.every(note=>note.from==='teacher' && !Object.hasOwn(note,'source')));
+});

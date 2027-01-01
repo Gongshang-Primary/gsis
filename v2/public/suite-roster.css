@@ -683,3 +683,7 @@ dialog .asc-clash-choice input[type=radio] {
 .notify-groups h3 {background:#edf4fa;font-size:1rem;padding:10px 12px;margin:0}
 .notify-groups article>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:6px;padding:10px 12px;border-top:1px solid #dce5ed;overflow-wrap:anywhere}
 dialog button[data-group][aria-pressed=true] {background:#175b8b;border-color:#175b8b;color:white}
+.opening-preview {overflow:auto;max-height:35vh}
+.opening-preview table {width:100%;border-collapse:collapse}
+.opening-preview th,.opening-preview td {padding:.5rem;text-align:left;overflow-wrap:anywhere;border-bottom:1px solid #dce5ed}
+.opening-preview thead th {position:sticky;top:0;background:#edf4fa;color:#173c59}

@@ -35,6 +35,14 @@ async function open(page, role, suffix, selected = date) {
       },
       async save(data) { window.writes.push(data); ctx.data = data; },
     };
+    if (role === 'admin' && location.hash === '#systemHealth') {
+      ctx.rosterHealth=async()=>({slots:[],revision:7,records:4,receipts:3,bytes:5000,checked:1});
+      ctx.schedulerArchive=async(month,before)=>{
+        if (window.denied) throw Error('Access changed.');
+        if (!month) return {months:[{month:'2026-10',total:2}]};
+        return {month,rows:[{target:'2026-10-01',slot:Date.parse('2026-10-01T05:45:00+08:00'),outcome:before?'no gaps':'draft'}],next:before?null:3};
+      };
+    }
     if (role === 'admin' && location.hash === '#dailyNotify') {
       ctx.data.visibility = {[date]:true};
       const external={id:'d',name:'External D',group:'Daily ad hoc',available:'1-12',quota:'4'};
@@ -387,6 +395,49 @@ test('The full Assign Relief route selects the proposed class and leaves the dec
   await expect(page.getByRole('heading',{name:'Assign Teacher · P2'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Combine Example B for P2'})).toBeVisible();
   await expect(page).not.toHaveURL(/proposal=/);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('review a local CSV on a phone, cancel, apply only a match and download a private draft',async({page})=>{
+  await page.setViewportSize({width:375,height:740});
+  const errors=await open(page,'admin','#openingBalances');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const csv=Buffer.from('Example A,9,5,2027-01-03\nUnknown,0,2,2027-01-03');
+  const dialog=page.getByRole('dialog');
+  for (const choice of ['Cancel','Apply 1 matched only']) {
+    await click('Paste balances');
+    await page.getByLabel('Open a CSV or tab separated file').setInputFiles({name:'sample.csv',mimeType:'text/csv',buffer:csv});
+    await expect(dialog).toContainText('Unknown · No matching teacher');
+    await expect(dialog).toContainText('Blank → 9');
+    expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+    await click(choice);
+    await expect(page.getByLabel('Example A · Annual R quota')).toHaveValue(choice==='Cancel'?'':'9');
+  }
+  await expect(page.getByLabel('Example A · Weekly R left')).toHaveValue('4');
+  await click('Export opening CSV');
+  const pending=page.waitForEvent('download');
+  await click('Download CSV');
+  const file=await pending;
+  expect(file.suggestedFilename()).toBe('GSiS-opening-balances-2027-01-04.csv');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Storage opens monthly receipts on a phone and clears results if access changes',async ({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const errors=await open(page,'admin','#systemHealth');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Storage and monthly checks');
+  await click('2026-10 · 2');
+  await click('More records');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await expect(dialog).toContainText('no gaps');
+  await page.evaluate(()=>{window.denied=true;});
+  await click('2026-10 · 2');
+  await expect(dialog.getByRole('alert')).toHaveText('Access changed.');
+  await expect(dialog.getByRole('listitem')).toHaveCount(0);
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

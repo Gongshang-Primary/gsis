@@ -54,6 +54,7 @@ async function api(token, path, params, init = {}) {
       { status: res.status },
     );
   }
+  if (params.alt==='media') return res.arrayBuffer();
   return res.json();
 }
 
@@ -62,6 +63,11 @@ export async function connectDrive(clientId, email) {
     throw Error('Google Drive needs a configured school account.');
   if (hasDrive(email)) return;
   disconnectDrive();
+  credential = await requestDrive(clientId,email);
+}
+async function requestDrive(clientId,email) {
+  if (!clientId || !email?.toLowerCase().endsWith('@gsps.edu.sg'))
+    throw Error('Google Drive needs a configured school account.');
   if (!globalThis.google?.accounts?.oauth2) await prepareDrive();
   const consent = await new Promise((resolve, reject) => {
     const client = globalThis.google.accounts.oauth2.initTokenClient({
@@ -81,7 +87,7 @@ export async function connectDrive(clientId, email) {
   const profile = await api(consent.access_token, '/drive/v3/about', { fields: 'user(emailAddress)' });
   if (profile.user?.emailAddress?.toLowerCase() !== email.toLowerCase())
     throw Error('Connect the same Google account you use here.');
-  credential = {
+  return {
     token: consent.access_token,
     email: email.toLowerCase(),
     until: Date.now() + Math.max(0, (Number(consent.expires_in) || 3600) - 60) * 1000,
@@ -113,9 +119,7 @@ async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId,
     throw Error('Invalid Drive export.');
   const { token, email } = credential;
   const bytes = new TextEncoder().encode(text);
-  const checksum = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
-    b.toString(16).padStart(2, '0'),
-  ).join('');
+  const checksum = await checksumOf(bytes);
   const key = email + '|' + id + '|' + checksum + (sharedDrive ? '|' + folderId : '');
   const support = sharedDrive ? { supportsAllDrives: true } : {};
   if (pending.has(key)) return pending.get(key);
@@ -395,6 +399,57 @@ async function allocationFolder(session, id, staffGroup, managerGroup) {
   await verifyStaffReaders(session.token, id, staffGroup, managerGroup);
   if (credential !== session || !hasDrive(session.email)) throw Error('Reconnect school Drive.');
   return folder.driveId;
+}
+
+async function checksumOf(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+// A deliberate Picker read can never switch on the publication uploader.
+// Keep a newly granted credential local to this invocation.
+export async function pickOpeningCsv(ctx) {
+  const email=ctx.user.email, project=/^(\d+)-/.exec(ctx.googleClientId)?.[1];
+  if (ctx.user.role!=='admin' || !project || !ctx.googlePickerApiKey)
+    throw Error('Ask a school administrator to open the exported CSV.');
+  const existing=hasDrive(email);
+  const session=existing ? credential : await requestDrive(ctx.googleClientId,email);
+  await preparePicker();
+  const picker=globalThis.google.picker;
+  const fileId=await new Promise((resolve,reject)=>{
+    const view=new picker.DocsView(picker.ViewId.DOCS)
+      .setEnableDrives(true).setIncludeFolders(true).setSelectFolderEnabled(false).setMimeTypes('text/csv');
+    new picker.PickerBuilder()
+      .setDeveloperKey(ctx.googlePickerApiKey)
+      .setAppId(project)
+      .setOAuthToken(session.token)
+      .addView(view)
+      .setCallback(result=>{
+        if (result.action===picker.Action.PICKED) resolve(result.docs?.length===1 ? result.docs[0].id : '');
+        else if (result.action===picker.Action.CANCEL) reject(Error('File selection cancelled.'));
+      }).build().setVisible(true);
+  });
+  function check() {
+    if (session.until<=Date.now() || (existing && credential!==session) ||
+        ctx.user.email.toLowerCase()!==session.email || ctx.user.role!=='admin')
+      throw Error('Your access changed. Open the file again.');
+  }
+  check();
+  if (!driveId.test(fileId || '')) throw Error('Choose one exported CSV file.');
+  const path='/drive/v3/files/'+fileId;
+  const meta=await api(session.token,path,{supportsAllDrives:true,fields:'id,trashed,mimeType,size,sha256Checksum'});
+  if (meta.id!==fileId || meta.trashed || meta.mimeType!=='text/csv' ||
+      !(Number(meta.size)>0 && Number(meta.size)<=600000) || !meta.sha256Checksum)
+    throw Error('Choose an exported CSV up to 600 KB.');
+  check();
+  const data=await api(session.token,path,{supportsAllDrives:true,alt:'media'});
+  check();
+  if (data.byteLength!==Number(meta.size) || await checksumOf(data)!==meta.sha256Checksum)
+    throw Error('The file changed. Open it again.');
+  check();
+  try { return new TextDecoder('utf-8',{fatal:true}).decode(data); }
+  catch { throw Error('Choose a UTF 8 CSV file.'); }
 }
 
 export async function pickAllocationFolder(ctx) {

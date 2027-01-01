@@ -1,4 +1,4 @@
-import {membership,classKey} from './roster-membership.js';
+import {classNames,classKey} from './roster-membership.js';
 import {button,el} from './ui.js';
 import {moveCard,moveRecess,placeRecess,resetRecess} from './stapler-board.js';
 import {cardPit} from './roster-stapler-cards.js';
@@ -12,10 +12,10 @@ function choose(d,title,choices) {
   d.add(label);
   return select;
 }
-export function recessDialog(dialog,rows,edit,card,starts) {
+export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
   const d=dialog(card ? 'Move recess' : 'Manage recess');
   const slots=Array.from({length:17},(_,n)=>[n,'P'+n]);
-  const names=[...new Set(rows.map(r=>membership(r)[0]).filter(Boolean))].sort();
+  const names=[...new Set([...extraClasses,...rows.flatMap(classNames)])].sort();
   const available=names.filter(name=>!rows.some(r=>r.recess && classKey(r)===classKey({className:name})));
   const markers=rows.filter(r=>r.recess);
   if (card) {
@@ -58,7 +58,7 @@ export function recessDialog(dialog,rows,edit,card,starts) {
   d.show();
 }
 
-export function workspace(host,{rows,customClasses,names,view,edit,editCard,starts,grid}) {
+export function workspace(host,{compare,absences,rows,customClasses,names,view,edit,editCard,starts,grid}) {
   const board=el('section',null,'stapler-board'), panes=el('div',null,'stapler-panes');
   const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
   const pit=el('div',null,'stapler-bin');
@@ -98,6 +98,29 @@ export function workspace(host,{rows,customClasses,names,view,edit,editCard,star
   }
   if (!edit) {board.append(tools); status.hidden=true;}
   tools.append(expand);
+  const compact=window.matchMedia('(max-width: 700px)').matches;
+  let options=tools;
+  if (compact) {
+    const menu=el('details',null,'stapler-actions');
+    options=el('div',null,'toolbar');
+    menu.append(el('summary',absences?'Grid and absences':'Grid options'),options);
+    tools.append(menu);
+    if (absences) menu.open=!!absences.panel.querySelector('.ops-warning-text');
+    if (edit) options.append(el('span','Select a card, then a destination. Select Edit selected for lesson details.','hint'));
+  }
+  if (compare) {
+    const toggle=button(compare.label,()=>{
+      view.compare=!view.compare;
+      compare.draw();
+      host.querySelector('[data-compare-start]')?.focus({preventScroll:true});
+    });
+    toggle.dataset.compareStart='';
+    toggle.setAttribute('aria-pressed',String(!!view.compare));
+    options.append(toggle);
+    if (compare.original) options.append(el('span',compare.original.count ?
+      'Earlier periods shown · '+compare.original.count : 'No earlier periods replaced.','hint'));
+  }
+  if (absences) options.append(absences.panel);
   board.append(panes,pit);
   host.append(board);
   syncLayout();
@@ -114,6 +137,7 @@ export function workspace(host,{rows,customClasses,names,view,edit,editCard,star
     }
     editSelection.hidden=clear.hidden=!value;
     park.hidden=!value || value.card.pit || value.card.recess;
+    status.hidden=!edit || (compact && !value);
     status.textContent=value ? [value.card.subject,value.card.className,value.from!=null && 'P'+value.from,
       'Choose a destination. Escape cancels.'].filter(Boolean).join(' · ') :
       'Drag a card or select it and choose a cell. Double click to edit.';
@@ -207,7 +231,7 @@ export function workspace(host,{rows,customClasses,names,view,edit,editCard,star
     const pane=el('div',null,'stapler-pane');
     panes.append(pane);
     const filter=view[tab]??={tab,query:'',offset:0,top:0};
-    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,customClasses,destination,scroll(box){
+    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,original:compare?.original,absences,customClasses,destination,scroll(box){
       box.scrollLeft=view.left || 0;
       box.scrollTop=filter.top;
       box.addEventListener('scroll',()=>{

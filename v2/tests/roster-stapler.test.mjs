@@ -886,3 +886,51 @@ test('Custom classes have protected revisions, retain group membership and copy 
   assert.deepEqual(preview.previewSetup.customClasses,['4C']);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });
+
+test('Native class setup saves only with manager rights and keeps its revision history',t=>{
+  const f=fixture(t), first=f.acquire();
+  const lessons=[{...first.lessons[0],className:'4A, Band · Blue'}];
+  const classImport={customClasses:['4A','Band','Empty'],emptyClasses:['Other']};
+  const changes={...command(first),lessons,classImport};
+  const preview=f.call(officer,'validate',changes);
+  assert.deepEqual(preview.previewSetup.customClasses,classImport.customClasses);
+  assert.equal(f.call(officer).customClasses,undefined);
+  assert.throws(()=>f.call(officer,'save',{...changes,classImport:{...classImport,emptyClasses:['P4A']}}),/class/i);
+  const marker={id:'break',className:'Band',recess:true,subject:'Recess',venue:'',periods:'1',defaultPeriods:'1',teachers:[]};
+  assert.throws(()=>f.call(officer,'save',{...changes,lessons:[...lessons,marker]}),/recess/i);
+  const saved=f.call(officer,'save',changes);
+  assert.deepEqual(saved.customClasses,classImport.customClasses);
+  assert.deepEqual(saved.emptyClasses,['Other']);
+  assert.throws(()=>f.call(officer,'save',{...command(saved,first.token),lessons,
+    classImport:{...classImport,emptyClasses:[]}}),/cannot remove/);
+  const ready=f.call(officer,'confirm',command(saved,first.token));
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  assert.deepEqual(copy.emptyClasses,['Other']);
+  f.call(officer,'release',command(ready,first.token));
+  const request=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id:request.id,decision:'approve'});
+  const editor=f.acquire(author,ready.version);
+  const changed={...command(editor),lessons,classImport:{customClasses:[],emptyClasses:[]}};
+  for (const action of ['validate','save']) assert.throws(()=>f.call(author,action,changed),denied);
+  assert.equal(f.call(author,'preview',{...command(editor),targetVersion:0}).previewSetup.canRestore,false);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Validate and save a shared group suspension without losing membership or changing Roster',async t=>{
+  const {nativePlan,restorePlan}=await import('../public/roster-stapler-native.js');
+  const {suspendCards,planBulkEdit}=await import('../public/roster-stapler-cards.js');
+  const starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+  const f=fixture(t), first=f.acquire();
+  const card={...first.lessons[0],className:'4A,4B · Blue'};
+  const lessons=suspendCards([card],'class','4A,4B · Blue',1,2,'Assembly');
+  assert.equal(lessons[0].pit,true);
+  for (const className of ['4A,','4A, 4a','4A · Blue · Red']) {
+    assert.throws(()=>f.call(officer,'validate',{...command(first),lessons:[{...card,className}]}),/class membership/);
+    assert.throws(()=>planBulkEdit([card],{group:'4B',action:'update',values:{className}}),/distinct classes/);
+  }
+  const preview=f.call(officer,'validate',{...command(first),lessons});
+  const saved=f.call(officer,'save',{...command(first),lessons:preview.preview});
+  const file=nativePlan({...saved,date,starts});
+  assert.deepEqual(restorePlan(file,{...saved,date,starts}).lessons,saved.lessons);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});

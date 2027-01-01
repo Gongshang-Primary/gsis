@@ -1,8 +1,11 @@
 import {classControls} from './stapler-classes.js';
+import {weeklyLoadAdvisory} from './stapler-workload.js';
+import {absenceLayer} from './stapler-absences.js';
 import {reviewCover} from './stapler-review.js';
-import {classKey} from './roster-membership.js';
+import {classNames,membership,sharesClass,validMembership} from './roster-membership.js';
 import { interchange } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
+import {originalSlots} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
 import {planPeriods,fillEmpty} from './stapler-board.js';
 import { periodTime } from './roster-period-time.js';
@@ -53,7 +56,9 @@ function reviewOverlaps(host,lessons) {
   for (const lesson of lessons) {
     if (lesson.pit || lesson.suspended) continue;
     const numbers = periods(lesson.periods);
-    for (const [kind,value] of [['Class / TG',lesson.className],['Room',lesson.venue]]) {
+    const group=membership(lesson)[1];
+    const labels=classNames(lesson).map(name=>['Class / TG',[name,group].filter(Boolean).join(' · ')]);
+    for (const [kind,value] of [...labels,['Room',lesson.venue]]) {
       const label = value?.trim().replace(/\s+/g,' ');
       if (!label) continue;
       for (const period of numbers) {
@@ -89,6 +94,7 @@ function setupPreview(host,setup) {
   }
   if (setup.customClasses) host.append(el('p','Restored custom classes · '+
     (setup.customClasses.join(', ') || 'None'),'ops-warning'));
+  if (setup.emptyClasses?.length) host.append(el('p','Additional class rows · '+setup.emptyClasses.join(', '),'ops-warning'));
   if (setup.timesChanged) host.append(el('p',setup.starts ?
     'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+t).join(', ') :
     'Restore school period times.','ops-warning'));
@@ -115,7 +121,7 @@ function comparison(host,before,after,names,title) {
 function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   if (original?.mat) {
     const d=dialog('Suspension mat');
-    d.add(el('p',original.subject+' · P'+original.periods),el('p','Removing this marker leaves the cards in the Pit.'));
+    d.add(el('p',[original.className,original.subject,'P'+original.periods].filter(Boolean).join(' · ')),el('p','Removing this marker leaves the cards in the Pit.'));
     d.submit('Remove mat',()=>{ if (!apply(lessons.filter(row=>row!==original))) throw Error('Refresh before editing.'); });
     d.show();
     return;
@@ -143,10 +149,10 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   }
   const choices=el('datalist');
   choices.id='classes-'+crypto.randomUUID();
-  for (const value of new Set([...customClasses,...lessons.map(row=>row.className).filter(Boolean)]))
+  for (const value of new Set([...customClasses,...lessons.flatMap(classNames),...lessons.map(row=>row.className).filter(Boolean)]))
     choices.append(new Option(value,value));
   fields.className.setAttribute('list',choices.id);
-  d.add(choices);
+  d.add(choices,el('p','Separate classes with a comma. Use a middle dot before the teaching group, for example 4A, 4B · Blue.','hint'));
   fields.periods.placeholder = '1-3,6';
   const mode=el('select');
   mode.setAttribute('aria-label','Placement');
@@ -179,6 +185,7 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
   d.submit('Update draft',()=>{
     if (!selected.size) throw Error('Choose a teacher.');
     const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
+    if (!validMembership(values)) throw Error('Enter distinct classes separated by commas and at most one teaching group.');
     if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
     const template={...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
     if (original?.coverFor) {
@@ -200,7 +207,7 @@ function editLesson(dialog,lessons,names,original,apply,customClasses=[]) {
     const slots = new Set(planPeriods(values.periods));
     if (mode.value==='fill') return submit(fillEmpty(lessons,template,[...slots]));
     if (!suspended.checked) for (const row of lessons) {
-      if (row.recess && classKey(row)===classKey(values) && periods(row.periods).some(p=>slots.has(p)))
+      if (row.recess && sharesClass(row,values) && periods(row.periods).some(p=>slots.has(p)))
         throw Error('This class has recess at that time.');
       if (row === original || row.pit || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
       const clash = periods(row.periods).find(p=>slots.has(p));
@@ -221,7 +228,7 @@ function grid(host,lessons,names,view,edit,starts,board) {
   for (const item of lessons) {
     if (item.mat && item.mat!==(teacher?'teacher':'class')) continue;
     const slots = item.pit ? [] : periods(item.periods);
-    for (const key of teacher ? item.teachers : [item.className]) {
+    for (const key of teacher ? item.teachers : classNames(item)) {
       if (!groups.has(key)) groups.set(key,{key,name:teacher ? 'Unknown teacher' : key,cells:new Map()});
       const {cells} = groups.get(key);
       for (const n of slots) {
@@ -231,6 +238,9 @@ function grid(host,lessons,names,view,edit,starts,board) {
       }
     }
   }
+  const previous=board.original?.[teacher?'teacher':'class'];
+  if (!teacher && previous) for (const name of previous.keys())
+    if (!groups.has(name)) groups.set(name,{key:name,name,cells:new Map(),previousOnly:true});
   const rows = [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
   const tools = el('div',null,'toolbar'), output = el('div',null,'roster-timetable');
   const find = el('input'), label = el('span');
@@ -268,19 +278,22 @@ function grid(host,lessons,names,view,edit,starts,board) {
       line.append(el('th',row.name));
       for (let n=0; n<=last; n++) {
         const cell = line.insertCell();
-        board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
+        if (!row.previousOnly) board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
         cell.setAttribute('aria-label',row.name+' P'+n);
-        if (!row.cells.has(n)) cell.className = 'blank';
+        if (teacher) board.absences?.cell(cell,row.key,n);
+        if (!row.cells.has(n)) cell.classList.add('blank');
+        for (const text of previous?.get(row.key)?.get(n) || [])
+          cell.append(el('span','Was · '+text,'stapler-original'));
         for (const item of row.cells.get(n) || []) {
           const who = teacher ? item.className : item.teachers.map(id=>names.get(id)).join(', ');
           if (item.mat) {
             cell.style.background='#dedede';
-            const marker='Suspended · '+item.subject;
+            const marker=['Suspended',!teacher && (membership(item)[1] || classNames(item).length>1) && item.className,item.subject].filter(Boolean).join(' · ');
             cell.append(edit ? button(marker,()=>edit(item),'roster-link') : el('span',marker));
             continue;
           }
           const cover=item.coverFor?.filter((id,i)=>id!==item.teachers[i]).map(id=>names.get(id)).join(', ');
-          const labels=[item.subject,who,item.venue,cover && 'For '+cover,item.suspended && 'Suspended'].filter(Boolean);
+          const labels=[item.subject,who,!teacher && membership(item)[1],item.venue,cover && 'For '+cover,item.suspended && 'Suspended'].filter(Boolean);
           const text = labels.join(' · ');
           const card = edit ? button(text,()=>edit(item),'stapler-card') : el('span',text,'stapler-card');
           if (text) {
@@ -512,11 +525,11 @@ export function staplerDates(ui,ctx,date,openPlan) {
 export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const page = el('section'), notice = el('p'), host = el('div');
   page.dataset.staplerApp = '';
-  if (back) page.append(button('Back to dates',async()=>{
+  const returnButton=back && button('Back to dates',async()=>{
     if (busy) return;
     if (mine()) await call('release',{token});
     if (live() && !mine()) back();
-  }));
+  });
   page.append(notice,host);
   ui.tools.after(page);
   const view = {tab:'Both'};
@@ -531,6 +544,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
   let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
+  let refreshWeeklyLoad;
   let undo = [], redo = [], recovery, recoveryIssue='';
   async function loadRecovery(result) {
     if (!result.canEdit || !result.initialised) return;
@@ -546,6 +560,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
   }
   const live = ()=>active && page.isConnected && ctx.user.email === actor;
+  const absences=absenceLayer(date,host,live,input=>ctx.stapler(input),()=>call('read'));
   const mine = ()=>!!token && state?.canEdit && state.lock?.owner === actor && state.lock.expiresAt > Date.now();
   const changed = ()=>cache.has(key);
   const current = ()=>cache.get(key)?.lessons ?? state.lessons;
@@ -572,9 +587,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   function resetReview() {
     checked = restore = null;
   }
-  function put(lessons) {
+  const snapshot=()=>({lessons:current(),classImport:cache.get(key)?.classImport});
+  function put(lessons,classImport) {
     resetReview();
-    const draft={lessons,version:state.version};
+    const draft={lessons,version:state.version,classImport};
     cache.set(key,draft);
     recoveryIssue='';
     if (recovery) recovery.write(draft).catch(()=>{
@@ -586,12 +602,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     tell('Unsaved changes. Preview before saving.');
     draw();
   }
-  function edit(lessons) {
+  function edit(lessons,classImport=cache.get(key)?.classImport) {
     if (!live() || !mine() || busy) return false;
-    undo.push(current());
+    undo.push(snapshot());
     if (undo.length > 30) undo.shift();
     redo = [];
-    put(lessons);
+    put(lessons,classImport);
     return true;
   }
   function clearDraft() {
@@ -614,6 +630,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   function lostLock() {
     if (!live()) return;
     stopLock();
+    if (state) state.weeklyLoad=undefined;
     currentDialog?.close();
     tell('Editing expired. Refresh the plan and start editing again.',true);
     draw();
@@ -648,6 +665,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     }
     if (!result.canEdit || ['save','revert','confirm','configure'].includes(action)) clearDraft();
     if (result.version !== state?.version) resetReview();
+    absences.accept(result);
     state = result;
     lease();
   }
@@ -677,7 +695,18 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       }
       if (quiet) {
         if (!token || !result.canEdit || !result.lock) return lostLock();
+        if (result.canApply!==state.canApply) {
+          accept(result,action);
+          draw();
+          return;
+        }
+        absences.accept(result);
         state.lock = result.lock;
+        // Losing another day's duty can revoke access to the week while
+        // this day's lock remains valid. Leave edits and grid focus intact.
+        state.weeklyLoad=result.canApply && result.date===date && result.version===state.version
+          ? result.weeklyLoad : undefined;
+        refreshWeeklyLoad?.();
         lease();
         return;
       }
@@ -721,6 +750,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         stopLock();
         currentDialog?.close();
         state = null;
+        absences.accept(null);
         host.replaceChildren();
         if (denied) clearDraft();
         if (old && !denied) {
@@ -788,8 +818,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
 
   function draw() {
     if (!live()) return;
+    refreshWeeklyLoad=undefined;
     const tools = el('div',null,'toolbar');
-    tools.append(button('Refresh plan',()=>call('read')));
+    const refresh=button('Refresh plan',()=>call('read'));
+    if (returnButton) tools.append(returnButton);
+    tools.append(refresh);
     host.replaceChildren(tools);
     ctx.status('Shared STAPLER · '+date);
     if (!state) return;
@@ -834,43 +867,62 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         if (!state.staff.length && !state.copies?.length)
           host.append(el('p','Publish teacher names in Deploy or add staff for this date first.'));
       }
-      host.append(el('p',state.initialised ?
+      const about=el('p',state.initialised ?
         'This plan belongs to '+date+'. Later timetable changes do not affect it.' :
-        'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint'));
+        'Choose a starting point for '+date+'. Each plan has its own teachers and lessons.','hint');
+      about.classList.add('stapler-about');
+      host.append(about);
       if (conflict) {
         host.append(el('p',pending.recovered ?
           'Recovered unsaved edits from this tab. Compare version '+pending.version+' with the online plan before using them.' :
           'The online plan changed. Compare it with your unsaved edits.','ops-warning'));
         comparison(host,state.lessons,pending.lessons,names,'Online versus your draft');
-        if (pending.lessons.some(row=>row.teachers.some(id=>!names.has(id))))
+        if (pending.classImport) setupPreview(host,{...pending.classImport,canRestore:state.canApply});
+        if (pending.classImport && !state.canApply) host.append(el('p','A plan manager must review the imported class list.'));
+        else if (pending.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!names.has(id))))
           host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
         else if (mine()) tools.append(button('Use my draft',()=>ask('Use my draft',
           'Replace the local view with your draft. Check every difference before saving over version '+version+'.',
-          ()=>{ undo=[]; redo=[]; put(pending.lessons); })));
+          ()=>{ undo=[]; redo=[]; put(pending.lessons,pending.classImport); })));
       }
       if (pending) tools.append(button('Discard edits',()=>ask('Discard edits',
         'Remove the unsaved changes for '+date+' from this tab?',()=>{clearDraft();tell('');draw();})));
     }
+    const compact=window.matchMedia('(max-width: 700px)').matches;
     const editing = mine() && !conflict;
     const lessons = conflict ? state.lessons : current();
+    const classImport=conflict ? undefined : pending?.classImport;
+    const {customClasses=[],emptyClasses=[]}=classImport || state;
+    const knownClasses=[...customClasses,...emptyClasses];
     const files=el('div',null,'toolbar stapler-files');
     const starts=state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
     const placed=lessons.filter(l=>!l.pit && !l.mat);
     if (state.initialised && placed.length)
       files.append(exportButton(placed,changed() && !conflict,starts));
-    if (state.initialised) interchange(files,{date,customClasses:state.customClasses,staff:state.staff,lessons,editing,dialog,edit,starts,
+    if (state.initialised) interchange(files,{date,customClasses,emptyClasses,canConfigure:state.canApply,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
     if (state.initialised && (editing || lessons.some(l=>l.coverFor))) {
       const review=button('Review existing relief',()=>reviewCover(dialog,lessons,names,
         editing ? rows=>current()===lessons && edit(rows) : null));
       (lessons.some(l=>l.coverFor)?tools:files).append(review);
     }
-    groupActions(tools,'Files',files);
-    const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit,state.customClasses);
+    const menus=compact && state.initialised ? el('div',null,'toolbar stapler-menus') : tools;
+    if (menus!==tools) {
+      const about=host.querySelector('.stapler-about');
+      if (about) menus.append(about);
+      menus.append(refresh);
+      groupActions(tools,'Plan tools',menus);
+    }
+    groupActions(menus,'Files',files);
+    const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit,knownClasses);
     if (editing) {
       const actions = el('div',null,'toolbar');
       const step = (name,from,to)=>{
-        const control = button(name,()=>{to.push(current());put(from.pop());});
+        const control = button(name,()=>{
+          to.push(snapshot());
+          const draft=from.pop();
+          put(draft.lessons,draft.classImport);
+        });
         control.disabled = !from.length;
         return control;
       };
@@ -891,13 +943,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         });
         d.show();
       }));
-      groupActions(tools,'Plan settings',setup);
+      groupActions(menus,'Plan settings',setup);
       actions.classList.add('stapler-edits');
-      actions.append(button('Add lesson',()=>editCard()),button('Manage recess',()=>recessDialog(dialog,lessons,edit,null,starts)),button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,edit)),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,edit)),step('Undo',undo,redo),step('Redo',redo,undo));
+      actions.append(button('Add lesson',()=>editCard()),button('Manage recess',()=>recessDialog(dialog,lessons,edit,null,starts,knownClasses)),button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,edit,knownClasses)),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,edit,knownClasses)),step('Undo',undo,redo),step('Redo',redo,undo));
       if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
-          ()=>call('save',{...guarded(),lessons:checked}),'primary'));
-        else actions.append(button('Preview draft',()=>call('validate',{...guarded(),lessons}),'primary'));
+          ()=>call('save',{...guarded(),lessons:checked,classImport}),'primary'));
+        else actions.append(button('Preview draft',()=>call('validate',{...guarded(),lessons,classImport}),'primary'));
       } else if (state.canConfirm && confirmedVersion !== version) {
         actions.append(button('Confirm plan',()=>ask('Confirm plan',
           'Confirm saved version '+version+' for '+date+'? The duty team applies it separately.',
@@ -907,9 +959,15 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
           actions.append(el('span','Refresh Roster before applying this version.'));
         else actions.append(button('Apply to Roster',()=>applyPlan(names),'primary'));
       }
+      if (compact) {
+        const changes=el('div',null,'toolbar');
+        for (const control of [...actions.children].slice(0,4)) changes.append(control);
+        groupActions(actions,'Edit cards',changes);
+        actions.prepend(actions.lastElementChild);
+      }
       host.append(actions);
     }
-    const tabs = el('div',null,'subnav');
+    const tabs = el('div',null,'subnav stapler-tabs');
     const choices = ['Both','Teachers','Classes'];
     if (state.canEdit && state.initialised) choices.push('Changes','History');
     else if (state.canViewPast && state.initialised) choices.push('History');
@@ -926,6 +984,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     host.append(tabs);
     if (view.tab === 'Changes') {
       const proposed = checked || lessons;
+      if (classImport) setupPreview(host,{...classImport,canRestore:state.canApply});
       reviewOverlaps(host,proposed);
       if (changed()) comparison(host,state.lessons,proposed,names,'Changes to the saved plan');
       comparison(host,state.startLessons,proposed,names,'Changes since day start');
@@ -958,7 +1017,19 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         }
       }
     } else {
-      workspace(host,{rows:lessons,customClasses:state.customClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
+      const compare=state.initialised && state.startLessons?.length ?
+        {label:state.fromDayTimetable?'Compare day timetable':'Compare plan start',
+          original:view.compare ? originalSlots(state.startLessons,lessons,names) : null,draw} : null;
+      if (state.canApply && state.initialised) {
+        const panel=el('div');
+        host.append(panel);
+        refreshWeeklyLoad=()=>{
+          panel.replaceChildren();
+          weeklyLoadAdvisory(panel,state,lessons,view);
+        };
+        refreshWeeklyLoad();
+      }
+      workspace(host,{compare,absences:state.canApply ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,grid});
     }
   }
   const warn = event=>{
@@ -981,6 +1052,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   });
   return ()=>{
     active = false;
+    absences.accept(null);
     window.removeEventListener('beforeunload',warn);
     const old = token;
     stopLock();

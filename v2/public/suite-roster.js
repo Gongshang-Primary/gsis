@@ -28,6 +28,7 @@ import {
   hasDrive,
   prepareDrive,
   pickAllocationFolder,
+  pickOpeningCsv,
   uploadAllocationLog,
   disconnectDrive,
 } from './suite-drive.js';
@@ -1250,7 +1251,8 @@ export function mount(root, ctx) {
       }, () => copyDialog(ctx.data, day, save, admin));
     }
     if (tab === 'Statistics') return statistics(ui, ctx, date, statisticsState);
-    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null);
+    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null,
+      !offline && admin && ctx.googlePickerApiKey && ctx.googleClientId ? () => pickOpeningCsv(ctx) : null);
     const editDuty = (d) => {
       const existing = teamAt(ctx.data,d);
       if (existing && existing.to < today()) return ctx.status('Completed duty periods are kept for reference.');

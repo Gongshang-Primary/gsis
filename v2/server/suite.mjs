@@ -7,8 +7,8 @@ import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable, teacherPattern } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
-import { reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
-import { rosterHealth, importBaseline, rosterPublication } from './roster-operations.mjs';
+import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
+import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -344,6 +344,8 @@ export class Suite {
     if (app === 'roster' && action === 'arrangements' && body) return arrangementPreview(this.sql,user,body);
     if (app === 'roster' && action === 'saved-baselines' && body)
       return listBaselines(this.sql,user,body);
+    if (app === 'roster' && action === 'scheduler-archive' && body)
+      return schedulerArchive(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
     if (app === 'roster' && action === 'report-receipts' && body)
@@ -475,7 +477,8 @@ export class Suite {
         if (Object.hasOwn(body.data,'confirmRelief')) {
           const command=body.data.confirmRelief;
           const report=previous.absenceCalendar.find(r=>r.id===command.id && r.date===command.date);
-          data=prepareLessonRequests(data,report,command.staffId,profiles,preferences(this.sql).timing.periodStarts,project);
+          data=prepareLessonRequests(data,report,command.staffId,profiles,preferences(this.sql).timing.periodStarts,
+            project,Date.now(),instructionSources(this.sql,report,revision+1));
         }
         if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
           const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));

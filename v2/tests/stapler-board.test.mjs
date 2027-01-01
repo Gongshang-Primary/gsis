@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {moveCard,placeRecess,moveRecess,resetRecess,fillEmpty} from '../public/stapler-board.js';
-import {suspendCards} from '../public/roster-stapler-cards.js';
+import {planBulkEdit,suspendCards} from '../public/roster-stapler-cards.js';
 const lesson={id:'x',teachers:['a','b'],subject:'Art',className:'4A',periods:'1-3',venue:'Lab',suspended:false};
 const drop=(key,period,axis='teacher')=>({key,period,axis});
 test('Moving one period retains co teachers and splits the block',()=>{
@@ -68,4 +68,29 @@ test('Whole class planning includes explicit teaching groups while exact group e
   const moved=moveRecess(rows,rows[1],3,false);
   assert.equal(moved[0].periods,'2');
   assert.ok(resetRecess(moved)[0].pit);
+});
+
+test('bulk edit changes a group across disjoint slots without losing co teachers, relief links or venues',()=>{
+  const original={...lesson,className:'4A, Band · Blue',periods:'2-4',coverFor:['x','b']};
+  const {rows,changed,created}=planBulkEdit([original],{group:'Band',slots:[2,4],action:'update',values:{group:'Red'}});
+  assert.equal(changed,2);
+  assert.equal(created,0);
+  assert.deepEqual(rows[0],{...original,periods:'3'});
+  assert.deepEqual(rows[1],{...original,id:rows[1].id,className:'4A, Band · Red',periods:'2,4'});
+  assert.notEqual(rows[1].id,original.id);
+  assert.equal(original.className,'4A, Band · Blue');
+});
+
+test('bulk fill creates only missing periods and respects teacher and class mats, recess and existing bookings',()=>{
+  const rows=placeRecess([lesson],['4A'],5,5);
+  const first=suspendCards(rows,'class','4A',6,6,'Visit');
+  const blocked=suspendCards(first,'teacher','a',7,7,'Course');
+  const result=planBulkEdit(blocked,{teacher:'a',group:'4A',slots:[0,1,5,6,7,8],action:'update',
+    values:{subject:'Art',group:'Blue'},create:true});
+  assert.equal(result.changed,1);
+  assert.equal(result.created,2);
+  assert.deepEqual(result.rows.slice(-2).map(r=>r.periods),['0','8']);
+  assert.equal(result.rows.at(-1).className,'4A · Blue');
+  assert.equal(result.rows.filter(r=>r.mat).length,2);
+  assert.deepEqual(result.rows.find(r=>r.id==='x').periods,'2,3');
 });

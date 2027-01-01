@@ -341,3 +341,21 @@ test('Offline recovery checks the reviewed timetable parity after a skipped scho
   assert.equal(result.status,0,result.stderr);
   assert.equal(JSON.parse(result.stdout).restore.baselines,2);
 });
+
+test('recovery retains the separate instruction author audit without printing accounts or lesson text',async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    const email='first@gsps.edu.sg';
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)','t0',JSON.stringify({directoryName:'First',email}));
+    const lesson=suite.run('roster','arrangements',admin,{
+      expectedActor:admin.email,date,email,periods:[2]}).lessons[0];
+    suite.run('roster','report',admin,{expectedActor:admin.email,revision:1,requestId:crypto.randomUUID(),
+      absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text:marker}]}});
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  assert.equal(manifest.tables.roster_instruction_versions.count,1);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.rehearsalDispatchEnabled,false);
+  assert.doesNotMatch(JSON.stringify(result),/@gsps|NEVER_PRINT_THIS_RECORD/);
+});

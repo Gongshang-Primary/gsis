@@ -1,4 +1,4 @@
-import {button,el} from './ui.js';
+import {button,el,modal} from './ui.js';
 
 const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
@@ -30,6 +30,7 @@ export async function health(ui,ctx,render) {
     const {next,slots,checked,revision,receipts,records,bytes} = result;
     status.textContent = 'Checked ' + time(checked) + ' SGT · Revision ' + revision +
       (next ? ' · Next draft check ' + time(next) : ' · Waiting for a saved roster');
+    if (ctx.schedulerArchive) ui.tools.append(button('Storage and monthly checks',()=>archive(ctx)));
     if (result.target) ui.tools.append(el('p','Next roster check · ' +
       timetableStatus(result.target,result.timetable?.[result.target])));
     if (slots.some(row => row.outcome === 'no timetable') || (result.target && !result.timetable?.[result.target]?.configured))
@@ -48,4 +49,42 @@ export async function health(ui,ctx,render) {
   } catch (error) {
     if (status.isConnected) status.textContent = error.message;
   }
+}
+
+function archive(ctx) {
+  const d=modal('Storage and monthly checks',true);
+  const status=el('p','Loading earlier checks…'), months=el('div',null,'toolbar');
+  const title=el('h3'), records=el('ol');
+  status.setAttribute('role','status');
+  d.add(el('p','Scheduler checks older than 30 days are grouped by Singapore month. The full records stay in place to prevent duplicate runs. Opening a month changes no rosters, receipts or pending work.'),
+    months,title,status,records);
+  d.show();
+  async function load(month,before) {
+    d.error.textContent='';
+    months.inert=true;
+    if (!before) records.replaceChildren();
+    status.textContent='Loading…';
+    try {
+      const result=await ctx.schedulerArchive(month,before);
+      if (!status.isConnected) return;
+      if (!month) {
+        status.textContent=result.months.length?'Choose a month.':'No checks older than 30 days.';
+        for (const item of result.months)
+          months.append(button(item.month+' · '+item.total,()=>load(item.month)));
+        return;
+      }
+      title.textContent=month+' · Scheduled checks';
+      for (const row of result.rows)
+        records.append(el('li',time(row.slot)+' SGT · Roster date '+row.target+' · '+row.outcome));
+      status.textContent=records.childElementCount+' checks shown.';
+      if (result.next) status.append(' ',button('More records',()=>load(month,result.next)));
+    } catch(error) {
+      records.replaceChildren();
+      months.replaceChildren();
+      title.textContent='';
+      d.error.textContent=error.message;
+      status.replaceChildren(button('Retry',()=>load()));
+    } finally { months.inert=false; }
+  }
+  load();
 }

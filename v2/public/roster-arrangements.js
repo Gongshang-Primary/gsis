@@ -29,6 +29,18 @@ export function validChoice(data,choice) {
     (!choice.combineDetails || JSON.stringify(choice.combineDetails)===JSON.stringify(combinationDetails(colleague,choice.period)));
 }
 
+// Never attach saved text or a proposed colleague to a different lesson
+// solely because its period or timetable ID was reused.
+export function sameSavedLesson(view, item) {
+  const lesson = view.lessons.find(l => l.period === item.period && l.id === item.lessonId);
+  return !!lesson && JSON.stringify(item.lessonDetails) === JSON.stringify(lessonDetails(lesson));
+}
+
+export function canKeepArrangement(view, item) {
+  return sameSavedLesson(view, item) && (!item.staffId ||
+    ((!item.combine || !!item.combineDetails) && validChoice(view, item)));
+}
+
 export function arrangements({date,name,starts,load,selected=[],onKeep}) {
   const panel=el('dialog',null,'roster-arrange');
   const title='Arrange relief with colleagues';

@@ -230,7 +230,7 @@ test('an applied STAPLER day retains its original period for comparison', t => {
   assert.equal(publishedTimetable(sql,date).day.lessons[0].subject,'Special programme');
 });
 
-async function sparseWeeks(t) {
+async function sparseWeeks(t, monday='4A · Red') {
   const {rememberBaseline}=await import('../server/roster-baselines.mjs');
   const {sql,save,read}=school(t);
   const admin={role:'admin',email:'admin@gsps.edu.sg'};
@@ -246,7 +246,7 @@ async function sparseWeeks(t) {
     day.assignments=[];
     day.absences=[];
     day.lessons=[{...day.lessons[0],
-      className:['','4A · Red','5B · Green','6C · Blue'][weekday],
+      className:['',monday,'5B · Green','6C · Blue'][weekday],
       subject:['','Science','English','Hidden'][weekday],
       teachers:[weekday===1?'private_A':'private_B']}];
     const next=publish(state,day,weekday!==3);
@@ -294,4 +294,19 @@ test('Only administrator bulk weeks retain all imported teachers, including thos
   assert.deepEqual(pattern('teacher','Name A').days.map(day=>day.week),['odd','even']);
   const empty=pattern('teacher','Name A',admin).days.filter(day=>new Date(day.date).getUTCDay()===2);
   assert.deepEqual(empty.map(day=>day.lessons),[[],[]]);
+});
+
+test('Both member classes and the exact group find the same lesson through both weeks',async t=>{
+  const {admin,reader,pattern}=await sparseWeeks(t,'4A, Band · Blue Team');
+  for (const user of [admin,reader]) {
+    const {names}=pattern('directory',undefined,user);
+    assert.ok(names.class.includes('4A') && names.class.includes('Band'));
+    assert.ok(!names.class.includes('4A, Band'));
+    assert.ok(names.tg.includes('Blue Team') && !names.tg.includes('Band'));
+    for (const [type,name] of [['class','4A'],['class','Band'],['tg','Blue Team']]) {
+      const slots=pattern(type,name,user).days.filter(d=>d.lessons.length);
+      assert.deepEqual(slots.map(d=>d.week),['odd','even']);
+      assert.ok(slots.every(d=>d.lessons.length===1 && d.lessons[0].subject==='Science'));
+    }
+  }
 });
