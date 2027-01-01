@@ -498,3 +498,34 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Editing the last parked lesson keeps its class row and allows a new period by click',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await editor.click('Math · 4A · Room');
+    await editor.click('Send to Pit');
+    const slot=page.getByRole('cell',{name:'4A P3',exact:true});
+    await expect(slot).toBeVisible();
+    const card=page.locator('.stapler-bin [data-card]');
+    await card.click();
+    await editor.click('Edit selected');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.getByLabel('Placement')).toHaveValue('pit');
+    await dialog.getByLabel('Periods',{exact:true}).fill('');
+    await dialog.getByLabel('Subject').fill('Art');
+    await editor.accept('Update draft');
+    await expect(card).toContainText('Art');
+    await card.click();
+    await slot.click();
+    await expect(slot).toContainText('Art');
+    await expect(card).toHaveCount(0);
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

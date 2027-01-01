@@ -1,3 +1,4 @@
+import {classKey,membership} from './roster-membership.js';
 import {periods} from './suite-roster-policy.js';
 import {periodTime} from './roster-period-time.js';
 
@@ -38,23 +39,24 @@ export function moveCard(rows,card,from,teacher,target) {
     if (placed(next)) for (const row of rows) {
       if (!placed(row) || !periods(row.periods).some(n=>dest.includes(n) && (row!==card || !slots.includes(n)))) continue;
       if (shares(row,next)) throw Error('A teacher already has a lesson at that time.');
-      if (row.recess && row.className===next.className) throw Error('This class has recess at that time.');
+      if (row.recess && classKey(row)===classKey(next)) throw Error('This class has recess at that time.');
     }
     if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===target.key)) return rows;
   }
+  if (card.pit) return rows.map(r=>r===card ? {...card,...patch} : r);
   return rows.flatMap(r=>r===card ? split(r,slots,patch) : [r]);
 }
 
 export function fillEmpty(rows,template,slots) {
   const free=slots.filter(n=>!rows.some(r=>placed(r) && (shares(r,template) ||
-    (template.className && r.className===template.className)) && periods(r.periods).includes(n)));
+    (template.className && classKey(r)===classKey(template))) && periods(r.periods).includes(n)));
   if (!free.length) throw Error('No free periods match this selection.');
   return [...rows,...free.map(n=>({...template,id:uid(),periods:String(n)}))];
 }
 function clearRecessSlots(rows,markers) {
   return rows.flatMap(row=>{
     if (row.recess || !placed(row)) return [row];
-    const block=markers.find(m=>m.className===row.className);
+    const block=markers.find(m=>classKey(m)===classKey(row));
     if (!block) return [row];
     const overlap=periods(row.periods).filter(n=>periods(block.periods).includes(n));
     return overlap.length ? split(row,overlap,{pit:true}) : [row];
@@ -63,8 +65,9 @@ function clearRecessSlots(rows,markers) {
 export function placeRecess(rows,classes,from,to) {
   if (!classes.length || from>to) throw Error('Choose classes and a valid period range.');
   const span=planPeriods(from+'-'+to).join(',');
-  const markers=classes.map(className=>{
-    if (rows.some(r=>r.recess && r.className===className)) throw Error(className+' already has recess. Move it or remove it first.');
+  const selected=new Map(classes.map(className=>[classKey({className}),membership({className})[0]]));
+  const markers=[...selected.values()].map(className=>{
+    if (rows.some(r=>r.recess && classKey(r)===classKey({className}))) throw Error(className+' already has recess. Move it or remove it first.');
     return {id:uid(),recess:true,periods:span,defaultPeriods:span,className,subject:'Recess',venue:'',teachers:[],suspended:false};
   });
   return [...clearRecessSlots(rows,markers),...markers];
@@ -80,7 +83,7 @@ export function moveRecess(rows,card,target,cohort,starts) {
   const original=planPeriods(card.periods);
   const grade=level(card.className);
   const group=new Set(rows.filter(r=>r===card || (cohort && grade && r.recess &&
-    level(r.className)===grade && periods(r.periods).join()===original.join())).map(r=>r.className));
+    level(r.className)===grade && periods(r.periods).join()===original.join())).map(classKey));
   const duration=n=>{
     const [start,end]=periodTime(n,starts).map(time=>{
       const [h,m]=time.split(':').map(Number);
@@ -96,7 +99,7 @@ export function moveRecess(rows,card,target,cohort,starts) {
     if (duration(added)!==duration(removed)) throw Error('Recess needs matching period lengths.');
     const moved=new Set();
     rows=rows.flatMap(row=>{
-      if (!placed(row) || !group.has(row.className)) return [row];
+      if (!placed(row) || !group.has(classKey(row))) return [row];
       if (row.recess) return [{...row,periods:original.map((_,i)=>n+step+i).join(',')}];
       if (!periods(row.periods).includes(added)) return [row];
       const result=split(row,[added],{periods:String(removed)});

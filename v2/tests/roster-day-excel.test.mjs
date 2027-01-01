@@ -20,6 +20,39 @@ test('a complete STAPLER day has timetable and teacher sheets without other days
   assert.throws(()=>staplerSheets({date,staff,lessons:[{...lesson,date:'2027-01-05'}]}),/date/);
 });
 
+test('STAPLER exports each recess period for the class without assigning a teacher',()=>{
+  const recess={className:'4A',subject:'Recess',periods:'3,5',defaultPeriods:'4,5',
+    teachers:[],venue:'',recess:true,suspended:false};
+  const [plan,teachers,classes]=staplerSheets({date,staff,lessons:[lesson,recess,
+    {...lesson,pit:true,periods:'',subject:'Parked'},
+    {...lesson,mat:'class',suspended:true,subject:'Private reason',teachers:[]}]});
+  assert.deepEqual(plan.rows.slice(3),[3,5].map(p=>[date,p,'4A','Recess','','','Recess']));
+  assert.deepEqual(classes.rows.find(row=>row[1]==='4A'),[date,'4A','','','','Recess','','Recess']);
+  assert.doesNotMatch(JSON.stringify(teachers),/Recess/);
+  assert.doesNotMatch(JSON.stringify([plan,teachers,classes]),/Private reason|Parked/);
+  for(const invalid of [{...lesson,teachers:[]},{...recess,teachers:['one']},{...recess,subject:'Art'}])
+    assert.throws(()=>staplerSheets({date,staff,lessons:[invalid]}),/teacher|recess/i);
+});
+
+test('STAPLER keeps P0, team members, class and group, gaps and custom period boundaries',()=>{
+  const starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'35':'00'));
+  const team={...lesson,className:'4A · G1',periods:'0,2,16',teachers:['one','two']};
+  for(const times of [starts,{...starts}]) {
+    const [plan,teachers,classes]=staplerSheets({date,staff,lessons:[team],starts:times});
+    assert.deepEqual(plan.rows.map(row=>row[1]),[0,2,16]);
+    assert.deepEqual(plan.rows[0],[date,0,'4A · G1','Math','Hall','ET, Music','Active']);
+    for(const sheet of [teachers,classes]) {
+      assert.equal(sheet.headers[2],'P0 · 07:00 to 07:35');
+      assert.equal(sheet.headers[18],'P16 · 15:00 to 15:30');
+      assert.ok(sheet.rows.every(row=>row[3]===''));
+    }
+    assert.deepEqual(teachers.rows.map(row=>row[1]),['ET','Music']);
+    assert.ok(teachers.rows.every(row=>row[2].includes('4A · G1') && row[18].includes('Math')));
+    assert.equal(classes.rows[0][1],'4A · G1');
+    assert.match(classes.rows[0][2],/ET, Music/);
+  }
+});
+
 test('Relief includes unfilled, waived, combined and parallel duties and rejects mixed dates',()=>{
   const duty={period:3,subject:'Art',className:'1A',venue:'Room',absent:'Anne',note:'PRIVATE',coverStaffId:'internal'};
   const rows=[{...duty,cover:'Bina',origin:'manual',charge:0},{...duty,cover:'Cal',origin:'peer'},

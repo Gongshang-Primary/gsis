@@ -5,10 +5,11 @@ import { defaultPeriodStarts } from '../server/wa-roster.mjs';
 
 const day = '2027-01-08';
 const periodStarts = { ...defaultPeriodStarts, 1: '07:45' };
-async function open(page, tab = 'Report', initial) {
+async function open(page, tab = 'Report', initial, savedDetails = {}) {
   const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' ? 'user' : 'admin' };
   const writes = [];
   let data = initial ? apply({ absenceEntry: initial }, {}, user, periodStarts) : {};
+  if (initial) Object.assign(data.absenceCalendar[0], savedDetails);
   await page.exposeFunction('saveRoster', (change) => {
     data = apply(change, data, user, periodStarts);
     writes.push(change.absenceEntry);
@@ -113,4 +114,37 @@ test('Report card shows the full school day and wraps the same periods on phones
   await expect(selected(page)).toHaveCount(2);
   await expect(entry).toContainText('Unselected periods may be assigned for relief.');
   expect(writes).toHaveLength(0);
+});
+
+test('overlap compares relief and reason before offering a merge or claiming a duplicate', async ({page}) => {
+  const writes = await open(page, 'Report', {date:day, alias:'tan', periods:[1]},
+    {reliefRequired:false, otherReason:'Workshop'});
+  const review = () => click(page, "I'm not available during the above selected periods");
+  const merge = page.getByRole('button', {name:'Merge into existing'});
+  await tile(page,1).click();
+  await page.getByLabel('Please specify').fill('Meeting');
+  await review();
+  await expect(page.getByRole('alert')).not.toContainText('already saved');
+  await tile(page,2).click();
+  await review();
+  await expect(merge).toHaveCount(0);
+  await expect(page.getByText('Existing report · No relief required · Workshop')).toBeVisible();
+  await expect(page.getByText('New report · Relief required · Meeting')).toBeVisible();
+  await click(page, 'Edit existing');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await click(page.getByRole('dialog'), 'Cancel');
+  await click(page, 'Edit new report');
+  await page.getByLabel('Is relief required?').selectOption('No');
+  await review();
+  await expect(merge).toHaveCount(0);
+  await page.getByLabel('Please specify').fill('  Workshop ');
+  await page.getByLabel('Is relief required?').selectOption('Yes');
+  await review();
+  await expect(merge).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await page.getByLabel('Is relief required?').selectOption('No');
+  await review();
+  await merge.click();
+  await expect(page.locator('tbody')).toContainText('P1, P2');
+  expect(writes).toEqual([{date:day,alias:'tan@gsps.edu.sg',id:expect.any(String),periods:[1,2]}]);
 });

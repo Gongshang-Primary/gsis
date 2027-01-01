@@ -37,21 +37,24 @@ export function setupInbox(sql) {
   sql.exec('CREATE INDEX IF NOT EXISTS wa_replay_expiry ON wa_replay(expires)');
 }
 
+const receiptOrder = ['sent', 'failed', 'delivered', 'read'];
 // Meta can deliver a status before the send response. Reconcile on either arrival.
 export function settleReceipt(sql, receipt) {
   const row = first(sql, 'SELECT status,detail FROM wa_receipts WHERE receipt=?', receipt);
   if (!row) return;
-  sql.exec('UPDATE wa_jobs SET status=?,detail=? WHERE receipt=?', row.status, row.detail, receipt);
-  sql.exec(
-    "UPDATE wa_messages SET status=?,detail=? WHERE receipt=? AND direction='out'",
-    row.status,
-    row.detail,
-    receipt,
-  );
+  // The transient receipt expires after 90 days. Keep stronger evidence
+  // on persistent messages and jobs even if an older signal arrives later.
+  const rank = receiptOrder.indexOf(row.status);
+  if (rank < 0) return;
+  const keep = receiptOrder.slice(rank);
+  const guard = 'receipt=? AND status NOT IN (' + keep.map(() => '?').join(',') + ')';
+  const args = [row.status, row.detail, receipt, ...keep];
+  sql.exec('UPDATE wa_jobs SET status=?,detail=? WHERE ' + guard, ...args);
+  sql.exec("UPDATE wa_messages SET status=?,detail=? WHERE direction='out' AND " + guard, ...args);
 }
 
 function delivery(sql, event) {
-  const rank = ['sent', 'failed', 'delivered', 'read'].indexOf(event.status) + 1;
+  const rank = receiptOrder.indexOf(event.status) + 1;
   if (!rank) return;
   const code = event.errors?.[0]?.code;
   const detail =
@@ -332,6 +335,25 @@ function list(school, { q = '', filter = 'all', offset = 0 }) {
   };
 }
 
+function receipts(sql, phone, ids) {
+  if (!digits(phone)) throw new Problem('Invalid conversation.');
+  if (!Array.isArray(ids) || !ids.length || ids.length > 50 ||
+      !ids.every(id => Number.isSafeInteger(id) && id > 0))
+    throw new Problem('Choose up to 50 reply IDs.');
+  if (!first(sql, 'SELECT 1 FROM wa_threads WHERE phone=?', phone))
+    throw new Problem('Conversation not found.', 404);
+  const messages = [...sql.exec(
+    `SELECT id,status,detail,at FROM wa_messages WHERE phone=? AND direction='out'
+      AND id IN (${ids.map(() => '?').join(',')}) ORDER BY id`,
+    phone, ...ids,
+  )];
+  const cutoff = Date.now() - 60000;
+  return {messages:messages.map(({id,status,detail,at}) =>
+    status === 'sending' && at < cutoff
+      ? {id,status:'uncertain',detail:uncertain.detail}
+      : {id,status,detail})};
+}
+
 function history(sql, current, before = Number.MAX_SAFE_INTEGER) {
   if (!Number.isSafeInteger(before) || before <= 0) throw new Problem('Invalid history cursor.');
   const rows = [
@@ -520,10 +542,10 @@ async function media(school, user, body, send) {
 
 const version = (sql) => first(sql, 'SELECT updatedAt FROM wa_settings WHERE id=1').updatedAt;
 function priorReply(sql, key, digest) {
-  const saved = first(sql, 'SELECT digest,status,detail FROM wa_messages WHERE requestKey=?', key);
+  const saved = first(sql, 'SELECT id,digest,status,detail FROM wa_messages WHERE requestKey=?', key);
   if (!saved) return;
   if (saved.digest !== digest) throw new Problem('This request ID belongs to a different reply.', 409);
-  return { status: saved.status, detail: saved.detail };
+  return { id: saved.id, status: saved.status, detail: saved.detail };
 }
 
 async function reply(school, user, body, send, lastId) {
@@ -609,6 +631,7 @@ async function reply(school, user, body, send, lastId) {
 export async function inbox(school, user, body, send = fetch) {
   authorize(school, user, body);
   const { sql } = school;
+  if (body.operation === 'inboxReceipts') return receipts(sql, body.phone, body.ids);
   sql.exec(
     "UPDATE wa_messages SET status='uncertain',detail=? WHERE status='sending' AND at<?",
     uncertain.detail,

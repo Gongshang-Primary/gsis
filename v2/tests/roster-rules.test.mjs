@@ -103,6 +103,35 @@ test('overlap review proposes sorted union for the same record only and detects 
   assert.equal(reviewAbsence(rows,{...incoming,periods:[2]},starts).conflicts.length,0);
 });
 
+test('an overlap is the same report only for matching effective relief and trimmed reason detail',()=>{
+  for(const [original,extension] of [
+    [prior,incoming],
+    [{id:'old',date,email:staff.email,start:'07:20',end:'08:10'},
+      {date,alias:'staff',start:'08:00',end:'09:00'}],
+  ]){
+    const same=original.periods ? {...extension,periods:original.periods} :
+      {...extension,start:original.start,end:original.end};
+    for(const [saved,requested] of [
+      [{reliefRequired:false},{}], [{},{reliefRequired:false}],
+      [{otherReason:'Meeting'},{otherReason:'Workshop'}], [{otherReason:'Meeting'},{}],
+    ]){
+      const row={...original,...saved};
+      for(const input of [same,extension]){
+        const review=reviewAbsence([row],{...input,...requested},starts);
+        assert.deepEqual(review.conflicts,[row]);
+        assert.equal(review.merge,undefined);
+        assert.ok(!review.duplicate);
+      }
+    }
+    assert.ok(reviewAbsence([original],{...same,reliefRequired:true,otherReason:' '},starts).duplicate);
+    const details={reliefRequired:false,otherReason:'Workshop'};
+    const review=reviewAbsence([{...original,...details}],{...extension,...details,otherReason:' Workshop '},starts);
+    assert.equal(review.merge.id,original.id);
+    assert.equal(review.merge.reliefRequired,undefined);
+    assert.equal(review.merge.otherReason,undefined);
+  }
+});
+
 test('mismatched types, multiple records and ranges cannot silently merge',()=>{
   const many=reviewAbsence([prior,{...prior,id:'later',periods:[2]}],incoming,starts);
   assert.equal(many.conflicts.length,2);

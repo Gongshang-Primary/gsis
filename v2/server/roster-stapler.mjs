@@ -1,3 +1,4 @@
+import {classKey} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
@@ -120,7 +121,7 @@ function validated(date,staff,rows) {
       Array.isArray(r.teachers) && r.teachers.length<=staff.length && new Set(r.teachers).size===r.teachers.length,
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
-    const group=r.className.normalize('NFKC').trim().toLowerCase();
+    const group=classKey(r);
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods);
       check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
@@ -231,12 +232,13 @@ function configure(sql,plan,body) {
       check(Array.isArray(times) && times.length===17 && times.every((t,i)=>
         typeof t==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t) && (!i || t>times[i-1])) &&
         times[16]<='23:29','Enter consecutive start times from P0 through P16 in increasing order.');
+      check(times[16]>'07:00','Native recovery requires the day to end after 07:30.');
       next.starts=times;
     }
   } else {
     const name=typeof body.teacher==='string' && body.teacher.trim();
     check(name && name.length<=100 && !/[\x00-\x1f]/.test(name),'Enter a teacher name.');
-    const normal=s=>s.normalize('NFKC').toLowerCase().trim();
+    const normal=s=>s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
     const old=next.staff.find(p=>normal(p.name)===normal(name));
     check(!old || (old.guest && body.link===true),'That name is already in the plan.');
     check(old || next.staff.length<400,'The plan already has 400 teachers.');
