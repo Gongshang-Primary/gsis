@@ -1,7 +1,8 @@
 import { buildBaselines } from '../public/roster-import.js';
 import { quotaInputs } from '../public/roster-quota.js';
 import { Problem } from './classes.mjs';
-import { nextDraftAlarm } from './suite-roster-scheduler.mjs';
+import { reportIndex } from './suite-roster-storage.mjs';
+import { draftWindow, nextDraftAlarm } from './suite-roster-scheduler.mjs';
 
 function administrator(user) {
   if (user.role !== 'admin') throw new Problem('Administrator access required.', 403);
@@ -51,5 +52,15 @@ export function rosterHealth(sql,user,revision,now=Date.now()) {
     ? [...sql.exec('SELECT count(*) AS n FROM roster_report_receipts')][0].n : 0;
   const slots = tables.has('roster_slots')
     ? [...sql.exec('SELECT slot,target,outcome FROM roster_slots ORDER BY slot DESC LIMIT 40')] : [];
-  return {revision, checked:now, next:Number.isFinite(next) ? next : null, ...size, receipts, slots};
+  // Receipts describe the original run. Read today's timetable index separately
+  // so a later upload cannot rewrite an earlier missing result.
+  const dates = tables.has('suite_roster_data') ? [...reportIndex(sql).schoolDates].sort() : [];
+  const target = Number.isFinite(next) ? draftWindow(next)?.date : null;
+  const checkedDates = new Set(slots.filter(row => row.outcome === 'no timetable').map(row => row.target));
+  if (target) checkedDates.add(target);
+  const timetable = Object.fromEntries([...checkedDates].map(date => [date,{
+    configured: dates.includes(date),
+    nextSaved: dates.find(day => day > date) || null,
+  }]));
+  return {revision, checked:now, next:Number.isFinite(next) ? next : null, target, timetable, ...size, receipts, slots};
 }

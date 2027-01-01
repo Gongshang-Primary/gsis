@@ -403,6 +403,7 @@ const roster = {
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
       'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [
         'Choose Check again. Check the roster date, latest draft outcome and next check. A report receipt and a draft run are separate records.',
+        'From 4 pm Singapore time the scheduler checks the next calendar day. For example, a Friday evening check can show no active timetable for Saturday even when Monday is saved. Check the next saved date. If a lesson is missing, open Baseline Timetable and inspect Roster days. An earlier check keeps its original result after a later upload.',
         'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
         'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',
         'Review Daily Notify and the published result. Check dispatch for actual message status.'
