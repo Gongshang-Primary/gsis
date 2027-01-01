@@ -8,7 +8,7 @@ const combine = (left, right) => left.map((text,i)=>[text,right[i]].filter(Boole
 
 // Match Classic dailyTimetable, including replacement rather than a third
 // row. Only the authenticated teacher's already released data belongs here.
-export function personalDay({date,name,day,duties=[],periodTimes,starts}) {
+export function personalDay({date,name,day,duties=[],periodTimes,starts,lastPeriod}) {
   const linked = day?.date===date;
   const baseline = linked && Array.isArray(day.baseline);
   const original = new Map(), modified = new Map();
@@ -32,7 +32,8 @@ export function personalDay({date,name,day,duties=[],periodTimes,starts}) {
       modified.set(p,duty.combined || duty.charge===0 ? combine(modified.get(p) || blank(),next) : next);
     }
   }
-  const last=Math.max(16,...original.keys(),...modified.keys());
+  const end=linked && Number.isInteger(lastPeriod) && lastPeriod<40 ? lastPeriod : 16;
+  const last=Math.max(16,end,...original.keys(),...modified.keys());
   const columns=Array.from({length:last+1},(_,period)=>{
     const time=periodTimes ? periodTimes[period] : schoolInterval(starts,period);
     const [start='',end='']=(time || '').split(' to ');

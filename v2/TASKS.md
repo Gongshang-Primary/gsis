@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Original grids and released timetables · 2 January 2027 SGT
+
+Model: Codex. Hold PRs 398 and 399. [PR 398](https://github.com/Gongshang-Primary/gsis/actions/runs/53195939915) passed 1,986 service checks and 763 browser cases. The weekly venue review matched two Date labels. The exact field now passes all five focused checks. A separate V1 queue timeout still needs an independent regression result.
+
+On the original planner, review an individual break, move it through the Card Pit and undo a partial suspension. Check linked groups in both form rows. At 1366 pixels, Fit periods keeps all 17 columns visible. A saved draft and earlier confirmed or applied revisions have independent previews. A changed duty line up now retires expired approvals and their editing locks. A rejected requester can review the decision and ask again.
+
+My suspended timetable reads the signed in teacher’s released day only. New ordinary releases retain the original imported lessons privately for the comparison. Older releases remain unchanged. If the Worker rolls back, keep the newer offline recovery validator for records containing those original lessons. No Roster cutover, baseline replacement, school publication or notification send. Authenticated evidence stays open under 381A.
+
 ## SRC 280 and 281 · Laptop grids, withheld instructions and personal history · 2 January 2027 SGT
 
 Model: Codex. The previous original editor revision passed [CI](https://github.com/Gongshang-Primary/gsis/actions/runs/53193923287). Additional synthetic testing identified a Class POV scope defect. The next revision, 31d0830a, passed 1,828 local service checks including the corrected detached table fixture. Keep both candidates off traffic. In a separate Report Absence test, changing the dates or teachers could restore instructions after an explicit omission.

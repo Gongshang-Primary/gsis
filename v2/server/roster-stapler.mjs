@@ -584,6 +584,26 @@ function sponsors(sql,data,date) {
   const admins=[...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")];
   return [...new Set([...(data.onDuty?.[date] || []),...admins.map(r=>r.email)])].filter(schoolEmail);
 }
+// Run inside the duty save. Reading a date must never change a request.
+// Check both sides so adding someone back cannot reactivate an earlier grant.
+export function retireDutyRequests(sql,before,after,actor,now) {
+  const prior=before.onDuty || {}, next=after.onDuty || {};
+  const changed=new Set([...Object.keys(prior),...Object.keys(next)].filter(d=>!same(prior[d],next[d])));
+  if (!changed.size || !first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_requests'")) return;
+  const admins=new Set([...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")].map(r=>r.email));
+  const active=(day,email)=>admins.has(email) || next[day]?.includes(email);
+  const rows=[...sql.exec("SELECT id,day,sponsor FROM stapler_requests WHERE status IN ('approved','pending')")];
+  for (const {id,day,sponsor} of rows) {
+    if (!changed.has(day) || admins.has(sponsor)) continue;
+    if (prior[day]?.includes(sponsor) && next[day]?.includes(sponsor)) continue;
+    sql.exec("UPDATE stapler_requests SET status='expired',decidedBy=?,decidedAt=? WHERE id=?",actor,now,id);
+  }
+  for (const {day,owner} of [...sql.exec('SELECT day,owner FROM stapler_locks')]) {
+    if (!changed.has(day) || active(day,owner)) continue;
+    if (!first(sql,"SELECT 1 FROM stapler_requests WHERE day=? AND email=? AND status='approved'",day,owner))
+      sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',day,owner);
+  }
+}
 function access(sql,user,date,data,now) {
   const {email,role}=user, manager=manages(user,data,date);
   const options=sponsors(sql,data,date);
@@ -643,8 +663,15 @@ function planningDates(sql,user,now) {
     .map(row=>row.email));
   const requesters=new Map(), pending=new Map(), requests=new Set();
   for (const r of sql.exec(`SELECT day,email,sponsor,status FROM stapler_requests
-    WHERE day>=? AND status IN ('pending','approved') AND (email=? OR sponsor=? OR ?=1)
+    WHERE day>=? AND (email=? OR (status IN ('pending','approved') AND (sponsor=? OR ?=1)))
     ORDER BY created DESC,rowid DESC`,today,user.email,user.email,Number(user.role==='admin'))) {
+    if (['rejected','revoked','expired'].includes(r.status)) {
+      if (r.email===user.email && !manages(user,data,r.day) && !requesters.has(r.day)) {
+        requesters.set(r.day,r.status);
+        requests.add(r.day);
+      }
+      continue;
+    }
     if (!schoolEmail(r.sponsor) || !(admins.has(r.sponsor) || data.onDuty[r.day]?.includes(r.sponsor))) continue;
     if (r.email===user.email) {
       if (!requesters.has(r.day)) requesters.set(r.day,r.status);
@@ -711,6 +738,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   const {date,action}=body || {};
   checkUser(user,date);
   setup(sql);
+  if (body.snapshot!==undefined) check(['read','absences'].includes(action) &&
+    ['confirmed','applied'].includes(body.snapshot),'Choose a saved timetable to preview.');
   if (action==='dates') return planningDates(sql,user,now);
   const data=noticeRoster(sql,date,date);
   if (['deletePlan','movePlan','restorePlan','resetPlan','reviewReset','recoverPlan'].includes(action))
@@ -742,6 +771,13 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   output.schoolPeriodStarts=reviewedClock(sql,body.reviewedStarts);
   let state=current(sql,date);
+  if (body.snapshot) {
+    const selected=body.snapshot==='confirmed' ? state.confirmedVersion : state.appliedVersion;
+    check(selected && body.version===selected,'This revision changed. Refresh suspension dates.',409);
+    output.savedVersion=state.version;
+    state={...state,version:selected};
+    output.canEdit=output.canConfirm=false;
+  }
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
   let proposedSetup;
@@ -892,7 +928,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     }
     lock=held(sql,date,now);
   }
-  if (initial && rights.canEdit && lock?.owner===user.email) {
+  if (initial && output.canEdit && lock?.owner===user.email) {
     try {
       const labels=published()?.lessonCatalogue();
       if (labels && (labels.subjects.length || labels.venues.length)) output.lessonCatalogue=labels;
@@ -937,7 +973,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         // A damaged publication cannot invalidate an already saved edit.
         staffBlock='Staff verification is unavailable. Refresh before applying.';
       }
-      if (lock?.owner===user.email) {
+      if (output.canEdit && lock?.owner===user.email) {
         try { output.staffChoices=staffChoices(published(),plan); }
         catch { /* Keep planning guests available without exposing a partial list. */ }
       }

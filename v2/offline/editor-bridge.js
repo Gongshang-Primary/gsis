@@ -24,7 +24,12 @@ function drawLease(s) {
   holder.querySelector('[data-refresh-lock]').onclick=()=>transact(s,'read');
   const manage=holder.querySelector('[data-manage]');
   if(s.data.preview) {
-    holder.firstChild.textContent='Preview of the saved plan. No editing lock taken. Local changes are excluded.';
+    const {staplerRevision,savedVersion,confirmedVersion,published}=s.data;
+    const status=staplerRevision===published?.revision ? 'Applied' :
+      staplerRevision===confirmedVersion ? 'Confirmed' : 'Saved';
+    holder.firstChild.textContent=status+' revision '+staplerRevision+
+      (savedVersion!==staplerRevision?' · Latest saved revision '+savedVersion:'')+
+      '. No editing lock taken. Local changes are excluded.';
     manage.textContent='Close preview';
   }
   manage.onclick=()=>leavePlanner(s,'manage');
@@ -56,6 +61,55 @@ function blockAccess(message) {
   updateConfirm(s);
   tell(s,message,true);
 }
+function breakHtml(s,card,parked) {
+  const name=className(s,card.classId);
+  const label=parked ? name+' · Recess' : 'Recess';
+  const content='<strong>'+esc(label)+'</strong><small>'+esc(card.venue)+'</small>';
+  if(!s.data.canEdit) return '<div class="individual-break">'+content+'</div>';
+  return '<button type="button" class="individual-break" draggable="true" data-individual-break="'+esc(card.id)+
+    '" aria-label="'+esc((parked?'Place':'Move')+' recess for '+name)+'">'+content+'</button>';
+}
+function addMarkers(s,type,cells,put) {
+  const {mats,breaks}=s.ctx.controls.markers(s.plan);
+  const labels=new Map();
+  for(const mat of mats) {
+    if(mat.target!==type) continue;
+    const reason=[mat.group,mat.reason].filter(Boolean).join(' · ');
+    for(const id of mat.targetIds) for(const p of mat.periods) put(cells,id+'|'+p,{reason});
+  }
+  if(type==='class') for(const card of breaks) {
+    if(card.pit) continue;
+    for(const p of card.periods) labels.set(card.classId+'|'+p,p===card.periods[0] ?
+      breakHtml(s,card,false) : '<div class="planner-recess-continuation">Recess continues</div>');
+  }
+  return labels;
+}
+function extraPit(s,q) {
+  return s.ctx.controls.markers(s.plan).breaks.filter(card=>card.pit &&
+    [className(s,card.classId),'Recess',card.venue].join(' ').toLowerCase().includes(q))
+    .map(card=>breakHtml(s,card,true)).join('');
+}
+function dropBreak(s,card,target) {
+  const {target:type,row,period}=target.dataset;
+  if(type!=='pit' && (type!=='class'||row!==card.classId)) {
+    tell(s,'Move an individual break within its own class row or to the Card Pit.',true);
+    return;
+  }
+  manageMarkers(s,'drop',card.id,{type,period:Number(period)});
+}
+function manageMarkers(s,action,id,target) {
+  if(!editable(s)) return;
+  const original=s.plan;
+  try {
+    return s.ctx.controls.manage(original,action,id,next=>{
+      if(!editable(s)||s.plan!==original) return false;
+      s.selected=null;
+      mark(s,next,true);
+      tell(s,'Local draft updated. Review the grids and Card Pit before saving.');
+      return true;
+    },target);
+  } catch(error) { tell(s,error.message,true); }
+}
 function install(s,data) {
   s.data=data;
   s.plan=data.plan;
@@ -73,10 +127,34 @@ function install(s,data) {
   acceptAbsences(s,data);
   Object.assign(s.data,s.ctx.compare(s.plan));
   renderWorkspace(s);
+  if(data.canEdit) {
+    const actions=s.ctx.container.querySelector('[data-reset-recess]').parentNode;
+    for(const [label,action] of [['Manage recess','recess'],['Manage suspensions','mats']]) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=label;
+      button.dataset.manageMarker=action;
+      button.onclick=()=>manageMarkers(s,action);
+      actions.insertBefore(button,actions.querySelector('[data-pit-selected]'));
+    }
+  }
   if(data.preview) {
     s.ctx.container.querySelectorAll('[data-plan-date],[data-recess-mode]').forEach(el=>el.disabled=true);
   }
   const workspace=s.ctx.container.querySelector('.planner-workspace');
+  if(s.plan.periods.length<=17) {
+    const toggle=document.createElement('button');
+    toggle.type='button';
+    toggle.dataset.fitPeriods='';
+    toggle.textContent='Fit periods';
+    const update=()=>{
+      workspace.classList.toggle('fit-periods',!!s.fitPeriods);
+      toggle.setAttribute('aria-pressed',String(!!s.fitPeriods));
+    };
+    toggle.onclick=()=>{ s.fitPeriods=!s.fitPeriods; update(); };
+    s.ctx.container.querySelector('.planner-pills').prepend(toggle);
+    update();
+  }
   const checks=document.createElement('div');
   checks.className='planner-checks';
   workspace.before(checks);

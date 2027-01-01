@@ -1,3 +1,4 @@
+import {personalTimetable} from './roster-personal-timetable.js';
 import {revisionBrowser,revisionTeachers} from './stapler-revision.js';
 import {teacherImpact} from './stapler-impact.js';
 import {reviewMerge} from './stapler-merge.js';
@@ -500,7 +501,17 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const blank=button('Create blank standalone plan',()=>choose('blank'));
   const seek=button('Seek SMC sponsor',()=>choose('sponsor'),'primary');
   const guidance=el('span',null,'hint');
-  controls.append(label,add,blank,seek,guidance);
+  controls.append(label,add,blank,seek);
+  let personal;
+  if (ctx.teacherPattern) controls.append(button('My suspended timetable',()=>{
+    if (!live() || !input.reportValidity()) return;
+    const d=personal=modal('My suspended timetable',true);
+    const host=el('div');
+    d.add(host,el('p','This shows your published timetable only. Changes in the planner stay private until released.','hint'));
+    d.show();
+    personalTimetable(host,ctx,input.value,undefined,true);
+  }));
+  controls.append(guidance);
   page.append(header,el('p','Preview STAPLER shows the saved grids without locking the plan. Choose Open STAPLER to edit. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
     controls,el('h3','Suspension dates'),notice,list);
   ui.tools.after(page);
@@ -516,14 +527,14 @@ export function staplerDates(ui,ctx,date,openPlan) {
     recoverPlan:['Restore revision','Back up the current draft and restore the previewed revision.'],
   };
   let viewer,opening=false;
-  async function preview(day) {
+  async function preview(day,snapshot,version) {
     if (!live() || opening || viewer) return;
     opening=true;
     const close=()=>{viewer?.close();viewer=null;};
     try {
       const {previewPlan}=await import('./classic-preview.js');
       if (!live()) return;
-      viewer=previewPlan({page,ctx,day,live,close,fail:message=>{notice.textContent=message;}});
+      viewer=previewPlan({page,ctx,day,live,close,snapshot,version,fail:message=>{notice.textContent=message;}});
       await viewer.render();
     } catch(error) {
       close();
@@ -624,27 +635,35 @@ export function staplerDates(ui,ctx,date,openPlan) {
       }
       const body=dates.length && table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
       for (const row of dates) {
-        const tr=body.insertRow(), past=row.date<today, pending=row.requestStatus==='pending';
+        const tr=body.insertRow(), past=row.date<today;
+        const decision={pending:'Access requested',rejected:'Request rejected',revoked:'Access revoked',expired:'Access expired'}[row.requestStatus];
+        const requestOnly=!!decision && !row.canApply;
         const day=el('time',format.format(new Date(row.date)));
         day.dateTime=row.date;
         const cell=tr.insertCell();
         cell.append(day);
         if (row.name) cell.append(el('br'),el('strong',row.name));
-        tr.insertCell().textContent=pending ? '—' : row.version ? 'Revision '+row.version :
+        tr.insertCell().textContent=requestOnly ? '—' : row.version ? 'Revision '+row.version :
           row.initialised ? 'Started' : row.operational ? 'Suspended lessons' : 'No saved plan';
         const confirmation=[];
         if (row.confirmedVersion) confirmation.push('Confirmed · revision '+row.confirmedVersion);
         if (row.appliedVersion) confirmation.push('Applied · revision '+row.appliedVersion);
-        tr.insertCell().textContent=pending ? '—' : confirmation.join(' · ') || 'Not confirmed';
-        const access=past ? 'Past date' : pending ? 'Access requested' : row.canEdit ? 'Planning available' : 'View only';
+        tr.insertCell().textContent=requestOnly ? '—' : confirmation.join(' · ') || 'Not confirmed';
+        const access=past ? 'Past date' : requestOnly ? decision : row.canEdit ? 'Planning available' : 'View only';
         tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
-        tr.insertCell().textContent=pending ? '—' : row.editing ? 'In use' : 'Available';
+        tr.insertCell().textContent=requestOnly ? '—' : row.editing ? 'In use' : 'Available';
         const actions=tr.insertCell();
-        if (!pending && row.initialised) {
+        if (!requestOnly && row.initialised) {
           actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'),
             button('Preview STAPLER',()=>preview(row.date)));
+          if (row.confirmedVersion && row.confirmedVersion!==row.version)
+            actions.append(button('Preview confirmed revision '+row.confirmedVersion,
+              ()=>preview(row.date,'confirmed',row.confirmedVersion)));
+          if (row.appliedVersion && row.appliedVersion!==row.version && row.appliedVersion!==row.confirmedVersion)
+            actions.append(button('Preview applied revision '+row.appliedVersion,
+              ()=>preview(row.date,'applied',row.appliedVersion)));
         }
-        actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
+        actions.append(button(requestOnly ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
         if (row.editing && ctx.user.role==='admin')
           actions.append(button('Release abandoned lock',()=>reviewLock(row)));
         if (row.canApply && row.initialised && !row.editing && !past) {
@@ -668,7 +687,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   }
   ctx.status('Shared STAPLER · Suspension dates');
   load();
-  return ()=>{active=false;clearTimeout(freshness);viewer?.close();};
+  return ()=>{active=false;clearTimeout(freshness);viewer?.close();personal?.close();};
 }
 
 export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {

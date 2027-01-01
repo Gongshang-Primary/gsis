@@ -1,5 +1,5 @@
 import { setupPersonalLinks, verifiedContacts } from './roster-duty-accounts.mjs';
-import { sourceWeeks } from './roster-baselines.mjs';
+import { importedLessonsByTeacher, sourceWeeks } from './roster-baselines.mjs';
 import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
@@ -83,7 +83,11 @@ function personalLinks(sql, publication, day, aliases, baseline, prior) {
     }
   } else {
     const people = new Map(day.staff.map(p => [p.id,p]));
-    for (const [email,staff] of verifiedContacts(sql)) {
+    const accounts=verifiedContacts(sql);
+    // Keep the exact imported date private to the verified account. An
+    // absent lesson on that date is distinct from a missing teacher link.
+    const source=!day.staplerDate && accounts.size ? importedLessonsByTeacher(sql,day.date) : undefined;
+    for (const [email,staff] of accounts) {
       const person = people.get(staff);
       if (!staff || !person) continue;
       // This is the saved opening for the published date. It may have
@@ -92,6 +96,7 @@ function personalLinks(sql, publication, day, aliases, baseline, prior) {
         person.quota !== '' && person.quota != null;
       links.push([publication,staff,email,JSON.stringify({
         ...(opening && {openingR:Number(person.quota)}),
+        ...(source && {usual:person.baseline===false || person.group==='Daily ad hoc' ? null : source.get(staff) ?? null}),
         alias:aliases.get(staff), baseline:baseline.get(staff), absent:[...(absent.get(staff) || [])],
       })]);
     }
@@ -118,17 +123,25 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const [saved] = sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
     publication,staff,user.email);
   if (!saved) return empty;
-  const {alias, baseline, absent} = JSON.parse(saved.detail);
+  const {alias, baseline, absent, usual} = JSON.parse(saved.detail);
   const own = (source, id) => !id ? [] : source.lessons.filter(l => l.teachers.includes(id))
     .map(({className,subject,venue,periods,suspended,groupOnly}) => ({
       className,subject,venue,periods,suspended,...(groupOnly ? {groupOnly:true} : {}),
     }));
   const lessons=own(day,alias);
-  // As in the weekly staff view, a regular frozen day precedes any
-  // published absence or cover. A STAPLER day needs its own original.
-  const regular=comparison && !day.staplerDate;
-  return {publication, day:{date,absent,lessons,
-    ...(day.baseline ? {baseline:own(day.baseline,baseline)} : regular ? {baseline:lessons} : {})}};
+  // Older releases and days without an import keep their published lessons
+  // before absence and cover. Never reconstruct them from a newer import.
+  const original=day.baseline ? own(day.baseline,baseline) :
+    comparison && !day.staplerDate ? (usual===undefined ? lessons : usual) : undefined;
+  // Keep the full released day even for teachers with no afternoon lessons.
+  // Only the final column number crosses the personal projection boundary.
+  let lastPeriod=16;
+  if (comparison) for (const grid of [day,day.baseline]) {
+    for (const lesson of grid?.lessons || [])
+      lastPeriod=Math.max(lastPeriod,periods(lesson.periods).at(-1) ?? 0);
+  }
+  return {publication,...(comparison && {lastPeriod}),...(comparison && day.staplerDate===date && {suspendedTimetable:true}),
+    day:{date,absent,lessons,...(Array.isArray(original) ? {baseline:original} : {})}};
 }
 
 function personalTimetable(sql,user,date,name) {
@@ -143,13 +156,13 @@ export function dailyTimetable(sql,user,date,name,revision) {
   checkOwn(user,name);
   const staff=verifiedContacts(sql).get(user.email);
   const displayName=staff && contacts(sql).find(row=>row.id===staff)?.name;
-  const {publication,day}=linkedDay(sql,user,date,staff,true);
+  const {publication,day,lastPeriod,suspendedTimetable}=linkedDay(sql,user,date,staff,true);
   const duties=day ? publicationSnapshot(sql,date,publication).rows
     .filter(row=>row.coverStaffId===staff) : [];
   const periodTimes=publication && publishedTimes(sql,publication);
   const starts=periodTimes ? undefined : preferences(sql).timing.periodStarts;
-  return {revision,...(publication && {publication}),
-    daily:personalDay({date,name:displayName,day,duties,periodTimes,starts})};
+  return {revision,...(publication && {publication}),...(suspendedTimetable && {suspendedTimetable}),
+    daily:personalDay({date,name:displayName,day,duties,periodTimes,starts,lastPeriod})};
 }
 
 // Called after publication validation, inside the publication transaction.

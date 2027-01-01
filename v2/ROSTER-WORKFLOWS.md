@@ -122,3 +122,10 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 2. Change the end date, add another teacher or shorten the range. Review again. The omission stays selected. The old general note clears and the form explains why. A valid colleague arrangement remains independent of omitted text.
 3. Narrow the start date. Review the remaining teacher and day. Only matching lessons can recover instructions and proposals. The current preview must still allow the proposed colleague. A new recipient does not inherit the old note.
 4. Open My Relief Duties. Check Updates to acknowledge and My published duty history. Review the original hours and exact receipt for an issued duty. Earlier publications do not replace the current one. A publication, an acknowledgement and a delivered message are separate records.
+
+## Checking the original STAPLER grids and Today
+
+1. Open Suspension dates. Use Preview STAPLER for the latest saved revision. When a newer draft exists, preview the earlier confirmed revision separately. Check the revision labels. Refreshing a preview must never start editing.
+2. In a synthetic editable date, use Manage recess to add a break for an extra class. Drag it on its row or into Card Pit. Select the break to choose a time or return it to the grid. Reset recesses includes parked breaks. Review displaced cards before proceeding.
+3. In Manage suspensions, choose a linked group. Check its reason and periods on every affected class. Removing a marker leaves the cards in the Pit. Undo restores the marker. Fit periods changes the laptop layout only.
+4. As a teacher, choose My suspended timetable for a published date. Check the two aligned rows and the final period. On My Relief Duties, Today still means the current day in Singapore. Without a verified publication, an empty row cannot establish availability.

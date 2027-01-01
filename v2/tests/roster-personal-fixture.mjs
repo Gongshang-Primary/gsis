@@ -25,7 +25,7 @@ export function personalFixture() {
   contact('EmptyPrivate003','empty@gsps.edu.sg','Sam Lee');
   const read=(date=monday,who=user,extra={})=>suite.run('roster','timetable',who,{
     expectedActor:who.email,expectedRole:who.role,type:'mine',weekly:true,daily:true,date,...extra});
-  function publish({visible=true,stapler=false,original=true,clock=true}={}) {
+  function publish({visible=true,stapler=false,original=true,clock=true,extended=false}={}) {
     const day=emptyDay(monday);
     day.staff=['ReaderPrivate001','OtherPrivate002','EmptyPrivate003'].map(id=>({
       id,name:'Private source '+id,group:'EO',quota:'5',available:'0-16',
@@ -33,7 +33,7 @@ export function personalFixture() {
     day.lessons=[
       {id:'a',teachers:['ReaderPrivate001'],subject:'Math',className:'4A',venue:'Library',periods:'0-1'},
       {id:'x',teachers:['OtherPrivate002'],subject:'Relief Art',className:'4B',venue:'Studio',periods:'3'},
-      {id:'y',teachers:['OtherPrivate002'],subject:'Never visible',className:'4C',periods:'5'},
+      {id:'y',teachers:['OtherPrivate002'],subject:'Never visible',className:'4C',periods:extended?'18':'5'},
     ];
     if (stapler) {
       if (original) {

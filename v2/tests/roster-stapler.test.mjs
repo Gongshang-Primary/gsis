@@ -1774,3 +1774,31 @@ test('Only reviewed setup can introduce form levels and it cannot replace or rel
   assert.throws(()=>f.call(author,'save',{...command(editor),lessons:saved.lessons,classImport}),denied);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });
+
+test('A confirmed or applied preview reads exactly its own cards and cannot switch to a later draft',t=>{
+  const f=fixture(t), cmd=confirm(f);
+  f.activate(officer,cmd);
+  const open=f.acquire(officer,2,2);
+  const next=f.call(officer,'save',{...command(open),lessons:[{...open.lessons[0],venue:'Other room'}]},now,2);
+  assert.equal(next.version,3);
+  const preview={snapshot:'confirmed',version:2};
+  const result=f.call(admin,'read',preview,now,2);
+  assert.equal(result.version,2);
+  assert.equal(result.savedVersion,3);
+  assert.equal(result.lessons[0].venue,'Room B');
+  assert.equal(result.canEdit,false);
+  assert.equal(result.canConfirm,false);
+  assert.equal(result.token,undefined);
+  assert.equal(f.call(author,'read',preview).initialised,false);
+  assert.throws(()=>f.call(admin,'read',{...preview,version:3}),conflict);
+  assert.throws(()=>f.call(admin,'read',{...preview,snapshot:'draft'}));
+  assert.throws(()=>f.call(officer,'acquire',preview));
+  const updated=f.call(officer,'confirm',command(next,open.token),now,2);
+  assert.equal(updated.version,4);
+  assert.throws(()=>f.call(admin,'read',preview),conflict);
+  const applied=f.call(admin,'read',{snapshot:'applied',version:2},now,2);
+  assert.equal(applied.lessons[0].venue,'Room B');
+  assert.equal(applied.savedVersion,4);
+  assert.equal(applied.confirmedVersion,4);
+  assert.equal(f.call(admin).lessons[0].venue,'Other room');
+});

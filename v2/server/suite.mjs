@@ -4,7 +4,7 @@ import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
-import { stapler, applyStapler, guardStapler } from './roster-stapler.mjs';
+import { stapler, applyStapler, guardStapler, retireDutyRequests } from './roster-stapler.mjs';
 import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
@@ -574,6 +574,8 @@ export class Suite {
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data,
           Object.hasOwn(body.data,'importBaseline') || Object.hasOwn(body.data,'reuseBaseline'));
+        if (Object.hasOwn(body.data,'onDuty') || Object.hasOwn(body.data,'dutyPeriod'))
+          retireDutyRequests(this.sql,previous,data,email,Date.now());
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
         openingAction=recordOpening(this.sql,previous,data,user,revision+1,body,opening);
         recordAbsenceAccounts(this.sql,previous,data,profiles);

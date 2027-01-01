@@ -1,4 +1,5 @@
 import {toClassic,fromClassic,importClassic} from './classic-plan.js';
+import {markerControls} from './classic-marker-controls.js';
 import {classicAbsences} from './classic-absences.js';
 import {classicWorkload} from './classic-workload.js';
 import {classicComparison} from './classic-comparison.js';
@@ -29,7 +30,7 @@ export function editor(options) {
   dialog.append(frame);
   options.page.append(dialog);
   dialog.showModal();
-  let files,review,ui,model,unconverted='',snapshot;
+  let files,review,ui,model,controls,unconverted='',snapshot;
   const active=()=>dialog.open && dialog.isConnected && options.live();
   const data=()=>active() ? options.read() : null;
   const ready=()=>{
@@ -44,6 +45,7 @@ export function editor(options) {
     unconverted='';
     return {plan,preview:!!options.preview,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
       canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
+      savedVersion:state.savedVersion ?? state.version,confirmedVersion:state.confirmedVersion,
       staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
       published:state.appliedVersion ? {revision:state.appliedVersion} : null,
       ...classicAbsences(state,plan)};
@@ -78,6 +80,7 @@ export function editor(options) {
     if(canLeave()) options.leave(where,date);
   }
   function close() {
+    controls?.close();
     review?.close();
     files?.close();
     ui?.unmount();
@@ -99,7 +102,8 @@ export function editor(options) {
     if(!ui || !model) throw Error('STAPLER did not load. Refresh before retrying.');
     files=classicFiles({data,model,canMapTeachers:options.admin,week:options.week});
     const container=doc.querySelector('main');
-    ui.render({container,files,checkWorkload,checkEdit,draft,leave,status:()=>{},
+    controls=markerControls(ready,model);
+    ui.render({container,files,controls,checkWorkload,checkEdit,draft,leave,status:()=>{},
       relief(plan,replace) {
         const state=ready();
         const {lessons,setup}=fromClassic(plan,state,model);
@@ -135,5 +139,5 @@ export function editor(options) {
     frame.focus();
   }
   return {render,close,canLeave,refreshWorkload:()=>ui?.refreshWorkload(),
-    warn:message=>ui?.recoveryWarning(message),block:message=>ui?.blockAccess(message)};
+    warn:message=>ui?.recoveryWarning(message),block:message=>{controls?.close();ui?.blockAccess(message);}};
 }

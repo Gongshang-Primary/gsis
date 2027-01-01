@@ -15,7 +15,7 @@ function choose(d,title,choices) {
   d.add(label);
   return select;
 }
-function changeRecess(dialog,rows,next,edit,teachers,level=false,starts,ends) {
+export function changeRecess(dialog,rows,next,edit,teachers,level=false,starts,ends) {
   if (next===rows) return;
   const parked=new Set(rows.filter(row=>row.pit).map(row=>row.id));
   const displaced=next.filter(row=>row.pit && !row.recess && !parked.has(row.id));
@@ -74,8 +74,12 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends,t
     d.add(el('p',card.pit ?
       'This break is in the Card Pit. Placing it sends overlapping lessons to the Card Pit.' :
       'Lessons move into the vacated periods with all their teachers and classes. A level move sends teacher conflicts and lessons shared with classes outside this break to the Card Pit.'));
-    if (!card.pit) d.add(button('Send recess to Pit',()=>{if (edit(parkRecess(rows,card))) d.close();}));
-    d.add(button('Remove recess',()=>{if (edit(rows.filter(r=>r!==card))) d.close();}));
+    function apply(next) {
+      try { if (edit(next())) d.close(); }
+      catch (error) { d.error.textContent=error.message; }
+    }
+    if (!card.pit) d.add(button('Send recess to Pit',()=>apply(()=>parkRecess(rows,card))));
+    d.add(button('Remove recess',()=>apply(()=>rows.filter(r=>r!==card))));
     d.submit(title,()=>changeRecess(dialog,rows,
       moveRecess(rows,card,Number(at.value),mode?.value==='level',starts,ends,cohorts),edit,teachers,mode?.value==='level',starts,ends));
   } else {

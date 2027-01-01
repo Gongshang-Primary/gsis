@@ -46,6 +46,38 @@ function workspace(source,bridge) {
   replace('(s.plan.baseline?.tiles||[]).map(t=>t.teacherId)','(s.plan.baseline?.teachers||[]).map(t=>t.staffId)');
   replace('const ghosts=tiles.filter(t=>!model().sameCell(',
     'const ghosts=tiles.filter(t=>t.changedMembership||!model().sameCell(');
+  // Add V2 markers at their exact periods, including nonadjacent slots.
+  replace("const head='<tr><th class=\"planner-name\"",
+    "const individual=addMarkers(s,type,matCells,put);const head='<tr><th class=\"planner-name\"");
+  replace("+old.map(t=>tileHtml(s,t,true))", "+(individual.get(key)||'')+old.map(t=>tileHtml(s,t,true))");
+  replace("pit.map(t=>tileHtml(s,t)).join('')||", "pit.map(t=>tileHtml(s,t)).join('')+extraPit(s,q)||");
+  replace("s.plan.tiles.filter(t=>t.location==='pit').length+' in Pit'",
+    "(s.plan.tiles.filter(t=>t.location==='pit').length+s.ctx.controls.markers(s.plan).breaks.filter(b=>b.pit).length)+' in Pit'");
+  replace("root.onclick=e=>{const remove=e.target.closest('[data-remove-relief]');",
+    "root.onclick=e=>{const marker=e.target.closest('[data-individual-break]');if(marker){manageMarkers(s,'recess',marker.dataset.individualBreak);return;}const remove=e.target.closest('[data-remove-relief]');");
+  replace("root.querySelector('[data-reset-recess]').onclick=()=>{if(confirm(",
+    "root.querySelector('[data-reset-recess]').onclick=()=>{if(s.ctx.controls.markers(s.plan).breaks.length)return manageMarkers(s,'reset');if(confirm(");
+  replace("root.ondragstart=e=>{const tile=e.target.closest('[data-tile]');",
+    `root.ondragstart=e=>{
+      const individual=e.target.closest('[data-individual-break]');
+      if(individual&&editable(s)){
+        const card=s.ctx.controls.markers(s.plan).breaks.find(b=>b.id===individual.dataset.individualBreak);
+        if(!card){e.preventDefault();return;}
+        s.dragged={card,plan:s.plan};
+        e.dataTransfer.effectAllowed='move';
+        e.dataTransfer.setData('text/plain','Recess');
+        return;
+      }
+      const tile=e.target.closest('[data-tile]');`);
+  replace('destination(s,s.dragged,target,e);',
+    'if(s.dragged.card){if(s.dragged.plan===s.plan)dropBreak(s,s.dragged.card,target);}else destination(s,s.dragged,target,e);');
+  replace('if(command(s,cmd)){closeDialog();flyToPit(s,flights);}',
+    `const extra=cmd.target==='class'&&s.ctx.controls.markers(s.plan).breaks.some(b=>!b.pit&&b.classId===cmd.targetId&&
+      b.periods.some(n=>n>=cmd.fromPeriod&&n<=cmd.toPeriod));
+    if(extra?manageMarkers(s,'suspend',null,cmd):command(s,cmd)){closeDialog();flyToPit(s,flights);}`);
+  replace("+' in Pit'+(s.data.published?",
+    `+' in Pit'+(s.data.staplerRevision?' · Viewing revision '+s.data.staplerRevision:'')+
+    (s.data.confirmedVersion?' · Confirmed revision '+s.data.confirmedVersion:'')+(s.data.published?`);
   replace('destination(s,s.selected,e.target);','keyboardDestination(s,s.selected,e.target);');
   replace('const workload=s.data.workloadWarnings||[],messages=[...(s.plan.warnings||[]),',
     'const {workloadWarnings:workload,workloadStatus}=s.ctx.checkWorkload(s.plan),messages=[...(s.plan.warnings||[]),...(workloadStatus?[workloadStatus]:[]),');

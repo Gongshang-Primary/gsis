@@ -5,6 +5,7 @@ import { readInterval } from '../server/roster-duty-times.mjs';
 import { rowKey } from '../server/wa-roster.mjs';
 import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
+import { importedLessonsByTeacher } from '../server/roster-baselines.mjs';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
 import {validFormLevels} from '../public/stapler-cohorts.js';
@@ -397,10 +398,11 @@ function dailyMail(table) {
   }
 }
 
-function personalLinks(table,projected) {
+function personalLinks(table,projected,sql) {
   // Links refer to the frozen publication, never the current Contacts list.
   // A teacher can have no lessons or appear in just one of the two grids.
   const assigned=new Set();
+  const imports=new Map();
   function claim(publication,field,value) {
     const key=JSON.stringify([publication,field,value]);
     check(!assigned.has(key));
@@ -412,10 +414,17 @@ function personalLinks(table,projected) {
     claim(publication,'email',email);
     // Older published Roster dates can contain P17 to P39 even though new
     // STAPLER plans are limited to the configured P0 to P16 timetable.
-    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR'].includes(k)) &&
+    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR','usual'].includes(k)) &&
       (!Object.hasOwn(link,'openingR') || (Number.isFinite(link.openingR) && link.openingR>=0 && link.openingR<=100)) &&
       Array.isArray(link.absent) && new Set(link.absent).size===link.absent.length &&
       link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
+    if (Object.hasOwn(link,'usual')) {
+      check(!day.staplerDate && !day.baseline && !Object.hasOwn(link,'baseline'));
+      if (link.usual!==null) {
+        if (!imports.has(day.date)) imports.set(day.date,importedLessonsByTeacher(sql,day.date));
+        check(Array.isArray(link.usual) && same(link.usual,imports.get(day.date)?.get(staff)));
+      }
+    }
     for (const [field,grid] of [['alias',day],['baseline',day.baseline]]) {
       if (!Object.hasOwn(link,field)) continue;
       const id=link[field];
@@ -519,7 +528,7 @@ function dutyBases(table,saved,prior) {
   }
 }
 
-function publications(table,data) {
+function publications(table,data,sql) {
   const history = data.archive || [];
   const saved = new Map(history.map((r,i)=>[r.id,{...r,i}]));
   const latest = new Map(history.map(r=>[r.date,r]));
@@ -554,7 +563,7 @@ function publications(table,data) {
     check(saved.get(id).date===day.date);
     timetable(day);
   }
-  personalLinks(table,projected);
+  personalLinks(table,projected,sql);
   const visible = [...latest.keys()].filter(day=>data.visibility?.[day]===true).length;
   return {publications:history.length,visibleDays:visible,hiddenDays:latest.size-visible,
     archivedTimetables:projected.size,publicationsWithoutTimetable:history.length-projected.size};
@@ -614,7 +623,7 @@ export function verifyRestore(db,progress) {
         text(reason) && reason===reason.trim() && reason.length<=2000);
   }
   progress('publications and staff visibility');
-  const publicationState = publications(table,data);
+  const publicationState = publications(table,data,sql);
   ordinaryView(sql,data);
   progress('baseline and STAPLER history');
   const summary = {

@@ -441,6 +441,31 @@ test('Personal links must use aliases in their own publication and preserve priv
   }
 });
 
+test('Private ordinary lessons must match the exact imported teacher and date on restore',async t=>{
+  for (const variant of ['known','empty','unavailable','wrong teacher','changed','extra','STAPLER']) {
+    const f=fixture(t,2,(db,sql)=>{
+      const lesson={className:'4A',subject:'Original',venue:'Hall',periods:'1-2'};
+      rememberBaseline(sql,admin,{date:other,week:'odd',staffIds:['t0','t1']},
+        {[other]:{lessons:[{...lesson,id:'source',teachers:['t0']}]}});
+      const [{publication}]=sql.exec('SELECT publication FROM roster_public_timetables WHERE date=?',
+        variant==='STAPLER'?date:other);
+      if (variant==='changed') lesson.subject='Different';
+      if (variant==='extra') lesson.note=marker;
+      const usual=variant==='unavailable'?null:variant==='empty'?[]:[lesson];
+      sql.exec('INSERT INTO roster_personal_links VALUES(?,?,?,?)',publication,
+        ['empty','wrong teacher'].includes(variant)?'t1':'t0','first@gsps.edu.sg',JSON.stringify({absent:[],usual}));
+    });
+    const manifest=await runRecovery(['inspect',f.original]);
+    writeFileSync(f.witness,JSON.stringify(manifest));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (['known','empty','unavailable'].includes(variant)) {
+      const result=await run;
+      assert.equal(result.restore.currentRoundTrip,true);
+      assert.doesNotMatch(JSON.stringify([manifest,result]),/NEVER_PRINT_THIS_RECORD|Original|@gsps/);
+    } else await assert.rejects(run,/stopped at publications/);
+  }
+});
+
 function dailyReceipt(sql,status='claimed') {
   const at=Date.parse(date+'T08:00:00+08:00');
   const [original]=sql.exec('SELECT publication FROM roster_daily_originals WHERE day=?',date);
