@@ -124,6 +124,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   screen.oncancel=e=>{
     e.preventDefault();
     if (selected) select(null);
+    else if (view.pitOnly) togglePit();
     else expand.click();
   };
   const expand=button('Expand grids',()=>{
@@ -151,7 +152,20 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     }
   }
   if (!edit) {board.append(tools); status.hidden=true;}
-  tools.append(expand);
+  const focusPit=button('Focus Pit',togglePit);
+  function togglePit() {
+    view.pitOnly=!view.pitOnly;
+    syncPit();
+    select(selected);
+    if (!view.pitOnly) focusPit.focus();
+  }
+  function syncPit() {
+    board.classList.toggle('pit-only',!!view.pitOnly);
+    expand.hidden=!!view.pitOnly;
+    focusPit.textContent=view.pitOnly ? 'Show grids' : 'Focus Pit ('+bin.count+')';
+    bin.setFocus(!!view.pitOnly);
+  }
+  tools.append(expand,focusPit);
   const compact=window.matchMedia('(max-width: 700px)').matches;
   let options=tools;
   if (compact) {
@@ -198,6 +212,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   function select(value) {
     selected=value;
     board.classList.toggle('placing',!!value);
+    board.classList.toggle('from-pit',!!value?.card.pit);
     for (const b of board.querySelectorAll('[data-card]')) markSelection(b);
     for (const cell of board.querySelectorAll('[data-target]')) {
       cell.tabIndex=value && (cell===pit || cell.querySelector('[aria-pressed=true]') ||
@@ -211,12 +226,14 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
       team.length>1 ? 'Team · '+team.join(', ') : team[0],
       team.length>1 && value.teacher && 'Changing teacher replaces '+names.get(value.teacher)+' only.',
       team.length>1 && 'Moving time or parking moves the whole team.',
-      'Choose a destination. Escape cancels.'].filter(Boolean).join(' · ') :
+      view.pitOnly ? 'Select Show grids to choose a destination.' : 'Choose a destination. Escape cancels.'].filter(Boolean).join(' · ') :
+      view.pitOnly ? 'Select a card to place it. Double click to edit.' :
       'Drag a card or select it and choose a cell. Double click to edit.';
   }
   function place(target) {
     if (!selected) return;
     const {card,from,teacher}=selected;
+    if (target.axis==='pit' && card.pit) return select(null);
     try {
       if (card.recess) {
         if (target.axis==='pit' && view.cohort) throw Error('Choose Move one class to park a break.');
@@ -303,7 +320,9 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     };
   }
   board.onkeydown=e=>{
-    if (!view.expanded && e.key==='Escape') select(null);
+    if (view.expanded || e.key!=='Escape' || (e.target.type==='search' && e.target.value)) return;
+    if (selected) select(null);
+    else if (view.pitOnly) togglePit();
   };
   if (edit && rows.some(r=>r.recess)) {
     const mode=el('select');
@@ -332,7 +351,10 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     }});
     if (both && tab==='Teachers') divider(panes,view);
   }
-  cardPit(pit,rows,names,editCard,edit,bind,view,customClasses);
+  const bin=cardPit(pit,rows,names,editCard,edit,bind,view,customClasses);
+  focusPit.hidden=!bin.count;
+  if (!bin.count) view.pitOnly=false;
+  syncPit();
   heightControl(board,panes,view);
   destination(pit,{axis:'pit'});
   pit.setAttribute('aria-label','Card Pit');

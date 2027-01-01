@@ -34,6 +34,7 @@ const groups = [
 ];
 
 export const loanReference = (b) => 'Loan ' + b.id.slice(0, 8).toUpperCase();
+export const editableBooking = b => b.status === 'Booked' && !b.issue && !b.isolatedTest && !b.notifyV2?.uat;
 
 // A declared or automatic close preserves balances until a physical check.
 export const awaitingCheck = b => !!(b.unverifiedClosure || b.unverifiedReturn);
@@ -453,7 +454,13 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   }
   const borrower = manager ? input(group, 'Borrower', 'email', edit?.owner || ctx.user.email) : null;
   if (!borrower) group.append(el('strong', ctx.user.email));
-  else suggestGroups(borrower,ctx.data.borrowerChoices,card,true);
+  else if (edit?.declarations?.length) {
+    borrower.readOnly = true;
+    const help = el('p', 'This booking has a declaration. To change the borrower, cancel it and make a new booking.', 'helper');
+    help.id = 'lord-declared-borrower';
+    borrower.setAttribute('aria-describedby', help.id);
+    card.append(help);
+  } else suggestGroups(borrower,ctx.data.borrowerChoices,card,true);
   const viewport = el('div', null, 'resource-timetable-wrap');
   const schedule = el('div', null, 'resource-timetable');
   const header = el('div', null, 'resource-head');

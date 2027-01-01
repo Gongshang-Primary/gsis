@@ -865,3 +865,34 @@ test('P0 remains locked when editing the unstarted P16 instruction',t=>{
   const [saved]=post({id:row.id,instructions:{staffId:'teacher',generalNote:'',lessons,withdraw:[]}},row,actor).rows;
   assert.deepEqual(saved.plan.map(i=>[i.period,i.text]),[[0,'Original 0'],[16,'Only P16']]);
 });
+
+for (const coTeaching of [false,true]) test('only one colleague can be proposed per saved shared vacancy · co teaching '+coTeaching,t=>{
+  const {save,plan,aliases,review,post,confirm,read}=batchSchool(t,{indexed:true,coTeaching});
+  const {rows}=save(plan());
+  const [owner,partner]=aliases.map(email=>rows.find(row=>row.email===email));
+  const preview=(i,row)=>review(i,{reportId:row.id,batch:undefined,editProposals:true},user(i?'peer':'teacher'));
+  const replace=(i,row,view,period)=>{
+    const {lessonId,lessonDetails}=row.plan.find(item=>item.period===period);
+    const changes=[{period,lessonId,lessonDetails,staffId:'excluded'}];
+    return post({id:row.id,proposals:{review:view.review,changes}},row,user(i?'peer':'teacher'));
+  };
+  const peer=preview(1,partner);
+  assert.deepEqual(peer.lessons.map(l=>l.period),[3]);
+  assert.match(peer.message,/P2 already has a proposal/);
+  assert.doesNotMatch(JSON.stringify(peer),/@gsps|Group 0|teacher|absentStaffIds/);
+  assert.throws(()=>replace(1,partner,peer,2));
+  replace(1,partner,peer,3);
+  const teacher=preview(0,owner);
+  assert.deepEqual(teacher.lessons.map(l=>l.period),[2]);
+  assert.match(teacher.message,/P3 already has a proposal/);
+  assert.throws(()=>replace(0,owner,teacher,3));
+  replace(0,owner,teacher,2);
+  assert.deepEqual(read().absenceCalendar.filter(r=>r.date===date).map(row=>row.plan.map(i=>i.staffId)),
+    [['excluded',undefined],[undefined,'excluded']]);
+  assert.equal(read().exchange,undefined);
+  confirm(0);
+  confirm(1);
+  const {exchange}=read();
+  assert.deepEqual(exchange.proposals.map(p=>[p.period,p.staffId]).sort(),[[2,'excluded'],[3,'excluded']]);
+  assert.deepEqual(exchange.requests,[]);
+});

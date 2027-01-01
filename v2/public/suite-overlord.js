@@ -4,7 +4,7 @@ import { inspection, archiveCheck } from './suite-operations.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, dateControl } from './suite-calendar-ui.js';
-import { cartDirectory, loanReference, outstandingItems, awaitingCheck, loanStatus } from './suite-lord.js';
+import { cartDirectory, loanReference, outstandingItems, awaitingCheck, loanStatus, editableBooking } from './suite-lord.js';
 import { reign } from './suite-reign.js';
 
 const utc = (day, time = '00:00') => Date.parse(day + 'T' + time + ':00+08:00');
@@ -288,7 +288,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
         details.body.append(button('View photos', () => photoViewer(ctx, b)));
       details.body.scrollTop = 0;
       if (admin && type === 'Actual') return photoViewer(ctx, b);
-      if (admin && type === 'Booked' && b.status === 'Booked' && !b.issue && !b.notifyV2?.uat)
+      if (admin && type === 'Booked' && editableBooking(b))
         return editBooking(b);
       if (matchMedia('(max-width: 850px)').matches) details.node.scrollIntoView({ block: 'nearest' });
     };

@@ -8,9 +8,9 @@ import { contacts } from './wa-directory.mjs';
 import { sharedStaff } from './roster-shared-sources.mjs';
 
 const reviews = new WeakMap();
-export function retainReview(row, view) {
+export function retainReview(row, view, replacements) {
   const shared=new Map((row.plan || []).map(({period})=>[period,sharedStaff(view,period)]));
-  reviews.set(row,{staffId:view.staffId,locked:view.locked,shared});
+  reviews.set(row,{staffId:view.staffId,locked:view.locked,shared,replacements});
 }
 
 // Reads are bounded to one report. A later edit cannot take ownership of a
@@ -39,7 +39,10 @@ export function saveArrangementLinks(sql, rows, before, revision, withdrawn=[]) 
     const previous=before?.id===row.id ? arrangementLinks(sql,row.id) : new Map();
     for (const item of row.plan) {
       const {period,staffId:recipient}=item;
-      if (view.locked?.includes(period)) continue;
+      // A proposal edit can rebind only the periods verified by that command.
+      // Never refresh another period's proof from the current directory.
+      const replacement=view.replacements?.has(period);
+      if (view.locked?.includes(period) || (view.replacements && !replacement)) continue;
       const email=recipient && byId.get(recipient);
       if (recipient && !item.combine && !email)
         throw new Problem('Choose a colleague with a unique active school account.',409);
@@ -49,7 +52,7 @@ export function saveArrangementLinks(sql, rows, before, revision, withdrawn=[]) 
       const prior=previous.get(period);
       if (before?.plan?.some(p=>p.period===period) && !withdrawn.includes(period) &&
           (!prior || prior.source!==source || prior.owner!==row.email || prior.teacher!==view.staffId ||
-            prior.date!==row.date || (recipient && (prior.recipient!==recipient || prior.email!==binding.email)) ||
+            prior.date!==row.date || (recipient && !replacement && (prior.recipient!==recipient || prior.email!==binding.email)) ||
             JSON.stringify(prior.shared)!==JSON.stringify(binding.shared)))
         throw new Problem('The original teacher or colleague account cannot be verified. Withdraw the old arrangement and review again.',409);
       if (JSON.stringify(binding)!==JSON.stringify(prior))

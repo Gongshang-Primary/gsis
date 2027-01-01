@@ -144,9 +144,14 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
   const cards=lessons.filter(l=>l.pit);
   const links=reliefLinks(lessons,names);
   const panel=el('details',null,'stapler-pit');
-  panel.open=view.pitClosed===undefined ? cards.length>0 || !matchMedia('(max-width: 850px)').matches : !view.pitClosed;
-  panel.ontoggle=()=>{if (panel.isConnected) view.pitClosed=!panel.open;};
-  panel.append(el('summary','Card Pit ('+cards.length+')'));
+  const normalOpen=()=>view.pitClosed===undefined ? cards.length>0 || !matchMedia('(max-width: 850px)').matches : !view.pitClosed;
+  const title='Card Pit ('+cards.length+')';
+  const summary=el('summary',title), heading=el('strong','Unplaced cards · '+cards.length);
+  let focused=false;
+  panel.open=normalOpen();
+  panel.ontoggle=()=>{if (panel.isConnected && !focused) view.pitClosed=!panel.open;};
+  heading.hidden=true;
+  panel.append(summary,heading);
   panel.append(el('p','Unplaced cards stay with the saved plan. They do not count as lessons or require cover.','hint'));
   const search=el('input'), list=el('div',null,'toolbar');
   search.type='search';
@@ -173,7 +178,21 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
   if (edit) panel.append(button('Move selection here',()=>host.click(),'stapler-drop'));
   host.append(panel);
   if (view.pitTop && panel.open) host.scrollTop=view.pitTop;
-  host.onscroll=()=>{ if (host.isConnected && panel.open) view.pitTop=host.scrollTop; };
+  host.onscroll=()=>{ if (host.isConnected && panel.open && !focused) view.pitTop=host.scrollTop; };
+  return {count:cards.length,setFocus(value){
+    if (value && !focused) {
+      view.pitClosed=!panel.open;
+      if (panel.open) view.pitTop=host.scrollTop;
+    }
+    focused=value;
+    summary.hidden=value;
+    heading.hidden=!value;
+    panel.open=value || normalOpen();
+    if (value) {
+      host.scrollTop=0;
+      search.focus();
+    } else if (panel.open) host.scrollTop=view.pitTop || 0;
+  }};
 }
 
 export function suspendCards(rows,target,id,from,to,reason) {

@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
 import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
-import { setupOptions } from '../server/wa-settings.mjs';
+import {setupDispatch} from '../server/wa.mjs';
+import {preferences,savePreferences,setupOptions} from '../server/wa-settings.mjs';
 import { stapler, applyStapler, guardStapler, originalGrid } from '../server/roster-stapler.mjs';
 
 const date='2099-01-05', other='2099-01-06';
@@ -63,6 +64,37 @@ function confirm(f,user=officer) {
   const confirmed=f.call(user,'confirm',command(saved,start.token));
   return command(confirmed,start.token);
 }
+
+test('A bell change without a roster revision requires a fresh STAPLER review',t=>{
+  const f=fixture(t), start=f.acquire(admin);
+  const cmd={...command(start),reviewedStarts:start.schoolPeriodStarts};
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  const fresh=f.call(admin);
+  assert.equal(fresh.revision,start.revision);
+  assert.equal(fresh.schoolPeriodStarts[2],'08:05');
+  assert.equal(start.schoolPeriodStarts[2],'08:00');
+  assert.equal(f.call(author).schoolPeriodStarts,undefined);
+  for (const action of ['validate','save','confirm'])
+    assert.throws(()=>f.call(admin,action,{...cmd,lessons:start.lessons}),/School times changed/);
+  assert.equal(f.call(admin).version,start.version);
+  const saved=f.call(admin,'save',{...cmd,reviewedStarts:fresh.schoolPeriodStarts,lessons:start.lessons});
+  assert.equal(saved.version,start.version+1);
+  assert.deepEqual(saved.schoolPeriodStarts,fresh.schoolPeriodStarts);
+});
+
+test('Apply checks the school clock reviewed with the confirmed plan',t=>{
+  const f=fixture(t), cmd=confirm(f,admin);
+  const reviewedStarts=f.call(admin).schoolPeriodStarts;
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  assert.throws(()=>f.activate(admin,{...cmd,reviewedStarts}),/School times changed/);
+  assert.equal(f.call(admin).appliedVersion,null);
+});
 
 test('Only an approved school account sees this date. Sponsors cannot decide for each other',t=>{
   const f=fixture(t);
@@ -1629,4 +1661,35 @@ test('Only an active planner gets published subject and venue labels for a blank
   assert.equal(f.call(admin).lessonCatalogue,undefined);
   assert.equal(f.call(another).lessonCatalogue,undefined);
   assert.equal(f.call(officer,'release',command(state)).lessonCatalogue,undefined);
+});
+
+test('Teacher impact verifies day start links privately and only for authorised editors',t=>{
+  const f=fixture(t),open=f.acquire();
+  assert.equal(open.startLinksVerified,true);
+  assert.equal(f.call(author).startLinksVerified,undefined);
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id,decision:'approve'});
+  const saved=f.call(officer,'save',{...command(open),lessons:open.lessons});
+  const approved=f.call(author);
+  assert.equal(approved.startLinksVerified,true);
+  assert.equal(approved.operational,undefined);
+  assert.equal(approved.operationalStaff,undefined);
+  assert.doesNotMatch(JSON.stringify(approved),/private_|medical|Private|members/);
+  assert.equal(saved.operationalStaff[0].id,open.staff[0].id);
+  const original=JSON.parse(f.sql.exec('SELECT content FROM stapler_chunks WHERE day=? AND version=0',date)[0].content);
+  for (const patch of [
+    {members:undefined},
+    {members:original.members.slice(1)},
+    {members:[...original.members,{...original.members[0],alias:'stale'}]},
+    {staff:[...original.staff,original.staff[0]]},
+    {members:original.members.map(m=>({...m,id:'changed_'+m.id}))},
+    {staff:original.staff.map(p=>({...p,name:'Prior name'}))},
+  ]) {
+    f.sql.exec('UPDATE stapler_chunks SET content=? WHERE day=? AND version=0',JSON.stringify({...original,...patch}),date);
+    const response=f.call(author);
+    assert.equal(response.startLinksVerified,false);
+    assert.doesNotMatch(JSON.stringify(response),/private_|Prior name|medical|Private|members/);
+  }
+  f.call(officer,'decide',{id,decision:'revoke'});
+  assert.equal(f.call(author).startLinksVerified,undefined);
 });

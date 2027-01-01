@@ -1,3 +1,4 @@
+import { selectedHours } from './roster-report-hours.js';
 import {reportPayload,reportReceipt,reportSizeWarning} from './roster-report-size.js';
 
 // Store only opaque references. Keep a single UUID in the original format so
@@ -46,6 +47,8 @@ export function reporter(ctx, api) {
       request = structuredClone({
         requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: email,
         expectedRole: role,
+        ...(absenceEntry.periods && ctx.periodStarts &&
+          {reviewedHours:selectedHours(absenceEntry.periods,ctx.periodStarts)}),
         absenceEntry, before: absenceEntry.ids
           ? absenceEntry.ids.map(id => rows.get(id)) : rows.get(absenceEntry.id),
       });

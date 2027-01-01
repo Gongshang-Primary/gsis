@@ -9,7 +9,7 @@ export const validReportNote=value=>typeof value==='string' && value.length<=rep
 export function reportPayload({revision,absenceEntry:input,before}) {
   const payload=JSON.stringify([revision,input,before]);
   const extended=Array.isArray(input.ids) || input.plan || input.aliases ||
-    input.generalNotes || input.instructions || Object.hasOwn(input,'generalNote') || before?.generalNote || before?.plan;
+    input.generalNotes || input.instructions || input.proposals || Object.hasOwn(input,'generalNote') || before?.generalNote || before?.plan;
   return payload.length <= (extended ? 524288 : 4096) ? payload : null;
 }
 

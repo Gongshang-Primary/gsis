@@ -42,6 +42,7 @@ async function open(page, tab = 'Report', initial, savedDetails = {}, settings =
   return writes;
 }
 
+const reportRows = page => page.getByRole('table',{name:'Absence calendar'}).locator('tbody');
 const click = (root, name) => root.getByRole('button', { name, exact: true }).click();
 const selected = (root) => root.locator('[data-period][aria-pressed="true"]');
 const tile = (root, p) => root.locator('[data-period="' + p + '"]');
@@ -66,7 +67,7 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
   await click(page, "I'm not available during the above selected periods");
   expect(writes).toHaveLength(0);
   await click(page, 'Submit absence');
-  await expect(page.locator('tbody')).toContainText('P0, P2, P16');
+  await expect(reportRows(page)).toContainText('P0, P2, P16');
   expect(writes).toEqual([{ alias: 'tan', date: '2083-01-09', until: '2083-01-10', periods: [0, 2, 16] }]);
   await tile(page, 2).click();
   await click(page, "I'm not available during the above selected periods");
@@ -81,7 +82,8 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
     await prompt.accept();
   });
   await click(dialog, 'Save absence');
-  await expect(page.locator('tbody')).toContainText('P0, P16');
+  await expect(dialog).toHaveCount(0);
+  await expect(reportRows(page)).toContainText('P0, P16');
   expect(writes[1]).toEqual({ id: expect.any(String), alias: 'tan', date: '2083-01-09', periods: [0, 16] });
 });
 
@@ -99,7 +101,8 @@ test('school entry uses period tiles and preserves historical clock entries', as
   await dialog.getByLabel(/School alias/).fill('lim');
   await click(dialog, 'Select All');
   await click(dialog, 'Save absence');
-  await expect(page.locator('tbody')).toContainText('lim@gsps.edu.sg');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('table',{name:'Manage school-wide absences'}).locator('tbody')).toContainText('lim@gsps.edu.sg');
   expect(writes[1]).toEqual({ alias: 'lim', date: day, periods: Array.from({ length: 17 }, (_, p) => p) });
 });
 
@@ -152,7 +155,13 @@ test('overlap compares relief and reason before offering a merge or claiming a d
   await page.getByLabel('Is relief required?').selectOption('No');
   await review();
   await merge.click();
-  await expect(page.locator('tbody')).toContainText('P1, P2');
+  const preview=page.getByRole('dialog',{name:'Review absence merge'});
+  await expect(preview).toContainText('After merge · P1, P2');
+  await expect(preview).not.toContainText('Workshop');
+  expect(writes).toHaveLength(0);
+  await click(preview,'Save merged absence');
+  await expect(preview).toHaveCount(0);
+  await expect(reportRows(page)).toContainText('P1, P2');
   expect(writes).toEqual([{date:day,alias:'tan@gsps.edu.sg',id:expect.any(String),periods:[1,2]}]);
 });
 
@@ -175,7 +184,13 @@ test('required reason details survive a renamed type, whitespace check and perio
   await detail.fill(' Workshop ');
   await click(page,"I'm not available during the above selected periods");
   await click(page,'Merge into existing');
-  await expect(page.locator('tbody')).toContainText('P1, P2');
+  const preview=page.getByRole('dialog',{name:'Review absence merge'});
+  await expect(preview).toContainText('After merge · P1, P2');
+  await expect(preview).not.toContainText('Workshop');
+  expect(writes).toHaveLength(0);
+  await click(preview,'Save merged absence');
+  await expect(preview).toHaveCount(0);
+  await expect(reportRows(page)).toContainText('P1, P2');
   await click(page,'Edit');
   await expect(page.getByRole('dialog').getByLabel('Please specify')).toHaveValue('Workshop');
   expect(writes).toHaveLength(1);

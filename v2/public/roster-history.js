@@ -100,10 +100,12 @@ export async function historyJson(text) {
     const {absences}=details.get(row.date);
     if (!absences.has(row.staffId)) {
       d.absent++;
-      absences.set(row.staffId,{name:people.get(row.staffId),periods:new Set()});
+      absences.set(row.staffId,{name:people.get(row.staffId),aliases:new Set(),periods:new Set()});
     }
     const record=absences.get(row.staffId);
-    if (!row.periods?.length) record.unknown=true;
+    if (validId(row.name) && row.name!==record.name) record.aliases.add(row.name);
+    // Classic distinguishes a known empty timetable from a missing snapshot.
+    if (row.periods===null) record.unknown=true;
     else for (const period of row.periods) record.periods.add(period);
   });
   each(report.activityRows,row=>{

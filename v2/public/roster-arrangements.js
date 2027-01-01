@@ -64,6 +64,10 @@ export function combinationMatches(day,item) {
     lessonPeriods(l.periods).includes(item.period));
   return !!current && JSON.stringify(item.combineDetails)===JSON.stringify([current.id,...lessonDetails(current)]);
 }
+export function sameProposal(a,b) {
+  return a?.staffId===b?.staffId && (a?.combine===true)===(b?.combine===true) &&
+    JSON.stringify(a?.combineDetails)===JSON.stringify(b?.combineDetails);
+}
 export function validChoice(data,choice) {
   const colleague=data.colleagues.find(c=>c.id===choice.staffId);
   return data.lessons.some(l=>l.period===choice.period && (!choice.lessonId || l.id===choice.lessonId)) &&
@@ -83,7 +87,7 @@ export function canKeepArrangement(view, item) {
     ((!item.combine || !!item.combineDetails) && validChoice(view, item)));
 }
 
-export function arrangements({date,name,starts,load,selected=[],onKeep}) {
+export function arrangements({date,name,starts,load,selected=[],savedChoices,onKeep}) {
   const panel=el('dialog',null,'roster-arrange');
   const title='Arrange relief with colleagues';
   panel.setAttribute('aria-label',title);
@@ -111,14 +115,18 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
   const actions=el('div',null,'arrange-tools');
   const keep=button('Keep arrangements',()=>{
     if (keep.disabled) return;
-    onKeep([...choices.values()]);
-    panel.close();
+    try {
+      if (onKeep([...choices.values()],data)!==false) panel.close();
+    } catch (error) {
+      status.textContent=error.message;
+    }
   },'primary');
-  actions.append(el('span','Draft only. No request is sent. The duty team reviews combinations in Assign Relief.'),keep);
+  actions.append(el('span',savedChoices ? 'Keep to review your changes. No request is sent or duty assigned.' :
+    'Draft only. No request is sent. The duty team reviews combinations in Assign Relief.'),keep);
   panel.append(heading,sub,tools,status,scroll,summary,actions);
   document.body.append(panel);
-  const choices=new Map(selected.filter(c=>c.staffId).map(c=>[c.period,{...c}]));
-  let data, active;
+  const byPeriod=items=>new Map(items.filter(c=>c.staffId).map(c=>[c.period,{...c}]));
+  let choices=byPeriod(selected), original, review, data, active;
   input.oninput=()=>{if (data) draw();};
   panel.onclose=()=>panel.remove();
   panel.showModal();
@@ -135,8 +143,21 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
     try {
       const result=await load();
       if (!panel.open) return;
+      if (savedChoices && !result.review) {
+        status.textContent=result.message || 'No lessons available. Refresh to check again.';
+        return;
+      }
+      // A fresh review can mean that the same staff ID belongs to a
+      // different account. Never carry a draft choice across that boundary.
+      const reset=savedChoices && review && review!==result.review;
+      if (savedChoices && (!review || reset)) {
+        original=byPeriod(savedChoices(result));
+        choices=new Map(original);
+        review=result.review;
+      }
       data=result;
       draw();
+      if (reset) status.prepend('The review changed or expired. Unsaved choices were cleared. Choose again. ');
     } catch(error) {
       data=null;
       status.textContent=error.message || 'Unable to check availability. Refresh to try again.';
@@ -147,6 +168,7 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
 
   function draw() {
     const {lessons,colleagues}=data;
+    const currentStarts=data.periodStarts || starts;
     sub.textContent=(data.name || name)+' · '+day;
     const query=input.value.trim().toLowerCase();
     const visible=colleagues.filter(c=>c.name.toLowerCase().includes(query));
@@ -160,7 +182,7 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
     header.append(el('th','Teacher'));
     for (const p of periods) {
       const th=el('th','P'+p,p===active?.period ? 'current-period' : '');
-      if (starts?.[p]) th.append(el('br'),starts[p],el('br'),periodEnd(p,starts));
+      if (currentStarts?.[p]) th.append(el('br'),currentStarts[p],el('br'),periodEnd(p,currentStarts));
       header.append(th);
     }
     const body=table.createTBody();
@@ -217,11 +239,11 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
     scroll.scrollLeft=left;
     summary.replaceChildren();
     if (!visible.length && lessons.length) summary.append(el('span',query ? 'No matching colleagues.' : 'No eligible colleagues.'));
-    keep.disabled=false;
+    keep.disabled=!!original && !lessons.some(l=>!sameProposal(original.get(l.period),choices.get(l.period)));
     for (const choice of choices.values()) {
       const colleague=colleagues.find(c=>c.id===choice.staffId);
       const valid=validChoice(data,choice);
-      if (!valid) keep.disabled=true;
+      if (!valid && !sameProposal(original?.get(choice.period),choice)) keep.disabled=true;
       const label='P'+choice.period+' · '+(valid ? (choice.combine ? 'Combine · ' : '')+colleague.name : 'Unavailable. Remove this choice.');
       const remove=button(label+' ×',()=>{choices.delete(choice.period);draw();});
       remove.setAttribute('aria-label','Remove '+label);

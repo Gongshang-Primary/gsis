@@ -173,6 +173,10 @@ test('30 simultaneous reports on a 200 staff timetable share one base and retain
     // Lose the first reply and the automatic retry after the merge committed.
     // Checking the receipt must use the exact same payload and cause no extra edit.
     await click('Merge into existing');
+    await expect(dialog).toContainText('After merge · P1, P3, P4, P6');
+    expect(attempts).toHaveLength(count + 1);
+    await click('Save merged absence');
+    await expect(dialog).toHaveCount(0);
     await expect(first.getByRole('alert')).toContainText('Save unconfirmed');
     await click('Retry same report');
     await expect(first.locator('tbody')).toContainText('P1, P3, P4, P6');

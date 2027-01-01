@@ -1148,7 +1148,8 @@ export function mount(root, ctx) {
     root.querySelector('.ops-report-page')?.replaceChildren();
   }
   const reportDirty = () => root.querySelector('[data-report-editing]');
-  function leaveReport() {
+  function leaveReport(intent) {
+    if (intent!=='logout' && stopPlanning?.canLeave?.()===false) return false;
     const edited = reportDirty();
     if (!edited) return true;
     if (edited.hasAttribute('data-absence-form')) {

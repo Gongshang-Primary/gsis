@@ -111,6 +111,25 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
+// A planning alias can be kept when a guest is linked to a different
+// teacher. A comparison must not silently relabel that earlier lesson.
+function startLinksVerified(initial,plan) {
+  if (!Array.isArray(initial.lessons)) return false;
+  const links=snapshot=>{
+    if (!Array.isArray(snapshot.members) || !Array.isArray(snapshot.staff)) return;
+    const people=new Map(snapshot.staff.map(p=>[p.id,p]));
+    if (people.size!==snapshot.staff.length || new Set(snapshot.members.map(m=>m.id)).size!==snapshot.members.length) return;
+    return new Map(snapshot.members.map(m=>[m.alias,{member:m,person:people.get(m.alias)}]));
+  };
+  const before=links(initial),after=links(plan);
+  if (!before || !after || before.size!==initial.members.length || after.size!==plan.members.length) return false;
+  return initial.lessons.every(row=>!operationalLesson(row) || row.suspended ||
+    row.teachers.every(id=>{
+      const a=before.get(id),b=after.get(id);
+      return a?.member.id && a.member.id===b?.member.id && !!a.member.guest===!!b.member.guest &&
+        a.person?.name && a.person.name===b.person?.name && !!a.person.guest===!!b.person.guest;
+    }));
+}
 const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor','coverRefs'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
 // Imported cover describes the planning change only. Neither Apply nor
@@ -646,6 +665,15 @@ function planningDates(sql,user,now) {
   return {dates,deleted,resets,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
 }
 
+// Period settings change independently of the Roster revision. Compare
+// the exact hours reviewed in the planner before using that review.
+function reviewedClock(sql,expected) {
+  const hours=preferences(sql).timing.periodStarts;
+  const starts=Array.from({length:17},(_,p)=>hours[p]);
+  check(expected===undefined || same(expected,starts),'School times changed. Refresh Roster and review the plan again.',409);
+  return starts;
+}
+
 export function stapler(sql,user,body,revision,now=Date.now()) {
   const {date,action}=body || {};
   checkUser(user,date);
@@ -679,6 +707,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     check(['read','request','decide'].includes(action),'Request a sponsor for this date.',403);
     return output;
   }
+  output.schoolPeriodStarts=reviewedClock(sql,body.reviewedStarts);
   let state=current(sql,date);
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
@@ -883,6 +912,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
     ...(initial && (initial.starts || initial.initialStarts) ?
       {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
+    ...(initial && rights.canEdit ? {startLinksVerified:startLinksVerified(initial,plan)} : {}),
     ...timing(plan),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });
@@ -900,6 +930,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     state.version===state.confirmedVersion && state.version!==state.appliedVersion,
     'Choose the latest confirmed plan and review it again.',409);
   requireLock(held(sql,date,now),user,command);
+  reviewedClock(sql,command.reviewedStarts);
   const reason=blocked(sql,previous,date,now);
   check(!reason,reason,409);
   const day=previous.days?.[date] || {

@@ -59,3 +59,11 @@ The fixtures use synthetic school days, accounts and provider records. A test ru
 Keep the current reader and writer together. A synthetic downgrade to PR 393 failed to open operational lessons with more than 120 characters in a subject, teaching group or venue. It also refused to cancel a long report, discarded deliberate omission on edit and attempted a previously held reminder. Even a read only downgrade can affect an existing timetable.
 
 Use a compatible correction. Preserve indexed calendars, receipts, lesson accounts, issued hours and holds. Verify the original record with a copy before restoring. Test started duties at the original and revised clocks. Preserve the current publication, pending alerts, retry state and evidence of manual review. An automatic dispatch switch that drops queued work cannot serve as a temporary pause. Check the actual recipients and provider results before resuming dispatch. Do not replay commands from an earlier build.
+
+### Report period evidence and proposals · 2 January 2027 SGT
+
+Keep periodTimes with the selected period numbers, original report, receipt, instructions and proposal links. A proposal does not show peer acceptance. Compare the saved account and lesson evidence before offering a replacement. Reconcile interrupted requests against the existing receipt before another write.
+
+Rehearse inline and indexed calendars separately. A full Suite save can legitimately change the entry between report receipts. Check those revisions against history. Reject missing or changed hours for a demonstrably continuous selection. Older generic saves may not prove how long a period was selected. Leave unknown times blank and keep the original receipts.
+
+Prefer a compatible correction. A prior writer may accept a row yet remove its recorded hours on edit. Stop report edits during a downgrade and verify the last known receipt before resuming. Never infer historical times from the current bells. Keep the longer field readers and held reminders from the preceding release.

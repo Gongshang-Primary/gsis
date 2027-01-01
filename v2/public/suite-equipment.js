@@ -4,7 +4,7 @@ import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { cartDirectory, loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck } from './suite-lord.js';
+import { cartDirectory, loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck, editableBooking } from './suite-lord.js';
 import { dashboard, records, movementState } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -338,8 +338,8 @@ export function mount(root, ctx) {
     } catch (error) { status.textContent = error.message; }
   }
   function editBooking(b) {
+    if (ctx.user.role !== 'admin' || !editableBooking(b)) return;
     if (lord) return go('Book Devices', b);
-    if (ctx.user.role !== 'admin' || b.status !== 'Booked' || b.issue || b.notifyV2?.uat) return;
     const dialog = el('dialog', null, 'lord equipment-editor');
     dialog.setAttribute('aria-label', 'Edit booking');
     document.body.append(dialog);
@@ -368,7 +368,7 @@ export function mount(root, ctx) {
     if (!b.owner || !['Booked', 'Collected'].includes(b.status)) return '';
     return actions(
       button(b.status === 'Booked' ? 'Collect' : 'Return', () => custody(b)),
-      ctx.user.role === 'admin' && b.status === 'Booked' && !b.issue && !b.notifyV2?.uat && button('Edit booking', () => editBooking(b)),
+      ctx.user.role === 'admin' && editableBooking(b) && button('Edit booking', () => editBooking(b)),
       b.status === 'Booked' &&
         button(
           'Cancel',

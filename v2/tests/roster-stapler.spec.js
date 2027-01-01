@@ -61,6 +61,7 @@ async function open(page,model,user,day=date,fromHome=false) {
         if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
         const write=body.data?.applyStapler ? 'apply' : body.action;
         if (['save','confirm','apply'].includes(write)) model.writes?.push(write);
+        if (write==='save' && model.holdSave) await model.holdSave;
         if (write && model.interruptBefore===write) {
           delete model.interruptBefore;
           return route.abort();
@@ -1611,6 +1612,260 @@ test('Selecting a shared lesson identifies the particular teacher before moving 
     await expect(page.locator('.stapler-pit')).toContainText('Alex, Beta');
     await editor.click('Undo');
     await expect(card('Beta')).toHaveAttribute('aria-pressed','false');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Rename from dates locks only on save, keeps confirmation and rejects another editor',async({page})=>{
+  const model=school();
+  const act=(user,action,options={})=>model.request(user,'stapler',{date,action,revision:0,...options});
+  try {
+    const {token,lessons}=act(admin,'acquire',{version:0,copyLessons:true});
+    const saved=act(admin,'save',{token,lessons,version:0});
+    const confirmed=act(admin,'confirm',{token,version:saved.version});
+    const version=confirmed.version;
+    act(admin,'release',{token,version});
+    const editor=await open(page,model,admin,date,true);
+    const dialog=page.getByRole('dialog',{name:'Rename plan'});
+    const name=dialog.getByLabel('Plan name');
+    await editor.click('Rename');
+    await expect(name).toHaveValue('');
+    expect(act(admin,'read').lock).toBeFalsy();
+    await editor.accept('Cancel');
+    expect(act(admin,'read').lock).toBeFalsy();
+    await editor.click('Back to dates');
+    await editor.click('Rename');
+    await name.fill('Sports day');
+    await editor.accept('Save name');
+    await expect(page.getByRole('table',{name:'Suspension dates'})).toContainText('Sports day');
+    const current=act(admin,'read');
+    expect(current.version).toBe(version);
+    expect(current.confirmedVersion).toBe(confirmed.confirmedVersion);
+    expect(current.lessons).toEqual(confirmed.lessons);
+    expect(current.lock).toBeFalsy();
+    await editor.click('Rename');
+    await name.fill('Concert');
+    const other={role:'admin',email:'second@gsps.edu.sg'};
+    const editing=act(other,'acquire',{version});
+    await editor.accept('Save name');
+    await expect(page.locator('main')).toContainText('editing');
+    const unchanged=act(admin,'read');
+    expect(unchanged.name).toBe('Sports day');
+    expect(unchanged.lock.owner).toBe(other.email);
+    act(other,'release',{token:editing.token,version});
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+for (const width of [360,1250]) test('Card Pit focus preserves filters, collapsed state and the next move at '+width,async ({page})=>{
+  const model=school();
+  try {
+    await page.setViewportSize({width,height:810});
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    if (width>700) await editor.click('Expand grids');
+    const board=page.locator('.stapler-board');
+    const pit=board.locator('.stapler-pit');
+    const teachers=board.getByRole('table',{name:'Teachers timetable'});
+    const teacher=board.getByRole('searchbox',{name:'Find a teacher'});
+    const search=pit.getByRole('searchbox');
+    await teacher.fill('Alex');
+    await teachers.getByRole('cell',{name:'Alex P0',exact:true}).getByRole('button').click();
+    await editor.click('Send to Pit');
+    if (await pit.evaluate(node=>node.open)) await pit.locator('summary').click();
+    const focus=board.getByRole('button',{name:'Focus Pit (1)'});
+    await expect(focus).toBeVisible({timeout:3000});
+    await focus.click();
+    await expect(search).toBeFocused();
+    await expect(teachers).toBeHidden();
+    await search.fill('unknown');
+    await expect(pit).toContainText('No unplaced cards match');
+    await search.fill('math');
+    await pit.getByRole('button',{name:/Math/}).click();
+    await expect(board.locator('.stapler-selection > [role=status]')).toContainText('Show grids');
+    await expect(pit.getByRole('button',{name:'Move selection here'})).toBeHidden();
+    await pit.getByRole('button',{name:/Math/}).dragTo(pit.locator('strong'));
+    await expect(board.getByRole('button',{name:'Cancel move'})).toBeHidden();
+    await pit.getByRole('button',{name:/Math/}).click();
+    await expect(board.getByRole('button',{name:'Show grids'})).toBeVisible();
+    expect(await board.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+    await editor.click('Show grids');
+    await expect(pit).toHaveJSProperty('open',false);
+    await expect(teacher).toHaveValue('Alex');
+    await teachers.getByRole('cell',{name:'Alex P1',exact:true}).click();
+    await expect(teachers.getByRole('cell',{name:'Alex P1',exact:true})).toContainText('Math');
+    await expect(focus).toHaveCount(0);
+    await editor.click('Undo');
+    await focus.click();
+    await expect(search).toHaveValue('math');
+    await search.fill('');
+    await search.press('Escape');
+    await expect(focus).toBeFocused();
+    await expect(teacher).toBeVisible();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Changing date waits for an outstanding save and checks the lost reply exactly once',async({page})=>{
+  const model=school();
+  const hold=Promise.withResolvers();
+  model.holdSave=hold.promise;
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  model.writes=[];
+  model.interruptAfter='save';
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await editor.edit('Science');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect.poll(()=>model.writes).toEqual(['save']);
+    const field=page.getByLabel('Roster date',{exact:true});
+    await field.fill('2099-01-06');
+    await expect(field).toHaveValue(date,{timeout:2000});
+    await expect(page.getByRole('alert')).toContainText('Wait');
+    hold.resolve();
+    await expect(page.getByRole('alert')).toContainText('Could not verify');
+    await field.fill('2099-01-06');
+    await expect(field).toHaveValue(date);
+    await expect(page.getByRole('alert')).toContainText('Refresh plan');
+    await editor.click('Refresh plan');
+    await expect(page.locator('main')).toContainText('matches the draft');
+    await field.fill('2099-01-06');
+    await expect(page.locator('.stapler-header')).toContainText('2099-01-06');
+    expect(model.writes).toEqual(['save']);
+    expect(model.errors).toEqual([]);
+  } finally {hold.resolve(); model.db.close();}
+});
+
+test('Back to dates and the date picker protect a local draft when recovery storage is full',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};});
+    await editor.edit('Science');
+    await expect(page.getByRole('alert')).toContainText('Browser recovery is unavailable');
+    await editor.click('Back to dates');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible({timeout:2000});
+    const field=page.getByLabel('Roster date',{exact:true});
+    await field.fill('2099-01-06');
+    await expect(field).toHaveValue(date);
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).toContainText('Science');
+    await editor.click('Undo');
+    await editor.click('Back to dates');
+    await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+for (const unsaved of [false,true]) test('STAPLER sign out protects other dates without trapping a slow read · '+(unsaved?'draft':'clean'),async({page})=>{
+  const model=school();
+  const slow=Promise.withResolvers();
+  const secret=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  const root='https://roster.test/v2/roster/';
+  let logouts=0,reading=false,restarting=false;
+  const prompts=[];
+  let allow=false;
+  try {
+    await page.addInitScript(()=>{delete window.WebSocket;});
+    page.on('pageerror',error=>model.errors.push(error.message));
+    page.on('dialog',async dialog=>{
+      prompts.push(dialog.message());
+      await (allow?dialog.accept():dialog.dismiss());
+    });
+    await page.route('**/*',async route=>{
+      const req=route.request(), url=new URL(req.url());
+      if (url.href==='https://roster.test/v2/') return route.fulfill({contentType:'text/html',body:'Signed out'});
+      if (!url.href.startsWith(root)) return route.abort();
+      const name=url.pathname.slice('/v2/roster/'.length) || 'roster.html';
+      if (/^[\w.-]+\.(js|css|svg|html)$/.test(name))
+        return route.fulfill({path:new URL('../public/'+name,import.meta.url).pathname});
+      if (name==='api/logout') {logouts++; return route.fulfill({json:{}});}
+      if (name==='api/state' && restarting) {
+        reading=true;
+        await slow.promise;
+        return route.abort();
+      }
+      if (name==='api/state') return route.fulfill({json:{user:admin,revision:0,data:model.read()}});
+      if (name!=='api/stapler') return route.fulfill({json:{}});
+      const body=req.postDataJSON();
+      if (body.action==='read' && !unsaved) {
+        reading=true;
+        await slow.promise;
+        return route.abort();
+      }
+      const json=model.request(admin,'stapler',body);
+      if (body.tabRecovery && json.canEdit && json.initialised) json.tabKey=secret;
+      return route.fulfill({json});
+    });
+    await page.goto(root+'?date='+date+'#Stapler');
+    const click=name=>page.getByRole('button',{name,exact:true}).click({timeout:7000});
+    await click('Add new suspension date');
+    if (unsaved) {
+      await click('Copy these lessons once');
+      await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+      await click('Math · 4A · Room');
+      await click('Send to Pit');
+      await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+      await click('Back to dates');
+      await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
+      expect(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
+      await page.locator('#logout').click();
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain('STAPLER recovery');
+      expect(logouts).toBe(0);
+      expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+      // The first handler must protect the same copy before Roster finishes restarting.
+      restarting=true;
+      allow=true;
+      await page.reload({waitUntil:'domcontentloaded'});
+      allow=false;
+      await expect.poll(()=>reading).toBe(true);
+      await page.locator('#logout').click();
+      await expect.poll(()=>prompts.at(-1)).toContain('STAPLER recovery');
+      expect(logouts).toBe(0);
+      expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+    } else await expect.poll(()=>reading).toBe(true);
+    prompts.length=0;
+    allow=true;
+    await page.locator('#logout').click();
+    await expect(page.locator('body')).toHaveText('Signed out');
+    expect(logouts).toBe(1);
+    expect(prompts).toHaveLength(unsaved?1:0);
+    expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('gsis.stapler.recovery');
+    expect(model.errors).toEqual([]);
+  } finally {slow.resolve();model.db.close();}
+});
+
+test('Applied dates keep Rename without offering to move, reset or delete',async({page})=>{
+  const model=school();
+  const act=(action,options={})=>model.request(admin,'stapler',{date,action,revision:0,...options});
+  try {
+    const {token,lessons}=act('acquire',{version:0,copyLessons:true});
+    const saved=act('save',{token,lessons,version:0});
+    const {version}=act('confirm',{token,version:saved.version});
+    const {revision}=model.request(admin,'save',{revision:0,data:{applyStapler:{date,version,token,revision:0}}});
+    const before=model.read();
+    const editor=await open(page,model,admin,date,true);
+    const dates=page.getByRole('table',{name:'Suspension dates'});
+    await expect(dates.getByRole('button',{name:/Change date|Reset plan|Delete plan/})).toHaveCount(0);
+    await editor.click('Rename');
+    await page.getByRole('dialog').getByLabel('Plan name').fill('Applied sports day');
+    await editor.accept('Save name');
+    await expect(dates).toContainText('Applied sports day');
+    const current=act('read',{revision});
+    expect(current.appliedVersion).toBe(version);
+    expect(current.version).toBe(version);
+    expect(current.lock).toBeFalsy();
+    expect(model.read()).toEqual(before);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

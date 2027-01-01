@@ -14,6 +14,20 @@ export function venueConflict(a, b) {
   return a.start < b.end + buffer && a.end + buffer > b.start;
 }
 
+// Include cancelled and declined dates. Releasing a hold does not give the
+// next occurrence immediate confirmation. Ties must not depend on row order.
+export function firstOccurrences(bookings) {
+  const first = new Map();
+  for (const b of bookings) {
+    if (b.kind !== 'Booking' || !b.series) continue;
+    const prior = first.get(b.series);
+    if (!prior || b.date < prior.date || (b.date === prior.date &&
+      (b.from < prior.from || (b.from === prior.from && b.id < prior.id))))
+      first.set(b.series, b);
+  }
+  return first;
+}
+
 // One bit per period and one room index per day. Expand only the dates
 // currently in use, including adjacent days for the turnaround buffer.
 export function timetableRows(index, from, through = from) {

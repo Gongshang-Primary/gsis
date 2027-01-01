@@ -9,7 +9,7 @@ import { uniqueAccounts } from './roster-duty-accounts.mjs';
 import { recordSharedStaff, sharedStaff } from './roster-shared-sources.mjs';
 import { arrangementLinks } from './roster-arrangement-links.mjs';
 import { schedule, periods, combinableLesson } from '../public/suite-roster-policy.js';
-import { lessonDetails, combinationDetails, lessonScope } from '../public/roster-arrangements.js';
+import { lessonDetails, combinationDetails, lessonScope, sameSavedLesson } from '../public/roster-arrangements.js';
 
 const empty = message => ({name:'', lessons:[], colleagues:[], message});
 
@@ -17,7 +17,8 @@ const schoolEmail = email => typeof email==='string' && email.length<=76 &&
   /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/i.test(email);
 
 export function arrangementPreview(sql,user,input) {
-  return arrangementBatch(sql,user,input).review(input.email.toLowerCase());
+  if (input.editProposals && !input.reportId) throw new Problem('Choose a saved report first.');
+  return arrangementBatch(sql,user,input).review(input.email.toLowerCase(),input.editProposals===true);
 }
 
 // A saved editor cannot supply its own batch. Reconstruct only the shared
@@ -114,7 +115,7 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
   }
   const reservations=withPeerReservations({...data,days:{[date]:day}},starts,now,project).days[date].peerReservations || [];
   const timetable=candidateTimetables(day,state,requested,reservations,absent,linked);
-  function review(address) {
+  function review(address,editProposals=false) {
     const preview=eligible.get(address);
     if (!preview) return empty(noLessons);
     const {staff,selected}=preview;
@@ -138,6 +139,7 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
         !verifiedLink(links.get(item.period),report,item,view,accounts,linked));
       if (unverified.length) view.unverified=unverified.map(item=>item.period);
     }
+    if (editProposals) return proposalView(sql,user,report,view,profiles,accounts,links,starts,data.absenceCalendar);
     return view;
   }
   return {absent,review};
@@ -231,4 +233,71 @@ export function checkPlan(view,items) {
     verified.set(period,lessonDetails(lesson));
   }
   return verified;
+}
+
+// Contacts can change while the roster revision stays the same. A preview is
+// read only. Keep one private account snapshot per school and short lived
+// references per authorised report. Tabs reviewing the same scope can coexist.
+// A cold object requires a fresh preview. Completed receipts replay first.
+const proposalReviews=new WeakMap();
+function proposalReference(sql,user,report,view,profiles,starts) {
+  const [doc]=sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
+  const snapshot=JSON.stringify([doc?.revision,starts,
+    profiles.map(p=>[p.id,p.email,p.name]).sort(([a],[b])=>a.localeCompare(b))]);
+  let state=proposalReviews.get(sql);
+  if (!state || state.snapshot!==snapshot) {
+    state={snapshot,reviews:new Map()};
+    proposalReviews.set(sql,state);
+  }
+  // The roster revision covers class and team membership. Keep only the
+  // eligible slots here, since lesson starts can pass without a revision.
+  const scope=JSON.stringify([user.email,user.role,report.id,report.date,report.email,view.staffId,
+    view.lessons.map(l=>[l.period,l.id])]);
+  const {reviews}=state, now=Date.now();
+  const prior=reviews.get(scope);
+  if (prior?.until>now) return prior.id;
+  if (reviews.size>=1024) {
+    for (const [key,value] of reviews) if (value.until<=now) reviews.delete(key);
+    if (reviews.size>=1024) reviews.delete(reviews.keys().next().value);
+  }
+  const id=crypto.randomUUID();
+  reviews.set(scope,{id,until:now+15*60000});
+  return id;
+}
+
+function proposalView(sql,user,report,view,profiles,accounts,links,starts,calendar) {
+  const source=accounts.get(report.email);
+  if (!source || report.plan?.some(item=>{
+    const proof=links.get(item.period);
+    return proof && (proof.teacher!==view.staffId || proof.source!==source ||
+      proof.owner!==report.email || proof.date!==report.date);
+  })) return empty('The original teacher account cannot be verified. Check the report before arranging relief.');
+  const locked=new Set(view.locked);
+  const stale=new Set(view.unverified);
+  for (const item of report.plan || [])
+    if (!locked.has(item.period) && !sameSavedLesson(view,item)) stale.add(item.period);
+  // Only one proposal can cover a shared demand. Do not disclose another
+  // teacher's report, chosen colleague, notes or identity.
+  const held=new Set();
+  for (const lesson of view.lessons) {
+    if (!lesson.shared) continue;
+    if (calendar.some(row=>row.id!==report.id && row.date===report.date && row.reliefRequired!==false &&
+      row.plan?.some(item=>item.period===lesson.period && item.staffId && sameSavedLesson(view,item))))
+      held.add(lesson.period);
+  }
+  const labels=set=>[...set].map(p=>'P'+p).join(', ');
+  const message=[
+    locked.size && labels(locked)+' already started or confirmed. Check Lesson cover.',
+    stale.size && labels(stale)+' changed or could not be verified. Review the saved item in Edit relief instructions.',
+    held.size && labels(held)+' already has a proposal for this shared lesson.',
+  ].filter(Boolean).join(' ');
+  view.lessons=view.lessons.filter(l=>!stale.has(l.period) && !held.has(l.period));
+  if (!view.lessons.length) return empty(message);
+  const eligible=p=>view.lessons.some(l=>l.period===p);
+  view.colleagues=view.colleagues.map(c=>({...c,available:c.available.filter(eligible),combine:c.combine.filter(eligible)}))
+    .filter(c=>c.available.length || c.combine.length);
+  if (message) view.message=message;
+  view.periodStarts=starts;
+  view.review=proposalReference(sql,user,report,view,profiles,starts);
+  return view;
 }

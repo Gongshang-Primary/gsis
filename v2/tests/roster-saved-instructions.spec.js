@@ -45,6 +45,13 @@ async function open(page,mode='normal',action='Edit relief instructions') {
       preview.lessons.shift();
     }
     if (mode==='unverified') preview.unverified=[2];
+    if (mode==='proposal') {
+      preview.review=crypto.randomUUID();
+      preview.periodStarts={...starts,3:'08:40'};
+      row.periodTimes={2:'08:00 to 08:30',3:'08:30 to 09:00'};
+      preview.colleagues.push({id:'other',name:'Other',available:[2,3],combine:[],lessons:[]});
+      window.remap=()=>{preview.review=crypto.randomUUID();};
+    }
     window.writes=[];
     const ctx={user:{email,role:'user'},periodStarts:starts,revision:5,data:{absenceCalendar:[row]},
       status(){},arrangementPreview:async input=>{
@@ -60,7 +67,7 @@ async function open(page,mode='normal',action='Edit relief instructions') {
     const report=reporter(ctx,async(action,input)=>{
       if(action!=='report') throw Error('Wrong endpoint.');
       window.writes.push(structuredClone(input));
-      if(['lost','no relief'].includes(mode) && window.writes.length===1) throw Object.assign(Error('Response lost'),{status:503});
+      if(['lost','no relief','proposal'].includes(mode) && window.writes.length===1) throw Object.assign(Error('Response lost'),{status:503});
       return {rows:[row],applied:6,revision:6};
     });
     ctx.save=async data=>report(data.absenceEntry);
@@ -313,5 +320,87 @@ test('a stale editor cannot expand the saved snapshot',async({page})=>{
   await original.getByText('Review saved lessons and proposals').click();
   await expect(original).toContainText('The report or timetable changed');
   await expect(original.locator('.report-saved-notes')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('review saved colleague replacement, remove and retry only the exact proposal command',async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  const matrix=await open(page,'proposal','Edit own arrangements');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await expect(matrix.getByRole('button',{name:'Keep arrangements'})).toBeDisabled();
+  expect(await page.evaluate(()=>window.preview)).toEqual({
+    reportId:'report',date,email:'teacher@gsps.edu.sg',periods:[2,3],editProposals:true,expectedRole:'user',
+  });
+  await click('P2 · Math · 2A · Hall');
+  await matrix.getByLabel('Find colleagues').fill('oth');
+  await click('Cover by Other · P2');
+  await click('Refresh availability');
+  await expect(matrix.getByRole('button',{name:'Remove P2 · Other'})).toBeVisible();
+  await click('Remove P3 · Peer');
+  await click('Keep arrangements');
+  const review=page.getByRole('dialog',{name:'Review proposal changes'});
+  await expect(review).toContainText('P2 · Math · Class 2A · Venue Hall');
+  await expect(review).toContainText('Before · Combine with Peer · Art · 3B');
+  await expect(review).toContainText('After · Cover by Other');
+  await expect(review).toContainText('After · No colleague proposed');
+  await expect(review).toContainText('Period times in Singapore');
+  await expect(review).toContainText('Bell times changed for P2, P3');
+  await expect(review).toContainText('08:00 to 08:40');
+  await expect(review).not.toContainText(/Private note|Read chapter one/);
+  expect(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await click('Back to choices');
+  await expect(matrix.getByRole('button',{name:'Remove P2 · Other'})).toBeVisible();
+  await click('Keep arrangements');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await click('Save proposals');
+  await expect(review.getByRole('alert')).toContainText('Save unconfirmed');
+  await expect(page.locator('dialog.roster-arrange')).toHaveCount(0);
+  expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toMatch(/chapter|Private|teacher@|peer|other/);
+  await click('Retry same proposals');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const [first,retry]=await page.evaluate(()=>window.writes);
+  expect(first).toEqual(retry);
+  expect(first.before.generalNote).toBe('Private note');
+  expect(first.absenceEntry).toEqual({id:'report',proposals:{review:expect.any(String),changes:[
+    {period:2,lessonId:'math',lessonDetails:['Math','2A','Hall',''],staffId:'other'},
+    {period:3,lessonId:'math',lessonDetails:['Math','2A','Hall',''],remove:true},
+  ]}});
+});
+
+test('a fresh account review clears unsaved choices, close discards, a stale report blocks save',async({page})=>{
+  const matrix=await open(page,'proposal','Edit own arrangements');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('P2 · Math · 2A · Hall');
+  await click('Cover by Other · P2');
+  await page.evaluate(()=>window.remap());
+  await click('Refresh availability');
+  await expect(matrix).toContainText('Unsaved choices were cleared');
+  await expect(matrix.getByRole('button',{name:'Keep arrangements'})).toBeDisabled();
+  await click('Remove P2 · Combine · Peer');
+  await click('Close arrangements');
+  await click('Edit own arrangements');
+  await click('Remove P2 · Combine · Peer');
+  await click('Keep arrangements');
+  await page.evaluate(()=>window.stale());
+  await click('Save proposals');
+  await expect(page.getByRole('dialog',{name:'Review proposal changes'}).getByRole('alert')).toContainText('Refresh before editing proposals');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('a confirmed lesson cannot be reopened for a saved proposal',async({page})=>{
+  const matrix=await open(page,'confirmed','Edit own arrangements');
+  await expect(matrix).toContainText('Use Lesson cover for confirmed relief.');
+  await expect(matrix.getByRole('button',{name:'Keep arrangements'})).toBeDisabled();
+  await expect(matrix.getByRole('button',{name:/^P[0-9]/})).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('leaving the session closes the saved matrix and its pending review together',async({page})=>{
+  await open(page,'proposal','Edit own arrangements');
+  await page.getByRole('button',{name:'Remove P2 · Combine · Peer'}).click();
+  await page.getByRole('button',{name:'Keep arrangements'}).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(2);
+  await page.evaluate(()=>window.dispatchEvent(new Event('gsis-session-ended')));
+  await expect(page.locator('dialog')).toHaveCount(0);
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { validReportHours } from '../public/roster-report-hours.js';
 import { validReportNote } from '../public/roster-report-size.js';
 import { schoolInterval } from '../public/roster-period-time.js';
 import { readInterval } from '../server/roster-duty-times.mjs';
@@ -106,6 +107,7 @@ function reportLinks(table,data,revisions) {
 // Validate field limits, not the current aggregate write limits. Old
 // receipts can be larger and still need exact replay after recovery.
 function reportText(row) {
+  check(validReportHours(row));
   if (row.generalNote!==undefined) check(validReportNote(row.generalNote));
   if (row.instructionsNA!==undefined) check(typeof row.instructionsNA==='boolean');
   if (row.instructionsNA) check(!row.generalNote);
@@ -113,6 +115,45 @@ function reportText(row) {
     if (item.text!==undefined) check(validReportNote(item.text));
     if (row.instructionsNA) check(!item.text);
   }
+}
+
+function reportClocks(entries,revisions,audit) {
+  const last = new Map(), saves = new Map();
+  let fullWrites = 0;
+  function retained(before,after,reselected=false) {
+    if (!before || before.date!==after.date || before.email!==after.email) return;
+    for (const p of after.periods || []) if (before.periods?.includes(p)) {
+      if (reselected && after.periodTimes?.[p]) continue;
+      check(before.periodTimes?.[p]===after.periodTimes?.[p]);
+    }
+  }
+  function compare(row) {
+    const prior=last.get(row.id);
+    if (!prior || same(prior.row.periodTimes,row.periodTimes)) return;
+    // The full Suite save path updates an authorised calendar entry
+    // without a report receipt. Its generic audit lacks a report ID.
+    const save=saves.get(row.editedBy);
+    check(save && save.revision>prior.revision && Date.parse(row.editedAt)<=save.at);
+    // Multiple such edits may remove and then reselect a period. Only
+    // a single edit proves which periods remained continuously selected.
+    retained(prior.row,row,prior.fullWrites+1<fullWrites);
+  }
+  // suite_history was read in verified revision order. Each receipt binds
+  // its own before and after, including when a whole clock map was lost.
+  for (const event of audit.values()) {
+    if (event.action==='save') {
+      fullWrites++;
+      saves.set(event.actor,event);
+    }
+    const receipt=revisions.get(event.revision);
+    if (!receipt) continue;
+    for (const row of receipt.before.values()) compare(row);
+    for (const row of receipt.after.values()) {
+      retained(receipt.before.get(row.id),row);
+      last.set(row.id,{row,revision:event.revision,fullWrites});
+    }
+  }
+  for (const row of entries) compare(row);
 }
 
 function reports(table,data,index,revision,audit) {
@@ -159,6 +200,7 @@ function reports(table,data,index,revision,audit) {
     }
   }
   check(!appliedRevisions.size);
+  reportClocks(entries,revisions,audit);
   reportLinks(table,data,revisions);
   return {reports:entries.length,receipts:receipts.length,storage:indexed?'indexed':'inline'};
 }

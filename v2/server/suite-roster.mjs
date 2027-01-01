@@ -4,6 +4,7 @@ import { guardPeerCover } from './roster-exchange.mjs';
 import { guardCompletedDuty, guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
 import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess, validateRecessChange, guardRecessDecisions } from '../public/roster-rules.js';
+import { selectedHours } from '../public/roster-report-hours.js';
 import { absenceOverlap } from '../public/absence-periods.js';
 import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
@@ -147,6 +148,10 @@ function recordAbsence(input, previous, user, starts) {
       'Choose one or more distinct periods from P0 to P16 without entering times.',
     );
     record.periods = [...picks].sort((a, b) => a - b);
+    // A move to another teacher or date is a new selection. The earlier
+    // receipt still holds the original record, including its exact hours.
+    const hours = selectedHours(record.periods, starts, sameReport ? before : undefined);
+    if (Object.keys(hours).length) record.periodTimes = hours;
   } else {
     const time = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
     requireThat(
