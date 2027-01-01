@@ -411,13 +411,18 @@ test('Rehearse private peer replies without revealing their contents or requirin
 });
 
 test('Personal links must use aliases in their own publication and preserve private absence periods',async t=>{
-  for (const variant of ['legacy','linked','no lessons','opening','bad opening','wrong grid','unknown teacher','duplicate email','duplicate period','bad period','extra fields']) {
+  for (const variant of ['legacy','linked','no lessons','opening','issued baseline','altered baseline clock','bad opening','wrong grid','unknown teacher','duplicate email','duplicate period','bad period','extra fields']) {
     const f=fixture(t,2,(db,sql)=>{
       if (variant==='legacy') return db.exec('DROP TABLE roster_personal_links');
       const [{publication}]=sql.exec('SELECT publication FROM roster_public_timetables WHERE date=?',date);
       const link={alias:'T20990105_1',baseline:'T20990105_1',absent:[0,16,39]};
       if (variant==='no lessons') { delete link.alias; delete link.baseline; }
       if (variant==='opening') link.openingR=2.5;
+      if (variant==='issued baseline' || variant==='altered baseline clock') {
+        const {initialStarts}=JSON.parse(sql.exec('SELECT content FROM stapler_chunks WHERE version=0 AND day=?',date)[0].content);
+        link.baselineTimes=initialStarts.map((start,p)=>start+' to '+(initialStarts[p+1] || '15:30'));
+        if (variant==='altered baseline clock') link.baselineTimes[3]='08:31 to 09:00';
+      }
       if (variant==='bad opening') link.openingR=101;
       if (variant==='wrong grid') link.baseline='T20990106_1';
       if (variant==='unknown teacher') link.alias='T20990105_9';
@@ -432,7 +437,7 @@ test('Personal links must use aliases in their own publication and preserve priv
     const manifest=await runRecovery(['inspect',f.original]);
     writeFileSync(f.witness,JSON.stringify(manifest));
     const run=runRecovery(['rehearse',f.copy,f.witness]);
-    if (['legacy','linked','no lessons','opening'].includes(variant)) {
+    if (['legacy','linked','no lessons','opening','issued baseline'].includes(variant)) {
       assert.equal(manifest.tables.roster_personal_links?.count,variant==='legacy'?undefined:1);
       const result=await run;
       assert.equal(result.restore.currentRoundTrip,true);

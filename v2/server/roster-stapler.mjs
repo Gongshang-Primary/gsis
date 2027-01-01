@@ -6,6 +6,7 @@ import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
 import {planTiming} from '../public/stapler-times.js';
+import {schoolInterval} from '../public/roster-period-time.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
 import {changeClass,validClasses} from '../public/stapler-classes.js';
@@ -1014,7 +1015,10 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   if (initial && state.version>=0)
     output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
-  if (initial && rights.canEdit) {
+  // A past day is read only. Its authorised manager still needs the
+  // original aliases to compare the two snapshots already in this reply.
+  const past=date<new Date(now+8*3600000).toISOString().slice(0,10);
+  if (initial && (rights.canEdit || (past && action==='read' && permitted))) {
     output.startLinksVerified=startLinksVerified(initial,plan);
     // Keep literal starting names intact even after a later class rename.
     if (output.startLinksVerified)
@@ -1022,7 +1026,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
-    name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
+    name,canViewPast:past,
     ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
     ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
     ...(plan.formLevels ? {formLevels:plan.formLevels} : {}),
@@ -1130,11 +1134,29 @@ function hasOwnBaseline(sql,date) {
   return !start || start.kind==='Day timetable';
 }
 export function originalGrid(sql,date) {
+  return originalSource(sql,date)?.grid ?? null;
+}
+
+// Only the grid may be projected into a public timetable. The source map
+// translates the original planner aliases, never later staff replacements.
+export function originalSource(sql,date) {
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'") ||
       !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date) || !hasOwnBaseline(sql,date)) return null;
   const plan=initialPlan(sql,date,{version:1});
   const lessons=operationalLessons(plan?.lessons || []);
-  return lessons?.length ? {date,staff:plan.staff,lessons} : null;
+  if (!lessons?.length) return null;
+  const grid={date,staff:plan.staff,lessons};
+  // The oldest direct snapshots predate private planner membership.
+  if (!Object.hasOwn(plan,'members')) return {grid};
+  const aliases=new Map();
+  if (!startLinksVerified(plan,plan)) return {grid,aliases};
+  for (const member of plan.members) {
+    if (!member.guest && member.id && member.alias) aliases.set(member.id,member.alias);
+  }
+  const starts=plan.initialStarts;
+  if (!Array.isArray(starts) || starts.length!==17) return {grid,aliases};
+  const times=starts.map((_,p)=>schoolInterval(starts,p));
+  return {grid,aliases,...(times.every(Boolean) && {times})};
 }
 
 export { validated as validatedStaplerLessons };

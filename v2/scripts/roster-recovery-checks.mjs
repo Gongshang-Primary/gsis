@@ -15,7 +15,7 @@ import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js'
 import { baselineDates, buildBaselines } from '../public/roster-import.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
-import { applicationSetupIssue, operationalLessons, validatedStaplerLessons } from '../server/roster-stapler.mjs';
+import { applicationSetupIssue, operationalLessons, validatedStaplerLessons, originalSource } from '../server/roster-stapler.mjs';
 
 function check(condition) {
   if (!condition) throw Error();
@@ -423,7 +423,7 @@ function personalLinks(table,projected,sql) {
   // Links refer to the frozen publication, never the current Contacts list.
   // A teacher can have no lessons or appear in just one of the two grids.
   const assigned=new Set();
-  const imports=new Map();
+  const imports=new Map(), originals=new Map();
   function claim(publication,field,value) {
     const key=JSON.stringify([publication,field,value]);
     check(!assigned.has(key));
@@ -435,10 +435,16 @@ function personalLinks(table,projected,sql) {
     claim(publication,'email',email);
     // Older published Roster dates can contain P17 to P39 even though new
     // STAPLER plans are limited to the configured P0 to P16 timetable.
-    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR','usual'].includes(k)) &&
+    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR','usual','baselineTimes'].includes(k)) &&
       (!Object.hasOwn(link,'openingR') || (Number.isFinite(link.openingR) && link.openingR>=0 && link.openingR<=100)) &&
       Array.isArray(link.absent) && new Set(link.absent).size===link.absent.length &&
       link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
+    if (Object.hasOwn(link,'baselineTimes')) {
+      check(day.staplerDate===day.date && day.baseline && Array.isArray(link.baselineTimes));
+      if (!originals.has(day.date)) originals.set(day.date,originalSource(sql,day.date));
+      const start=originals.get(day.date);
+      check(start?.aliases?.has(staff) && same(link.baselineTimes,start.times));
+    }
     if (Object.hasOwn(link,'usual')) {
       check(!day.staplerDate && !day.baseline && !Object.hasOwn(link,'baseline'));
       if (link.usual!==null) {

@@ -770,6 +770,14 @@ test('Plan names require an active manager lock, respect sponsorship and leave p
   assert.equal(past.canViewPast,true);
   assert.equal(past.canEdit,false);
   assert.equal(past.name,rename.name);
+  assert.equal(past.startLinksVerified,true);
+  assert.deepEqual(past.initialClasses,start.initialClasses);
+  assert.equal(past.canApply,false);
+  assert.equal(past.canConfirm,false);
+  assert.equal(past.currentAbsences,undefined);
+  assert.equal(past.operational,undefined);
+  assert.equal(past.weeklyLoad,undefined);
+  assert.equal(f.call(author,'read',{},later).startLinksVerified,undefined);
   assert.deepEqual(past.lessons,saved.lessons);
   assert.throws(()=>f.acquire(officer,saved.version,1,later),denied);
   assert.throws(()=>f.call(officer,'rename',rename,later),denied);

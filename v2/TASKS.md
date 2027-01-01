@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Original lessons after Apply · 2 January 2027 SGT
+
+Model: Codex. Hold PRs 400 to 402. [PR 402](https://github.com/Gongshang-Primary/gsis/actions/runs/53200714948) tests the built editor and a day without publication. A separate full synthetic publication exposed an alias mismatch. The fixture that inserted the original lessons directly did not use planner aliases. It missed a blank lower row and a change to the intervals after planning.
+
+[The new service journey](tests/roster-personal-applied.test.mjs) exercises real planner aliases. The correction translates each teacher through the original plan and freezes its school hours in the private publication link. No historical repair or account matching by name. Seven personal browser checks and a separate historical preview passed. Keep the updated recovery reader on rollback. No configuration, notification or authority change. Keep Dot 381A pending. Legacy Roster stays official.
+
 ## SRC 280 and 281 · Local Worker journeys · 2 January 2027 SGT
 
 Model: Codex. Hold [PR 400](https://github.com/Gongshang-Primary/gsis/actions/runs/53198596585). All four regression groups, 2,021 service checks and 783 browser checks passed. The final weekly review assertion matched the Booking dates list as well as the Booking date input. The exact input and draft preservation checks now pass locally.

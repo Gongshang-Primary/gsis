@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import {appliedFixture} from './roster-personal-applied.mjs';
 import { personalFixture, user, monday, saturday } from './roster-personal-fixture.mjs';
 
 const shell=readFileSync(new URL('../public/roster.html',import.meta.url),'utf8')
@@ -9,8 +10,8 @@ const shell=readFileSync(new URL('../public/roster.html',import.meta.url),'utf8'
 const source=readFileSync(new URL('../../roster-update/public/roster-operations-ui.js',import.meta.url),'utf8');
 const classic=runInNewContext(source.split('/* GSIS_ROSTER_TIMETABLE_VIEW_END */')[0]+'\nGSISRosterTimetableView');
 const table=page=>page.locator('table.ops-daily-overlay');
-async function open(page,{today=saturday,who=user,changed=false,retry=false,...options}={}) {
-  const fixture=personalFixture();
+async function open(page,{today=saturday,who=user,changed=false,retry=false,applied=false,...options}={}) {
+  const fixture=applied ? appliedFixture() : personalFixture();
   const calls=[];
   let daily;
   try {
@@ -90,6 +91,26 @@ test('A published STAPLER comparison is aligned to issued hours, with absence an
   await expect(table(page).locator('tbody tr').last()).toContainText('Math');
   await expect(table(page).locator('thead')).toContainText(/07:40.*23:50.*24:00/);
   await expect(table(page)).not.toContainText(/Private|Never visible|Another teacher/);
+});
+
+test('Real planner aliases preserve the published move and its original cell under the same teacher',async({page})=>{
+  const {daily}=await open(page,{today:monday,applied:true});
+  await compare(page,daily);
+  const rows=table(page).locator('tbody tr');
+  await expect(rows.first().locator('td').nth(5)).toContainText('Math');
+  await expect(rows.last().locator('td').nth(3)).toContainText('Math');
+  await expect(table(page).locator('[data-timetable-changed]')).toHaveCount(2);
+  await expect(table(page)).not.toContainText('Private lesson');
+});
+
+test('Changed bell times mark unmatched slots without suggesting a lesson was removed',async({page})=>{
+  await open(page,{today:monday,applied:true,mode:'end and start',move:false});
+  const grid=table(page);
+  await expect(grid.getByText('No matching time')).toHaveCount(2);
+  await expect(grid.locator('[data-timetable-changed]')).toHaveCount(0);
+  await expect(grid.locator('tbody tr').first()).toContainText(/Morning.*Art.*Science.*Math/);
+  await expect(grid.locator('tbody tr').last()).toContainText(/Morning.*No matching time.*No matching time.*Math/);
+  await expect(page.locator('main')).toContainText('Only periods with the same start and end times are compared.');
 });
 
 test('A verified free day has different evidence from an unavailable original day',async({page})=>{

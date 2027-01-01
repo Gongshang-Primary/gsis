@@ -39,7 +39,21 @@ export function personalDay({date,name,day,duties=[],periodTimes,starts,lastPeri
     const [start='',end='']=(time || '').split(' to ');
     return {period,start,end};
   });
-  const cells=grid=>columns.map(({period})=>grid.get(period) || blank());
+  // The same P number may now be a different lesson. Classic aligns
+  // both endpoints of the issued interval before showing a difference.
+  const unmatchedPeriods=[];
+  const cells=grid=>columns.map(({period})=>{
+    let index=period;
+    if (grid===original && baseline && day.baselineTimes) {
+      const issued=periodTimes?.[period];
+      index=issued ? day.baselineTimes.indexOf(issued) : -1;
+      if (index<0 || index!==day.baselineTimes.lastIndexOf(issued)) {
+        unmatchedPeriods.push(period);
+        return blank();
+      }
+    }
+    return grid.get(index) || blank();
+  });
   return {date,name:name || '',periods:columns,baseline:{cells:cells(original)},modified:{cells:cells(modified)},
-    linked,baselineKnown:baseline,clock:periodTimes?'published':'reference'};
+    ...(unmatchedPeriods.length && {unmatchedPeriods}),linked,baselineKnown:baseline,clock:periodTimes?'published':'reference'};
 }

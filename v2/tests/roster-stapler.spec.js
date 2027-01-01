@@ -2522,3 +2522,33 @@ test('Original STAPLER round trips an unsaved move through Classic 4.3 and recov
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Original STAPLER compares a past day in preview without reopening the saved plan for edits',async({page})=>{
+  const model=school([],true);
+  try {
+    const {stapler}=await import('../server/roster-stapler.mjs');
+    const command=(action,body={})=>model.request(admin,'stapler',{date,action,...body});
+    const start=command('acquire',{version:0,revision:0,copyLessons:true});
+    const saved=command('save',{token:start.token,version:0,revision:0,
+      lessons:start.lessons.map(row=>({...row,periods:'2'}))});
+    command('release',{version:saved.version,token:start.token});
+    const actions=[];
+    model.request=(who,action,body)=>{
+      expect(action).toBe('stapler');
+      actions.push(body.action);
+      return stapler(model.sql,who,body,0,Date.parse('2099-01-06T00:01:00+08:00'));
+    };
+    const {click}=await open(page,model,admin,date,true);
+    await expect(page.locator('.stapler-dates')).toContainText('Past date');
+    await click('Preview STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
+    await expect(frame.locator('[data-pane=teacher] [data-period="0"] .ghost')).toContainText('Math');
+    await expect(frame.locator('[data-pane=class] [data-period="2"] [data-tile]')).toContainText('Math');
+    await expect(frame.locator('[data-save]')).toBeDisabled();
+    await frame.locator('[data-comparison-toggle]').uncheck();
+    await expect(frame.locator('.ghost')).toHaveCount(0);
+    expect(actions).toEqual(['dates','read']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
