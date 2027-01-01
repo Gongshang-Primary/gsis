@@ -752,7 +752,7 @@ export function mount(root, ctx) {
   const dayNotice = el('p', null, 'ops-warning roster-date-notice');
   dayNotice.setAttribute('role', 'status');
   dayNotice.hidden = true;
-  let midnight;
+  let midnight,updateDutyDay;
   function checkDay() {
     clearTimeout(midnight);
     if (destroyed || document.hidden) return;
@@ -767,6 +767,7 @@ export function mount(root, ctx) {
     if (when && when.textContent !== label) when.textContent = label;
     const next = Date.parse(now + 'T00:00:00+08:00') + 86400000;
     midnight = setTimeout(checkDay, Math.max(1, next - Date.now()));
+    updateDutyDay?.(now);
   }
   let warningTimer, warningCache;
   function rosterWarnings() {
@@ -1278,6 +1279,7 @@ export function mount(root, ctx) {
     }
     stopPlanning?.();
     stopPlanning = null;
+    updateDutyDay = undefined;
     ctx.checkRoster?.();
     const viewer = !canPublish();
     const day = dayAt();
@@ -1549,10 +1551,12 @@ export function mount(root, ctx) {
         ],
       );
     }
-    if (tab === 'Duties')
-      return myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties,
+    if (tab === 'Duties') {
+      updateDutyDay=myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties,
         noticePublication:noticeFor(date),
         unavailableRequest:coverState.unavailableRequest});
+      return;
+    }
     if (tab === 'Updates') {
       ui.tools.append(button('Request relief', request));
       const rows = viewer || visible() ? ctx.data.published?.[date] || [] : [];

@@ -127,3 +127,14 @@ test('An invalid upload stamp does not turn an uploaded baseline into a working 
   assert.equal(daily.baselineSource,undefined);
   assert.equal(daily.baseline.cells[3][0],'Math');
 });
+
+for (const path of ['$.baseline.lessons','$.baseline.lessons[0].teachers']) test('An incomplete comparison at '+path+' keeps the valid published row',t=>{
+  const {read,db}=school(t,{starter:'working'});
+  const before=read().daily;
+  assert.equal(before.baselineSource,'working');
+  db.prepare('UPDATE roster_public_timetables SET content=json_remove(content,?)').run(path);
+  const {daily}=read();
+  assert.equal(daily.baselineSource,undefined);
+  assert.equal(daily.baselineKnown,false);
+  assert.deepEqual(daily.modified,before.modified);
+});

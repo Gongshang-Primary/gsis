@@ -1,6 +1,35 @@
 # Roster feature comparison
 
-30 December 2026 · SRC 107, 108 and 109
+## Acceptance map · 2 January 2027 SGT
+
+Use the [legacy inventory](ROSTER-WORKFLOWS.md) for the full sequence. The links below identify reproducible checks in V2. A passing fixture proves only the exercised path. Record the actual serving commit, account role, date, viewport and observed result separately in Dot 381A. Legacy Roster remains official.
+
+| Workflow | Evidence to inspect | Limit or live check |
+| --- | --- | --- |
+| 1. Report Absence | [Teachers and periods](tests/roster-absence-periods.spec.js), [optional instructions](tests/roster-review.spec.js), [colleague arrangements](tests/roster-arrangements.spec.js) | Check adjacent matching lessons and gaps. Never submit a rehearsal as a school absence. |
+| 2. Manage reported absences | [Edits and interrupted submissions](tests/roster-report-continuity.spec.js), [saved instructions](tests/roster-saved-instructions.spec.js) | Check retained work and the receipt separately. |
+| 3. Assign Relief | [Day history](tests/roster-allocation.spec.js), [eligibility](tests/roster-relief-eligibility.spec.js) | Check manual choices after an automatic run. A draft remains private. |
+| 4. Daily Notify | [Audience and visibility](tests/roster-ui.spec.js), [cancellations](tests/roster-cancellations.spec.js) | Separate publication, queue acceptance and delivery. Live delivery is unverified. |
+| 5. Absences by Date | [Review](tests/roster-review.spec.js), [dated exports](tests/roster-daily-assignments.spec.js) | Compare the same date and publication status. |
+| 6. Manage ad hoc relief | [Contact and period changes](tests/roster-adhoc.spec.js) | Check availability and the effect of shortening a duty. |
+| 7. Shared STAPLER | [Date management, requests and grids](tests/roster-stapler.spec.js), [original editor](tests/roster-classic-bulk.spec.js), [local Worker](tests/roster-stapler-worker.spec.js), [offline files](tests/stapler-interchange.spec.js) | Dot uses Preview STAPLER or Preview upload. Open STAPLER can acquire the lock. Save, Confirm, Apply and publication are separate. |
+| 8. WhatsApp Inbox | [Conversation and retry](tests/inbox-replies.spec.js) | Use synthetic recipients. An accepted request alone cannot prove delivery. |
+| 9. Check Availability | [Timetable and absence checks](tests/roster-availability.spec.js) | A missing timetable cannot certify a free period. |
+| 10. Timetable | [Odd and even weeks](tests/roster-weekly-grid.spec.js), [complete source](tests/roster-source-pattern.spec.js) | Inspect both weeks and the final period. Distinguish a dated change from the repeated pattern. |
+| 11. Daily Updates | [Review and reports](tests/roster-daily-report.spec.js) | Check recipients without sending live mail. |
+| 12. Statistics | [Weekly and annual calculations](tests/roster-stats.spec.js), [Classic comparisons](tests/roster-history.spec.js) | External historical totals still need reconciliation with approved records. |
+| 13. Baseline Timetable | [Imports](tests/roster-import.spec.js), [catalogue and restore](tests/roster-catalogue.spec.js) | Inspect the existing upload without overwriting, activating or pruning it. |
+| 14. My Relief Duties | [Today and usual baseline](tests/roster-personal-day.spec.js), [duty receipts](tests/roster-personal-duties.spec.js), [history](tests/roster-personal-history.spec.js) | Require a verified release and teacher link for a positive comparison. Earlier Google history stays separate. |
+| 15. Learn about Auto Allocation | [Explanation and calculation](tests/roster-transparency.spec.js) | Distinguish the original decision from a later manual change. |
+| 16. Recess Regression | [Dated settings](tests/roster-recess.spec.js), [STAPLER review](tests/stapler-recess-review.spec.js) | Compare the stored default, intended break and applied result. |
+| 17. SMC Duty Roster | [Dated access](tests/roster-lineup.spec.js) | Verify the duty date and sponsor. A planning approval is scoped to the date. |
+| 18. Custom Notifications | [Instruction rules](tests/roster-notices.spec.js) | Inspect the preview for class and group names that look alike. |
+| 19. Manage Absence Type | [Periods and details](tests/roster-absence-periods.spec.js) | Confirm selection of active reasons and handling of older reports. |
+| 20. System Config | [Settings](tests/suite-roster-settings.test.mjs), [rules](tests/roster-rules.test.mjs), [quota](tests/roster-quota.test.mjs) | Use current school choices. No policy change is implied by these tests. |
+| 21. Opening balances | [Prior evidence and receipts](tests/roster-opening-receipts.spec.js) | Review matches before applying. A comparison is not an import. |
+| 22. Prune records | [Storage counts](tests/roster-storage-breakdown.test.mjs), [recovery rehearsal](tests/roster-recovery.test.mjs) | V2 provides inspection and rehearsal. Destructive pruning remains outside the verified scope. Keep original records. |
+
+## Historical review · 30 December 2026 · SRC 107, 108 and 109
 
 Historical baseline. See the [31 December review](ROSTER-UI.md) for the latest work in PR 330, the V1 rules and the remaining acceptance tests.
 
