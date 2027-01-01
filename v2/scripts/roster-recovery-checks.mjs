@@ -274,6 +274,7 @@ function plans(table,data) {
   const records = chunks(table('stapler_chunks','day,version,seq'),r=>byDay(r.day,r.version));
   check(records.size===versions.length);
   const savedDays=new Set(versions.map(r=>r.day));
+  const entries=new Map(versions.map(row=>[byDay(row.day,row.version),row]));
   for(const row of table('stapler_names')) {
     check(savedDays.has(row.day) && text(row.name) && row.name.length<=100 &&
       text(row.actor) && Number.isSafeInteger(row.at));
@@ -282,6 +283,26 @@ function plans(table,data) {
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
+    if (Object.hasOwn(plan,'dateReceipt')) {
+      const receipt=plan.dateReceipt, event=entries.get(byDay(day,version));
+      check(receipt && uuid(receipt.id) && ['Deleted','Moved','Restored','Reset','Recovered'].includes(kind) &&
+        source===version-1 && version>0);
+      const keys=['id'];
+      if (kind==='Moved') {
+        keys.push('destination');
+        const moved=entries.get(byDay(receipt.destination,0));
+        check(date(receipt.destination) && receipt.destination!==day && moved?.kind==='Moved draft' &&
+          moved.at===event.at && moved.actor===event.actor);
+      }
+      if (kind==='Recovered') {
+        keys.push('targetVersion');
+        const target=receipt.targetVersion;
+        check(Number.isSafeInteger(target) && target>=0 && target<version &&
+          records.has(byDay(day,target)) && versions.some(row=>row.day===day && row.source===target &&
+            row.version<version && ['Reset','Recovered'].includes(row.kind)));
+      }
+      check(Object.keys(receipt).every(key=>keys.includes(key)));
+    }
     if (plan.customClasses!==undefined) check(validClasses(plan.customClasses));
     if (plan.formLevels!==undefined) {
       check(validFormLevels(plan.formLevels,plan.customClasses) && validClasses(plan.emptyClasses,1000));

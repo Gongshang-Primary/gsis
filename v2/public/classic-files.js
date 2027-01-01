@@ -1,5 +1,5 @@
 import {fromClassic,importClassic} from './classic-plan.js';
-import {interchange,recoveryDownload} from './roster-stapler-interchange.js';
+import {classicDownload,interchange,recoveryDownload} from './roster-stapler-interchange.js';
 import {draftSetup} from './stapler-tab.js';
 import {modal} from './ui.js';
 import {excelLibrary} from './excel.js';
@@ -67,6 +67,12 @@ export function classicFiles({data,model,canMapTeachers=false,week}) {
     // staff IDs, lease, current absences, pending writes or comparison data.
     recoveryDownload(dialog,()=>options(plan,read),{
       verify(){if (!current()) throw Error(stale);},
+    }).click();
+  }
+  function exportClassic(plan,active) {
+    const {read,current}=session(plan,active);
+    classicDownload(dialog,options(plan,read),()=>{
+      if (!current()) throw Error(stale);
     }).click();
   }
   function importPlan(plan,active,replace) {
@@ -154,5 +160,5 @@ export function classicFiles({data,model,canMapTeachers=false,week}) {
       (groupOnly?' Cards without a class appear in Teacher Summary only.':'')+
       ' Use recovery JSON to keep Card Pit and suspension details.';
   }
-  return {recovery,importPlan,excel,canWeek,exportWeek,close};
+  return {recovery,exportClassic,importPlan,excel,canWeek,exportWeek,close};
 }

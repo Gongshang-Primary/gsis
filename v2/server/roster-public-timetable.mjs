@@ -217,6 +217,25 @@ export function saveTimetable(sql, previous, data, release = false) {
   }
 }
 
+// Planning permission and personal timetable visibility are independent.
+// Only return date labels. Opening one always rechecks the current release.
+export function mySuspensions(sql,user,today,applied) {
+  const upcoming=[...applied.keys()].filter(day=>day>=today).sort();
+  if (!upcoming.length || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
+    return [];
+  const staff=verifiedContacts(sql).get(user.email);
+  if (!staff) return [];
+  const data=noticeRoster(sql,today,today,true);
+  const latest=new Map((data.archive || []).map(row=>[row.date,row.id]));
+  return upcoming.filter(date=>{
+    const publication=latest.get(date);
+    if (!publication || data.visibility?.[date]!==true) return false;
+    const [link]=sql.exec('SELECT 1 FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
+      publication,staff,user.email);
+    return !!link && visibleDay(sql,date,data).day?.staplerDate===date;
+  });
+}
+
 export function publishedTimetable(sql,date) {
   checkDate(date);
   return visibleDay(sql,date,noticeRoster(sql,date,date,true));

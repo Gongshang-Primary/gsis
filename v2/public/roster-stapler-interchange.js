@@ -158,10 +158,9 @@ export function recoveryDownload(dialog,source,{title='Download recovery JSON',d
   });
 }
 
-export function interchange(tools,options) {
-  const {date,lessons,editing,dialog,edit,isCurrent}=options;
-  tools.append(recoveryDownload(dialog,()=>options,options.recovery));
-  tools.append(button('Export Classic 4.3 JSON',()=>{
+export function classicDownload(dialog,options,verify) {
+  const {date,lessons}=options;
+  return button('Export Classic 4.3 JSON',()=>{
     const d=dialog('Export Classic 4.3 JSON');
     d.add(el('p','Open this file in the GSiS Classic 4.3 download. It contains one weekday and teacher names. It excludes the source workbook and all relief records. Store it securely.'),
       el('p','Classic reads Class · Group as separate fields and shows suspended lessons in the Card Pit. Saving again in Classic splits team lessons into separate cards and removes V2 suspension flags. Keep the recovery JSON to retain the original groups and flags.'));
@@ -180,10 +179,17 @@ export function interchange(tools,options) {
     if (lessons.some(l=>l.coverFor))
       d.add(el('p','Classic drops original teacher links for converted cover. Download recovery JSON to keep them.','ops-warning'));
     d.submit('Download Classic JSON',()=>{
+      verify?.();
       save(classicPlan(options),'GSiS_Classic_4.3_'+date+'.json',32000000);
     });
     d.show();
-  }));
+  });
+}
+
+export function interchange(tools,options) {
+  const {date,lessons,editing,dialog,edit,isCurrent}=options;
+  tools.append(recoveryDownload(dialog,()=>options,options.recovery));
+  tools.append(classicDownload(dialog,options));
   if (!editing) return;
   tools.append(button('Import JSON',()=>{
     const d=dialog('Import JSON');

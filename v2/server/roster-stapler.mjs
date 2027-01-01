@@ -2,7 +2,7 @@ import {validFormLevels} from '../public/stapler-cohorts.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
-import {teacherPattern} from './roster-public-timetable.mjs';
+import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
 import {planTiming} from '../public/stapler-times.js';
@@ -72,7 +72,7 @@ function save(sql,date,version,actor,at,kind,source,snapshot) {
   }
   return snapshot;
 }
-function read(sql,date,version) {
+function savedSnapshot(sql,date,version) {
   const chunks=[];
   for (const {seq,content} of sql.exec('SELECT seq,content FROM stapler_chunks WHERE day=? AND version=? ORDER BY seq',date,version)) {
     check(seq===chunks.length,'Incomplete STAPLER plan.',409);
@@ -80,6 +80,12 @@ function read(sql,date,version) {
   }
   check(chunks.length,'STAPLER plan unavailable.',409);
   return JSON.parse(chunks.join(''));
+}
+function read(sql,date,version) {
+  // A receipt belongs only to the operation that wrote this revision.
+  // Never restore or copy it into another plan, or return it with cards.
+  const {dateReceipt,...plan}=savedSnapshot(sql,date,version);
+  return plan;
 }
 // A plan owns its own staff list and complete lessons. Only the server sees
 // the identity map. Never copy contact details, absences, availability or R.
@@ -270,8 +276,25 @@ function previewSetup(current,selected,manager) {
 // Retain all snapshots. No confirmation crosses a deletion, move or reset.
 const boundary = ['Deleted','Moved','Restored','Reset','Recovered'];
 const removed = kind => kind==='Deleted' || kind==='Moved';
+const dateActions={deletePlan:'Deleted',movePlan:'Moved',restorePlan:'Restored',resetPlan:'Reset',recoverPlan:'Recovered'};
 function lifecycle(sql,user,body,now,data) {
-  const {date,action,version,destination}=body;
+  const {date,version,destination,requestId}=body;
+  const checking=body.action==='checkDateChange', preparing=body.action==='prepareDateChange';
+  const action=checking || preparing ? body.operation : body.action;
+  check(Object.hasOwn(dateActions,action) || (!checking && !preparing && action==='reviewReset'),
+    'Choose a date action.');
+  check(Number.isSafeInteger(version) && version>=0,'Choose a saved revision.');
+  if (checking || requestId!==undefined) check(uuid(requestId),'Open the date action again.');
+  if (checking) {
+    check(manages(user,data,date),'Manage this date before reviewing the change.',403);
+    const kind=dateActions[action];
+    const row=first(sql,'SELECT actor,kind FROM stapler_versions WHERE day=? AND version=?',date,version+1);
+    if (row?.actor!==user.email || row.kind!==kind) return {recorded:false};
+    const saved=savedSnapshot(sql,date,version+1).dateReceipt;
+    if (saved?.id!==requestId || action==='movePlan' && saved.destination!==destination ||
+        action==='recoverPlan' && saved.targetVersion!==body.targetVersion) return {recorded:false};
+    return {recorded:true,date,version:version+1,kind,requestId};
+  }
   const today=new Date(now+8*3600000).toISOString().slice(0,10);
   function guard(day,roster) {
     check(manages(user,roster,day),'Manage this date before changing the plan.',403);
@@ -290,6 +313,7 @@ function lifecycle(sql,user,body,now,data) {
   const target=recovering ? body.targetVersion : version;
   if (recovering) check(state.history.some(row=>row.source===target && ['Reset','Recovered'].includes(row.kind)),
     'Choose an archived revision.',409);
+  if (preparing) return {date,version,operation:action};
   const plan=read(sql,date,target);
   if (action==='reviewReset') {
     const prior=read(sql,date,version);
@@ -317,11 +341,13 @@ function lifecycle(sql,user,body,now,data) {
     save(sql,destination,0,user.email,now,'Moved draft',null,copy);
     if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',destination,name,user.email,now);
   }
-  const kind={deletePlan:'Deleted',movePlan:'Moved',restorePlan:'Restored',resetPlan:'Reset',recoverPlan:'Recovered'}[action];
+  const kind=dateActions[action];
   if (removed(kind)) sql.exec("UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=? WHERE day=? AND status IN ('pending','approved')",now,user.email,date);
   const next=action==='resetPlan' ? {...plan,lessons:[]} : plan;
+  if (requestId) next.dateReceipt={id:requestId,...(action==='movePlan' ? {destination} : {}),
+    ...(recovering ? {targetVersion:target} : {})};
   save(sql,date,version+1,user.email,now,kind,version,next);
-  return {date,version:version+1,kind};
+  return {date,version:version+1,kind,...(requestId ? {requestId} : {})};
 }
 
 function configure(plan,body,{visitorAlias,directory}={}) {
@@ -722,7 +748,8 @@ function planningDates(sql,user,now) {
       operational:permitted && (suspended.has(date) || applied.has(date)),
       requestStatus,pendingCount:pending.get(date) || 0});
   }
-  return {dates,deleted,resets,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
+  const publishedDates=mySuspensions(sql,user,today,applied);
+  return {dates,deleted,resets,today,...(publishedDates.length ? {publishedDates} : {}),managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
 }
 
 // Period settings change independently of the Roster revision. Compare
@@ -742,7 +769,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     ['confirmed','applied'].includes(body.snapshot),'Choose a saved timetable to preview.');
   if (action==='dates') return planningDates(sql,user,now);
   const data=noticeRoster(sql,date,date);
-  if (['deletePlan','movePlan','restorePlan','resetPlan','reviewReset','recoverPlan'].includes(action))
+  if (Object.hasOwn(dateActions,action) || ['reviewReset','prepareDateChange','checkDateChange'].includes(action))
     return lifecycle(sql,user,body,now,data);
   check(!removed(first(sql,'SELECT kind FROM stapler_versions WHERE day=? ORDER BY version DESC LIMIT 1',date)?.kind),
     'Plan unavailable. Return to suspension dates.',409);
