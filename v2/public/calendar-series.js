@@ -47,7 +47,7 @@ export function seriesDates(year, rule) {
 
 // A missing original date is a deleted occurrence. A different start date is
 // a moved occurrence. Neither should be undone by editing a series title.
-export function seriesSlots(events, year, row, rule) {
+function seriesSlots(events, year, row, rule) {
   const dates = seriesDates(year, rule);
   if (!row?.seriesId) return dates.map((date, i) => ({ date, prior: i === 0 ? row : null }));
   const members = new Map(events.filter((e) => e.seriesId === row.seriesId).map((e) => [e.occurrenceDate, e]));
@@ -72,6 +72,21 @@ function duration(event, year) {
   return days;
 }
 
+// Preview and save must apply the same moves and individual durations.
+export function projectSeries(events, year, row, rule, values) {
+  const span = duration(values, year);
+  const resize = !row || span !== duration(row, year);
+  return seriesSlots(events, year, row, rule).map(({ date, prior }) => {
+    const existing = prior?.seriesId ? prior : null;
+    const offset = existing ? number(existing.start, year) - number(existing.occurrenceDate, year) : 0;
+    const start = number(date, year) + offset;
+    const end = start + (!existing || resize ? span : duration(existing, year));
+    const slot = { date, prior, start: iso(start), end: iso(end) };
+    duration(slot, year);
+    return slot;
+  });
+}
+
 export function checkEventFields(values) {
   if (!values.title.trim()) throw Error('Enter an event title.');
   if ((values.from || values.to) && (![values.from, values.to].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ||
@@ -84,17 +99,17 @@ export function checkEventFields(values) {
 // Expand only in the draft. Publication still uses the ordinary event field
 // allowlist. An edit to one occurrence keeps its series and original date.
 export function editOccurrences(events, year, row, values, rule = null) {
-  const span = duration(values, year);
   checkEventFields(values);
   if (row && !events.some((e) => e.id === row.id)) throw Error('Reopen this event before editing.');
   if (!rule) {
+    duration(values, year);
     if (!row && events.length >= 5000) throw Error('A year can contain up to 5000 events.');
     const event = { ...row, ...values, id: row?.id || crypto.randomUUID() };
     if (event.audience === 'Staff') event.parentDetails = '';
     return row ? events.map((e) => e.id === row.id ? event : e) : [...events, event];
   }
   if (rule.start !== values.start) throw Error('Check the start date of the series.');
-  const slots = seriesSlots(events, year, row, rule);
+  const slots = projectSeries(events, year, row, rule, values);
   const seriesId = row?.seriesId || crypto.randomUUID();
   const changes = {};
   for (const [key, value] of Object.entries(values))
@@ -103,22 +118,17 @@ export function editOccurrences(events, year, row, values, rule = null) {
     changes.parentText = values.parentText;
     changes.parentDetails = values.parentDetails;
   }
-  const resize = !row || span !== duration(row, year);
-  const replacements = slots.map(({ date, prior }) => {
+  const replacements = slots.map(({ date, prior, start, end }) => {
     const existing = prior?.seriesId ? prior : null;
-    const offset = existing ? number(existing.start, year) - number(existing.occurrenceDate, year) : 0;
-    const start = number(date, year) + offset;
-    const end = start + (!existing || resize ? span : duration(existing, year));
     const event = {
       ...(existing ? { ...existing, ...changes } : values),
       // New slots inherit the import restriction even though the editor omits it.
       ...(!existing && row?.staffVenueOnly && { staffVenueOnly: true }),
       id: prior?.id || crypto.randomUUID(),
-      start: iso(start), end: iso(end),
+      start, end,
       seriesId, recurrence: rule, occurrenceDate: date,
     };
     if (event.audience === 'Staff') event.parentDetails = '';
-    duration(event, year);
     return event;
   });
   // Preserve row order so a no-op save does not mark a published year as changed.

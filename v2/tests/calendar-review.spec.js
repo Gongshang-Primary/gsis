@@ -183,3 +183,24 @@ for (const series of [false, true]) test('Calendar keeps event edits when backin
   expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('Entire series shows the moved dates in the preview and before removing them', async ({ page }) => {
+  const initial = base();
+  const event = { title: 'Staff briefing', start: '2027-01-04', end: '2027-01-04', lane: 'Day',
+    from: '09:00', to: '10:00', audience: 'Staff', venue: 'Hall', parentText: '', notes: '' };
+  const events = editOccurrences([], '2027', null, event,
+    { start: event.start, frequency: 'weekly', interval: 1, count: 3 });
+  initial.years[2027].events = editOccurrences(events, '2027', events[1],
+    { ...event, start: '2027-01-29', end: '2027-01-29' });
+  const { saves, errors } = await load(page, initial, admin);
+  await calendarView(page, 'Events');
+  await action(page, 'Edit').first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit event' });
+  await editor.getByLabel('Edit', { exact: true }).selectOption('all');
+  const summary = editor.locator('.cal-recurrence[role=status]');
+  await expect(summary).toContainText('3 occurrences from 4 Jan to 29 Jan');
+  await editor.getByLabel('Occurrences', { exact: true }).fill('1');
+  await expect(summary).toContainText('This removes 2 occurrences (18 Jan, 29 Jan)');
+  expect(errors).toEqual([]);
+  expect(saves).toEqual([]);
+});

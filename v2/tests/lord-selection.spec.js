@@ -424,3 +424,39 @@ test('Switching equipment keeps a pending Start until End and rejects a busy sta
     {name:'Atlas', startPeriod:7, endPeriod:9},
   ]);
 });
+
+test('A batch identifies a bad device count on another date and lets staff correct that cart', async ({page}) => {
+  const data = await open(page);
+  await details(page);
+  const first = slot(page, 'b', 4);
+  await first.click();
+  await first.click();
+  const quantity = field(page, 'Number of devices');
+  const rows = page.locator('.selection-row button[aria-pressed]');
+  await quantity.fill('15');
+  await field(page, 'Date').fill('2027-01-09');
+  const second = slot(page, 'a', 5);
+  await second.click();
+  await second.click();
+  const confirm = button(page, 'Confirm batch (2)');
+  await expect(confirm).toBeDisabled();
+  await expect(rows.first()).toContainText('15 devices');
+  await expect(rows.last()).toContainText('42 devices');
+  await expect(page.getByText(/Birch.*2027-01-08.*whole number from 1 to 14/)).toBeVisible();
+  await rows.first().click();
+  await expect(quantity).toBeFocused();
+  for (const value of ['', '0', '1.5', '15']) {
+    await quantity.fill(value);
+    await expect(confirm).toBeDisabled();
+    await expect(quantity).toBeFocused();
+  }
+  expect(data.bookings).toHaveLength(0);
+  await quantity.fill('1');
+  await expect(rows.first()).toContainText('1 device');
+  await expect(quantity).toBeFocused();
+  await confirm.click();
+  await expect(page.locator('.loan-record')).toHaveCount(2);
+  expect(data.bookings).toMatchObject([
+    { name:'Birch', date:day, requested:1 }, { name:'Atlas', date:'2027-01-09', requested:42 },
+  ]);
+});

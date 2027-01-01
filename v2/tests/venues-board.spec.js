@@ -28,6 +28,10 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
     linked = room('A2', 'Annex', { link: hall.id, buffer: 10 });
   const studio = room('B1', 'Studio', { owners: [person('power').email], ...setup.studio }),
     closed = room('C1', 'Lab', { enabled: false });
+  if (setup.retiredLink) {
+    studio.link = hall.id;
+    hall.enabled = false;
+  }
   const other = {
     id: randomUUID(),
     room: hall.id,
@@ -1310,4 +1314,29 @@ test('Weekly review lists the dates, updates busy periods and keeps booking deta
   expect(await review.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await button(review,'Cancel').click();
   expect(read().bookings).toEqual([other]);
+});
+
+test('A venue notes edit preserves the link and reservations of a room retired from Deploy', async ({ page }) => {
+  const { read, studio, hall, other } = await fixture(page, 'admin', [], { deployed: true, retiredLink: true, studio: { restricted: false } });
+  await button(page, 'Room settings').click();
+  const open = () => button(page.getByRole('row').filter({ hasText: 'Studio' }), 'Edit').click();
+  await open();
+  const dialog = page.getByRole('dialog', { name: 'Edit venue' });
+  const shared = dialog.getByLabel('Shared space');
+  await expect(shared).toHaveValue(hall.id);
+  await expect(shared.locator('option:checked')).toContainText(/Hall.*closed/i);
+  await expect(shared.locator('option')).toHaveCount(2);
+  await dialog.getByLabel('Booking conditions').fill('Return key');
+  await button(dialog, 'Save changes').click();
+  await expect(dialog).toHaveCount(0);
+  const data = read();
+  expect(data.rooms.find(r => r.id === studio.id)).toMatchObject({ link: hall.id, notes: 'Return key' });
+  const clash = { ...other, id: randomUUID(), room: studio.id };
+  expect(() => validate({ ...data, bookings: [...data.bookings, clash] }, data, person('admin'),
+    { deployedIds: [studio.id], powerUsers: [person('power').email] })).toThrow(/unavailable.*linked rooms/i);
+  await open();
+  await shared.selectOption('');
+  await button(dialog, 'Save changes').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().rooms.find(r => r.id === studio.id).link).toBe('');
 });

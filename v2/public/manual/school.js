@@ -198,7 +198,7 @@ const lord = {
         'To clear a yellow Start, choose Clear start or press Escape. At “Clear this start?” choose Keep to continue or Clear start to remove only that Start.',
         'Changing the date clears a yellow Start without asking. Completed blue ranges stay in the list with their device counts and Notes. Select Start and End on the new date or choose an earlier range from the list before confirming.',
         'On a phone, tap a completed range. On a computer, point to the range and choose Clear selection. At “Clear this selection?” choose Keep to leave it in place or Clear selection to remove that range. Clearing the last range resets Number of devices and clears Notes.',
-        'Review each cart, date, device count and period range. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
+        'Review each cart, date, device count and period range. Select a range to correct its quantity, even on an earlier date. Use a whole number up to the cart capacity or 200, whichever is lower. Choose Confirm booking for one selection or Confirm batch for several. Check the count before confirming. Find your references in Manage Bookings or use Bookings for a colleague’s loan.'
       ], [
         'If you leave the form open past midnight, check the booking date before you save. Your draft keeps its original date.',
         'Class, activity and subject can appear on the public display. Keep personal details and private notes out of those fields.',

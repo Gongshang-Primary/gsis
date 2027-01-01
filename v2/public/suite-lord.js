@@ -487,6 +487,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   label.append(choice);
   details.append(label);
   const defaultCount = c => Math.min(42, c.capacity);
+  const maximumCount = c => Math.min(200, c.capacity);
   const requested = input(details, 'Number of devices', 'number', edit?.requested ?? defaultCount(initial));
   requested.inputMode = 'numeric';
   requested.min = 1;
@@ -557,8 +558,10 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   }
   function description(entry) {
     const name = carts.find(c => c.id === entry.item).name;
+    const count = Number.isFinite(entry.requested)
+      ? entry.requested + (entry.requested === 1 ? ' device' : ' devices') : 'Enter a quantity';
     return name + ' · ' + entry.date + ' · ' +
-      periodRange({from:clock(entry.startPeriod), to:clock(entry.endPeriod + 1)});
+      periodRange({from:clock(entry.startPeriod), to:clock(entry.endPeriod + 1)}) + ' · ' + count;
   }
   function loadRange(entry) {
     activeRange = entry;
@@ -572,7 +575,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     date.value = entry.date;
     from.value = clock(entry.startPeriod);
     to.value = clock(entry.endPeriod + 1);
-    requested.value = entry.requested;
+    requested.value = Number.isFinite(entry.requested) ? entry.requested : '';
     notes.value = entry.notes;
   }
   function confirmClear(question, label, summary, onClear) {
@@ -686,10 +689,25 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
       late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
     if (info.textContent !== message) info.textContent = message;
   }
+  let rangeError = '';
+  function checkQuantities() {
+    // The form only contains the active cart. Check the other dates too.
+    let quantityError = '';
+    for (const entry of untouched ? [values()] : queue) {
+      const equipment = carts.find(c => c.id === entry.item);
+      const max = maximumCount(equipment);
+      if (!Number.isInteger(entry.requested) || entry.requested < 1 || entry.requested > max) {
+        quantityError = equipment.name + ' · ' + entry.date + ' · Enter a whole number from 1 to ' + max + '.';
+        break;
+      }
+    }
+    error.textContent = rangeError || quantityError;
+    submit.disabled = !!error.textContent || (!untouched && !activeRange);
+  }
   function draw(focusSlot) {
     checkDate();
     const current = cart(), x = period(from.value), y = period(to.value);
-    requested.max = Math.min(200, current.capacity);
+    requested.max = maximumCount(current);
     hover.hidden = true;
     const reserved = bookings.filter(b => b.id !== edit?.id && ['Booked','Collected'].includes(b.status));
     function conflict(c, a, z, day, buffer, prior) {
@@ -724,7 +742,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     override.closest('label').hidden = override.disabled = !(buffered && !overlap && admin);
     override.required = !override.disabled;
     updateInfo(current, entries);
-    error.textContent = invalid ? 'Choose a date and a valid period range.'
+    rangeError = invalid ? 'Choose a date and a valid period range.'
       : overlap ? 'This equipment is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
     // A date change detaches the form from the batch. Do not submit stale
     // rows while the visible quantity and notes belong to an unfinished range.
@@ -734,7 +752,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
       incomplete ? 'Choose Start and End' + (queue.length ? ' or select an existing range below.' : '.') :
       queue.length ? queue.length + (queue.length === 1 ? ' selection' : ' selections') + ' of 12' : 'Choose Start';
     if (!edit) submit.textContent = queue.length > 1 ? 'Confirm batch (' + queue.length + ')' : 'Confirm booking';
-    submit.disabled = !!error.textContent || incomplete;
+    checkQuantities();
     const old = viewport.scrollLeft;
     schedule.replaceChildren(header);
     header.replaceChildren(el('strong', 'Equipment', 'resource-name'));
@@ -810,11 +828,13 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     }
     renderQueue();
   }
-  for (const field of [requested, notes]) field.oninput = () => {
-    if (activeRange) {
-      activeRange.requested = requested.valueAsNumber;
-      activeRange.notes = notes.value.trim();
-    }
+  notes.oninput = () => {
+    if (activeRange) activeRange.notes = notes.value.trim();
+  };
+  requested.oninput = () => {
+    if (activeRange) activeRange.requested = requested.valueAsNumber;
+    checkQuantities();
+    renderQueue();
   };
   date.onchange = () => {
     if (edit) {

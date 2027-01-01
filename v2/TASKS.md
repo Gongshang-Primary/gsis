@@ -1,4 +1,12 @@
 # GSiS V2 task register
+## Shared spaces, series dates and device counts · 2 January 2027 SGT
+
+Model: Codex. A routine [venue edit](public/suite-venues.js) lost the link to a room removed from Deploy. Preserve the closed option for its existing link. Existing reservations still block the linked space. Only an explicit selection changes that value. Do not infer missing historical links.
+
+The [Calendar preview](public/calendar-series-ui.js) uses the same moved dates and durations as the draft and lists removed dates. [LORD](public/suite-lord.js) checks every queued quantity, displays the count and identifies which date needs correction. No change to booking validation on the server, delivery or school data.
+
+Each problem reproduced before the correction. The three Chromium reproductions now pass, as do 272 service tests. Full checks and live acceptance remain separate. For rollback restore the client and manual together from PR 409. Recheck any retired link before saving settings on an older client.
+
 ## SRC 280 · Original editor on every working day start · 2 January 2027 SGT
 
 Model: Codex. Copy these lessons once previously started a saved plan and acquired a lock immediately when working lessons matched or no upload existed. [The review](public/roster-stapler.js) now shows the date, staff and lesson counts, explains the one time copy and opens the original editor by default. Plan management remains available. Keep Apply, confirmation and publication distinct. Archive labels show original confirmation separately. Duty managers can preview the upload for their own past dates. No change of permission, data schema or school settings.
