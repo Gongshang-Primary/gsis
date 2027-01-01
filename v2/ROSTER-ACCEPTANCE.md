@@ -1,0 +1,38 @@
+# Roster release acceptance
+
+Use [the nested v0.9.9y paths](ROSTER-WORKFLOWS.md) for each numbered row. Each row inherits every control and exception in that path. Dot sampled legacy pages on 1 January 2027. The earlier hosted V2 session expired before these candidates were released. A sampled screen proves access only.
+
+| Legacy function | Candidate scope and required checks | Legacy browser | Hosted candidate | End to end |
+|---|---|---|---|---|
+| 1. **Report Absence** | Chips, relief choice, reasons, P0 to P16, grouped notes and availability grid in 376. Check repeated review, change teacher, replace and remove cover, close versus Keep, stale choice rejection and exactly one receipt. | Sampled | Pending | Pending |
+| 2. **Manage reported absences** | Own records and matching selection. Verify edit and cancellation after confirmation, instruction edits and export scope. | Pending | Pending | Pending |
+| 3. **Assign Relief** | Manual assign, clear, combine and no relief. Check automatic return, rerun protection, dated officer attribution and published difference. | Sampled | Pending | Pending |
+| 4. **Daily Notify** | Quiet, changed and all recipients. Compare preview counts, quiet visibility, delivery failures and acknowledgement without sending live messages. | Sampled | Pending | Pending |
+| 5. **Absences by Date** | School scope and review. Verify both legacy tabs, date filter, assigned relief detail and restricted access. | Sampled | Pending | Pending |
+| 6. **Manage Ad-hoc relief** | Dated availability. Check new versus existing contact, partial day removal, expiry and private duties link. | Sampled | Pending | Pending |
+| 7. **Stapler** | 372 to 376 add dates, past view, sponsor and revision controls. Check grant and rejection for one date, abandoned locks, rename and recovery. Custom staff, periods, cards, mats, Pit and native 4.3 round trip remain unverified. | Pending | Pending | Pending |
+| 8. **WhatsApp Inbox** | Check paging, media retry, stale threads, templates, receipt state and access loss. Evaluate 371 separately. | Sampled | Pending | Pending |
+| 9. **Check Availability** | Compare two teachers across absent free periods, suspended lessons and refreshed dates. | Sampled | Pending | Pending |
+| 10. **Timetable** | 378 provides both weeks and a dated STAPLER comparison. Verify a manual parity override. Class and TG share a combined label. Independent group membership and weekly export remain gaps. | Sampled | Pending | Pending |
+| 11. **Daily Updates** | Compare visible assignments before and after replacement. Check hidden snapshots and teacher acknowledgement. | Sampled | Pending | Pending |
+| 12. **Statistics** | Compare filtered and unfiltered totals, detail and export. Historical cumulative reporting remains open. | Pending | Pending | Pending |
+| 13. **Baseline Timetable** | Catalogue, radio clash resolution, optional preview and restore. Check holiday defaults, activation, skip, duplicate save and venue conflict warning. | Pending | Pending | Pending |
+| 14. **My Relief Duties** | Recipient Accept and Decline exist. Exercise request after SMC confirmation, withdrawal, obsolete request, actual duty after publication and instruction privacy. | Pending | Pending | Pending |
+| 15. **Learn about Auto Allocation** | 374 adds attribution and a copyable explanation. Compare automatic, manual overwrite and peer choices against the recorded actor, date and rules. | Pending | Pending | Pending |
+| 16. **Recess Regression** | Check recess exceptions on two dates, draft impact, reset and cancel. | Pending | Pending | Pending |
+| 17. **SMC Duty Roster** | Check dated team changes, home display and denial on the following date. | Pending | Pending | Pending |
+| 18. **Custom Notifications** | Check name settings, edit, removal, audience review and cancellation without dispatch. | Pending | Pending | Pending |
+| 19. **Manage Absence Type** | Check add, reorder, disable and effect on selectable periods in Report Absence. | Pending | Pending | Pending |
+| 20. **System Config** | Check allocation order, exclusions, workload limits, period settings, restore, discard, backup and report recipients. | Pending | Pending | Pending |
+| 21. **Opening balances** | Compare pasted matches, unmatched rows, cancellation and CSV. Direct Google archive import remains unverified. | Pending | Pending | Pending |
+| 22. **Prune records** | Require preview, recoverable archive and retrieval before considering pruning. No destructive legacy action authorised. | Pending | Pending | Pending |
+
+## Evidence
+
+Record build, role, date, expected and actual outcomes, redacted evidence and exceptions for each path. Test writes in isolation. Verify the recipient separately. Keep transport acknowledgement separate from delivery and from roster publication. Never infer success from a visible button. Retain role, date, draft and receipt protections.
+
+[376](https://github.com/Gongshang-Primary/gsis/actions/runs/53112250034) passed 910 service and 385 browser checks. [378](https://github.com/Gongshang-Primary/gsis/actions/runs/53114844819) and [379](https://github.com/Gongshang-Primary/gsis/actions/runs/53115272340) each passed 912 service and 386 browser checks. These totals apply to their own revisions.
+
+## SRC 259 and 260
+
+Keep unsaved general notes within the same teacher selection. Match lesson notes by teacher, date, period, lesson ID, subject, class and venue. A changed period selection requires a fresh availability review. Do not silently omit notes on dates that have yet to be revisited. Do not persist anything before Submit. Test repeated review, separate teachers and dates, and one submission.

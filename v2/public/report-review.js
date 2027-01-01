@@ -2,11 +2,12 @@ import { el, button } from './ui.js';
 import { periodTime } from './roster-period-time.js';
 import { arrangements } from './roster-arrangements.js';
 
-function groups(lessons) {
+function groups(lessons, notes) {
   const result = [];
   for (const row of lessons) {
     const previous = result.at(-1)?.at(-1);
     if (previous && row.period === previous.period + 1 &&
+        (notes.get(previous.period) || '') === (notes.get(row.period) || '') &&
         ['subject', 'className', 'venue'].every(key => previous[key] === row[key])) {
       result.at(-1).push(row);
     } else result.push([row]);
@@ -23,7 +24,7 @@ function instructionTable(draft, starts, changed) {
   tip.append(el('small', 'External relief teachers may lack Shared Drive access and printing. Include links they can open.'));
   headers.append(el('th', 'Period and time'), el('th', 'Subject or TG / class / venue'), tip);
   const body = table.createTBody();
-  for (const group of groups(draft.lessons)) {
+  for (const group of groups(draft.lessons, draft.notes)) {
     for (const lesson of group) {
       const row = body.insertRow();
       const period = el('th', 'P' + lesson.period);
@@ -76,6 +77,8 @@ export function reportReview(ctx, starts, dateText) {
   const title = el('h3', 'Relief instructions');
   title.tabIndex = -1;
   let ticket = 0, dialog;
+  // In memory only. A general note belongs to one exact reporting group.
+  const reviews = new Map();
 
   function reset() {
     ticket++;
@@ -85,8 +88,26 @@ export function reportReview(ctx, starts, dateText) {
 
   function show(input, email, dates, commit, teachers = []) {
     reset();
-    const drafts = new Map();
+
     const people = teachers.length ? teachers : [{name:email,email}];
+    const scope = JSON.stringify(people.map(person=>person.email).sort());
+    if (!reviews.has(scope)) reviews.set(scope,{notes:new Map(),general:''});
+    const saved = reviews.get(scope);
+    const selection = JSON.stringify([dates,input.periods,input.reliefRequired,input.start,input.end]);
+    if (saved.selection !== selection) {
+      saved.selection = selection;
+      saved.drafts = new Map();
+    }
+    const drafts = saved.drafts;
+    const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,row.subject,row.className,row.venue]);
+    function remember() {
+      for (const row of active.lessons) {
+        const key = lessonKey(active.date,active.email,row);
+        if (active.notes.has(row.period)) saved.notes.set(key,active.notes.get(row.period));
+        else saved.notes.delete(key);
+      }
+      describe();
+    }
     const toolbar = el('div', null, 'review-tools');
     toolbar.append(title);
     function selector(label, options) {
@@ -102,6 +123,7 @@ export function reportReview(ctx, starts, dateText) {
     const date = selector('Absence date', dates.map(day => [day, dateText(day)]));
     const clear = button('No relief instructions', () => {
       active.notes.clear();
+      remember();
       draw();
     });
     const own = button('Own arrangements', choose);
@@ -116,9 +138,15 @@ export function reportReview(ctx, starts, dateText) {
     const general = el('textarea');
     general.maxLength = 1000;
     general.rows = 3;
+    general.value = saved.general;
+    general.oninput = () => { saved.general = general.value; };
     note.append(general);
     panel.replaceChildren(toolbar, status, content, summary, submit, note);
     let active;
+    if (saved.notes.size && !drafts.size) {
+      const reminder = el('p','Revisit each teacher and date to restore matching notes. Check own arrangements again before submitting.', 'hint');
+      toolbar.after(reminder);
+    }
     title.focus();
     return load();
 
@@ -143,7 +171,7 @@ export function reportReview(ctx, starts, dateText) {
       submit.disabled = false;
       status.textContent = active.message || (active.lessons.length ? '' : 'No lessons need relief instructions.');
       content.replaceChildren();
-      if (active.lessons.length) content.append(instructionTable(active, starts, describe));
+      if (active.lessons.length) content.append(instructionTable(active, starts, remember));
       describe();
     }
 
@@ -177,6 +205,10 @@ export function reportReview(ctx, starts, dateText) {
         lessons:[...(result.lessons || [])].sort((a,b) => a.period - b.period),
         colleagues:result.colleagues || [], message:result.message, notes:new Map(), selected:[],
       };
+      for (const row of active.lessons) {
+        const text = saved.notes.get(lessonKey(day,address,row));
+        if (text) active.notes.set(row.period,text);
+      }
       drafts.set(key, active);
       draw();
     }
@@ -207,6 +239,12 @@ export function reportReview(ctx, starts, dateText) {
       if (submit.disabled || !submit.isConnected) return;
       if (dates.length > 1 && !window.confirm('Save ' + dates.length +
           ' calendar days, including weekends, for ' + people.map(p => p.name || p.email).join(', ') + '?')) return;
+      const unreviewed = [...saved.notes.keys()].some(key => {
+        const [day,address,,period] = JSON.parse(key);
+        return dates.includes(day) && input.periods?.includes(period) && !drafts.has(day+'|'+address);
+      });
+      if (input.reliefRequired !== false && unreviewed &&
+          !window.confirm('Some dates have notes from a previous review. Submit without those unreviewed notes?')) return;
       const plan = planRows(drafts);
       const generalNote = general.value.trim();
       panel.inert = submit.disabled = true;
