@@ -373,3 +373,11 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 
 1. Use [read only SQLite fixtures](tests/roster-storage-breakdown.test.mjs) with multiple parts per revision, upload and publication. Check bytes, empty tables and an earlier installation. Only an administrator may receive totals. The response must omit stored contents and identifiers.
 2. In [System Health](tests/roster-ui.spec.js) at 360 pixels open Storage and monthly checks. Select Storage breakdown, then switch back to scheduled checks. Verify the table clears on every switch, a mismatched total and a change of access. Retry a valid result. No write, deletion or change of retention is expected.
+
+## Shared class moves and baseline source · 2 January 2027 SGT
+
+1. [Move one shared lesson](tests/roster-classic-bulk.spec.js) by click, drag, keyboard and Card Pit. Both classes and the teaching group must remain. Keyboard focus should stay in the destination row. Cancel a move to an unrelated class, then accept and undo it.
+2. [Use V2 transactions](tests/roster-stapler.spec.js) to save, confirm and refresh a shared lesson from a synthetic upload. Check both original cells, both new cells, the saved membership, unchanged working day and absence of publication. Type a year in both date fields. Reject partial values without a navigation or loss of the lock.
+3. In the original editor, press Enter while editing a whole period with filtered rows. Require a preview and no draft. Apply a teacher row edit and a class row edit including parked cards. Check one undo restores all affected cards.
+4. [Compare issued lessons](tests/roster-personal-day.spec.js) with an upload and an edited working start. Check each label against the frozen evidence. The Classic comparison rows must agree with the issued hours and cells. Older releases should remain readable without claiming a source.
+5. [Check recess](tests/roster-stapler.test.mjs) with P16 ending at midnight and with a date change to a different recorded default. Keep the original date intact on rejection. Check [storage totals](tests/roster-storage-breakdown.test.mjs) against unidentified fragments and null details without changing the source.

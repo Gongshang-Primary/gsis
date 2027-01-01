@@ -1909,3 +1909,103 @@ test('An invalid school clock cannot strand a moved date or replace valid custom
   assert.equal(current.version,fixed.version);
   assert.deepEqual(current.starts,fixed.starts);
 });
+
+test('Follow recess keeps a short P16 ending at midnight and rejects a longer replacement',t=>{
+  const f=fixture(t), day=followRecess(f);
+  day.baselineRecess={4:[16]};
+  writeRoster(f.sql,f.data);
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[16]='23:50';
+  savePreferences(f.sql,settings);
+  const start=f.acquire(), token=start.token;
+  assert.deepEqual(start.recessReview.priorIssues,[]);
+  const moved=start.lessons.map(row=>row.recess ? {...row,periods:'6'} : row);
+  const preview=f.call(officer,'validate',{...command(start),lessons:moved});
+  assert.match(preview.blocked,/changed recess duration/);
+  const saved=f.call(officer,'save',{...command(start),lessons:start.lessons});
+  const confirmed=f.call(officer,'confirm',command(saved,token));
+  assert.equal(confirmed.blocked,'');
+  assert.deepEqual(confirmed.recessReview.after.map(slot=>slot.period),[16,16]);
+  const result=f.activate(officer,command(confirmed,token));
+  assert.deepEqual(duties(result.days[date]).map(row=>row[1]),[16,16]);
+});
+
+for (const target of [[8],[]]) test('Change date protects a recorded recess default against '+(target.length?'a different period':'explicit None'),t=>{
+  const f=fixture(t);
+  followRecess(f);
+  f.data.days[other].baselineRecess={4:target};
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  const ready=f.call(officer,'save',{...command(start),lessons:start.lessons});
+  const confirmed=f.call(officer,'confirm',command(ready,start.token));
+  f.call(officer,'release',command(confirmed,start.token));
+  const before=f.call(officer);
+  const changes=()=>f.sql.exec('SELECT total_changes() AS n')[0].n;
+  const prior=changes();
+  assert.throws(()=>f.call(officer,'movePlan',{destination:other,version:confirmed.version,previousName:''}),
+    {status:409,message:/4A.*recess.*[Cc]hoose/});
+  assert.equal(changes(),prior);
+  assert.deepEqual(f.call(officer),before);
+  assert.equal(f.call(officer,'read',{date:other}).initialised,false);
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:confirmed.version}});
+  assert.equal(copy.lessons.find(row=>row.recess).defaultPeriods,'6');
+  assert.equal(copy.confirmedVersion,null);
+});
+
+test('Change date keeps a planned break when the recorded default agrees or is missing',t=>{
+  for (const target of [{4:[6],5:[8]},{5:[8]}]) {
+    const f=fixture(t), day=followRecess(f);
+    day.baselineRecess[5]=[7];
+    f.data.days[other].baselineRecess=target;
+    writeRoster(f.sql,f.data);
+    const start=f.acquire();
+    const lessons=start.lessons.map(row=>row.recess ? {...row,periods:'8'} : row);
+    const saved=f.call(officer,'save',{...command(start),lessons});
+    f.call(officer,'release',command(saved,start.token));
+    f.call(officer,'movePlan',{destination:other,version:saved.version,previousName:''});
+    const moved=f.call(officer,'read',{date:other});
+    const marker=moved.lessons.find(row=>row.recess);
+    assert.equal(marker.periods,'8');
+    assert.equal(marker.defaultPeriods,'6');
+    assert.equal(moved.confirmedVersion,null);
+    assert.deepEqual(readRoster(f.sql).days,f.data.days);
+  }
+});
+
+test('Change date checks a parked alias before expiring a destination request',t=>{
+  const f=fixture(t);
+  followRecess(f);
+  f.data.days[other].baselineRecess={4:[7,8]};
+  f.data.days[other].lessons[0].className='Primary 4A';
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  const lessons=start.lessons.map(row=>row.recess ? {...row,pit:true} : row);
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  f.call(officer,'release',command(saved,start.token));
+  const {id}=f.call(author,'request',{date:other,sponsor:officer.email}).requests[0];
+  writeRoster(f.sql,{...f.data,onDuty:{[date]:[officer.email]}});
+  // SQLite counts even writes that roll back. The guard must precede expiry.
+  const changes=()=>f.sql.exec('SELECT total_changes() AS n')[0].n;
+  const before=changes();
+  assert.throws(()=>f.call(admin,'movePlan',{destination:other,version:saved.version,previousName:''}),
+    {status:409,message:/4A.*recess.*P7, P8.*P6/});
+  assert.equal(changes(),before);
+  assert.equal(f.sql.exec('SELECT status FROM stapler_requests WHERE id=?',id)[0].status,'pending');
+});
+
+test('Change date accepts a recreated break with the destination reset periods',t=>{
+  const f=fixture(t);
+  followRecess(f);
+  f.data.days[other].baselineRecess={4:[8]};
+  writeRoster(f.sql,f.data);
+  const start=f.acquire();
+  const lessons=start.lessons.map(row=>row.recess && row.className==='4A'
+    ? {...row,id:'rebuilt',defaultPeriods:'8',periods:'9'} : row);
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  f.call(officer,'release',command(saved,start.token));
+  f.call(officer,'movePlan',{destination:other,version:saved.version,previousName:''});
+  const marker=f.call(officer,'read',{date:other}).lessons.find(row=>row.recess && row.className==='4A');
+  assert.equal(marker.defaultPeriods,'8');
+  assert.equal(marker.periods,'9');
+});

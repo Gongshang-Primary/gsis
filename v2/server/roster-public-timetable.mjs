@@ -119,7 +119,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const empty = {day:null};
   if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
-  const {day} = visibleDay(sql,date,data);
+  const {day,baselineSource:planSource} = visibleDay(sql,date,data,comparison);
   if (!day || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
     return empty;
   const publication = data.archive.findLast(row => row.date === date).id;
@@ -137,6 +137,10 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const original=day.baseline ? (day.baseline.date===date && (baseline || baselineTimes)
     ? own(day.baseline,baseline) : undefined) :
     comparison && !day.staplerDate ? (usual===undefined ? lessons : usual) : undefined;
+  // Only a saved personal import or an explicitly stamped plan identifies
+  // the comparison source. Older snapshots still supply their original cells.
+  const baselineSource=comparison && Array.isArray(original) && (day.staplerDate===date && day.baseline && baselineTimes
+    ? planSource : !day.staplerDate && !day.baseline && Array.isArray(usual) ? 'upload' : undefined);
   // Keep the full released day even for teachers with no afternoon lessons.
   // Only the final column number crosses the personal projection boundary.
   let lastPeriod=16;
@@ -145,7 +149,8 @@ function linkedDay(sql,user,date,staff,comparison=false) {
       lastPeriod=Math.max(lastPeriod,periods(lesson.periods).at(-1) ?? 0);
   }
   return {publication,...(comparison && {lastPeriod}),...(comparison && day.staplerDate===date && {suspendedTimetable:true}),
-    day:{date,absent,lessons,...(comparison && baselineTimes && {baselineTimes}),...(Array.isArray(original) ? {baseline:original} : {})}};
+    day:{date,absent,lessons,...(comparison && baselineTimes && {baselineTimes}),
+      ...(Array.isArray(original) && {baseline:original}),...(baselineSource && {baselineSource})}};
 }
 
 function personalTimetable(sql,user,date,name) {
@@ -209,7 +214,10 @@ export function saveTimetable(sql, previous, data, release = false) {
   const snapshot = projection(day,{aliases,publishedClasses});
   if (day.staplerDate === date) {
     snapshot.staplerDate = date;
-    if (original) snapshot.baseline = projection(original,{aliases:baseline,publishedClasses});
+    if (original) {
+      snapshot.baseline = projection(original,{aliases:baseline,publishedClasses});
+      if (start.baselineSource) snapshot.baselineSource=start.baselineSource;
+    }
   }
   personalLinks(sql,id,day,aliases,baseline,null,start);
   const json = JSON.stringify(snapshot);
@@ -246,7 +254,7 @@ export function publishedTimetable(sql,date) {
   return visibleDay(sql,date,noticeRoster(sql,date,date,true));
 }
 
-function visibleDay(sql,date,data) {
+function visibleDay(sql,date,data,comparison=false) {
   if (data.visibility?.[date] !== true) return {day:null};
   const latest = data.archive?.findLast(row=>row.date === date);
   if (!latest || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_public_timetables'")].length)
@@ -259,8 +267,9 @@ function visibleDay(sql,date,data) {
   }
   if (!chunks.length) return {day:null};
   try {
-    const day = JSON.parse(chunks.join(''));
-    return {day:day.date === date ? day : null};
+    // Keep the personal comparison marker out of the school timetable.
+    const {baselineSource,...day} = JSON.parse(chunks.join(''));
+    return {day:day.date === date ? day : null,...(comparison && {baselineSource})};
   } catch {
     return {day:null};
   }

@@ -17,6 +17,25 @@ export function seedBreaks(day,lessons) {
   return [...lessons,...markers];
 }
 
+// A date move carries reset periods too, even for a break parked in the Pit.
+// Compare recorded defaults, never the planner's chosen placement.
+export function checkMoveBreaks(source,destination,plan) {
+  if (!source?.baselineRecess || !destination?.baselineRecess) return;
+  const carried=new Map(plan.lessons.filter(row=>row.recess).map(row=>[recessClassKeys(row)[0],row]));
+  if (!carried.size) return;
+  const levels=new Map(recessForms(destination).map(form=>[form.key,form.level]));
+  const label=ps=>ps.length ? ps.map(p=>'P'+p).join(', ') : 'None';
+  for (const {name,key,level} of recessForms(source)) {
+    if (!carried.has(key) || levels.get(key)!==level) continue;
+    const before=source.baselineRecess[level], after=destination.baselineRecess[level];
+    if (!Array.isArray(before) || !Array.isArray(after) || before.join()===after.join()) continue;
+    // A recreated marker can already reset to the new day's periods.
+    if (periods(carried.get(key).defaultPeriods,false).join()===after.join()) continue;
+    throw new Problem(name+' has a different recess default on '+destination.date+' ('+label(after)+
+      ' instead of '+label(before)+'). Choose a date with matching recess periods or start a separate plan.',409);
+  }
+}
+
 // A confirmed draft has no effect until Apply. Capture only dated evidence,
 // including verified empty classes. Never copy Pit contents or marker notes.
 export function appliedBreaks(day,plan,version) {

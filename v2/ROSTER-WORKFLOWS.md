@@ -135,3 +135,10 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 1. Starting from the upload, a working timetable, staff only, a standalone day or a confirmed copy all require review. Check the chosen date and starting point first. Cancel must leave the plan and lock unchanged.
 2. Leave **After starting** on **Open STAPLER** for the original teacher and class grids and Card Pit. Choose **Stay in plan management** to review setup first. Plan management inside the editor returns to these controls.
 3. Check a short final school period against the same day in My Relief Duties. The configured starting time is kept. The last school period ends after 30 minutes or at midnight, whichever comes first. Explicit standalone end times are separate.
+
+## Shared classes and personal comparisons · 2 January 2027 SGT
+
+1. Open the original editor in a test school. Move one lesson with two classes and one teaching group along either of its class rows. It should move in both rows and stay with its teacher. To move only part of the lesson, review the card membership first. Dropping on another class asks before replacing the class list.
+2. A period edit includes rows hidden by filters. A teacher or class row edit also includes its lessons in Card Pit. Preview changes reports the scope without changing the draft. Use Apply to row or Apply to period, then Undo to reverse the whole local edit.
+3. Check the proposed date before leaving the planner. An incomplete year keeps the current grids. For Change date on a saved plan, compare the original and destination recess periods. Use a separate plan if recorded defaults for a carried break differ.
+4. In My Relief Duties read the note below the two rows. The usual baseline can come from an upload or the working day used to start a STAPLER plan. Earlier releases can show the original cells even if the source is unknown. A later upload must never change the original comparison.

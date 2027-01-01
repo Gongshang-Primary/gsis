@@ -2660,7 +2660,7 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     await expect(check.locator('[data-pane=class]')).not.toContainText('Changed subject');
     await expect(check.locator('[data-save]')).toBeDisabled();
     await check.locator('[data-refresh-lock]').click();
-    await expect(check.locator('[data-stapler-message]')).toContainText('Refreshed');
+    await expect(check.locator('[data-stapler-message]')).toContainText('Refreshed · Uploaded baseline');
     await check.getByRole('button',{name:'Close preview'}).click();
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(calls.map(c=>c.action)).toEqual(['dates','read','read','read']);
@@ -2695,7 +2695,7 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     await expect(frame.locator('[data-pane=class]')).not.toContainText('Changed subject');
     await expect(frame.locator('[data-save]')).toBeDisabled();
     await frame.locator('[data-refresh-lock]').click();
-    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed · Uploaded baseline');
     await frame.getByRole('button',{name:'Close preview'}).click();
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(calls.slice(prior)).toMatchObject([{action:'read',previewSource:true},{action:'read',previewSource:true}]);
@@ -2809,6 +2809,79 @@ test('Open STAPLER leaves an incompatible inherited clock unlocked for a manager
     await click('Start editing');
     await page.locator('summary').filter({hasText:'Plan settings'}).click();
     await expect(page.getByRole('button',{name:'Period setup',exact:true})).toBeEnabled();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+for (const embedded of [false,true]) test('Typing a year keeps the '+(embedded?'original grids':'Roster date')+' until the full change',async({page})=>{
+  const model=school([],true),calls=[];
+  page.on('request',req=>{
+    if(req.url().endsWith('/api/stapler')) calls.push(req.postDataJSON());
+  });
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    if (embedded) {
+      await startInManagement(page);
+      await click('Open STAPLER');
+    }
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const field=embedded ? frame.locator('[data-plan-date]') : page.getByLabel('Roster date',{exact:true});
+    await expect(field).toHaveValue(date);
+    await expect(page.locator('.stapler-header')).toContainText(date);
+    const prior=calls.length;
+    await field.focus();
+    await field.press('ArrowRight');
+    await field.press('ArrowRight');
+    await page.keyboard.type('209');
+    await expect(field).toHaveValue('0209-01-05',{timeout:1600});
+    if (embedded) await expect(frame.locator('[data-pane=teacher]')).toBeVisible();
+    await field.blur();
+    await expect(field).toHaveValue(date);
+    expect(calls.slice(prior).filter(c=>c.action!=='renew')).toEqual([]);
+    await field.focus();
+    await field.press('ArrowRight');
+    await field.press('ArrowRight');
+    await page.keyboard.type('2098');
+    await expect(page.locator('.stapler-header')).toContainText('2098-01-05');
+    expect(calls.slice(prior).every(c=>[date,'2098-01-05'].includes(c.date))).toBe(true);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('A shared class move from an upload survives V2 save, confirmation and reload without touching the source',async({page})=>{
+  const className='4A, 4B · Blue';
+  const model=school([],true,day=>{day.lessons[0].className=className;});
+  model.writes=[];
+  page.on('dialog',d=>d.accept());
+  try {
+    const original=model.read();
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Start from uploaded baseline');
+    await page.getByRole('dialog').getByRole('button',{name:'Start STAPLER'}).click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=(name,p)=>frame.locator('[data-target=class][data-row="form:4'+name+'"][data-period="'+p+'"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    const message=frame.locator('[data-stapler-message]');
+    await cell('b',0).locator('[data-tile]').click();
+    await cell('b',2).click();
+    await expect(cell('a',2)).toContainText('Math');
+    await action('Save to online');
+    await expect(message).toContainText('Saved draft · Revision 1');
+    await action('Confirm');
+    await expect(message).toContainText('Confirmed · Revision 2');
+    await action('Refresh online records');
+    await expect(message).toContainText('Refreshed · Revision 2');
+    for (const name of ['a','b']) {
+      await expect(cell(name,2).locator('[data-tile]')).toContainText('Math');
+      await expect(cell(name,0).locator('.ghost')).toHaveCount(1);
+    }
+    const state=model.request(admin,'stapler',{action:'read',date});
+    expect(state.lessons).toMatchObject([{className,periods:'2'}]);
+    expect(state.startLessons).toMatchObject([{className,periods:'0'}]);
+    expect(model.read()).toEqual(original);
+    expect(model.writes).toEqual(['save','confirm']);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

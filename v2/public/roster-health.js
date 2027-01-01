@@ -53,6 +53,7 @@ export async function health(ui,ctx,render) {
 }
 
 const categories = {
+  unidentified:'Stored parts without an identifier',
   index:'Settings and index', days:'Working days', runs:'Allocation runs',
   assignments:'Published assignments', history:'Publication history', other:'Other Roster records',
   absences:'Absence records', receipts:'Report receipts', released:'Released timetables',

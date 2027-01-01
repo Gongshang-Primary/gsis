@@ -2,6 +2,7 @@
 import { el, button, modal } from './ui.js';
 import { plannerClassNames } from './roster-membership.js';
 import { periods as lessonPeriods } from './roster-periods.js';
+import { periodEnd } from './absence-periods.js';
 
 const periods = Array.from({ length: 17 }, (_, i) => i);
 const levels = [1, 2, 3, 4, 5, 6];
@@ -184,7 +185,7 @@ const validStart = time => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
 const startAt = (times,p) => times[p] ?? times['P'+p];
 
 // A move must preserve the number of minutes, even on a nonuniform timetable.
-// P16 is the final school period and lasts 30 minutes.
+// P16 ends after 30 minutes or at midnight, whichever comes first.
 function duration(ps, times, label, issues) {
   let total = 0;
   for (const p of ps) {
@@ -193,7 +194,7 @@ function duration(ps, times, label, issues) {
       issues.add(label+' P'+(!validStart(start) ? p : p+1)+' needs a start time. Check school timings.');
       return;
     }
-    const length = p===16 ? 30 : minutes(end)-minutes(start);
+    const length = minutes(p===16 ? periodEnd(p,{[p]:start}) : end)-minutes(start);
     if (length<=0 || minutes(start)+length>1440) {
       issues.add(label+' P'+p+' needs a valid end time. Check school timings.');
       return;

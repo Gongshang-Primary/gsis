@@ -78,3 +78,21 @@ test('Released timetables count publications and the remaining sizes include rec
   assert.equal(report.records,9);
   assert.equal(report.bytes,12);
 });
+
+test('Earlier nullable storage counts unidentified pieces separately without claiming an upload',t=>{
+  const {db,read}=school(t);
+  db.exec(`
+    CREATE TABLE suite_roster_data(part TEXT,seq INTEGER,content TEXT);
+    INSERT INTO suite_roster_data VALUES ('day/old',0,NULL);
+    CREATE TABLE roster_baseline_parts(id TEXT,seq INTEGER,content TEXT,PRIMARY KEY(id,seq));
+    INSERT INTO roster_baseline_parts VALUES (NULL,0,'甲'),(NULL,1,'Y');
+    CREATE TABLE roster_baseline_patterns(id TEXT,seq INTEGER,content TEXT,PRIMARY KEY(id,seq));
+    INSERT INTO roster_baseline_patterns VALUES (NULL,0,'AB'),('week',0,'Z');
+    PRAGMA query_only=ON;
+  `);
+  assert.deepEqual(read(),{kind:'storage',records:5,bytes:7,rows:[
+    {key:'unidentified',records:3,bytes:6},
+    {key:'patterns',records:1,bytes:1},
+    {key:'days',records:1,bytes:0},
+  ]});
+});
