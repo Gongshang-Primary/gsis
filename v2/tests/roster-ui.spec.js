@@ -260,7 +260,7 @@ test.describe('Roster at high pixel density', () => {
       }).toEqual({...initial, position: true, exposed: true});
     }
     // Keep the existing focus through rotation. No new Tab should be needed.
-    for (const [width,height] of [[700,320],[320,640]]) {
+    for (const [width,height] of [[700,320],[320,640],[320,320],[320,640]]) {
       await page.setViewportSize({width,height});
       await expect.poll(async () => (await edges()).visible).toBe(true);
       await expect(formula).toBeFocused();

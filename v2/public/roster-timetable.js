@@ -9,33 +9,46 @@ const views = { teacher: 'Teacher', class: 'Class', tg: 'TG' };
 const preferences = new WeakMap();
 const order = new Intl.Collator('en', { numeric: true });
 
-// The editor stores one combined Class / TG value. Do not infer group membership
-// from naming conventions or join to Deploy. Both selectors use that same list.
+// aSc joins an explicit class and group with a middle dot. A single label
+// from the combined editor field is ambiguous, so keep it in both views.
+function membership(lesson) {
+  const label = (lesson.className || '').trim();
+  const separator = label.indexOf(' · ');
+  return separator < 0 ? [label, ''] :
+    [label.slice(0, separator).trim(), label.slice(separator + 3).trim()];
+}
+
 function indexDay(day) {
   const names = new Map(day.staff.map((row) => [row.id, row.name]));
   const teachers = new Map(day.staff.map(({ name }) => [name, new Map()]));
-  const labels = new Map();
+  const classes = new Map();
+  const groups = new Map();
   let last = 0;
   for (const lesson of day.lessons) {
-    const label = lesson.className;
-    if (!labels.has(label)) labels.set(label, new Map());
+    const [className, group] = membership(lesson);
+    const tg = group || className;
+    if (className && !classes.has(className)) classes.set(className, new Map());
+    if (tg && !groups.has(tg)) groups.set(tg, new Map());
     const people = lesson.teachers.map((id) => names.get(id)).sort(order.compare);
     const card = {
       subject: lesson.subject,
-      className: label,
+      className: lesson.className,
+      group,
+      sourceClass: group ? className : '',
       teachers: people.join(', '),
       venue: lesson.venue,
       suspended: lesson.suspended,
     };
+    const destinations = [classes.get(className), groups.get(tg), ...people.map(name => teachers.get(name))].filter(Boolean);
     for (const period of periods(lesson.periods)) {
       last = Math.max(last, period);
-      for (const slots of [labels.get(label), ...people.map((name) => teachers.get(name))]) {
+      for (const slots of destinations) {
         if (!slots.has(period)) slots.set(period, []);
         slots.get(period).push(card);
       }
     }
   }
-  return { teacher: teachers, class: labels, tg: labels, last };
+  return { teacher: teachers, class: classes, tg: groups, last };
 }
 
 function grid(row, columns, printOnly = false) {
@@ -130,6 +143,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   const fields = (type) => [
     ['subject', 'Subject'],
     ...(type === 'teacher' ? [['className', 'Class / TG']] : [['teachers', 'Teachers']]),
+    ...(type === 'class' ? [['group', 'TG']] : type === 'tg' ? [['sourceClass', 'Class']] : []),
     ['venue', 'Venue'],
   ];
   function projection(type, names) {
@@ -198,8 +212,10 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
         (readOnly ? 'Published timetable · ' : 'Current roster · ') + day.date));
       for (const [key, label] of [
         ['teacher', 'All teachers'],
-        ['class', 'All classes / TGs'],
+        ['class', 'All classes'],
+        ['tg', 'All TGs'],
       ]) {
+        if (!index[key].size) continue;
         const actions = el('div', null, 'tools');
         const { print, excel } = output(key, [...index[key].keys()].sort(order.compare));
         actions.append(el('strong', label), print, excel);
@@ -227,7 +243,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     toggles.append(fieldset);
     if (type !== 'teacher')
       result.append(
-        el('p', 'Class and TG views share the names entered in Class / TG.', 'timetable-caption'),
+        el('p', 'Imported classes and teaching groups are listed separately. Single labels appear in both views.', 'timetable-caption'),
       );
     const names = [...index[type].keys()].sort(order.compare);
     const tools = el('div', null, 'tools selection-tools');
@@ -432,12 +448,12 @@ export function weeklyGrid(name, week, days, starts, options = {}) {
     for (let p = 0; p <= last; p++) {
       const cell = row.insertCell();
       for (const lesson of slots.get(p) || []) {
-        const [className, ...group] = lesson.className.split(' · ');
+        const [className, group] = membership(lesson);
         const item = el('div');
         if (visible('subject')) item.append(el('strong', lesson.subject || ''));
         if (visible('className')) item.append(el('span', className));
         if (visible('venue')) item.append(el('span', lesson.venue || ''));
-        if (visible('className')) item.append(el('span', group.join(' · ')));
+        if (visible('className')) item.append(el('span', group));
         if (!item.textContent) item.append('Lesson');
         if (lesson.suspended) item.append(el('span', 'Suspended'));
         cell.append(item);

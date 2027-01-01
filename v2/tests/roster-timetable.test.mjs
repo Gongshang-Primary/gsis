@@ -47,6 +47,9 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
           periods: '2',
           suspended: true,
         },
+        { teachers: ['t2'], className: '1C · Blue', subject: 'Art', venue: 'Hall', periods: '2' },
+        { teachers: ['t1'], className: '1D · Blue', subject: 'Music', venue: 'Gym', periods: '2' },
+        { teachers: ['t2'], className: '1D · Red', subject: 'Dance', venue: 'Gym', periods: '1' },
       ],
     };
     window.show = (role, onDuty, empty = false) => {
@@ -81,9 +84,18 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
   await click('TG timetables');
   await page.getByLabel('TG', { exact: true }).fill('Mixed TG');
   assert.match(await grid.innerText(), /Alpha/);
+  const options = () => page.locator('#nameOptions option').evaluateAll(nodes => nodes.map(n => n.value));
+  assert.deepEqual(await options(), ['1C', 'Blue', 'Mixed TG', 'Red']);
+  await page.getByLabel('TG', { exact: true }).fill('Blue');
+  assert.match(await grid.innerText(), /Art\s+Beta\s+1C/);
+  assert.match(await grid.innerText(), /Music\s+Alpha\s+1D/);
+  assert.doesNotMatch(await grid.innerText(), /Dance|FORM/);
   await click('Class timetables');
+  assert.deepEqual(await options(), ['1C', '1D', 'Mixed TG']);
   await page.getByLabel('Class', { exact: true }).fill('1C');
   assert.match(await grid.innerText(), /Alpha, Beta/);
+  assert.match(await grid.innerText(), /Art\s+Beta\s+Blue/);
+  assert.doesNotMatch(await grid.innerText(), /Music|Dance/);
   await page.getByLabel('Venue').uncheck();
   await page.getByLabel('Last period to show').selectOption('1');
   assert.equal(await grid.locator('td').count(), 2);
@@ -99,5 +111,7 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
   assert.equal(book.worksheets[0].getCell('C2').text, 'FORM\nAlpha, Beta');
   await click('Export');
   assert.equal(await page.getByText('All teachers', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('All classes', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('All TGs', { exact: true }).count(), 1);
   assert.deepEqual(errors, []);
 });

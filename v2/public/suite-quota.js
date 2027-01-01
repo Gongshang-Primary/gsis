@@ -208,19 +208,33 @@ function workedQuota(row, average) {
   const box = el('div', null, 'quota-worked');
   // Tab can reveal only part of an equation behind the pinned teacher name.
   box.addEventListener('focusin', ({target}) => {
-    const reveal = () => target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    // 'nearest' can leave a formula behind the floating table header when
+    // only the viewport height changes. Centre in the unpinned area.
+    const reveal = () => target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     reveal();
     // Rotation and text resizing can move a focused formula behind a pinned
     // column. Observe only the focused control and its sheet, never scrolling.
     const sheet = target.closest('.sheet-scroll');
     if (!sheet) return;
-    const resize = new ResizeObserver(() => {
-      if (target !== document.activeElement) return resize.disconnect();
-      reveal();
-    });
+    let frame;
+    const align = () => {
+      cancelAnimationFrame(frame);
+      // Wait for the sheet to update its pinned widths and scrollbar.
+      frame = requestAnimationFrame(() => {
+        if (target === document.activeElement) reveal();
+        else stop();
+      });
+    };
+    const resize = new ResizeObserver(align);
     resize.observe(sheet);
     resize.observe(target);
-    target.addEventListener('blur', () => resize.disconnect(), {once:true});
+    window.addEventListener('resize', align);
+    function stop() {
+      resize.disconnect();
+      window.removeEventListener('resize', align);
+      cancelAnimationFrame(frame);
+    }
+    target.addEventListener('blur', stop, {once:true});
   });
   const n = value => Number(value.toFixed(5));
   const { teaching, allowance, form, pd, duties, other, weight, siuePeriods, capHeadroom } = row;
