@@ -399,3 +399,49 @@ test('LORD opens reporting for the eligible borrower alone',async ({page}) => {
   await page.clock.fastForward(60000);
   await expect(report).toHaveCount(1);
 });
+
+test('OVERLORD dates wait for a full typed year and restore the selected day when cleared', async ({page}) => {
+  await page.setViewportSize({width:360,height:740});
+  await open(page,'overlord','08:15:00',[booking(0)]);
+  const date = dateField(page);
+  await date.fill('');
+  await date.blur();
+  await expect(date).toHaveValue(day);
+  await expect(page.locator('.movement.booking')).toHaveCount(1);
+  const typeYear = async (field, year) => {
+    await field.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await field.pressSequentially(year);
+    await expect(field).toHaveValue(year + '-12-31');
+  };
+  await typeYear(date,'2027');
+  await expect(page.locator('.movement.booking')).toHaveCount(0);
+  await date.fill('2100-01-01');
+  await date.blur();
+  await expect(date).toHaveValue('2027-12-31');
+  await date.fill('2099-12-31');
+  await expect(page.getByRole('button',{name:'Next day'})).toBeDisabled();
+  await date.fill('2000-01-01');
+  await expect(page.getByRole('button',{name:'Previous day'})).toBeDisabled();
+  await date.fill('2027-12-31');
+  await page.getByRole('button',{name:'Bookings',exact:true}).click();
+  const selected = page.getByLabel('Day',{exact:true});
+  await typeYear(selected,'2026');
+  await selected.fill('');
+  await selected.blur();
+  await expect(selected).toHaveValue(day);
+  await expect(page.locator('tbody')).toContainText('TEST0000');
+});
+
+test('OVERLORD distinguishes an empty timeline search from empty inventory', async ({page}) => {
+  await open(page,'overlord','08:15:00',[booking(0),booking(1)]);
+  const filter = page.getByLabel('Filter timeline');
+  await filter.fill('unlisted borrower');
+  await expect(page.locator('.timeline-panel')).toContainText('No matching loans or carts');
+  await expect(page.getByRole('button',{name:'Open inventory'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Clear filter',exact:true}).click();
+  await expect(filter).toHaveValue('');
+  await expect(filter).toBeFocused();
+  await expect(page.locator('.movement.booking')).toHaveCount(2);
+});

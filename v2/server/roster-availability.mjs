@@ -1,4 +1,6 @@
 import { reportedAway, timetableName } from '../public/roster-confirm.js';
+import {reliefExclusions} from './roster-eligibility.mjs';
+import {withReliefExclusions} from '../public/suite-roster-policy.js';
 import { contacts } from './wa.mjs';
 import { preferences } from './wa-settings.mjs';
 import { defaultPeriodStarts } from './wa-roster.mjs';
@@ -60,7 +62,7 @@ export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
 // A full save already owns the canonical calendar in the same transaction.
 export function providerAvailability(sql, reports, profiles) {
   const projected = new WeakMap();
-  let lookup, starts;
+  let lookup, starts, excluded;
   function rowsFor(date) {
     if (!lookup && reports) {
       const dates = new Map();
@@ -73,8 +75,7 @@ export function providerAvailability(sql, reports, profiles) {
     lookup ??= datedReports(sql);
     return lookup(date);
   }
-  function project(day, released, issuedStarts) {
-    if (!released && projected.has(day)) return projected.get(day);
+  function absences(day,released,issuedStarts) {
     const rows = rowsFor(day.date);
     let result = day;
     if (rows.length && day.staff?.length) {
@@ -85,11 +86,20 @@ export function providerAvailability(sql, reports, profiles) {
       const away = reportedAway(day, rows, directory, issuedStarts ?? starts, released);
       if (away.length) result = {...day, reportedAway:away};
     }
+    return result;
+  }
+  function project(day,released,issuedStarts) {
+    if (!released && projected.has(day)) return projected.get(day);
+    let result=absences(day,released,issuedStarts);
+    if (day.staff?.length) result=withReliefExclusions(result,excluded ??= reliefExclusions(sql));
     if (!released) projected.set(day,result);
     return result;
   }
   // Peer views and scheduled drafts omit the original reporter's private
   // calendar. Keep this lookup inside the transaction and off the day object.
+  // STAPLER checks existing teaching commitments independently of
+  // who may take a new relief duty. Frozen days need no candidate list.
+  project.absences = absences;
   project.profiles = () => profiles ??= contacts(sql);
   project.reportFor = (date, id) => rowsFor(date).find(row => row.id === id);
   return project;

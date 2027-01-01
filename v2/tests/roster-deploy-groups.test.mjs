@@ -105,7 +105,7 @@ test('Add from Deploy, saved aSc import and a new independent STAPLER date agree
     {...baseline.lessons[0],teachers:[start.staff[0].id]},
   ]});
   const confirmed = call('stapler',{action:'confirm',...guard(saved)});
-  const result = call('save',{revision:1,data:{applyStapler:guard(confirmed)}});
+  const result = call('save',{revision:1,data:{applyStapler:{...guard(confirmed),reviewedStarts:confirmed.schoolPeriodStarts}}});
   assert.deepEqual(result.data.days[next].staff.map(p=>p.group),groups);
   assert.deepEqual(result.data.days[date],imported.data.days[date]);
 });

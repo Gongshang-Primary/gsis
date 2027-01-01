@@ -70,14 +70,24 @@ function finishCoverEdit(edited,extra,release,consume) {
   }).concat(extra);
   if (rows.length>5000) throw Error('Use at most 5000 lessons.');
   validateCoverRefs(rows);
-  const busy=new Set(), recess=new Set();
+  checkLessonSlots(rows,{restoring:true});
+  return rows;
+}
+
+// Bulk changes and restored cover must remain eligible for preview and
+// recovery. Check the resulting timetable, including untouched team members.
+export function checkLessonSlots(rows,{restoring=false}={}) {
+  const busy=new Set(), recess=new Map();
   for (const row of rows) if (row.recess && !row.pit)
-    for (const name of recessClassKeys(row)) for (const p of periods(row.periods)) recess.add(name+':'+p);
+    for (const name of recessClassKeys(row)) for (const p of periods(row.periods)) recess.set(name+':'+p,row.className);
   for (const row of rows) if (!row.pit && !row.suspended && !row.mat && !row.recess) {
     const names=recessClassKeys(row);
     for (const p of periods(row.periods)) {
-      if (names.some(name=>recess.has(name+':'+p)))
-        throw Error('The restored lesson overlaps recess in P'+p+'. Review both cards.');
+      for (const name of names) {
+        const label=recess.get(name+':'+p);
+        if (label) throw Error(restoring ? 'The restored lesson overlaps recess in P'+p+'. Review both cards.' :
+          label+' has recess at P'+p+'. No changes applied.');
+      }
       for (const id of row.teachers) {
         const key=id+':'+p;
         if (busy.has(key)) throw Error('A teacher already has a lesson in P'+p+'. Check both cards.');
@@ -85,7 +95,6 @@ function finishCoverEdit(edited,extra,release,consume) {
       }
     }
   }
-  return rows;
 }
 
 function single(row,teacher,period) {

@@ -285,7 +285,8 @@ function reviewerTrail(sql, data, user) {
       revision:recorded ? saved.revision : null,
       heading:({ 'fill-only':'Fill gaps', auto:'Automatic allocation' }[run.mode] || 'Allocation run') + ' · ' +
         (recorded ? saved.actor : 'Limited evidence. Operator and revision unavailable.'),
-      reference:'Run ' + clean(run.id) + (run.review ? ' · ' + clean(run.review.summary) : ''), rows,
+      reference:'Run ' + clean(run.id) + (run.review ? ' · ' + clean(run.review.summary) : '') +
+        ' · ' + (clean(run.review?.rules) || 'No saved rule summary in this review.'), rows,
     });
   }
   // Fetch only the headers for authorised publications. The staff log can

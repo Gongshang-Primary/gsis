@@ -7,6 +7,7 @@ import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
+import {validFormLevels} from '../public/stapler-cohorts.js';
 import { isDeepStrictEqual as same } from 'node:util';
 import { view } from '../server/suite-roster.mjs';
 import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js';
@@ -281,6 +282,11 @@ function plans(table,data) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
     if (plan.customClasses!==undefined) check(validClasses(plan.customClasses));
+    if (plan.formLevels!==undefined) {
+      check(validFormLevels(plan.formLevels,plan.customClasses) && validClasses(plan.emptyClasses,1000));
+      const regular=new Set(plan.emptyClasses);
+      check(plan.formLevels.every(f=>regular.has(f.name)));
+    }
     // Validate planning cards before excluding them from the applied grid.
     // Earlier plans without cards keep the original recovery checks.
     const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row ||

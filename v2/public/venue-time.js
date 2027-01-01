@@ -14,6 +14,12 @@ export function venueConflict(a, b) {
   return a.start < b.end + buffer && a.end + buffer > b.start;
 }
 
+export function occurrenceOrder(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  if (a.from !== b.from) return a.from < b.from ? -1 : 1;
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
 // Include cancelled and declined dates. Releasing a hold does not give the
 // next occurrence immediate confirmation. Ties must not depend on row order.
 export function firstOccurrences(bookings) {
@@ -21,9 +27,7 @@ export function firstOccurrences(bookings) {
   for (const b of bookings) {
     if (b.kind !== 'Booking' || !b.series) continue;
     const prior = first.get(b.series);
-    if (!prior || b.date < prior.date || (b.date === prior.date &&
-      (b.from < prior.from || (b.from === prior.from && b.id < prior.id))))
-      first.set(b.series, b);
+    if (!prior || occurrenceOrder(b, prior) < 0) first.set(b.series, b);
   }
   return first;
 }

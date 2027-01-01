@@ -441,7 +441,7 @@ test('Effective rules identify their source, restrictions, breaks, budget and ve
   assert.doesNotMatch(changed,/FAJT.*P13/);
 });
 
-test('Only dated editors can distinguish eligible alternatives from the priority group',t=>{
+test('Only dated editors can distinguish eligible alternatives from the final comparison',t=>{
   const {sql,save,state,trail}=fixture(t);
   const data=readRoster(sql);
   const day=data.days[date];
@@ -451,7 +451,7 @@ test('Only dated editors can distinguish eligible alternatives from the priority
   day.lessons[0].periods='2';
   writeRoster(sql,data);
   const report=save(smc,auto).data.runs[0];
-  assert.match(report.selections[0].why,/1 eligible in this priority group/);
+  assert.match(report.selections[0].why,/1 in the final comparison/);
   const reviewed=trail()[date][0];
   assert.match(reviewed.rows[0].text,/2 eligible in this layer/);
   assert.match(reviewed.rows[0].text,/Other candidate.*lower remaining R/);
@@ -516,4 +516,73 @@ test('An unfilled period records effective rule checks without leaking the priva
   assert.match(empty.text,/Unfilled.*3 rejected candidate checks.*3 hit employment period restrictions/);
   assert.doesNotMatch(empty.text,/unavailable|absent|Teacher [ABC]|Personal note/i);
   assert.doesNotMatch(filled.text,/employment period restrictions/);
+});
+
+test('A saved choice explains its own period, never another period or a private availability reason',t=>{
+  const {sql,save,state,trail}=fixture(t);
+  const data=readRoster(sql),day=data.days[date];
+  Object.assign(day.staff[1],{name:'Not named here',quota:'2',available:'4'});
+  day.policy.layers[2].maxTotal=7;
+  day.policy.layers[2].maxRelief=null;
+  writeRoster(sql,data);
+  save(smc,auto);
+  const [receipt]=trail()[date];
+  const [p2,p4]=receipt.rows;
+  assert.match(p2.text,/Selected Teacher C.*1 eligible in this layer.*2 rejected for this period.*2 schedule conflicts/);
+  assert.doesNotMatch(p2.text,/Not named here|Teacher A|Personal note|absent|unavailable|peer/i);
+  assert.match(p4.text,/2 eligible in this layer.*1 rejected for this period.*1 schedule conflict/);
+  assert.match(receipt.reference,/Saved day rules.*2099-01-05.*R gap.*rotation/i);
+  assert.match(receipt.reference,/this run.*rank saved for this date or zero.*retained duties.*new picks/i);
+  assert.match(receipt.reference,/priority 3.*7 total, no relief limit, 5 consecutive/i);
+  const revised=readRoster(sql);
+  revised.days[date].policy.layers[2].maxTotal=12;
+  revised.days[date].policy.ranking='capacity';
+  writeRoster(sql,revised);
+  assert.deepEqual(trail()[date][0],receipt);
+  save(admin,publish);
+  for (const view of [state(staff),state().allocationLogs,revised.runs[0].text])
+    assert.doesNotMatch(JSON.stringify(view),/schedule conflict|rank saved for this date|Saved day rules|rejected for this period/i);
+  assert.deepEqual(trail(staff),{});
+  delete revised.runs[0].review.rules;
+  const older=allocationView(sql,revised,smc).allocationTrail[date][0];
+  assert.match(older.reference,/No saved rule summary in this review/);
+  assert.doesNotMatch(older.reference,/12 total|capacity ranking/i);
+});
+
+test('Winning layer evidence separates cap, timetable and schedule checks without identifying rejected teachers',t=>{
+  for (const [patch,expected] of [
+    [{actualWeeklyCap:4,actualWeeklyOccupied:4},/1 would exceed the weekly cap/],
+    [{actualWeeklyCap:4,actualWeeklyOccupied:null,quota:'4'},/1 lacked a verified weekly load/],
+    [{employmentCapRequired:true,actualWeeklyCap:null},/1 unverified weekly cap/],
+    [{baseline:false},/1 missing baseline/],
+    [{available:'4'},/2 schedule conflicts/],
+    [{quota:'0'},/1 insufficient R/],
+  ]) {
+    const {sql,save,trail}=fixture(t);
+    const data=readRoster(sql),day=data.days[date];
+    day.lessons[0].periods='2';
+    Object.assign(day.staff[1],patch);
+    writeRoster(sql,data);
+    save(smc,auto);
+    const [record]=trail()[date];
+    assert.match(record.rows[0].text,/Selected Teacher C.*2 rejected for this period/);
+    assert.match(record.rows[0].text,expected);
+    assert.doesNotMatch(JSON.stringify(record),/Teacher [AB]|Personal note|absent|unavailable|peer/i);
+  }
+});
+
+test('A retained first period fixes the teacher across a Form block even with a larger competing gap',t=>{
+  const {sql,save,trail}=fixture(t);
+  const data=readRoster(sql),day=data.days[date];
+  day.lessons[0].subject='Form';
+  day.lessons[0].periods=day.absences[0].periods='2,3';
+  day.staff[2].quota='8';
+  day.assignments=[{demandId:display(day)[0].id,origin:'manual',staffId:'B'}];
+  writeRoster(sql,data);
+  save(smc,auto);
+  const [first,next]=trail()[date][0].rows;
+  assert.equal(first.retained,true);
+  assert.match(next.text,/Selected Teacher B.*Continuity required the teacher already covering P2/);
+  assert.match(next.text,/2 outside the final comparison due to continuity/);
+  assert.doesNotMatch(next.text,/unchecked|Teacher [AC]\b|Personal note/i);
 });

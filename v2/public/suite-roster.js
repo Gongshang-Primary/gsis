@@ -12,7 +12,7 @@ import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availabi
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
 import { receiptStarts, lockStarts, clockReview } from './roster-issued-hours.js';
-import { freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
+import { excludedFromRelief, withReliefExclusions, freezeStarted, reportedConflict, sameVisibleStartedRow } from './suite-roster-policy.js';
 import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
@@ -320,30 +320,35 @@ export function mount(root, ctx) {
   function withReports(day) {
     if (offline) return day;
     const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
-    return away.length ? { ...day, reportedAway: away } : day;
+    return withReliefExclusions(away.length ? { ...day, reportedAway: away } : day,
+      {blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly)});
   }
   async function save(day, report, publication, defaults = false, clear, choice) {
-    if (!offline && Object.hasOwn(day, 'reportedAway')) {
-      const { reportedAway: derived, ...clean } = day;
+    if (!offline && (day.reportedAway || day.reliefExclusions)) {
+      const { reportedAway, reliefExclusions, ...clean } = day;
       day = clean;
     }
     const current = withReports(day);
     const old = ctx.data.days?.[day.date];
     // A late report cannot erase an accepted commitment. Allow other edits
     // while it is reviewed. Do not assign or publish conflicting cover.
-    const prior = old && current.reportedAway?.length &&
+    const blocked=current.reportedAway?.length || current.reliefExclusions?.length ||
+      current.staff.some(p=>p.active===false);
+    const prior = old && blocked &&
       new Map(schedule(old).assignments.map(a => [a.demandId, a]));
     const scheduled = schedule(current);
     if (publication) requireThat(!scheduled.demands.some(d => d.reviewVenue),
       'Release earlier shared cover with an unclear venue in Assign Relief before publishing.');
     const previousRows = ctx.data.visibility?.[day.date] === true && ctx.data.published?.[day.date];
-    const releaseRows = publication && current.reportedAway?.length ? display(current, scheduled) : [];
+    const releaseRows = publication && blocked ? display(current, scheduled) : [];
     for (const a of scheduled.assignments) {
-      if (!reportedConflict(current, a.staffId, a.period)) continue;
+      const excluded=excludedFromRelief(current,a.staffId,a.period);
+      if (!excluded && !reportedConflict(current, a.staffId, a.period)) continue;
       const saved = prior?.get(a.demandId);
       const carried = publication && sameVisibleStartedRow(day.date,
         releaseRows.find(r => r.id === a.demandId), previousRows, receiptStarts(day.date, ctx.periodStarts, ctx.issuedClock));
       requireThat((!publication || carried) && saved?.staffId === a.staffId && saved.period === a.period,
+        excluded ? 'This teacher is not eligible for relief. Check P'+a.period+' before publishing.' :
         'This teacher reported an absence in P' + a.period + '. Choose another teacher before publishing.');
     }
     const next = data();
@@ -1558,6 +1563,17 @@ export function mount(root, ctx) {
       );
       return editRows('absences');
     }
+    if (tab==='Staff' && canPublish()) {
+      const blocked=withReports(day);
+      const people=day.staff.filter(p=>excludedFromRelief(blocked,p.id));
+      if (people.length) {
+        const notice=el('details');
+        notice.append(el('summary','Unavailable for new relief ('+people.length+')'),
+          el('p','Check the published staff classification and current Contacts status. Changing weekly R or available hours does not change this rule.'),
+          el('p',people.map(p=>p.name).join(', ')));
+        ui.tools.append(notice);
+      }
+    }
     if (tab === 'Staff' || tab === 'Timetable' || tab === 'Absences')
       return editRows(tab === 'Timetable' ? 'lessons' : tab.toLowerCase());
     if (tab === 'Archive') {
@@ -1702,6 +1718,18 @@ export function mount(root, ctx) {
       const flagged = list => (list || []).filter(r => reportedConflict(planning, r.coverStaffId, r.period));
       const overlaps = flagged(rows), published = flagged(ctx.data.published?.[date]);
       const labels = list => list.map(r => r.cover + ' P' + r.period).join(', ');
+      const excluded=list=>(list || []).filter(r=>excludedFromRelief(planning,r.coverStaffId,r.period));
+      const blocked=excluded(rows), liveBlocked=excluded(ctx.data.published?.[date]);
+      if (blocked.length || liveBlocked.length) {
+        const warning=el('p',[
+          'Check relief eligibility. A staff record changed or excludes this teacher from new relief.',
+          blocked.length && 'Working roster · '+labels(blocked)+'.',
+          liveBlocked.length && 'Publication · '+labels(liveBlocked)+'.',
+          'Review future cover in Assign Relief. Started duties stay on record.',
+        ].filter(Boolean).join(' '),'banner');
+        warning.setAttribute('role','alert');
+        ui.tools.append(warning);
+      }
       if (overlaps.length || published.length) {
         const warning = el('p', [
           'A cover teacher has reported being away.',
@@ -1720,13 +1748,14 @@ export function mount(root, ctx) {
         ui.tools.append(timing);
         proposalPanel(ui.tools,ctx,date,{schedule:s,state:plannerState});
         const started = new Set(periods(freezeStarted(day,lockStarts(day.date,ctx.periodStarts,ctx.issuedClock)).started));
-        for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
+        const conflict=(plan,r)=>reportedConflict(plan,r.coverStaffId,r.period) || excludedFromRelief(plan,r.coverStaffId,r.period);
+        for (const r of rows.filter(r => r.origin === 'peer' && !started.has(r.period) && conflict(planning,r))) {
           const label = r.cover + ' · P' + r.period + ' · ' + lessonLabel(r);
           ui.tools.append(button('Release peer cover · ' + label, () => confirmAction(
             'Release peer cover', label + '. Only this period will reopen. The original absence stays recorded.',
             'Confirm release', async () => {
               const next = dayAt();
-              requireThat(next.date === day.date && reportedConflict(withReports(next), r.coverStaffId, r.period) &&
+              requireThat(next.date === day.date && conflict(withReports(next),r) &&
                 next.assignments.some(a => a.origin === 'peer' && a.demandId === r.id && a.staffId === r.coverStaffId),
                 'The cover changed. Refresh and check this period.');
               next.assignments = next.assignments.filter(a => a.demandId !== r.id);
@@ -1849,7 +1878,7 @@ export function mount(root, ctx) {
                   [
                     ['', 'Unfilled'],
                     ...names(day.staff).filter(([id]) => id === a?.staffId ||
-                      !reportedConflict(planning, id, r.period)).map(([id, name]) => [
+                      (!excludedFromRelief(planning,id,r.period) && !reportedConflict(planning, id, r.period))).map(([id, name]) => [
                       id,
                       name + (choices.includes(id) ? '' : ' · Check limits'),
                     ]),

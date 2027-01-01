@@ -9,7 +9,7 @@ import { absenceOverlap } from '../public/absence-periods.js';
 import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { combinableLesson, combineBase, display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
+import { excludedFromRelief, combinableLesson, combineBase, display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
 import { defaultPolicy, physicalVenue, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -394,8 +394,8 @@ function mergeDuty(next, previous, user) {
 // Reported periods are always derived from the saved calendar and directory.
 // Discard any client projection before comparing, replaying or persisting a day.
 function storedDay(day) {
-  if (!day || !Object.hasOwn(day,'reportedAway')) return day;
-  const {reportedAway, ...stored} = day;
+  if (!day || (!Object.hasOwn(day,'reportedAway') && !Object.hasOwn(day,'reliefExclusions'))) return day;
+  const {reportedAway,reliefExclusions, ...stored} = day;
   return stored;
 }
 
@@ -739,17 +739,21 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
           requireThat(combinableLesson(base),'Combine requires an active lesson. Choose a different period for a duty.');
       }
       if (retained) continue;
+      requireThat(!excludedFromRelief(project(day),a.staffId,a.period) &&
+        (!before || !excludedFromRelief(project(before),a.staffId)),
+        'This teacher is not eligible for relief. Refresh Roster and choose another teacher.');
       requireThat(!reportedConflict(project(day),a.staffId,a.period) &&
         (!before || !reportedConflict(project(before),a.staffId,a.period)), conflict);
     }
-    // A confirmed peer decision remains fixed unless its provider reported
-    // that same period. Clear it first. Never replace it in the same save.
+    // Release a conflicting future peer commitment explicitly. Never
+    // replace it with a different teacher in the same save.
     let previousState;
     for (const a of saved.values()) if (a.origin === 'peer' && !same(a,current.get(a.demandId))) {
       previousState ??= schedule(freezeStarted(before,lockStarts(date,periodStarts,issued)));
       const {period} = previousState.assignments.find(row=>row.demandId === a.demandId);
       requireThat(!current.has(a.demandId) && !skipped.includes(a.demandId) &&
-        !previousState.startedPeriods.includes(period) && reportedConflict(project(before),a.staffId,period),
+        !previousState.startedPeriods.includes(period) &&
+        (reportedConflict(project(before),a.staffId,period) || excludedFromRelief(project(before),a.staffId)),
       'Resolve peer cover first.');
     }
     // A client cannot manufacture a legacy assignment by adding its ID to
@@ -814,6 +818,11 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         (latest?.date !== date || keepIssuedHours(issued,periodStarts));
       const checked = retained ? project(candidate,rows,hours) : released;
       const priorVisible = previous.visibility?.[date] === true && previous.published?.[date];
+      const ineligible=rows.find(row=>excludedFromRelief(released,row.coverStaffId,row.period) &&
+        !sameVisibleStartedRow(date,row,priorVisible,hours));
+      requireThat(!ineligible,ineligible?.origin==='peer' ?
+        'A teacher is no longer eligible for relief. Review the peer agreement in Assign Relief before publishing.' :
+        'A teacher is no longer eligible for relief. Review the affected duties before publishing.');
       requireThat(rows.every(row=>(!reportedConflict(released,row.coverStaffId,row.period) &&
         !reportedConflict(checked,row.coverStaffId,row.period)) ||
         sameVisibleStartedRow(date,row,priorVisible,hours)),

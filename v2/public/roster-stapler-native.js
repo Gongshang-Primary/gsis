@@ -1,3 +1,4 @@
+import {recessLevel,validFormLevels} from './stapler-cohorts.js';
 import {plannerClassNames as classNames,membership,plannerClassMap,plannerScope,validMembership,combinedLabelLimit,lessonTextLimit,classListLimit} from './roster-membership.js';
 import {recessClassKeys} from './roster-rules.js';
 import {legacyClassKey,validClasses} from './stapler-classes.js';
@@ -113,7 +114,7 @@ function checkClassNames(names) {
 }
 
 export function nativePlan(options) {
-  const {date,staff,lessons,customClasses=[],emptyClasses=[]}=options;
+  const {date,staff,lessons,customClasses=[],emptyClasses=[],formLevels}=options;
   check(lessons.length || customClasses.length || emptyClasses.length || options.ends || staff.some(p=>p.guest),'Add a lesson or class before downloading recovery JSON.');
   const {periods:slots,endOfDayMinutes}=planTiming(options);
   validateRows(lessons,staff,slots.length);
@@ -125,26 +126,26 @@ export function nativePlan(options) {
   check(validClasses(customClasses) && validClasses([...customClasses,...emptyClasses],1000),
     'Native recovery requires distinct class names without commas or teaching groups. Check for aliases such as 4A and P4A.');
   checkClassNames([...customClasses,...emptyClasses]);
-  const labels=plannerClassMap(lessons,[...customClasses,...emptyClasses]);
-  for (const name of [...customClasses,...emptyClasses]) {
+  check(formLevels===undefined || validFormLevels(formLevels,customClasses),'Check the form levels and custom classes.');
+  const grade=recessLevel(options);
+  const labels=plannerClassMap(lessons,[...customClasses,...emptyClasses,...(formLevels || []).map(f=>f.name)]);
+  function addClass(name) {
     const id='class:'+classes.length;
-    classes.push({id,name,...(customClasses.includes(name)?{adhoc:true}:{}),traditional:false,level:null,venue:''});
+    const level=formLevels ? grade(name) : undefined;
+    classes.push({id,name,...(customClasses.includes(name)?{adhoc:true}:{}),traditional:!!level,level:level ?? null,venue:''});
     classIds.set(name,id);
   }
+  for (const name of [...customClasses,...emptyClasses]) addClass(name);
   for (const row of lessons) {
     const {id,subject,className,venue=''}=row;
     const members=classNames(row).map(name=>labels.get(legacyClassKey(name))), tg=membership(row)[1];
     const resolved=[members.join(', '),tg].filter(Boolean).join(' · ');
     check(validMembership(row) && validClasses(members) && resolved.length<=combinedLabelLimit,
       'Check class memberships. Separate class names with commas and use one class per recess.');
-    for (const name of members) if (!classIds.has(name)) {
-      const ref='class:'+classes.length;
-      classes.push({id:ref,name,traditional:false,level:null,venue:''});
-      classIds.set(name,ref);
-    }
+    for (const name of members) if (!classIds.has(name)) addClass(name);
     if (row.recess) {
       const cls=classes.find(c=>c.name===members[0]);
-      const level=Number(className.trim().match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?=\D|$)/i)?.[1]);
+      const level=grade(cls.name);
       const alias=cls.name===className ? {} : {v2ClassName:className};
       const now=periods(row.periods,false), base=periods(row.defaultPeriods,false);
       const startMinutes=slots[base[0]].startMinutes,endMinutes=slots[base.at(-1)].endMinutes;
@@ -200,11 +201,24 @@ export function nativePlan(options) {
     }
     groups.push(group);
   }
+  const formRows=formLevels?.map(f=>{
+    const name=labels.get(legacyClassKey(f.name));
+    if (!classIds.has(name)) addClass(name);
+    return classIds.get(name);
+  });
+  // Classic requires one recess card for every traditional class at a
+  // level with a default. Never demote a form to make an incomplete level fit.
+  if (formLevels) {
+    const marked=new Set(tiles.filter(t=>t.kind==='recess').map(t=>t.classIds[0]));
+    check(classes.every(c=>!c.traditional || marked.has(c.id) || !recessDefaults.some(d=>d.level===c.level)),
+      'This level has individual or missing class breaks. Keep the form levels with V2 recovery.');
+  }
   const names=classes.map(c=>legacyClassKey(c.name));
   check(classes.length<=1000 && new Set(names).size===names.length,'Native recovery requires distinct class names. Check for aliases such as 4A and P4A.');
   const baseline={tiles:[],teachers,classes:classes.filter(c=>!c.adhoc),periods:slots,venues:[...new Set(lessons.map(l=>l.venue).filter(Boolean))],
     endOfDayMinutes,parity:null,recessDefaults,subjectCategories:{}};
   return {...baseline,classes,schema:1,date,baselineId:'v2:'+date,id:'stapler:'+date,revision:0,nextId:1,
+    ...(formRows ? {v2FormRows:formRows} : {}),
     ...(emptyClasses.length ? {v2ClassRows:emptyClasses.map(name=>classIds.get(name))} : {}),
     status:'draft',baseline,tiles,mats,warnings:[],v2Groups:groups,...(v2Mats.length ? {v2Mats} : {}),...(v2Recesses.length ? {v2Recesses} : {})};
 }
@@ -387,7 +401,8 @@ export function recoveryPlan(options) {
         (!row.mat || row.venue===restored.lessons[i].venue) &&
         Object.keys(row).every(field=>field==='pit' ? !!row.pit===!!restored.lessons[i].pit :
           same(row[field],restored.lessons[i][field]))) &&
-        same(customClasses,restored.customClasses || []) && same(emptyClasses,restored.emptyClasses || [])) return {plan};
+        same(customClasses,restored.customClasses || []) && same(emptyClasses,restored.emptyClasses || []) &&
+        same(options.formLevels,restored.formLevels)) return {plan};
       reason='An older planner would change the order or content of this plan.';
     } else reason='The older planner cannot fit this timetable in one file.';
   } catch (error) { reason=error.message; }
@@ -395,13 +410,14 @@ export function recoveryPlan(options) {
   validateRows(lessons,staff,times.periods.length);
   const positions=new Map(staff.map(({id},i)=>[id,i]));
   const plan={format:compactFormat,date,...times,names:staff.map(p=>p.name),
-    lessons:lessons.map(row=>mapTeam(row,id=>positions.get(id))),customClasses,emptyClasses};
+    lessons:lessons.map(row=>mapTeam(row,id=>positions.get(id))),customClasses,emptyClasses,
+    ...(options.formLevels!==undefined ? {formLevels:options.formLevels} : {})};
   restoreCompact(plan,{...options,teacherMapping:undefined});
   return {plan,reason};
 }
 function restoreCompact(file,options) {
   const {date,staff}=options, times=planTiming(options);
-  const {names,lessons,customClasses,emptyClasses}=file;
+  const {names,lessons,customClasses,emptyClasses,formLevels}=file;
   check(file.date===date && JSON.stringify(file.periods)===JSON.stringify(times.periods) &&
     (file.endOfDayMinutes===undefined ? file.periods.at(-1).endMinutes : file.endOfDayMinutes)===times.endOfDayMinutes,
     'Check the V2 recovery date and period times.');
@@ -410,6 +426,11 @@ function restoreCompact(file,options) {
     !customClasses.some(name=>emptyClasses.includes(name)) &&
     (lessons.length || customClasses.length || emptyClasses.length || options.ends || staff.some(p=>p.guest)),
     'Check the V2 recovery lessons and class lists.');
+  if (formLevels!==undefined) {
+    const regular=plannerClassMap(lessons,emptyClasses);
+    check(validFormLevels(formLevels,customClasses) && formLevels.every(f=>regular.has(legacyClassKey(f.name))),
+      'Check the V2 form levels.');
+  }
   const exact=name=>name.trim().toLowerCase();
   const mapping=checkedMapping(options,names.keys());
   const refs=names.map((name,i)=>{
@@ -425,8 +446,31 @@ function restoreCompact(file,options) {
   const represented=refs.filter(Boolean);
   check(new Set(represented).size===represented.length,'Choose one unique current teacher for each match.');
   validateRows(rows,staff,times.periods.length);
-  return {lessons:rows,customClasses,emptyClasses,...(represented.length<staff.length ? {represented} : {}),
+  return {lessons:rows,customClasses,emptyClasses,...(formLevels ? {formLevels} : {}),...(represented.length<staff.length ? {represented} : {}),
     warnings:['V2 recovery only. Review class names and groups before saving. Older planners cannot read this file.']};
+}
+
+function restoreForms(plan,customClasses) {
+  // Earlier V2 files had no authoritative form list. They used the same
+  // label fallback as old online drafts. A real legacy class is explicit.
+  if (plan.v2FormRows===undefined && (plan.baselineId==='v2:'+plan.date ||
+      !plan.classes.some(c=>c.traditional!==undefined))) return;
+  const recorded=new Map((plan.baseline.classes || []).map(c=>[c.id,c]));
+  const forms=new Map();
+  for (const c of plan.classes) {
+    const original=recorded.get(c.id);
+    if (original?.traditional!==undefined)
+      check(original.traditional===c.traditional && original.name===c.name && original.level===c.level,
+        'Check the original form class and level.');
+    check(c.traditional===undefined || typeof c.traditional==='boolean','Check the traditional form flags.');
+    if (!c.adhoc && c.traditional && c.level!=null) forms.set(c.id,{name:c.name,level:c.level});
+  }
+  const index=plan.v2FormRows===undefined ? [...forms.keys()] : plan.v2FormRows;
+  check(Array.isArray(index) && index.length===forms.size && new Set(index).size===index.length &&
+    index.every(id=>forms.has(id)),'Check the saved form class rows.');
+  const levels=index.map(id=>forms.get(id));
+  check(validFormLevels(levels,customClasses),'Check the form levels and custom classes.');
+  return levels;
 }
 
 export function restorePlan(payload,options) {
@@ -455,6 +499,7 @@ export function restorePlan(payload,options) {
   checkClassNames([...classes.values()]);
   const customClasses=plan.classes.filter(c=>c.adhoc).map(c=>c.name);
   check(validClasses(customClasses),'Use up to 500 custom classes.');
+  const formLevels=restoreForms(plan,customClasses);
   const teachers=new Map(), used=new Set(), assigned=new Set(plan.tiles.flatMap(t=>[t.teacherId,t.v2CoverFor]));
   for (const mat of plan.mats) if (mat?.target==='teacher') assigned.add(mat.targetId);
   const v2Mats=plan.v2Mats===undefined ? [] : plan.v2Mats;
@@ -614,7 +659,7 @@ export function restorePlan(payload,options) {
     kept.every(id=>regular.has(id)),'Check the saved class rows.');
   const saved=new Set(kept);
   const emptyClasses=plan.classes.filter(c=>!c.adhoc && (saved.has(c.id) || !usedClasses.has(legacyClassKey(c.name)))).map(c=>c.name);
-  return {lessons,warnings,...(used.size<staff.length ? {represented:[...used]} : {}),...(relief.length ? {relief,absent} : {}),
+  return {lessons,warnings,...(formLevels ? {formLevels} : {}),...(used.size<staff.length ? {represented:[...used]} : {}),...(relief.length ? {relief,absent} : {}),
     ...(customClasses.length ? {customClasses} : {}),...(emptyClasses.length ? {emptyClasses} : {})};
 }
 

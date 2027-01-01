@@ -12,17 +12,19 @@ async function open(page,options={}) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+pathname,import.meta.url))});
   });
   await page.goto('https://recess.test/');
-  await page.evaluate(async ({clash=false,start=4,length=1})=>{
+  await page.evaluate(async ({clash=false,start=4,length=1,forms=false})=>{
     const {sharedStapler}=await import('/roster-stapler.js');
     const {placeRecess}=await import('/stapler-board.js');
     const date='2099-01-05',user={role:'admin',email:'fixture@example.org'};
-    const rows=[{id:'music',periods:length===1?'2':'6',subject:'Music',className:'P4A / 4B · Blue',
+    const rows=[{id:'music',periods:forms || length===1?'2':'6',subject:'Music',className:'P4A / 4B · Blue',
       teachers:['one','two'],venue:'Hall',suspended:false}];
     if (clash) rows.push({id:'art',periods:'3',subject:'Art',teachers:['two'],className:'6A',venue:'Lab',suspended:false});
-    const lessons=placeRecess(rows,['4A','4B'],start,start+length-1);
+    const lessons=placeRecess(rows,forms ? ['4A','Orchid','4 Dance','4B'] : ['4A','4B'],start,start+length-1);
     const state={date,canApply:true,canEdit:true,canConfirm:true,revision:1,version:1,initialised:true,
       requests:[],sponsors:[],history:[],emptyClasses:['4A','4B'],lessons,startLessons:lessons,operational:rows,
       staff:[{id:'one',name:'One'},{id:'two',name:'Two'}]};
+    if (forms) Object.assign(state,{emptyClasses:['4A','Orchid','4B'],customClasses:['4 Dance'],
+      formLevels:[{name:'4A',level:4},{name:'Orchid',level:4},{name:'4B',level:5}]});
     const ctx={user,status(){},stapler:async ({action})=>{
       const lock={owner:user.email,expiresAt:Date.now()+120000};
       if (action==='acquire') return {...state,token:'synthetic',lock};
@@ -252,4 +254,62 @@ test('Cancelling a native drag keeps the previous choice, grid and undo history 
   await expect(page.locator('.drop-here')).toHaveCount(0);
   await button('Cancel move').click();
   await expect(button('Cancel move')).toBeHidden();
+});
+
+for (const action of ['click','drag','keyboard','dialog']) {
+  test('Stored form levels include Orchid and exclude 4 Dance and a different level via '+action,async({page})=>{
+    await page.setViewportSize({width:1600,height:1000});
+    const {button,cell}=await open(page,{forms:true,length:2});
+    await page.getByLabel('Find a class').fill('4A');
+    if (action==='dialog') {
+      await button('Manage recess').click();
+      await button('4A · P4,5').click();
+      const edit=page.getByRole('dialog',{name:'Move recess'});
+      await edit.getByLabel('Move',{exact:true}).selectOption('level');
+      await edit.getByLabel('Start at').selectOption('6');
+      await button('Move recess').click();
+    } else {
+      await page.getByLabel('Recess movement').selectOption('level');
+      const source=cell('4A P4').getByRole('button');
+      if (action==='drag') await source.dragTo(cell('4A P6'));
+      else {
+        await source.click();
+        if (action==='click') await cell('4A P6').click();
+        else {
+          for (let i=0;i<2;i++) await page.keyboard.press('ArrowRight');
+          await expect(cell('4A P6')).toBeFocused();
+          await page.keyboard.press('Enter');
+        }
+      }
+    }
+    const preview=page.getByRole('dialog',{name:'Review recess change'});
+    await expect(preview).toContainText('2 classes · 4A, Orchid');
+    await expect(preview).not.toContainText(/4 Dance|4B/);
+    await preview.getByRole('button',{name:'Move level together'}).click();
+    await page.getByLabel('Find a class').clear();
+    for (const name of ['4A','Orchid']) {
+      await expect(cell(name+' P4')).not.toContainText('Recess');
+      for (const period of [6,7]) await expect(cell(name+' P'+period)).toContainText('Recess');
+    }
+    for (const name of ['4 Dance','4B']) {
+      await expect(cell(name+' P6')).not.toContainText('Recess');
+      for (const period of [4,5]) await expect(cell(name+' P'+period)).toContainText('Recess');
+    }
+    await button('Undo').click();
+    await expect(cell('Orchid P4')).toContainText('Recess');
+  });
+}
+
+test('Stored form levels leave an independent custom class break editable',async({page})=>{
+  const {button,cell}=await open(page,{forms:true});
+  await button('Manage recess').click();
+  await button('4 Dance · P4').click();
+  const dialog=page.getByRole('dialog',{name:'Move recess'});
+  await expect(dialog.getByLabel('Move',{exact:true})).toHaveCount(0);
+  await expect(dialog).toContainText('Move only this class');
+  await dialog.getByLabel('Start at').selectOption('6');
+  await button('Move recess').click();
+  await expect(cell('4 Dance P6')).toContainText('Recess');
+  await expect(cell('4A P4')).toContainText('Recess');
+  await expect(cell('Orchid P4')).toContainText('Recess');
 });

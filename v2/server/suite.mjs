@@ -21,6 +21,7 @@ import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-rel
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings, openingCap, rosterGroup } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
+import {reliefExclusions} from './roster-eligibility.mjs';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
 import { allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
@@ -140,6 +141,16 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)), plan?.teachers);
   if (!authorised || brief) return { absenceContacts, periodStarts };
   const inputs = quotaInputs(plan);
+  const {blocked:excluded,datedOnly}=reliefExclusions(sql);
+  const visibleIds=new Set(inputs.staff.map(p=>p.id)), datedIds=new Set();
+  for (const day of Object.values(state.days || {})) {
+    if (user.role!=='admin' && !state.onDuty?.[day.date]?.includes(user.email)) continue;
+    for (const person of day.staff || []) {
+      visibleIds.add(person.id);
+      if (person.group==='Daily ad hoc' && datedOnly.has(person.id)) datedIds.add(person.id);
+    }
+  }
+  const blocked=[...excluded].filter(id=>visibleIds.has(id));
   const verified = noticeDirectory(profiles);
   // Only the latest publication per date counts. Withheld dates cannot reveal individual duties.
   const weeklyGivenByDate = {};
@@ -153,6 +164,8 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   return {
     absenceContacts,
     ...rosterCalendar(sql),
+    ...(blocked.length ? {reliefExclusions:blocked} : {}),
+    ...(datedIds.size ? {datedReliefOnly:[...datedIds]} : {}),
     periodStarts,
     issuedClock: planningClock(sql,state,Date.now(),user),
     quotaInputs: {
@@ -166,7 +179,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
       ...openingCap(row),
     })),
     adHocContacts: profiles
-      .filter(({ id }) => verified(id))
+      .filter(({ id }) => verified(id) && !excluded.has(id))
       .map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   };

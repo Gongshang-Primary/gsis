@@ -463,5 +463,84 @@ test('Alternative review remains bounded for many periods and long labels',()=>{
   const {review,selections}=run(day,'large','auto','now').report;
   assert.ok(selections.length>64);
   assert.ok(review.rows.length<64 && review.rows.length>0);
-  assert.ok(Buffer.byteLength(JSON.stringify(review.rows))<=16386);
+  assert.ok(Buffer.byteLength(JSON.stringify(review))<=16384);
+});
+
+test('A continuity block records one check per candidate with overlapping reasons and private conflicts grouped',()=>{
+  const day=emptyDay(date);
+  day.policy=capacity();
+  day.policy.layers[2].preferences=['dailyCapacity'];
+  day.staff=['away','B','C'].map(id=>({id,name:id,group:'EO',quota:'6',available:'0-16'}));
+  Object.assign(day.staff[1],{available:'2',quota:'1'});
+  day.staff[0].available='6';
+  day.lessons=[{id:'block',subject:'Form',className:'1T',teachers:['away'],periods:'2,3'}];
+  day.absences=[{id:'abs',staff:'away',periods:'2,3',note:'Private'}];
+  const {review}=run(day,'block','auto','now').report;
+  assert.equal(review.rows.length,2);
+  assert.equal(review.rows[0].text,review.rows[1].text);
+  assert.match(review.rows[0].text,/1 eligible in this layer.*2 rejected for this block/);
+  assert.match(review.rows[0].text,/2 schedule conflicts/);
+  assert.match(review.rows[0].text,/1 insufficient R/);
+  assert.doesNotMatch(review.rows[0].text,/Private|absent|away|unavailable/i);
+  assert.match(review.rules,/Capacity ranking/);
+  assert.match(review.rules,/counts can overlap/);
+});
+
+test('A bounded review distinguishes unchecked members from rejected checks',()=>{
+  const day=emptyDay(date);
+  day.staff=['A','B','C','D','E'].map(id=>({id,name:id,group:'EO',quota:id==='B'?'7':'2',available:'0-16'}));
+  day.policy.maxComparisons=1;
+  day.lessons=[{id:'one',subject:'Math',className:'1T',teachers:['A'],periods:'2'}];
+  day.absences=[{id:'abs',staff:'A',periods:'2'}];
+  const {selections,review}=run(day,'small','auto','now').report;
+  assert.equal(selections[0].staffId,'B');
+  assert.match(review.rows[0].text,/Layer count incomplete.*1 rejected for this period.*3 unchecked/);
+  assert.doesNotMatch(review.rows[0].text,/none eligible|4 rejected/);
+});
+
+test('Earlier layer restrictions stay separate from the winning layer and later layers are unchecked',()=>{
+  const day=emptyDay(date);
+  day.staff=['A','B','C'].map(id=>({id,name:'Person '+id,group:id==='B'?'FAJT':'EO',quota:'6',available:'0-16'}));
+  day.lessons=[{id:'one',subject:'Math',className:'1T',teachers:['A'],periods:'2,13'}];
+  day.absences=[{id:'abs',staff:'A',periods:'2,13'}];
+  const {review}=run(day,'groups','auto','now').report;
+  const [early,late]=review.rows;
+  assert.match(early.text,/1 eligible in this layer/);
+  assert.doesNotMatch(early.text,/Earlier layers|schedule conflict|employment period/);
+  assert.match(late.text,/1 rejected for this period.*1 schedule conflict.*Earlier layers.*1 rejected check.*1 hit employment period/);
+  assert.doesNotMatch(late.text,/Person [AB]/);
+});
+
+test('The exclusion counters cannot identify an inactive, exempt, reserved or absent person',()=>{
+  const s=snapshot([
+    person('private1',{active:false,exempt:true}), person('private2',{busy:[1]}),
+    person('private3',{quota:4}), person('winner'),
+  ]);
+  s.absences=[{staffId:'private2',periods:[1]}];
+  s.peerReservations=[{staffId:'private3',periods:[1],status:'pending'}];
+  const result=runEngine(s,defaultPolicy(),{review:true});
+  const pool=result.comparisons.find(row=>row.selected).pool;
+  assert.deepEqual(pool.checks,{rejected:3,unchecked:0,rules:{'other eligibility check':1,'schedule conflict':2}});
+  assert.doesNotMatch(JSON.stringify(pool),/private|exempt|inactive|reserved|absent|peer/);
+});
+
+test('Capacity is a ranking estimate. Weekly and consecutive limits still constrain later choices',()=>{
+  for (const weekly of [true,false]) {
+    const day=emptyDay(date);
+    day.policy=capacity();
+    day.staff=['A','B','C'].map(id=>({id,name:id,group:'EO',quota:'6',available:'0-16'}));
+    day.lessons=[{id:'lesson',subject:'Math',className:'1T',teachers:['A'],periods:'2-4'}];
+    day.absences=[{id:'abs',staff:'A',periods:'2-4'}];
+    if (weekly) {
+      Object.assign(day.staff[1],{group:'UT',employmentCapRequired:true,actualWeeklyCap:25,actualWeeklyOccupied:24});
+      day.staff[2].quota='1';
+    } else day.policy.layers[2].maxConsecutive=1;
+    const {selections,review}=run(day,'scores','auto','now').report;
+    assert.deepEqual(selections.map(s=>s.staffId),weekly ? ['B','C'] : ['B','C','B']);
+    assert.match(selections[0].why,/capacity ranking score 3/);
+    assert.doesNotMatch(selections[0].why,/capacity for/);
+    assert.match(review.rules,/Weekly and consecutive limits are checked again/);
+    const second=review.rows.find(row=>row.id===selections[1].demandId);
+    assert.match(second.text,weekly ? /would exceed the weekly cap/ : /hit the consecutive limit/);
+  }
 });

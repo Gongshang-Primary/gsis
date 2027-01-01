@@ -1851,8 +1851,8 @@ test('Applied dates keep Rename without offering to move, reset or delete',async
   try {
     const {token,lessons}=act('acquire',{version:0,copyLessons:true});
     const saved=act('save',{token,lessons,version:0});
-    const {version}=act('confirm',{token,version:saved.version});
-    const {revision}=model.request(admin,'save',{revision:0,data:{applyStapler:{date,version,token,revision:0}}});
+    const {version,schoolPeriodStarts:reviewedStarts}=act('confirm',{token,version:saved.version});
+    const {revision}=model.request(admin,'save',{revision:0,data:{applyStapler:{date,version,token,revision:0,reviewedStarts}}});
     const before=model.read();
     const editor=await open(page,model,admin,date,true);
     const dates=page.getByRole('table',{name:'Suspension dates'});
@@ -1866,6 +1866,47 @@ test('Applied dates keep Rename without offering to move, reset or delete',async
     expect(current.version).toBe(version);
     expect(current.lock).toBeFalsy();
     expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Card Pit keyboard placement skips original only class rows in both grids',async({page})=>{
+  const model=school([{id:'art',className:'4C',subject:'Art',periods:'1',teachers:['private_Beta']}]);
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const saved=act('save',{version:0,token:plan.token,lessons:plan.lessons.map(lesson=>({
+      ...lesson,className:lesson.className==='4A'?'4B':'4D',
+    }))});
+    act('release',{version:saved.version,token:plan.token});
+    const editor=await open(page,model,admin);
+    await editor.click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await editor.click('Compare day timetable');
+    const cell=label=>page.getByRole('table',{name:'Classes timetable'}).getByRole('cell',{name:label,exact:true});
+    const pit=page.locator('.stapler-bin');
+    await cell('4B P0').getByRole('button').click();
+    await pit.focus();
+    await page.keyboard.press('Enter');
+    await expect(pit.locator('[data-card]')).toHaveCount(1);
+    await editor.click('Expand grids');
+    await editor.click('Focus Pit (1)');
+    await pit.locator('[data-card]').click();
+    await editor.click('Show grids');
+    await expect(cell('4A P0')).not.toHaveAttribute('data-target','class');
+    await expect(cell('4B P0')).toHaveAttribute('tabindex','0');
+    await cell('4B P0').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(cell('4D P0')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(cell('4B P0')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Space');
+    await expect(cell('4B P1')).toContainText('Math');
+    await cell('4B P1').getByRole('button').click();
+    await pit.focus();
+    await page.keyboard.press('Space');
+    await expect(pit.locator('[data-card]')).toHaveCount(1);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

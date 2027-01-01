@@ -226,3 +226,22 @@ test('A sponsored editor cannot import missing staff and a parked recess is name
   const rows=JSON.parse(await page.locator('output').textContent());
   expect(rows.find(row=>row.recess)).toEqual({...recess,pit:true});
 });
+
+test('Stored form levels from native JSON are reviewed with custom names before replacing the draft',async({page})=>{
+  const {starts,date,staff}=context;
+  const periods=starts.map((_,period)=>({period,startMinutes:420+30*period,endMinutes:450+30*period}));
+  const teachers=staff.map(({name,id:staffId})=>({name,staffId,cells:periods.map(()=>['','','',''])}));
+  teachers[0].cells[1]=['Math','4A','Hall',''];
+  const formLevels=['4A','Orchid'].map(name=>({name,level:4}));
+  const source=legacy.create({id:'legacy',date,periods,teachers,endOfDayMinutes:930,
+    formClasses:formLevels.map(f=>({...f,id:f.name,traditional:true})),recesses:[{level:4,startMinutes:540,endMinutes:600}]});
+  await open(page,source,{...context,canConfigure:true,customClasses:['4 Dance']});
+  await expect(page.getByText(/Planning form levels/)).toContainText('4A (P4), Orchid (P4)');
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  const setup=JSON.parse(await page.locator('output').getAttribute('data-setup'));
+  expect(setup.formLevels).toEqual(formLevels);
+  expect(setup.customClasses).toEqual(['4 Dance']);
+  expect(setup.emptyClasses).toEqual(['4A','Orchid']);
+  expect(JSON.parse(await page.locator('output').textContent()).filter(r=>r.recess)).toHaveLength(2);
+});

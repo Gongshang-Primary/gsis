@@ -7,28 +7,20 @@ import {
   periodRange,
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
-import { firstOccurrences, interval, linkedRooms, timetableRows, venueConflict } from './venue-time.js';
+import { firstOccurrences, interval, linkedRooms, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
   plusDays,
   pick,
   dateControl,
+  requiredDate,
   form,
   actions,
   confirmAction,
   panel,
 } from './suite-calendar-ui.js';
 
-// A booking date is required. Clearing the picker must not leave the old
-// day's grid and active booking controls under a blank label.
-function bookingDate(label, read, change) {
-  const field = dateControl(label, read(), change);
-  field.addEventListener('change', () => {
-    if (!field.value) field.value = read();
-  });
-  return field;
-}
 const active = (b) => b.status === 'Pending' || b.status === 'Confirmed';
 const timetableLabel = (b) => b.timetableSource === 'suspended' ? 'Suspended timetable' :
   b.timetableSource === 'baseline' ? 'Baseline timetable' : 'Timetable';
@@ -482,26 +474,57 @@ export function mount(root, ctx) {
   function decide(b, status, series = false) {
     const verb = { Confirmed: 'Approve', Cancelled: 'Cancel', Declined: 'Decline' }[status];
     const dialog = modal(verb + (series ? ' remaining occurrences?' : ' reservation?'));
-    dialog.add(bookingSummary(b));
+    const revision = ctx.revision;
+    // A series may span rooms, filters and owners. Confirm exactly the rows
+    // this account can cancel, even when only the first row is on screen.
+    const targets = series
+      ? ctx.data.bookings
+          .filter(item => item.series === b.series && item.owner === b.owner && active(item) && occurrenceOrder(item, b) >= 0)
+          .sort(occurrenceOrder)
+      : [b];
+    const ids = new Set(targets.map(item => item.id));
+    if (series) {
+      const list = el('ol', null, 'venue-occurrences');
+      for (const item of targets) {
+        const entry = el('li');
+        entry.append(
+          el('strong', item.date + ' · ' + bookingRoomLabel(item)),
+          el('div', periodRange(item) + ' · ' + statusLabel(item)),
+        );
+        if (item.size) entry.append(el('div', 'Group size ' + item.size));
+        if (item.purpose) entry.append(el('div', item.purpose));
+        list.append(entry);
+      }
+      dialog.add(
+        el('div', 'Booked for ' + b.owner, 'venue-series-owner'),
+        el('strong', targets.length === 1 ? '1 booking will be cancelled.' : targets.length + ' bookings will be cancelled.'),
+        list,
+      );
+    } else dialog.add(bookingSummary(b));
+    let stale = false;
+    function requireReview() {
+      stale = true;
+      const refresh = button('Refresh', () => location.reload(), 'primary');
+      dialog.actions.lastElementChild.replaceWith(refresh);
+      refresh.focus();
+      throw Error('Bookings changed. Refresh and review the current bookings before deciding.');
+    }
     dialog.submit(
       status === 'Cancelled' ? (series ? 'Cancel series' : 'Cancel booking') : verb,
-      () =>
-        save(
-          (data) => {
-            for (const item of data.bookings)
-              if (
-                item.id === b.id ||
-                (series &&
-                  item.series === b.series &&
-                  item.owner === b.owner &&
-                  active(item) &&
-                  item.date >= b.date)
-              )
-                item.status = status;
-          },
-          'Reservation ' + status.toLowerCase() + '.',
-        ),
+      async () => {
+        if (stale || ctx.revision !== revision) requireReview();
+        try {
+          await save(data => {
+            for (const item of data.bookings) if (ids.has(item.id)) item.status = status;
+          }, series ? 'Series cancellation saved.' : 'Reservation ' + status.toLowerCase() + '.');
+        } catch (error) {
+          if (error.status === 409) requireReview();
+          throw error;
+        }
+      },
+      series ? 'Keep bookings' : 'Cancel',
     );
+    if (series) dialog.actions.lastElementChild.className = 'danger';
     dialog.show();
   }
   function bookPage(visible, dates) {
@@ -535,7 +558,7 @@ export function mount(root, ctx) {
       if (admin) card.append(actions(...setupButtons()));
       return card;
     }
-    const picker = bookingDate('Booking date', () => date, changeDate);
+    const picker = requiredDate('Booking date', () => date, changeDate);
     refreshGrid = changeDate;
     heading.append(button('Today', () => changeDate(today(), true)));
     const tools = el('div', null, 'toolbar');
@@ -913,7 +936,7 @@ export function mount(root, ctx) {
       if (!found.length) select.append(el('p', 'No matching rooms.'));
     }
     if (through < date) through = date;
-    const end = bookingDate(
+    const end = requiredDate(
       'Through',
       () => through,
       (v) => {
@@ -981,7 +1004,7 @@ export function mount(root, ctx) {
     const b = valid && dates.find((entry) => entry.id === id && entry.kind === 'Booking');
     const r = b && room(b.room);
     const pending =
-      r?.enabled &&
+      r &&
       b.status === 'Pending' &&
       canApprove(r) &&
       Date.parse(b.date + 'T' + b.to + ':00+08:00') > Date.now();
@@ -1002,6 +1025,7 @@ export function mount(root, ctx) {
     const heading = el('h2', pending ? 'Review booking' : 'Your booking');
     card.append(heading, bookingSummary(b));
     if (b.status === 'Pending' && conflict(b)) card.append(clashBadge(), el('p', approvalBlocked));
+    if (pending && !r.enabled) card.append(el('p', 'This room is closed. You can only decline this request.'));
     if (pending) card.append(actions(...approvalButtons(b, conflict)));
     return card;
   }
@@ -1017,12 +1041,15 @@ export function mount(root, ctx) {
     const schedule = dates.filter((b) => !b.roomLabel && room(b.room));
     const conflict = conflictCheck();
     const linkedView = reviewing ? review(dates, conflict) : null;
+    // Deploy can retire the last visible room assigned to a Power User.
+    // They can still decline a pending request in the authorised projection.
+    const pendingReview = dates.some(b => b.kind === 'Booking' && b.status === 'Pending' && canApprove(room(b.room)));
     const tabs = [
       'Book a venue',
       'My bookings',
       'Room dashboard',
       ...(admin ? ['All bookings'] : []),
-      ...(admin || visible.some(canApprove) ? ['Approvals'] : []),
+      ...(admin || visible.some(canApprove) || pendingReview ? ['Approvals'] : []),
       ...(admin ? ['Room settings'] : []),
     ];
     if (!tabs.includes(tab)) tab = 'Book a venue';
@@ -1127,26 +1154,18 @@ export function mount(root, ctx) {
     }
     if (tab === 'Room dashboard') {
       board.tabs.append(dayNotice);
+      const choose = value => {
+        followToday = false;
+        date = value;
+        draw();
+      };
+      const day = requiredDate('Date', () => date, choose);
+      const previous = button('‹', () => choose(plusDays(date, -1)));
+      const next = button('›', () => choose(plusDays(date, 1)));
+      previous.disabled = date <= day.min;
+      next.disabled = date >= day.max;
       tools.append(
-        button('‹', () => {
-          followToday = false;
-          date = plusDays(date, -1);
-          draw();
-        }),
-        bookingDate(
-          'Date',
-          () => date,
-          (v) => {
-            followToday = false;
-            date = v;
-            draw();
-          },
-        ),
-        button('›', () => {
-          followToday = false;
-          date = plusDays(date, 1);
-          draw();
-        }),
+        previous, day, next,
         button('Today', () => {
           followToday = true;
           date = today();

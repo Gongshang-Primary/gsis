@@ -55,8 +55,8 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false) {
     const {token}=opened;
     if (parkForm) opened.lessons[1].pit=true;
     action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0],opened.staff)]});
-    action('confirm',{version:1,token});
-    data=applyStapler(sql,data,admin,{date,version:2,revision:0,token},0,now);
+    const {schoolPeriodStarts:reviewedStarts}=action('confirm',{version:1,token});
+    data=applyStapler(sql,data,admin,{date,version:2,revision:0,token,reviewedStarts},0,now);
     const applied=data.days[date];
     if (parkForm) assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
     applied.assignments=[{demandId:schedule(applied).demands[0].id,staffId:'t1',origin:'manual'}];
@@ -766,3 +766,15 @@ for (const count of [2,511]) for (const route of ['full','full then report','mis
     if (route==='missing') await assert.rejects(restore,/stopped at report identities and receipts/);
     else assert.equal((await restore).restore.currentRoundTrip,true);
   });
+
+test('Recovery accepts optional planning form levels and rejects a custom class or damaged level',async t=>{
+  for (const form of [{name:'Orchid',level:4},{name:'Orchid',level:7},{name:'4 Dance',level:4}]) {
+    const f=fixture(t,2,db=>db.prepare("UPDATE stapler_chunks SET content=json_set(content,"+
+      "'$.emptyClasses',json_array('Orchid'),'$.customClasses',json_array('4 Dance'),'$.formLevels',json_array(json(?))) WHERE version=1")
+      .run(JSON.stringify(form)));
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (form.name==='Orchid' && form.level===4) assert.equal((await run).restore.appliedDays,1);
+    else await assert.rejects(run,/Roster recovery stopped at baseline and STAPLER/);
+  }
+});

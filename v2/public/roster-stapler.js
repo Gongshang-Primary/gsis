@@ -146,6 +146,8 @@ function setupPreview(host,setup,changes) {
   if (setup.customClasses) host.append(el('p','Restored custom classes · '+
     (setup.customClasses.join(', ') || 'None'),'ops-warning'));
   if (setup.emptyClasses) host.append(el('p','Additional class rows · '+(setup.emptyClasses.join(', ') || 'None'),'ops-warning'));
+  if (setup.formLevels!==undefined) host.append(el('p',setup.formLevels===null ? 'This version has no recorded form levels.' :
+    'Planning form levels · '+(setup.formLevels.map(f=>f.name+' (P'+f.level+')').join(', ') || 'None'),'ops-warning'));
   if (setup.timesChanged ?? setup.starts) host.append(el('p',setup.starts ?
     'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+planTime(i,setup.starts,setup.ends).join(' to ')).join(', ')+
       (setup.endOfDayMinutes ? ' · End of day '+clock(setup.endOfDayMinutes) : '') :
@@ -1308,7 +1310,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       };
       refreshPlacement();
     }
-    const {customClasses=[],emptyClasses=[]}=classImport || state;
+    const {customClasses=[],emptyClasses=[],formLevels=state.formLevels}=classImport || state;
+    const cohorts={customClasses,formLevels};
     const knownClasses=[...customClasses,...emptyClasses];
     const files=el('div',null,'toolbar stapler-files');
     const namedList=knownClasses.some(name=>/[;/]/.test(name));
@@ -1324,7 +1327,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         else files.append(el('span','Original import unverified. Export this day only.','hint'));
       }
     }
-    if (state.initialised) interchange(files,{date,parity:state.parity,customClasses,emptyClasses,classImport,canConfigure:state.canApply,staff,lessons,editing,dialog,edit,...timing,
+    if (state.initialised) interchange(files,{date,parity:state.parity,customClasses,emptyClasses,formLevels,classImport,canConfigure:state.canApply,staff,lessons,editing,dialog,edit,...timing,
       recovery:conflict ? {title:'Download online recovery JSON',detail:'Online version '+version+'. Your local edits stay in this tab.',
         filename:'Online_v'+version,verify:()=>verifyDownload(pending,version)} : undefined,
       canMapTeachers:ctx.user.role==='admin' && state.canApply,
@@ -1362,7 +1365,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const linked=reliefLinks(lessons,names);
     const editCard = item=>{
       if (item?.coverFor || linked.has(item?.id)) return reviewLinks();
-      if (item?.recess) return recessDialog(dialog,lessons,ordinaryEdit,item,starts,knownClasses,ends,names);
+      if (item?.recess) return recessDialog(dialog,lessons,ordinaryEdit,item,starts,knownClasses,ends,names,cohorts);
       editLesson(dialog,lessons,names,item,ordinaryEdit,knownClasses,{...timing,...state.lessonCatalogue,canConfigure:state.canApply});
     };
     let editTools;
@@ -1390,7 +1393,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       const changes=compact ? el('div',null,'toolbar') : editTools;
       changes.append(
         button('Add lesson',()=>editCard()),
-        button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses,ends,names)),
+        button('Manage recess',()=>recessDialog(dialog,lessons,ordinaryEdit,null,starts,knownClasses,ends,names,cohorts)),
         button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,ordinaryEdit,knownClasses,count)),
         button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,ordinaryEdit,knownClasses,count)),
       );
@@ -1495,7 +1498,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         refreshWeeklyLoad();
       }
       const bulk=target=>editRange(dialog,lessons,names,knownClasses,ordinaryEdit,count,target,state.canApply,state.lessonCatalogue);
-      workspace(host,{dialog,recessEdit:ordinaryEdit,editTools,compare,bulk,statusOf:cardStatus(state.startLessons || [],intervals,lessons),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid});
+      workspace(host,{dialog,cohorts,recessEdit:ordinaryEdit,editTools,compare,bulk,statusOf:cardStatus(state.startLessons || [],intervals,lessons),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid});
     }
   }
   function canLeave() {

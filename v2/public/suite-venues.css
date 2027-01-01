@@ -654,3 +654,20 @@ dialog .venue-owners input[type="checkbox"] {
   height: 22px;
   flex: none;
 }
+
+dialog .venue-series-owner,
+dialog .venue-occurrences {
+  overflow-wrap: anywhere;
+}
+dialog .venue-occurrences {
+  margin: 0;
+  padding-inline-start: 1.75rem;
+}
+dialog .venue-occurrences li {
+  padding: 0.65rem 0;
+  border-top: 1px solid #d4e0ed;
+  line-height: 1.5;
+}
+dialog .venue-occurrences ~ .buttons button {
+  min-height: 44px;
+}

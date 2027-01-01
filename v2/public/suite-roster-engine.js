@@ -1,4 +1,5 @@
 import {lessonTextLimit} from './roster-membership.js';
+import {countRejection} from './roster-allocation-checks.js';
 
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
@@ -769,7 +770,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   // A later layer can have a different continuity rule, so count this layer only.
   let reviewBudget = options.review ? Math.min(4096,maxComparisons) : 0;
   let reviewUnits = 64;
-  function poolAtSelection(unit, layer, members, cohort, ranked) {
+  function poolAtSelection(unit, layer, members, cohort, ranked, firstCheck) {
     if (!reviewBudget || !reviewUnits) return;
     reviewUnits--;
     const [winner] = ranked;
@@ -777,15 +778,27 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       staffId:candidate.p.staffId, compared:true,
       reason:decidingRule(layer,winner,candidate),
     }));
+    // Record only this offer, not earlier attempts with a different load.
+    // Count existing checks once, including the bounded review below.
+    const checks = {rejected:0,rules:{}};
+    if (unit.anchors.length) checks.heldPeriods = unit.anchors.map(a=>a.period);
+    for (let i=firstCheck; i<audit.length; i++) {
+      const {staffId,reasons} = audit[i];
+      countRejection(checks,reasons,Number.isFinite(byStaff.get(staffId).actualWeeklyOccupied));
+    }
     let eligible = ranked.length;
+    const evidence = () => ({...checks,unchecked:members.length - eligible - checks.rejected});
     const considered = new Set(cohort);
     const anchored = unit.anchors[0]?.staffId;
     for (const p of members) {
       if (considered.has(p) || (anchored && anchored !== p.staffId)) continue;
-      if (!reviewBudget) return { alternatives };
+      if (!reviewBudget) return { alternatives, checks:evidence() };
       reviewBudget--;
       const check = eligibility(p,unit.demands,assigned,s,policy,layer,capacityCache.get(p.staffId)?.state);
-      if (check.reasons.length) continue;
+      if (check.reasons.length) {
+        countRejection(checks,check.reasons,Number.isFinite(p.actualWeeklyOccupied));
+        continue;
+      }
       eligible++;
       if (alternatives.length === 3) continue;
       const adHoc = person => person.dailyAdhoc && !person.hasBaseline;
@@ -794,7 +807,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         adHoc(winner.p) ? (adHoc(p) ? 'more duties' : 'daily ad hoc priority') : 'lower remaining R';
       alternatives.push({staffId:p.staffId, compared:false, reason});
     }
-    return { eligible, alternatives };
+    return { eligible, alternatives, checks:evidence() };
   }
   function decidingRule(layer,a,b) {
     return layer.preferences.find(key => a.values[key].some((value,i) => value !== b.values[key][i])) || 'staff ID';
@@ -828,6 +841,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       let choice;
       for (const unit of open) {
         const skip = blocked.get(unit);
+        const firstCheck = audit.length;
         const list = candidates(
           unit,
           layer,
@@ -840,7 +854,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         if (list.length) {
           const [candidate, runnerUp] = list;
           const tieBreak = runnerUp && decidingRule(layer,candidate,runnerUp);
-          const pool = poolAtSelection(unit,layer,members,cohort,list);
+          const pool = poolAtSelection(unit,layer,members,cohort,list,firstCheck);
           choice = { unit, candidate, eligible: list.length, tieBreak, pool };
           break;
         }

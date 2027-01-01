@@ -510,6 +510,11 @@ test('A cleared date leaves a visible day on the booking grid and dashboard', as
     await date.fill('');
     await date.blur();
     await expect(date).toHaveValue('2027-02-12');
+    await date.focus();
+    await date.press('ArrowRight');
+    await date.press('ArrowRight');
+    await date.pressSequentially('2028');
+    await expect(date).toHaveValue('2028-02-12');
   }
 });
 
@@ -537,6 +542,9 @@ test('Changing day keeps the room filter, focus and an accurate single grid', as
   await expect(slot).toHaveAttribute('aria-pressed', 'false');
   await expect(button(page, 'Review booking')).toBeDisabled();
   await picker.fill('');
+  await expect(picker).toBeFocused();
+  await expect(page.getByRole('table', { name: 'Venue availability for ' + today })).toHaveCount(1);
+  await picker.blur();
   await expect(picker).toHaveValue(today);
 });
 
@@ -1155,4 +1163,93 @@ test('Timetable cancellation reasons appear in booking history only for authoris
   await as('user');
   await page.goto(reviewUrl(other.id));
   await expect(page.locator('.booking-content')).toContainText('Baseline timetable conflict');
+});
+
+test('Series cancellation reviews every affected booking and requires fresh review after a change', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const { studio, hall, other, read, concurrentSave } = await fixture(page, 'admin');
+  const series = randomUUID();
+  Object.assign(other, { series, room: studio.id });
+  const sibling = (date, extra) => ({ ...other, id: randomUUID(), date, ...extra });
+  const later = sibling('2027-02-15', { room: hall.id, from: '10:00', to: '11:00' });
+  const pending = sibling('2027-02-08', { status: 'Pending' });
+  const transferred = sibling('2027-02-22', { owner: person('user').email });
+  const declined = sibling('2027-03-01', { status: 'Declined' });
+  read().bookings.push(later, transferred, pending, declined);
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await page.getByLabel('To date', { exact: true }).fill(today);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await button(page, 'Cancel remaining').click();
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('2027-02-01');
+  await expect(rows.nth(1)).toContainText('2027-02-08');
+  await expect(rows.nth(1)).toContainText('Pending');
+  await expect(rows.nth(2)).toContainText('2027-02-15');
+  await expect(rows.nth(2)).toContainText('A1 · Hall');
+  await expect(rows.nth(2)).toContainText('10:00');
+  await expect(dialog).not.toContainText(transferred.owner);
+  await expect(dialog).not.toContainText(declined.date);
+  await button(dialog, 'Keep bookings').click();
+  await button(page, 'Cancel remaining').click();
+  later.date = '2027-02-16';
+  concurrentSave();
+  await button(dialog, 'Cancel series').click();
+  await expect(dialog.getByRole('alert')).toContainText('review');
+  await expect(button(dialog, 'Cancel series')).toHaveCount(0);
+  expect(read().bookings.some(b => b.status === 'Cancelled')).toBe(false);
+  await Promise.all([page.waitForEvent('load'), button(dialog, 'Refresh').click()]);
+  await button(page, 'My bookings').click();
+  await button(page, 'Cancel remaining').first().click();
+  await expect(rows.nth(2)).toContainText('2027-02-16');
+  await button(dialog, 'Cancel series').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings.filter(b => b.status === 'Cancelled').map(b => b.id).sort())
+    .toEqual([other.id, later.id, pending.id].sort());
+  expect(read().bookings).toEqual(expect.arrayContaining([transferred, declined]));
+});
+
+test('Cancel remaining keeps earlier same day bookings and uses the stable ID for tied starts', async ({ page }) => {
+  const { studio, other, read } = await fixture(page, 'admin');
+  other.series = randomUUID();
+  const [first, second] = [randomUUID(), randomUUID()].sort();
+  const anchor = { ...other, id: second, room: studio.id, from: '11:00', to: '11:30', purpose: 'Selected anchor' };
+  const tied = { ...anchor, id: first, room: other.room, purpose: 'Earlier tie' };
+  const later = { ...anchor, id: randomUUID(), from: '12:00', to: '12:30', purpose: 'Later booking' };
+  read().bookings.push(later, anchor, tied);
+  await page.reload();
+  await button(page, 'My bookings').click();
+  await button(page.getByRole('row').filter({ hasText: anchor.purpose }), 'Cancel remaining').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await expect(dialog).not.toContainText('09:00');
+  await expect(dialog).not.toContainText(tied.purpose);
+  await button(dialog, 'Cancel series').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings.filter(b => b.status === 'Cancelled').map(b => b.id).sort()).toEqual([anchor.id, later.id].sort());
+});
+
+test('A Power User can decline a pending request for their last room removed from Deploy', async ({ page }) => {
+  const { hall, studio, other, read, as } = await fixture(page, 'power', [], { deployed: true, studio: { owners: [] } });
+  Object.assign(hall, { enabled: false, owners: [person('power').email] });
+  other.status = 'Pending';
+  const unrelated = { ...other, id: randomUUID(), room: studio.id, purpose: 'Other room request' };
+  read().bookings.push(unrelated);
+  await page.goto(reviewUrl(other.id));
+  await expect(page.getByRole('heading', { name: 'Review booking' })).toBeVisible();
+  await expect(button(page, 'Approve')).toHaveCount(0);
+  await expect(button(page, 'Decline')).toBeVisible();
+  await button(page, 'Approvals').click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText(unrelated.purpose);
+  await expect(button(page, 'Approve')).toHaveCount(0);
+  await button(page, 'Decline').click();
+  await button(page.getByRole('dialog'), 'Decline').click();
+  await expect.poll(() => read().bookings[0].status).toBe('Declined');
+  await expect(button(page, 'Approvals')).toHaveCount(0);
+  expect(read().bookings[1]).toEqual(unrelated);
+  await as('user');
+  await expect(button(page, 'Approvals')).toHaveCount(0);
 });

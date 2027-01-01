@@ -193,7 +193,7 @@ test('Only applied STAPLER lessons allow an exact unique name match for this dat
   const forged = state(duty).data;
   forged.days[date].staplerDate = date;
   assert.throws(() => command(duty,forged),/applying a STAPLER/);
-  command(duty,{applyStapler:{date,token,revision,version:ready.version}});
+  command(duty,{applyStapler:{date,token,revision,version:ready.version,reviewedStarts:ready.schoolPeriodStarts}});
   assert.equal(prospective(original),false);
   assert.equal(prospective(report),true);
   assert.equal(prospective({...report,periods:[0]}),false);

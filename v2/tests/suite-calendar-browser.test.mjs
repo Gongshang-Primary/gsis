@@ -197,8 +197,10 @@ test('Calendar repeats on selected days and edits one occurrence or the whole se
   await click('Save');
   await card(0).click();
   await click('Delete');
-  await dialog.getByLabel('Delete', { exact: true }).selectOption('all');
-  await click('Delete');
+  const confirmation = page.getByRole('dialog', { name: 'Delete Workshop?' });
+  await confirmation.getByLabel('Delete', { exact: true }).selectOption('all');
+  await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
+  assert.equal(await dialog.count(), 0);
   assert.equal(await page.locator('.cal-event').count(), 0);
   assert.deepEqual(errors, []);
 });

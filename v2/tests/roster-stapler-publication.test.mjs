@@ -27,7 +27,8 @@ function fixture(t) {
     const plan=call(date,'acquire',{version:0,revision:1,...options});
     const {token}=plan;
     const saved=call(date,'save',{token,version:0,lessons:change(plan.lessons,plan.staff)});
-    return {date,version:call(date,'confirm',{token,version:saved.version}).version,token,revision:1};
+    const confirmed=call(date,'confirm',{token,version:saved.version});
+    return {date,version:confirmed.version,token,revision:1,reviewedStarts:confirmed.schoolPeriodStarts};
   }
   function publish(command) {
     const applied=applyStapler(sql,data,admin,command,1,now);

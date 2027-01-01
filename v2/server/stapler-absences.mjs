@@ -25,7 +25,7 @@ export function currentAbsences(sql,date,revision,version,now,plan,day) {
       slots.get(staffId).add(p);
     }
   }
-  const projected=providerAvailability(sql)({date,staff,staplerDate:date});
+  const projected=providerAvailability(sql).absences({date,staff,staplerDate:date});
   // The manager overlay applies to school hours. The relief projection
   // can also include untimed periods from a longer historical roster.
   for (const row of projected.reportedAway || []) mark(row.staffId,row.periods.filter(p=>p<=16));
