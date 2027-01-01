@@ -1,12 +1,13 @@
+import { guardPeerCover } from './roster-exchange.mjs';
 import { guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
 import { validateCustomInstructions } from '../public/roster-notices.js';
-import { validateAbsenceType, validateAbsenceTypes, validateRecess } from '../public/roster-rules.js';
+import { validateAbsenceType, validateAbsenceTypes, validateRecess, validateRecessChange, guardRecessDecisions } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
 import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
-import { defaultPolicy, validatePolicy } from '../public/suite-roster-engine.js';
+import { defaultPolicy, physicalVenue, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
   !Number.isNaN(Date.parse(d)) &&
@@ -377,6 +378,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     if (Object.hasOwn(next,'absenceTypes'))
       return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes,previous.absenceTypes)};
     const recess = validateRecess(next.recess);
+    validateRecessChange(recess, previous, periodStarts);
     const days = {...previous.days};
     const today = new Date(Date.now()+28800000).toISOString().slice(0,10);
     for (const [date,day] of Object.entries(days)) {
@@ -627,6 +629,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       'Editing this date requires the on duty SMC or an administrator.',
     );
     if (user.role !== 'admin') {
+      for (const key of ['formClasses','verified','schoolDay'])
+        requireThat(same(day[key],prior[date]?.[key]),'Reload the verified school timetable before editing duties.');
       // Weekly R can be adjusted for this date. Imported opening balances
       // follow the permanent staff ID, including through a spreadsheet edit.
       const balances = rows => new Map(rows.map(p =>
@@ -644,6 +648,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     );
     requireThat(same(day.recess, prior[date] ? prior[date].recess : previous.recess),
       'Reload the recess rules for this date.');
+    guardRecessDecisions(day, prior[date]);
     requireThat(same(day.peerReservations, prior[date]?.peerReservations),
       'Peer requests changed. Reload the roster.');
     const reasons = day.noCoverReasons ?? {};
@@ -670,6 +675,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         }
       }
     const before = prior[date], state = schedule(day);
+    guardPeerCover(before, state);
     const saved = new Map((before?.assignments || []).map(a=>[a.demandId,a]));
     const current = new Map(day.assignments.map(a=>[a.demandId,a]));
     const conflict = 'The relief teacher reported an absence for this period. Choose another teacher.';
@@ -729,6 +735,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
   );
   for (const [date, rows] of Object.entries(published)) {
     if (latest?.date === date || (next.visibility?.[date] === true && previous.visibility?.[date] !== true)) {
+      requireThat(!rows.some(r => r.id?.endsWith(':shared') && !physicalVenue(r.venue)),
+        'Release earlier shared cover with an unclear venue in Assign Relief and publish a corrected roster.');
       // Revealing a prior publication is a new release. Check its original
       // providers even if an editor has since changed the draft staff list.
       const day = days[date] || {date,staff:[]};

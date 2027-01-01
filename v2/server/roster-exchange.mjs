@@ -1,7 +1,7 @@
 // Only school accounts uniquely linked to a roster staff ID can act for it.
 // Keep personal instructions out of public rows, run reports and Drive exports.
 import { periods, schedule, requireThat } from '../public/suite-roster-policy.js';
-import { matchesReviewedLesson, combinationMatches } from '../public/roster-arrangements.js';
+import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel, lessonScope } from '../public/roster-arrangements.js';
 import { startFor } from './wa-roster.mjs';
 const unchanged = day => day;
 const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
@@ -27,9 +27,12 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
     .filter((d) => d.absentStaffIds.includes(staffId))
     .sort((a, b) => String(a.lessonId).localeCompare(String(b.lessonId)) || a.period - b.period)) {
     let block = result.at(-1);
-    if (!block || separate.has(d.period) || separate.has(block.last) || block.lesson !== d.lessonId || d.period !== block.last + 1) {
+    const scope = lessonScope(d);
+    if (!block || separate.has(d.period) || separate.has(block.last) || block.lesson !== d.lessonId ||
+        d.period !== block.last + 1 || block.scope !== scope) {
       block = {
         lesson: d.lessonId,
+        scope,
         rows: [],
         first: d.period,
         at: startFor(d, day.date, starts),
@@ -46,13 +49,14 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
       d.classId,
       d.venueId,
       block.rows.map((r) => r.id),
+      ...(scope ? [scope] : []),
     ]);
     block.label =
       'P' +
       block.first +
       (block.last === block.first ? '' : ' to P' + block.last) +
       ' · ' +
-      d.classId +
+      lessonLabel(d) +
       ' · ' +
       d.subject;
   }
@@ -100,9 +104,9 @@ function linkedAccounts(proposal, people) {
 function status(data, r, now, starts, available, project, people) {
   const day = data.days?.[r.date];
   if (r.status === 'accepted')
-    return r.rows.every((id) =>
-      day?.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
-    )
+    return day && r.rows.every((id) =>
+      day.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
+    ) && (available || blocks(day, r.from, starts, null, project)).some(b => b.id === r.block)
       ? 'accepted'
       : 'replaced';
   if (r.status !== 'pending') return r.status;
@@ -289,7 +293,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
       proposals.push({
         id:item.id, reportId:item.reportId, period:item.period, combine:item.combine,
         fromName:item.fromName, toName:item.toName, label:item.label, at:item.at, atConfirmation:item.atConfirmation,
-        ...(item.combineDetails ? {colleagueLesson:item.combineDetails.slice(1).filter(Boolean).join(' · ')} : {}),
+        ...(item.combineDetails ? {colleagueLesson:combinationLabel(item.combineDetails)} : {}),
         ...(cell ? {from:item.from,demandId:item.demandId} : {}),
         ...proposalState(data,item,block,people,now,starts,project),
       });
@@ -413,6 +417,29 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
   }
   return withPeerReservations(next, starts, now, project);
 }
+function sameLesson(a,b) {
+  return a.id===b.id && a.period===b.period && a.subject===b.subject &&
+    (a.classId ?? a.className)===(b.classId ?? b.className) &&
+    (a.venueId || a.venue || '')===(b.venueId || b.venue || '') &&
+    lessonScope(a)===lessonScope(b);
+}
+
+// A peer accepts the original lesson, not every future use of its demand ID.
+// The separate release path handles cancellations and unavailable providers.
+export function guardPeerCover(before, state) {
+  const peers=state.assignments.filter(a=>a.origin==='peer');
+  if (!peers.length) return;
+  requireThat(before,'Accept a peer request first.');
+  const prior=new Map(schedule(before).demands.map(d=>[d.id,d]));
+  const current=new Map(state.demands.map(d=>[d.id,d]));
+  const team=d=>JSON.stringify([[...(d.staffIds || [])].sort(),[...(d.releaseStaffIds ?? d.absentStaffIds)].sort()]);
+  for (const {demandId} of peers) {
+    const old=prior.get(demandId), next=current.get(demandId);
+    requireThat(old && next && sameLesson(old,next) && old.lessonId===next.lessonId &&
+      old.sharedKey===next.sharedKey && team(old)===team(next),
+      'Resolve peer cover before changing the agreed lesson.');
+  }
+}
 // Check the live block as well as its saved row IDs. Reused IDs after a timetable
 // change must never forward instructions to another class.
 export function instructions(data, date, row) {
@@ -423,13 +450,7 @@ export function instructions(data, date, row) {
       blocks(data.days?.[date], n.from).some(
         (b) =>
           b.id === n.block &&
-          b.rows.some(
-            (d) =>
-              d.id === row.id &&
-              d.period === row.period &&
-              d.subject === row.subject &&
-              d.classId === row.className,
-          ),
+          b.rows.some(d => sameLesson(d,row)),
       ),
   );
 }
@@ -482,7 +503,7 @@ export function exchangeEvents(data, previous, starts, now) {
         previous.visibility?.[n.date] &&
         existing &&
         rows.every((row) =>
-          previous.published?.[n.date]?.some((p) => p.id === row.id && p.coverStaffId === staff),
+          previous.published?.[n.date]?.some((p) => sameLesson(p,row) && p.coverStaffId === staff),
         );
       if (unchanged) continue;
       out.push({

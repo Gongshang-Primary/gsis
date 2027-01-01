@@ -1,9 +1,10 @@
 import { installTableScroll } from '../public/table.js';
+import { validMembership } from '../public/roster-membership.js';
 import { readWorkbook } from '../public/excel.js';
 import { periods, requireThat } from '../public/suite-roster-policy.js';
 import { el, modal, button } from '../public/ui.js';
 
-const headers = ['Periods', 'Class / TG', 'Subject', 'Venue', 'TTb Names', 'Suspended'];
+const headers = ['Periods', 'Class / TG', 'Subject', 'Venue', 'TTb Names', 'Suspended', 'Teaching group only'];
 
 // Match local names, never database IDs. Day references are resolved inside each file only.
 function lessons(day) {
@@ -28,6 +29,7 @@ function slots(rows) {
       Array.isArray(r.teachers) &&
         r.teachers.length &&
         r.teachers.length <= 512 &&
+        (r.groupOnly===undefined || validMembership(r)) &&
         [r.className, r.subject, ...r.teachers].every(
           (s) => typeof s === 'string' && s.trim() && s.length <= 120,
         ) &&
@@ -39,7 +41,7 @@ function slots(rows) {
       r.subject.trim(),
       (r.venue || '').trim(),
       r.teachers.map((n) => n.trim()).sort(),
-      !!r.suspended,
+      !!r.suspended, !!r.groupOnly,
     ]);
     for (const period of periods(r.periods, false)) {
       const key = JSON.stringify([period, r.className.trim()]);
@@ -53,8 +55,8 @@ function slots(rows) {
 function describe(entries) {
   return entries
     .map((entry) => {
-      const [subject, venue, teachers, suspended] = JSON.parse(entry);
-      return [subject, venue, teachers.join(', '), suspended && 'Suspended'].filter(Boolean).join(' · ');
+      const [subject, venue, teachers, suspended, groupOnly] = JSON.parse(entry);
+      return [groupOnly && 'TG only', subject, venue, teachers.join(', '), suspended && 'Suspended'].filter(Boolean).join(' · ');
     })
     .join('\n');
 }
@@ -130,9 +132,11 @@ export function compareBaseline(day) {
         display(
           result,
           current,
-          matrix.map(([periods, className, subject, venue, names, flag]) => {
+          matrix.map(([periods, className, subject, venue, names, flag, groupOnly]) => {
             requireThat(/^(yes|no|true|false|)$/i.test(flag), 'Use Yes or No for Suspended.');
+            requireThat(/^(yes|no|true|false|)$/i.test(groupOnly), 'Use Yes or No for Teaching group only.');
             return {
+              ...(/^(yes|true)$/i.test(groupOnly) ? {groupOnly:true} : {}),
               periods,
               className,
               subject,

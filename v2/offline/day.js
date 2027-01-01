@@ -10,8 +10,8 @@ export function ascDay(model, date, week, policy) {
   result.staff = model[week].blocks.map((b,i)=>({
     id:'t'+date+'_'+i, name:b.name, group:'EO', available:'', quota:'',
   }));
-  result.lessons = rows.map(({id,subject,className,venue,periods,source})=>({
-    id, subject, className, venue, periods, teachers:[result.staff[source].id],
+  result.lessons = rows.map(({id,subject,className,groupOnly,venue,periods,source})=>({
+    id, subject, className, ...(groupOnly ? {groupOnly:true} : {}), venue, periods, teachers:[result.staff[source].id],
   }));
   schedule(result);
   return result;
@@ -27,10 +27,11 @@ export function standaloneDay(day) {
     date, policy, started,
     staff: staff.map(pick(['id','name','group','available','quota','given','entitlement',
       'annual','baseline','rotation','employmentCapRequired','actualWeeklyCap','actualWeeklyOccupied'])),
-    lessons: lessons.map(pick(['id','teachers','className','periods','subject','venue','suspended'])),
+    lessons: lessons.map(pick(['id','teachers','className','groupOnly','periods','subject','venue','suspended'])),
     absences: absences.map(pick(['id','staff','periods','note'])),
     assignments: assignments.map(pick(['demandId','staffId','origin','protected','charge','overrideReason'])),
     ...pick(['manualNoCover','noCoverReasons','schoolDay'])(day),
+    ...(typeof day.verified === 'boolean' ? { verified: day.verified } : {}),
     ...(day.reportedAway?.length ? {reportedAway:day.reportedAway.map(pick(['staffId','periods']))} : {}),
     ...(day.staplerDate === date ? {staplerDate:date} : {}),
     ...(day.recess ? {recess:{
@@ -38,7 +39,7 @@ export function standaloneDay(day) {
       activations:day.recess.activations.filter(r=>r.from<=date && date<=r.to)
         .map(r=>({...pick(['id','levels','periodsByLevel'])(r),from:date,to:date})),
     }} : {}),
-    ...(day.formClasses ? {formClasses:day.formClasses.map(pick(['name','className','level']))} : {}),
+    ...(day.formClasses ? {formClasses:day.formClasses.map(pick(['name','className','level','venue','suffix']))} : {}),
     ...(day.peerReservations ? {peerReservations:day.peerReservations.map(pick(['staffId','periods','status']))} : {}),
   };
   schedule(result);

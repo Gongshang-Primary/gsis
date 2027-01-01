@@ -358,6 +358,7 @@ const roster = {
         'Choose Edit multiple cards to change matching periods together. Undo and Redo work until the revision is saved. The Excel day sheet excludes unplaced cards.',
         'Open Files and download recovery JSON before making large changes. Store it securely. To recover, start editing, select Import JSON, review the date, names, timings and warnings, then replace the draft. Review existing relief separately. Keeping the original lesson or converting cover to a timetable card does not file an absence or assign relief. Preview and save separately.',
         'Before replacing a draft, review current cards that change or disappear, including teachers missing from the file. For a shared class check each linked class and its group. A manager must review new class names. Classic restores the selected sheet and day from its saved cards. It does not read an embedded workbook.',
+        'Classic can keep a continuous suspension for one teacher or one whole class. For group suspensions, separate ranges or recess, keep the V2 recovery file. You also need it for marker reasons and identifiers.',
         'If a saved plan has linked cover, choose Review existing relief. Keep or replace the covering teacher, restore the original teacher or make the current teacher permanent on that card. Check the Pit for displaced cards. Classic export drops these links.',
         'After reloading the same tab, compare recovered edits with the online plan. Start editing and choose Use my draft only after checking the date, teachers and version. A tab copy expires with your session. Keep a secure file for longer recovery.',
         'For an existing plan choose Start editing. Use Add lesson, or select a card and choose Edit selected. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
@@ -376,6 +377,8 @@ const roster = {
         'Choose STAPLER v4.3 for a single day or Roster V2 offline for the V2 relief rules. Authorised officers can include a copy of the selected day in the V2 file. Select Download HTML and open it in a desktop browser.',
         'In Classic, choose Start blank plan or select a Teachers Summary, week, weekday and matching date. Choose Load day. Use Save Plan State or Save Relief State before switching dates.',
         'In V2 offline, choose an empty weekday and select Import aSc. Check the week and select Use this day. Review Staff, Timetable and Absences before running Auto relief.',
+        'Check Teaching group only when a lesson has a group but no form class. Earlier imports can have a single label for either. Check the source before changing the label.',
+        'Shared cover needs a single identified venue. If you see a warning about an earlier decision, review the room and each affected lesson. Choose Release earlier decision to reopen the periods separately. Check both classes before publishing.',
         'If a saved decision no longer matches the timetable, open Relief and choose Release earlier decision. Select the period and confirm. The absence stays in Absences until you edit or delete it. Peer cover stays protected.',
         'Use Compare baseline for a temporary check. Close it to discard the comparison. In V2, choose Save HTML copy or Export JSON to keep local dates.',
         'Before closing V2 offline, check that the downloaded file opens and contains your latest changes. Select I verified my saved copy to clear the warning. If you edit again, save and check a new copy.',
@@ -434,8 +437,8 @@ const roster = {
       'Review settings before the first duty run of a term. Check which dates and staff each change affects.', [
         'Open System config. Review staff groups, layer order, exclusions and limits for total, relief and consecutive periods. Check any date specific settings before saving.',
         'Use Absence types to check each type, its timing, permitted periods and required details. Deactivate a type to keep it out of new reports while preserving previous entries. Leave School Early can queue a notice for duty SMC on the first report when enabled.',
-        'Use Recess Regression to check affected dates, levels and supervision periods. Verify the resulting classes in Class view.',
-        'In Custom Notifications choose Add directions. Check classes, periods and instructions before enabling them for future publications. Use Pause when the instruction no longer applies.'
+        'In Recess Regression check every affected date, level and supervision period. Check the classes and confirm the classroom separately if it is blank. Review existing decisions in Assign Relief before removing a plan.',
+        'In Custom Notifications choose Add directions. Check the draft and published matches. A selected class, level and teaching group must occur together in the same lesson. Existing rules keep their original matching behaviour. Use Pause when the instruction no longer applies.'
       ], ['Check one affected date and one unaffected date. Older publications retain their recorded instructions.']),
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
       'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [

@@ -105,3 +105,20 @@ test('offline relief preserves reported free periods without names of reporters,
   assert.deepEqual(s.absences.find(a=>a.reportOnly)?.periods,[3]);
   assert.equal(s.absences.find(a=>a.reportOnly)?.staffId,reopened.staff[1].id);
 });
+
+test('Both offline routes preserve calendar verification and the form classroom and recess suffix only',()=>{
+  const day=emptyDay(date);
+  day.formClasses=[{className:'1A',level:1,venue:'Room A',suffix:'Apple',contact:'hidden@school',note:'Private class note'}];
+  day.recess={baseName:'Lunch',activations:[{id:'registration',from:date,to:date,levels:[1],periodsByLevel:{1:[6]}}]};
+  for(const verified of [false,true]) {
+    day.verified=verified;
+    const snapshot=staplerSnapshot(day).data.days[date];
+    for (const copy of [snapshot,standaloneDay(day),standaloneDay(JSON.parse(JSON.stringify(snapshot)))]) {
+      assert.equal(copy.verified,verified);
+      assert.deepEqual(copy.formClasses,[{className:'1A',level:1,venue:'Room A',suffix:'Apple'}]);
+      assert.doesNotMatch(JSON.stringify(copy),/hidden@school|Private class note/);
+      assert.deepEqual(schedule(copy).demands.map(d=>[d.classId,d.period,d.venueId,d.recessGroup]),
+        verified ? [['1A',6,'Room A','Lunch Apple']] : []);
+    }
+  }
+});

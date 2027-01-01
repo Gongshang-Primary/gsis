@@ -1,4 +1,5 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
+import { classNames, membership } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
 import { periodTime } from './roster-period-time.js';
@@ -27,11 +28,35 @@ function grid(name,label,date,group,last,times) {
 }
 const sorted=(a,b)=>a[1]-b[1] || order.compare(a[2],b[2]);
 
+const displayLabel = row => row.groupOnly ? 'TG '+row.className : row.className;
+
+// Keep one charged duty while projecting it into each linked class and TG.
+// Only explicit groups gain a separate sheet. Old single labels stay unchanged.
+function projectMembership(classes,groups,row,p,details) {
+  const linked=new Map(), labels=new Map();
+  function add(map,key,value) {
+    if (!map.has(key)) map.set(key,new Set());
+    if (value) map.get(key).add(value);
+  }
+  for (const member of row.members || [row]) {
+    const [base,group]=membership(member);
+    for (const name of classNames(member)) add(linked,name,group);
+    if (group) add(labels,group,base);
+  }
+  for (const [name,tgs] of linked) cell(classes,name,p,words(details,...tgs));
+  for (const [name,forms] of labels) cell(groups,name,p,words(details,...forms));
+}
+function classGrids(date,classes,groups,last,times) {
+  const sheets=[grid('Classes','Class',date,classes,last,times)];
+  if (groups.size) sheets.push(grid('Teaching groups','TG',date,groups,last,times));
+  return sheets;
+}
+
 export function staplerSheets({date,staff,lessons,starts}) {
   checkDate(date,lessons);
   const names=new Map(staff.map(({id,name})=>[id,name]));
   const teachers=new Map(staff.map(({name})=>[name,new Map()]));
-  const classes=new Map(), rows=[];
+  const classes=new Map(), groups=new Map(), rows=[];
   let last=0;
   for(const l of lessons) {
     if (l.pit || l.mat) continue;
@@ -44,10 +69,10 @@ export function staplerSheets({date,staff,lessons,starts}) {
     const flag=l.suspended?'Suspended':'';
     for (const p of periods(l.periods,false)) {
       last=Math.max(last,p);
-      rows.push([date,p,l.className,l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
+      rows.push([date,p,displayLabel(l),l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
       for (const name of people)
-        cell(teachers,name,p,words(flag,l.className,l.subject,l.venue));
-      cell(classes,l.className,p,words(flag,l.subject,team,l.venue));
+        cell(teachers,name,p,words(flag,displayLabel(l),l.subject,l.venue));
+      projectMembership(classes,groups,l,p,words(flag,l.subject,team,l.venue));
     }
   }
   const times=starts && Array.from({length:last+1},(_,p)=>{
@@ -58,12 +83,12 @@ export function staplerSheets({date,staff,lessons,starts}) {
   });
   return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
     widths:[15,times?26:10,22,20,19,35,16],rows:rows.sort(sorted),times},
-    grid('Teachers','Teacher',date,teachers,last,times),grid('Classes','Class / TG',date,classes,last,times)];
+    grid('Teachers','Teacher',date,teachers,last,times),...classGrids(date,classes,groups,last,times)];
 }
 
 export function reliefSheets({date,rows}) {
   checkDate(date,rows);
-  const teachers=new Map(), classes=new Map(), absent=new Map(), list=[];
+  const teachers=new Map(), classes=new Map(), groups=new Map(), absent=new Map(), list=[];
   let last=0;
   for (const row of rows) {
     const p=row.period;
@@ -71,15 +96,15 @@ export function reliefSheets({date,rows}) {
     last=Math.max(last,p);
     const flag=row.cover ? row.charge===0 ? 'Combined' : row.origin : row.origin==='No relief' ? 'No relief':'Unfilled';
     const count=row.cover && row.charge!==0 ? 1:0;
-    list.push([date,p,row.className,row.subject,row.venue||'',row.absent||'',row.cover||'',flag,count]);
+    list.push([date,p,displayLabel(row),row.subject,row.venue||'',row.absent||'',row.cover||'',flag,count]);
     const cover=words(row.cover,flag);
-    cell(teachers,row.cover,p,words(row.className,row.subject,row.venue,row.absent && 'for '+row.absent,flag));
-    cell(classes,row.className,p,words(row.subject,row.venue,row.absent && 'for '+row.absent,cover));
-    cell(absent,row.absent,p,words(row.className,row.subject,row.venue,cover));
+    cell(teachers,row.cover,p,words(displayLabel(row),row.subject,row.venue,row.absent && 'for '+row.absent,flag));
+    projectMembership(classes,groups,row,p,words(row.subject,row.venue,row.absent && 'for '+row.absent,cover));
+    cell(absent,row.absent,p,words(displayLabel(row),row.subject,row.venue,cover));
   }
   return [{name:'Relief',headers:['Date','Period','Class / TG','Subject','Room','Absent teacher','Relief teacher','Status','R charged'],
     widths:[15,10,22,19,18,28,28,16,13],rows:list.sort(sorted)},
-    grid('Relief teachers','Teacher',date,teachers,last),grid('Classes','Class / TG',date,classes,last),
+    grid('Relief teachers','Teacher',date,teachers,last),...classGrids(date,classes,groups,last),
     grid('Absent teachers','Absent teacher',date,absent,last)];
 }
 
@@ -163,7 +188,7 @@ export function patternSheets({item,staff,days}) {
         else runs.push({start:slot,end:slot});
       }
       const label=runs.map(({start,end})=>'P'+start+(start===end?'':' to P'+end)).join(', ');
-      rows.push([date,week,label,l.subject,l.className,l.venue||'',teachers.join(', ')]);
+      rows.push([date,week,label,l.subject,displayLabel(l),l.venue||'',teachers.join(', ')]);
     }
   }
   return [

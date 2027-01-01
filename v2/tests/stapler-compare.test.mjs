@@ -17,6 +17,10 @@ test('Comparison expands periods and keeps co-teaching, parallel classes and sus
   assert.equal(diff.changes.length, 2);
   assert.match(diff.changes[0][3], /Hall · C/);
   assert.match(diff.changes[1][2], /Suspended/);
+  const changed=compareLessons([{...lesson,groupOnly:true}],[lesson]);
+  assert.equal(changed.matches,0);
+  assert.equal(changed.changes.length,2);
+  assert.match(changed.changes[0][3],/TG only/);
   assert.throws(() => compareLessons([], [{ ...lesson, teachers: [undefined] }]), /teachers/);
 });
 
@@ -47,6 +51,7 @@ test('Offline V2 compares Excel or JSON locally, discards views and never saves 
   });
   page.on('pageerror', (e) => errors.push(e.message));
   const plan = backup(date, 'Current');
+  plan.data.days[date].lessons[0].groupOnly=true;
   const input = structuredClone(plan);
   input.data.days[date].baselineId = 'external-link';
   input.data.days[date].lessons[0].sourceLesson = 'old-link';
@@ -69,6 +74,16 @@ test('Offline V2 compares Excel or JSON locally, discards views and never saves 
     buffer: await readFile(excel),
   });
   await page.getByText(/2 unchanged · 0 different/).waitFor();
+  // The previous six column export did not identify group only lessons.
+  const {default:ExcelJS}=await import('exceljs');
+  const previous=new ExcelJS.Workbook();
+  const sheet=previous.addWorksheet('Timetable');
+  sheet.addRow(['Periods','Class / TG','Subject','Venue','TTb Names','Suspended']);
+  sheet.addRow(['1-2','2P','EL','Hall','Current','No']);
+  await file.setInputFiles({name:'previous.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:Buffer.from(await previous.xlsx.writeBuffer())});
+  await page.getByText(/0 unchanged · 2 different/).waitFor();
+  assert.match(await page.locator('dialog').innerText(),/TG only/);
   const different = '2027-01-05';
   const reference = backup(different, 'Unrelated Teacher');
   await file.setInputFiles({

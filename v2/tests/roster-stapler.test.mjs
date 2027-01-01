@@ -220,13 +220,15 @@ test('RO03 saves an independent plan. Applying preserves absence, history and ba
 test('Applying refuses contested, started, stale, published or protected days, including hidden publications',t=>{
   const f=fixture(t), cmd=confirm(f);
   for (const patch of [{assignments:[{origin:'manual'}]}, {started:'1'}, {manualNoCover:['lesson']},
+    {assignments:[{origin:'peer',demandId:'l1_1:private_0',staffId:'private_1'}]},
     {peerReservations:[{status:'pending'}]}, {schoolDay:false}]) {
     const changed=structuredClone(f.data);
     Object.assign(changed.days[date],patch);
     assert.throws(()=>f.activate(officer,cmd,changed),conflict);
   }
   for (const patch of [{published:{[date]:[]}}, {archive:[{date}]},
-    {exchange:{requests:[{date,status:'pending'}]}},{exchange:{notes:[{date}]}}])
+    {exchange:{requests:[{date,status:'pending'}]}},{exchange:{requests:[{date,status:'accepted'}]}},
+    {exchange:{notes:[{date}]}}])
     assert.throws(()=>f.activate(officer,cmd,{...f.data,...patch}),conflict);
   assert.throws(()=>f.activate(officer,cmd,{...f.data,onDuty:{}}),denied);
   assert.equal(f.sql.exec('SELECT * FROM stapler_applied').length,0);
@@ -882,6 +884,8 @@ test('Custom classes have protected revisions, retain group membership and copy 
   const deleted=edit(ready,{action:'delete',name:'4C'});
   assert.ok(deleted.lessons[0].pit);
   assert.equal(deleted.lessons[0].periods,'');
+  assert.equal(deleted.lessons[0].className,'Group 1');
+  assert.equal(deleted.lessons[0].groupOnly,true);
   const preview=f.call(officer,'preview',{...command(deleted,first.token),targetVersion:ready.version});
   assert.deepEqual(preview.previewSetup.customClasses,['4C']);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
@@ -933,4 +937,21 @@ test('Validate and save a shared group suspension without losing membership or c
   const file=nativePlan({...saved,date,starts});
   assert.deepEqual(restorePlan(file,{...saved,date,starts}).lessons,saved.lessons);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('STAPLER keeps group only lessons distinct from a named class through apply and restoration',t=>{
+  const f=fixture(t);
+  f.data.days[date].lessons[0].groupOnly=true;
+  writeRoster(f.sql,f.data);
+  const start=f.acquire(), group=start.lessons[0];
+  assert.equal(group.groupOnly,true);
+  const recess={id:'recess',className:'4A',subject:'Recess',recess:true,periods:'1',defaultPeriods:'1',teachers:[],venue:'',suspended:false};
+  for (const invalid of [{...group,groupOnly:'yes'},{...group,className:''},{...recess,groupOnly:true}])
+    assert.throws(()=>f.call(officer,'validate',{...command(start),lessons:[invalid]}));
+  const saved=f.call(officer,'save',{...command(start),lessons:[group,recess]});
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const next=f.activate(officer,command(confirmed,start.token));
+  assert.equal(next.days[date].lessons.length,1);
+  assert.equal(next.days[date].lessons[0].groupOnly,true);
+  assert.equal(originalGrid(f.sql,date).lessons[0].groupOnly,true);
 });

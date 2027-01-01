@@ -83,6 +83,12 @@ async function open(page, role, suffix, selected = date) {
         {id:'a',name:'Example A',teaching:10,form:2,pd:2,other:0,duties:0,offload:0,cap:14},
       ]};
     }
+    if (location.search.includes('unclearVenue')) {
+      day.staff.push(...['b','c'].map(id=>({...day.staff[0],id,name:'Example '+id})));
+      day.lessons = ['a','b'].map((id,i)=>({id,subject:'PAL',className:i?'5B':'4A',teachers:[id],periods:'2',venue:'TBC'}));
+      day.absences = ['a','b'].map(staff=>({id:staff,staff,periods:'2'}));
+      day.assignments = [{demandId:'a_2:shared',staffId:'c',origin:'manual'}];
+    }
     if (location.search.includes('reviewFixture')) {
       day.staff.push({id:'peer',name:'Example B',available:'0-16',group:'EO',quota:'4'});
       day.absences=[{id:'one',staff:'a',periods:'1-3'}];
@@ -439,5 +445,23 @@ test('Storage opens monthly receipts on a phone and clears results if access cha
   await expect(dialog.getByRole('alert')).toHaveText('Access changed.');
   await expect(dialog.getByRole('listitem')).toHaveCount(0);
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Assign Relief reviews earlier shared decisions with placeholder venues before releasing them',async({page})=>{
+  const errors = await open(page,'admin','&unclearVenue#assignRelief','2099-01-05');
+  await expect(page.getByRole('alert').filter({hasText:'4A + 5B'})).toContainText('TBC');
+  await page.getByRole('button',{name:'Release earlier decision'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await page.getByRole('button',{name:'Release earlier decision'}).click();
+  await dialog.getByRole('combobox').selectOption('a_2:shared');
+  await dialog.getByRole('button',{name:'Confirm release'}).click();
+  await expect(page.getByText('Review shared cover before publishing')).toHaveCount(0);
+  const [save] = await page.evaluate(()=>window.writes);
+  expect(save.days['2099-01-05'].assignments).toEqual([]);
+  expect(save.days['2099-01-05'].absences).toHaveLength(2);
+  expect(save.overrideClear.demandId).toBe('a_2:shared');
   expect(errors).toEqual([]);
 });

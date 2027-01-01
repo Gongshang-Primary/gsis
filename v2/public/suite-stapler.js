@@ -52,7 +52,7 @@ export function staplerSnapshot(day, ctx = {}) {
     staff,
     lessons: day.lessons.map((l) => ({
       id: lessons.get(l.id),
-      ...fields(l, ['className', 'periods', 'subject', 'venue', 'suspended']),
+      ...fields(l, ['className', 'groupOnly', 'periods', 'subject', 'venue', 'suspended']),
       teachers: l.teachers.map((id) => ids.get(id)),
     })),
     absences: day.absences.map((a, i) => ({
@@ -72,12 +72,13 @@ export function staplerSnapshot(day, ctx = {}) {
     ...(day.peerReservations?.length ? { peerReservations: day.peerReservations.map(r => ({
       staffId: ids.get(r.staffId), periods: r.periods, status: 'pending',
     })) } : {}),
-    ...(day.formClasses ? { formClasses: day.formClasses.map(c => fields(c, ['name','className','level'])) } : {}),
+    ...(day.formClasses ? { formClasses: day.formClasses.map(c => fields(c, ['name','className','level','venue','suffix'])) } : {}),
     ...(day.recess ? { recess: {
       baseName: day.recess.baseName,
       activations: day.recess.activations.filter(a => a.from <= date && date <= a.to)
         .map((a, i) => ({ id: 'r' + i, from: date, to: date, levels: a.levels, periodsByLevel: a.periodsByLevel })),
     }} : {}),
+    ...(typeof day.verified === 'boolean' ? { verified: day.verified } : {}),
     ...(day.schoolDay === false ? { schoolDay: false } : {}),
     ...(day.staplerDate === date ? { staplerDate: date } : {}),
   };

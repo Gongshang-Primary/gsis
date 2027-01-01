@@ -7,7 +7,7 @@ import { withPeerReservations } from './roster-exchange.mjs';
 import { previewRelief } from '../public/roster-confirm.js';
 import { schedule, periods } from '../public/suite-roster-policy.js';
 import { matches } from '../public/suite-roster-engine.js';
-import { lessonDetails, combinationDetails } from '../public/roster-arrangements.js';
+import { lessonDetails, combinationDetails, lessonScope } from '../public/roster-arrangements.js';
 
 const empty = message => ({name:'', lessons:[], colleagues:[], message});
 
@@ -44,7 +44,9 @@ export function arrangementPreview(sql,user,{date,email,periods:requested,report
   if (saved && (preview.selected.length !== requested.length || data.visibility?.[date] ||
       data.exchange?.proposals?.some(p => p.date === date && p.reportId === reportId))) return empty(locked);
   if (!preview.lessons.length) return empty('No lessons need relief for these periods.');
-  const lessons=preview.lessons.map(d=>({id:d.lessonId,period:d.period,subject:d.subject,className:d.classId,venue:d.venueId || ''}));
+  const lessons=preview.lessons.map(d=>({id:d.lessonId,period:d.period,subject:d.subject,className:d.classId,venue:d.venueId || '',
+    ...(d.groupOnly && {groupOnly:true}),
+    ...(d.members && {members:d.members.map(({className,groupOnly})=>({className,...(groupOnly && {groupOnly:true})}))})}));
   const state=schedule(project(preview.draft));
   const reservations=withPeerReservations({...data,days:{[date]:day}},starts,Date.now(),project).days[date].peerReservations || [];
   // Build a public timetable per colleague. Never return staff records, absence details or assignments.
@@ -54,7 +56,7 @@ export function arrangementPreview(sql,user,{date,email,periods:requested,report
     for (const id of l.teachers) {
       if (!rows.has(id)) rows.set(id,[]);
       for (const period of periods(l.periods)) rows.get(id).push({
-        id:l.id,period,subject:l.subject,className:l.className,venue:l.venue || '',
+        id:l.id,period,subject:l.subject,className:l.className,venue:l.venue || '',...(l.groupOnly && {groupOnly:true}),
       });
     }
   }
@@ -84,12 +86,15 @@ export function checkPlan(view,items) {
   const verified = new Map();
   for (const {period,lessonId,staffId,combine,lessonDetails:reviewed,combineDetails} of items) {
     const lesson=view.lessons.find(l=>l.period===period && l.id===lessonId);
-    if (!lesson || (reviewed!==undefined && JSON.stringify(reviewed)!==JSON.stringify(lessonDetails(lesson))))
+    if (!lesson || ((reviewed!==undefined || lessonScope(lesson)) &&
+        JSON.stringify(reviewed)!==JSON.stringify(lessonDetails(lesson))))
       throw new Problem('The lesson changed. Review your arrangements again.',409);
     const colleague=view.colleagues.find(c=>c.id===staffId);
     if ((staffId || combine) && !colleague?.[combine ? 'combine' : 'available'].includes(period))
       throw new Problem('The colleague is no longer available for this period. Review your arrangements again.',409);
-    if (combineDetails!==undefined && (!combine || JSON.stringify(combineDetails)!==JSON.stringify(combinationDetails(colleague,period))))
+    const other=combine && colleague.lessons.find(l=>l.period===period);
+    if ((combineDetails!==undefined || (other && lessonScope(other))) &&
+        (!other || JSON.stringify(combineDetails)!==JSON.stringify(combinationDetails(colleague,period))))
       throw new Problem('The colleague’s lesson changed. Review your arrangements again.',409);
     verified.set(period,lessonDetails(lesson));
   }

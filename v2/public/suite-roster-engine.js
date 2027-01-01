@@ -1,6 +1,6 @@
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/6';
+export const ENGINE_VERSION = 'gsis-layered/7';
 export const PREFERENCES = Object.freeze([
   'dailyCapacity',
   'alternatives',
@@ -221,7 +221,13 @@ function validateSnapshot(s) {
       fail('Invalid assignment.');
   return clone(s);
 }
-export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
+// Only one physical room can support a shared supervision decision.
+export function physicalVenue(value) {
+  const venue = normal(value);
+  return venue && !/^(?:[-–—]|N\/?A|NIL|TBC|TBD|UNKNOWN|UNASSIGNED|NONE|\?)$/.test(venue) &&
+    !/[,;\r\n/]/.test(venue);
+}
+export function deriveDemands(lessons, absences, policy = defaultPolicy(), decisions = new Set()) {
   if (!Array.isArray(lessons) || lessons.length > 20000 || !Array.isArray(absences))
     fail('Invalid demand sources.');
   const recorded = new Map();
@@ -240,7 +246,7 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
   function sourceCell(rows) {
     const first = rows[0];
     // A blank imported class cannot establish continuity across lesson rows.
-    if (first.classId === '' || !continuous.has(normal(first.subject)) ||
+    if (first.classId === '' || first.groupOnly || !continuous.has(normal(first.subject)) ||
         !rows.some(row => row.staffIds.some(id => recorded.has(id)))) return;
     const key = rows.map(row => JSON.stringify([
       row.subject, row.classId || null, row.groupId || null, row.venueId || null,
@@ -251,44 +257,56 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy()) {
     sequences.get(key).push({ period:first.period, id:first.id, demands });
     return demands;
   }
-  const groups = new Map(),
-    out = [];
+  const groups = new Map(), out = [];
+  function individual(l) {
+    const cell = sourceCell([l]);
+    for (const id of l.staffIds.filter(id => absent(id, l.period))) {
+      const demand = {
+        ...clone(l), id: l.id + ':' + id, lessonId: l.lessonId || l.id, absentStaffIds: [id],
+      };
+      cell?.push(demand);
+      out.push(demand);
+    }
+  }
   for (const l of lessons) {
     if (!identity(l.id) || !integer(l.period, 0, 39) || !Array.isArray(l.staffIds))
       fail('Invalid effective lesson.');
     if (matches(l.subject, policy.noReliefSubjects)) continue;
-    // Keep unidentified classes independent even in the same shared room.
-    if (l.classId !== '' && matches(l.subject, policy.sharedCoverSubjects) && l.venueId) {
-      const key = JSON.stringify([l.period, l.venueId, normal(l.subject), l.sharedGroupId || null]);
-      const g = groups.get(key) || { lessons: [], staff: new Set() };
-      g.lessons.push(l);
-      l.staffIds.forEach((id) => g.staff.add(id));
-      groups.set(key, g);
-    } else {
-      const cell = sourceCell([l]);
-      for (const id of l.staffIds.filter((id) => absent(id, l.period))) {
-        const demand = {
-          ...clone(l),
-          id: l.id + ':' + id,
-          lessonId: l.lessonId || l.id,
-          absentStaffIds: [id],
-        };
-        cell?.push(demand);
-        out.push(demand);
-      }
+    if (!l.classId || l.groupOnly || !matches(l.subject, policy.sharedCoverSubjects) || !l.venueId) {
+      individual(l);
+      continue;
     }
+    const key = JSON.stringify([l.period, l.venueId, normal(l.subject), l.sharedGroupId || null]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(l);
   }
-  for (const [key, g] of groups) {
-    const cell = sourceCell(g.lessons);
-    if ([...g.staff].some((id) => !absent(id, g.lessons[0].period))) continue;
-    const l = g.lessons[0];
+  for (const rows of groups.values()) {
+    // Keep existing row keys across source reordering. New shared duties always
+    // use the same anchor. One individual commitment keeps the cohort separate.
+    const anchor = rows.find(l => decisions.has(l.id + ':shared'));
+    const reviewVenue = !physicalVenue(rows[0].venueId);
+    if (!anchor && (reviewVenue || rows.some(l => l.staffIds.some(id => decisions.has(l.id + ':' + id))))) {
+      rows.forEach(individual);
+      continue;
+    }
+    rows.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const l = anchor || rows[0];
+    const cell = sourceCell(rows);
+    const staff = [...new Set(rows.flatMap(r => r.staffIds))].sort();
+    if (staff.some(id => !absent(id, l.period))) continue;
     const demand = {
       ...clone(l),
       id: l.id + ':shared',
       lessonId: l.lessonId || l.id,
       sharedKey: JSON.stringify([l.venueId, l.sharedGroupId || null]),
-      absentStaffIds: [...g.staff].sort(),
+      absentStaffIds: staff,
+      ...(reviewVenue ? {reviewVenue:true, retainedOnly:true} : {}),
     };
+    if (rows.length > 1) {
+      demand.members = rows.map(r => ({className:r.classId}));
+      demand.classId = [...new Set(rows.map(r => r.classId))].join(' + ');
+      demand.levels = [...new Set(rows.flatMap(r => r.levels ?? [r.level]).filter(Boolean))].sort();
+    }
     cell?.push(demand);
     out.push(demand);
   }
@@ -708,7 +726,8 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         weeklyRemaining: [-(check.remaining ?? 0)],
         rotation: [rotation.get(p.staffId)],
         subjectMatch: [subjects.every((subject) => p.subjectSet.has(subject)) ? -1 : 0],
-        levelMatch: [unit.demands.every((d) => d.classId !== '' && (p.levels || []).includes(d.level)) ? -1 : 0],
+        levelMatch: [unit.demands.every((d) => d.classId !== '' && (d.levels || [d.level]).length > 0 &&
+          (d.levels || [d.level]).every(level => level && p.levels?.includes(level))) ? -1 : 0],
       };
       audit.push({
         layer: layer.id,

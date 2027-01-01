@@ -1,3 +1,4 @@
+import { validMembership } from './roster-membership.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { ascGuide } from './roster-asc-guide.js';
@@ -42,12 +43,13 @@ export function buildBaseline(input, deployStaff, policy, recess) {
     return { id, name:row.name.trim(), group, ...openingCap(row), baseline:true, available:'', quota:'' };
   });
   roster.lessons = lessons.map(lesson => {
-    requireThat(fields(lesson, ['id','subject','className','venue','periods','teachers']) &&
+    requireThat(fields(lesson, ['id','subject','className','groupOnly','venue','periods','teachers']) &&
+      (lesson.groupOnly===undefined || validMembership(lesson)) &&
       typeof lesson.periods === 'string' && /^\d{1,2}(-\d{1,2})?$/.test(lesson.periods) &&
       (lesson.venue === undefined || typeof lesson.venue === 'string') &&
       Array.isArray(lesson.teachers) && lesson.teachers.length === 1, 'Check the imported lesson fields.');
     const { id, subject, className, venue = '', periods, teachers } = lesson;
-    return { id, subject, className, venue, periods, teachers:[...teachers] };
+    return { id, subject, className, ...(lesson.groupOnly ? {groupOnly:true} : {}), venue, periods, teachers:[...teachers] };
   });
   schedule(roster);
   return roster;
@@ -81,7 +83,7 @@ export function baselineRows(model, date, week) {
       }
       const className = type && group && type !== group ? type + ' · ' + group : type || group;
       previous = { id:'asc_' + i + '_' + period, source:i, first:period, periods:String(period),
-        subject, className, venue, cell };
+        subject, className, ...(!type && group ? {groupOnly:true} : {}), venue, cell };
       rows.push(previous);
     }
   }
@@ -109,8 +111,8 @@ export function matchNames(names, staff, selected) {
 
 export function baselineCommand(date, week, staffIds, rows) {
   requireThat(staffIds.every(id => !!id), 'Link every source teacher to Deploy.');
-  const lessons = rows.map(({ id, subject, className, venue, periods, source }) =>
-    ({ id, subject, className, venue, periods, teachers:[staffIds[source]] }));
+  const lessons = rows.map(({ id, subject, className, groupOnly, venue, periods, source }) =>
+    ({ id, subject, className, ...(groupOnly && className ? {groupOnly} : {}), venue, periods, teachers:[staffIds[source]] }));
   return { date, week, staffIds:[...staffIds], lessons };
 }
 

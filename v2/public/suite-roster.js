@@ -1,3 +1,4 @@
+import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
 import { periodDates } from './roster-duty-periods.js';
 import { reviewDutyCoverage } from './roster-duty-coverage.js';
@@ -92,6 +93,7 @@ const fields = {
     ['venue', 'Venue'],
     ['teachers', 'TTb Names'],
     ['suspended', 'Suspended', 'checkbox'],
+    ['groupOnly', 'Teaching group only', 'checkbox'],
   ],
   absences: [
     ['staff', 'Teacher'],
@@ -325,6 +327,8 @@ export function mount(root, ctx) {
     const prior = old && current.reportedAway?.length &&
       new Map(schedule(old).assignments.map(a => [a.demandId, a]));
     const scheduled = schedule(current);
+    if (publication) requireThat(!scheduled.demands.some(d => d.reviewVenue),
+      'Release earlier shared cover with an unclear venue in Assign Relief before publishing.');
     const previousRows = ctx.data.visibility?.[day.date] === true && ctx.data.published?.[day.date];
     const releaseRows = publication && current.reportedAway?.length ? display(current, scheduled) : [];
     for (const a of scheduled.assignments) {
@@ -381,6 +385,7 @@ export function mount(root, ctx) {
         ? {
             teachers: r.teachers.map(asName).join(', '),
             suspended: r.suspended ? 'Yes' : 'No',
+            groupOnly: r.groupOnly ? 'Yes' : 'No',
           }
         : {}),
     });
@@ -411,7 +416,10 @@ export function mount(root, ctx) {
         if (excel) {
           requireThat(/^(yes|no|true|false|)$/i.test(r.suspended), 'Suspended accepts Yes or No.');
           r.suspended = /^(yes|true)$/i.test(r.suspended);
+          requireThat(/^(yes|no|true|false|)$/i.test(r.groupOnly), 'Teaching group only accepts Yes or No.');
+          r.groupOnly = /^(yes|true)$/i.test(r.groupOnly);
         }
+        if (!r.groupOnly) delete r.groupOnly;
       } else if (kind === 'absences' && excel) r.staff = resolve(r.staff);
       return r;
     };
@@ -426,7 +434,10 @@ export function mount(root, ctx) {
       if (row && kind === 'absences') init.staff = row.staff;
       if (kind === 'staff')
         init.baseline = row?.baseline !== false && row?.group !== 'Daily ad hoc';
-      if (kind === 'lessons') init.suspended = row?.suspended || false;
+      if (kind === 'lessons') {
+        init.suspended = row?.suspended || false;
+        init.groupOnly = row?.groupOnly || false;
+      }
       const inputs = form(
         (row ? 'Edit ' : 'Add ') +
           (adhoc
@@ -507,7 +518,7 @@ export function mount(root, ctx) {
           if (kind === 'staff') return x.name.toLowerCase() === model.name.toLowerCase();
           if (kind === 'lessons')
             return (
-              x.className === model.className &&
+              x.className === model.className && x.groupOnly === model.groupOnly &&
               x.periods === model.periods &&
               x.subject === model.subject &&
               x.venue === model.venue &&
@@ -1154,6 +1165,13 @@ export function mount(root, ctx) {
       const host = ui;
       const mode = draft.staplerMode;
       if (!mode) ui.tools.replaceChildren();
+      else {
+        const related = ui.tabs.querySelector('.stapler-related');
+        if (related) {
+          ui.tools.classList.add('stapler-day-switch');
+          ui.tools.append(related);
+        }
+      }
       ctx.status(mode ? 'Loading shared plan…' : 'Loading suspension dates…');
       import('./roster-stapler.js').then(({sharedStapler,staplerDates}) => {
         if (destroyed || ui !== host) return;
@@ -1201,6 +1219,7 @@ export function mount(root, ctx) {
       ui.tools.after(target);
       return rosterRules({
         ui: target, tab, day, starts: ctx.periodStarts,
+        days: ctx.data.days || {}, published: ctx.data.published || {},
         absenceTypes: ctx.data.absenceTypes, recess: ctx.data.recess, admin,
         save: async command => { await ctx.save(command); render(); },
       });
@@ -1578,13 +1597,23 @@ export function mount(root, ctx) {
     // Keep prior commitments in Daily Notify and full day exports. They are
     // unavailable for reassignment when the teacher no longer matches.
     const retained = new Set(s.demands.filter(d => d.retainedOnly).map(d => d.id));
+    const unclear = new Set(s.demands.filter(d => d.reviewVenue).map(d => d.id));
+    if (unclear.size) {
+      const warning = el('div',null,'banner');
+      warning.setAttribute('role','alert');
+      warning.append(el('strong','Review shared cover before publishing'),
+        el('p','These duties have no single confirmed room. Release each earlier decision to check the lessons separately. Published duties stay unchanged.'));
+      for (const row of rows.filter(r => unclear.has(r.id)))
+        warning.append(el('p',['P'+row.period,row.className,row.venue,row.absent,row.cover || row.origin].filter(Boolean).join(' · ')));
+      ui.tools.append(warning);
+    }
     const assignable = retained.size ? rows.filter(row => !retained.has(row.id)) : rows;
     if (retained.size && tab !== 'Notify') {
-      ui.tools.append(el('p', 'Earlier decisions without a timetable match are still saved. ' +
+      if (retained.size > unclear.size) ui.tools.append(el('p', 'Earlier decisions without a timetable match are still saved. ' +
         (offline ? 'Release a decision before deleting its absence. Peer cover stays protected.' :
           'Check Relief periods to shorten or cancel them.'), 'hint'));
-      if (offline) {
-        const choices = rows.filter(row => retained.has(row.id) && row.origin !== 'peer');
+      if (offline || (canPublish() && unclear.size)) {
+        const choices = rows.filter(row => (offline ? retained : unclear).has(row.id) && row.origin !== 'peer');
         if (choices.length) ui.tools.append(button('Release earlier decision', () => {
           const dialog = modal('Release earlier decision');
           const options = choices.map(row => [row.id,
@@ -1595,10 +1624,11 @@ export function mount(root, ctx) {
           dialog.submit('Confirm release', async () => {
             const next = dayAt();
             requireThat(next.date === day.date && choices.some(row => row.id === decision.value) &&
-              schedule(next).demands.some(d => d.id === decision.value && d.retainedOnly),
-              'Choose an earlier decision that still has no timetable match.');
-            updateChoice(next, decision.value, null, '', 'release');
-            await save(next);
+              schedule(next).demands.some(d => d.id === decision.value && (offline ? d.retainedOnly : d.reviewVenue)),
+              'This duty changed. Check the earlier decision again.');
+            const clear = updateChoice(next, decision.value, null,
+              offline ? '' : 'Shared cover needs a confirmed room', 'release');
+            await save(next, null, false, false, clear);
           });
           dialog.show();
         }));
@@ -1767,6 +1797,8 @@ export function mount(root, ctx) {
             label,
             async () => {
               const next = data();
+              if (!visible()) requireThat(!next.published[date].some(r => r.id?.endsWith(':shared') && !physicalVenue(r.venue)),
+                'The hidden roster has shared cover without a confirmed room. Review the duties and publish a corrected roster.');
               (next.visibility ??= {})[date] = !visible();
               await ctx.save(next);
               render();

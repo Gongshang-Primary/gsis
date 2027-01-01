@@ -1,5 +1,6 @@
 // Shared by the editor and the server. No user-provided labels become markup.
-import { el, button } from './ui.js';
+import { el, button, modal } from './ui.js';
+import { classNames } from './roster-membership.js';
 
 const periods = Array.from({ length: 17 }, (_, i) => i);
 const levels = [1, 2, 3, 4, 5, 6];
@@ -97,25 +98,60 @@ export function validateRecess(recess) {
   return recess;
 }
 
-// Stable class key, independent of activation order and displayed group name.
-// Explicit form classes take precedence over unambiguous single-class lessons.
+// A form still exists when its lesson is suspended. A venue for a lesson
+// (for example a shared hall) does not establish a form classroom.
+const formKey = name => name.toLowerCase().replace(/[ _-]/g,'').replace(/^(?:primary|pri|p)(?=[1-6])/,'');
 function formClasses(day) {
-  const names = new Map();
-  const rows = day.formClasses ?? (day.lessons || []).filter(l => !l.suspended && !l.tg && !l.teachingGroup);
-  for (const r of rows) {
-    const name = (r.className || r.name || '').trim();
-    const match = /^(?:P(?:rimary)?\s*)?([1-6])[ _-]*([a-z]+(?: [a-z]+)*)$/i.exec(name);
-    const level = r.level || Number(match?.[1]);
-    if (!levels.includes(level) || !name || (!day.formClasses && (!match || /\bTG\b/i.test(name)))) continue;
-    const key = name.toLowerCase().replace(/[ _-]/g, '');
-    const short = match?.[2] || name;
-    names.set(key, {name,level,key,suffix:short[0].toUpperCase()});
+  const forms = new Map();
+  function add(name, explicit) {
+    const match = /^(?:(?:primary|pri|p)\s*)?([1-6])[ _-]*([a-z]+(?: [a-z]+)*)$/i.exec(name);
+    if (!explicit && (!match || /\bTG\b/i.test(name))) return;
+    const level = Number(explicit?.level || match?.[1]);
+    if (!name || !levels.includes(level)) return;
+    const key = formKey(name), existing = forms.get(key);
+    if (existing && (existing.explicit || existing.name.length < name.length ||
+        existing.name.length === name.length && existing.name <= name)) return;
+    const suffix = explicit?.suffix?.trim() || match?.[2] ||
+      name.replace(/^(?:(?:primary|pri|p)\s*)?[1-6][ _-]*/i,'') || name;
+    forms.set(key,{name,level,key,suffix,venue:explicit?.venue?.trim() || '',explicit:!!explicit});
   }
-  return [...names.values()];
+  for (const row of day.formClasses || []) add((row.className || row.name || '').trim(),row);
+  for (const lesson of day.lessons || []) {
+    if (lesson.groupOnly || lesson.tg || lesson.teachingGroup || lesson.recess || lesson.pit || lesson.mat) continue;
+    for (const name of classNames(lesson)) add(name);
+  }
+  return [...forms.values()].sort((a,b)=>a.key.localeCompare(b.key,'en'));
+}
+
+// Old plans used the original prefix in the demand ID. Preserve each
+// saved decision, including two legacy decisions for different spellings.
+function recessDecisions(day) {
+  const saved = new Map();
+  for (const id of [...(day.assignments || []).map(a=>a.demandId), ...(day.manualNoCover || [])]) {
+    const match = /^recess:([a-z0-9]{1,60}):(\d+)$/.exec(id);
+    if (!match) continue;
+    const key = 'recess:' + formKey(match[1]) + ':' + match[2];
+    if (!saved.has(key)) saved.set(key,new Set());
+    saved.get(key).add(id);
+  }
+  return saved;
+}
+
+// Old aliases can be cleared individually. A direct save must never
+// create extra cover or workload for the same form and period.
+export function guardRecessDecisions(day, prior) {
+  let original;
+  for (const [key, ids] of recessDecisions(day)) {
+    if (ids.size < 2) continue;
+    original ??= recessDecisions(prior || {});
+    const existing = original.get(key);
+    if ([...ids].some(id=>!existing?.has(id)))
+      throw Error('Keep only one recess decision per class and period. Check class aliases.');
+  }
 }
 
 export function recessSlots(recess, day) {
-  if (!recess?.activations?.length || !day || day.schoolDay === false) return [];
+  if (!recess?.activations?.length || !day || day.schoolDay === false || day.verified === false) return [];
   const enabled = new Map();
   for (const a of recess.activations) {
     if (day.date < a.from || day.date > a.to) continue;
@@ -123,15 +159,85 @@ export function recessSlots(recess, day) {
       enabled.set(l, new Set([...(enabled.get(l) || []), ...a.periodsByLevel[l]]));
   }
   if (!enabled.size) return [];
-  const slots = [];
+  const slots = [], saved = recessDecisions(day);
   for (const c of formClasses(day)) {
     if (!enabled.has(c.level)) continue;
     if (!/^[a-z0-9]{1,60}$/.test(c.key)) throw Error('Check the recess class name for ' + c.name + '.');
-    for (const period of [...enabled.get(c.level)].sort((a,b) => a-b))
-      slots.push({id:'recess:' + c.key + ':' + period, className:c.name, subject:'Recess',
-        period, group:recess.baseName + ' ' + c.suffix});
+    for (const period of [...enabled.get(c.level)].sort((a,b) => a-b)) {
+      const key = 'recess:' + c.key + ':' + period;
+      for (const id of saved.get(key) || [key])
+        slots.push({id, className:c.name, level:c.level, subject:'Recess', venue:c.venue,
+          period, group:recess.baseName + ' ' + c.suffix});
+    }
   }
   return slots;
+}
+
+const singaporeToday = () => new Date(Date.now()+28800000).toISOString().slice(0,10);
+const validStart = time => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+
+// The preview and save check the same dated timetables. A weekend with
+// an actual timetable is a school day unless explicitly marked closed.
+function* recessRange(row, days, starts, today) {
+  if (!date(row.from) || !date(row.to) || row.to < row.from) {
+    yield {date:'Date range',issues:['Check the recess dates.']};
+    return;
+  }
+  if (row.to < today) {
+    yield {date:row.to,issues:['Past supervision cannot be changed here.']};
+    return;
+  }
+  const first = row.from < today ? today : row.from;
+  const setup = !Object.keys(days).length;
+  let count = 0;
+  for (let t = Date.parse(first), end = Date.parse(row.to); t <= end; t += 86400000) {
+    const d = new Date(t), date = d.toISOString().slice(0,10), day = days[date];
+    if (day?.verified === false || day && day.date !== date) {
+      yield {date,issues:['Verify the school calendar and dated timetable.']};
+      continue;
+    }
+    if (day?.schoolDay === false) {
+      yield {date,note:'School closed. No duties.'};
+      continue;
+    }
+    if (!day && [0,6].includes(d.getUTCDay())) {
+      yield {date,note:'Weekend without a timetable. No duties.'};
+      continue;
+    }
+    if (!day && !setup) {
+      yield {date,issues:['No timetable. Save it or change the dates.']};
+      continue;
+    }
+    count++;
+    const classes = day ? formClasses(day) : [], issues = [];
+    const times = starts?.[date] || starts || day?.periodStarts || {};
+    const saved = day && recessDecisions(day);
+    for (const level of row.levels) {
+      const prefix = 'Primary ' + level;
+      if (day && !classes.some(c=>c.level===level))
+        issues.push(prefix + ' has no form classes. Check the timetable or remove this level.');
+      const selected = row.periodsByLevel[level];
+      if (!selected.length) issues.push(prefix + ' needs a recess period.');
+      for (const p of selected) {
+        if (!validStart(times[p] ?? times['P'+p]))
+          issues.push(prefix + ' P' + p + ' needs a start time. Configure timings or choose another period.');
+        for (const c of classes) if (c.level===level && saved.get('recess:'+c.key+':'+p)?.size > 1)
+          issues.push(c.name+' P'+p+' has multiple saved decisions. Review class aliases in Assign Relief.');
+      }
+    }
+    yield {date,classes,issues,...(setup ? {note:'Settings only. No timetables or duties yet.'} : {})};
+    if (setup) return;
+  }
+  if (!count) yield {date:first,issues:['Select a range with a school day.']};
+}
+
+export function validateRecessChange(recess, previous, starts, today = singaporeToday()) {
+  for (const row of recess.activations) {
+    const old = previous.recess?.activations.find(plan=>plan.id===row.id);
+    if (old && JSON.stringify(old) === JSON.stringify(row)) continue;
+    for (const entry of recessRange(row,previous.days || {},starts,today))
+      if (entry.issues?.length) throw Error(entry.date + ' · ' + entry.issues.join(' '));
+  }
 }
 
 function control(host, label, type, value, onInput) {
@@ -166,7 +272,10 @@ function periodGrid(starts, value, update) {
       tile.classList.toggle('selected', active);
       tile.setAttribute('aria-pressed', String(active));
       tile.replaceChildren(el('span', 'P' + p));
-      if (starts?.[p]) tile.append(el('small', starts[p]));
+      if (starts?.[p]) {
+        tile.setAttribute('aria-label', 'P' + p + ' ' + starts[p]);
+        tile.append(el('small', starts[p]));
+      }
     }
     draw();
     grid.append(tile);
@@ -254,15 +363,51 @@ function typeEditor(host, types, starts, submit) {
   draw();
 }
 
-function recessEditor(host, recess, day, starts, submit) {
+function reviewRecessEdit(row, next, days, published, save) {
+  const removing = !next.activations.some(a=>a.id===row.id);
+  const dialog = modal(removing ? 'Deactivate recess plan?' : 'Review recess changes');
+  const list = el('ul');
+  let blocked = false;
+  const today = singaporeToday();
+  for (const date of Object.keys(days).sort()) {
+    if (date < today || date < row.from || date > row.to) continue;
+    const day = days[date];
+    const retained = new Set(recessSlots(next,day).map(s=>s.id));
+    const assigned = new Map((day.assignments || []).map(a=>[a.demandId,a.staffId]));
+    const visible = new Map((published[date] || []).map(r=>[r.id,r]));
+    for (const slot of recessSlots({...next,activations:[row]},day)) {
+      const kept = retained.has(slot.id), staff = assigned.get(slot.id);
+      const skipped = day.manualNoCover?.includes(slot.id);
+      const supervisor = day.staff?.find(p=>p.id===staff)?.name;
+      const status = skipped ? 'No relief' : supervisor || (staff ? 'Assigned' : 'Unfilled');
+      const conflict = !kept && (staff || skipped);
+      if (conflict) blocked = true;
+      const result = kept ? 'Retained' : conflict ? 'Clear in Assign Relief first' : 'Removed';
+      const live = visible.get(slot.id);
+      list.append(el('li',[date, slot.className, 'P'+slot.period, status, result,
+        ...(live ? ['Published ' + (live.cover || live.origin || 'duty')] : [])].join(' · ')));
+    }
+  }
+  dialog.add(el('p','Past duties and published copies stay unchanged. Review and publish separately.'),
+    list.childElementCount ? list : el('p','No existing duties on this plan from today.'));
+  if (blocked) dialog.error.textContent = 'Clear the affected assignments or No relief decisions before changing this plan.';
+  else dialog.submit(removing ? 'Deactivate' : 'Save changes', save);
+  dialog.show();
+}
+
+function recessEditor(host, recess, day, starts, submit, days, published) {
   const draft = el('div', null, 'ops-recess-form');
   const list = el('div');
   const top = el('div', null, 'ops-actions');
-  const base = control(top, 'Group name', 'text', recess.baseName, v => { recess.baseName = v; });
+  let showPreview;
+  const base = control(top, 'Group name', 'text', recess.baseName, v => { recess.baseName = v; showPreview(); });
   base.maxLength = 80;
-  const persist = rows => submit(() => ({recess: validateRecess({
-    baseName:recess.baseName.trim(),activations:rows,
-  })}));
+  const persist = (rows, existing) => submit(() => {
+    const next = validateRecess({baseName:recess.baseName.trim(),activations:rows});
+    validateRecessChange(next,{days,recess},starts);
+    if (!existing) return {recess:next};
+    reviewRecessEdit(existing,next,days,published,()=>submit(()=>({recess:next})));
+  });
   top.append(button('Save name', () => persist(recess.activations)));
   host.append(el('p','For indoor recess, add supervision by class. Assign and publish separately.', 'hint'),
     top, draft, list);
@@ -276,20 +421,34 @@ function recessEditor(host, recess, day, starts, submit) {
       row.from = v;
       end.min = v;
       if (v > row.to) row.to = end.value = v;
+      show();
     });
-    const end = control(range,'To','date',row.to,v => { row.to = v; });
+    const end = control(range,'To','date',row.to,v => { row.to = v; show(); });
     end.min = row.from;
     const fields = el('fieldset');
     fields.append(el('legend','Levels and recess periods'));
     const preview = el('div', null, 'ops-recess-groups');
     preview.setAttribute('aria-live','polite');
-    const classes = formClasses(day);
+    showPreview = show;
     function show() {
       preview.replaceChildren();
-      for (const level of row.levels) {
-        const names = classes.filter(c => c.level === level).map(c => c.name);
+      if (!row.levels.length) return;
+      const today = singaporeToday();
+      if (row.from < today && row.to >= today) preview.append(el('p','Past dates stay unchanged.'));
+      for (const entry of recessRange(row,days,starts,today)) {
         const card = el('article');
-        card.append(el('strong','Primary ' + level),el('span',names.join(', ') || 'No classes on ' + day.date));
+        card.append(el('strong',entry.date));
+        if (entry.note) card.append(el('span',entry.note));
+        for (const issue of entry.issues || []) card.append(el('span',issue,'error'));
+        for (const level of row.levels) {
+          const classes = entry.classes?.filter(c=>c.level===level);
+          if (!classes?.length) continue;
+          const periods = row.periodsByLevel[level];
+          card.append(el('strong','Primary '+level+' · '+classes.length * periods.length+' duties'));
+          for (const c of classes)
+            card.append(el('span',[c.name,recess.baseName.trim()+' '+c.suffix,
+              c.venue || 'Venue unconfirmed'].join(' · ')));
+        }
         preview.append(card);
       }
     }
@@ -309,6 +468,7 @@ function recessEditor(host, recess, day, starts, submit) {
           holder.replaceChildren(periodGrid(starts,row.periodsByLevel[l],v => {
             row.periodsByLevel[l] = v;
             times();
+            show();
           }));
         } else {
           row.levels = row.levels.filter(n => n !== l);
@@ -326,8 +486,8 @@ function recessEditor(host, recess, day, starts, submit) {
     const actions = el('div',null,'ops-actions');
     actions.append(button(existing ? 'Save changes' : 'Activate', () => persist(existing
       ? recess.activations.map(a => a.id === row.id ? row : a)
-      : [...recess.activations,row]), 'primary'), button('Clear', () => edit()));
-    draft.append(range,fields,el('small','Class preview for ' + day.date, 'hint'), preview,actions);
+      : [...recess.activations,row],existing), 'primary'), button('Clear', () => edit()));
+    draft.append(range,fields,el('small','Check form classes and venues on each date. Overlapping plans share duties.', 'hint'), preview,actions);
   }
   edit();
   list.append(el('h3','Recess plans'));
@@ -338,15 +498,12 @@ function recessEditor(host, recess, day, starts, submit) {
     panel.append(el('strong', row.from === row.to ? row.from : row.from+' to '+row.to),
       el('span', labels.join(' / ')),
       button('Edit', () => { edit(row); draft.querySelector('input').focus(); }),
-      button('Deactivate', () => {
-        if (confirm('Deactivate this plan? Check existing duties in Assign Relief.'))
-          persist(recess.activations.filter(a => a.id !== row.id));
-      },'ops-danger-text'));
+      button('Deactivate', () => persist(recess.activations.filter(a => a.id !== row.id),row),'ops-danger-text'));
     list.append(panel);
   }
 }
 
-export function rosterRules({ui, tab, day, starts, absenceTypes = [], recess, save, admin}) {
+export function rosterRules({ui, tab, day, days, published = {}, starts, absenceTypes = [], recess, save, admin}) {
   const root = ui.tools || ui;
   root.classList.add('ops-page');
   root.replaceChildren(el('h2',tab));
@@ -364,7 +521,7 @@ export function rosterRules({ui, tab, day, starts, absenceTypes = [], recess, sa
     try {
       const changes = prepare();
       status.textContent = '';
-      await save(changes);
+      if (changes) await save(changes);
     } catch (e) {
       status.textContent = e.message;
     } finally {
@@ -372,5 +529,6 @@ export function rosterRules({ui, tab, day, starts, absenceTypes = [], recess, sa
     }
   }
   if (tab === 'Manage Absence Type') typeEditor(host, structuredClone(absenceTypes), starts, submit);
-  else recessEditor(host, structuredClone(recess || {baseName:'Haze Recess',activations:[]}), day, starts, submit);
+  else recessEditor(host, structuredClone(recess || {baseName:'Haze Recess',activations:[]}),
+    day, starts, submit, days || {[day.date]:day}, published);
 }

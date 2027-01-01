@@ -12,10 +12,16 @@ export function planPeriods(value) {
   if (slots.some(n=>n>16)) throw Error('Use periods 0 to 16.');
   return slots;
 }
+function changedCard(card,patch) {
+  const next={...card,...patch};
+  // Only a drop onto a class explicitly links that class to the former TG.
+  if (patch.className!==undefined) delete next.groupOnly;
+  return next;
+}
 function split(row,selected,change) {
   const slots=planPeriods(row.periods);
   const rest=slots.filter(n=>!selected.includes(n));
-  const part={...row,periods:selected.join(','),...change};
+  const part=changedCard(row,{periods:selected.join(','),...change});
   return rest.length ? [{...row,periods:rest.join(',')},{...part,id:uid()}] : [part];
 }
 export function moveCard(rows,card,from,teacher,target) {
@@ -41,7 +47,7 @@ export function moveCard(rows,card,from,teacher,target) {
         throw Error('Edit the shared lesson to change its class list.');
       patch.className=classes.includes(target.key) ? card.className : [target.key,group].filter(Boolean).join(' · ');
     }
-    const next={...card,...patch};
+    const next=changedCard(card,patch);
     if (placed(next)) for (const row of rows) {
       if (!placed(row) || !periods(row.periods).some(n=>dest.includes(n) && (row!==card || !slots.includes(n)))) continue;
       if (shares(row,next)) throw Error('A teacher already has a lesson at that time.');
@@ -51,7 +57,7 @@ export function moveCard(rows,card,from,teacher,target) {
   }
   const applyTeam=piece=>patch.teachers && card.coverFor ?
     {...changeTeam(card,piece.teachers),periods:piece.periods,pit:piece.pit,id:piece.id} : piece;
-  if (card.pit) return rows.map(r=>r===card ? applyTeam({...card,...patch}) : r);
+  if (card.pit) return rows.map(r=>r===card ? applyTeam(changedCard(card,patch)) : r);
   return rows.flatMap(r=>r===card ? split(r,slots,patch).map(applyTeam) : [r]);
 }
 

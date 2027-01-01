@@ -164,6 +164,34 @@ test('Uncertain submissions and acknowledged duties cannot be replayed in later 
   assert.equal(messages.find(m=>m.id==='b').acknowledged,true);
 });
 
+test('A class and group direction changes only the matching duty after reviewed publication',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2099-01-04T12:00:00+08:00')});
+  const {read,sql,preview,publish,jobs} = fixture(t);
+  const initial = read();
+  const day = initial.days[date];
+  day.policy.sharedCoverSubjects = ['Math'];
+  Object.assign(day.lessons[0],{className:'4A, 5B · Blue',venue:'Hall'});
+  day.lessons.push({...day.lessons[0],id:'second',teachers:['c'],className:'4C · Red'});
+  day.absences.push({id:'away2',staff:'c',periods:'1-3'});
+  day.assignments.forEach((entry,index)=>entry.demandId='m_'+(index+1)+':shared');
+  writeRoster(sql,initial);
+  publish(quiet());
+  assert.equal(read().published[date][0].members.length,2);
+  const rule = {id:'hall',text:'Meet in the hall',enabled:true,periods:[1],groups:['Blue'],levels:[4],classes:['5B']};
+  writeRoster(sql,{...read(),customInstructions:[rule]});
+  assert.deepEqual((await preview('changed')).messages,[]);
+  writeRoster(sql,{...read(),customInstructions:[{...rule,groups:['Red'],levels:[5]}]});
+  assert.deepEqual((await preview('changed')).messages,[]);
+  writeRoster(sql,{...read(),customInstructions:[{...rule,levels:[5]}]});
+  const next = await preview('changed');
+  assert.deepEqual(next.messages.map(m=>m.name),['A']);
+  assert.equal(next.messages[0].template,'conditional_relief_instruction');
+  assert.match(next.messages[0].summary,/Meet in the hall/);
+  assert.deepEqual(jobs(),[]);
+  publish(next.release);
+  assert.deepEqual(jobs().map(job=>job.recipient.id),['a']);
+});
+
 async function publishInstructions(t,time) {
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2099-01-04T'+time+'+08:00')});
   const {read,sql,preview,publish,drain,call,jobs} = fixture(t);

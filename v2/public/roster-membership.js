@@ -2,6 +2,7 @@
 // from the combined editor field is ambiguous, so keep it in both views.
 export function membership(lesson) {
   const label = (lesson.className || '').trim();
+  if (lesson.groupOnly === true) return ['', label];
   const separator = label.indexOf(' · ');
   return separator < 0 ? [label, ''] :
     [label.slice(0, separator).trim(), label.slice(separator + 3).trim()];
@@ -19,6 +20,9 @@ export function classLabel(lesson) {
 }
 export function validMembership(row) {
   if (typeof row.className!=='string' || row.className.length>120) return false;
+  if (row.groupOnly!==undefined)
+    return row.groupOnly===true && !row.mat && !row.recess && !!row.className.trim() &&
+      row.className===row.className.trim() && !row.className.includes(' · ');
   if (!row.className) return !row.recess && row.mat!=='class';
   const [base,group]=membership(row), members=base.split(',').map(s=>s.trim());
   return members.every(Boolean) && !group.includes(' · ') &&
@@ -38,6 +42,7 @@ export function classKey(lesson) {
   return membership(lesson)[0].normalize('NFKC').replace(/\s+/g,' ').toLowerCase();
 }
 export function matchesClass(lesson,label) {
+  if (lesson.groupOnly) return false;
   const target={className:label};
   return membership(target)[1] || classNames(target).length>1 ? classLabel(lesson)===classLabel(target) : sharesClass(lesson,target);
 }

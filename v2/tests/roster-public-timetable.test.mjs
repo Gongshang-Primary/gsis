@@ -310,3 +310,20 @@ test('Both member classes and the exact group find the same lesson through both 
     }
   }
 });
+
+test('Published TG only cards never create classes and teacher snapshots keep their scope',t=>{
+  const {sql,save,read}=school(t);
+  const day=draft();
+  day.lessons[0].groupOnly=true;
+  save({},publish({},day));
+  const pattern=(type,name)=>teacherPattern(sql,{role:'user'},date,name,type);
+  assert.equal(read().day.lessons[0].groupOnly,true);
+  assert.deepEqual(pattern('directory').names.class,['TG 1']);
+  assert.deepEqual(pattern('directory').names.tg,['4A','TG 1']);
+  assert.deepEqual(pattern('class','4A').days,[]);
+  for (const [type,name] of [['teacher','Name A'],['tg','4A']]) {
+    const output=pattern(type,name);
+    assert.equal(output.days[0].lessons[0].groupOnly,true);
+    assert.doesNotMatch(JSON.stringify(output),/private/i);
+  }
+});

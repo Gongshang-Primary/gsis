@@ -9,6 +9,7 @@ import {
   PREFERENCES,
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
+import { classNames, validMembership } from './roster-membership.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
 export const groups = [
   'EO',
@@ -95,13 +96,15 @@ export function snapshot(day, runId = 'preview') {
     requireThat(
       (l.subject === '' || label(l.subject)) &&
         (l.className === '' || label(l.className)) &&
+        (l.groupOnly === undefined || validMembership(l)) &&
         (l.venue === undefined || l.venue === '' || label(l.venue)) &&
         Array.isArray(l.teachers) &&
         l.teachers.length &&
         l.teachers.every((id) => staffIds.has(id)),
       'Check lesson subject, class, venue and teachers.',
     );
-    const level = Number(l.className.match(/[1-6]/)?.[0]) || 0;
+    const taught = l.groupOnly ? [] : [...new Set(classNames(l).map(name =>
+      Number(name.match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?!\d)/i)?.[1]) || 0).filter(Boolean))];
     for (const period of periods(l.periods, false)) {
       if (l.suspended === true) continue;
       for (const id of l.teachers) {
@@ -109,7 +112,7 @@ export function snapshot(day, runId = 'preview') {
         requireThat(!seen.has(key), 'Teacher already timetabled in period ' + period + '.');
         seen.add(key);
         occupied.get(id).push({ period, subject: l.subject });
-        if (l.className) levels.get(id).add(level);
+        for (const level of taught) levels.get(id).add(level);
       }
       timetable.push({
         id: l.id + '_' + period,
@@ -117,7 +120,9 @@ export function snapshot(day, runId = 'preview') {
         subject: l.subject,
         classId: l.className,
         venueId: l.venue || null,
-        level,
+        level: taught[0] || 0,
+        levels: taught,
+        ...(l.groupOnly ? {groupOnly:true} : {}),
         period,
         staffIds: l.teachers,
       });
@@ -199,10 +204,11 @@ export function snapshot(day, runId = 'preview') {
     }
     return true;
   }
-  const demands = deriveDemands(timetable, unavail, policy).filter(matchTeachers);
   const manualNoCover = day.manualNoCover ?? [];
   requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
-  const missing = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
+  const decisions = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
+  const demands = deriveDemands(timetable, unavail, policy, decisions).filter(matchTeachers);
+  const missing = new Set(decisions);
   for (const d of demands) missing.delete(d.id);
   if (missing.size) {
     for (const sharedCoverSubjects of [[], [...new Set(timetable.map((l) => l.subject))]]) {
@@ -210,7 +216,7 @@ export function snapshot(day, runId = 'preview') {
         ...policy,
         noReliefSubjects: [],
         sharedCoverSubjects,
-      });
+      }, decisions);
       for (const d of original)
         if (missing.delete(d.id)) {
           const redundant = demands.findIndex(
@@ -247,8 +253,9 @@ export function snapshot(day, runId = 'preview') {
         classId: slot.className,
         period: slot.period,
         subject: slot.subject,
-        level: Number(slot.className.match(/[1-6]/)?.[0]) || 0,
-        venueId: slot.group,
+        level: slot.level,
+        venueId: slot.venue,
+        recessGroup: slot.group,
         absentStaffIds: [],
       });
     }
@@ -363,6 +370,8 @@ export function display(day, s = schedule(day)) {
       id: d.id,
       period: d.period,
       className: d.classId,
+      ...(d.members ? {members:d.members} : {}),
+      ...(d.groupOnly ? {groupOnly:true} : {}),
       subject: d.subject,
       venue: d.venueId || '',
       absent: d.absentStaffIds.map(name).join(', '),

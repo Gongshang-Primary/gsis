@@ -386,3 +386,21 @@ test('Incomplete labels keep teacher occupation without inferring shared cover, 
   day.policy.noReliefSubjects = ['*'];
   assert.deepEqual(schedule(day).demands.map(d=>d.lessonId),['unknown','unknown','roomOnly']);
 });
+
+test('aSc preserves a group without a form class, including a class shaped group label',async()=>{
+  const data=single(), friday='2099-01-09';
+  data.single.blocks[1].cells[24]=['English','','','5B'];
+  const rows=baselineRows(resolve(data),friday,'single');
+  const input=baselineCommand(friday,'single',staffIds,rows);
+  const day=buildBaseline(input,deploy);
+  const {ascDay,standaloneDay}=await import('../offline/day.js');
+  const local=ascDay(resolve(data),friday,'single');
+  for (const row of [rows[0],input.lessons[0],day.lessons[0],local.lessons[0],standaloneDay(local).lessons[0]]) {
+    assert.equal(row.className,'5B');
+    assert.equal(row.groupOnly,true);
+  }
+  const first=command();
+  assert.ok(!('groupOnly' in first.lessons[0]));
+  for (const patch of [{groupOnly:1},{groupOnly:false},{className:''},{className:'4A · 5B'}])
+    assert.throws(()=>buildBaseline({...input,lessons:[{...input.lessons[0],...patch}]},deploy));
+});

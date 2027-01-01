@@ -712,3 +712,78 @@ test('A started peer duty cannot be removed by editing the start marker or forgi
   assert.throws(clear,/peer/);
   assert.deepEqual(readRoster(sql).days[date],day);
 });
+
+test('Shared publication records both classes and releases either absence after row reversal', t => {
+  const day = datedDay();
+  day.policy.sharedCoverSubjects = ['Math'];
+  day.lessons[0].venue = 'Hall';
+  day.lessons.push({...day.lessons[0],id:'second',className:'2B · Blue',teachers:['B']});
+  day.absences.push({id:'second',staff:'B',periods:'2'});
+  day.assignments = [{demandId:'math_2:shared',staffId:'C',origin:'manual'}];
+  const {sql,command,state} = fixture(t,{days:{[date]:day}});
+  const data = state(duty).data, rows = display(day);
+  assert.equal(rows[0].className,'1P + 2B · Blue');
+  assert.equal(publishedCounts(rows).C,1);
+  data.archive = [{id:crypto.randomUUID(),date,rows,at:new Date().toISOString()}];
+  data.published = {[date]:rows};
+  data.visibility = {[date]:true};
+  command(duty,data);
+  const before = readRoster(sql);
+  assert.deepEqual(before.archive[0].sharedAbsences,{'math_2:shared':['A','B']});
+  before.days[date].lessons.reverse();
+  for (const id of ['existing','second']) {
+    const after = releaseAbsence(sql,{releaseAbsence:{date,id,periods:[2],confirmed:true}},before,duty);
+    assert.deepEqual(after.days[date].assignments,[]);
+    assert.deepEqual(after.published[date],[]);
+    assert.deepEqual(after.archive[0].rows,rows);
+  }
+});
+
+test('Old shared decisions in an unknown room cannot be created, redirected or republished', t => {
+  const day = datedDay();
+  day.policy.sharedCoverSubjects=['Math'];
+  day.lessons[0].venue = 'TBC';
+  const {sql,command,state} = fixture(t,{days:{[date]:day}});
+  const attempted = state(duty).data;
+  const assignment = {demandId:'math_2:shared',staffId:'C',origin:'manual'};
+  attempted.days[date].assignments=[assignment];
+  assert.throws(()=>command(duty,attempted),/No matching timetable/);
+  day.assignments = [assignment];
+  writeRoster(sql,{...readRoster(sql),days:{[date]:day}});
+  const replacement = state(duty).data;
+  replacement.days[date].assignments[0].staffId='B';
+  assert.throws(()=>command(duty,replacement),/No matching timetable/);
+  const next = state(duty).data, rows = display(day);
+  next.archive=[{id:crypto.randomUUID(),date,at:new Date().toISOString(),rows}];
+  next.published={[date]:rows};
+  assert.throws(()=>command(duty,next),/unclear venue/);
+  const release = state(duty).data;
+  release.days[date].assignments=[];
+  command(duty,release);
+  assert.equal(display(readRoster(sql).days[date])[0].id,'math_2:A');
+});
+
+test('Showing hidden duties checks the venue saved in the publication even after the draft changes',t=>{
+  const day=datedDay();
+  day.lessons[0].venue='Hall';
+  const hidden=[{id:'math_2:shared',period:2,venue:'TBC',className:'1P',subject:'Math',cover:'Teacher C',coverStaffId:'C'}];
+  const {command,state,sql}=fixture(t,{days:{[date]:day},published:{[date]:hidden},visibility:{[date]:false}});
+  const data=state(duty).data;
+  data.visibility[date]=true;
+  assert.throws(()=>command(duty,data),/unclear venue/);
+  assert.equal(readRoster(sql).visibility[date],false);
+  assert.deepEqual(readRoster(sql).published[date],hidden);
+});
+
+test('Ordinary duty saves cannot change school calendar or supply arbitrary recess classes',t=>{
+  const day=datedDay();
+  day.recess={baseName:'Duty',activations:[{id:'plan',from:date,to:date,levels:[1],periodsByLevel:{1:[4]}}]};
+  const {command,state,sql}=fixture(t,{days:{[date]:day},recess:day.recess});
+  for (const patch of [{verified:false},{schoolDay:false},
+    {formClasses:[{name:'1Z',level:1,venue:'New venue'}]}]) {
+    const data=state(duty).data;
+    Object.assign(data.days[date],patch);
+    assert.throws(()=>command(duty,data),/verified school timetable/);
+  }
+  assert.deepEqual(display(readRoster(sql).days[date]).filter(r=>r.subject==='Recess').map(r=>r.id),['recess:1p:4']);
+});

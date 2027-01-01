@@ -7,7 +7,7 @@ export function originalSlots(before,after,names) {
   const slots={teacher:new Map(),class:new Map(),count:0};
   const current=new Map();
   const active=row=>!(row.pit || row.mat || row.recess || row.suspended);
-  const key=(row,n)=>JSON.stringify([n,row.subject,row.className,row.venue||'',[...row.teachers].sort()]);
+  const key=(row,n)=>JSON.stringify([n,row.subject,row.className,!!row.groupOnly,row.venue||'',[...row.teachers].sort()]);
   for (const row of after.filter(active)) for (const n of periods(row.periods)) {
     const id=key(row,n);
     current.set(id,(current.get(id)||0)+1);
@@ -23,7 +23,7 @@ export function originalSlots(before,after,names) {
     if (current.get(id)) {current.set(id,current.get(id)-1);continue;}
     slots.count++;
     const team=row.teachers.map(t=>names.get(t)||'Previous teacher').join(', ');
-    const text=[row.subject,row.className,team,row.venue].filter(Boolean).join(' · ');
+    const text=[row.subject,row.groupOnly?'TG '+row.className:row.className,team,row.venue].filter(Boolean).join(' · ');
     for (const staffId of row.teachers) add(slots.teacher,staffId,n,text);
     for (const name of classNames(row)) add(slots.class,name,n,
       [row.subject,team,membership(row)[1],row.venue].filter(Boolean).join(' · '));

@@ -259,7 +259,7 @@ body:has(dialog.stapler-screen[open]) {overflow:hidden}
 .stapler-board [data-compare-start][aria-pressed=true] {background:#184f75;color:white}
 .stapler-original {display:block;color:#4e5f71;background:#f0f4f9;border:1px dashed #8496ab;border-radius:5px;padding:4px;margin:2px;white-space:normal;font-size:.79rem;line-height:1.35;overflow-wrap:anywhere;pointer-events:none}
 .stapler-header > strong {font-size:1.1rem;overflow-wrap:anywhere}
-.stapler-related summary {padding:.7rem 0;color:#214f70}
+
 .stapler-menus .stapler-actions[open] {flex-basis:100%}
 @media(max-width:700px) {
   [data-stapler-app] .stapler-header > strong {flex-basis:100%}
@@ -279,4 +279,27 @@ body:has(dialog.stapler-screen[open]) {overflow:hidden}
 }
 details.stapler-related {margin:0;padding:0;border:none;background:none;font-size:.9rem}
 .stapler-related button {margin-right:6px}
-.stapler-related summary {padding:8px 5px;min-height:36px}
+.stapler-related summary {padding:10px 5px;min-height:44px;color:#214f70}
+.stapler-day-switch.toolbar {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  max-width:26rem;gap:6px;margin-block:6px
+}
+.stapler-day-switch input[type=date] {min-width:0;width:100%;padding-inline:8px;min-height:44px}
+.stapler-day-switch details[open] {grid-column:1 / -1}
+.stapler-day-switch:has(details[open]) input {grid-column:1 / -1;max-width:12rem}
+.stapler-day-switch + [data-stapler-app] {margin-top:8px}
+@media(max-width:700px) {
+  [data-stapler-app] .stapler-about {margin:6px 0}
+  [data-stapler-app] .stapler-tabs button {
+    flex:1 0 auto;font-size:clamp(.8125rem,3.7vw,.9rem);padding-inline:2px;white-space:nowrap
+  }
+  [data-stapler-app] .stapler-tabs {margin:8px 0}
+  [data-stapler-app] .stapler-header > button {flex:auto}
+  .stapler-day-switch + [data-stapler-app] > p:empty {display:none}
+}
+@media(max-width:349px) {
+  [data-stapler-app] .stapler-tabs:has(:last-child:nth-child(5)) button {flex-basis:30%}
+  [data-stapler-app] .stapler-edits .primary {flex:1 0 100%}
+  [data-stapler-app] .stapler-header .stapler-actions {flex-basis:100%}
+  [data-stapler-app] .stapler-header .stapler-actions summary {text-align:center}
+}
