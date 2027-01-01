@@ -1253,3 +1253,61 @@ test('A Power User can decline a pending request for their last room removed fro
   await as('user');
   await expect(button(page, 'Approvals')).toHaveCount(0);
 });
+
+test('Phone Venues navigation exposes every authorised page without a sideways swipe',async({page})=>{
+  await page.setViewportSize({width:320,height:760});
+  const {as}=await fixture(page,'admin');
+  const menu=page.getByRole('navigation',{name:'Venues'});
+  for (const [who,count] of [['admin',6],['power',4],['user',3]]) {
+    if (who!=='admin') await as(who);
+    const choices=menu.getByRole('button');
+    await expect(choices).toHaveCount(count);
+    for (const width of [320,360,390,640,768]) {
+      await page.setViewportSize({width,height:760});
+      await expect.poll(()=>menu.evaluate(nav=>{
+        const visible=[...nav.querySelectorAll('button')].filter(tab=>{
+          const box=tab.getBoundingClientRect();
+          return box.width>0 && box.height>=44 && box.left>=0 && box.right<=innerWidth &&
+            box.top>=0 && box.bottom<=innerHeight;
+        });
+        return {overflow:nav.scrollWidth>nav.clientWidth+1,visible:visible.length};
+      })).toEqual({overflow:false,visible:count});
+    }
+  }
+});
+
+test('Weekly review lists the dates, updates busy periods and keeps booking details private',async({page})=>{
+  await page.setViewportSize({width:320,height:660});
+  const {studio,hall,other,read}=await fixture(page,'user',[],{studio:{restricted:false},roster:true});
+  await cells(page,studio).nth(2).click();
+  await button(page,'Repeating').click();
+  await button(page,'Review booking').click();
+  const review=page.getByRole('dialog'), list=review.getByRole('list',{name:'Booking dates'});
+  const dates=list.getByRole('listitem');
+  await expect(dates).toHaveCount(2);
+  await expect(dates.first()).toContainText('2027-02-01');
+  await expect(dates.first()).toContainText('Confirms if available');
+  await expect(dates.last()).toContainText('Needs approval');
+  await review.getByLabel('Number of weekly occurrences').fill('3');
+  await expect(dates.last()).toContainText('2027-02-15');
+  await review.getByLabel('End',{exact:true}).selectOption('09:30');
+  await expect(dates.first()).toContainText('Timetable conflict');
+  await button(review,'Save').click();
+  await expect(review).toBeVisible();
+  expect(read().bookings).toEqual([other]);
+  await review.getByLabel('Venue',{exact:true}).selectOption(hall.id);
+  await expect(dates.first()).toContainText('Busy');
+  await expect(review).not.toContainText(other.purpose);
+  await expect(review).not.toContainText(other.owner);
+  await review.getByLabel('Date',{exact:true}).fill('');
+  await expect(dates).toHaveCount(0);
+  await review.getByLabel('Date',{exact:true}).fill('2027-02-08');
+  await expect(dates.first()).toContainText('Needs approval');
+  expect(await review.getByLabel('Number of weekly occurrences').evaluate(el=>el.validity.valid)).toBe(true);
+  await expect(dates.last()).toContainText('2027-02-22');
+  await review.getByLabel('Number of weekly occurrences').fill('52');
+  await expect(dates).toHaveCount(52);
+  expect(await review.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await button(review,'Cancel').click();
+  expect(read().bookings).toEqual([other]);
+});

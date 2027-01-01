@@ -40,6 +40,27 @@ export function rebaseChoice(base, draft, fresh, {date,id}) {
   return next;
 }
 
+// Apply only the reported dates. An empty list clears old reservations.
+// A calendar delta must never replace a timetable or widen a brief review.
+export function applyPeerUpdates(ctx, updates) {
+  let changed=false;
+  for (const [date,patch] of Object.entries(updates || {})) {
+    if (ctx.brief && date!==ctx.data.reviewDate) continue;
+    const prior=ctx.data.days?.[date];
+    if (prior && Array.isArray(patch.reservations)) {
+      const day={...prior};
+      if (patch.reservations.length) day.peerReservations=patch.reservations;
+      else delete day.peerReservations;
+      ctx.data={...ctx.data,days:{...ctx.data.days,[date]:day}};
+    }
+    ctx.exchange={...ctx.exchange};
+    if (patch.exchange) ctx.exchange[date]=patch.exchange;
+    else delete ctx.exchange[date];
+    changed=true;
+  }
+  return changed;
+}
+
 // Keep the rest of the plan only when the response covers our whole revision gap.
 // An expired reservation may disappear when the teacher is marked absent.
 export function applyConfirmation(ctx,saved,date) {
@@ -50,6 +71,7 @@ export function applyConfirmation(ctx,saved,date) {
   if (!prior || saved.confirmedDate !== date || !consecutive ||
       !Array.isArray(saved.absences) || !Array.isArray(saved.timetableAbsences))
     throw Error('Refresh Roster to review this confirmation.');
+  applyPeerUpdates(ctx,saved.peerUpdates);
   const day = {...prior,absences:saved.absences};
   if (saved.peerReservations) day.peerReservations = saved.peerReservations;
   else delete day.peerReservations;
@@ -83,23 +105,25 @@ export function liveRoster(ctx,api,current) {
     const requested=latest;
     let queueAfterLoad=false;
     try {
-      const reviewDate=ctx.brief ? ctx.data.reviewDate : undefined;
+      const brief=!!ctx.brief, reviewDate=brief ? ctx.data.reviewDate : undefined;
       const state=await api('updates',{expectedActor:ctx.user.email,expectedRole:ctx.user.role,
         revision:ctx.revision,brief:!!ctx.brief,reviewDate});
       if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
       if (state.revision<=ctx.revision || !ready()) return;
-      if (state.brief && (!ctx.brief || state.data?.reviewDate!==ctx.data.reviewDate)) {
+      if (brief!==!!ctx.brief || reviewDate!==(ctx.brief ? ctx.data.reviewDate : undefined) ||
+          (state.brief && (!ctx.brief || state.data?.reviewDate!==ctx.data.reviewDate))) {
         queueAfterLoad=true;
         return;
       }
       if (Array.isArray(state.reportRows)) {
         ctx.data.absenceCalendar=state.reportRows;
         ctx.revision=state.revision;
-        if (current().showingReports?.()) current().refresh();
+        if (applyPeerUpdates(ctx,state.peerUpdates) || current().showingReports?.()) current().refresh();
         return;
       }
       Object.assign(ctx,{
         staff:[], absenceContacts:[], adHocContacts:[], reliefExclusions:[], datedReliefOnly:[], quotaInputs:undefined, issuedClock:undefined,
+        issuedByDate:{}, waCancellations:{},
         allocationFolderId:'', allocationLogs:[], allocationTrail:{}, dutyHistory:[], exchange:{}, waDuties:{}, timetableAbsences:[],
       },state);
       ctx.state=state;

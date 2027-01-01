@@ -3,6 +3,7 @@ import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import model from '../../shared/roster-stapler.js';
 import {fromClassic,importClassic,toClassic} from '../public/classic-plan.js';
+import {recoveryPlan,restorePlan} from '../public/roster-stapler-native.js';
 import {emptyDay} from '../public/suite-roster-policy.js';
 import {readRoster,writeRoster} from '../server/suite-roster-storage.mjs';
 import {setupOptions} from '../server/wa-settings.mjs';
@@ -15,7 +16,7 @@ const card={id:'music',className:'4A/4B · Blue',subject:'Music',venue:'Hall',te
 const lesson=(id,patch)=>({...card,id,...patch});
 const recess=(id,name)=>({id,subject:'Recess',venue:'Room',className:name,recess:true,teachers:[],
   periods:'4,5',defaultPeriods:'4,5',suspended:false});
-const data={date,schoolPeriodStarts,staff,version:3,canApply:true,canEdit:true,startLessons:[card],lessons:[card]};
+const data={date,schoolPeriodStarts,staff,version:3,startLinksVerified:true,canApply:true,canEdit:true,startLessons:[card],lessons:[card]};
 const to=(value=data)=>toClassic(value,model);
 const save=(plan,value=data)=>fromClassic(plan,value,model);
 const apply=(plan,cmd)=>model.apply(plan,cmd);
@@ -51,6 +52,96 @@ test('Moving one card splits only the selected assignment and leaves the remaini
   assert.equal(reopened.tiles.length,6);
   assert.deepEqual(model.effectiveDay(reopened).teachers.map(t=>t.cells),model.effectiveDay(changed).teachers.map(t=>t.cells));
   assert.ok(result.lessons.every(r=>r.className===card.className));
+});
+
+function transferFromP2(input) {
+  const plan=to(input);
+  return move(plan,plan.tiles.find(t=>t.period===2 && t.teacherId===input.staff[0].id),8,
+    {teacherId:input.staff[2].id});
+}
+
+function checkTransfer(plan) {
+  const [first,,third]=plan.teachers.map(t=>t.staffId);
+  const moved=plan.tiles.find(t=>t.teacherId===third && t.period===8);
+  assert.equal(model.tileState(plan,moved),'transfer');
+  assert.deepEqual([moved.source.teacherId,moved.source.period],[first,2]);
+  assert.deepEqual(model.ghosts(plan).map(t=>[t.teacherId,t.period]),[[first,2]]);
+  assert.equal(plan.tiles.filter(t=>model.tileState(plan,t)==='original').length,5);
+  assert.equal(new Set(plan.baseline.tiles.map(t=>t.id)).size,6);
+  const account=model.accounting(plan).find(r=>r.staffId===third);
+  assert.deepEqual(account.reliefPeriods,[8]);
+  assert.equal(account.transfers[0].sourceTeacherId,first);
+}
+
+test('A split transfer retains its dated source in the draft and on reopen without creating imported cover',()=>{
+  const changed=transferFromP2(data);
+  checkTransfer(changed);
+  const {lessons}=save(changed);
+  assert.ok(lessons.every(r=>!r.coverFor && !r.coverRefs && r.id.length<=54));
+  assert.deepEqual(lessons.find(r=>r.id===card.id),{...card,periods:'1,3'});
+  const retained=importClassic(data,model,copy(lessons));
+  checkTransfer(retained);
+  assert.deepEqual(save(retained),{lessons});
+  const options={date,lessons,staff,starts:schoolPeriodStarts};
+  const file=recoveryPlan(options).plan;
+  const recovered=restorePlan(copy(file),options);
+  checkTransfer(importClassic(data,model,recovered.lessons));
+  const read={...data,lessons:copy(lessons).reverse()};
+  const reopened=to(read);
+  checkTransfer(reopened);
+  assert.deepEqual(save(reopened,read),{lessons:read.lessons});
+});
+
+test('Two moves from the same team, teacher-only and period-only changes retain the correct source',()=>{
+  const baseline=to();
+  const original=baseline.tiles.find(t=>t.teacherId==='T0' && t.period===2);
+  const transfer=move(baseline,original,2,{teacherId:'T2'});
+  const period=move(baseline,original,8);
+  const first=move(baseline,original,9,{teacherId:'T2'});
+  const second=move(first,first.tiles.find(t=>t.teacherId==='T0' && t.period===3),8,{teacherId:'T2'});
+  for (const changed of [transfer,period,second]) {
+    const fields=p=>p.tiles.map(t=>[t.teacherId,t.period,t.source.teacherId,t.source.period,model.tileState(p,t)]).sort();
+    const {lessons}=save(changed);
+    const reopened=to({...data,lessons});
+    assert.deepEqual(fields(reopened),fields(changed));
+  }
+  assert.deepEqual(save(baseline),{lessons:[card]});
+});
+
+test('Similar assignments, changed content, missing evidence and unverified links cannot claim a transfer',()=>{
+  const {lessons}=save(transferFromP2(data));
+  const moved=lessons.find(r=>r.periods==='8');
+  const kept=lessons.filter(r=>r!==moved);
+  const edited=patch=>[...kept,{...moved,...patch}];
+  for (const state of [
+    {lessons:edited({id:'classic_999'})},
+    {lessons:edited({subject:'Art'})},
+    {lessons:edited({venue:'Gym'})},
+    {lessons:edited({className:'4A/4B · Green'})},
+    {lessons:edited({className:'4A · Blue'})},
+    {lessons:edited({periods:'8,9'})},
+    {lessons:edited({teachers:['T2','T1']})},
+    {lessons:lessons.filter(r=>r.id!==card.id)},
+    {lessons:lessons.map(r=>r.id===card.id ? {...r,subject:'Art'} : r)},
+    {lessons:[...lessons.map(r=>r.id===card.id ? {...r,id:'replacement'} : r),
+      {...card,periods:'13',teachers:['T2']}]},
+    {lessons:[...lessons,{...moved,id:'duplicate',periods:'9'}].map(r=>r.id===card.id ? {...r,periods:'1,3,14'} : r)},
+    {lessons:[card,moved]},
+    {startLinksVerified:false},{startLinksVerified:undefined,initialised:true,canViewPast:true},
+    {date:'2099-01-06'},
+    {initialTiming:{starts:schoolPeriodStarts.map(s=>s.replace(/0$/,'5'))}},
+    {lessons:[{...card,teachers:['T2'],periods:'2',subject:'Other'}]},
+  ]) {
+    const plan=to({...data,lessons,...state});
+    assert.ok(plan.tiles.every(t=>model.tileState(plan,t)!=='transfer'),JSON.stringify(state));
+  }
+});
+
+test('Every member of an intact moved team keeps the same teacher and original slot',()=>{
+  const start=lesson('team',{periods:'4'});
+  const plan=to({...data,startLessons:[start],lessons:[{...start,periods:'7',teachers:['T1','T0']}]});
+  assert.deepEqual(plan.tiles.map(t=>[t.teacherId,t.source.teacherId,t.source.period]),[['T1','T1',4],['T0','T0',4]]);
+  assert.equal(model.ghosts(plan).length,2);
 });
 
 test('A group may become a standalone TG, then a new shared membership with the same name',()=>{
@@ -226,13 +317,15 @@ test('Real V2 acquire, Classic edit, validate, save, reopen and confirm never al
   assert.deepEqual(save(copy(plan),context).lessons,read.lessons);
   assert.doesNotMatch(JSON.stringify(plan),/private_|80000000|@gsps|token/);
   assert.deepEqual(model.recessGroups(plan)[0].classIds,['form:4a','form:orchid']);
-  let changed=move(plan,plan.tiles[0],9);
+  let changed=transferFromP2(context);
+  checkTransfer(changed);
   const guest='guest_'+crypto.randomUUID();
   changed=apply(changed,{type:'addTeacher',teacher:{name:'Visitor',staffId:guest}});
   changed=apply(changed,{type:'addClass',class:{name:'Dance'}});
   changed=apply(changed,{type:'addTile',tile:{teacherId:guest,subject:'Games',classIds:['class:Dance']}});
   const {lessons,setup}=save(changed,context);
   const request={lessons,classImport:setup,token:read.token};
+  checkTransfer(importClassic(context,model,lessons,setup));
   const preview=call('validate',request);
   assert.deepEqual(preview.preview,lessons);
   assert.equal(preview.previewSetup.staff.at(-1).id,guest);
@@ -242,6 +335,7 @@ test('Real V2 acquire, Classic edit, validate, save, reopen and confirm never al
   assert.deepEqual(saved.customClasses,['Dance']);
   const latest={...call('read'),schoolPeriodStarts};
   const reopened=to(latest);
+  checkTransfer(reopened);
   assert.deepEqual(save(reopened,latest),{lessons:saved.lessons});
   assert.deepEqual(model.effectiveDay(reopened).teachers.map(r=>r.cells),model.effectiveDay(changed).teachers.map(r=>r.cells));
   const confirmed=call('confirm',{token:read.token,version:1});

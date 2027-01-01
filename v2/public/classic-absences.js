@@ -2,7 +2,7 @@ import {planTiming} from './stapler-times.js';
 
 // V2 sends school periods, not the original coverage intervals. Never move
 // these markers onto a custom clock, even if it uses the same period numbers.
-function schoolDay(data, plan) {
+export function schoolDay(data, plan) {
   const starts=data.schoolPeriodStarts;
   if (!Array.isArray(starts) || starts.length!==17 || !Array.isArray(plan.periods)) return false;
   try {

@@ -971,3 +971,204 @@ test('A changed login cannot inherit an already started duty through republicati
   assert.throws(()=>publish(quiet()),/changed login/);
   assert.deepEqual(jobs(),[]);
 });
+
+const recipient=id=>({email:id+'@gsps.edu.sg',role:'user'});
+const releaseReview=t=>{
+  const fixtureState=fixture(t);
+  const suite=new Suite(fixtureState.sql,fixtureState.env);
+  const state=user=>suite.run('roster','state',user);
+  const review=user=>suite.run('roster','review',user,{expectedActor:user.email,expectedRole:user.role,reviewDate:date});
+  const cancel=(id='b')=>state(recipient(id)).waCancellations[date];
+  return {...fixtureState,suite,state,review,cancel};
+};
+
+test('A visible cancellation survives quiet releases without inventing an acknowledgement or revealing old lessons',async t=>{
+  const {state,draft,publish,show,call,sql,cancel,jobs}=releaseReview(t);
+  const first=quiet(), replacement=quiet();
+  publish(first);
+  const ack=await acknowledge(call,'b',first.id);
+  draft('a','c');
+  publish(replacement);
+  assert.equal(state(recipient('b')).waDuties[date],undefined);
+  const notice=cancel();
+  assert.equal(notice.publication,replacement.id);
+  assert.deepEqual(notice.removed.map(row=>row.period),[2]);
+  assert.equal(notice.removed[0].earlierAcknowledgedAt,ack.acknowledgedAt);
+  assert.ok(notice.removed[0].publishedAt);
+  assert.doesNotMatch(JSON.stringify(notice),/PRIVATE|Math|2A|@gsps|staff|venue|instruction/);
+  assert.equal(cancel('c'),undefined);
+  assert.equal(cancel('a'),undefined);
+  await assert.rejects(acknowledge(call,'b',replacement.id),{status:409});
+  assert.equal(sql.exec("SELECT * FROM wa_ack WHERE staff='b'").length,1);
+  show(false);
+  assert.equal(cancel(),undefined);
+  show(true);
+  assert.deepEqual(cancel(),notice);
+  draft('c','a');
+  publish(quiet());
+  assert.deepEqual(cancel().removed,notice.removed);
+  draft('c','b');
+  publish(quiet());
+  assert.equal(cancel(),undefined);
+  draft('c','a');
+  publish(quiet());
+  assert.deepEqual(cancel().removed.map(r=>r.period),[2]);
+  assert.equal(cancel().removed[0].earlierAcknowledgedAt,undefined);
+  assert.equal(jobs().length,0);
+});
+
+test('A partial cancellation keeps the remaining unacknowledged duties and ignores hidden intermediate periods',async t=>{
+  const {draft,publish,state,call,cancel,jobs}=releaseReview(t);
+  draft('b','b');
+  const first=quiet();
+  publish(first);
+  await acknowledge(call,'b',first.id);
+  draft('a','c','b');
+  publish({id:crypto.randomUUID()},admin,false);
+  assert.equal(cancel(),undefined);
+  draft('b','a','c');
+  const release=quiet();
+  publish(release);
+  assert.deepEqual(cancel().removed.map(row=>row.period),[2]);
+  const remaining=state(recipient('b')).waDuties[date];
+  assert.deepEqual(remaining.periods.map(row=>row.period),[1]);
+  assert.equal(remaining.acknowledged,false);
+  await acknowledge(call,'b',release.id);
+  assert.ok(cancel().removed[0].earlierAcknowledgedAt);
+  assert.equal(jobs().length,0);
+});
+
+for (const missing of ['linked original','linked replacement','visible edge','shared log','current basis','cancellation origin','duplicate','new account'])
+  test('An unverified cancellation must be omitted · '+missing,t=>{
+    const {draft,publish,cancel,db,sql}=releaseReview(t);
+    const first=quiet(),replacement=quiet();
+    publish(first);
+    draft('a','c');
+    if (missing==='new account') db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','new@gsps.edu.sg') WHERE staff='b'");
+    publish(replacement);
+    if (missing==='duplicate') db.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','B@gsps.edu.sg') WHERE staff='c'");
+    if (missing.startsWith('linked')) sql.exec("DELETE FROM roster_personal_links WHERE staff='b' AND publication=?",
+      missing==='linked original' ? first.id : replacement.id);
+    if (missing==='visible edge') sql.exec('DELETE FROM roster_visible_prior WHERE publication=?',replacement.id);
+    if (missing==='shared log') sql.exec('UPDATE roster_logs SET shared=0 WHERE id=?',first.id);
+    if (missing==='cancellation origin') sql.exec("UPDATE roster_duty_basis SET origins='[]' WHERE day=?",date);
+    if (missing==='current basis') sql.exec('DELETE FROM roster_duty_basis WHERE day=?',date);
+    assert.equal(cancel(),undefined);
+    assert.equal(cancel('new'),undefined);
+  });
+
+test('Cancellation evidence follows publication, never a queued job or uncertain provider response',async t=>{
+  const {draft,publish,preview,drain,cancel,sql}=releaseReview(t);
+  publish(quiet());
+  draft('a','c');
+  publish((await preview('changed')).release);
+  const queued=cancel();
+  assert.deepEqual(queued.removed.map(row=>row.period),[2]);
+  await drain(true);
+  assert.ok(sql.exec("SELECT * FROM wa_jobs WHERE status='uncertain'").length);
+  assert.deepEqual(cancel(),queued);
+  assert.equal(queued.removed[0].earlierAcknowledgedAt,undefined);
+});
+
+test('Relief Assignments uses the date’s released hours for both ends of a changed bell, including brief mode',async t=>{
+  const {dailyAssignments}=await import('../public/suite-absence-calendar.js');
+  const {publish,call,state,review,jobs,show,sql}=releaseReview(t);
+  publish(quiet());
+  await bells(call,{2:'08:10'});
+  for (const user of [admin,duty]) for (const get of [state,review]) {
+    const ctx=get(user),result=dailyAssignments(ctx,date);
+    assert.equal(result.unpublished,2);
+    assert.equal(result.changedTimes,2);
+    assert.equal(result.changedRows,0);
+    assert.deepEqual(result.draft.slice(0,2).map(r=>[r.issuedHours,r.draftHours]),[
+      ['07:30 to 08:00','07:30 to 08:10'],['08:00 to 08:30','08:10 to 08:30']]);
+    assert.equal(result.publication[1].issuedHours,'08:00 to 08:30');
+  }
+  const power={...teacher,role:'power'};
+  sql.exec("INSERT INTO module_members VALUES('roster',?,'power')",power.email);
+  for (const get of [state,review]) {
+    const ctx=get(power);
+    assert.equal(ctx.issuedByDate?.[date],undefined);
+    assert.doesNotMatch(JSON.stringify(dailyAssignments(ctx,date)),/issuedHours|draftHours|PRIVATE|@gsps/);
+  }
+  show(false);
+  assert.equal(dailyAssignments(review(power),date),null);
+  assert.equal(dailyAssignments(review(duty),date).changedTimes,2);
+  assert.equal(dailyAssignments(state(admin),date).unpublished,3);
+  assert.equal(jobs().length,0);
+});
+
+test('The daily comparison keeps an already started day intact and distinguishes unknown and damaged clocks',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {dailyAssignments}=await import('../public/suite-absence-calendar.js');
+  const {publish,call,state,review,sql}=releaseReview(t);
+  const first=quiet();
+  publish(first);
+  t.mock.timers.setTime(at('07:35'));
+  await bells(call,{2:'08:10'});
+  for (const get of [state,review]) {
+    const result=dailyAssignments(get(duty),date);
+    assert.equal(result.unpublished,0);
+    assert.equal(result.changedTimes,0);
+    assert.match(result.clockWarning,/keeps the previous bell times/);
+    assert.deepEqual(result.draft.slice(0,2).map(row=>row.draftHours),['07:30 to 08:00','08:00 to 08:30']);
+  }
+  sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[2]','11:00 to 09:00') WHERE id=?",first.id);
+  const damaged=dailyAssignments(review(duty),date);
+  assert.match(damaged.clockWarning,/incomplete/);
+  assert.equal(damaged.draft[0].draftHours,'Unavailable');
+  assert.equal(damaged.draft[0].timeChange,'Unknown');
+  sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes') WHERE id=?",first.id);
+  const older=dailyAssignments(state(admin),date);
+  assert.match(older.clockWarning,/not recorded/);
+  assert.equal(older.draft[0].issuedHours,'Not recorded');
+  assert.equal(older.draft[0].draftHours,'07:30 to 08:10');
+  assert.equal(older.draft[0].timeChange,'Unknown');
+});
+
+test('A normal release of a previously published period shows its cancellation, while a hidden release stays hidden',t=>{
+  const {publish,show,suite,state,cancel,jobs}=releaseReview(t);
+  publish(quiet());
+  show(false);
+  suite.run('roster','save',admin,{revision:state(admin).revision,expectedActor:admin.email,
+    data:{releaseAbsence:{date,id:'away',periods:[2],confirmed:true}}});
+  assert.equal(cancel(),undefined);
+  show(true);
+  const before=jobs();
+  assert.deepEqual(cancel().removed.map(row=>row.period),[2]);
+  assert.deepEqual(jobs(),before);
+});
+
+test('An assignment after complete cancellation starts a new history even for a different period',async t=>{
+  const {publish,draft,call,cancel}=releaseReview(t);
+  const initial=quiet();
+  publish(initial);
+  await acknowledge(call,'b',initial.id);
+  draft('a','c');
+  publish(quiet());
+  assert.ok(cancel().removed[0].earlierAcknowledgedAt);
+  draft('b','c');
+  publish(quiet());
+  assert.equal(cancel(),undefined);
+  draft('a','c');
+  publish(quiet());
+  assert.deepEqual(cancel().removed.map(r=>r.period),[1]);
+  assert.equal(cancel().removed[0].earlierAcknowledgedAt,undefined);
+});
+
+test('The saving officer and the recipient’s other tab see the same cancellation. A later hide clears both.',t=>{
+  const {publish,show,draft,sql,suite,jobs}=releaseReview(t);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",duty.email);
+  const first=publish(quiet(),duty);
+  assert.equal(first.waDuties[date].periods[0].period,2);
+  const refresh=revision=>suite.run('roster','updates',duty,{revision,expectedActor:duty.email,expectedRole:duty.role});
+  draft('a','c');
+  const saved=publish(quiet(),duty);
+  assert.deepEqual(saved.waCancellations[date].removed.map(row=>row.period),[2]);
+  assert.deepEqual(refresh(first.revision).waCancellations,saved.waCancellations);
+  show(false);
+  const hidden=refresh(saved.revision);
+  assert.deepEqual(hidden.waCancellations,{});
+  assert.equal(hidden.waDuties[date],undefined);
+  assert.equal(jobs().length,0);
+});

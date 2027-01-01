@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
+import ExcelJS from 'exceljs';
 import { readFile } from 'node:fs/promises';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
@@ -11,7 +12,7 @@ const opener=origin+'/v2/roster/?date='+first;
 const admin={email:'admin@gsps.edu.sg',role:'admin'};
 
 // Real page, API handlers and SQLite. No external resources or messages.
-async function harness(page,{dropPublication=false,dropCheck=false,shared=false,batch=false}={}) {
+async function harness(page,{socket=false,incoming=false,confirmed=false,dropDecision=false,dropDecisionCheck=false,dropPublication=false,dropCheck=false,shared=false,batch=false}={}) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(q,...params){
     const rows=db.prepare(q).all(...params);
@@ -37,31 +38,57 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false,
         JSON.stringify({directoryName:p.name,email:p.id+'@gsps.edu.sg'}));
     } else day.absences=day.staff.map(p=>({id:p.id,staff:p.id,periods:'2-3'}));
   }
+  const viewer=incoming ? {email:'peer@gsps.edu.sg',role:'user'} : admin;
+  if (incoming) {
+    day.staff.push({...day.staff[0],id:'peer',name:'Peer'});
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)','peer',
+      JSON.stringify({directoryName:'Peer',email:viewer.email}));
+  }
   const days={[first]:day,[second]:{...day,date:second}};
   const absenceCalendar=batch ? [] : [first,second].map(date=>({id:crypto.randomUUID(),date,periods:[2,3],
     email:'teacher@gsps.edu.sg',by:admin.email,at:'2098-01-01T00:00:00.000Z'}));
   writeRoster(sql,{days,absenceCalendar,runs:[],published:{},onDuty:{},archive:[],visibility:{}});
+  if (confirmed || incoming) {
+    suite.run('roster','save',admin,{expectedActor:admin.email,revision:0,data:{confirmRelief:{
+      date:first,id:absenceCalendar[0].id,staffId:'teacher',periods:[2,3],confirmed:true}}});
+    if (incoming) {
+      const teacher={role:'user',email:'teacher@gsps.edu.sg'};
+      const block=suite.run('roster','state',teacher).exchange[first].blocks[0];
+      suite.run('roster','save',teacher,{expectedActor:teacher.email,revision:1,data:{lessonAction:{
+        date:first,id:block.id,action:'ask',recipientId:'peer'}}});
+    }
+  }
   const traffic=[],errors=[];
   const firstReport=batch ? Promise.withResolvers() : null;
-  await page.addInitScript(()=>{ delete window.WebSocket; });
+  await page.addInitScript(enabled=>{
+    if (enabled) window.WebSocket=class {
+      constructor(){ this.readyState=1; window.rosterSocket=this; }
+    };
+    else delete window.WebSocket;
+  },socket);
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
     const {pathname,origin:host}=new URL(route.request().url());
     if (host!==origin) return route.abort();
-    if (pathname==='/v2/api/session') return route.fulfill({json:{...admin,enabled:true}});
+    if (pathname==='/v2/api/session') return route.fulfill({json:{...viewer,enabled:true}});
     if (pathname.startsWith('/v2/roster/api/')) {
       const action=pathname.split('/').at(-1);
       if(action==='whatsapp') return route.fulfill({json:{pending:[]}});
       const body=route.request().postDataJSON();
       traffic.push({action,body});
+      if (dropDecisionCheck && action==='decision-check') {
+        dropDecisionCheck=false;
+        return route.abort();
+      }
       if (dropCheck && action==='state' && traffic.some(r=>r.action==='save')) {
         dropCheck=false;
         return route.abort();
       }
       db.exec('BEGIN');
       try {
-        const result=suite.run('roster',action,admin,body);
+        const result=suite.run('roster',action,viewer,body);
         db.exec('COMMIT');
+        if (dropDecision && action==='save' && body.operationId) return route.abort();
         if (dropPublication && action==='save' && body.data?.archive?.length) return route.abort();
         if (firstReport && action==='report') await firstReport.promise;
         return route.fulfill({json:result});
@@ -73,12 +100,15 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false,
     }
     const name=pathname.split('/').at(-1)||'roster.html';
     if(!/^[a-z0-9.-]+$/.test(name)) return route.abort();
-    const body=await readFile(new URL('../public/'+name,import.meta.url));
+    const path=name==='exceljs.min.js' ? '../node_modules/exceljs/dist/exceljs.min.js' : '../public/'+name;
+    const body=await readFile(new URL(path,import.meta.url));
     return route.fulfill({body,contentType:name.endsWith('.html')?'text/html':
       name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'image/png'});
   });
   return {traffic,errors,read:()=>readRoster(sql),releaseReport:firstReport?.resolve,
-    close(){firstReport?.resolve();db.close();}};
+    close(){firstReport?.resolve();db.close();},
+    reports:absenceCalendar=>writeRoster(sql,{...readRoster(sql),absenceCalendar}),
+    report:(user,body)=>suite.run('roster','report',user,{expectedActor:user.email,expectedRole:user.role,requestId:crypto.randomUUID(),...body})};
 }
 
 test('Dated Absences deep link confirms from one date, then loads the full editor before a date range',async({page})=>{
@@ -308,7 +338,7 @@ test('two teachers can review a shared class with separate instructions and a si
     expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(1);
     expect(f.traffic.filter(r=>r.action==='arrangements').every(r=>r.body.batch?.length===2)).toBe(true);
     await page.goto(opener+'#absencesByDate');
-    await page.locator('summary[aria-label="Actions for '+first+' teacher@gsps.edu.sg"]').click();
+    await page.locator('summary[aria-label="Actions for '+first+' teacher@gsps.edu.sg · P2, P3"]').click();
     await click('Edit own arrangements');
     const matrix=page.getByRole('dialog',{name:'Arrange relief with colleagues'});
     await expect(matrix).toContainText('P3 already has a proposal');
@@ -332,4 +362,240 @@ test('two teachers can review a shared class with separate instructions and a si
     expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(2);
     expect(f.errors).toEqual([]);
   } finally {f.close();}
+});
+
+const managedRow=(date,email,periods=[2])=>({id:crypto.randomUUID(),date,email,periods,by:admin.email,
+  generalNote:'Private follow up',at:'2099-01-01T06:12:00Z'});
+const manageClick=(scope,name)=>scope.getByRole('button',{name,exact:true}).click();
+async function managedExport(page,choice,count) {
+  await manageClick(page,'Download Excel');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Export Visible includes all matching pages.');
+  const file=page.waitForEvent('download');
+  await manageClick(dialog,choice);
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await file).path());
+  const rows=book.worksheets[0].getSheetValues().filter(Boolean);
+  expect(rows).toHaveLength(count+1);
+  expect(JSON.stringify(rows)).not.toMatch(/Private follow up|lesson text|revision|editor/i);
+  return rows;
+}
+
+test('school date range keeps page, search and order across a period edit and relief confirmation, then offers a date move',async({page})=>{
+  const f=await harness(page);
+  try {
+    f.reports([...Array.from({length:50},(_,i)=>managedRow(first,'group'+i+'@gsps.edu.sg')),
+      managedRow(second,'teacher@gsps.edu.sg',[2,3]),
+      {...managedRow(first,'other@gsps.edu.sg'),by:'other@gsps.edu.sg'}]);
+    await page.goto(opener+'#absencesByDate');
+    const end=page.getByLabel('End date',{exact:true});
+    const search=page.locator('.ops-search input');
+    const dialog=page.getByRole('dialog');
+    await end.fill(second);
+    await manageClick(page,'Apply dates');
+    await expect(page.getByText(/Matching reports · 52 of 52/)).toBeVisible();
+    await search.fill('admin');
+    await manageClick(page,'Absentee');
+    await expect(page.getByText(/Matching reports · 51 of 52/)).toBeVisible();
+    await manageClick(page,'Select all matching entries');
+    await manageClick(page,'Next');
+    const menu=page.locator('summary[aria-label^="Actions for '+second+' teacher@"]');
+    const retained=async()=>{
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByLabel('Start date',{exact:true})).toHaveValue(first);
+      await expect(end).toHaveValue(second);
+      await expect(search).toHaveValue('admin');
+      await expect(page.locator('.ops-pagination')).toContainText('2 / 2');
+      await expect(page.locator('th[aria-sort="ascending"]')).toContainText('Absentee');
+      await expect(page.locator('.ops-selection-bar')).toContainText('0 selected');
+      await expect(page.locator('tbody tr')).toHaveCount(1);
+    };
+    await menu.click();
+    await manageClick(page,'Edit');
+    await dialog.locator('[data-period="4"]').click();
+    await manageClick(dialog,'Save absence');
+    await retained();
+    await expect(menu).toHaveAttribute('aria-label','Actions for '+second+' teacher@gsps.edu.sg · P2, P3, P4');
+    const selected=await managedExport(page,'Export Visible',51);
+    expect(selected.at(-1)).toContain('P2, P3, P4');
+    expect(JSON.stringify(selected)).not.toContain('other@');
+    expect(JSON.stringify(await managedExport(page,'Export All',52))).toContain('other@');
+    await page.getByRole('checkbox',{name:'Select '+second+' teacher@gsps.edu.sg · P2, P3, P4'}).check();
+    await menu.click();
+    await manageClick(page,'Review timetable relief');
+    await manageClick(dialog,'Confirm relief periods');
+    await retained();
+    expect(f.read().days[second].absences).toHaveLength(1);
+    await menu.click();
+    await manageClick(page,'Edit');
+    const target='2099-01-07';
+    await dialog.getByLabel('Absence date').fill(target);
+    page.once('dialog',prompt=>prompt.accept());
+    await manageClick(dialog,'Save absence');
+    await expect(dialog).toHaveCount(0);
+    await expect(end).toHaveValue(second);
+    await expect(search).toHaveValue('admin');
+    await expect(page.locator('.ops-pagination')).toContainText('1 / 1');
+    await manageClick(page,'Open '+target);
+    await expect(end).toHaveValue(target);
+    await expect(page.locator('tbody')).toContainText('teacher@gsps.edu.sg');
+    expect(f.read().days[second].absences).toHaveLength(1);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('Mine preserves column filters on another date and refuses a changed selection without deleting any report',async({page})=>{
+  const f=await harness(page);
+  try {
+    const rows=Array.from({length:15},(_,i)=>managedRow('2099-01-'+String(6+i).padStart(2,'0'),admin.email));
+    const clockDate='2099-01-07';
+    for (const [i,start,end] of [[1,'08:00','09:00'],[2,'09:00','10:00']]) {
+      delete rows[i].periods;
+      Object.assign(rows[i],{date:clockDate,start,end});
+    }
+    rows.push(managedRow(second,admin.email,[4]),{...managedRow(first,admin.email),by:'another@gsps.edu.sg'});
+    f.reports(rows);
+    await page.goto(opener+'#myAbsences');
+    const filter=page.getByLabel('Filter Reported by',{exact:true});
+    await filter.fill('admin');
+    await expect(page.getByText(/Matching reports · 16 of 17/)).toBeVisible();
+    for (const [date,key] of [[second,'P2'],[second,'P4'],[clockDate,'08:00 to 09:00'],[clockDate,'09:00 to 10:00']]) {
+      const label=date+' '+admin.email+' · '+key;
+      await expect(page.getByRole('checkbox',{name:'Select '+label,exact:true})).toHaveCount(1);
+      await expect(page.locator('summary[aria-label="Actions for '+label+'"]')).toHaveCount(1);
+    }
+    await manageClick(page,'Select all matching entries');
+    await manageClick(page,'Next');
+    await page.locator('summary[aria-label^="Actions for 2099-01-20"]').click();
+    await manageClick(page,'Edit');
+    const dialog=page.getByRole('dialog');
+    await dialog.locator('[data-period="5"]').click();
+    await manageClick(dialog,'Save absence');
+    await expect(dialog).toHaveCount(0);
+    await expect(filter).toHaveValue('admin');
+    await expect(page.locator('.ops-pagination')).toContainText('2 / 2');
+    await expect(page.locator('.ops-selection-bar')).toContainText('0 selected');
+    expect(new URL(page.url()).searchParams.get('date')).toBe(first);
+    await managedExport(page,'Export Visible',16);
+    await manageClick(page,'Select all matching entries');
+    await manageClick(page,'Delete selected');
+    await expect(dialog.getByRole('listitem')).toHaveCount(16);
+    const before=f.read().absenceCalendar[0];
+    f.report(admin,{before,revision:1,absenceEntry:{id:before.id,generalNote:'Late update'}});
+    await manageClick(dialog,'Delete selected');
+    await expect(dialog.getByRole('alert')).toContainText('Nothing was deleted.');
+    expect(f.read().absenceCalendar).toHaveLength(17);
+    await manageClick(dialog,'Cancel');
+    await page.reload();
+    await filter.fill('admin');
+    await manageClick(page,'Select all matching entries');
+    await manageClick(page,'Delete selected');
+    await manageClick(dialog,'Delete selected');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(/Matching reports · 0 of 1/)).toBeVisible();
+    await expect(page.locator('.ops-selection-bar')).toContainText('0 selected');
+    expect(f.read().absenceCalendar).toEqual([rows.at(-1)]);
+    expect(f.errors).toHaveLength(1);
+  } finally { f.close(); }
+});
+
+test('View reads current instruction evidence privately through the scoped route',async({page})=>{
+  const f=await harness(page);
+  try {
+    f.reports([]);
+    const teacher={email:'teacher@gsps.edu.sg',role:'user'};
+    f.report(teacher,{revision:0,absenceEntry:{alias:teacher.email,date:first,periods:[2,3],plan:[{
+      date:first,email:teacher.email,period:2,lessonId:'one',text:'Private lesson text'}]}});
+    await page.goto(opener+'#absencesByDate');
+    await page.locator('summary[aria-label^="Actions for"]').click();
+    await manageClick(page,'View');
+    const dialog=page.getByRole('dialog');
+    await manageClick(dialog,'Check instruction editors');
+    await expect(dialog).toContainText('Latest · Original reporter · revision 1');
+    expect(f.traffic.at(-1)).toEqual({action:'report-instructions',body:{
+      id:f.read().absenceCalendar[0].id,email:teacher.email,date:first,revision:1,
+      expectedActor:admin.email,expectedRole:admin.role}});
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+for (const choice of ['Accept','Decline']) test('lost decision · '+choice+' checks the original incoming request without resending',async({page})=>{
+  const f=await harness(page,{incoming:true,dropDecision:true,dropDecisionCheck:true});
+  try {
+    const id=f.read().exchange.requests[0].id;
+    await page.goto(opener+'&peerRequest='+id+'#myReliefDuties');
+    await expect(page.locator('tr:focus')).toContainText('Example');
+    await page.getByRole('button',{name:choice,exact:true}).click();
+    if (choice==='Decline') await page.getByLabel('Reason for declining').fill('Private synthetic reason');
+    await page.getByRole('dialog').getByRole('button',{name:choice,exact:true}).click();
+    const check=page.getByRole('dialog',{name:'Check original save'});
+    await expect(check).toBeVisible();
+    await check.getByRole('button',{name:'Check original save'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText(choice==='Accept'?'Earlier acceptance saved':'Earlier decline saved');
+    await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
+    expect(f.traffic.filter(r=>r.action==='save')).toHaveLength(1);
+    const checks=f.traffic.filter(r=>r.action==='decision-check');
+    expect(checks).toHaveLength(2);
+    expect(checks[0].body).toEqual(checks[1].body);
+    expect(JSON.stringify(checks)).not.toContain('Private synthetic reason');
+    expect(f.read().days[first].assignments).toHaveLength(choice==='Accept'?2:0);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('lost decision · dated relief confirmation checks just the authorised date',async({page})=>{
+  const f=await harness(page,{dropDecision:true});
+  try {
+    await page.goto(opener+'#absencesByDate');
+    await page.locator('summary[aria-label^="Actions for"]').first().click();
+    await page.getByRole('button',{name:'Review timetable relief'}).click();
+    await page.getByRole('button',{name:'Confirm relief periods'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText('Earlier relief confirmation saved');
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save','decision-check','review']);
+    expect(f.traffic.at(-1).body.reviewDate).toBe(first);
+    expect(f.read().days[first].absences).toHaveLength(1);
+    expect(f.read().days[second].absences).toHaveLength(0);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('lost decision · releasing cover keeps the report and verifies one save',async({page})=>{
+  const f=await harness(page,{confirmed:true,dropDecision:true,dropCheck:true});
+  try {
+    await page.goto(opener+'#myAbsences');
+    await page.getByText('Manage timetable absences',{exact:true}).click();
+    await page.getByRole('button',{name:'Shorten or cancel'}).click();
+    await page.getByRole('button',{name:'All remaining periods'}).click();
+    await page.getByRole('button',{name:'Confirm release'}).click();
+    await page.getByRole('button',{name:'Check original save'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText('Earlier release saved');
+    expect(f.traffic.filter(r=>r.action==='save')).toHaveLength(1);
+    expect(f.traffic.filter(r=>r.action==='decision-check')).toHaveLength(2);
+    expect(f.read().days[first].absences).toHaveLength(0);
+    expect(f.read().absenceCalendar).toHaveLength(2);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('lost decision prevention · a second tab conflict retires the incoming button without a full reload',async({page})=>{
+  const f=await harness(page,{incoming:true,socket:true});
+  try {
+    const id=f.read().exchange.requests[0].id, link=opener+'&peerRequest='+id+'#myReliefDuties';
+    await page.goto(link);
+    await expect(page.getByRole('button',{name:'Accept',exact:true})).toBeVisible();
+    const peer={role:'user',email:'peer@gsps.edu.sg'};
+    const {revision}=f.report(peer,{revision:2,absenceEntry:{date:first,alias:peer.email,periods:[2]}});
+    await page.evaluate(revision=>window.rosterSocket.onmessage({data:JSON.stringify({type:'roster',revision})}),revision);
+    await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
+    await expect(page.locator('tbody')).toContainText('expired');
+    expect(f.traffic.map(r=>r.action)).toEqual(['state','updates']);
+    await page.goto(link);
+    await page.reload();
+    await expect(page.getByText(/This request is unavailable/)).toBeVisible();
+    await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
 });

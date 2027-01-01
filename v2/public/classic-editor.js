@@ -1,5 +1,6 @@
 import {toClassic,fromClassic,importClassic} from './classic-plan.js';
 import {classicAbsences} from './classic-absences.js';
+import {classicWorkload} from './classic-workload.js';
 import {classicComparison} from './classic-comparison.js';
 import {reviewCover} from './stapler-review.js';
 import {modal} from './ui.js';
@@ -41,13 +42,19 @@ export function editor(options) {
     const plan=draft ? importClassic(state,model,draft.lessons,draft.classImport) : toClassic(state,model);
     snapshot=state.currentAbsences;
     unconverted='';
-    return {plan,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
+    return {plan,preview:!!options.preview,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
       canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
       staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
       published:state.appliedVersion ? {revision:state.appliedVersion} : null,
       ...classicAbsences(state,plan)};
   }
-  let preview;
+  let preview,workload;
+  function checkWorkload(plan) {
+    const state=ready();
+    if(workload?.plan!==plan || workload.week!==state.weeklyLoad || workload.canApply!==state.canApply)
+      workload={plan,week:state.weeklyLoad,canApply:state.canApply,result:classicWorkload(state,plan,model)};
+    return workload.result;
+  }
   function checkEdit(plan) {
     preview={plan,edit:fromClassic(plan,ready(),model)};
   }
@@ -90,9 +97,9 @@ export function editor(options) {
     ui=frame.contentWindow.RosterStaplerUI;
     model=frame.contentWindow.GSISRosterStapler;
     if(!ui || !model) throw Error('STAPLER did not load. Refresh before retrying.');
-    files=classicFiles({data,model,canMapTeachers:options.admin});
+    files=classicFiles({data,model,canMapTeachers:options.admin,week:options.week});
     const container=doc.querySelector('main');
-    ui.render({container,files,checkEdit,draft,leave,status:()=>{},
+    ui.render({container,files,checkWorkload,checkEdit,draft,leave,status:()=>{},
       relief(plan,replace) {
         const state=ready();
         const {lessons,setup}=fromClassic(plan,state,model);
@@ -127,5 +134,6 @@ export function editor(options) {
     },present());
     frame.focus();
   }
-  return {render,close,canLeave,block:message=>ui?.blockAccess(message)};
+  return {render,close,canLeave,refreshWorkload:()=>ui?.refreshWorkload(),
+    warn:message=>ui?.recoveryWarning(message),block:message=>ui?.blockAccess(message)};
 }

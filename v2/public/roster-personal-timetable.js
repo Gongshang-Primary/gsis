@@ -1,15 +1,16 @@
+import { currentCancellations } from './roster-cancellations.js';
 import { today } from './suite-calendar-ui.js';
 import { personalDay } from './roster-personal-day.js';
 import { button, el } from './ui.js';
 import { installTableScroll } from './table.js';
 
-const dateLabel = date => {
+export const dateLabel = date => {
   const day = new Date(date+'T12:00:00Z');
   return day.toLocaleDateString('en-GB',{dateStyle:'medium',timeZone:'UTC'}) +
     ' ('+day.toLocaleDateString('en-GB',{weekday:'short',timeZone:'UTC'})+')';
 };
 const currentRelease = (ctx,date) =>
-  ctx.waDuties?.[date]?.publication || ctx.waCancellations?.[date]?.publication;
+  ctx.waDuties?.[date]?.publication || currentCancellations(ctx,date)?.publication;
 
 // The two rows share one set of period columns, as in Classic renderDaily.
 // Do not present an unknown baseline as a change to a free period.

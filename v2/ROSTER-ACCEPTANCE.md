@@ -281,3 +281,15 @@ Candidate built from [the legacy workspace](../roster-update/public/roster-stapl
 Local evidence includes 1,759 service checks on an integration snapshot, the Roster and Google session scripts, 14 Chromium cases and two further browser checks including revoked access. One later test exposed ambiguity in historical custom class names with a slash. The correction passed 109 focused service checks. A school scale browser case verified 100 teachers, 40 classes, 480 lessons, five recess cohorts, aligned scrolling and undo. None of this establishes deployment or production acceptance.
 
 Rollback should remove the editor entry and daily projection together with their build integration while preserving stored plans and links. Retain support for explicit class changes when recovering pending encrypted drafts. Never roll back the school database to undo a screen change.
+
+## SRC 280 and 281 · Original planner corrections and daily duties
+
+The original editor exposed two defects in additional synthetic review. Applying a Class POV period change also edited a standalone group and a classless briefing. Save, Confirm and Refresh left row inputs and period arrows disabled. Hold the first editor candidate even if its existing checks pass.
+
+1. [Dated plan browser cases](tests/roster-stapler.spec.js) use a synthetic SQLite service. Verify preview makes a read on opening and another on refresh, with no recovery request, acquisition or write. Verify the editor and preview both stop on a stale clock. Check a blank plan, keyboard focus, storage failure, retained comparison, both grids after saving and the administrator week workbook.
+2. [Period scope](tests/roster-classic-bulk.spec.js) checks the preview count, search scope and saved excluded lessons. [Classic transfer](tests/classic-plan.test.mjs) checks a split lesson transferred between teachers and periods, with no invented link for an ambiguous older fragment. [Comparison](tests/classic-comparison.test.mjs) distinguishes verified literal class names from separate memberships. A renamed class with no matching row may be listed under Cell differences only.
+3. [Weekly load](tests/stapler-workload.spec.js) recalculates on Pit moves and removes unsupported figures after access changes. [Week file checks](tests/classic-files.test.mjs) include a changed draft during workbook generation.
+4. [Personal duties](tests/roster-personal-duties.spec.js) compares the five columns with the original renderer. [Cancellation checks](tests/roster-cancellations.test.mjs) require recorded visible publication history and verified personal links. No historical instructions are inferred from a newer report.
+5. [Absence review](tests/roster-review.spec.js) and [report continuity](tests/roster-report-continuity.spec.js) check saved outcomes, retries, editor evidence and retained filters. [Venue checks](tests/venues-board.spec.js) cover the narrow phone toolbar, recurring dates, conflicts and cancellations.
+
+These fixtures do not establish authenticated acceptance, delivery or historical coverage. Keep Dot request 381A open. Legacy Roster remains official.

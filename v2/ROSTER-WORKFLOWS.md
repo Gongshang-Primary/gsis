@@ -100,3 +100,18 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 3. Choose whole cohort or individual recess movement. Review displaced cards in the Pit. Check any planning notes for breaks and suspensions that have no matching Classic representation. Use Plan management for those records. Plan guests do not create Contacts. An officer links staff before Apply. Recheck any change to a linked replacement, original or displaced lesson through Review existing relief.
 4. Use **Save to online** to validate the draft and check the saved revision. Choose **Confirm** separately. Only the duty team can Apply in Plan management. Publication remains a separate decision. Refresh after an uncertain write and check history before taking another action. Recovery JSON covers one date only. Plan staff and times are checked before import. Excel includes the teacher and class projections and leaves private reasons out.
 5. In **My Relief Duties**, compare the two timetable rows under the same period headings. Today follows Singapore time even when another duty date is selected. The upper row includes the released day, absences and relief. The lower row uses the corresponding frozen baseline. Check the status for an unknown baseline, an unavailable publication or reference hours. An empty cell alone does not establish availability.
+
+## Reviewing an original STAPLER plan
+
+1. From Shared STAPLER, select **Preview STAPLER** on a saved date. Inspect both grids, the Card Pit, filters, period headings, starting day differences and any permitted absence markers. Refresh online records and close the preview. Preview excludes unsaved cards and takes no editing lock.
+2. For a synthetic editing date, choose **Open STAPLER**. Check the date and lock. A changed school clock requires a fresh review. Move a card by keyboard, click or drag. Compare its original period, undo, redo, leave for Plan management and reopen the local draft.
+3. Apply a change to a period. Class POV includes cards with a class. Teacher POV also includes classless lessons and standalone groups. Search does not limit the operation. Check the scope and select **Preview changes** before applying. Inspect the new and unchanged counts.
+4. Check workload notes after editing and undoing. If week evidence or access is missing, no total can establish eligibility. A manager can suspend a dated teacher even when the starting timetable is blank. Review the mat, reason and Pit before saving.
+5. Export Excel for the day. For a verified week an administrator can also use **Export week Excel**. Inspect the selected day against the current draft and the other days against the matching imported week. A workbook does not save or confirm a plan.
+6. Save, refresh and confirm a test revision. Try the row and period controls after each step. Check for a recovery warning in the planner before closing a draft. Confirmation and operational Apply are separate actions.
+
+## Personal and absence records
+
+1. Check My Relief Duties using Singapore today while a different work date is selected. Compare the published row and usual baseline under the same times. Review Today, Upcoming and Past duties by period, class or group, venue, source and instructions.
+2. A cancellation removes the affected duty from current assignments. Check its date and earlier acknowledgement separately. An unverified publication, broken account link or missing time must not produce a positive receipt.
+3. On a synthetic absence with several teachers, review each outcome. Check the original reporter and the latest verified editor for each instruction. A lost reply requires checking its saved result before any retry. Keep confirmed rows out of Retry unresolved.

@@ -1,3 +1,4 @@
+import { affectedPeers, peerUpdates, changedPeers } from './roster-peer-refresh.mjs';
 import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
 import {validReportNote,editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
 import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
@@ -18,9 +19,9 @@ export function reportsOnly(sql,base,revision) {
   return row.n===revision-base;
 }
 
-export function reportChanges(sql,user,revision) {
+export function reportChanges(sql,user,revision,scope={}) {
   const data=reportIndex(sql,user).data;
-  return {user,revision,reportRows:view(data,user).absenceCalendar || []};
+  return {user,revision,reportRows:view(data,user).absenceCalendar || [],...changedPeers(sql,data,user,scope.revision,revision,scope)};
 }
 
 // Suite checks the live role, session and actor before entering this synchronous
@@ -30,6 +31,7 @@ export function reportAbsence(sql, user, body, revision) {
   if (!uuid(requestId) || !input || typeof input !== 'object' ||
       !Number.isSafeInteger(base) || base < 0 || base > revision)
     throw new Problem('Reload your absence form.', 409);
+  const scope=body.brief ? {brief:true,reviewDate:body.reportReviewDate} : {};
   const index = reportIndex(sql,user);
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
@@ -45,7 +47,7 @@ export function reportAbsence(sql, user, body, revision) {
     const current=new Map(rows.map(row=>[row.id,row]));
     if (saved.expected?.some(row=>JSON.stringify(current.get(row.id))!==JSON.stringify(row)))
       throw new Problem('The earlier save succeeded, but a report has since changed or been cancelled. Refresh to review.',409);
-    return { revision, applied: prior.revision, rows };
+    return { revision, applied: prior.revision, rows, ...peerUpdates(sql,previous,user,saved.peerDates,scope) };
   }
   // Independent requests can share a base revision. An edit must still match
   // the exact authorised record that the user reviewed, including its date.
@@ -82,7 +84,10 @@ export function reportAbsence(sql, user, body, revision) {
     : data.absenceCalendar.slice(priorCount);
   // Replay already committed receipts above. Reject a new oversized batch
   // before writing report rows, private links, history or notifications.
-  const receipt=reportReceipt(payload,expected);
+  const changed=[...expected,...(Array.isArray(before) ? before : before ? [before] : [])];
+  const audience=new Set([user.email]);
+  const peerDates=affectedPeers(sql,data,changed,audience);
+  const receipt=reportReceipt(payload,expected,peerDates);
   if (receipt===null) throw new Problem(reportSizeWarning(input),413);
   // Earlier clients can send a lesson ID without its complete details.
   // The verified row can grow past the request limit, trapping a report
@@ -90,7 +95,7 @@ export function reportAbsence(sql, user, body, revision) {
   for (const row of expected) {
     if (!row.plan?.length) continue;
     const cancel=reportPayload({revision:Number.MAX_SAFE_INTEGER,absenceEntry:{id:row.id,cancel:true},before:row});
-    if (cancel===null || reportReceipt(cancel,[])===null)
+    if (cancel===null || reportReceipt(cancel,[],[row.date])===null)
       throw new Problem('Report too large. Nothing was saved for any teacher or date. Your entries remain in this form. '+
         'Shorten lesson instructions so this report can still be cancelled later.',413);
   }
@@ -107,12 +112,14 @@ export function reportAbsence(sql, user, body, revision) {
   sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',user.email,requestId,
     receipt,revision+1);
   recordInstructionVersions(sql,before,expected,revision+1,user.email);
-  const audience=new Set([user.email]);
-  for (const row of [...expected,...(Array.isArray(before) ? before : before ? [before] : [])]) {
+  for (const row of changed) {
     audience.add(row.email);
     for (const email of data.onDuty?.[row.date] || []) audience.add(email);
   }
-  return { revision: revision+1, applied: revision+1, rows: visibleRows(data), [reportAudience]:audience };
+  if (data.exchange?.requests?.length || data.exchange?.proposals?.length)
+    sql.exec('CREATE INDEX IF NOT EXISTS roster_receipt_revisions ON roster_report_receipts(revision)');
+  return { revision: revision+1, applied: revision+1, rows: visibleRows(data), [reportAudience]:audience,
+    ...peerUpdates(sql,data,user,peerDates,scope) };
 }
 
 // Only return evidence of the signed in actor's own writes. The report can

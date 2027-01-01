@@ -321,7 +321,7 @@ test('Only the recipient may agree. Each period becomes peer cover. Instructions
   assert.throws(() => act('c', 'accept', { id: req.id }));
   const messages = await send();
   assert.equal(messages.length, 1);
-  assert.match(JSON.stringify(messages), /Requests/);
+  assert.ok(JSON.stringify(messages).includes('date='+date+'&peerRequest='+req.id+'#myReliefDuties'));
   act('b', 'accept', { id: req.id });
   assert.throws(() => act('b', 'accept', { id: req.id }));
   const data = readRoster(sql),

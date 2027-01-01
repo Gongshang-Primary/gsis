@@ -1,3 +1,4 @@
+import { applyPeerUpdates } from './roster-live.js';
 import { selectedHours } from './roster-report-hours.js';
 import {reportPayload,reportReceipt,reportSizeWarning} from './roster-report-size.js';
 
@@ -47,6 +48,7 @@ export function reporter(ctx, api) {
       request = structuredClone({
         requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: email,
         expectedRole: role,
+        ...(ctx.brief && {brief:true,reportReviewDate:ctx.data.reviewDate}),
         ...(absenceEntry.periods && ctx.periodStarts &&
           {reviewedHours:selectedHours(absenceEntry.periods,ctx.periodStarts)}),
         absenceEntry, before: absenceEntry.ids
@@ -77,9 +79,12 @@ export function reporter(ctx, api) {
       if (result.revision >= Math.max(latest,ctx.revision)) {
         latest = result.revision;
         ctx.data.absenceCalendar = result.rows;
-        // Never promote a stale full-document draft over a concurrent planner edit.
-        if (result.revision === ctx.revision + 1 && result.applied === result.revision)
+        // Only a consecutive receipt can update the current timetable. Other
+        // gaps still need the live revision check before projecting peer duties.
+        if (result.revision === ctx.revision + 1 && result.applied === result.revision) {
+          applyPeerUpdates(ctx,result.peerUpdates);
           ctx.revision = result.revision;
+        }
       }
       if (result.warning) ctx.rosterWarning=result.warning;
       ctx.status('Saved · receipt ' + result.applied);
@@ -90,7 +95,9 @@ export function reporter(ctx, api) {
         pending.delete(signature);
         clearReceipt(request.requestId);
       }
-      ctx.status(uncertainReport(e) ? 'Delivery uncertain. Retry the same report to check its receipt.' : e.message);
+      ctx.status(uncertainReport(e)
+        ? 'Save unconfirmed. Retry the same '+(absenceEntry.cancel ? 'cancellation' : 'report')+' to check its receipt.'
+        : e.message);
       throw e;
     }
   };

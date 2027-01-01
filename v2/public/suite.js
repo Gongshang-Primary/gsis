@@ -65,7 +65,7 @@ async function start() {
   const state = await api(brief ? 'start' : 'state'),
     { user } = state;
   watchSession(app, user);
-  let report, rebaseChoice, applyConfirmation, reviewInterruptedSave;
+  let report, rebaseChoice, applyConfirmation, reviewInterruptedSave, saveDecision;
   const unverifiedReleases=new Map();
   const ctx = {
     ...state,
@@ -87,7 +87,8 @@ async function start() {
         if (ctx.brief && !(reviewDate && Object.keys(data).length===1 &&
             (data.dutyPeriod || data.onDuty || (data.confirmRelief?.date===reviewDate && choice?.reviewed))))
           throw Error('Open the full timetable before saving changes.');
-        const submit = (revision,data) => api('save',{
+        const submit = (revision,data,operationId) => api('save',{
+          ...(operationId && {operationId}),
           expectedActor:user.email,revision,data,
           ...(roster && openingReason ? {openingReason} : {}),
           ...(roster ? {expectedRole:user.role,reviewDate} : {}),
@@ -114,6 +115,8 @@ async function start() {
               verified.warning='The earlier publication was verified. This new release was not submitted. Review the updated day and WhatsApp status before publishing again.';
             return verified;
           }
+          if (roster && (draft.lessonAction || draft.confirmRelief || draft.releaseAbsence))
+            return saveDecision(draft,revision,reviewDate,id=>submit(revision,draft,id));
           try { return await submit(revision,draft); }
           catch (error) {
             if (!roster || ctx.brief || !(publication || choice?.id) || data.confirmRelief ||
@@ -159,6 +162,8 @@ async function start() {
         if (app === 'roster') {
           ctx.rosterWarning = saved.warning || '';
           ctx.waDuties = saved.waDuties;
+          ctx.waCancellations = saved.waCancellations;
+          ctx.issuedByDate = saved.issuedByDate;
           ctx.exchange = saved.exchange;
           ctx.timetableAbsences = saved.timetableAbsences;
           ctx.rosterInbox = saved.rosterInbox;
@@ -181,7 +186,7 @@ async function start() {
         ctx.revision = saved.revision;
         status(saved.recovered ? saved.warning : 'Saved');
         if (roster && saved.openingReceipt) return {openingReceipt:saved.openingReceipt,warning:saved.warning};
-        if (saved.recovered) return {recovered:true};
+        if (saved.recovered) return {recovered:true,warning:saved.warning};
       } catch (e) {
         status(e.message);
         throw e;
@@ -204,7 +209,12 @@ async function start() {
     },
     redraw: () => draw(true),
   };
-  account.textContent = roster ? user.email : user.email ? user.email + ' · Sign out' : 'Staff sign in';
+  if (roster || !user.email) account.textContent = roster ? user.email : 'Staff sign in';
+  else {
+    const identity = el('span', user.email, 'account-name');
+    identity.title = user.email;
+    account.replaceChildren(identity, el('span', ' · Sign out'));
+  }
   if (!user.email) account.onclick = () => location.assign('./signin');
   const mod = await import(
     './suite-' + (['lord', 'overlord', 'starlord'].includes(app) ? 'equipment' : app) + '.js'
@@ -276,7 +286,8 @@ async function start() {
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
-    ctx.reportReceipts = pending => api('report-receipts',{expectedActor:user.email,pending});
+    ctx.reportReceipts = pending => api('report-receipts',{expectedActor:user.email,expectedRole:user.role,pending});
+    ctx.reportInstructions = values => api('report-instructions',{...values,expectedActor:user.email,expectedRole:user.role});
     if (review) {
       const requested = new URLSearchParams(location.search).get('date');
       const valid = /^20\d\d-\d\d-\d\d$/.test(requested) && Number.isFinite(Date.parse(requested)) &&
@@ -284,6 +295,8 @@ async function start() {
       const date = valid ? requested : new Date(Date.now()+28800000).toISOString().slice(0,10);
       if (!(await ctx.openRoster(date))) return;
     }
+    const { decisionSaver } = await import('./roster-decision.js');
+    saveDecision=decisionSaver(api,user);
     const live = await import('./roster-live.js');
     rebaseChoice = live.rebaseChoice;
     reviewInterruptedSave = live.reviewInterruptedSave;

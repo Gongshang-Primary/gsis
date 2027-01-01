@@ -1,9 +1,61 @@
 import {planTiming} from './stapler-times.js';
 import {periods} from './roster-periods.js';
-import {legacyClassKey,membership,plannerClassNames} from './roster-membership.js';
+import {classNames,legacyClassKey,membership,plannerClassNames} from './roster-membership.js';
+import {validClasses} from './stapler-classes.js';
+import {fromClassic} from './classic-plan.js';
 
 function unavailable(issue) {
   return {comparisonAvailable:false,comparisonTiles:[],comparisonDifferences:[],comparisonIssues:[issue]};
+}
+
+const classId=name=>'form:'+legacyClassKey(name);
+
+// Classic splits display names at / and ;. Only for affected plans, give
+// its comparison a detached catalogue of unambiguous names. Keep the real
+// IDs for grid placement. Never draw an old label on a renamed class row.
+function compareLabels(plan,day,model) {
+  model.validate(plan);
+  const aliases=new Map(), names=new Map(), retired=new Set();
+  const encode=name=>{
+    if (!aliases.has(name)) {
+      const token='C'+aliases.size;
+      aliases.set(name,token);
+      names.set(token,name);
+    }
+    return aliases.get(name);
+  };
+  const mask=c=>({...c,name:encode(c.name)});
+  const classes=plan.classes.map(mask);
+  for (const cell of new Set(day.teachers.flatMap(t=>t.cells))) {
+    if (!cell?.[1]) continue;
+    cell[1]=cell[1].split(', ').map(name=>{
+      if (!aliases.has(name)) {
+        const id='prior:'+aliases.size;
+        retired.add(id);
+        classes.push({id,name:encode(name),adhoc:true});
+      }
+      return encode(name);
+    }).join(', ');
+  }
+  const baseline={...plan.baseline,classes:plan.baseline.classes.map(mask)};
+  const result=model.comparison({...plan,classes,baseline},day);
+  for (const {before,after} of result.differences) for (const cell of [before,after])
+    if (cell[1]) cell[1]=cell[1].split(', ').map(token=>names.get(token)).join(', ');
+  if (retired.size) {
+    result.tiles=result.tiles.filter(tile=>!tile.classIds.some(id=>retired.has(id)));
+    result.issues.push('Check renamed classes in Cell differences. Their original cards are hidden until you save the new names.');
+  }
+  // The Classic ghost filter otherwise treats one literal "Music/Theatre"
+  // and two separate memberships "Music, Theatre" as the same cell.
+  const slot=t=>JSON.stringify([t.teacherId,t.period]);
+  const current=new Map(plan.tiles.filter(t=>t.kind==='lesson' && t.location==='grid')
+    .map(t=>[slot(t),t.classIds]));
+  for (const tile of result.tiles) {
+    const ids=current.get(slot(tile));
+    if (ids && (ids.length!==tile.classIds.length || ids.some((id,i)=>tile.classIds[i]!==id)))
+      tile.changedMembership=true;
+  }
+  return result;
 }
 
 // Only version zero copied from this date is a starting timetable. A blank
@@ -31,6 +83,18 @@ export function classicComparison(data,plan,model) {
     const names=new Map(data.staff.map(p=>[p.id,p.name.trim()]));
     const teachers=new Map(plan.teachers.map(t=>[t.staffId,t.name]));
     const classes=new Map(plan.classes.map(c=>[c.id,c.name]));
+    if (data.initialClasses!==undefined && !validClasses(data.initialClasses,1000)) throw Error();
+    const registered=new Set((data.initialClasses || []).map(classId));
+    const renamed=plan.classes.filter(c=>c.id.startsWith('form:') && classId(c.name)!==c.id);
+    if (renamed.length) {
+      // Validate the very same manager operation and source class as Save.
+      const edits=fromClassic(plan,data,model).setup?.classChanges || [];
+      for (const c of renamed) {
+        const change=edits.find(e=>e.action==='rename' && classId(e.name)===c.id && e.next===c.name);
+        if (!change || !c.adhoc || !data.canApply) throw Error();
+        classes.set(c.id,change.name);
+      }
+    }
     const key=(id,p)=>JSON.stringify([id,p]);
     const tiles=new Map(plan.v2ComparisonTiles.map(t=>[key(t.teacherId,t.period),t]));
     if (names.size!==data.staff.length || tiles.size!==plan.v2ComparisonTiles.length) throw Error();
@@ -39,9 +103,14 @@ export function classicComparison(data,plan,model) {
     const rows=new Map();
     for (const lesson of data.startLessons) {
       if (lesson.recess || lesson.pit || lesson.suspended || lesson.mat) continue;
-      const labels=plannerClassNames(lesson).map(name=>'form:'+legacyClassKey(name));
-      if (labels.some(id=>!classes.has(id) || 'form:'+legacyClassKey(classes.get(id))!==id) ||
-          !lesson.teachers.length) throw Error();
+      const labels=classNames(lesson).flatMap(name=>{
+        if (!/[;/]/.test(name) || registered.has(classId(name))) return [classId(name)];
+        const members=plannerClassNames({className:name}).map(legacyClassKey);
+        // Older reads do not distinguish a retired literal from a list.
+        if (!data.initialClasses && members.some(n=>!/^[1-6][a-z]+$/.test(n))) throw Error();
+        return members.map(n=>'form:'+n);
+      });
+      if (labels.some(id=>!classes.has(id)) || !lesson.teachers.length) throw Error();
       const cell=[lesson.subject,labels.map(id=>classes.get(id)).join(', '),lesson.venue || '',membership(lesson)[1]];
       for (const id of lesson.teachers) {
         const name=names.get(id);
@@ -67,7 +136,8 @@ export function classicComparison(data,plan,model) {
     // Classic compares both interval boundaries, draws ghosts only where
     // both match and reports unmatched cells separately as additions/removals.
     const day={id:'start:'+data.date,date:data.date,...timing,teachers:[...rows.values()]};
-    const result=model.comparison(plan,day);
+    const special=renamed.length || plan.classes.some(c=>/[;/]/.test(c.name));
+    const result=special ? compareLabels(plan,day,model) : model.comparison(plan,day);
     return {comparisonAvailable:result.available,comparisonTiles:result.tiles,
       comparisonDifferences:result.differences,comparisonIssues:result.issues};
   } catch {

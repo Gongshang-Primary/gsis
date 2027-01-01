@@ -31,16 +31,42 @@ export function publishedTimes(sql, id) {
 
 function storedTimes(sql, id, sharedOnly) {
   if (!id) return;
-  const [log] = sql.exec(`SELECT CASE WHEN json_valid(detail) THEN
-      CASE WHEN json_type(detail,'$.periodTimes')='array' THEN json_extract(detail,'$.periodTimes') END
-    END AS times,
-    CASE WHEN json_valid(detail) THEN json_type(detail,'$.periodTimes') ELSE 'invalid' END AS kind
-    FROM roster_logs WHERE id=? AND (shared=1 OR ?=0)`, id, sharedOnly ? 1 : 0);
-  const times = readTimes(log?.times);
-  if (sharedOnly || !log?.kind) return times;
-  // Missing clocks on old releases are distinct from a damaged snapshot.
-  const starts = dutyStarts(times);
-  return times?.every((time,p) => time && time === schoolInterval(starts,p)) ? times : [];
+  return storedClocks(sql,[id],sharedOnly).get(id);
+}
+
+function storedClocks(sql, ids, sharedOnly) {
+  const result = new Map();
+  for (let offset=0; offset<ids.length; offset+=80) {
+    const batch = ids.slice(offset,offset+80);
+    for (const log of sql.exec(`SELECT id, CASE WHEN json_valid(detail) THEN
+        CASE WHEN json_type(detail,'$.periodTimes')='array' THEN json_extract(detail,'$.periodTimes') END
+      END AS times,
+      CASE WHEN json_valid(detail) THEN json_type(detail,'$.periodTimes') ELSE 'invalid' END AS kind
+      FROM roster_logs WHERE id IN (${batch.map(()=>'?').join(',')}) AND (shared=1 OR ?=0)`,...batch,sharedOnly ? 1 : 0)) {
+      const times = readTimes(log.times);
+      if (sharedOnly || !log.kind) result.set(log.id,times);
+      else {
+        // Missing clocks on old releases are distinct from a damaged snapshot.
+        const starts = dutyStarts(times);
+        const valid = times?.every((time,p) => time && time === schoolInterval(starts,p));
+        result.set(log.id,valid ? times : []);
+      }
+    }
+  }
+  return result;
+}
+
+// Daily relief review can span a date range. Never give an off duty viewer
+// a hidden clock or publish an archive identifier in the comparison.
+export function reviewClocks(sql, data, user, selected) {
+  const latest = new Map();
+  for (const {date,id} of data.archive || []) {
+    if ((selected && date!==selected) || !data.published?.[date]?.length) continue;
+    if (user.role==='admin' || (['power','user'].includes(user.role) && data.onDuty?.[date]?.includes(user.email)))
+      latest.set(date,id);
+  }
+  const clocks = storedClocks(sql,[...latest.values()],false);
+  return Object.fromEntries([...latest].map(([date,id])=>[date,clocks.get(id) ?? null]));
 }
 
 export const dutyStarts = (times, fallback) => times?.map(value => value.slice(0,5)) ?? fallback;
