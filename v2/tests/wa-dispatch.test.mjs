@@ -734,3 +734,35 @@ test('Repeated venue date reversals retain one pending update per booking, recip
     'venues:two:1:booked:'+reviewer,'venues:two:1:booked:staff']);
   assert.equal(sql.exec("SELECT count(*) AS n FROM wa_jobs WHERE status='cancelled' AND payload IS NULL")[0].n,8);
 });
+
+for (const source of ['baseline','suspended','reinstated','changed booking holder']) {
+  test('Automatic venue cancellation rechecks current holder and reason before WhatsApp: '+source,async t=>{
+    const {school,sql,call}=fixture(t);
+    const {venueTemplate}=await import('../server/wa-catalog.mjs');
+    school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+    await call(admin,'configure',{enabled:true});
+    sql.exec('UPDATE wa_settings SET catalog=? WHERE id=1',JSON.stringify([{...venueTemplate,status:'APPROVED'}]));
+    sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+    sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
+    const data={rooms:[{id:'lab',unit:'Lab'}],bookings:[{id:'one',room:'lab',kind:'Booking',status:'Confirmed',
+      date:publication().date,from:'09:00',to:'10:00',owner:viewer.email,purpose:'Private'}]};
+    changeNotices(sql,'venues',data,{},viewer.email,1);
+    const previous=structuredClone(data);
+    const b=data.bookings[0];
+    b.status='Cancelled';
+    b.timetableConflict=source==='suspended' ? 'suspended' : 'baseline';
+    changeNotices(sql,'venues',data,previous,admin.email,2);
+    if (source==='reinstated') b.status='Confirmed';
+    if (source==='changed booking holder') b.owner=admin.email;
+    sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
+    const rendered=[];
+    await dispatch(school,async (_,options)=>{
+      const {to,template}=JSON.parse(options.body);
+      assert.doesNotMatch(options.body,/Private/);
+      rendered.push([to,template.components.find(c=>c.type==='body').parameters[1].text]);
+      return ok();
+    });
+    assert.deepEqual(rendered,['baseline','suspended'].includes(source)
+      ? [['6580000000','cancelled because the '+source+' timetable requires the room']] : []);
+  });
+}

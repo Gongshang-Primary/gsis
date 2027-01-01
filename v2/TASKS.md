@@ -1,5 +1,17 @@
 # GSiS V2 task register
 
+## Roster and Venues owner decisions · 1 January 2027 SGT
+
+These decisions supersede the earlier room opening rules and the warning only behaviour recorded for PR 364. [Verification cases](RECOVERY-UAT.md#roster-and-venues-owner-decisions) use isolated data.
+
+| Source | Owner decision | Status |
+| --- | --- | --- |
+| 243 | Keep the current Roster official until the owner explicitly approves the switch to V2. | Pending verification. No switch authorised. |
+| 244 | Remove UAT18 from the room list and keep its cancelled booking in history. | Pending verification. Last known state was disabled. |
+| 245 | The owner will assign room owners in Venues. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until assigned. Ordinary rooms do not need owners. | Pending verification. No owners assigned by this task. |
+| 246 | Cancel confirmed bookings that have not ended when new baseline or applied suspended timetable clashes arise. Include shared spaces and buffers. Notify the booking holder by email and WhatsApp and explain the timetable change. | Pending verification. Cancellation and each delivery need separate evidence. |
+| 247 | WhatsApp and email carry notices only. Approve or decline on the signed in Venues website. | Pending verification. Opening a notice must leave the decision unchanged. |
+
 ## Roster baseline import · 1 January 2027 SGT
 
 | Source | Request | Acceptance |

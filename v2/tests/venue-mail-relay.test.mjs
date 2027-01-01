@@ -64,3 +64,13 @@ test('Isolated script rejects invalid recipients and stale claims and never retr
   assert.equal(sent.length,1);
   assert.deepEqual(acks,['uncertain','uncertain']);
 });
+
+test('Relay accepts only known timetable cancellation reasons and uses a cancellation subject',()=>{
+  for (const source of ['baseline','suspended']) {
+    const text=message.replace(/^.+/, 'Your venue booking was cancelled because the '+source+' timetable requires the room.');
+    const {sent,acks}=fixture({text});
+    assert.deepEqual(sent,[{to:owner,subject:'GSiS Venues booking cancelled',body:text}]);
+    assert.deepEqual(acks,['accepted','accepted']);
+    assert.deepEqual(fixture({text:text.replace(source,'unknown')}),{sent:[],acks:['blocked','blocked']});
+  }
+});

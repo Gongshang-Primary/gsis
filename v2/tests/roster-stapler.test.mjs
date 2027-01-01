@@ -257,7 +257,13 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   const run=(operation,body)=>f.transaction(()=>suite.run('roster',operation,admin,{expectedActor:admin.email,...body}));
   assert.throws(()=>run('stapler',{expectedActor:author.email,date,action:'read'}),denied);
   const open=run('stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
-  const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],className:'5B'}]});
+  const room=crypto.randomUUID();
+  const booking={id:crypto.randomUUID(),kind:'Booking',room,date,from:'08:00',to:'09:00',
+    owner:author.email,status:'Confirmed',size:1,purpose:'Test'};
+  f.sql.exec("INSERT INTO suite_documents VALUES ('venues',1,?)",JSON.stringify({
+    rooms:[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}],bookings:[booking]}));
+  const current=()=>suite.run('venues','state',admin).data.bookings[0];
+  const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],className:'5B',venue:'A1'}]});
   const confirmed=run('stapler',{...command(saved,open.token),action:'confirm'});
   const apply={applyStapler:command(confirmed,open.token)};
   assert.throws(()=>run('save',{revision:0,data:{...apply,days:{}}}));
@@ -265,9 +271,11 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   assert.throws(()=>run('save',{revision:0,data:apply}),/write failed/);
   assert.equal(readRoster(f.sql).days[date].lessons[0].className,'4A');
   assert.equal(run('stapler',{date,action:'read'}).appliedVersion,null);
+  assert.deepEqual(current(),booking);
   f.sql.exec('DROP TRIGGER fail_save');
   const result=run('save',{revision:0,data:apply});
   assert.equal(result.revision,1);
+  assert.deepEqual(current(),{...booking,status:'Cancelled',timetableConflict:'suspended'});
   assert.equal(result.data.days[date].lessons[0].className,'5B');
   assert.match(f.sql.exec("SELECT action FROM suite_history WHERE module='roster'")[0].action,/STAPLER/);
   result.data.days[date].lessons=[];

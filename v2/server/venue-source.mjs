@@ -100,7 +100,7 @@ function roomResolver(sql, rooms, source, snapshot) {
 
 // The day record already contains the applied STAPLER replacement. Saved
 // versions and relief drafts are not competing sources of room occupancy.
-export function occupancy(sql, rooms, source, starts, snapshot) {
+export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
   if (!rooms.length || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='suite_roster_data'")].length) return [];
   const resolve = roomResolver(sql, rooms, source, snapshot);
   const ids = (source || rooms).map(r=>r.id);
@@ -131,6 +131,10 @@ export function occupancy(sql, rooms, source, starts, snapshot) {
       }
     }
     if (Object.keys(busy).length) days[day.date] = busy;
+  }
+  if (selectedDays) {
+    selectedDays.forEach(dayRows);
+    return {rooms:ids,times,days};
   }
   let key, chunks = [];
   for (const {part,seq,content} of sql.exec("SELECT part,seq,content FROM suite_roster_data WHERE part GLOB 'day/*' ORDER BY part,seq")) {
@@ -207,4 +211,55 @@ export function venueAudit(previous, next, actor) {
   const kept = new Set(next.rooms.map(r => r.id));
   for (const r of previous.rooms) if (!kept.has(r.id)) actions.push('Deleted venue ' + r.unit);
   return actions.length ? actions.join(' · ') : 'save';
+}
+
+// Run inside the Roster save transaction. Compare applied days only, so a
+// refresh, draft, unrelated edit or old conflict cannot cancel a reservation.
+export function cancelTimetableConflicts(sql, before, after, starts, actor, now, notify) {
+  const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='venues'");
+  if (!doc) return;
+  const saved = JSON.parse(doc.data);
+  const localNow = now + 8 * 3600000;
+  const candidates = saved.bookings.filter(b => b.kind === 'Booking' && b.status === 'Confirmed' &&
+    Date.parse(b.date) + minute(b.to)*60000 > localNow);
+  if (!candidates.length) return;
+  const changed = Object.entries(after.days || {}).filter(([date,day]) => {
+    const prior = before.days?.[date];
+    return day.schoolDay !== false && (prior?.schoolDay === false ||
+      JSON.stringify(day.lessons) !== JSON.stringify(prior?.lessons));
+  });
+  if (!changed.length) return;
+  const [snapshot] = sql.exec(`SELECT rowid AS edition, json_extract(data,'$.id') AS planId,
+    json_extract(data,'$.venues') AS venues FROM publications ORDER BY rowid DESC LIMIT 1`);
+  const source = snapshot?.venues && JSON.parse(snapshot.venues);
+  const previous = register(saved,source);
+  const index = days => occupancy(sql,previous.rooms,source,starts,snapshot,days);
+  const next = index(changed.map(([,day])=>day));
+  const old = index(changed.map(([date])=>before.days?.[date]).filter(Boolean));
+  if (!next.days) return;
+  for (const [date,slots] of Object.entries(next.days))
+    for (const key of Object.keys(slots)) slots[key] &= ~(old.days?.[date]?.[key] || 0);
+  const rooms = new Map(previous.rooms.map(r=>[r.id,r]));
+  const bookings = new Map(previous.bookings.map(b=>[b.id,b]));
+  const span = b => interval(rooms.get(b.room),b.date,minute(b.from),minute(b.to));
+  const cache = new Map();
+  const cancelled = new Map();
+  for (const {id} of candidates) {
+    const b = bookings.get(id);
+    if (!rooms.has(b.room)) continue;
+    if (!cache.has(b.date)) cache.set(b.date,timetableRows(next,b.date).filter(row=>rooms.has(row.room)));
+    const request = span(b);
+    const hit = cache.get(b.date).find(row=>venueConflict(request,span(row)));
+    if (!hit) continue;
+    const reason = after.days[hit.date].staplerDate ? 'suspended' : 'baseline';
+    cancelled.set(id,{...b,status:'Cancelled',timetableConflict:reason});
+  }
+  if (!cancelled.size) return;
+  const data = {...previous,bookings:previous.bookings.map(b=>cancelled.get(b.id) || b)};
+  const raw = JSON.stringify(data);
+  if (new TextEncoder().encode(raw).length > 1800000) throw new Problem('Venue history exceeds storage capacity.');
+  sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",raw);
+  sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",doc.revision+1,actor,now,
+    'Timetable change cancelled ' + cancelled.size + ' booking(s)');
+  notify(data,previous,doc.revision+1);
 }

@@ -102,3 +102,20 @@ test('An explicit closure range saves only included weekdays and never overwrite
   assert.equal(history[1].action,
     'Imported aSc timetable 2027-01-08 to 2027-01-15 · odd · Skipped ' + skipped.join(', '));
 });
+
+test('Baseline save cancels only newly conflicting confirmed occurrences and fences stale venue writes',t=>{
+  t.mock.method(Date,'now',()=>Date.parse('2027-01-07T00:00:00+08:00'));
+  const {sql,save,date,through,days,admin}=fixture(t);
+  const room=crypto.randomUUID(), series=crypto.randomUUID();
+  const booking=day=>({id:crypto.randomUUID(),kind:'Booking',room,date:day,from:'07:30',to:'08:00',
+    owner:admin.email,status:'Confirmed',size:1,purpose:'Test',series});
+  const rows=[booking(date),booking(through),{...booking(date),status:'Cancelled'}];
+  sql.exec("INSERT INTO suite_documents VALUES ('venues',7,?)",JSON.stringify({
+    rooms:[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}],bookings:rows}));
+  days[0].lessons[0].venue='A1';
+  save();
+  const [doc]=sql.exec("SELECT * FROM suite_documents WHERE module='venues'");
+  assert.equal(doc.revision,8);
+  assert.deepEqual(JSON.parse(doc.data).bookings,[{...rows[0],status:'Cancelled',timetableConflict:'baseline'},...rows.slice(1)]);
+  assert.equal(sql.exec("SELECT * FROM suite_history WHERE module='venues'").length,1);
+});

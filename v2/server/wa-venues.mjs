@@ -8,6 +8,13 @@ const email = (v) =>
     .toLowerCase();
 const changed = (b, old) =>
   ['room', 'date', 'from', 'to', 'purpose', 'size', 'series', 'owner'].some((k) => b[k] !== old[k]);
+// Only these two server supplied values may become message text.
+export function cancellationReason(b) {
+  if (b.kind !== 'Booking' || b.status !== 'Cancelled') return '';
+  if (b.timetableConflict === 'baseline') return 'the baseline timetable requires the room';
+  if (b.timetableConflict === 'suspended') return 'the suspended timetable requires the room';
+  return '';
+}
 function eventFor(current, old) {
   if (!old) return 'booked';
   if (current.status !== old.status && current.status !== 'Pending') return current.status.toLowerCase();
@@ -50,6 +57,7 @@ export function venueNotices({
   onBlocked,
   members = [],
   onApproval,
+  onCancellation,
 }) {
   if (!Number.isSafeInteger(revision) || revision < 0 || !Number.isFinite(now))
     throw Error('Use a valid venue revision and time.');
@@ -79,6 +87,9 @@ export function venueNotices({
       missing('Expired booking or unavailable venue.', b.owner);
       continue;
     }
+    const reason = old?.status === 'Confirmed' && old.kind === 'Booking' && old.owner === b.owner
+      ? cancellationReason(b) : '';
+    if (reason) onCancellation?.(b, email(b.owner), until);
     const recipients = new Set(event ? [email(b.owner)] : []);
     for (const address of reviewers) {
       recipients.add(address);
@@ -93,7 +104,7 @@ export function venueNotices({
       const approval = reviewers.has(address);
       const fields = approval ? approvalFields(b, room, lseTeacher(contacts,b.owner)?.name) : {
         recipient_name: recipient.name,
-        event,
+        event: reason ? 'cancelled because ' + reason : event,
         venue: room.unit || room.name,
         date: b.date,
         status: b.status,

@@ -348,12 +348,14 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     const whatsApp = config(sql).enabled;
     const mail = venueMailConnected(env);
     if (!mail && !whatsApp) return;
+    const queueMail = mail ? (b, address, until) =>
+      queueVenueMail(sql, b, address, until, revision, now, env.VENUE_MAIL_EMAIL) : undefined;
     const jobs = venueNotices({
       data, previous, revision, now, members: venueMembers(sql),
       contacts: whatsApp ? contacts(sql) : [],
       onBlocked: whatsApp ? blocked(sql, actor) : undefined,
-      onApproval: mail ? (b, address, until) =>
-        queueVenueMail(sql, b, address, until, revision, now, env.VENUE_MAIL_EMAIL) : undefined,
+      onApproval: queueMail,
+      onCancellation: queueMail,
     });
     if (whatsApp) enqueue(sql, jobs, data, actor);
     return;

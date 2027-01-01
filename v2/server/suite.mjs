@@ -23,7 +23,7 @@ import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import * as calendar from './suite-calendar.mjs';
-import { venueAudit, detachOwners, register, occupancy, checkRegister, checkOccupancy } from './venue-source.mjs';
+import { cancelTimetableConflicts, venueAudit, detachOwners, register, occupancy, checkRegister, checkOccupancy } from './venue-source.mjs';
 import * as venues from './suite-venues.mjs';
 import * as roster from './suite-roster.mjs';
 import { equipmentRequest } from './equipment-db.mjs';
@@ -468,7 +468,12 @@ export class Suite {
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
         if (confirmation) confirmation.save(data.days[confirmation.date]);
-        else writeRoster(this.sql, data, stored);
+        else {
+          writeRoster(this.sql, data, stored);
+          const now = Date.now();
+          cancelTimetableConflicts(this.sql,previous,data,preferences(this.sql).timing.periodStarts,email,now,
+            (next,prior,rev)=>changeNotices(this.sql,'venues',next,prior,email,rev,now,this.env));
+        }
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);

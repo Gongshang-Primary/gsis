@@ -911,3 +911,67 @@ test('Confirmed room warnings include linked space turnaround and disappear at t
     expect(read().bookings[0].status).toBe(status);
   }
 });
+
+test('An Admin can permanently remove disabled UAT18 while keeping its cancelled booking after Deploy publication', async ({page}) => {
+  await page.setViewportSize({width:320,height:700});
+  const { read, other, closed, as } = await fixture(page,'admin',[],{deployed:true});
+  Object.assign(closed,{unit:'UAT18',name:'UAT 18 test only'});
+  const history = {...other,id:randomUUID(),room:closed.id,owner:person('user').email,status:'Cancelled'};
+  read().bookings.push(history);
+  await page.reload();
+  await button(page,'Room settings').click();
+  const row = page.getByRole('row').filter({hasText:'UAT18'});
+  await button(row,'Edit').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog,'Delete venue').click();
+  const confirm = page.getByRole('dialog',{name:'Delete venue?'});
+  await expect(confirm).toContainText('UAT18 · UAT 18 test only');
+  await expect(confirm).toContainText('Cancelled and declined bookings keep this room name.');
+  await button(confirm,'Delete permanently').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  expect(read().rooms.some(r=>r.id===closed.id)).toBe(false);
+  expect(read().bookings.find(b=>b.id===history.id)).toEqual({...history,roomLabel:'UAT18 · UAT 18 test only'});
+  await as('user');
+  await button(page,'My bookings').click();
+  await expect(row).toContainText('Cancelled');
+  await expect(button(row,'Amend')).toHaveCount(0);
+});
+
+test('Stale special room ownership keeps the room closed and stops approval until reassignment', async ({page}) => {
+  const { studio,other,as } = await fixture(page,'admin',[],{studio:{special:true,owners:['former@gsps.edu.sg']}});
+  Object.assign(other,{room:studio.id,status:'Pending'});
+  await page.reload();
+  await expect(cells(page,studio).first()).toBeDisabled();
+  await button(page,'Approvals').click();
+  await expect(button(page,'Decline')).toBeVisible();
+  await expect(button(page,'Approve')).toHaveCount(0);
+  await button(page,'Room settings').click();
+  await button(page.getByRole('row').filter({hasText:'Studio'}),'Edit').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByLabel('Open for bookings')).toHaveValue('No');
+  await dialog.getByLabel(person('power').email).check();
+  await dialog.getByLabel('Open for bookings').selectOption('Yes');
+  await button(dialog,'Save changes').click();
+  await expect(dialog).toHaveCount(0);
+  await as('power');
+  await button(page,'Approvals').click();
+  await expect(button(page,'Approve')).toBeVisible();
+});
+
+test('Timetable cancellation reasons appear in booking history only for authorised viewers', async ({page}) => {
+  await page.setViewportSize({width:320,height:700});
+  const { other,read,as } = await fixture(page,'admin');
+  Object.assign(other,{status:'Cancelled',timetableConflict:'baseline',owner:person('user').email});
+  read().bookings.push({...other,id:randomUUID(),timetableConflict:'suspended'});
+  await page.reload();
+  for (const [role,tab] of [['admin','All bookings'],['user','My bookings'],['power','My bookings']]) {
+    await as(role);
+    await button(page,tab).click();
+    for (const kind of ['Baseline','Suspended'])
+      await expect(page.getByText('Cancelled · '+kind+' timetable conflict',{exact:true})).toHaveCount(role==='power'?0:1);
+  }
+  await as('user');
+  await page.goto(reviewUrl(other.id));
+  await expect(page.locator('.booking-content')).toContainText('Baseline timetable conflict');
+});

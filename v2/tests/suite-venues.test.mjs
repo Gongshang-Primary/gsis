@@ -220,7 +220,17 @@ test('Special room requests need a current assigned owner even after a role chan
       validate(next, stored, actor, remaining);
     }
   }
-  for (const status of ['Confirmed', 'Declined', 'Cancelled']) {
+  for (const actor of [admin, power, user]) {
+    assert.equal(draft(stored, actor, revoked).rooms[0].enabled, false);
+    assert.equal(draft(stored, actor, remaining).rooms[0].enabled, true);
+  }
+  assert.equal(stored.rooms[0].enabled, true);
+  for (const options of [scope, revoked]) {
+    const stale = draft(stored, admin, options);
+    stale.bookings[0].status = 'Confirmed';
+    assert.throws(() => validate(stale, stored, admin, revoked), /no current approver/);
+  }
+  for (const status of ['Declined', 'Cancelled']) {
     const actor = status === 'Cancelled' ? user : admin;
     const next = draft(stored, actor, revoked);
     next.bookings[0].status = status;
@@ -336,4 +346,41 @@ test('A retired closed local room cannot block a published unit or bypass active
   assert.throws(() => validate(reopen, prior, admin, options), /Duplicate venue/);
   assert.throws(() => validate(draft(prior, admin), prior, admin,
     {deployedIds:[hall.id, retired.id]}), /Duplicate venue/);
+});
+
+test('Only the timetable service can record a conflict and its cancelled history survives venue deletion', () => {
+  for (const timetableConflict of ['baseline', 'suspended']) {
+    const room = { ...hall, unit:'UAT18', name:'UAT 18 test only', enabled:false };
+    const cancelled = request({ status:'Cancelled', timetableConflict });
+    const stored = { rooms:[room], bookings:[cancelled] };
+    assert.deepEqual(draft(stored, power).bookings, []);
+    for (const actor of [admin, user]) {
+      const copy = draft(stored, actor);
+      validate(copy, stored, actor, scope);
+      assert.deepEqual(copy, stored);
+      const pending = { rooms:[room], bookings:[{ ...cancelled, status:'Pending' }] };
+      delete pending.bookings[0].timetableConflict;
+      assert.throws(() => validate(draft(stored, actor), pending, actor, scope), /cancellation history/);
+      const fresh = { rooms:[room], bookings:[] };
+      assert.throws(() => validate(draft(stored, actor), fresh, actor, scope), /cancellation history/);
+    }
+    const removed = draft(stored, admin);
+    removed.rooms = [];
+    validate(removed, stored, admin, { deployedIds:[linked.id] });
+    assert.deepEqual(removed.bookings, [{ ...cancelled, roomLabel:'UAT18 · UAT 18 test only' }]);
+    for (const previous of [stored, removed]) {
+      for (const actor of [admin, user]) {
+        validate(draft(previous, actor), previous, actor, scope);
+        for (const key of ['status','room','owner','purpose','timetableConflict']) {
+          const tampered = draft(previous, actor);
+          tampered.bookings[0][key] = key === 'timetableConflict'
+            ? (timetableConflict === 'baseline' ? 'suspended' : 'baseline') : 'changed';
+          assert.throws(() => validate(tampered, previous, actor, scope), /cancellation history/);
+        }
+        const stripped = draft(previous, actor);
+        delete stripped.bookings[0].timetableConflict;
+        assert.throws(() => validate(stripped, previous, actor, scope), /cancellation history/);
+      }
+    }
+  }
 });
