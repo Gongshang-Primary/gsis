@@ -2,7 +2,7 @@ import { venuePicker } from './calendar-venues.js';
 import { slotFor } from './calendar-schedule.js';
 import { editSchedule } from './calendar-schedule-ui.js';
 import { calendarDraft } from './calendar-draft.js';
-import { importYear, importRange, eventNotes, editedNotes } from './calendar-import.js';
+import { importYear, importRange, workbookEvent, eventNotes, editedNotes } from './calendar-import.js';
 import { editShifts, shiftFields, bindShift, shiftLabel } from './calendar-days.js';
 import { calendarSettings, tagOptions, calendarFormatter } from './calendar-format.js';
 import { adjacentWeek, calendarGrid, eventOrder, monday } from './suite-calendar-grid.js';
@@ -919,6 +919,7 @@ export function mount(root, ctx) {
       // Full exports use the shared hidden ID column. Older workbooks and
       // blank templates still match by date, start time and title.
       options.rowIds = true;
+      options.maxRows = 5000;
       options.exportHint = 'Export All includes any private planning notes from earlier versions. Export Visible omits those notes.';
       options.columns = columns.map(([key, label, , value]) => ({
         key, label, value: key === 'notes' ? eventNotes : value || ((row) => row[key] ?? ''),
@@ -937,20 +938,29 @@ export function mount(root, ctx) {
       options.applyLabel = 'Apply events';
       options.previewText = 'Matched events keep their visibility. Unmatched rows become hidden drafts with venues for staff only. Review new events before publishing. Omitted events remain. Select Save to commit.';
       const values = row => Object.fromEntries(columns.map(([k], i) => [k, row[i]]));
+      const byId = new Map(events.map(e => [e.id,e]));
+      const legacyKey = e => JSON.stringify([e.start,e.from,e.title]);
+      const bySlot = new Map();
+      for (const event of events) {
+        const key = legacyKey(event);
+        bySlot.set(key,bySlot.has(key) ? null : event);
+      }
       function match(row) {
-        if (row.rowId) return current.events.find(e => e.id === row.rowId);
-        const { start, from, title } = values(row);
-        const matches = current.events.filter(e => e.start === start && e.from === from && e.title === title);
-        if (matches.length > 1) throw Error('Ambiguous event ' + title + '. Use Export All to keep event IDs.');
-        return matches[0];
+        if (row.rowId) return byId.get(row.rowId);
+        const data = values(row);
+        const event = bySlot.get(legacyKey(data));
+        if (event === null) throw Error('Ambiguous event ' + data.title + '. Use Export All to keep event IDs.');
+        return event;
       }
       options.validate = matrix => {
         const matched = new Set(), additions = new Set();
-        for (const row of matrix) {
+        for (const [index,row] of matrix.entries()) {
           const data = values(row);
           try { importRange(year, data); }
           catch (error) { throw Error(data.title + ': ' + error.message); }
           const event = match(row);
+          try { workbookEvent(current,data,event); }
+          catch (error) { throw Error('Row ' + (index + 1) + ' · ' + error.message); }
           if (!event) {
             const key = JSON.stringify(data);
             if (additions.has(key)) throw Error('Duplicate new event ' + data.title + ' on ' + data.start + '. Keep one copy.');
@@ -960,25 +970,18 @@ export function mount(root, ctx) {
           if (matched.has(event.id)) throw Error('Multiple rows update ' + event.title + '. Keep one row per event.');
           matched.add(event.id);
         }
+        if (events.length + additions.size > 5000) throw Error('A year can contain up to 5000 events.');
         return matrix;
       };
       options.previewRow = match;
       options.onImport = (matrix) =>
         save((y) => {
-          const byId = new Map(y.events.map(e => [e.id,e]));
+          if (JSON.stringify(y) !== JSON.stringify(current)) throw Error('Year changed. Preview the workbook again.');
+          const draftRows = new Map(y.events.map(e => [e.id,e]));
           for (const row of matrix) {
-            const data = values(row);
-            if (data.shift) {
-              const value = data.shift;
-              data.shift = ['PM_I', 'PM_II', 'BOTH'].find(
-                (shift) => shiftLabel(y, { lane: data.lane, shift }) === value,
-              );
-              if (!data.shift)
-                throw Error('Unknown shift for ' + data.title + '. Use the configured shift label.');
-            }
-            if (data.audience === 'Staff') data.parentDetails = '';
-            const existing = byId.get(match(row)?.id);
-            if (existing) Object.assign(existing, data, { notes: editedNotes(existing, data.notes) });
+            const existing = draftRows.get(match(row)?.id);
+            const data = workbookEvent(y,values(row),existing);
+            if (existing) Object.assign(existing, data);
             else y.events.push({ id: crypto.randomUUID(), ...data, hidden: true, staffVenueOnly: true });
           }
         });

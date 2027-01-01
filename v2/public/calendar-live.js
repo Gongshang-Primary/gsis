@@ -166,12 +166,25 @@ export function liveCalendar(ctx, api, redraw) {
   });
   connect();
   ctx.helperSync = async (body) => {
-    if (draft.dirty || saving) throw Error('Finish saving local changes first.');
+    if (draft.dirty || saving || pending > ctx.revision) {
+      const message = pending > ctx.revision
+        ? 'Another editor saved changes. Close this preview and review again.'
+        : 'Finish saving local changes first.';
+      throw Object.assign(Error(message), {notSent:true});
+    }
     saving = true;
     try {
       const result = await api('helper', { ...body, expectedActor: ctx.user.email, revision: ctx.revision });
       if (body.operation === 'apply') {
-        const state = verify(await api('state'));
+        // The batch receipt and the subsequent Calendar refresh are separate outcomes.
+        let latest;
+        try {
+          latest = await api('state');
+        } catch (error) {
+          if (error.status === 401 || error.status === 403) throw error;
+          return { ...result, refreshFailed:true };
+        }
+        const state = verify(latest);
         if (!draft.dirty && state.revision >= ctx.revision) {
           installState(state);
         }

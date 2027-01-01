@@ -3,19 +3,26 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 
-test('Google review waits for a receipt before reporting progress', async t => {
+async function phone(t) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport:{width:320,height:568} });
   page.setDefaultTimeout(6000);
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body:
+      '<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css">' +
+      '<link rel="stylesheet" href="/suite-calendar.css"><main></main>' });
     return route.fulfill({
-      contentType: 'text/javascript',
+      contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript',
       body: await readFile(new URL('../public' + path, import.meta.url)),
     });
   });
+  return page;
+}
+
+test('Google review waits for a receipt before reporting progress', async t => {
+  const page = await phone(t);
   for (const target of ['school', 'parent']) {
     await page.goto('https://calendar.test/');
     await page.evaluate(async target => {
@@ -25,13 +32,14 @@ test('Google review waits for a receipt before reporting progress', async t => {
       }));
       const ctx = {
         user: { role: 'admin' },
-        data: { calendars: { school: {}, parent: {} }, years: { 2027: { published: { events: [] } } } },
+        data: { calendars: { [target]: {id:'a'.repeat(60)+'@group.calendar.google.com'} },
+          years: { 2027: { published: { events: [] } } } },
         status() {},
         helperSync: ({ operation }) => operation === 'preview'
           ? new Promise(resolve => { window.preview = () => resolve({reviewId:'review', rows}); })
           : new Promise((resolve, reject) => {
               window.finish = () => target === 'school'
-                ? resolve({ count: 2, completed: 1 }) : reject(Error('Offline'));
+                ? resolve({ count: 2, completed: 1, refreshFailed: true }) : reject(Error('Offline'));
             }),
       };
       const board = { tools: document.querySelector('main'), render() {} };
@@ -41,22 +49,66 @@ test('Google review waits for a receipt before reporting progress', async t => {
     await reading.waitFor();
     assert.equal(await reading.getAttribute('value'),null);
     assert.equal(await page.getByRole('button',{name:'Sync selected changes'}).isEnabled(),false);
+    assert.equal(await page.getByLabel(/I verified/).isVisible(),false);
+    await page.getByText(/[1-9]\d*s elapsed/).waitFor();
     await page.evaluate(()=>window.preview());
     await reading.waitFor({state:'hidden'});
+    assert.equal(await page.getByText(/s elapsed/).count(),0);
+    assert.equal(await page.getByLabel(/Include removal/).isVisible(), false);
+    assert.ok(await page.getByRole('dialog').evaluate(d=>d.scrollWidth <= d.clientWidth));
     await page.getByLabel(/I verified/).check();
     await page.getByRole('button', { name: 'Sync selected changes' }).click();
     const bar = page.locator('progress');
     await bar.waitFor();
     assert.equal(await bar.getAttribute('value'), null);
     await page.getByText(/[1-9]\d*s elapsed/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('dialog').isVisible(), true);
     await page.evaluate(() => window.finish());
     await page.getByText(/Waiting for Google Calendar confirmation/).waitFor({ state: 'hidden' });
     if (target === 'school') {
       await page.getByText(/1 of 2 changes confirmed/).waitFor();
+      await page.getByText(/Calendar view could not refresh/).waitFor();
       assert.equal(await bar.evaluate(el => el.position), 0.5);
     } else {
       await page.getByText(/Sync outcome unconfirmed/).waitFor();
       assert.equal(await bar.isVisible(), false);
     }
+    assert.equal(await page.getByRole('button',{name:'Sync selected changes'}).count(),0);
+    await page.getByRole('button',{name:'Close'}).click();
+    await page.getByRole('dialog').waitFor({state:'detached'});
   }
+});
+
+test('Closing review ignores a late preview and a changed revision requires a new review', async t => {
+  const page = await phone(t);
+  await page.goto('https://calendar.test/');
+  await page.evaluate(async () => {
+    const { calendarControls } = await import('/suite-calendar-controls.js');
+    const rows = [{action:'Create', event:{summary:'Example', start:{date:'2027-02-02'}, end:{date:'2027-02-03'}}}];
+    const ctx = window.ctx = {
+      revision:1, user:{role:'power'}, data:{calendars:{},years:{2027:{published:{events:[]}}}},
+      status() {},
+      helperSync({operation}) {
+        if (operation === 'preview')
+          return new Promise(resolve=>{window.finish = ()=>resolve({reviewId:'example',rows});});
+        window.applied = true;
+        return Promise.resolve({count:1,completed:1});
+      },
+    };
+    const board = {tools:document.querySelector('main'),render() {}};
+    window.openReview = ()=>calendarControls({board,ctx,year:'2027',draw(){},reviewTarget:'parent'});
+    window.openReview();
+  });
+  await page.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('dialog').waitFor({state:'detached'});
+  await page.evaluate(()=>window.finish());
+  assert.equal(await page.getByRole('dialog').count(),0);
+  await page.evaluate(()=>{window.openReview();window.finish();});
+  await page.getByLabel(/I verified/).check();
+  await page.evaluate(()=>window.ctx.revision++);
+  await page.getByRole('button',{name:'Sync selected changes'}).click();
+  assert.equal(await page.evaluate(()=>!!window.applied),false);
+  assert.match(await page.getByRole('dialog').innerText(),/review again/i);
+  assert.equal(await page.getByRole('button',{name:'Sync selected changes'}).count(),0);
 });

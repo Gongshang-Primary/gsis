@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editOccurrences } from '../public/calendar-series.js';
-import { importDraft, eventNotes, editedNotes } from '../public/calendar-import.js';
+import { importDraft, eventNotes, editedNotes, workbookEvent } from '../public/calendar-import.js';
 import { calendarDays } from '../public/suite-calendar-grid.js';
 import { feed } from '../public/suite-calendar-google.js';
 import { apply, view } from '../server/suite-calendar.mjs';
@@ -78,6 +78,29 @@ test('rejects repeat imports, overlapping terms, wrong years and invalid rows be
     assert.throws(() => prepare(next, true), /Event 2/);
   }
   assert.equal(blank.events.length, 0);
+});
+
+test('Planning year import rejects dates outside the configured category schedule before staging', () => {
+  const year = {...blank, lanes:['Assembly']};
+  const json = JSON.stringify({year:'2027', events:[
+    {sourceId:'one',start:'2027-01-05',title:'Briefing',lane:'Assembly'},
+  ]});
+  assert.throws(()=>importDraft('2027',year,json), /Assembly is unavailable on 2027-01-05/);
+  assert.equal(importDraft('2027',{...year,laneSchedule:{Assembly:null}},json).events.length,1);
+});
+
+test('Excel checks the saved tag, split shift and text before offering a draft', () => {
+  const year = prepare(source,true);
+  const original = year.events[1];
+  const fields = {...original,shift:'PM(i) + PM(ii)'};
+  year.glossary[0].active = false;
+  assert.deepEqual(workbookEvent(year,fields,original),original);
+  assert.throws(()=>workbookEvent(year,fields), /active glossary tag/);
+  for (const bad of [
+    {shift:'Unknown'}, {tag:'Unknown'}, {venue:'a'.repeat(161)}, {title:' '},
+    {from:'23:65',to:'25:00'}, {audience:'Parents'}, {notes:'Invalid\0note'},
+  ]) assert.throws(()=>workbookEvent(year,{...fields,...bad},original));
+  assert.equal(original.shift,'BOTH');
 });
 
 test('Calendar keeps legacy year markers private and preserves editor text and metadata', () => {

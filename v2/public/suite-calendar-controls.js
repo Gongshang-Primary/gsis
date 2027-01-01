@@ -59,14 +59,35 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   }
   function preview(r) {
     const m = modal('Review ' + r.label.toLowerCase() + ' · ' + year, true);
+    const dialog = m.actions.closest('dialog');
+    dialog.classList.add('cal-sync');
+    const revision = ctx.revision, actor = ctx.user.email, role = ctx.user.role;
+    const stale = () => !dialog.open || !board.tools.isConnected || ctx.calendarDraft?.dirty ||
+      ctx.revision !== revision || actor !== ctx.user.email || role !== ctx.user.role;
     const destination = { target: r.key, year };
-    const state = el('p', 'Helper is reading Google Calendar. No changes sent.');
+    const state = el('p', 'Preparing a preview for ' + r.label + '. No changes sent.');
     state.setAttribute('role', 'status');
     const progress = el('progress');
     progress.style.width = '100%';
     progress.style.accentColor = '#00716b';
     progress.setAttribute('aria-label', 'Reading ' + r.label);
     const elapsed = el('small', null, 'hint');
+    let timer;
+    function waiting(message) {
+      const start = performance.now();
+      const tick = () => {
+        const seconds = Math.floor((performance.now() - start) / 1000);
+        elapsed.textContent = seconds + 's elapsed · ' + message;
+      };
+      tick();
+      timer = setInterval(tick, 1000);
+    }
+    function stopWaiting() {
+      clearInterval(timer);
+      elapsed.textContent = '';
+      progress.hidden = true;
+    }
+    dialog.addEventListener('close', stopWaiting, {once:true});
     const wrap = el('div', null, 'sheet-scroll');
     wrap.style.maxHeight = '43vh';
     const remove = el('input');
@@ -94,7 +115,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       planned = [],
       reviewId,
       name = '';
-    const submit = m.error.nextElementSibling;
+    const submit = m.actions;
     const send = () => submit.lastElementChild;
     check.onchange = () => {
       send().disabled = !reviewId || !check.checked || !planned.length;
@@ -170,28 +191,25 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       check.disabled = remove.disabled = true;
       send().hidden = true;
       submit.firstElementChild.textContent = 'Close';
+      if (stale()) {
+        state.textContent = 'The calendar changed. No changes sent.';
+        throw Error('Close this preview and review again.');
+      }
       state.textContent = 'Helper is syncing ' + planned.length + ' changes to ' + r.label + '.';
       progress.max = planned.length;
       progress.setAttribute('aria-label', 'Syncing ' + r.label);
       progress.hidden = false;
       state.scrollIntoView({ block: 'nearest' });
-      const start = performance.now();
-      const tick = () => {
-        const seconds = Math.floor((performance.now() - start) / 1000);
-        elapsed.textContent = seconds + 's elapsed · Waiting for Google Calendar confirmation.';
-      };
-      tick();
-      const timer = setInterval(tick, 1000);
+      waiting('Waiting for Google Calendar confirmation.');
       let result;
       try {
         result = await ctx.helperSync(request);
       } catch (error) {
-        state.textContent = 'Sync outcome unconfirmed. Refresh and review again before retrying.';
+        state.textContent = error.notSent ? 'No changes sent.' :
+          'Sync outcome unconfirmed. Refresh and review again before retrying.';
         throw error;
       } finally {
-        clearInterval(timer);
-        elapsed.textContent = '';
-        progress.hidden = true;
+        stopWaiting();
       }
       draw();
       const { completed, count, error } = result || {};
@@ -205,14 +223,18 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       const receipt = completed + ' of ' + count + ' changes confirmed · ' + r.label + ' ' + year;
       ctx.status(receipt);
       state.textContent = receipt;
+      if (result.refreshFailed)
+        throw Error((error ? error + ' ' : '') + 'The Calendar view could not refresh. Reload and review the remaining changes before syncing again.');
       if (error || completed !== count) throw Error((error || 'Incomplete batch.') + ' Review again.');
     });
     send().disabled = true;
     m.show();
+    waiting('Reading Google Calendar.');
     ctx.helperSync({ operation: 'preview', ...destination })
       .then((result) => {
-        progress.hidden = true;
-        if (!wrap.isConnected) return;
+        stopWaiting();
+        if (!dialog.open) return;
+        if (stale()) throw Error('The calendar changed. Close this preview and review again.');
         if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
         reviewId = result.reviewId;
         name = result.name || r.id;
@@ -223,7 +245,11 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
         options();
       })
       .catch((err) => {
-        progress.hidden = true;
+        stopWaiting();
+        if (!dialog.open) return;
+        reviewId = null;
+        send().hidden = true;
+        submit.firstElementChild.textContent = 'Close';
         state.textContent = err.message + ' No changes sent.';
       });
   }

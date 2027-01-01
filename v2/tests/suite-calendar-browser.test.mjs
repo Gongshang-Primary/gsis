@@ -1325,6 +1325,61 @@ for (const keyed of [true, false]) {
   });
 }
 
+test('Calendar Excel lets staff repair unavailable dates, invalid times and missing parent titles before staging', async t => {
+  const {default: Excel} = await import('exceljs');
+  const initial = roleCalendar();
+  initial.years[2027].lanes.push('Assembly');
+  const {page, click, saves} = await boot('calendar', t, initial, 'power');
+  await calendarView(page,'Events');
+  await click('List');
+  const pending = page.waitForEvent('download');
+  await click('Export Excel');
+  await click('Export All');
+  const book = new Excel.Workbook();
+  await book.xlsx.readFile(await (await pending).path());
+  const sheet = book.worksheets[0];
+  const row = sheet.addRow(['2027-01-05','2027-01-05','08:30','09:00','Family day','Assembly',
+    'Hall','Staff and parents','','','']);
+  const upload = async () => page.getByLabel('Workbook (.xlsx)').setInputFiles({
+    name:'events.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await click('Import Excel');
+  await upload();
+  const problem = page.getByRole('dialog').getByRole('alert');
+  const repair = (key,value)=>page.getByLabel(key+' in import row 2',{exact:true}).fill(value);
+  await problem.filter({hasText:'Assembly is unavailable'}).waitFor();
+  await repair('Category','Day');
+  await repair('To','07:00');
+  await click('Check changes');
+  assert.match(await problem.innerText(),/end after the start/);
+  await repair('To','09:00');
+  await click('Check changes');
+  assert.match(await problem.innerText(),/parent event title/);
+  assert.equal(saves.length,0);
+  await repair('Parent title','Join us');
+  await click('Check changes');
+  await click('Apply events');
+  assert.equal(saves.length,0);
+  await click('Save');
+  await page.getByText('No unsaved edits',{exact:true}).waitFor();
+  const added = saves[0].years[2027].events.at(-1);
+  assert.equal(added.hidden,true);
+  assert.equal(added.parentText,'Join us');
+  assert.equal(added.to,'09:00');
+  assert.equal(added.lane,'Day');
+  // A full year can exceed the generic 500 row spreadsheet limit.
+  row.getCell(6).value='Day';
+  row.getCell(9).value='Join us';
+  for (let n=1;n<=499;n++) sheet.addRow(row.values).getCell(5).value='Family day '+n;
+  await click('Import Excel');
+  await upload();
+  await page.getByRole('button',{name:'Apply events'}).waitFor();
+  await click('Cancel');
+  assert.equal(saves.length,1);
+  assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isDisabled(),true);
+});
+
 test('Calendar Excel checks year and exact new duplicates before preview without merging distinct venues', async t => {
   const { default: Excel } = await import('exceljs');
   const { apply } = await import('../server/suite-calendar.mjs');

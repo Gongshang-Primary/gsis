@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
 import { liveCalendar } from '../public/calendar-live.js';
 
-function calendar(t, api) {
+function calendar(t, api, helper) {
   let socket;
   const user = {role:'power', email:'calendar@example.test'};
   const doc = Object.assign(new EventTarget(), {hidden:false, querySelector:()=>null});
@@ -24,7 +24,8 @@ function calendar(t, api) {
   }
   const ctx={user,revision:1,data:{years:{}},status(){}};
   const rendered=[];
-  liveCalendar(ctx,async action=>{
+  liveCalendar(ctx,async (action,body)=>{
+    if (action === 'helper') return helper(body);
     assert.equal(action,'state');
     const revision = await api();
     return {user,revision,venues:[{unit:'Room '+revision}],data:{version:revision}};
@@ -32,6 +33,28 @@ function calendar(t, api) {
   const notify=revision=>socket.onmessage({data:JSON.stringify({type:'calendar',revision})});
   return {notify,ctx,rendered,doc};
 }
+
+test('A failed Calendar reload cannot erase a confirmed Google receipt',async t=>{
+  const {ctx}=calendar(t,()=>{throw Error('Offline');},()=>({count:3,completed:2,error:'One failed'}));
+  const result=await ctx.helperSync({operation:'apply'});
+  assert.deepEqual(result,{count:3,completed:2,error:'One failed',refreshFailed:true});
+  assert.equal(ctx.revision,1);
+  assert.equal(ctx.calendarBusy(),false);
+});
+
+test('A newer shared revision received during review blocks sync until the dialog closes',async t=>{
+  let sent = 0;
+  const {ctx,notify,doc}=calendar(t,()=>2,()=>{ sent++; return {count:1,completed:1}; });
+  doc.querySelector=()=>({open:true});
+  notify(2);
+  assert.equal(ctx.revision,1);
+  await assert.rejects(ctx.helperSync({operation:'apply'}),/review again/);
+  assert.equal(sent,0);
+  doc.querySelector=()=>null;
+  doc.dispatchEvent(new Event('close'));
+  await settle();
+  assert.equal(ctx.revision,2);
+});
 
 test('Calendar catches up after several remote saves arrive during one read',async t=>{
   let calls=0;

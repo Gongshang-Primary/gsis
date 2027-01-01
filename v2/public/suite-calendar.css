@@ -729,6 +729,26 @@ dialog:has(.cal-schedule) .buttons {
   align-items: baseline;
   margin-right: 0;
 }
+/* Keep full calendar IDs and long event titles within the review dialog.
+   Only the comparison sheet should need horizontal scrolling. */
+.cal-sync form, .cal-sync label {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.cal-sync .buttons { flex-wrap: wrap; }
+.cal-sync .buttons button {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 44px;
+}
+.cal-sync label:has(input[type="checkbox"]) {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-height: 32px;
+}
+.cal-sync input[type="checkbox"] { margin: 4px 0; }
+.cal-sync :is(.error, .hint):empty { display: none; }
 .cal-diagnostics {
   min-width: 0;
   flex: 1 1 16rem;
