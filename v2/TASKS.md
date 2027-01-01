@@ -1,4 +1,11 @@
 # GSiS V2 task register
+## Report Absence · Comparing colleagues · 2 January 2027 SGT
+
+Model: Codex. The [original matrix](../roster-update/public/roster-operations-ui.js) keeps the absent teacher in view while the officer compares the final rows. The [V2 matrix](public/roster-arrangements.js) now pins the lesson below its actual period header when space permits. It labels cover and class combination choices, keeps earlier selections visible and returns keyboard focus on removal. Keep arrangements changes a draft. Saved proposals still require a separate review. No request or assignment is sent by this view.
+
+Both initial [matrix checks](tests/roster-arrangements.spec.js) failed before the correction. Four Chromium cases now pass including 320, 390 and 1366 pixels. The related service and navigation checks passed 202 cases. No schema, provider or school data change. Revert the view, style and guide together for rollback. Authenticated acceptance remains open.
+
+[PR 403 verification](https://github.com/Gongshang-Primary/gsis/actions/runs/53201530150) passed 2,028 service checks, 792 browser cases and four regression groups. GitHub cancelled Node cleanup at 20 minutes. Allow 35 minutes for the same V2 job. A parsed comparison confirms no step, permission or gate changed. PR 403 also has the administrator comparison issue corrected in PR 405. Keep it off traffic.
 
 ## SRC 280 and 281 · Administrator comparison and dated starts · 2 January 2027 SGT
 
