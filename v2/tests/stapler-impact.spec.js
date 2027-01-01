@@ -26,7 +26,8 @@ async function open(page,manager=true,verified=true,revision=1) {
       requests:[],sponsors:[],history:[],staff,lessons,startLessons:[initial],initialTiming:{starts},
       startLinksVerified:verified,...(manager ? {operationalStaff:staff,
         operational:[lessons[0],{...lessons[1],venue:'Roster room'}]} : {})};
-    const ctx={user,revision,periodStarts:starts,status(){},stapler:async()=>state};
+    window.changeBell=()=>{state.schoolPeriodStarts=starts.with(2,'08:05');};
+    const ctx={user,revision,periodStarts:starts,status(){},stapler:async()=>structuredClone(state)};
     sharedStapler({tools:document.querySelector('main div')},ctx,date,()=>{});
   },{manager,verified,revision});
   await page.getByRole('button',{name:'Changes',exact:true}).click();
@@ -84,6 +85,15 @@ test('A phone editor can filter the day comparison without exposing the operatio
   await expect(page.getByRole('table',{name:'Changes to Roster'})).toHaveCount(0);
   const width=await panel.evaluate(node=>({visible:node.clientWidth,content:node.scrollWidth}));
   expect(width.content).toBeLessThanOrEqual(width.visible+1);
+});
+
+test('Refresh plan catches a school clock change even with an unchanged roster revision',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>window.changeBell());
+  await page.getByRole('button',{name:'Refresh plan'}).click();
+  await expect(page.getByText(/School times changed/)).toBeVisible();
+  await expect(page.getByText('Teacher and time changes',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Start editing'})).toHaveCount(0);
 });
 
 test('A stale school clock cannot produce a comparison with either school timetable',async({page})=>{

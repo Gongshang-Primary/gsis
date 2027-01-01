@@ -1771,7 +1771,7 @@ for (const unsaved of [false,true]) test('STAPLER sign out protects other dates 
   const slow=Promise.withResolvers();
   const secret=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   const root='https://roster.test/v2/roster/';
-  let logouts=0,reading=false;
+  let logouts=0,reading=false,restarting=false;
   const prompts=[];
   let allow=false;
   try {
@@ -1789,6 +1789,11 @@ for (const unsaved of [false,true]) test('STAPLER sign out protects other dates 
       if (/^[\w.-]+\.(js|css|svg|html)$/.test(name))
         return route.fulfill({path:new URL('../public/'+name,import.meta.url).pathname});
       if (name==='api/logout') {logouts++; return route.fulfill({json:{}});}
+      if (name==='api/state' && restarting) {
+        reading=true;
+        await slow.promise;
+        return route.abort();
+      }
       if (name==='api/state') return route.fulfill({json:{user:admin,revision:0,data:model.read()}});
       if (name!=='api/stapler') return route.fulfill({json:{}});
       const body=req.postDataJSON();
@@ -1818,12 +1823,23 @@ for (const unsaved of [false,true]) test('STAPLER sign out protects other dates 
       expect(prompts[0]).toContain('STAPLER recovery');
       expect(logouts).toBe(0);
       expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+      // The first handler must protect the same copy before Roster finishes restarting.
+      restarting=true;
+      allow=true;
+      await page.reload({waitUntil:'domcontentloaded'});
+      allow=false;
+      await expect.poll(()=>reading).toBe(true);
+      await page.locator('#logout').click();
+      await expect.poll(()=>prompts.at(-1)).toContain('STAPLER recovery');
+      expect(logouts).toBe(0);
+      expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
     } else await expect.poll(()=>reading).toBe(true);
+    prompts.length=0;
     allow=true;
     await page.locator('#logout').click();
     await expect(page.locator('body')).toHaveText('Signed out');
     expect(logouts).toBe(1);
-    expect(prompts).toHaveLength(unsaved?2:0);
+    expect(prompts).toHaveLength(unsaved?1:0);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('gsis.stapler.recovery');
     expect(model.errors).toEqual([]);
   } finally {slow.resolve();model.db.close();}

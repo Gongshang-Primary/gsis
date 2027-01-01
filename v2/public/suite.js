@@ -45,7 +45,11 @@ async function api(action, body) {
   if (!res.ok) throw Object.assign(Error(result.error || 'Request failed.'), { status: res.status });
   return result;
 }
+// A tab can already contain a recovery copy while the first Roster
+// request is pending. Protect it from the first sign out click.
+const planGuard = roster && import('./stapler-tab.js');
 logout.onclick = async () => {
+  if (roster && !(await planGuard).confirmPlanLogout()) return;
   await api('logout', {});
   sessionChanged('logout');
   if (roster) document.body.replaceChildren();
@@ -253,10 +257,9 @@ async function start() {
     ctx.arrangementPreview = values => api("arrangements",{...values,expectedActor:user.email});
     ctx.openingHistory = (date,before) => api('opening-history',{date,before,expectedActor:user.email,expectedRole:user.role});
     ctx.savedBaselines = (options={}) => api('saved-baselines',{action:'list',...options,expectedActor:user.email});
-    const {confirmPlanLogout} = await import('./stapler-tab.js');
     const signOut = logout.onclick;
     logout.onclick = async () => {
-      if (page?.leaveReport?.('logout') === false || !confirmPlanLogout()) return;
+      if (page?.leaveReport?.('logout') === false) return;
       await signOut();
     };
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});

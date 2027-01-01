@@ -665,6 +665,15 @@ function planningDates(sql,user,now) {
   return {dates,deleted,resets,today,managedDates:Object.keys(data.onDuty || {}).filter(day=>day>=today && data.onDuty[day]?.includes(user.email))};
 }
 
+// Period settings change independently of the Roster revision. Compare
+// the exact hours reviewed in the planner before using that review.
+function reviewedClock(sql,expected) {
+  const hours=preferences(sql).timing.periodStarts;
+  const starts=Array.from({length:17},(_,p)=>hours[p]);
+  check(expected===undefined || same(expected,starts),'School times changed. Refresh Roster and review the plan again.',409);
+  return starts;
+}
+
 export function stapler(sql,user,body,revision,now=Date.now()) {
   const {date,action}=body || {};
   checkUser(user,date);
@@ -698,6 +707,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     check(['read','request','decide'].includes(action),'Request a sponsor for this date.',403);
     return output;
   }
+  output.schoolPeriodStarts=reviewedClock(sql,body.reviewedStarts);
   let state=current(sql,date);
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
@@ -920,6 +930,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     state.version===state.confirmedVersion && state.version!==state.appliedVersion,
     'Choose the latest confirmed plan and review it again.',409);
   requireLock(held(sql,date,now),user,command);
+  reviewedClock(sql,command.reviewedStarts);
   const reason=blocked(sql,previous,date,now);
   check(!reason,reason,409);
   const day=previous.days?.[date] || {

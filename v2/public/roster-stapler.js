@@ -728,7 +728,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const mine = ()=>!!token && state?.canEdit && state.lock?.owner === actor && state.lock.expiresAt > Date.now();
   const changed = ()=>cache.has(key);
   const current = ()=>cache.get(key)?.lessons ?? state.lessons;
-  const guarded = ()=>({version:state.version,revision:state.revision,token});
+  const reviewedClock=()=>state?.schoolPeriodStarts ? {reviewedStarts:state.schoolPeriodStarts} : {};
+  const clockChanged=result=>result?.schoolPeriodStarts &&
+    schoolStarts(ctx).some((time,p)=>time!==result.schoolPeriodStarts[p]);
+  const guarded = ()=>({version:state.version,revision:state.revision,token,...reviewedClock()});
   const tell = (text,error=false)=>{
     notice.setAttribute('role',error ? 'alert' : 'status');
     notice.className = error ? 'ops-warning' : 'hint';
@@ -886,6 +889,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         return;
       }
       const result = await ctx.stapler({date,action,...extra,
+        ...(action==='acquire' ? reviewedClock() : {}),
         ...(['read','acquire'].includes(action) ? {tabRecovery:true} : {})});
       if (!live()) {
         if (action === 'acquire') release(result.token);
@@ -893,7 +897,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       }
       if (quiet) {
         if (!token || !result.canEdit || !result.lock) return lostLock();
-        if (result.canApply!==state.canApply) {
+        if (result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
           accept(result,action);
           draw();
           return;
@@ -1073,7 +1077,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       try {
         if (week) {
           const [{exportPlanWeek},pattern]=await Promise.all([
-            import('./stapler-week.js'),ctx.stapler({action:'exportWeek',date:input.date,version:input.version,revision})]);
+            import('./stapler-week.js'),ctx.stapler({action:'exportWeek',date:input.date,version:input.version,revision,...reviewedClock()})]);
           if (live() && download.isConnected && ctx.user.role==='admin' && state.canApply &&
               state.version===input.version && state.revision===revision) await exportPlanWeek(input,pattern);
           return;
@@ -1122,6 +1126,23 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       tools.prepend(el('span','View only'));
     }
     const pending = cache.get(key);
+    if (clockChanged(state)) {
+      resetReview();
+      currentDialog?.close();
+      const warning=el('p','School times changed. Refresh Roster and review this date again.'+
+        (pending ? ' Download your local draft before refreshing.' : ''),'ops-warning');
+      warning.setAttribute('role','alert');
+      host.append(warning);
+      if (state.canEdit && pending) host.append(recoveryDownload(dialog,
+        ()=>localDraftOptions(pending,state,schoolStarts(ctx)),{
+          title:'Download local draft JSON',
+          detail:'Version '+pending.version+' · Check the original times before restoring these cards.',
+          filename:'Local_v'+pending.version,
+          verify:()=>verifyDownload(pending),
+        }));
+      if (mine()) tools.append(button('Finish editing',()=>call('release',{token})));
+      return;
+    }
     // A recovery may refer to teachers which only exist in the unsaved import.
     // Never let a local alias replace an online teacher or change a staff link.
     const guests=(pending?.classImport?.guests || []).map(({id,name})=>({id,name,guest:true}));

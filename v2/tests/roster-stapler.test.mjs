@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
 import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
-import { setupOptions } from '../server/wa-settings.mjs';
+import {setupDispatch} from '../server/wa.mjs';
+import {preferences,savePreferences,setupOptions} from '../server/wa-settings.mjs';
 import { stapler, applyStapler, guardStapler, originalGrid } from '../server/roster-stapler.mjs';
 
 const date='2099-01-05', other='2099-01-06';
@@ -63,6 +64,37 @@ function confirm(f,user=officer) {
   const confirmed=f.call(user,'confirm',command(saved,start.token));
   return command(confirmed,start.token);
 }
+
+test('A bell change without a roster revision requires a fresh STAPLER review',t=>{
+  const f=fixture(t), start=f.acquire(admin);
+  const cmd={...command(start),reviewedStarts:start.schoolPeriodStarts};
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  const fresh=f.call(admin);
+  assert.equal(fresh.revision,start.revision);
+  assert.equal(fresh.schoolPeriodStarts[2],'08:05');
+  assert.equal(start.schoolPeriodStarts[2],'08:00');
+  assert.equal(f.call(author).schoolPeriodStarts,undefined);
+  for (const action of ['validate','save','confirm'])
+    assert.throws(()=>f.call(admin,action,{...cmd,lessons:start.lessons}),/School times changed/);
+  assert.equal(f.call(admin).version,start.version);
+  const saved=f.call(admin,'save',{...cmd,reviewedStarts:fresh.schoolPeriodStarts,lessons:start.lessons});
+  assert.equal(saved.version,start.version+1);
+  assert.deepEqual(saved.schoolPeriodStarts,fresh.schoolPeriodStarts);
+});
+
+test('Apply checks the school clock reviewed with the confirmed plan',t=>{
+  const f=fixture(t), cmd=confirm(f,admin);
+  const reviewedStarts=f.call(admin).schoolPeriodStarts;
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  assert.throws(()=>f.activate(admin,{...cmd,reviewedStarts}),/School times changed/);
+  assert.equal(f.call(admin).appliedVersion,null);
+});
 
 test('Only an approved school account sees this date. Sponsors cannot decide for each other',t=>{
   const f=fixture(t);
