@@ -212,6 +212,7 @@ async function start() {
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
     ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
+    ctx.teacherPattern = (date,teacher) => api('timetable',{date,teacher,weekly:true,expectedActor:user.email});
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);

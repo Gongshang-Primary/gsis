@@ -431,3 +431,10 @@ export function guardStapler(sql,previous,data) {
       'Edit the applied timetable in STAPLER for '+day+'.',409);
   }
 }
+
+export function originalGrid(sql,date) {
+  if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'") ||
+      !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date)) return null;
+  const plan=initialPlan(sql,date,{version:1});
+  return plan?.lessons?.length ? {date,staff:plan.staff,lessons:plan.lessons} : null;
+}

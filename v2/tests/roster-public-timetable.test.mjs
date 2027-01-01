@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { display, emptyDay } from '../public/suite-roster-policy.js';
 import { writeRoster } from '../server/suite-roster-storage.mjs';
-import { publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
+import { teacherPattern, publishedTimetable, saveTimetable } from '../server/roster-public-timetable.mjs';
 
 const date = '2099-01-05', other = '2099-01-06';
 function school(t) {
@@ -193,4 +193,39 @@ test('Suite.run checks the actor and preserves the published timetable through a
   const released = save({releaseAbsence:{date,id:'private_a',periods:[1],confirmed:true}},edited.revision);
   assert.deepEqual(released.data.published[date],[]);
   assert.deepEqual(read(),published);
+});
+
+test('teacher weeks use saved parity and never expose hidden rows', async t => {
+  const {rememberBaseline} = await import('../server/roster-baselines.mjs');
+  const {sql,save} = school(t);
+  const next='2099-01-12';
+  const first=publish({},draft());
+  const second=publish(first,draft(next),false);
+  save({},first);
+  save(first,second);
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  rememberBaseline(sql,admin,{date,through:next,week:'even',staffIds:first.days[date].staff.map(s=>s.id),
+    days:[{date,week:'even'},{date:next,week:'odd'}]},second.days);
+  const full=teacherPattern(sql,admin,date,'Name A');
+  assert.deepEqual(full.days.map(d=>d.week),['even','odd']);
+  const staff=teacherPattern(sql,{role:'staff'},date,'Name A');
+  assert.deepEqual(staff.days.map(d=>d.week),['even']);
+  assert.equal(JSON.stringify(staff).includes('private'),false);
+  assert.deepEqual(teacherPattern(sql,{role:'staff'},next,'Name A').days,[]);
+});
+
+test('an applied STAPLER day retains its original period for comparison', t => {
+  const {sql,save} = school(t);
+  const day=draft();
+  day.staplerDate=date;
+  sql.exec('CREATE TABLE stapler_applied(day TEXT)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?)',date);
+  sql.exec('CREATE TABLE stapler_chunks(day TEXT, version INTEGER, seq INTEGER, content TEXT)');
+  sql.exec('INSERT INTO stapler_chunks VALUES(?,0,0,?)',date,JSON.stringify(day));
+  day.lessons[0].subject='Special programme';
+  save({},publish({},day));
+  const result=teacherPattern(sql,{role:'staff'},date,'Name A');
+  assert.equal(result.active,true);
+  assert.equal(result.days[0].lessons[0].subject,'Math');
+  assert.equal(publishedTimetable(sql,date).day.lessons[0].subject,'Special programme');
 });
