@@ -47,3 +47,25 @@ test('Bulk creation skips teaching, recess and occupied class periods',()=>{
   const filled=fillEmpty(rows,{...lesson,className:'4B',teachers:['a']},[0,1,2,3,4,5]);
   assert.deepEqual(filled.slice(rows.length).map(row=>row.periods),['0','5']);
 });
+
+test('Unscheduled Pit cards use the chosen slot once, including P0',()=>{
+  const pit={...lesson,teachers:['a'],periods:'',pit:true};
+  assert.deepEqual(moveCard([pit],pit,null,null,drop('b',0)),[{...pit,pit:false,teachers:['b'],periods:'0'}]);
+  assert.deepEqual(moveCard([pit],pit,null,null,drop('4A',16,'class')),[{...pit,pit:false,periods:'16'}]);
+  assert.throws(()=>moveCard([lesson,pit],pit,null,null,drop('a',1)),/already/);
+});
+
+test('Whole class planning includes explicit teaching groups while exact group edits stay scoped',()=>{
+  const group={...lesson,className:'4A · Group 1',periods:'3'};
+  const next={...lesson,className:'4A · Group 2',id:'g2',teachers:['c'],periods:'3'};
+  assert.equal(suspendCards([group,next],'class','4A',3,3,'Trip').filter(r=>r.pit).length,2);
+  assert.equal(suspendCards([group,next],'class',group.className,3,3,'Trip').filter(r=>r.pit).length,1);
+  assert.throws(()=>fillEmpty([group],{...lesson,teachers:['c']},[3]),/No free/);
+  const parked=placeRecess([group,next],['4A'],3,3);
+  assert.equal(parked.filter(r=>r.pit).length,2);
+  assert.throws(()=>moveCard(parked,parked[1],null,null,drop('c',3)),/recess/);
+  const rows=placeRecess([group],['4A'],2,2);
+  const moved=moveRecess(rows,rows[1],3,false);
+  assert.equal(moved[0].periods,'2');
+  assert.ok(resetRecess(moved)[0].pit);
+});

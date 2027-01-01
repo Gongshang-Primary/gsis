@@ -1,3 +1,4 @@
+import {membership,matchesClass} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -87,7 +88,7 @@ export function suspendCards(rows,target,id,from,to,reason) {
   if (!id || from>to || !reason.trim()) throw Error('Choose a target, period range and reason.');
   const teacher=target==='teacher';
   const next=rows.flatMap(row=>{
-    if (row.pit || row.recess || row.suspended || !(teacher ? row.teachers.includes(id) : row.className===id)) return [row];
+    if (row.pit || row.recess || row.suspended || !(teacher ? row.teachers.includes(id) : matchesClass(row,id))) return [row];
     const slots=periods(row.periods);
     const moved=slots.filter(n=>n>=from && n<=to);
     if (!moved.length) return [row];
@@ -118,7 +119,7 @@ export function suspendDialog(dialog,rows,names,edit) {
   const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
   const who=selector('Name',names);
   target.onchange=()=>{
-    const groups=[...new Set(rows.map(row=>row.className).filter(Boolean))].sort();
+    const groups=[...new Set(rows.flatMap(row=>[membership(row)[0],row.className]).filter(Boolean))].sort();
     who.replaceChildren();
     for (const [key,label] of target.value==='teacher' ? names : groups.map(g=>[g,g])) who.add(new Option(label,key));
   };

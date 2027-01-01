@@ -6,3 +6,12 @@ export function membership(lesson) {
   return separator < 0 ? [label, ''] :
     [label.slice(0, separator).trim(), label.slice(separator + 3).trim()];
 }
+
+// Recess belongs to the whole class, including each explicitly linked group.
+export function classKey(lesson) {
+  return membership(lesson)[0].normalize('NFKC').replace(/\s+/g,' ').toLowerCase();
+}
+export function matchesClass(lesson,label) {
+  const target={className:label};
+  return membership(target)[1] ? lesson.className===label : classKey(lesson)===classKey(target);
+}

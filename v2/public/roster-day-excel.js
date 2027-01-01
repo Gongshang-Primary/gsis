@@ -1,6 +1,7 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
+import { periodTime } from './roster-period-time.js';
 
 const order = new Intl.Collator('en-SG',{numeric:true});
 function checkDate(date,rows) {
@@ -17,37 +18,47 @@ const cell = (group,name,period,text) => {
   if (!cells.has(period)) cells.set(period,[]);
   cells.get(period).push(text);
 };
-function grid(name,label,date,group,last) {
+function grid(name,label,date,group,last,times) {
   const numbers=Array.from({length:last+1},(_,i)=>i);
-  return {name,headers:['Date',label,...numbers.map(n=>'P'+n)],
-    widths:[15,26,...numbers.map(()=>22)],
+  return {name,headers:['Date',label,...numbers.map(n=>'P'+n+(times?' · '+times[n]:''))],
+    widths:[15,26,...numbers.map(()=>times?26:22)],
     rows:[...group.keys()].sort(order.compare).map(key=>[date,key,...numbers.map(n=>
       (group.get(key).get(n)||[]).join('\n'))])};
 }
 const sorted=(a,b)=>a[1]-b[1] || order.compare(a[2],b[2]);
 
-export function staplerSheets({date,staff,lessons}) {
+export function staplerSheets({date,staff,lessons,starts}) {
   checkDate(date,lessons);
   const names=new Map(staff.map(({id,name})=>[id,name]));
   const teachers=new Map(staff.map(({name})=>[name,new Map()]));
   const classes=new Map(), rows=[];
   let last=0;
   for(const l of lessons) {
+    if (l.pit || l.mat) continue;
     const people=l.teachers.map(id=>names.get(id));
-    if(!people.length || people.some(name=>!name)) throw Error('Check the teacher for each lesson.');
+    if (l.recess===true) {
+      if (people.length || !l.className?.trim() || l.subject!=='Recess' || l.suspended || l.venue)
+        throw Error('Check the recess class and periods.');
+    } else if(!people.length || people.some(name=>!name)) throw Error('Check the teacher for each lesson.');
     const team=people.join(', ');
     const flag=l.suspended?'Suspended':'';
     for (const p of periods(l.periods,false)) {
       last=Math.max(last,p);
-      rows.push([date,p,l.className,l.subject,l.venue||'',team,flag||'Active']);
+      rows.push([date,p,l.className,l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
       for (const name of people)
         cell(teachers,name,p,words(flag,l.className,l.subject,l.venue));
       cell(classes,l.className,p,words(flag,l.subject,team,l.venue));
     }
   }
+  const times=starts && Array.from({length:last+1},(_,p)=>{
+    const [start,end]=periodTime(p,starts);
+    if (![start,end].every(t=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)) || start>=end)
+      throw Error('Check the period times.');
+    return start+' to '+end;
+  });
   return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
-    widths:[15,10,22,20,19,35,16],rows:rows.sort(sorted)},
-    grid('Teachers','Teacher',date,teachers,last),grid('Classes','Class / TG',date,classes,last)];
+    widths:[15,times?26:10,22,20,19,35,16],rows:rows.sort(sorted),times},
+    grid('Teachers','Teacher',date,teachers,last,times),grid('Classes','Class / TG',date,classes,last,times)];
 }
 
 export function reliefSheets({date,rows}) {
@@ -77,7 +88,7 @@ async function download(kind,date,sheets,state) {
   const book=new ExcelJS.Workbook();
   book.creator='GSiS';
   book.title=kind+' '+date;
-  for (const {name,headers,widths,rows} of sheets) {
+  for (const {name,headers,widths,rows,times} of sheets) {
     const sheet=book.addWorksheet(name,{
       views:[{state:'frozen',xSplit:2,ySplit:2}],
       pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:2'},
@@ -100,6 +111,8 @@ async function download(kind,date,sheets,state) {
     for (const values of rows) {
       // Only scalar values enter Excel. Never interpret uploaded text as a formula.
       const row=sheet.addRow(values.map(v=>typeof v==='number'?v:String(v??'')));
+      // Show the time range while keeping the period numeric for sorting.
+      if (times) row.getCell(2).numFmt='"P"0" · '+times[values[1]]+'"';
       let height=1;
       row.eachCell((c,i)=>{
         c.alignment={wrapText:true,vertical:'middle'};

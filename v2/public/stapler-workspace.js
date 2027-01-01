@@ -1,3 +1,4 @@
+import {membership,classKey} from './roster-membership.js';
 import {button,el} from './ui.js';
 import {moveCard,moveRecess,placeRecess,resetRecess} from './stapler-board.js';
 import {cardPit} from './roster-stapler-cards.js';
@@ -14,8 +15,8 @@ function choose(d,title,choices) {
 export function recessDialog(dialog,rows,edit,card,starts) {
   const d=dialog(card ? 'Move recess' : 'Manage recess');
   const slots=Array.from({length:17},(_,n)=>[n,'P'+n]);
-  const names=[...new Set(rows.map(r=>r.className).filter(Boolean))].sort();
-  const available=names.filter(name=>!rows.some(r=>r.recess && r.className===name));
+  const names=[...new Set(rows.map(r=>membership(r)[0]).filter(Boolean))].sort();
+  const available=names.filter(name=>!rows.some(r=>r.recess && classKey(r)===classKey({className:name})));
   const markers=rows.filter(r=>r.recess);
   if (card) {
     const [start]=periods(card.periods);
@@ -157,7 +158,7 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
     const pane=el('div',null,'stapler-pane');
     panes.append(pane);
     const filter=view[tab]??={tab,query:'',offset:0,top:0};
-    grid(pane,rows.filter(r=>!r.pit),names,filter,edit?editCard:null,starts,{bind,destination,scroll(box){
+    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,destination,scroll(box){
       box.scrollLeft=view.left || 0;
       box.scrollTop=filter.top;
       box.addEventListener('scroll',()=>{
