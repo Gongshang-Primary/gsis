@@ -16,22 +16,33 @@ const clock = (n) => n == null ? '' : String(Math.floor(n / 60)).padStart(2, '0'
 const date = (s) => typeof s === 'string' && /^20\d\d-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 
-export function validateAbsenceTypes(types) {
+export function validateAbsenceTypes(types, previous = []) {
   if (!Array.isArray(types) || types.length > 80) throw Error('Use up to 80 absence types.');
   const ids = new Set(), names = new Set();
   for (const t of types) {
-    if (!fields(t, ['id','label','allowSelectAll','todayOnly','allowedPeriods','afterMinutes','minStartMinutes','leaveSchoolEarly']) ||
+    if (!fields(t, ['id','label','allowSelectAll','todayOnly','allowedPeriods','afterMinutes','minStartMinutes','leaveSchoolEarly','requiresDetail','active']) ||
       !validId(t.id) || ids.has(t.id) || !named(t.label, 100) || names.has(t.label.toLowerCase()))
       throw Error('Give each absence type a unique name.');
     if (typeof t.todayOnly !== 'boolean' || typeof t.allowSelectAll !== 'boolean' ||
-      (Object.hasOwn(t,'leaveSchoolEarly') && typeof t.leaveSchoolEarly !== 'boolean') ||
+      ['leaveSchoolEarly','requiresDetail','active'].some(key=>Object.hasOwn(t,key) && typeof t[key]!=='boolean') ||
       !minute(t.afterMinutes) || !minute(t.minStartMinutes) ||
       !(t.allowedPeriods === null || picks(t.allowedPeriods, periods)))
       throw Error('Check times and allowed periods for ' + t.label + '.');
     ids.add(t.id);
     names.add(t.label.toLowerCase());
   }
-  return types;
+  // An older settings editor may omit new fields when renaming a rule.
+  // Only an explicit choice can disable the old requirement or reactivate it.
+  return types.map(type => {
+    const prior = previous.find(t => t.id === type.id);
+    if (!prior) return type;
+    const required = requiresReasonDetail(prior);
+    return {
+      ...(required || prior.requiresDetail === false ? {requiresDetail:required} : {}),
+      ...(prior.active === false ? {active:false} : {}),
+      ...type,
+    };
+  });
 }
 
 export function typePeriods(type, starts) {
@@ -39,10 +50,21 @@ export function typePeriods(type, starts) {
     (type?.minStartMinutes == null || minutes(starts[p]) >= type.minStartMinutes));
 }
 
+// Older rules inferred this from the label. Once edited, the explicit
+// setting follows the rule even when the administrator changes its name.
+export const requiresReasonDetail = type =>
+  type?.requiresDetail ?? /^others?$/i.test(type?.label?.trim() || '');
+
 export function validateAbsenceType(types = [], input, starts, now = Date.now()) {
-  if (!types.length && input.typeId == null) return {};
-  const type = types.find(t => t.id === input.typeId);
+  if (Object.hasOwn(input,'otherReason') &&
+      (typeof input.otherReason !== 'string' || input.otherReason.length > 250))
+    throw Error('Use up to 250 characters for reason details.');
+  const detail = input.otherReason?.trim();
+  const reason = detail ? {otherReason:detail} : {};
+  if (!types.some(t => t.active !== false) && input.typeId == null) return reason;
+  const type = types.find(t => t.active !== false && t.id === input.typeId);
   if (!type) throw Error('Choose a current absence type.');
+  if (requiresReasonDetail(type) && !detail) throw Error('Enter reason details for ' + type.label + '.');
   const sgt = new Date(now + 8 * 3600000);
   if (type.todayOnly && (input.date !== sgt.toISOString().slice(0, 10) ||
     (input.until ?? input.date) !== input.date)) throw Error('This absence type is for today only.');
@@ -54,7 +76,7 @@ export function validateAbsenceType(types = [], input, starts, now = Date.now())
       throw Error('Select permitted periods for ' + type.label + '.');
   }
   // Snapshot the administrator's choice at submission. Labels and IDs are editable.
-  return { typeId: type.id, typeLabel: type.label,
+  return { typeId: type.id, typeLabel: type.label, ...reason,
     ...(type.leaveSchoolEarly === true ? { leaveSchoolEarly:true } : {}) };
 }
 
@@ -153,6 +175,7 @@ function periodGrid(starts, value, update) {
 }
 
 function typeEditor(host, types, starts, submit) {
+  for (const type of types) type.requiresDetail = requiresReasonDetail(type);
   const list = el('div',null,'ops-type-list');
   let dragged = null;
   function move(i, j) {
@@ -206,6 +229,8 @@ function typeEditor(host, types, starts, submit) {
         el('p','Select allowed periods. Times are in Singapore time.', 'hint'),
         periodGrid(starts,t.allowedPeriods ?? periods,v => { t.allowedPeriods = v.length === 17 ? null : v; }));
       card.append(row);
+      control(card,'Available for new reports','checkbox',t.active !== false,v => { t.active = v; });
+      control(card,'Require reason details','checkbox',t.requiresDetail,v => { t.requiresDetail = v; });
       control(card,'Leave School Early (LSE) · inform duty SMC on first report','checkbox',
         t.leaveSchoolEarly === true,v => { t.leaveSchoolEarly = v; });
       card.append(details);
@@ -214,7 +239,7 @@ function typeEditor(host, types, starts, submit) {
   }
   const actions = el('div',null,'ops-actions');
   actions.append(button('Add absence type', () => {
-    types.push({id:'type-'+crypto.randomUUID(),label:'',todayOnly:false,allowSelectAll:true,
+    types.push({id:'type-'+crypto.randomUUID(),label:'',todayOnly:false,allowSelectAll:true,requiresDetail:false,
       allowedPeriods:null,minStartMinutes:null,afterMinutes:null});
     draw();
     list.lastElementChild.querySelector('input').focus();
@@ -224,7 +249,8 @@ function typeEditor(host, types, starts, submit) {
       throw Error('Check the earliest start time. Each type needs at least one period.');
     return {absenceTypes:rows};
   }), 'primary'));
-  host.append(list, actions);
+  host.append(el('p', 'Inactive types stay on past reports. If no types are active, staff can report without choosing a type.', 'hint'),
+    list, actions);
   draw();
 }
 

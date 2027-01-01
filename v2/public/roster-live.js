@@ -100,7 +100,7 @@ export function liveRoster(ctx,api,current) {
       }
       Object.assign(ctx,{
         staff:[], absenceContacts:[], adHocContacts:[], quotaInputs:undefined,
-        allocationFolderId:'', allocationLogs:[], exchange:{}, waDuties:{}, timetableAbsences:[],
+        allocationFolderId:'', allocationLogs:[], allocationTrail:{}, dutyHistory:[], exchange:{}, waDuties:{}, timetableAbsences:[],
       },state);
       ctx.state=state;
       current().refresh();
@@ -145,4 +145,68 @@ export function liveRoster(ctx,api,current) {
   window.addEventListener('hashchange',queue);
   window.addEventListener('online',connect);
   connect();
+}
+
+// A lost response cannot establish delivery. Compare an authorised fresh read
+// with the exact release or manual choice. Never replay a publication.
+export function compareSave(base,draft,online,cell,publication) {
+  const result=(matched,message,retry=false)=>({matched,message,retry});
+  if (publication) {
+    const {date,id}=publication;
+    const sent=draft.archive?.at(-1);
+    const latest=online.archive?.findLast(row=>row.date===date);
+    if (sent?.date===date && sent.id===id && same(sent,latest) &&
+        online.visibility?.[date]===true && same(online.published?.[date],sent.rows))
+      return result(true,'Publication verified against the saved record. Check WhatsApp status separately.');
+    const found=online.archive?.some(row=>row.date===date && row.id===id);
+    return result(false,found ?
+      'The release exists but the visible publication changed. Review publication history before sending anything.' :
+      'No matching release was found for '+date+'. Refresh and check publication history and WhatsApp status before publishing again.');
+  }
+  const {date,id}=cell;
+  const mine=draft.days?.[date], current=online.days?.[date];
+  if (!current || !mine || !same(context(current),context(mine)) ||
+      !same(base.onDuty?.[date],online.onDuty?.[date]) ||
+      !same(base.visibility?.[date],online.visibility?.[date]) ||
+      !same(base.archive?.findLast(r=>r.date===date),online.archive?.findLast(r=>r.date===date)))
+    return result(false,'The timetable, access or publication changed. Refresh and review this date again.');
+  const describe=day=>{
+    const [row,skip]=choice(day,id);
+    if (skip) return 'No relief';
+    if (!row) return 'Unassigned';
+    return day.staff.find(s=>s.id===row.staffId)?.name || 'Unknown teacher';
+  };
+  if (same(choice(mine,id),choice(current,id)))
+    return result(true,'The online duty matches your choice. No further change was sent.');
+  let retry=false;
+  try {retry=!!rebaseChoice(base,draft,online,cell);} catch { /* A changed schedule cannot be retried. */ }
+  return result(false,'Your choice was '+describe(mine)+'. The online duty shows '+describe(current)+'. '+
+    (retry?'Review before retrying this choice.':'Refresh before making another change.'),retry);
+}
+
+export async function reviewInterruptedSave({api,user,choice,publication,base,draft,revision,submit}) {
+  let state;
+  try { state=await api('state'); }
+  catch { throw Error('Save response lost. Reconnect and review the current Roster before trying again.'); }
+  if (state.user?.email!==user.email || state.user?.role!==user.role || state.brief ||
+      !state.data || !Number.isSafeInteger(state.revision) || state.revision<revision)
+    throw Error('Access or the online version changed. Refresh Roster.');
+  const result=compareSave(base,draft,state.data,choice,publication);
+  if (result.matched) return {...state,warning:result.message,recovered:true};
+  if (!result.retry || publication) throw Error('Save response lost. '+result.message);
+  const {modal,el}=await import('./ui.js');
+  const dialog=modal('Review interrupted assignment');
+  dialog.add(el('p',choice.date+' · Online revision '+state.revision),
+    el('p',result.message),el('p','Retry updates only this duty. Close to keep the online version.'));
+  const retry=await new Promise(resolve=>{
+    const box=dialog.actions.closest('dialog');
+    box.addEventListener('close',()=>resolve(false),{once:true});
+    dialog.submit('Retry this assignment',()=>resolve(true));
+    dialog.show();
+  });
+  if (!retry) throw Error('No retry sent. Refresh Roster to view the current version.');
+  const merged=rebaseChoice(base,draft,state.data,choice);
+  if (!merged) throw Error('Refresh before editing the duty.');
+  try {return await submit(state.revision,merged);}
+  catch {throw Error('Could not verify the retry. Refresh and compare the duty before continuing.');}
 }

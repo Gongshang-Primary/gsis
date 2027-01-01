@@ -198,6 +198,7 @@ const roster = {
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
       'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
+        'Administrators can open Duty change history to check the latest 100 changes. Check the dates and members carefully. A saved period can change access immediately.',
         'Choose Add duty period. Use a separate row for each team, even if the change falls in the middle of a term.',
         'Set Start date and End date. Read the month shown below the fields. Both dates count. Use the same date twice for one day. Choose Weekdays only to skip Saturdays and Sundays.',
         'For example, 4 to 17 January 2027 gives 14 dates, or 10 weekdays before closures. A second team can start on 18 January.',
@@ -301,13 +302,17 @@ const roster = {
         'Review the candidate’s day and choose Assign. Confirm the details. Use Combine only if the classes can be taught together. Record the reason.',
         'Use No relief needed when a lesson deliberately requires no cover. Use Resume cover to reopen it. Choose Return to auto to release a protected choice where offered.',
         'Use Started periods to protect periods already under way. Choose Fill gaps or Auto relief, then review every unfilled period and any clashes in Class view.',
+        'Check proposals for each affected lesson. Open the linked period, check the colleague and decide whether to combine the classes. A proposal leaves the decision with the duty officer.',
+        'If a save is interrupted, compare your choice with the online duty. Retry only the reviewed assignment. If the timetable changed, refresh and check the date again.',
         'Open Allocation log for the evidence behind a run. Recheck changes on Daily Notify before publishing.'
       ], ['Auto relief preserves manual, peer and SMC decisions. A combined lesson adds no extra R charge.', 'Reasons marked visible to staff can appear in the allocation log. Do not include private absence details.']),
     chapter('notify', 'Publish relief and check delivery', duty, 'Roster › Daily Notify',
       'Publishing makes the selected timetable, relief assignments and allocation log visible to staff. Enabled alerts may also be queued.', [
         'Check the date, unfilled periods, deliberate no cover decisions and changes since the visible release. Review staff facing reasons.',
+        'Use Review by teacher to check cover by absent teacher or relief teacher. This view does not select message recipients.',
         'Choose Publish and check the date. Use Changed duties and cancellations for corrections. All eligible teachers also includes unchanged duties that have no previous notice.',
         'Choose Quiet to publish without release messages. Separate scheduled reminders keep their settings.',
+        'If the publication response is lost, choose Check saved publication. This checks the original release without sending it again. Check the archive and WhatsApp status separately before any further action.',
         'Select Review publication. Check the recipients and exclusions. Choose Publish and queue or Publish quietly. Verify the published day and the WhatsApp status. A queued notice still needs delivery.',
         'Open WhatsApp status. Confirm the recipients and correct missing or shared numbers in Contacts before sending. Review unsent changes includes eligible additions and cancellations.',
         'Check Awaiting acknowledgement for outstanding replies. Search for a teacher by name. These filters change the list only. A bulk review still includes the whole eligible group.',
@@ -418,7 +423,7 @@ const roster = {
     chapter('roster-config', 'Set rules and recurring instructions', admin, 'Roster › System config',
       'Review settings before the first duty run of a term. Check which dates and staff each change affects.', [
         'Open System config. Review staff groups, layer order, exclusions and limits for total, relief and consecutive periods. Check any date specific settings before saving.',
-        'Use Absence types to check each type, its timing and permitted periods. Leave School Early can queue a notice for duty SMC on the first report when enabled.',
+        'Use Absence types to check each type, its timing, permitted periods and required details. Deactivate a type to keep it out of new reports while preserving previous entries. Leave School Early can queue a notice for duty SMC on the first report when enabled.',
         'Use Recess Regression to check affected dates, levels and supervision periods. Verify the resulting classes in Class view.',
         'In Custom Notifications choose Add directions. Check classes, periods and instructions before enabling them for future publications. Use Pause when the instruction no longer applies.'
       ], ['Check one affected date and one unaffected date. Older publications retain their recorded instructions.']),

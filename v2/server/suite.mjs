@@ -170,6 +170,13 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
 // Home and Report Absence do not need timetable IDs or historical plans.
 // Single date review adds just the authorised draft, publication and lineup.
 // A partial projection is never a source document for a write.
+function dutyAudit(sql,user) {
+  if (user.role!=='admin') return {};
+  const dutyHistory=[...sql.exec(`SELECT revision,actor,at,action FROM suite_history
+    WHERE module='roster' AND (action LIKE '% SMC duty period %' OR action='Edited SMC duty dates')
+    ORDER BY revision DESC LIMIT 100`)];
+  return {dutyHistory};
+}
 function rosterStart(sql, user, revision, reviewDate) {
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
   const index=reportIndex(sql,user);
@@ -180,6 +187,7 @@ function rosterStart(sql, user, revision, reviewDate) {
   const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
   const summary=roster.dashboard(day,user);
   const source={onDuty,absenceCalendar,absenceTypes,dutyPeriods};
+  const exchange={};
   if (reviewDate) {
     const selected=reviewDate===today ? day : noticeRoster(sql,reviewDate,reviewDate);
     // Never return raw notice records. Legacy readers can load more dates.
@@ -189,6 +197,13 @@ function rosterStart(sql, user, revision, reviewDate) {
     if (user.role==='admin' || onDuty?.[reviewDate]?.includes(user.email))
       source.days=withPeerReservations(dated,preferences(sql).timing.periodStarts,Date.now(),
         providerAvailability(sql,absenceCalendar || [],profiles)).days;
+    if (source.days && dated.exchange?.proposals?.some(p=>p.date===reviewDate)) {
+      const starts=preferences(sql).timing.periodStarts;
+      const scoped=exchangeView({...dated,days:source.days},profiles,user,starts,Date.now(),
+        providerAvailability(sql,absenceCalendar || [],profiles));
+      const proposals=scoped[reviewDate]?.proposals;
+      if (proposals?.length) exchange[reviewDate]={proposals};
+    }
     source.published=dated.published;
     source.visibility=dated.visibility;
     const status=roster.dashboard(dated,user)[reviewDate];
@@ -201,7 +216,7 @@ function rosterStart(sql, user, revision, reviewDate) {
   }
   const visible=roster.view(source,user);
   return {
-    brief:true, user, revision, exchange:{},
+    brief:true, user, revision, exchange, ...(reviewDate ? dutyAudit(sql,user) : {}),
     data:{onDuty:visible.onDuty, absenceCalendar:visible.absenceCalendar, absenceTypes:visible.absenceTypes,
       // Keep a marker inside the projection in case it is accidentally posted as a full plan.
       ...(reviewDate ? {reviewDate,days:visible.days || {},published:visible.published || {},
@@ -222,7 +237,8 @@ function rosterProjection(sql, data, user) {
   const inputs = rosterInputs(sql,data,user,profiles);
   return {
     ...inputs,
-    ...allocationView(sql,data),
+    ...dutyAudit(sql,user),
+    ...allocationView(sql,data,user),
     timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
     waDuties: ownDuties(sql,data,user.email,profiles),
     exchange: exchangeView(data,profiles,user,inputs.periodStarts,Date.now(),
@@ -502,6 +518,8 @@ export class Suite {
           ? (body.data.dutyPeriod.after ? body.data.dutyPeriod.before ? 'Edited' : 'Added' : 'Removed') +
             ' SMC duty period ' + (body.data.dutyPeriod.after || body.data.dutyPeriod.before).from + ' to ' +
             (body.data.dutyPeriod.after || body.data.dutyPeriod.before).to
+        : app === 'roster' && Object.keys(body.data).length===1 && body.data.onDuty
+          ? 'Edited SMC duty dates'
         : app === 'roster' && body.data.applyStapler
           ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
         : app === 'roster' && body.data.reuseBaseline

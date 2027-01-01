@@ -1,3 +1,4 @@
+import {groupReview} from './roster-notify-groups.js';
 import { periodDates } from './roster-duty-periods.js';
 import { reviewDutyCoverage } from './roster-duty-coverage.js';
 import { dutyLink } from './roster-link.js';
@@ -10,7 +11,7 @@ import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
-import { lessonCover, instructionNote } from './roster-exchange.js';
+import { lessonCover, instructionNote, proposalPanel } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
 import { pages, home, breadcrumb, initialPage } from './roster-home.js';
 import { planner } from './roster-planner.js';
@@ -350,13 +351,14 @@ export function mount(root, ctx) {
         rows,
       });
     }
-    await ctx.save(next,choice);
+    const receipt=await ctx.save(next,choice,publication ? {date:day.date,id:publication.id} : undefined);
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
       if (publication && admin && hasDrive(email)) await sync();
       else if (report) ctx.status('Relief saved. See Allocation log for the text report.');
     }
+    return receipt;
   }
   function editRows(kind, adhoc = false) {
     const day = dayAt();
@@ -860,7 +862,13 @@ export function mount(root, ctx) {
       }
       review.submit(count ? 'Publish and queue ' + count : 'Publish quietly', async () => {
         check();
-        await save(day,null,release);
+        let receipt;
+        try { receipt=await save(day,null,release); }
+        catch (error) {
+          if (error.publicationUnverified) review.actions.lastElementChild.textContent='Check saved publication';
+          throw error;
+        }
+        if (receipt?.recovered) return;
         ctx.status('Published ' + target + (count ? ' · Queued ' + count + '. Check WhatsApp status for delivery.' : ' · No release notices.'));
       });
       review.show();
@@ -1275,6 +1283,19 @@ export function mount(root, ctx) {
         ui.tools.append(button('Add duty period',add,'primary'),
           button('Review coverage', () => reviewDutyCoverage(ctx,date)),
           button(dailyOfficers?'Duty lineup':'Daily dates',()=>{ dailyOfficers=!dailyOfficers;render(); }));
+        if (admin && ctx.dutyHistory?.length) ui.tools.append(button('Duty change history',()=>{
+          const review=modal('Duty change history',true);
+          review.add(el('p','Up to 100 recorded changes, newest first. Times are in Singapore.'));
+          const items=el('ol');
+          const format=new Intl.DateTimeFormat('en-SG',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'short'});
+          for (const row of ctx.dutyHistory) {
+            const item=el('li');
+            item.append(el('strong',row.action),el('p','Revision '+row.revision+' · '+format.format(row.at)+' · '+row.actor));
+            items.append(item);
+          }
+          review.add(items);
+          review.show();
+        }));
         if (!dailyOfficers) {
           if (ctx.rosterSummary?.[date]?.missingDuty) ui.tools.append(el('strong','⚠ No SMC scheduled','error'));
           const covered = new Set(periods.flatMap(periodDates));
@@ -1516,6 +1537,7 @@ export function mount(root, ctx) {
         ui.tools.append(warning);
       }
       if (!offline && tab === 'Relief') {
+        proposalPanel(ui.tools,ctx,date,{schedule:s,state:plannerState});
         const started = new Set(periods(freezeStarted(day,ctx.periodStarts).started));
         for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
           const label = r.cover + ' · P' + r.period + ' · ' + r.className;
@@ -1670,6 +1692,7 @@ export function mount(root, ctx) {
         ui.tools.append(button('WhatsApp status', () => reviewMessages(date)));
       const notice = lseNotices(ctx, day);
       if (notice) ui.tools.append(notice);
+      groupReview(ui.tools,day,rows,s.demands);
       notifySummary(ui, rows, ctx.data.published?.[date]);
       dayUi.render('Daily Notify', rows, reportColumns.slice(0, 7));
     } else {
@@ -1682,6 +1705,7 @@ export function mount(root, ctx) {
           reportColumns,
           schedule: s,
           state: plannerState,
+          allocationTrail: canPublish() ? ctx.allocationTrail?.[date] : undefined,
           assign: async (row, staffId, reason, operation) => {
             const next = dayAt();
             const clear = updateChoice(next, row.id, staffId, reason, operation);

@@ -1,6 +1,7 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
 import { contacts } from './wa-directory.mjs';
+import { display } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
     date TEXT, demand TEXT, revision INTEGER, detail TEXT, PRIMARY KEY(date,demand,revision))`);
@@ -21,6 +22,35 @@ const line = (r) =>
   ['P' + r.period, r.className, r.subject, r.venue, r.cover || 'Unfilled', r.origin]
     .filter(Boolean).map(clean).join(' | ');
 
+const lesson = r => ['P' + r.period, r.className, r.subject, r.venue].filter(Boolean).map(clean).join(' · ');
+const outcome = r => [r.cover, r.origin, r.charge === 0 && 'Combined · 0 R'].filter(Boolean).map(clean).join(' · ');
+const signed = (revision, now) => ' | revision ' + revision + ' | ' +
+  new Date(now).toLocaleString('en-SG', {timeZone:'Asia/Singapore'}) + ' SGT';
+
+// A run may keep, reopen or replace an existing decision. Capture its actual
+// outcomes here. The immutable run already holds the ranking evidence. Use a
+// reserved non-demand prefix and bounded batches to stay within SQLite limits.
+function captureRun(sql, day, run, revision, actor, previous) {
+  const prior = byDemand(previous);
+  const selected = new Set(run.selections?.map(choice => choice.demandId));
+  const rows = display(day).map(r => {
+    // A late report can remove a prior automatic duty even in Fill gaps.
+    // A later unsuccessful retry must not take credit for reopening it.
+    const status = selected.has(r.id) ? 'selected' :
+      r.origin !== 'Unfilled' ? 'retained' : prior.has(r.id) ? 'reopened' : 'open';
+    return { id:r.id, lesson:lesson(r), result:outcome(r), status };
+  });
+  for (let i = 0; i < Math.max(rows.length,1); i += 256) {
+    sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', day.date, '#' + i, revision,
+      JSON.stringify({ run:run.id, actor, rows:rows.slice(i,i+256) }));
+  }
+}
+
+export function recordScheduledAllocation(sql, day, report, revision, now, previous) {
+  setupAllocationLogs(sql);
+  captureRun(sql, day, report, revision, 'Scheduler' + signed(revision, now), previous);
+}
+
 function captureEdits(sql, before, data, actor, revision, command, email, stamp) {
   let editor;
   function editorFor(date) {
@@ -35,26 +65,35 @@ function captureEdits(sql, before, data, actor, revision, command, email, stamp)
     return editor + (before.onDuty?.[date]?.includes(email) ? ' (SMC duty)' : '') + stamp;
   }
   const peer = Object.hasOwn(command, 'lessonAction');
+  const release = Object.hasOwn(command, 'releaseAbsence');
   const clear = command.overrideClear;
   const auto = data.runs?.[before.runs?.length || 0];
+  if (auto) captureRun(sql, data.days[auto.date], auto, revision, editorFor(auto.date), before.days[auto.date]);
   for (const [date, day] of Object.entries(data.days || {})) {
     const old = before.days?.[date];
     if (date === auto?.date || old === day) continue;
     const prior = byDemand(old);
     const current = byDemand(day);
+    let lessons;
     for (const id of new Set([...prior.keys(), ...current.keys()])) {
       const a = prior.get(id);
       const b = current.get(id);
       if (a?.staffId === b?.staffId && a?.origin === b?.origin && a?.charge === b?.charge && a?.overrideReason === b?.overrideReason)
         continue;
-      const action = peer ? 'Peer exchange' : b?.charge === 0 ? 'Combined lesson' : 'Manual override';
+      const action = release ? 'Draft cover released' : peer ? 'Peer exchange' :
+        b?.charge === 0 ? 'Combined lesson' : 'Manual override';
       const from = cover(old, a) + (a ? ' (' + a.origin + ')' : '');
       const to = cover(day, b) + (b ? ' (' + b.origin + ')' : '');
       const reason = clean(!b && clear?.date === date && clear.demandId === id ? clear.reason : b?.overrideReason).trim();
-      const text = action + ' by ' + (peer ? actor : editorFor(date)) + ' | ' + from + ' → ' + to +
-        (peer ? '' : ' | Reason: ' + (reason || 'not recorded'));
+      const heading = action + ' by ' + (peer || release ? actor : editorFor(date));
+      const change = from + ' → ' + (release ? 'Removed' : to) +
+        (peer || release ? '' : ' | Reason: ' + (reason || 'not recorded'));
+      lessons ??= new Map([...(old ? display(old) : []), ...display(day)].map(r => [r.id,lesson(r)]));
+      // A release changes the draft independently of the prior publication.
+      // Never include the draft's removed cover in a staff explanation.
       sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', date, id, revision,
-        JSON.stringify({ runCount: data.runs?.length || 0, text }));
+        JSON.stringify({ heading, change, lesson:lessons.get(id),
+          ...(!release && { runCount:data.runs?.length || 0, text:heading + ' | ' + change }) }));
     }
   }
 }
@@ -67,9 +106,9 @@ function explain(sql, data, record) {
       selected.set(choice.demandId, { ...choice, run, index: i });
   }
   const edits = new Map();
-  for (const row of sql.exec('SELECT demand,detail FROM roster_edits WHERE date=? ORDER BY revision', record.date)) {
+  for (const row of sql.exec("SELECT demand,detail FROM roster_edits WHERE date=? AND demand NOT LIKE '#%' ORDER BY revision", record.date)) {
     const edit = JSON.parse(row.detail);
-    if (edit.runCount <= (selected.get(row.demand)?.index ?? -1)) continue;
+    if (!edit.text || edit.runCount <= (selected.get(row.demand)?.index ?? -1)) continue;
     if (!edits.has(row.demand)) edits.set(row.demand, []);
     edits.get(row.demand).push(edit.text);
   }
@@ -112,11 +151,10 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     markVisible(sql, before, current);
     markVisible(sql, data, current);
   }
-  const at = new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
-  const stamp = ' | revision ' + revision + ' | ' + at + ' SGT';
+  const stamp = signed(revision, Date.now());
   const actor = user.email.split('@')[0] + stamp;
   const release = Object.hasOwn(command, 'releaseAbsence');
-  if (!release) captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
+  captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
   if (record) {
     markVisible(sql, before, prior.get(record.date));
     let decisions;
@@ -129,12 +167,96 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
       decisions = record.rows.map((r) => byId.get(r.id) || 'Limited evidence.');
     } else decisions = explain(sql, data, record);
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
-    sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({ header, decisions }));
+    sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
+      header, decisions, revision, release, staffVisible:visible(data,record.date),
+    }));
     markVisible(sql, data, record);
   }
 }
 
-export function allocationView(sql, data) {
+// Build this separately from the staff and Drive logs. Only a saved revision
+// orders events. Client clocks and the current duty list cannot date or name
+// an old decision, even if it produced the same cover as today's draft.
+function reviewerTrail(sql, data, user) {
+  const authorised = date => user.role === 'admin' ||
+    (['power','user'].includes(user.role) && !!user.email && data.onDuty?.[date]?.includes(user.email));
+  const dates = Object.keys(data.days || {}).filter(authorised);
+  const trail = Object.fromEntries(dates.map(date => [date, []]));
+  if (!dates.length) return trail;
+  const runs = new Map();
+  for (let start=0; start<dates.length; start+=80) {
+    const batch = dates.slice(start,start+80);
+    const query = 'SELECT date,demand,revision,detail FROM roster_edits WHERE date IN (' +
+      batch.map(() => '?').join(',') + ') ORDER BY revision, length(demand), demand';
+    for (const {date,demand,revision,detail} of sql.exec(query,...batch)) {
+      const saved = JSON.parse(detail);
+      if (saved.run) {
+        if (!runs.has(saved.run)) runs.set(saved.run,{date,revision,actor:saved.actor,rows:[]});
+        runs.get(saved.run).rows.push(...saved.rows);
+      } else {
+        trail[date].push({
+          revision, heading:saved.heading || 'Saved change',
+          rows:[{id:demand, lesson:saved.lesson, text:saved.change || saved.text || 'Limited evidence.'}],
+        });
+      }
+    }
+  }
+  for (const run of data.runs || []) {
+    if (!Object.hasOwn(trail,run.date)) continue;
+    const saved = runs.get(run.id);
+    const picks = new Map((run.selections || []).map(s => [s.demandId,clean(s.why)]));
+    const recorded = saved?.date === run.date;
+    const rows = recorded ? saved.rows.map(({id,lesson,result,status,filled}) => {
+      const retained = status ? status === 'retained' : !picks.has(id) && (filled || result === 'No relief');
+      const text = picks.has(id) ? 'Selected ' + result + ' · ' + (picks.get(id) || 'Reason unavailable.')
+        : (retained ? 'Retained ' : status === 'reopened' ? 'Reopened · ' : '') + result;
+      return { id, lesson, retained, unchanged:status === 'open', text };
+    }) : (run.selections || []).map(s => ({
+      id:s.demandId, text:'Selected staff ID ' + clean(s.staffId) + ' · ' + (clean(s.why) || 'Reason unavailable.'),
+    }));
+    trail[run.date].push({
+      revision:recorded ? saved.revision : null,
+      heading:({ 'fill-only':'Fill gaps', auto:'Automatic allocation' }[run.mode] || 'Allocation run') + ' · ' +
+        (recorded ? saved.actor : 'Limited evidence. Operator and revision unavailable.'),
+      reference:'Run ' + clean(run.id), rows,
+    });
+  }
+  // Fetch only the headers for authorised publications. The staff log can
+  // hold hundreds of explanations and is already read by the shared view.
+  const records = (data.archive || []).filter(r => Object.hasOwn(trail,r.date));
+  const headers = new Map();
+  for (let start=0; start<records.length; start+=80) {
+    const ids = records.slice(start,start+80).map(r=>r.id);
+    const query = "SELECT id, json_extract(detail,'$.header') AS header, " +
+      "json_extract(detail,'$.revision') AS revision, json_extract(detail,'$.release') AS released, " +
+      "json_extract(detail,'$.staffVisible') AS staffVisible FROM roster_logs WHERE id IN (" +
+      ids.map(() => '?').join(',') + ')';
+    for (const row of sql.exec(query,...ids)) headers.set(row.id,row);
+  }
+  const previous = new Map();
+  for (const record of records) {
+    const {id, date, rows} = record;
+    const saved = headers.get(id) || legacy(record);
+    const current = new Set(rows.map(r => r.id));
+    const removed = (previous.get(date) || []).filter(r => !current.has(r.id));
+    previous.set(date,rows);
+    trail[date].push({
+      publication:true, revision:saved.revision ?? null, heading:saved.header,
+      reference:'Publication ' + clean(id) + ' · ' + (saved.staffVisible == null ?
+        'Original visibility unknown' : saved.staffVisible ? 'Visible at publication' : 'Hidden at publication'),
+      rows:[
+        ...rows.map(r => ({id:r.id, lesson:lesson(r), text:outcome(r)})),
+        ...removed.map(r => ({id:r.id, lesson:lesson(r),
+          text:(saved.released ? 'Released ' : 'Removed from publication · ') + outcome(r)})),
+      ],
+    });
+  }
+  for (const events of Object.values(trail)) events.sort((a,b) =>
+    (a.revision ?? Infinity) - (b.revision ?? Infinity));
+  return trail;
+}
+
+export function allocationView(sql, data, user) {
   const current = latest(data);
   const allocationLogs = [];
   const shared = new Map();
@@ -150,5 +272,6 @@ export function allocationView(sql, data) {
     for (const [i, row] of rows.entries()) lines.push('', line(row), decisions[i]);
     allocationLogs.push({ id, date, at, text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
   }
-  return { allocationLogs: allocationLogs.reverse(), allocationFolderId: data.allocationFolderId || '' };
+  return { allocationLogs: allocationLogs.reverse(), allocationFolderId: data.allocationFolderId || '',
+    ...(user && { allocationTrail:reviewerTrail(sql,data,user) }) };
 }

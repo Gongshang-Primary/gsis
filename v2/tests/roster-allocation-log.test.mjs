@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
-import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { writeRoster, readRoster } from '../server/suite-roster-storage.mjs';
+import { allocationView, recordScheduledAllocation } from '../server/roster-allocation-log.mjs';
 import { display, emptyDay, run } from '../public/suite-roster-policy.js';
 
 const date = '2099-01-05';
@@ -39,7 +40,8 @@ function fixture(t, legacy = false) {
     edit(data);
     return suite.run('roster', 'save', user, { revision, expectedActor: user.email, data });
   };
-  return { state, save, sql };
+  const trail = (user = smc) => state(user).allocationTrail;
+  return { state, save, sql, trail };
 }
 
 function auto(data, mode = 'auto') {
@@ -62,6 +64,140 @@ function reassign(data) {
   a.by = 'forged actor';
   a.overrideReason = 'Class continuity';
 }
+
+test('Only the dated reviewer sees original choice, override, hidden publication, clear and rerun in revision order', t=>{
+  const {sql,trail,save,state}=fixture(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','duty',
+    JSON.stringify({directoryName:'Alex Tan',email:smc.email,mobile:'91234567'}));
+  const initial=save(smc,auto).data;
+  const id=initial.days[date].assignments[0].demandId;
+  save(smc,reassign);
+  const hidden=save(admin,data=>publish(data,false)).data.archive[0].id;
+  save(smc,data=>{
+    data.days[date].assignments=data.days[date].assignments.filter(a=>a.demandId!==id);
+    data.overrideClear={date,demandId:id,reason:'Restore automatic choice'};
+  });
+  save(admin,data=>auto(data,'fill-only'));
+  save(admin,publish);
+  const history=trail()[date];
+  assert.deepEqual(history.map(e=>e.revision),[1,2,3,4,5,6]);
+  const rows=history.map(e=>e.rows.find(r=>r.id===id));
+  assert.ok(rows.every(r=>r.lesson==='P2 · 1P · Math'));
+  assert.match(history[0].heading,/Automatic allocation · Alex Tan \(SMC duty\).*SGT/);
+  assert.match(rows[0].text,/Selected Teacher [BC] · automatic .*Remaining R 6/);
+  assert.match(history[1].heading,/Manual override by Alex Tan/);
+  assert.match(rows[1].text,/Class continuity/);
+  assert.match(history[2].reference,/Hidden at publication/);
+  assert.match(rows[3].text,/Unfilled.*Restore automatic choice/);
+  assert.match(history[4].heading,/Fill gaps · admin/);
+  assert.match(rows[4].text,/Selected Teacher/);
+  assert.match(history[4].rows.find(r=>r.id!==id).text,/Retained Teacher/);
+  assert.match(history[5].heading,/Published by admin/);
+  assert.match(history[5].reference,/Visible at publication/);
+  assert.doesNotMatch(JSON.stringify(history),/@|91234567|Personal note|forged actor|Teacher A/);
+  assert.deepEqual(trail(admin),trail());
+  assert.deepEqual(trail(staff),{});
+  const power={email:'power@gsps.edu.sg',role:'power'};
+  sql.exec("INSERT INTO module_members VALUES('roster',?,'power')",power.email);
+  assert.deepEqual(trail(power),{});
+  const shifted=readRoster(sql);
+  shifted.onDuty={'2099-01-06':[smc.email]};
+  assert.deepEqual(allocationView(sql,shifted,smc).allocationTrail,{});
+  const response=state(staff);
+  assert.equal(response.allocationLogs.length,1);
+  assert.doesNotMatch(JSON.stringify(response),/Restore automatic choice|Class continuity|Alex Tan/);
+  assert.ok(!JSON.stringify(response).includes(hidden));
+  assert.equal(state(admin).data.allocationTrail,undefined);
+});
+
+test('Fill gaps reopens an automatic slot when both providers report away and no replacement is available',t=>{
+  const {sql,save,trail}=fixture(t);
+  save(smc,auto);
+  const ids=['B','C'];
+  const absenceCalendar=ids.map(id=>{
+    const email=id.toLowerCase()+'@gsps.edu.sg';
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',id,JSON.stringify({directoryName:'Teacher '+id,email}));
+    return {id:crypto.randomUUID(),email,by:email,date,periods:[2]};
+  });
+  writeRoster(sql,{...readRoster(sql),absenceCalendar});
+  const fill=data=>{
+    data.days[date].reportedAway=ids.map(staffId=>({staffId,periods:[2]}));
+    auto(data,'fill-only');
+    delete data.days[date].reportedAway;
+  };
+  const result=save(admin,fill);
+  const [open,covered]=display(result.data.days[date]);
+  assert.equal(open.origin,'Unfilled');
+  const [first,second]=trail()[date];
+  assert.match(first.rows.find(r=>r.id===open.id).text,/Selected Teacher/);
+  assert.equal(second.revision,2);
+  const reopened=second.rows.find(r=>r.id===open.id);
+  assert.equal(reopened.retained,false);
+  assert.match(reopened.text,/Reopened.*Unfilled/);
+  assert.equal(second.rows.find(r=>r.id===covered.id).retained,true);
+  save(admin,fill);
+  assert.equal(trail()[date].at(-1).rows.find(r=>r.id===open.id).unchanged,true);
+});
+
+test('Automatic runs preserve manual No relief attribution',t=>{
+  const {save,trail}=fixture(t);
+  const manual=save(smc,data=>{
+    const day=data.days[date];
+    const {id}=display(day)[0];
+    day.manualNoCover=[id];
+    day.noCoverReasons={[id]:'Class has supervision'};
+  });
+  const [id]=manual.data.days[date].manualNoCover;
+  save(admin,auto);
+  save(admin,data=>auto(data,'fill-only'));
+  const [decision,...runs]=trail()[date];
+  assert.match(decision.heading,/Manual override by duty.smc/);
+  for (const run of runs) {
+    const row=run.rows.find(r=>r.id===id);
+    assert.equal(row.retained,true);
+    assert.match(row.text,/No relief/);
+  }
+});
+
+test('Releasing an absence keeps the draft removal distinct from the released published cover',t=>{
+  const {trail,save,state}=fixture(t);
+  const first=save(smc,auto).data;
+  const previous=first.days[date].assignments[0];
+  save(admin,publish);
+  save(smc,reassign);
+  save(admin,data=>{
+    for (const key of Object.keys(data)) delete data[key];
+    data.releaseAbsence={date,id:'absence',periods:[2],confirmed:true};
+  });
+  const history=trail()[date];
+  const draft=history.find(e=>e.heading.startsWith('Draft cover released'));
+  const released=history.at(-1);
+  assert.match(draft.rows[0].text,/\(smc\) → Removed/);
+  assert.match(released.heading,/Cover released by admin/);
+  assert.equal(draft.revision,released.revision);
+  assert.equal(released.rows.find(r=>r.id===previous.demandId).text,'Released Teacher '+previous.staffId+' · automatic');
+  const shared=state().allocationLogs[0].text;
+  assert.doesNotMatch(shared,/P2|Class continuity|Draft cover released/);
+  assert.match(shared,/P4.*Math/);
+});
+
+test('A scheduled draft has its own server identity, while missing legacy evidence stays unattributed',t=>{
+  const {sql,trail}=fixture(t,true);
+  const data=readRoster(sql);
+  auto(data);
+  writeRoster(sql,data);
+  let [unknown,legacy]=trail()[date];
+  assert.equal(unknown.revision,null);
+  assert.match(unknown.heading,/Limited evidence/);
+  assert.match(unknown.rows[0].text,/Selected staff ID/);
+  assert.equal(legacy.revision,null);
+  assert.match(legacy.heading,/predates decision tracking/);
+  recordScheduledAllocation(sql,data.days[date],data.runs[0],2,Date.parse(date+'T06:29:00+08:00'));
+  const events=trail()[date];
+  assert.equal(events.length,2);
+  assert.match(events[0].heading,/Scheduler.*revision 2.*6:29:00.*SGT/);
+  assert.doesNotMatch(events[0].heading,/duty|admin/);
+});
 
 test('Only published decisions show selection evidence and authenticated overrides', (t) => {
   const { state, save } = fixture(t);

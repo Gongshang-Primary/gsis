@@ -163,3 +163,51 @@ test('retry reuses the same receipt after an ambiguous save, refuses replacement
   await assert.rejects(submit.save(incoming),/Conflict/);
   assert.equal(submit.pending(),false);
 });
+
+test('required detail follows a renamed type, rejects whitespace and preserves the saved absence on deactivation',()=>{
+  const rule={...current,label:'Training',requiresDetail:true};
+  const saved=apply({absenceTypes:[rule]}, {}, admin, starts);
+  const add={...input,alias:'staff'};
+  for (const otherReason of [undefined,null,42,'  \n\t ','a'.repeat(251)])
+    assert.throws(()=>apply({absenceEntry:{...add,otherReason}},saved,staff,starts),/detail/i);
+  const reports=apply({absenceEntry:{...add,otherReason:'  Staff workshop  '}},saved,staff,starts);
+  const [row]=reports.absenceCalendar;
+  assert.equal(row.otherReason,'Staff workshop');
+  const edit={...add,id:row.id,periods:[4]};
+  const merged=apply({absenceEntry:edit},reports,staff,starts);
+  assert.equal(merged.absenceCalendar[0].otherReason,'Staff workshop');
+  assert.throws(()=>apply({absenceEntry:{...edit,otherReason:'  '}},reports,staff,starts),/detail/i);
+  for (const patch of [{date:'2027-01-07'},{alias:'someone'}])
+    assert.throws(()=>apply({absenceEntry:{...edit,...patch}},reports,admin,starts),/detail/i);
+  const inactive=apply({absenceTypes:[{...rule,active:false}]},reports,admin,starts);
+  assert.deepEqual(inactive.absenceCalendar,[row]);
+  assert.throws(()=>apply({absenceEntry:{...add,date:'2027-01-07',otherReason:'Done'}},inactive,staff,starts),/current absence type/);
+  assert.equal(apply({absenceEntry:{id:row.id,cancel:true}},inactive,staff,starts).absenceCalendar.length,0);
+  assert.equal(view(reports,{...staff,email:'peer@gsps.edu.sg'}).absenceCalendar,undefined);
+});
+
+test('legacy Others defaults to required, explicit false takes precedence and malformed flags fail',()=>{
+  const rule={...current,label:'Others'};
+  assert.throws(()=>validateAbsenceType([rule],input,starts),/detail/i);
+  assert.deepEqual(validateAbsenceType([{...rule,requiresDetail:false}],input,starts),
+    {typeId:rule.id,typeLabel:rule.label});
+  for(const field of ['requiresDetail','active']) for(const value of [1,null,'true'])
+    assert.throws(()=>validateAbsenceTypes([{...rule,[field]:value}]));
+  assert.deepEqual(validateAbsenceType([],{date,otherReason:'  Optional  '},starts),{otherReason:'Optional'});
+});
+
+test('an older settings editor cannot erase a renamed requirement or reactivate a retired type by omission',()=>{
+  const state={absenceTypes:[{...current,label:'Other'}]};
+  const renamed=apply({absenceTypes:[current]},state,admin,starts);
+  assert.equal(renamed.absenceTypes[0].requiresDetail,true);
+  const report={...input,alias:'staff'};
+  assert.throws(()=>apply({absenceEntry:report},renamed,staff,starts),/detail/i);
+  const added=apply({absenceEntry:{...report,otherReason:'Workshop'}},renamed,staff,starts);
+  const retired=apply({absenceTypes:[{...current,active:false}]},added,admin,starts);
+  const legacy=apply({absenceTypes:[current]},retired,admin,starts);
+  assert.equal(legacy.absenceTypes[0].active,false);
+  const [saved]=legacy.absenceCalendar;
+  const edited=apply({absenceEntry:{date,id:saved.id,alias:'staff',periods:[1]}},legacy,staff,starts);
+  assert.equal(edited.absenceCalendar[0].typeLabel,saved.typeLabel);
+  assert.equal(edited.absenceCalendar[0].otherReason,saved.otherReason);
+});

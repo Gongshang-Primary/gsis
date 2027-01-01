@@ -51,7 +51,7 @@ function recordAbsence(input, previous, user, starts) {
       input &&
       typeof input === 'object' &&
       !Array.isArray(input) &&
-      Object.keys(input).every((k) => ['id', 'ids', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId'].includes(k)),
+      Object.keys(input).every((k) => ['id', 'ids', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId', 'otherReason'].includes(k)),
     'Invalid absence entry.',
   );
   const rows = previous.absenceCalendar || [];
@@ -99,7 +99,22 @@ function recordAbsence(input, previous, user, starts) {
       'Choose up to 366 calendar days for a new absence.',
     );
   }
-  const record = { email, start, end, ...validateAbsenceType(previous.absenceTypes,input,starts), by: user.email, at: new Date().toISOString() };
+  // Period merges omit unchanged private details. Reuse them only for
+  // this teacher, date and reason. An explicit blank must still be checked.
+  const sameReport = before && before.email === email && before.date === date;
+  // When every type is retired, the edit dialog has no type picker.
+  // A time correction must retain the original label and private details.
+  const historic = sameReport && before.typeId && input.typeId == null &&
+    !previous.absenceTypes?.some(type => type.active !== false);
+  const keepDetail = sameReport && (before.typeId === input.typeId || historic) &&
+    !Object.hasOwn(input,'otherReason') && Object.hasOwn(before,'otherReason');
+  const fields = keepDetail ? {...input,otherReason:before.otherReason} : input;
+  const record = { email, start, end, ...validateAbsenceType(previous.absenceTypes,fields,starts),
+    by: user.email, at: new Date().toISOString() };
+  if (historic) {
+    for (const key of ['typeId','typeLabel','leaveSchoolEarly'])
+      if (Object.hasOwn(before,key)) record[key] = before[key];
+  }
   if (selection) {
     const picks = input.periods;
     requireThat(
@@ -117,8 +132,8 @@ function recordAbsence(input, previous, user, starts) {
       'Enter both times with the end after the start, or leave both blank for all day.',
     );
   }
-  if(before && before.email===email && before.date===date){
-    for(const key of ['generalNote','reliefRequired','otherReason'])
+  if(sameReport){
+    for(const key of ['generalNote','reliefRequired'])
       if(Object.hasOwn(before,key)) record[key]=before[key];
     if(before.plan && selection) record.plan=before.plan.filter(i=>record.periods.includes(i.period));
   }
@@ -360,7 +375,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
   if (Object.keys(next).length === 1 && (Object.hasOwn(next,'absenceTypes') || Object.hasOwn(next,'recess'))) {
     requireThat(user.role === 'admin','Only administrators can change absence or recess settings.');
     if (Object.hasOwn(next,'absenceTypes'))
-      return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes)};
+      return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes,previous.absenceTypes)};
     const recess = validateRecess(next.recess);
     const days = {...previous.days};
     const today = new Date(Date.now()+28800000).toISOString().slice(0,10);

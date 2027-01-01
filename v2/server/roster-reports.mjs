@@ -1,4 +1,5 @@
 import {arrangementPreview,checkPlan} from './roster-arrangements.mjs';
+import { combinationDetails } from '../public/roster-arrangements.js';
 import {contacts} from './wa.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
@@ -107,14 +108,13 @@ export function reportReceipts(sql, user, {pending}) {
 }
 
 function prepareReports(sql,user,input,previous) {
-  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], otherReason='', reliefRequired=true, ...base}=input;
+  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes','otherReason','reliefRequired'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','reliefRequired'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
       (input.aliases && aliases[0]!==input.alias) || typeof reliefRequired!=='boolean' ||
-      typeof generalNote!=='string' || generalNote.length>1000 || typeof otherReason!=='string' ||
-      otherReason.length>250 || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
+      typeof generalNote!=='string' || generalNote.length>1000 || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
     throw new Problem('Check the report details.');
   const starts=preferences(sql).timing.periodStarts;
   let data=previous;
@@ -144,7 +144,6 @@ function prepareReports(sql,user,input,previous) {
   for(const row of rows){
     const text=notes.get(row) || generalNote.trim();
     if(text) row.generalNote=text;
-    if(otherReason.trim()) row.otherReason=otherReason.trim();
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
     if(!items.length && !(requestedDates.has(row.date) && aliases.length>1)) continue;
@@ -164,10 +163,13 @@ function prepareReports(sql,user,input,previous) {
       return {period,lessonId,
         ...(text.trim()?{text:text.trim()}:{}),...(staffId?{staffId,combine}:{})};
     });
-    // Retain the teaching context for the later duty review. Combination details
-    // are checked at submission only. A combination still needs an SMC decision.
+    // Keep both server verified lessons for the duty officer's later decision.
     const verified=checkPlan(view,items);
-    for(const item of row.plan) item.lessonDetails=verified.get(item.period);
+    for(const item of row.plan) {
+      item.lessonDetails=verified.get(item.period);
+      if (item.combine)
+        item.combineDetails=combinationDetails(view.colleagues.find(c=>c.id===item.staffId),item.period);
+    }
     used+=items.length;
   }
   if(used!==plan.length) throw new Problem('Check the teachers and dates in your instructions.');

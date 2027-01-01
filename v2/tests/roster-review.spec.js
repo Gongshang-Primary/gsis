@@ -11,7 +11,7 @@ const opener=origin+'/v2/roster/?date='+first;
 const admin={email:'admin@gsps.edu.sg',role:'admin'};
 
 // Real page, API handlers and SQLite. No external resources or messages.
-async function harness(page) {
+async function harness(page,{dropPublication=false,dropCheck=false}={}) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(q,...params){
     const rows=db.prepare(q).all(...params);
@@ -41,10 +41,15 @@ async function harness(page) {
       if(action==='whatsapp') return route.fulfill({json:{pending:[]}});
       const body=route.request().postDataJSON();
       traffic.push({action,body});
+      if (dropCheck && action==='state' && traffic.some(r=>r.action==='save')) {
+        dropCheck=false;
+        return route.abort();
+      }
       db.exec('BEGIN');
       try {
         const result=suite.run('roster',action,admin,body);
         db.exec('COMMIT');
+        if (dropPublication && action==='save' && body.data?.archive?.length) return route.abort();
         return route.fulfill({json:result});
       } catch(e) {
         db.exec('ROLLBACK');
@@ -92,6 +97,10 @@ test('SMC lineup can save an isolated period before opening the full relief edit
     await dialog.getByRole('button',{name:'Save changes'}).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('tbody')).toContainText('officer@gsps.edu.sg');
+    await page.getByRole('button',{name:'Duty change history'}).click();
+    await expect(page.getByRole('dialog')).toContainText('Added SMC duty period');
+    await expect(page.getByRole('dialog')).toContainText('Revision 1');
+    await page.getByRole('dialog').getByRole('button',{name:'Close'}).click();
     expect(f.traffic.map(r=>r.action)).toEqual(['start','review','save']);
     expect(Object.keys(f.traffic[2].body.data)).toEqual(['dutyPeriod']);
     expect(f.read().days[second].lessons).toHaveLength(1);
@@ -134,4 +143,45 @@ test('A late single date response cannot replace an editor opened while the date
     expect(f.traffic.at(-1).body.reviewDate).toBe(second);
     expect(f.errors).toEqual([]);
   } finally { released.resolve(); f.close(); }
+});
+
+for (const dropCheck of [true,false])
+test('Interrupted quiet publication never publishes twice when the first check '+(dropCheck?'fails':'succeeds'),async({page})=>{
+  const f=await harness(page,{dropPublication:true,dropCheck});
+  try {
+    await page.goto(opener+'#assignRelief');
+    await page.getByRole('button',{name:'Publish',exact:true}).click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('combobox').selectOption('quiet');
+    await dialog.getByRole('button',{name:'Review publication'}).click();
+    await dialog.getByRole('button',{name:'Publish quietly'}).click();
+    if (dropCheck) await dialog.getByRole('button',{name:'Check saved publication'}).click();
+    await expect(page.getByText(/Publication verified against the saved record/).first()).toBeVisible();
+    expect(f.traffic.map(x=>x.action)).toEqual(['state','save','state',...(dropCheck?['state']:[])]);
+    expect(f.read().archive).toHaveLength(1);
+    expect(f.read().archive[0].noticeMode).toBe('quiet');
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('a second publication review distinguishes the original receipt from an unsent release',async({page})=>{
+  const f=await harness(page,{dropPublication:true,dropCheck:true});
+  try {
+    await page.goto(opener+'#assignRelief');
+    const dialog=page.getByRole('dialog');
+    for (let i=0;i<2;i++) {
+      await page.getByRole('button',{name:'Publish',exact:true}).click();
+      await dialog.getByRole('combobox').selectOption('quiet');
+      await dialog.getByRole('button',{name:'Review publication'}).click();
+      await dialog.getByRole('button',{name:'Publish quietly'}).click();
+      if (!i) {
+        await expect(dialog.getByRole('button',{name:'Check saved publication'})).toBeVisible();
+        await dialog.getByRole('button',{name:'Cancel'}).click();
+      }
+    }
+    await expect(page.getByText(/This new release was not submitted/).first()).toBeVisible();
+    expect(f.traffic.map(x=>x.action)).toEqual(['state','save','state','state']);
+    expect(f.read().archive).toHaveLength(1);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
 });
