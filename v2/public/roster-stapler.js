@@ -116,7 +116,7 @@ function editLesson(dialog,lessons,names,original,apply) {
   for (const [key,label] of [['className','Class / TG'],['subject','Subject'],['venue','Venue'],['periods','Periods']]) {
     const field = fields[key] = d.field(label, original?.[key] || '');
     field.maxLength = 120;
-    field.required = key !== 'venue';
+    field.required = key === 'periods';
   }
   fields.periods.placeholder = '1-3,6';
   const suspended = el('input'), label = el('label',null,'check');
@@ -133,7 +133,7 @@ function editLesson(dialog,lessons,names,original,apply) {
   d.submit('Update draft',()=>{
     if (!selected.size) throw Error('Choose a teacher.');
     const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
-    if (!values.className || !values.subject) throw Error('Enter the class and subject.');
+    if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
     const slots = new Set(periods(values.periods,false));
     if (!suspended.checked) for (const row of lessons) {
       if (row === original || row.pit || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
@@ -401,7 +401,11 @@ export function staplerDates(ui,ctx,date,openPlan) {
 export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   const page = el('section'), notice = el('p'), host = el('div');
   page.dataset.staplerApp = '';
-  if (back) page.append(button('Back to dates',()=>{ if (!busy) back(); }));
+  if (back) page.append(button('Back to dates',async()=>{
+    if (busy) return;
+    if (mine()) await call('release',{token});
+    if (live() && !mine()) back();
+  }));
   page.append(notice,host);
   ui.tools.after(page);
   const view = {tab:'Teachers',query:'',offset:0};
@@ -701,7 +705,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const placed=lessons.filter(l=>!l.pit && !l.mat);
     if (state.initialised && placed.length)
       tools.append(exportButton(placed,changed() && !conflict));
-    const starts=state.starts || ctx.periodStarts;
+    const starts=state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
     if (state.initialised) interchange(tools,{date,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
     const editCard = item=>editLesson(dialog,lessons,names,item,edit);

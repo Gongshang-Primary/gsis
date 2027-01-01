@@ -85,9 +85,24 @@ export function restoreClassic(file,options) {
       subject:t.subject,venue:t.venue,group:''};
   });
   const endOfDayMinutes=periods.at(-1).endMinutes;
+  const mats=[];
+  for (const {className,from,to} of file.suspensions || []) {
+    check(text(className),'Check the suspended class name.');
+    if (!classIds.has(className)) {
+      const id='c'+classes.length;
+      classes.push({id,name:className});
+      classIds.set(className,id);
+    }
+    mats.push({target:'class',targetId:classIds.get(className),fromPeriod:from,toPeriod:to,reason:'Classic suspension'});
+  }
+  for (const {teacher,from,to} of file.teacherSuspensions || []) {
+    check(teacherIds.has(teacher),'Check the suspended teacher name.');
+    mats.push({target:'teacher',targetId:teacherIds.get(teacher),fromPeriod:from,toPeriod:to,reason:'Classic suspension'});
+  }
+  if (mats.length) warnings.push('Classic suspension markers use the label “Classic suspension”. Review the parked lessons and times before saving.');
   const result=restorePlan({schema:1,baselineId:'classic:'+date,date,periods,endOfDayMinutes,
     baseline:{periods,endOfDayMinutes,tiles:[]},teachers,classes,tiles,
-    mats:[...(file.suspensions || []),...(file.teacherSuspensions || [])],v2Groups:file.v2Groups},options);
+    mats,v2Groups:file.v2Groups},options);
   warnings.push('Classic 4.3 · '+sheet+' · '+day+'. Roster retains its own plan name. Only current card values and the original period of unplaced cards transfer. Filters and relief settings remain in the file.');
   if (groups) warnings.push('Teaching groups appear as Class · Group in V2. Check '+groups+' cards.');
   if (file.stateType==='relief' || file.reliefAbsences?.length || file.adHocTeachers?.length)
