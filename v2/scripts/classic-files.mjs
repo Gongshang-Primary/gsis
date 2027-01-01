@@ -24,15 +24,31 @@ export function adaptFiles(source) {
   catch(error){tell(s,error.message,true);}
  }
 `);
-  replace(' async function exportExcel(s){',' async function personal(s,holder){',` async function exportExcel(s){
+  replace(' function drawMeta(s){if(!live(s))return;',null,` function drawMeta(s){if(!live(s))return;
+  const day=s.ctx.container.querySelector('[data-export-excel]'),week=s.ctx.container.querySelector('[data-export-week]');
+  if(day&&!s.accessBlocked&&s.date===s.plan?.date&&s.ctx.files.canWeek(s.plan)){
+   if(!week){
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.exportWeek='';
+    button.textContent='Export week Excel';
+    button.title='Export this plan including unsaved changes. Other days use the original import.';
+    button.onclick=()=>exportExcel(s,true);
+    day.after(button);
+   }
+  }else week?.remove();
+`);
+  replace(' async function exportExcel(s){',' async function personal(s,holder){',` async function exportExcel(s,week=false){
   if(!live(s)||s.busy||s.accessBlocked||!s.plan)return;
   const plan=s.plan,ticket=s.loadTicket,unsaved=s.dirty;
-  const currentDraft=()=>live(s)&&!s.accessBlocked&&s.plan===plan&&s.date===plan.date&&s.loadTicket===ticket;
+  const currentDraft=()=>live(s)&&!s.accessBlocked&&s.plan===plan&&s.date===plan.date&&s.loadTicket===ticket&&s.dirty===unsaved;
+  if(!currentDraft())return;
   busy(s,true,'Preparing Excel…');
   try{
-   const message=await s.ctx.files.excel(plan,window,currentDraft,unsaved);
+   const message=week?await s.ctx.files.exportWeek(plan,currentDraft,unsaved):
+    await s.ctx.files.excel(plan,window,currentDraft,unsaved);
    if(currentDraft())tell(s,message);
-  }catch(error){if(currentDraft())tell(s,(error.message||'Excel export failed.')+' Use Export Excel to retry.',true);}
+  }catch(error){if(currentDraft())tell(s,error.message||'Excel export failed. Please retry.',true);}
   finally{if(live(s)&&s.loadTicket===ticket)busy(s,false);}
  }
 `);

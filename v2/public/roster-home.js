@@ -71,13 +71,15 @@ export function initialPage(location, ctx, date, coverState) {
   const params = new URLSearchParams(location.search);
   const peer = params.get('peerRequest');
   delete coverState.focusRequestId;
+  delete coverState.unavailableRequest;
   if (key === 'myReliefDuties' && peer && params.get('date') === date &&
-    ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer)) {
+    ctx.exchange?.[date]?.requests?.some(r => r.incoming && r.id === peer && r.status === 'pending')) {
     coverState.date = date;
     coverState.requests = true;
     coverState.focusRequestId = peer;
     return 'Lesson cover';
   }
+  if (key === 'myReliefDuties' && params.has('peerRequest')) coverState.unavailableRequest = true;
   if (key === 'Requests' && ctx.exchange?.[date]?.requests?.some((r) => r.incoming))
     return 'Lesson cover';
   const legacy = {
@@ -202,7 +204,11 @@ export function home(ui, ctx, items, go, date, day, editor) {
     link.append('Your relief ', when, ' · ' + periods.map((n) => 'P' + n).join(', ') + '.');
     link.href = '#myReliefDuties';
     mine.append(link);
-  } else mine.append('No relief duties ', when, '.');
+  } else {
+    const link=el('a','Check changes and cancellations');
+    link.href='#myReliefDuties';
+    mine.append('No relief duties listed ',when,'. ',link);
+  }
   const duty = el('p', null, 'home-duty');
   const officers = state?.officers ?? (ctx.data.onDuty?.[date] || []).map((e) => e.split('@')[0]);
   duty.append('SMC on duty · ' + officers.join(', ') + ' · ');

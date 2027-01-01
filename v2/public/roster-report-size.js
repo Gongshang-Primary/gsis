@@ -18,11 +18,12 @@ export const editsGeneralNote=input=>Object.hasOwn(input,'id') && Object.hasOwn(
 // The receipt stores the request string a second time inside JSON, plus the
 // resulting records. An empty result is a lower bound for local preflight.
 // Measure the stored UTF8 bytes, including escaping and repeated notes.
-export function reportReceipt(payload, expected) {
+export function reportReceipt(payload, expected, peerDates) {
   // One common note can expand to 366 escaped copies. Stop measuring at
-  // the byte budget and retain the exact original JSON format for retries.
+  // the byte budget. Keep the request string intact for retries. Only
+  // affected dates need a private refresh hint in the receipt wrapper.
   const encoder=new TextEncoder();
-  const empty=JSON.stringify({payload,expected:[]});
+  const empty=JSON.stringify({payload,...(peerDates?.length && {peerDates}),expected:[]});
   let bytes=encoder.encode(empty).length;
   if (bytes>reportStorageBytes) return null;
   if (!expected.length) return empty;

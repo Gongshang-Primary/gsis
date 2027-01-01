@@ -1,4 +1,5 @@
 import { directions } from '../public/roster-notices.js';
+import { uuid } from './classes.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 // Pure notification planning. No provider calls, writes or tokens generated here.
 // Timing follows shared/roster-operations.js and the V1 final run split.
@@ -691,6 +692,12 @@ function eventNotice(c, o) {
     if (!/^[a-zA-Z0-9._~-]{1,256}$/.test(token)) throw Error('Invalid private event link.');
     const url = new URL(link);
     url.hash = token;
+    // Only the authenticated incoming participant can open this request.
+    // Old notices and events without a verified request ID keep their route.
+    if (e.type === 'mutual_request' && uuid(e.id)) {
+      url.searchParams.set('peerRequest',e.id);
+      url.hash = 'myReliefDuties';
+    }
     return { linkToken: token, private_approval_url: url.href };
   };
   const recipients = (fields, ids = [e.recipientId], extra = {}) => {

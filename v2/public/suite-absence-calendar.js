@@ -1,10 +1,12 @@
 import { installTableScroll } from './table.js';
-import { pendingReceipt, pendingReceipts, clearReceipt, uncertainReport } from './roster-reports.js';
+import { pendingReceipt, uncertainReport } from './roster-reports.js';
+import { privateDialog, receiptButton, instructionEvidence } from './report-evidence.js';
 import { button, el, modal } from './ui.js';
 import { form, pick, plusDays, today } from './suite-calendar-ui.js';
 import { absenceOverlap } from './absence-periods.js';
 import { reportClockPanel, selectedHours } from './roster-report-hours.js';
 import { periodTime } from './roster-period-time.js';
+import { reviewHours } from './roster-issued-hours.js';
 import { reportReview, editReportInstructions, editGeneralNote, savedInstructions } from './report-review.js';
 import { editOwnArrangements } from './report-proposals.js';
 import { mergeImpact, reviewMerge } from './report-merge.js';
@@ -183,6 +185,7 @@ const timeLabel = row => row.periods?.length
   ? row.periods.map(p => 'P' + p).join(', ')
   : row.start ? row.start + ' to ' + row.end : 'All day';
 
+const rowLabel = row => row.date + ' ' + row.email + ' · ' + timeLabel(row);
 const needsRelief = row => row.reliefRequired !== false;
 const reasonDetail = row => (row.otherReason || '').trim();
 const sameDetails = (a,b) => needsRelief(a) === needsRelief(b) && reasonDetail(a) === reasonDetail(b);
@@ -264,7 +267,7 @@ export function reportSubmitter(ctx) {
 }
 
 // v0.9's record table, with V2's existing Excel writer and scoped data.
-function records(container, name, rows, columns, { school, actions, remove, view = {}, exportHint }) {
+function records(container, name, rows, columns, { school, actions, remove, view = {}, exportHint, scope }) {
   const panel = el('section', null, 'ops-table-panel');
   const tools = el('div', null, 'ops-toolbar'),
     search = el('input');
@@ -280,6 +283,11 @@ function records(container, name, rows, columns, { school, actions, remove, view
     sort = columns.find(c => c.label === view.sort) || columns[0],
     direction = view.direction || 1,
     found = [];
+  const matching = el('p',null,'hint');
+  if (actions) {
+    matching.setAttribute('role','status');
+    exportHint='Export Visible includes all matching pages. Export All includes every report in '+scope+'.';
+  }
   const exportButton = excelExport({
     name,
     columns,
@@ -377,6 +385,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
   scroll.append(table);
   installTableScroll(scroll, table);
   panel.append(tools);
+  if (actions) panel.append(matching);
   if (remove) panel.append(selection);
   panel.append(scroll, pagination);
   container.append(panel);
@@ -409,6 +418,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
         ) &&
         (!query || columns.some((c) => c.value(row).toLowerCase().includes(query))),
     );
+    if (actions) matching.textContent='Matching reports · '+found.length+' of '+rows.length+'. '+exportHint;
     const key = (row) => sort.sortValue?.(row) ?? sort.value(row);
     found.sort((a, b) => direction * key(a).localeCompare(key(b), 'en', { numeric: true }));
     page = Math.min(page, Math.max(0, Math.ceil(found.length / size) - 1));
@@ -424,7 +434,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
         box.type = 'checkbox';
         box.disabled = row.date<today();
         box.checked = selected.has(row);
-        box.setAttribute('aria-label', 'Select ' + row.date + ' ' + row.email);
+        box.setAttribute('aria-label', 'Select ' + rowLabel(row));
         box.onchange = () => {
           if (box.checked) selected.add(row);
           else selected.delete(row);
@@ -474,6 +484,7 @@ export function dailyAssignments(ctx,date) {
   const visible=Array.isArray(published) &&
     (data.visibility?.[date] ?? ctx.rosterSummary?.[date]?.published)===true;
   if (!manager && !(user.role==='power' && visible)) return null;
+  const hours=manager && reviewHours(ctx,date,published);
   // Only the fields in this table can be passed to Excel. The public copy
   // does not distinguish an unfilled period from a No relief decision.
   function project(row,publication) {
@@ -482,7 +493,7 @@ export function dailyAssignments(ctx,date) {
     const status=cover ? manager && row.charge===0 ? 'Combined' : 'Covered' :
       !manager ? 'No cover listed' : row.origin==='No relief' ? 'No relief' : 'Unassigned';
     return {date,period,className,subject,venue,cover,status,publication,
-      ...(manager ? {absent:row.absent} : {})};
+      ...(manager ? {absent:row.absent,issuedHours:hours.previous(period) || 'Not recorded'} : {})};
   }
   const publication=published?.map(r=>project(r,visible?'Published':'Hidden')) ?? null;
   const result={manager,visible,publication,draft:null};
@@ -497,12 +508,20 @@ export function dailyAssignments(ctx,date) {
   const signature=r=>JSON.stringify([r.period,r.coverStaffId,r.cover,r.absent,r.className,r.subject,
     r.venue,r.origin,r.charge??1,r.members,r.groupOnly===true]);
   const prior=new Map((published || []).map(r=>[r.id,signature(r)]));
+  const adjusted=new Set();
+  let changedRows=0;
   const draft=rows.map(row=>{
     const match=prior.get(row.id)===signature(row);
     prior.delete(row.id);
-    return project(row,match && visible?'Published':'Unpublished');
+    if (!match) changedRows++;
+    const before=hours.previous(row.period), after=hours.draft(row.period);
+    const changed=before && after && before!==after;
+    if (changed) adjusted.add(row.period);
+    return {...project(row,match && visible && !changed?'Published':'Unpublished'),
+      draftHours:after || 'Unavailable',
+      timeChange:!published ? 'No publication' : !before || !after ? 'Unknown' : changed ? 'Changed' : 'Unchanged'};
   });
-  return {...result,draft,removed:prior.size,
+  return {...result,draft,removed:prior.size,changedRows,changedTimes:adjusted.size,clockWarning:hours.warning,
     unassigned:draft.filter(r=>r.status==='Unassigned').length,
     unpublished:draft.filter(r=>r.publication==='Unpublished').length};
 }
@@ -556,15 +575,20 @@ function assignmentReview(area,ctx,from,until,view) {
           [unassigned,'unassigned'],
           [draft.filter(r=>r.status==='No relief').length,'no relief'],
           [unpublished,'unpublished'],
+          [result.changedRows,result.changedRows===1?'new or changed row':'new or changed rows'],
+          ...(result.changedTimes ? [[result.changedTimes,result.changedTimes===1?'period with changed hours':'periods with changed hours']] : []),
           ...(removed ? [[removed,'removed since publication']] : []),
         ]) summary.append(el('span',number+' '+text,text==='unassigned' && number?'needs-cover':''));
         content.append(summary,el('p',(!publication?'No publication yet. ':visible?'The last publication is visible. ':
           'The last publication is hidden. ')+'Review and publish changes in Assign Relief.','hint'));
       } else if (!visible) content.append(el('p','This publication is hidden from teachers.','ops-warning'));
+      if (result.clockWarning) content.append(el('p',result.clockWarning,'ops-warning'));
       const columns=[
         {label:'Date',value:r=>dateText(r.date)},
         ...(manager ? [{label:'Absentee',value:r=>r.absent || ''}] : []),
         {label:'Period',value:r=>'P'+r.period},
+        ...(manager ? [{label:'Last publication hours',value:r=>r.issuedHours}] : []),
+        ...(current ? [{label:'Draft hours',value:r=>r.draftHours},{label:'Time change',value:r=>r.timeChange}] : []),
         ...[['cover','Relief teacher'],['className','Class / TG'],['subject','Subject'],['venue','Venue'],
           ['status','Status'],['publication','Publication']].map(([key,label])=>({label,value:r=>r[key] || ''})),
       ];
@@ -757,44 +781,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   head.append(labels);
   const freshness = el('div', null, 'ops-freshness');
   freshness.append(button('Refresh records', () => location.reload()));
-  if (ctx.reportReceipts) {
+  const receipts=ctx.reportReceipts && receiptButton(ctx);
+  if (receipts) {
     const last=ctx.lastReportReceipt;
     if (last?.email===email && last.role===role) freshness.append(el('span','Saved · receipt '+last.applied));
-    const receipts = button(pendingReceipt() ? 'Check last save' : 'My save receipts', async () => {
-      const refs=pendingReceipts();
-      const dialog = modal('My save receipts');
-      const message = el('p','Checking saved reports…');
-      message.setAttribute('role','status');
-      dialog.add(message);
-      dialog.show();
-      try {
-        const notices=[];
-        let recent;
-        for (const ref of refs.length ? refs : [null]) {
-          if (ctx.user.email!==email || ctx.user.role!==role || !message.isConnected) return;
-          const result=await ctx.reportReceipts(ref);
-          if (ctx.user.email!==email || ctx.user.role!==role || !message.isConnected) return;
-          recent=result.recent;
-          if (ref && result.matched) {
-            clearReceipt(ref);
-            notices.push((refs.length>1 ? 'Save confirmed' : 'Last save confirmed')+' · receipt '+result.matched+
-              (result.changed ? '. This report has since changed or is no longer available. Refresh records.' : ''));
-          } else if (ref) notices.push('No matching receipt yet for this account. Check Manage my absences before submitting again.');
-        }
-        receipts.textContent=pendingReceipt() ? 'Check last save' : 'My save receipts';
-        message.textContent=notices.join(' ') ||
-          (recent.length ? 'Your latest saves, in Singapore time.' : 'No saved reports found for this account.');
-        if (recent.length) {
-          const list = el('ol');
-          const clock = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Singapore',dateStyle:'medium',timeStyle:'medium'});
-          for (const row of recent) list.append(el('li',clock.format(row.at) + ' · ' + row.action + ' · Receipt ' + row.revision));
-          dialog.add(list);
-        }
-        dialog.add(el('p','A receipt confirms a save. Check Manage my absences for later edits and cancellations. The duty team confirms cover separately.'));
-      } catch {
-        message.textContent = 'Unable to check receipts. Reconnect and try again before submitting a second report.';
-      }
-    });
     freshness.append(receipts);
   }
   const body = el('div');
@@ -802,6 +792,13 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   root.replaceChildren(head, freshness, body);
   ctx.status(title);
   const refresh = () => select(date, school ? { until } : {});
+  if (draft.movedDate) {
+    const target=draft.movedDate;
+    delete draft.movedDate;
+    const notice=el('p','Absence moved outside this date range. ','banner');
+    notice.append(button('Open '+target,()=>select(target)));
+    body.append(notice);
+  }
   const starts = ctx.periodStarts;
   const types = (ctx.data.absenceTypes || []).filter(type => type.active !== false);
   const missingPeriods = 'Select at least one period.';
@@ -856,11 +853,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     dialog.submit('Confirm relief periods', async () => {
       if (revision !== ctx.revision || !currentReport(row) || !managesDraft(ctx,row.date))
         throw Error('The roster changed. Review the latest report.');
-      await ctx.save({ confirmRelief: {
+      const saved=await ctx.save({ confirmRelief: {
         id: row.id, date: row.date, staffId: staff.id, periods: selected, confirmed: true,
       } }, {reviewed});
-      refresh();
-      ctx.status('Timetable absence saved. Review Assign Relief for ' + row.date + '.');
+      await refresh();
+      ctx.status(saved?.warning || 'Timetable absence saved. Review Assign Relief for ' + row.date + '.');
     });
     dialog.show();
   }
@@ -975,7 +972,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           const send = modalForm.querySelector('.buttons button:last-child');
           if (send) send.textContent = command.pending() ? 'Retry same report' : 'Save absence';
         }
-        select(values.date);
+        if (mine || (values.date>=date && values.date<=until)) refresh();
+        else if (row) select(date,{until,movedDate:values.date});
+        else select(values.date);
         ctx.status('Absence saved in Roster · ' + values.date);
       },
       'Save absence',
@@ -1017,6 +1016,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       targets.length === 1
         ? targets[0].email + ' · ' + targets[0].date + ' · ' + targets[0].time
         : 'Delete ' + targets.length + ' selected absences?';
+    if (!targets.every(authorized)) return ctx.status('Access changed. Refresh Roster.');
+    const command=reportSubmitter(ctx);
     const review = modal(label);
     review.add(el('p',detail));
     if (targets.length > 1) {
@@ -1027,16 +1028,30 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       review.add(list);
     }
     review.add(el('p',calendarOnly));
+    const active=privateDialog(review,ctx);
     review.submit(label, async () => {
-      if (targets.some(row=>row.date<today())) throw Error('Past absence reports are view only. Review the selection.');
-      const saved = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
-      for (const {time,...row} of targets)
-        if (JSON.stringify(saved.get(row.id)) !== JSON.stringify(row))
-          throw Error('A selected absence changed. Refresh and review the selection.');
-      const absenceEntry = targets.length === 1
-        ? {id:targets[0].id,cancel:true}
-        : {ids:targets.map(row=>row.id),cancel:true};
-      await ctx.save({absenceEntry});
+      if (!active() || !targets.every(authorized)) throw Error('Access changed. Refresh Roster.');
+      if (!command.pending()) {
+        if (targets.some(row=>row.date<today())) throw Error('Past absence reports are view only. Review the selection.');
+        const saved = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
+        for (const {time,...row} of targets)
+          if (JSON.stringify(saved.get(row.id)) !== JSON.stringify(row))
+            throw Error('A selected absence changed. Refresh and review the selection.');
+      }
+      try {
+        if (command.pending()) await command.retry();
+        else await command.save(targets.length === 1
+          ? {id:targets[0].id,cancel:true}
+          : {ids:targets.map(row=>row.id),cancel:true});
+      } catch (error) {
+        if (!active()) return;
+        review.actions.lastElementChild.textContent=command.pending() ? 'Retry same cancellation' : label;
+        if (receipts) receipts.textContent=pendingReceipt() ? 'Check last save' : 'My save receipts';
+        if (command.pending())
+          throw Error('Cancellation unconfirmed. Retry the same cancellation to check its receipt, or close and use Check last save before trying again.');
+        throw error;
+      }
+      if (!active()) return;
       refresh();
       ctx.status(targets.length === 1 ? 'Absence cancelled' : targets.length+' absences cancelled');
     });
@@ -1067,6 +1082,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
     dialog.add(el('p','General note · '+(row.generalNote || 'None'),'report-note'));
     if (row.plan?.length || row.instructionsNA) dialog.add(savedInstructions(row));
+    instructionEvidence(dialog,ctx,row,()=>currentReport(row));
     dialog.show();
   }
   function actions(row, reviewOnly = false) {
@@ -1094,7 +1110,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const menu = el('details', null, 'ops-row-menu'),
       summary = el('summary', '⋯');
-    summary.setAttribute('aria-label', 'Actions for ' + row.date + ' ' + row.email);
+    summary.setAttribute('aria-label', 'Actions for ' + rowLabel(row));
     if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
         eligibleRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts))
       choices.append(button('Review timetable relief', () => review(row)));
@@ -1103,7 +1119,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     return menu;
   }
   if (mine) {
-    ui.reportsBusy = records(body, 'My reported absences', rows, columns, { actions, remove: cancel, view });
+    ui.reportsBusy = records(body, 'My reported absences', rows, columns, { actions, remove: cancel, view, scope:'My reported absences' });
     return;
   }
   if (school) {
@@ -1154,7 +1170,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         for (const d of Object.keys(ctx.exchange || {}).sort())
           if (d >= date && d <= until && (role === 'admin' || ctx.data.onDuty?.[d]?.includes(email)))
             proposalPanel(area, ctx, d);
-        busy = records(area, title, rows, columns, { school, actions, remove: cancel, view });
+        busy = records(area, title, rows, columns, { school, actions, remove: cancel, view, scope:date+' to '+until });
         if (date>=today() && canManage(date)) area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
     }
@@ -1455,5 +1471,5 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     return reliefReview.show(input,target,dates,commit,teachers);
   };
-  records(body, 'Absence calendar', rows, columns, { actions });
+  records(body, 'Absence calendar', rows, columns, { actions, scope:'this calendar view' });
 }

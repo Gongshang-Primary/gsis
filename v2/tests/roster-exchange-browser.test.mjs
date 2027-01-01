@@ -176,10 +176,10 @@ test('Duties groups current publications, keeps acknowledgements scoped and repl
   assert.doesNotMatch(await timetable.innerText(),/Unavailable/);
   assert.match(await timetable.innerText(),/09:10\s+09:45/);
   const next=section('Upcoming');
-  assert.match(await next.innerText(),/P0[\s\S]*06:55 to 07:25[\s\S]*TG Blue · English[\s\S]*Officer · Combined[\s\S]*SMC · Meet at gate[\s\S]*P3[\s\S]*Peer arrangement/);
+  assert.match(await next.innerText(),/P0[\s\S]*06:55 to 07:25[\s\S]*English\s+TG Blue[\s\S]*Officer · Combined[\s\S]*SMC · Meet at gate[\s\S]*P3[\s\S]*Peer arrangement/);
   assert.match(await section('Past duties').innerText(),/Past subject[\s\S]*Older/);
   assert.match(await next.innerText(),/06:55 to 07:25 · Current reference only/);
-  assert.match(await section('Past duties').innerText(),/09:20 to 10:10[\s\S]*Past subject · Library/);
+  assert.match(await section('Past duties').innerText(),/09:20\s+10:10[\s\S]*Past subject\s+Library/);
   await page.getByText('Updates to acknowledge · 3').click();
   await click('Review 2020-01-06');
   assert.match(await dialog.innerText(),/SGT[\s\S]*Library[\s\S]*09:20 to 10:10/);

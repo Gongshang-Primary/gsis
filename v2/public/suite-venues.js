@@ -77,23 +77,6 @@ export function mount(root, ctx) {
   root.classList.add('venue-board');
   const nav = el('nav', null, 'main-nav');
   nav.setAttribute('aria-label', 'Venues');
-  // Replacing the table resets the tab strip on narrow phones. Move only the
-  // strip, keeping the page at its current vertical position.
-  function revealTab() {
-    const current = nav.querySelector('[aria-current]');
-    if (!current || !nav.isConnected) return;
-    const box = nav.getBoundingClientRect();
-    const tab = current.getBoundingClientRect();
-    // Fractional text widths can leave part of the button clipped after the
-    // browser rounds scrollLeft. Keep room for its focus outline on both sides.
-    const inset = Math.max(0, Math.min(6, (nav.clientWidth - tab.width) / 2));
-    const left = box.left + nav.clientLeft + inset;
-    const right = box.left + nav.clientLeft + nav.clientWidth - inset;
-    if (tab.left < left) nav.scrollLeft += Math.floor(tab.left - left);
-    else if (tab.right > right) nav.scrollLeft += Math.ceil(tab.right - right);
-  }
-  const navSize = new ResizeObserver(revealTab);
-  navSize.observe(nav);
   const sheet = el('section', null, 'card');
   const board = panel(sheet, ctx.user.email),
     admin = ctx.user.role === 'admin',
@@ -316,6 +299,32 @@ export function mount(root, ctx) {
       ? [el('p', 'Deploy supplies the published rooms. Edit their booking settings here.', 'helper')]
       : [button('Add venue', () => editRoom(), 'primary')];
   }
+  function reviewSeries(host, inputs, count, pending) {
+    host.replaceChildren();
+    host.hidden = true;
+    if (!inputs.repeat || !Number.isInteger(count) || count < 2 || count > 52) return;
+    const start = inputs.from.value, end = inputs.to.value, first = inputs.date.value;
+    const target = room(inputs.room.value);
+    if (!target || !start || !end || start >= end || !/^20\d\d-/.test(first)) return;
+    const bookings = (ctx.data.bookings || []).filter(item => !item.roomLabel && room(item.room));
+    const list = el('ol');
+    list.setAttribute('aria-label', 'Booking dates');
+    let clashes = 0;
+    for (let i = 0; i < count; i++) {
+      const when = plusDays(first, i * 7);
+      const busy = nearby(bookings, when).filter(item => overlaps(target, item, start, end, when));
+      const issue = !when.startsWith('20') ? 'Outside booking years' :
+        busy.some(item => item.kind === 'Timetable') ? 'Timetable conflict' : busy.length ? 'Busy' : '';
+      const status = issue || (pending(target.id, i) ? 'Needs approval' : 'Confirms if available');
+      if (issue) clashes++;
+      const row = el('li');
+      row.append(el('time', when), el('span', status, issue ? 'clash' : ''));
+      list.append(row);
+    }
+    host.hidden = false;
+    host.append(el('strong', count + ' dates · ' + periodRange({from:start, to:end})), list);
+    return clashes;
+  }
   function editBooking(r, b, kind = 'Booking', draft = null) {
     const regular = kind === 'Booking';
     const times = (key) => {
@@ -425,6 +434,8 @@ export function mount(root, ctx) {
       const result = el('p', '', 'helper');
       result.setAttribute('aria-live', 'polite');
       inputs.room.closest('label').after(result);
+      const seriesReview = el('section', null, 'venue-series-review');
+      inputs.repeat?.closest('label').after(seriesReview);
       const update = () => {
         const count = Number(inputs.repeat?.value || 1);
         inputs.room.form.querySelector('button.primary').textContent = action(inputs.room.value);
@@ -436,9 +447,13 @@ export function mount(root, ctx) {
               ? 'The first date confirms immediately. Later dates require approval.'
               : 'Confirms immediately if available.';
         if (b?.series) result.textContent += ' Keep the first occurrence ahead of all later dates.';
+        const clashes = reviewSeries(seriesReview, inputs, count, pending);
+        if (inputs.repeat) inputs.repeat.setCustomValidity(clashes ? 'Resolve the marked dates before booking.' : '');
+        if (clashes) result.textContent = 'Check ' + clashes + (clashes === 1 ? ' date' : ' dates') +
+          ' before booking. Change the room, date or time.';
       };
-      inputs.room.addEventListener('change', update);
-      inputs.repeat?.addEventListener('input', update);
+      for (const field of [inputs.room, inputs.date, inputs.from, inputs.to, inputs.repeat])
+        field?.addEventListener('input', update);
       update();
     }
     const notice = dayNotice.cloneNode(false);
@@ -1068,7 +1083,6 @@ export function mount(root, ctx) {
         return item;
       }),
     );
-    requestAnimationFrame(revealTab);
     if (linkedView) {
       root.replaceChildren(nav, linkedView);
       return;
@@ -1355,7 +1369,6 @@ export function mount(root, ctx) {
   return {
     destroy() {
       clearInterval(dayTimer);
-      navSize.disconnect();
       document.removeEventListener('visibilitychange', checkDay);
       cleanup();
       board.destroy();

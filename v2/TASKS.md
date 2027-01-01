@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Saved preview and original period scope · 2 January 2027 SGT
+
+Model: Codex. The first original editor candidate must stay off traffic. Additional synthetic Class POV testing changed two lessons without classes. The corrected adapter limits scope, previews changes and preserves Teacher POV. Preview STAPLER opens the saved workspace without acquiring an editing lock. See [the workflow](ROSTER-WORKFLOWS.md) and [test evidence](ROSTER-ACCEPTANCE.md).
+
+My Relief Duties restores the five Classic columns and shows verified cancellations separately. The editor checks earlier decisions before retrying a lost reply. Venue changes show affected dates and keep navigation visible on phones. The first broad local service run saw a Worker reload during the silent socket check. The same check passed in isolation. Exact CI and authenticated review are separate release evidence.
+
+Dot request 381A remains open. Verify saved plans only through Preview STAPLER after deployment. No Google record migration, notification authority change, new school upload or Roster cutover. Earlier publications, timetable notices and cancellation acknowledgements still require their own evidence. Roll back the V2 Worker to the preceding verified version if needed. Keep the school records and receipt history.
+
 ## SRC 280 and 281 · Original planner and My Relief Duties · 2 January 2027 SGT
 
 Model: Codex. Open STAPLER now loads the original workspace through V2 in the candidate. My Relief Duties aligns the published day and usual baseline using Singapore today. See the [acceptance evidence](ROSTER-ACCEPTANCE.md#src-280-and-281--original-stapler-editor-and-daily-comparison). Use [PR 395 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53191327278) and [PR 396 checks](https://github.com/Gongshang-Primary/gsis/actions/runs/53191359374) for the two preceding candidates. The School test now waits for the school calendar. Legacy Roster remains official. No school data migration, notification or baseline import.

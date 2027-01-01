@@ -827,10 +827,17 @@ export function mount(root, ctx) {
     }
     refreshWarnings();
   }
+  function noticeFor(day) {
+    const link=new URLSearchParams(location.search);
+    return day===link.get('date') && link.get('publication');
+  }
   function personalDuties(day, host = ui.tools, reviewLabel) {
     const duty = ctx.waDuties?.[day];
     if (!duty?.publication || typeof ctx.whatsapp !== 'function') return;
     const { publication, acknowledged, periods: assignments = [] } = duty;
+    const owner=ctx.user.email, role=ctx.user.role;
+    const stillVisible=()=>!destroyed && ctx.user.email===owner && ctx.user.role===role &&
+      ctx.waDuties?.[day]?.publication===publication;
     const legacyWarning = 'Older roster. The original account was not recorded. Check with the duty officer if this assignment is unfamiliar.';
     if (duty.legacyAccount && !reviewLabel) host.append(el('small',legacyWarning,'hint'));
     const hoursChanged = day >= today() && changedHours(duty,ctx.periodStarts);
@@ -838,14 +845,13 @@ export function mount(root, ctx) {
     if (hoursChanged && !reviewLabel) host.append(el('p',timingWarning,'ops-warning'));
     if (!reviewLabel && acknowledged && duty.acknowledgedAt < duty.publishedAt)
       host.append(el('p','Earlier receipt carried forward. Check the latest times and instructions.','hint'));
-    const oldLink =
-      day === requestedDate &&
-      params.get('publication') &&
-      params.get('publication') !== publication;
+    const notice=noticeFor(day);
+    const oldLink=notice && notice!==publication;
     host.append(
       button(
         reviewLabel || (acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties'),
         () => {
+          if (!stillVisible()) return ctx.status('Refresh and review your current duties.');
           const dialog = modal('My published relief · ' + day);
           const source = el('p', publicationText(duty));
           source.style.overflowWrap = 'anywhere';
@@ -882,6 +888,7 @@ export function mount(root, ctx) {
           else {
             dialog.add(el('p', 'Confirm you have read the published duties for this date.'));
             dialog.submit('Acknowledge', async () => {
+              if (!stillVisible()) throw Error('The roster changed. Review your current duties.');
               const result = await ctx.whatsapp('ack', {
                 date: day,
                 publication,
@@ -889,8 +896,7 @@ export function mount(root, ctx) {
               if (!result?.acknowledged || (result.publication && result.publication !== publication))
                 throw Error('Acknowledgement was not saved. Refresh and try again.');
               const current = ctx.waDuties?.[day];
-              if (current?.publication !== publication)
-                throw Error('The roster changed. Review your current duties.');
+              if (!stillVisible()) throw Error('The roster changed. Review your current duties.');
               ctx.waDuties[day] = { ...current, acknowledged: true, acknowledgedAt: result.acknowledgedAt };
               if (!destroyed) {
                 render();
@@ -1543,7 +1549,9 @@ export function mount(root, ctx) {
       );
     }
     if (tab === 'Duties')
-      return myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties});
+      return myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties,
+        noticePublication:noticeFor(date),
+        unavailableRequest:coverState.unavailableRequest});
     if (tab === 'Updates') {
       ui.tools.append(button('Request relief', request));
       const rows = viewer || visible() ? ctx.data.published?.[date] || [] : [];
@@ -2020,7 +2028,7 @@ export function mount(root, ctx) {
     showingReports: () => ['Mine','Absences','Relief','Class view','Notify','Capacity'].includes(tab),
     canRefresh: () => !syncing && !ui.reportsBusy?.() && !reportDirty() &&
       !root.querySelector('.roster-find, .ops-assign-heading input[type=search]')?.value &&
-      (['Home','Duties','Updates','Relief','Class view','Mine','Absences','Notify','Capacity','Duty roster'].includes(tab) ||
+      (['Home','Duties','Lesson cover','Updates','Relief','Class view','Mine','Absences','Notify','Capacity','Duty roster'].includes(tab) ||
         (!canPublish() && ['Timetable','Capacity'].includes(tab))),
     refresh: render,
     destroy() {

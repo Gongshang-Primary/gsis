@@ -501,7 +501,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   const seek=button('Seek SMC sponsor',()=>choose('sponsor'),'primary');
   const guidance=el('span',null,'hint');
   controls.append(label,add,blank,seek,guidance);
-  page.append(header,el('p','Choose Open STAPLER for the teacher and class grids. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
+  page.append(header,el('p','Preview STAPLER shows the saved grids without locking the plan. Choose Open STAPLER to edit. Use Open plan to manage access, review revisions or apply a confirmed plan.'),
     controls,el('h3','Suspension dates'),notice,list);
   ui.tools.after(page);
   let active=true, freshness;
@@ -515,6 +515,21 @@ export function staplerDates(ui,ctx,date,openPlan) {
     restorePlan:['Restore plan','Restore this plan on its original date as a draft.'],
     recoverPlan:['Restore revision','Back up the current draft and restore the previewed revision.'],
   };
+  let viewer,opening=false;
+  async function preview(day) {
+    if (!live() || opening || viewer) return;
+    opening=true;
+    const close=()=>{viewer?.close();viewer=null;};
+    try {
+      const {previewPlan}=await import('./classic-preview.js');
+      if (!live()) return;
+      viewer=previewPlan({page,ctx,day,live,close,fail:message=>{notice.textContent=message;}});
+      await viewer.render();
+    } catch(error) {
+      close();
+      if (live()) notice.textContent=error.message;
+    } finally { opening=false; }
+  }
   async function reviewLock({date,version}) {
     const d=modal('Release abandoned lock');
     const detail=el('p','Checking editor…');
@@ -594,9 +609,10 @@ export function staplerDates(ui,ctx,date,openPlan) {
         const day=input.value, current=byDate.get(day);
         const manage=ctx.user.role==='admin' || managedDates.includes(day);
         const upcoming=day>=today;
-        add.hidden=blank.hidden=!manage || !upcoming;
+        add.hidden=blank.hidden=!manage || !upcoming || !!current?.initialised;
         seek.hidden=!upcoming || manage || !!current;
-        guidance.textContent=!day ? 'Choose a date.' : current && (!upcoming || !manage) ?
+        guidance.textContent=!day ? 'Choose a date.' : current?.initialised && manage ?
+          'This date already has a plan. Open or preview it below.' : current && (!upcoming || !manage) ?
           'See this date in the table below.' : !upcoming ? 'Past dates are view only.' : '';
       };
       input.oninput();
@@ -624,8 +640,10 @@ export function staplerDates(ui,ctx,date,openPlan) {
         tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
         tr.insertCell().textContent=pending ? '—' : row.editing ? 'In use' : 'Available';
         const actions=tr.insertCell();
-        if (!pending && row.initialised)
-          actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'));
+        if (!pending && row.initialised) {
+          actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'),
+            button('Preview STAPLER',()=>preview(row.date)));
+        }
         actions.append(button(pending ? 'View request' : row.canEdit ? 'Open plan' : 'View',()=>openPlan(row.date,'open')));
         if (row.editing && ctx.user.role==='admin')
           actions.append(button('Release abandoned lock',()=>reviewLock(row)));
@@ -650,7 +668,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
   }
   ctx.status('Shared STAPLER · Suspension dates');
   load();
-  return ()=>{active=false;clearTimeout(freshness);};
+  return ()=>{active=false;clearTimeout(freshness);viewer?.close();};
 }
 
 export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
@@ -686,12 +704,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     classic=null;
   }
   async function openClassic() {
-    if (!live() || busy || opening || classic || !state?.initialised) return;
+    if (!live() || busy || opening || classic || !state?.initialised || clockChanged(state)) return;
     opening=true;
     try {
       if (state.canEdit && !mine() && !state.lock &&
         !await call('acquire',{version:state.version,revision:state.revision})) return;
-      if (!live() || !state) return;
+      if (!live() || !state || clockChanged(state)) return;
       const {editor}=await import('./classic-editor.js');
       if (!live() || !state) return;
       if (interrupted || cache.get(key)?.recovered || (changed() &&
@@ -700,6 +718,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       const read=()=>state && ({...state,starts:state.starts ?? schoolStarts(ctx),canEdit:mine()});
       const panel=classic=editor({
         page,live,admin:role==='admin',read,pending:()=>cache.get(key),
+        week:role==='admin' ? input=>{
+          if (!live() || panel!==classic || ctx.user.role!=='admin' || !state?.canApply || clockChanged(state))
+            throw Error('Refresh the plan and review the selected week before exporting.');
+          return ctx.stapler(input);
+        } : undefined,
         async absences(online) {
           try {
             return await ctx.stapler({action:'absences',date,version:online.version,
@@ -852,6 +875,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         if (live() && cache.get(key)===draft) {
           recoveryIssue='Browser recovery is unavailable. Keep this tab open and save a draft before leaving.';
           tell(recoveryIssue,true);
+          classic?.warn(recoveryIssue);
         }
       }).finally(()=>{if (savingLocally===draft) savingLocally=undefined;});
     }
@@ -913,7 +937,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       if (!result.token || !result.lock) throw Error('Editing lock was not verified.');
       token = result.token;
     }
-    if (!result.initialised || (action==='read' && state?.canEdit && !result.canEdit)) closeClassic();
+    if (!result.initialised || clockChanged(result) || (action==='read' && state?.canEdit && !result.canEdit)) closeClassic();
     if (action === 'release' || !result.canEdit || result.lock?.owner !== actor) stopLock();
     if (['save','revert','confirm','configure'].includes(action)) {
       const receipt = result.history?.[0];
@@ -995,6 +1019,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         state.weeklyLoad=result.canApply && result.date===date && result.version===state.version
           ? result.weeklyLoad : undefined;
         refreshWeeklyLoad?.();
+        classic?.refreshWorkload();
         lease();
         return;
       }
@@ -1165,8 +1190,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         if (week) {
           const [{exportPlanWeek},pattern]=await Promise.all([
             import('./stapler-week.js'),ctx.stapler({action:'exportWeek',date:input.date,version:input.version,revision,...reviewedClock()})]);
-          if (live() && download.isConnected && ctx.user.role==='admin' && state.canApply &&
-              state.version===input.version && state.revision===revision) await exportPlanWeek(input,pattern);
+          const isCurrent=()=>live() && download.isConnected && ctx.user.role==='admin' && state?.canApply &&
+            state.version===input.version && state.revision===revision && !clockChanged(state);
+          if (isCurrent()) await exportPlanWeek({...input,isCurrent},pattern);
           return;
         }
         const {exportStaplerDay}=await import('./roster-day-excel.js');

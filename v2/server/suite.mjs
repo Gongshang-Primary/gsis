@@ -1,3 +1,5 @@
+import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
+import { instructionReview } from './roster-instruction-review.mjs';
 import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
@@ -14,7 +16,8 @@ import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.
 import { openingHistory, openingReplay, prepareOpening, recordOpening } from './roster-opening-ledger.mjs';
 import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
 import { guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
-import { planningClock } from './roster-duty-times.mjs';
+import { planningClock, reviewClocks } from './roster-duty-times.mjs';
+import { ownCancellations } from './roster-cancellations.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
@@ -232,9 +235,11 @@ function rosterStart(sql, user, revision, reviewDate) {
   const manager=user.role==='admin' || onDuty?.[today]?.includes(user.email);
   const summary=roster.dashboard(day,user);
   const source={onDuty,absenceCalendar,absenceTypes,dutyPeriods};
+  let issuedByDate = {};
   const exchange={};
   if (reviewDate) {
     const selected=reviewDate===today ? day : noticeRoster(sql,reviewDate,reviewDate);
+    issuedByDate = reviewClocks(sql,selected,user,reviewDate);
     // Never return raw notice records. Legacy readers can load more dates.
     const justDate=map=>map?.[reviewDate] ? {[reviewDate]:map[reviewDate]} : {};
     const dated={...source,days:justDate(selected.days),published:justDate(selected.published),
@@ -270,6 +275,7 @@ function rosterStart(sql, user, revision, reviewDate) {
     rosterSummary:summary,
     rosterInbox:rosterInbox(sql,user.role,user.email,day),
     waDuties:ownDuties(sql,day,user.email,profiles),
+    issuedByDate, waCancellations:{},
     timetable:manager && lessons.length ?
       (staplerDate===today || lessons.some(l=>l.suspended) ? 'Suspended' : 'Regular') : '',
   };
@@ -286,6 +292,8 @@ function rosterProjection(sql, data, user) {
     ...allocationView(sql,data,user),
     timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
     waDuties: ownDuties(sql,data,user.email,profiles),
+    waCancellations: ownCancellations(sql,data,user.email,profiles),
+    issuedByDate: reviewClocks(sql,data,user),
     exchange: exchangeView(data,profiles,user,inputs.periodStarts,Date.now(),
       providerAvailability(sql,user.role === 'user' ? undefined : data.absenceCalendar || [],profiles),sql),
     rosterInbox: rosterInbox(sql,user.role,user.email,data),
@@ -398,15 +406,19 @@ export class Suite {
       return schedulerArchive(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
       return rosterHealth(this.sql,user,revision);
+    if (app === 'roster' && action === 'decision-check' && body)
+      return checkDecision(this.sql,user,body);
     if (app === 'roster' && action === 'report-receipts' && body)
       return reportReceipts(this.sql,user,body);
+    if (app === 'roster' && action === 'report-instructions' && body)
+      return instructionReview(this.sql,user,body,revision);
     if (app === 'roster' && action === 'report' && body)
       return reportAbsence(this.sql, user, body, revision);
     if (app === 'roster' && action === 'updates' && body) {
       // Only a consecutive sequence of report receipts permits a partial
       // refresh. A changed timetable, publication or duty list requires state.
       return reportsOnly(this.sql,body.revision,revision)
-        ? reportChanges(this.sql,user,revision)
+        ? reportChanges(this.sql,user,revision,body)
         : reviewDate ? rosterStart(this.sql,user,revision,reviewDate)
         : this.run(app,body.brief===true?'start':'state',user);
     }
@@ -462,6 +474,7 @@ export class Suite {
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
+      const receipt=app==='roster' ? decisionReceipt(this.sql,user,body) : '';
       let profiles, opening, openingAction;
       try {
         if (app === 'roster' && Object.hasOwn(data, 'openingBalance')) {
@@ -600,14 +613,14 @@ export class Suite {
             (body.data.importBaseline.skipped?.length ? ' · Skipped ' + body.data.importBaseline.skipped.join(', ') : '')
         : app === 'roster' && body.data.confirmRelief
           ? confirmationPrefix(body.data.confirmRelief.date) +
-            body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id
+            body.data.confirmRelief.periods.map((p) => 'P' + p).join(', ') + ' · ' + body.data.confirmRelief.id + receipt
           : app === 'calendar' && body.data.publishYear
             ? (body.data.visible ? 'Published ' : 'Hid from staff ') + body.data.publishYear
           : app === 'calendar' && ['start','finish'].includes(body.data.calendarControl?.action)
             ? 'Helper sync ' + body.data.calendarControl.action + ' ' +
               (previous.sync?.target || data.sync?.target) + ' ' + (previous.sync?.year || data.sync?.year) +
               (body.data.calendarControl.action === 'finish' ? ' ' + body.data.calendarControl.completed + '/' + previous.sync.count : '')
-            : 'save',
+            : 'save' + receipt,
       );
       if (confirmation) {
         const {date} = confirmation;
@@ -615,10 +628,11 @@ export class Suite {
         const {absences,peerReservations} = days[date];
         const periodStarts = preferences(this.sql).timing.periodStarts;
         const now = Date.now();
+        const changes=gap?.reports && reportChanges(this.sql,user,revision+1,body);
         return {
           revision: revision + 1, confirmedDate: date, periodStarts,
           ...(gap ? {rebasedFrom:body.revision} : {}),
-          ...(gap?.reports ? {reportRows:reportChanges(this.sql,user,revision + 1).reportRows} : {}),
+          ...(changes && {reportRows:changes.reportRows,...(changes.peerUpdates && {peerUpdates:changes.peerUpdates})}),
           ...(body.confirmationPatch === true ? {absences,peerReservations} : {data:{days,published}}),
           timetableAbsences: timetableAbsences(this.sql,data,user,now,profiles),
           exchange: exchangeView(data,profiles,user,periodStarts,now,
@@ -657,7 +671,7 @@ export class Suite {
       result.history = this.sql
         .exec('SELECT * FROM suite_history WHERE module=? ORDER BY rowid DESC LIMIT 100', app)
         .toArray();
-      if (app === 'roster') result.history = result.history.map(row=>readDutyAction(row,false));
+      if (app === 'roster') result.history = result.history.map(row=>readDutyAction(visibleAction(row),false));
     }
     if (app === 'roster')
       Object.assign(result,rosterProjection(this.sql,previous,user));

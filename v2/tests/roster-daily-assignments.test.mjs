@@ -122,3 +122,23 @@ test('same name for different teaching groups still counts as a change to a duty
   for (const change of [{groupOnly:true},{members:[{className:'4A'},{className:'4A',groupOnly:true}]}])
     assert.equal(reconcileDuties([{...original,...change}],[original])('first').comparison,'Draft differs');
 });
+
+test('A lesson changed in both assignment and time counts once as unpublished. Separate changes stay visible.',async()=>{
+  const {defaultPeriodStarts}=await import('../server/wa-roster.mjs');
+  const {schoolInterval}=await import('../public/roster-period-time.js');
+  const ctx=context();
+  ctx.issuedByDate={[date]:Array.from({length:17},(_,i)=>schoolInterval(defaultPeriodStarts,i))};
+  ctx.periodStarts={...defaultPeriodStarts,3:'08:45'};
+  const result=dailyAssignments(ctx,date);
+  assert.equal(result.changedRows,1);
+  assert.equal(result.changedTimes,2);
+  assert.equal(result.unpublished,2);
+  assert.equal(result.removed,1);
+  assert.deepEqual(result.draft.map(r=>r.timeChange),['Changed','Changed','Unchanged']);
+  assert.deepEqual(result.draft.map(r=>r.publication),['Unpublished','Unpublished','Published']);
+  delete ctx.periodStarts;
+  const unknown=dailyAssignments(ctx,date);
+  assert.equal(unknown.draft[0].draftHours,'Unavailable');
+  assert.equal(unknown.draft[0].timeChange,'Unknown');
+  assert.equal(unknown.draft[0].issuedHours,'08:00 to 08:30');
+});

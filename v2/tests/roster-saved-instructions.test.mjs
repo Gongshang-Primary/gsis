@@ -592,3 +592,94 @@ test('fresh proposal review uses the school bells without replacing the hours or
   assert.equal(updated.rows[0].periodTimes[2],'08:00 to 08:30');
   assert.equal(updated.rows[0].periodTimes[3],'08:30 to 09:00');
 });
+
+const evidenceRequest=(row,revision)=>({id:row.id,date:row.date,email:row.email,revision});
+
+test('View checks each instruction separately from later proposal and general note edits',t=>{
+  const f=fixture(t,true,true);
+  const {call,row,edit,sql}=f;
+  const change=edit({...changed,lessons:[lessons[0],{...lessons[1],text:row.plan[1].text}]});
+  const [edited]=call(duty,'report',change).rows;
+  const review=proposalPreview(f,teacher,edited);
+  const [proposed]=call(teacher,'report',proposalRequest(edited,review,[proposalChange(3)],2)).rows;
+  const saved=call(admin,'report',{requestId:crypto.randomUUID(),revision:3,before:proposed,
+    absenceEntry:{id:row.id,generalNote:'Later private note'}}).rows.find(r=>r.id===row.id);
+  assert.equal(saved.editedBy,admin.email);
+  const req=evidenceRequest(row,4);
+  const result=call(duty,'report-instructions',req);
+  const [first,second]=result.lessons;
+  assert.deepEqual([first.period,first.original.revision,first.original.editor,first.current.revision,first.current.editor],
+    [2,1,'reporter',2,'self']);
+  assert.deepEqual([second.period,second.original.revision,second.current.revision,second.current.editor],
+    [3,1,1,'reporter']);
+  assert.equal(first.current.at,sql.exec("SELECT at FROM suite_history WHERE module='roster' AND revision=2")[0].at);
+  assert.equal(call(teacher,'report-instructions',req).lessons[0].current.editor,'private');
+  assert.equal(call(admin,'report-instructions',req).lessons[1].current.editor,'reporter');
+  assert.doesNotMatch(JSON.stringify([result,saved.plan]),/@gsps|Later private|Old note/);
+  assert.doesNotMatch(JSON.stringify(result),/math|chapter|Old 3|peer|staffId|reportId/);
+  for (const mismatch of [{revision:3},{date:'2099-01-06'},{email:peer.email},{id:'other'}])
+    assert.throws(()=>call(admin,'report-instructions',{...req,...mismatch}),{status:409});
+  for (const mismatch of [{expectedActor:teacher.email},{expectedRole:'admin'},{expectedRole:undefined}])
+    assert.throws(()=>call(duty,'report-instructions',{...req,...mismatch}),{status:403});
+  assert.throws(()=>call(peer,'report-instructions',req),{status:409});
+  f.mutate((day,data)=>{data.onDuty={};});
+  assert.throws(()=>call(duty,'report-instructions',req),{status:409});
+  call(teacher,'report',{requestId:crypto.randomUUID(),revision:4,before:saved,absenceEntry:{id:row.id,cancel:true}});
+  assert.throws(()=>call(admin,'report-instructions',{...req,revision:5}),{status:409});
+});
+
+test('View cannot infer an editor from the latest report, an old account or a missing receipt',t=>{
+  const {call,sql,row,edit}=fixture(t);
+  const [cleared]=call(duty,'report',edit({...changed,lessons:lessons.map(l=>({...l,text:''}))})).rows;
+  const [restored]=call(teacher,'report',edit(changed,{revision:2,before:cleared})).rows;
+  call(duty,'report',edit({...changed,lessons:[lessons[0],{...lessons[1],text:'Replacement'}]},
+    {revision:3,before:restored}));
+  const check=()=>call(admin,'report-instructions',evidenceRequest(row,4)).lessons;
+  assert.equal(check()[0].original.revision,3);
+  assert.equal(check()[1].current.editor,'editor');
+  sql.exec("DELETE FROM roster_report_receipts WHERE revision=4");
+  assert.equal(check()[1].current,null);
+  sql.exec("UPDATE contact_profiles SET data=? WHERE staff='teacher'",JSON.stringify({email:'different@gsps.edu.sg'}));
+  sql.exec("UPDATE contact_profiles SET data=? WHERE staff='other'",JSON.stringify({email:teacher.email}));
+  const unknown=[2,3].map(period=>({period,original:null,current:null}));
+  assert.deepEqual(check(),unknown);
+  sql.exec('DROP TABLE roster_instruction_versions');
+  assert.deepEqual(check(),unknown);
+});
+
+test('View cannot backfill earlier editor evidence from a later verified account link',t=>{
+  const {call,sql,row}=fixture(t);
+  call(admin,'report',{requestId:crypto.randomUUID(),revision:1,before:row,
+    absenceEntry:{id:row.id,generalNote:'Later note'}});
+  sql.exec('UPDATE roster_arrangement_links SET revision=2 WHERE revision=1 AND period=2');
+  const [first,second]=call(teacher,'report-instructions',evidenceRequest(row,2)).lessons;
+  assert.deepEqual(first,{period:2,original:null,current:null});
+  assert.equal(second.current.editor,'self');
+});
+
+test('a pending receipt before the latest 20 saves still identifies a later change without report content',t=>{
+  const {call,row,edit}=fixture(t);
+  const request=edit();
+  let [before]=call(teacher,'report',request).rows;
+  for (let revision=2; revision<22; revision++) {
+    [before]=call(teacher,'report',{revision,requestId:crypto.randomUUID(),before,
+      absenceEntry:{id:row.id,generalNote:'Private '+revision}}).rows;
+  }
+  const result=call(teacher,'report-receipts',{pending:request.requestId});
+  assert.equal(result.matched,2);
+  assert.equal(result.changed,true);
+  assert.equal(result.recent.length,20);
+  assert.ok(result.recent.every(item=>item.revision>2));
+  assert.doesNotMatch(JSON.stringify(result),/@gsps|Private|chapter|lessonId/);
+  assert.equal(call(admin,'report-receipts',{pending:request.requestId}).matched,null);
+});
+
+test('an unrelated note receipt is never evidence of a verified instruction revision',t=>{
+  const {call,sql,row}=fixture(t);
+  call(admin,'report',{requestId:crypto.randomUUID(),revision:1,before:row,
+    absenceEntry:{id:row.id,generalNote:'Correction without any instructional change'}});
+  sql.exec("INSERT INTO roster_instruction_versions VALUES (?,2,2,?,'revised')",row.id,admin.email);
+  const [first,second]=call(teacher,'report-instructions',evidenceRequest(row,2)).lessons;
+  assert.equal(first.current,null);
+  assert.equal(second.current.editor,'self');
+});

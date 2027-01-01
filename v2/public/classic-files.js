@@ -4,6 +4,8 @@ import {draftSetup} from './stapler-tab.js';
 import {modal} from './ui.js';
 import {excelLibrary} from './excel.js';
 import {alignIntervals} from './stapler-comparison.js';
+import {plannerClassMap} from './roster-membership.js';
+import {schoolDay} from './classic-absences.js';
 
 const stale='This plan changed. Reopen the file controls for the current date.';
 
@@ -23,7 +25,7 @@ async function completeDay(input,read,unsaved) {
 
 // The editor lives in an iframe. File reviews stay with the signed in V2
 // page, while the original workbook writer uses the editor's own libraries.
-export function classicFiles({data,model,canMapTeachers=false}) {
+export function classicFiles({data,model,canMapTeachers=false,week}) {
   let open, generation=0;
   function close() {
     generation++;
@@ -88,6 +90,39 @@ export function classicFiles({data,model,canMapTeachers=false}) {
     if (!upload) throw Error('Open the V2 file tools to review this import.');
     upload.click();
   }
+  // Only the administrator host supplies week. Match the actual draft
+  // clock too, since a reviewed import can change the bell times locally.
+  function canWeek(plan,read=data()) {
+    if (typeof week!=='function' || read?.initialised!==true || !plan || read.canApply!==true ||
+        read.fromDayTimetable!==true || read.weekLinked!==true || !Number.isSafeInteger(read.revision) ||
+        read.revision<0 || !Number.isSafeInteger(read.version) || read.version<0 ||
+        read.date!==plan.date || plan.v2Version!==read.version || !schoolDay(read,plan)) return false;
+    const day=new Date(plan.date).getUTCDay();
+    return day>=1 && day<=5 && !plan.classes.some(c=>/[;/]/.test(c.name)) &&
+      !!(plan.classes.length || plan.mats.length || plan.tiles.some(t=>t.location==='grid'));
+  }
+  async function exportWeek(plan,active,unsaved) {
+    const {read,current}=session(plan,active);
+    const unavailable='No matching plan week. Use Export Excel for the day.';
+    if (!canWeek(plan,read)) throw Error(unavailable);
+    const {date,version,revision}=read, reviewedStarts=read.schoolPeriodStarts.slice();
+    const input=options(plan,read), known=[...input.customClasses,...input.emptyClasses];
+    const lessons=input.lessons.filter(row=>!row.pit);
+    if ((!lessons.length && !known.length) || known.some(name=>/[;/]/.test(name)) ||
+        !schoolDay({...input,schoolPeriodStarts:reviewedStarts},plan)) throw Error(unavailable);
+    const isCurrent=()=>current() && data().revision===revision && canWeek(plan);
+    globalThis.addEventListener?.('gsis-session-ended',close);
+    try {
+      const [{exportPlanWeek},source]=await Promise.all([
+        import('./stapler-week.js'),week({action:'exportWeek',date,version,revision,reviewedStarts})]);
+      if (!isCurrent()) throw Error(stale);
+      await exportPlanWeek({...input,version,lessons,dirty:unsaved,isCurrent,
+        before:read.startLessons,classLabels:plannerClassMap(input.lessons,known),
+        intervals:alignIntervals(read.initialTiming,input,{starts:reviewedStarts})},source);
+    } finally { globalThis.removeEventListener?.('gsis-session-ended',close); }
+    return 'Week exported. '+date+(unsaved?' includes unsaved changes.':' uses this plan.')+
+      ' Other days use the original import.';
+  }
   async function excel(plan,frame,active,unsaved) {
     const {read,current}=session(plan,active);
     const input=options(plan,read);
@@ -119,5 +154,5 @@ export function classicFiles({data,model,canMapTeachers=false}) {
       (groupOnly?' Cards without a class appear in Teacher Summary only.':'')+
       ' Use recovery JSON to keep Card Pit and suspension details.';
   }
-  return {recovery,importPlan,excel,close};
+  return {recovery,importPlan,excel,canWeek,exportWeek,close};
 }

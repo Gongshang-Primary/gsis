@@ -57,6 +57,20 @@
   border: 1px solid #bdceda;
   border-radius: 5px;
 }
+#account:has(> .account-name) {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+#account > .account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#account > .account-name + span {
+  flex: none;
+  white-space: pre;
+}
 @media (max-width: 680px) {
   #suite-actions h1 {
     width: 100%;

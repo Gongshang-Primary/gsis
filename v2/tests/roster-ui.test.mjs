@@ -22,14 +22,14 @@ test('direct links load a matching incoming peer request only on its own date', 
   const location = new URL('https://roster.test/?date=' + date + '&peerRequest=first#myReliefDuties');
   const ctx = {
     user:{role:'user'},
-    exchange:{[date]:{requests:[{id:'first',incoming:true},{id:'second',incoming:false}]}},
+    exchange:{[date]:{requests:[{id:'first',incoming:true,status:'pending'},{id:'second',incoming:false,status:'pending'}]}},
   };
   const state = {};
   assert.equal(initialPage(location,ctx,date,state), 'Lesson cover');
   assert.deepEqual(state, {date,requests:true,focusRequestId:'first'});
   const actions = [];
   const records = new Map(['other','first','second'].map(id => [
-    {id,incoming:id!=='second'},
+    {id,incoming:id!=='second',status:'pending'},
     {scrollIntoView:()=>actions.push('scroll '+id),focus:()=>actions.push('focus '+id)},
   ]));
   focusIncomingRequest(records,state,date);
@@ -38,6 +38,12 @@ test('direct links load a matching incoming peer request only on its own date', 
   focusIncomingRequest(records,{date,focusRequestId:'other'},'2027-01-05');
   assert.deepEqual(actions,['scroll first','focus first']);
   assert.equal(initialPage(location,ctx,'2027-01-05',{}), 'Duties');
+  for (const status of ['withdrawn','expired','accepted','declined',undefined]) {
+    ctx.exchange[date].requests[0].status=status;
+    assert.equal(initialPage(location,ctx,date,state),'Duties');
+    assert.equal(state.unavailableRequest,true);
+    assert.equal(state.focusRequestId,undefined);
+  }
   location.searchParams.delete('date');
   assert.equal(initialPage(location,ctx,date,{}),'Duties');
   location.searchParams.set('date',date);
@@ -85,6 +91,7 @@ function controls(t) {
       tag, children:[], attrs:{}, classList:{add(){},remove(){}}, style:{removeProperty(){},setProperty(){}},
       createTHead(){return createElement('thead');},
       createTBody(){return createElement('tbody');},
+      get cells(){return this.children.filter(n=>n.tag==='th' || n.tag==='td');},
       insertRow(){return createElement('tr');},
       insertCell(){return createElement('td');},
       prepend(child){
@@ -231,7 +238,8 @@ test('My Relief Duties and the personal timetable agree on untimed duties',async
   content.children[0].isConnected=true;
   await Promise.resolve();
   const duty=nodes.find(n=>n.tag==='td' && n.children[0]?.textContent==='P17');
-  assert.equal(duty.children.at(-1),'Time not recorded');
+  assert.equal(duty.children.at(-1).textContent,'Time not recorded');
+  assert.equal(nodes.find(n=>n.className==='duty-publication').colSpan,5);
   const header=nodes.find(n=>n.tag==='th' && n.textContent==='P17');
   assert.equal(header.children.at(-1).textContent,'Time not recorded');
 });

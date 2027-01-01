@@ -1668,6 +1668,8 @@ test('Only an active planner gets published subject and venue labels for a blank
 test('Teacher impact verifies day start links privately and only for authorised editors',t=>{
   const f=fixture(t),open=f.acquire();
   assert.equal(open.startLinksVerified,true);
+  assert.ok(Array.isArray(open.initialClasses));
+  assert.equal(f.call(author).initialClasses,undefined);
   assert.equal(f.call(author).startLinksVerified,undefined);
   const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
   f.call(officer,'decide',{id,decision:'approve'});

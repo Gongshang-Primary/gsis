@@ -144,3 +144,12 @@
     font-size: 0.875rem;
   }
 }
+.relief-cancelled {
+  padding: 0.8rem 1rem;
+  margin-block: 0.75rem;
+  background: #fff7e7;
+  border-left: 4px solid #a86005;
+  color: #583505;
+  overflow-wrap: anywhere;
+}
+.relief-cancelled p { margin: 0.35rem 0 0 }

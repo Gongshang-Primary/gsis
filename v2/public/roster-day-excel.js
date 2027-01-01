@@ -243,11 +243,12 @@ export function buildWorkbook(ExcelJS,kind,date,sheets,state) {
   return book;
 }
 
-async function download(kind,date,sheets,state) {
+async function download(kind,date,sheets,state,isCurrent) {
   const book=buildWorkbook(await excelLibrary(),kind,date,sheets,state);
   const blob=new Blob([await book.xlsx.writeBuffer()],{
     type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
+  if (isCurrent && !isCurrent()) throw Error('The plan changed. Export again.');
   const link=document.createElement('a');
   link.href=URL.createObjectURL(blob);
   link.download='GSiS '+kind+' '+date+'.xlsx';
@@ -257,7 +258,7 @@ async function download(kind,date,sheets,state) {
 const planState=input=>input.dirty ? 'Unsaved draft' : Number.isSafeInteger(input.version) && input.version>0 ?
   'Version '+input.version : 'Working copy';
 export function downloadPlanWeek(input,sheets,week) {
-  return download('STAPLER week',input.date,sheets,words(week,planState(input),'Other days use the imported baseline'));
+  return download('STAPLER week',input.date,sheets,words(week,planState(input),'Other days use the imported baseline'),input.isCurrent);
 }
 export async function exportStaplerDay(input) {
   const state=planState(input);

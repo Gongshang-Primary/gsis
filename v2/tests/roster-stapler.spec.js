@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { rememberBaseline } from '../server/roster-baselines.mjs';
+import {setupDispatch} from '../server/wa.mjs';
+import {preferences,savePreferences} from '../server/wa-settings.mjs';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { emptyDay } from '../public/suite-roster-policy.js';
@@ -44,7 +46,7 @@ function school(extraLessons=[],baseline=false,prepare) {
       throw e;
     }
   }
-  return {db,request,read:()=>readRoster(sql),errors:[],dropNextSave:false};
+  return {db,sql,request,read:()=>readRoster(sql),errors:[],dropNextSave:false};
 }
 
 async function open(page,model,user,day=date,fromHome=false) {
@@ -1944,10 +1946,19 @@ test('Original STAPLER moves the same card through both grids and the Pit and co
     await expect(tile('teacher',3)).toContainText('Math');
     await action('Save to online');
     await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft · Revision 1');
+    await expect(frame.locator('[data-period-apply]').first()).toBeEnabled();
+    await expect(frame.locator('[data-teacher-fields] input').first()).toBeEnabled();
+    await expect(frame.locator('[data-class-fields] button').first()).toBeEnabled();
     await action('Confirm');
     await expect(frame.locator('[data-stapler-message]')).toContainText('Confirmed · Revision 2');
+    await expect(frame.locator('[data-period-apply]').first()).toBeEnabled();
+    await expect(frame.locator('[data-teacher-fields] input').first()).toBeEnabled();
+    await expect(frame.locator('[data-class-fields] button').first()).toBeEnabled();
     await action('Refresh online records');
     await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed · Revision 2');
+    await expect(frame.locator('[data-period-apply]').first()).toBeEnabled();
+    await expect(frame.locator('[data-teacher-fields] input').first()).toBeEnabled();
+    await expect(frame.locator('[data-class-fields] button').first()).toBeEnabled();
     await expect(tile('class',3)).toContainText('Math');
     await action('Plan management');
     await expect(page.locator('iframe')).toHaveCount(0);
@@ -2109,5 +2120,145 @@ test('Original STAPLER only offers approved controls and closes when a date spon
     await expect(page.locator('main')).not.toContainText('Math');
     await expect(page.getByRole('button',{name:'Open STAPLER'})).toHaveCount(0);
     expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER preview reads saved grids without recovery, a lock or any write',async({page})=>{
+  const model=school([],true), requests=[];
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Copy these lessons once');
+    await click('Back to dates');
+    const preview=page.getByRole('button',{name:'Preview STAPLER',exact:true});
+    await expect(preview).toBeVisible();
+    await expect(page.getByRole('button',{name:'Add new suspension date'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Create blank standalone plan'})).toHaveCount(0);
+    const saved=()=>model.request(admin,'stapler',{action:'read',date});
+    const before=saved();
+    expect(before.lock).toBeNull();
+    page.on('request',req=>{
+      if(req.url().endsWith('/api/stapler')) requests.push(req.postDataJSON());
+    });
+    await preview.click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-editing-lock]')).toContainText('No editing lock taken');
+    for(const name of ['teacher','class','pit']) await expect(frame.locator('[data-pane='+name+']')).toBeVisible();
+    for(const name of ['save','confirm','import','suspend','add-teacher','add-class','plan-date'])
+      await expect(frame.locator('[data-'+name+']')).toBeDisabled();
+    await expect(frame.locator('[data-period-apply]')).toHaveCount(0);
+    await frame.locator('[data-filter=teacher]').fill('Alex');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Math');
+    await frame.locator('[data-comparison-toggle]').uncheck();
+    await frame.locator('[data-refresh-lock]').click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Refreshed');
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(preview).toBeVisible();
+    expect(requests).toEqual([{action:'read',date},{action:'read',date}]);
+    expect(saved().lock).toBeNull();
+    expect(saved().lessons).toEqual(before.lessons);
+    expect(saved().version).toBe(before.version);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER retains comparison on reopening edits and shows a failed recovery inside the planner',async({page})=>{
+  const model=school([],true);
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
+    await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};});
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    await cell(0).locator('[data-tile]').press('Enter');
+    await cell(3).press('Space');
+    await expect(cell(3).locator('[data-tile]')).toBeFocused();
+    await expect(frame.locator('[data-editing-lock]')).toContainText('Browser recovery is unavailable');
+    await frame.locator('[data-manage]').click();
+    await click('Open STAPLER');
+    await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
+    await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (2)');
+    await expect(cell(0).locator('.ghost')).toHaveCount(1);
+    await expect(cell(3)).toContainText('Math');
+    await frame.locator('[data-suspend]').click();
+    await expect(frame.locator('dialog [name=targetId] option')).toHaveText(['Alex','Beta']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER opens neither preview nor editing on a changed school clock',async({page})=>{
+  const model=school([],true);
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Copy these lessons once');
+    await click('Back to dates');
+    await expect(page.getByRole('button',{name:'Preview STAPLER'})).toBeVisible();
+    setupDispatch(model.sql);
+    const settings=preferences(model.sql);
+    settings.timing.periodStarts[2]='08:05';
+    savePreferences(model.sql,settings);
+    await click('Preview STAPLER');
+    await expect(page.locator('.stapler-dates')).toContainText('School times changed');
+    await click('Open STAPLER');
+    await expect(page.locator('main')).toContainText('School times changed. Refresh Roster and review this date again.');
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(model.request(admin,'stapler',{action:'read',date}).lock).toBeNull();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER offers saved teachers for suspension on a blank starting day',async({page})=>{
+  const model=school();
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Start blank');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await frame.locator('[data-suspend]').click();
+    const dialog=frame.locator('dialog');
+    await expect(dialog.locator('[name=targetId] option')).toHaveText(['Alex','Beta']);
+    await dialog.getByLabel('Name').selectOption({label:'Beta'});
+    await dialog.getByLabel('Through').selectOption('2');
+    await dialog.getByLabel('Reason').fill('Lab setup');
+    await dialog.getByRole('button',{name:'Suspend in draft'}).click();
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Lab setup');
+    await expect(frame.locator('[data-comparison-toggle]')).toBeDisabled();
+    expect(model.read().days[date].lessons[0].subject).toBe('Math');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER exports only the verified week and uses the unsaved plan for the selected day',async({page})=>{
+  const model=school([],true);
+  try {
+    const {click}=await open(page,model,admin);
+    await click('Copy these lessons once');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    await cell(0).locator('[data-tile]').click();
+    await cell(2).click();
+    const exportWeek=frame.locator('[data-export-week]');
+    await expect(exportWeek).toBeEnabled();
+    const [file]=await Promise.all([page.waitForEvent('download'),exportWeek.click()]);
+    const {default:ExcelJS}=await import('exceljs');
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.load(await readFile(await file.path()));
+    const teachers=book.getWorksheet('Teachers');
+    expect(teachers.getCell('A1').value).toContain('Odd week · Unsaved draft');
+    expect(teachers.getCell('G3').value).toContain('Math');
+    expect(teachers.getCell('E4').value).toContain('Tuesday art');
+    for(const sheet of book.worksheets)
+      expect(JSON.stringify(sheet.getSheetValues())).not.toMatch(/private_|Other week|2099-01-12/);
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    model.db.exec("UPDATE stapler_chunks SET content=json_remove(content,'$.weekBasis') WHERE version=0");
+    await exportWeek.click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText(/original import cannot be verified/i);
+    expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

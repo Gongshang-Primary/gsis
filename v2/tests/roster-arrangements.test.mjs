@@ -903,3 +903,238 @@ for (const coTeaching of [false,true]) test('only one colleague can be proposed 
   assert.deepEqual(exchange.proposals.map(p=>[p.period,p.staffId]).sort(),[[2,'excluded'],[3,'excluded']]);
   assert.deepEqual(exchange.requests,[]);
 });
+
+import { reportAudience } from '../server/roster-reports.mjs';
+import { applyPeerUpdates } from '../public/roster-live.js';
+import { initialPage } from '../public/roster-home.js';
+
+for (const indexed of [false,true]) for (const cancel of [false,true])
+  test('calendar delta retires a pending request on every authorised screen · indexed '+indexed+' · cancel '+cancel,t=>{
+    const {suite,peer,actor,admin,change,state,sql,id}=pendingProposal(t,indexed,true);
+    const prior=state(admin), mine=state(actor), revision=prior.revision;
+    const jobs=[...sql.exec('SELECT payload FROM wa_jobs')];
+    const url=new URL(JSON.parse(jobs[0].payload).fields.private_approval_url);
+    assert.equal(url.searchParams.get('peerRequest'),id);
+    assert.equal(url.searchParams.get('date'),date);
+    assert.equal(url.hash,'#myReliefDuties');
+    const cover={};
+    const received=state(peer);
+    received.exchange[date].requests.unshift({incoming:true,id:'another',status:'pending'});
+    assert.equal(initialPage(url,received,date,cover),'Lesson cover');
+    assert.equal(cover.focusRequestId,id);
+    assert.equal(initialPage(url,mine,date,{}),'Duties');
+    const saved=change(cancel ? {cancel:true} : {date,alias:actor.email,periods:[2]});
+    assert.ok(saved[reportAudience].has(peer.email));
+    assert.ok(!saved[reportAudience].has(user('other').email));
+    assert.equal(saved.peerUpdates[date].exchange.proposals[1].outcome,'changed');
+    applyPeerUpdates(mine,saved.peerUpdates);
+    assert.deepEqual(mine.exchange,state(actor).exchange);
+    const updates=(who,options={})=>suite.run('roster','updates',who,{expectedActor:who.email,
+      expectedRole:who.role,revision,...options});
+    const recipient=updates(peer);
+    assert.deepEqual(recipient.reportRows,[]);
+    assert.deepEqual(Object.keys(recipient.peerUpdates[date]),['exchange']);
+    assert.doesNotMatch(JSON.stringify(recipient),/Private note|Private reason|teacher@gsps/);
+    applyPeerUpdates(received,recipient.peerUpdates);
+    assert.equal(received.exchange[date].requests[0].status,'expired');
+    assert.equal(initialPage(url,received,date,cover),'Duties');
+    assert.equal(cover.unavailableRequest,true);
+    assert.equal(cover.focusRequestId,undefined);
+    applyPeerUpdates(prior,updates(admin).peerUpdates);
+    assert.deepEqual(prior.exchange,state(admin).exchange);
+    assert.equal(prior.data.days[date].peerReservations,undefined);
+    assert.equal(updates(user('other')).peerUpdates,undefined);
+    assert.equal(updates(admin,{brief:true}).peerUpdates,undefined);
+    assert.equal(updates(admin,{brief:true,reviewDate:'2099-01-06'}).peerUpdates,undefined);
+    assert.equal(updates(peer,{brief:true,reviewDate:date}).peerUpdates,undefined);
+    const dated=updates(admin,{brief:true,reviewDate:date}).peerUpdates[date];
+    assert.deepEqual(dated.reservations,[]);
+    assert.deepEqual(Object.keys(dated.exchange),['proposals']);
+    assert.deepEqual([...sql.exec('SELECT payload FROM wa_jobs')],jobs);
+  });
+
+import {decisionSaver,decisionReference} from '../public/roster-decision.js';
+for (const action of ['accept','decline','withdraw']) test('the original '+action+' survives a lost reply with one actor scoped decision check',async t=>{
+  const {suite,peer,actor,admin,state,id,sql}=pendingProposal(t,true,true);
+  const who=action==='withdraw' ? actor : peer;
+  const data={lessonAction:{date,id,action,...(action==='decline' && {reason:'Private reason only'})}};
+  const revision=state(who).revision;
+  const calls=[];
+  const api=(name,body)=>{
+    calls.push({name,body});
+    return suite.run('roster',name,who,body);
+  };
+  const recovered=await decisionSaver(api,who)(data,revision,undefined,operationId=>{
+    api('save',{expectedActor:who.email,expectedRole:who.role,revision,operationId,data});
+    throw Error('Lost reply');
+  });
+  assert.deepEqual(calls.map(c=>c.name),['save','decision-check','state']);
+  assert.equal(recovered.recovered,true);
+  assert.equal(recovered.revision,revision+1);
+  assert.equal(recovered.exchange[date].requests[0].status,({accept:'accepted',decline:'declined',withdraw:'withdrawn'})[action]);
+  const check=calls[1].body;
+  const count=[...sql.exec('SELECT payload FROM wa_jobs')];
+  assert.doesNotMatch(JSON.stringify(check),/Private reason only/);
+  assert.doesNotMatch(JSON.stringify(state(admin).history),new RegExp(check.operationId+'|Roster receipt|Private reason only'));
+  assert.equal(state(admin).history[0].action,'save');
+  assert.deepEqual(suite.run('roster','decision-check',who,check),{matched:revision+1});
+  for (const patch of [{kind:'other'},{revision:revision-1},{target:crypto.randomUUID()},
+      {date:'2099-01-06'},{operationId:crypto.randomUUID()}])
+    assert.deepEqual(suite.run('roster','decision-check',who,{...check,...patch}),{matched:null});
+  assert.throws(()=>suite.run('roster','decision-check',admin,check),{status:403});
+  assert.throws(()=>suite.run('roster','decision-check',who,{...check,expectedRole:'admin'}),{status:403});
+  assert.deepEqual(suite.run('roster','decision-check',admin,
+    {...check,expectedActor:admin.email,expectedRole:admin.role}),{matched:null});
+  assert.deepEqual([...sql.exec('SELECT payload FROM wa_jobs')],count);
+  assert.equal(readRoster(sql).days[date].assignments.length,action==='accept'?1:0);
+});
+
+test('verified acceptance distinguishes a later replacement from the current duty',async t=>{
+  const {suite,peer,state,id,sql}=pendingProposal(t);
+  const data={lessonAction:{date,id,action:'accept'}},revision=state(peer).revision;
+  const api=(name,body)=>suite.run('roster',name,peer,body);
+  const recovered=await decisionSaver(api,peer)(data,revision,undefined,operationId=>{
+    api('save',{expectedActor:peer.email,expectedRole:peer.role,revision,operationId,data});
+    const next=readRoster(sql);
+    next.days[date].assignments=[];
+    writeRoster(sql,next);
+    throw Object.assign(Error('Lost reply'),{status:503});
+  });
+  assert.match(recovered.warning,/acceptance saved.*replaced/);
+  assert.equal(recovered.exchange[date].requests[0].status,'replaced');
+});
+
+test('confirmation and release receipts stay separate from reports, date, periods and visible audit',t=>{
+  const {suite}=fixture(t), admin=user('admin','admin'), actor=user('teacher');
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[2,3]}});
+  const report=saved.rows.find(r=>r.email===actor.email);
+  const command=(action,body)=>suite.run('roster',action,admin,body);
+  for(const kind of ['confirmRelief','releaseAbsence']){
+    const state=command('state');
+    const confirm=kind==='confirmRelief';
+    const id=confirm ? report.id : state.data.days[date].absences[0].id;
+    const data={[kind]:{id,date,periods:confirm ? [2,3] : [3],confirmed:true,...(confirm&&{staffId:'teacher'})}};
+    const base={operationId:crypto.randomUUID(),expectedActor:admin.email,expectedRole:admin.role,revision:state.revision};
+    const check={...base,...decisionReference(data)};
+    assert.deepEqual(command('decision-check',check),{matched:null});
+    const response=command('save',{...base,data});
+    assert.deepEqual(command('decision-check',check),{matched:response.revision});
+    assert.deepEqual(command('decision-check',{...check,periods:[2]}),{matched:null});
+    const updated=command('state');
+    assert.equal(updated.history[0].action,confirm?'Confirmed timetable absence '+date+' · P2, P3 · '+id:'save');
+    assert.doesNotMatch(JSON.stringify(updated),new RegExp(base.operationId));
+    assert.equal(updated.data.days[date].absences.length,1);
+    assert.equal(updated.data.absenceCalendar.length,state.data.absenceCalendar.length);
+  }
+});
+
+test('a recipient reporting their own conflict refreshes the sender without exposing the new report',t=>{
+  const {suite,peer,actor,admin,state,sql}=pendingProposal(t,true);
+  const revision=state(actor).revision;
+  const report={expectedActor:peer.email,expectedRole:peer.role,revision,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:peer.email,periods:[3],otherReason:'Private conflict'}};
+  const saved=suite.run('roster','report',peer,report);
+  assert.ok(saved[reportAudience].has(actor.email));
+  assert.equal(saved.peerUpdates[date].exchange.requests[0].status,'expired');
+  const update=who=>suite.run('roster','updates',who,{expectedActor:who.email,revision,expectedRole:who.role});
+  assert.doesNotMatch(JSON.stringify(update(actor)),/Private conflict/);
+  assert.deepEqual(update(actor).peerUpdates[date].exchange,state(actor).exchange[date]);
+  assert.deepEqual(update(admin).peerUpdates[date].reservations,[]);
+  assert.deepEqual(suite.run('roster','report',peer,report).peerUpdates,saved.peerUpdates);
+  assert.equal([...sql.exec('SELECT count(*) AS n FROM roster_report_receipts')][0].n,2);
+});
+
+test('unrelated reports retain the narrow path and a changed contact cannot receive a pending request update',t=>{
+  const {suite,actor,peer,state,sql,change}=pendingProposal(t,true);
+  const revision=state(actor).revision, stranger=user('stranger');
+  const saved=suite.run('roster','report',stranger,{expectedActor:stranger.email,revision,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:stranger.email,periods:[3]}});
+  assert.equal(saved.peerUpdates,undefined);
+  assert.equal(saved[reportAudience].has(actor.email),false);
+  assert.equal(saved[reportAudience].has(peer.email),false);
+  const update=who=>suite.run('roster','updates',who,{expectedActor:who.email,revision});
+  assert.equal(update(actor).peerUpdates,undefined);
+  const replacement=user('replacement');
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='peer'",replacement.email);
+  const cancel=change({cancel:true});
+  assert.equal(cancel[reportAudience].has(peer.email),false);
+  assert.equal(cancel[reportAudience].has(replacement.email),false);
+  assert.equal(update(replacement).peerUpdates,undefined);
+  assert.equal(update(peer).peerUpdates,undefined);
+  assert.equal(update(actor).peerUpdates[date].exchange.requests[0].status,'expired');
+});
+
+for(const action of ['requestProposal','instruct','ask'])
+  test('lost '+action+' reply verifies exactly one write without copying a lesson key or instructions',async t=>{
+    const {suite,state,actor,admin,sql}=proposals(t);
+    const {proposals:items,blocks}=state(actor).exchange[date];
+    const id=action==='requestProposal' ? items[1].id : blocks.find(b=>b.choices.some(c=>c.id==='peer')).id;
+    const data={lessonAction:{date,id,action,...(action==='instruct' ? {text:'Teach with this private page'} :
+      action==='ask' ? {recipientId:'peer'} : {})}};
+    const revision=state(actor).revision;
+    const calls=[];
+    const api=(name,body)=>{
+      calls.push({name,body});
+      return suite.run('roster',name,actor,body);
+    };
+    const recovered=await decisionSaver(api,actor)(data,revision,undefined,operationId=>{
+      api('save',{expectedActor:actor.email,expectedRole:actor.role,revision,operationId,data});
+      throw Error('Lost reply');
+    });
+    assert.equal(recovered.recovered,true);
+    assert.equal(recovered.revision,revision+1);
+    assert.deepEqual(calls.map(c=>c.name),['save','decision-check','state']);
+    const check=calls[1].body;
+    assert.doesNotMatch(JSON.stringify(check),/Teach with this private page|Math|2A|recipientId/);
+    assert.doesNotMatch(JSON.stringify([...sql.exec("SELECT action FROM suite_history WHERE module='roster'")]),
+      /Teach with this private page|Math|2A|recipientId/);
+    assert.doesNotMatch(JSON.stringify(state(admin).history),new RegExp(check.operationId));
+    assert.equal(readRoster(sql).exchange[action==='instruct'?'notes':'requests'].length,1);
+  });
+
+test('private reason corrections do not wake the peer or transfer calendar data',t=>{
+  const {peer,actor,state,change}=pendingProposal(t,true);
+  const saved=change({date,alias:actor.email,periods:[2,3],otherReason:'Private correction'});
+  assert.equal(saved.peerUpdates,undefined);
+  assert.equal(saved[reportAudience].has(peer.email),false);
+  assert.equal(state(peer).exchange[date].requests[0].status,'pending');
+  assert.doesNotMatch(JSON.stringify(state(peer)),/Private correction/);
+});
+
+test('a verified decision cannot switch accounts during the final read or replay an opposite decision',async t=>{
+  const {peer,state,admin,id,suite}=pendingProposal(t);
+  const revision=state(peer).revision;
+  const calls=[];
+  const api=(name,body)=>{
+    calls.push(name);
+    return suite.run('roster',name,name==='state'?admin:peer,body);
+  };
+  const save=decisionSaver(api,peer);
+  for (const action of ['accept','decline']) {
+    const data={lessonAction:{date,id,action}};
+    await assert.rejects(save(data,revision,undefined,operationId=>{
+      api('save',{expectedActor:peer.email,expectedRole:peer.role,revision,operationId,data});
+      throw Error('Lost reply');
+    }),{status:403});
+  }
+  assert.deepEqual(calls,['save','decision-check','state','decision-check','state']);
+  assert.equal(state(peer).exchange[date].requests[0].status,'accepted');
+});
+
+import {reporter} from '../public/roster-reports.js';
+for (const gap of [false,true]) test('the report writer applies only a consecutive peer patch · gap '+gap,async t=>{
+  const {suite,actor,report,state}=pendingProposal(t,true);
+  const ctx={...state(actor),status(){}}, revision=ctx.revision;
+  const earlier=structuredClone(ctx.exchange);
+  if (gap) {
+    const other=user('stranger');
+    suite.run('roster','report',other,{expectedActor:other.email,revision,requestId:crypto.randomUUID(),
+      absenceEntry:{date,alias:other.email,periods:[2]}});
+  }
+  const submit=reporter(ctx,(action,body)=>suite.run('roster',action,actor,body));
+  await submit({id:report.id,cancel:true});
+  assert.equal(ctx.revision,gap ? revision : revision+1);
+  assert.deepEqual(ctx.exchange,gap ? earlier : state(actor).exchange);
+  assert.equal(ctx.data.absenceCalendar.length,0);
+});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {defaultPeriodStarts} from '../server/wa-roster.mjs';
-import {toClassic} from '../public/classic-plan.js';
+import {toClassic,fromClassic,importClassic} from '../public/classic-plan.js';
 import {classicComparison} from '../public/classic-comparison.js';
 
 const model=createRequire(import.meta.url)('../../roster-update/public/roster-stapler-model.js');
@@ -23,6 +23,7 @@ test('Classic compares unsaved teacher, class, venue and group edits against the
   assert.equal(clean.comparisonAvailable,true);
   assert.deepEqual(clean.comparisonIssues,[]);
   assert.deepEqual(clean.comparisonDifferences,[]);
+  assert.ok(clean.comparisonTiles.every(t=>!t.changedMembership));
   assert.deepEqual(clean.comparisonTiles.map(t=>[t.teacherId,t.period,t.classIds,t.group]),
     [2,3].map(p=>['a',p,['form:4a','form:4b'],'Blue']));
   const tileId=plan.tiles.find(t=>t.period===2).id;
@@ -92,4 +93,73 @@ test('Classic cannot mistake a copy, altered source, broken link or unverifiable
     edit(draft);
     unavailable(data,draft);
   }
+});
+
+test('Registered literal class names remain distinct from split memberships and teaching groups',()=>{
+  const lessons=[{...row,className:'P4A, Music/Theatre · Red;Blue',periods:'2'},
+    {...row,id:'other',className:'Science;Tech',periods:'3'},
+    {...row,id:'split',className:'4A/4B · Music/Theatre',periods:'4'},
+    {...row,id:'group',className:'Music/Theatre',groupOnly:true,periods:'5'}];
+  const registered=['Music/Theatre','Science;Tech'];
+  const {data,plan,compare}=source({customClasses:registered,initialClasses:registered,
+    lessons,startLessons:lessons,canApply:true});
+  const clean=compare();
+  assert.equal(clean.comparisonAvailable,true);
+  assert.deepEqual(clean.comparisonIssues,[]);
+  assert.deepEqual(clean.comparisonDifferences,[]);
+  assert.deepEqual(clean.comparisonTiles.map(t=>[t.classIds,t.group]),[
+    [['form:4a','form:music/theatre'],'Red;Blue'],[['form:science;tech'],''],
+    [['form:4a','form:4b'],'Music/Theatre'],[[],'Music/Theatre']]);
+  const moved=model.apply(plan,{type:'move',tileId:plan.tiles[0].id,period:8,teacherId:'b'});
+  assert.deepEqual(compare(moved).comparisonDifferences.map(r=>[r.before[1],r.after[1]]),
+    [['4A, Music/Theatre',''],['','4A, Music/Theatre']]);
+  for (const initialClasses of [undefined,[],['Music/Theatre','Music / Theatre'],['Other']])
+    assert.equal(classicComparison({...data,initialClasses},plan,model).comparisonAvailable,false);
+  const tampered=structuredClone(plan);
+  tampered.v2ComparisonTiles[0].classIds=['form:4a','form:music','form:theatre'];
+  assert.equal(compare(tampered).comparisonAvailable,false);
+});
+
+test('A verified custom rename compares the old label through undo, recovery and a new saved version',()=>{
+  for (const label of ['Dance','Music/Theatre','Science;Tech']) {
+    const lessons=[{...row,className:'P4A, '+label+' · '+label,periods:'2'}];
+    const {data,plan,compare}=source({initialClasses:[label],customClasses:[label],lessons,startLessons:lessons,canApply:true});
+    const changed=model.apply(plan,{type:'renameClass',classId:'form:'+label.toLowerCase(),name:'Drama'});
+    const before=structuredClone(changed);
+    const renamed=compare(changed);
+    const expected=[{kind:'changed',staffId:'a',name:'One',period:2,startMinutes:480,endMinutes:510,
+      before:['Art','P4A, '+label,'Hall',label],after:['Art','P4A, Drama','Hall',label]}];
+    assert.deepEqual(renamed.comparisonDifferences,expected);
+    assert.deepEqual(renamed.comparisonTiles,[]);
+    assert.match(renamed.comparisonIssues[0],/renamed/i);
+    assert.deepEqual(changed,before);
+    assert.deepEqual(compare().comparisonDifferences,[]);
+    assert.equal(classicComparison({...data,canApply:false},changed,model).comparisonAvailable,false);
+    const edit=fromClassic(changed,data,model);
+    const retained=importClassic(data,model,edit.lessons,edit.setup);
+    const saved={...data,lessons:edit.lessons,customClasses:['Drama'],version:data.version+1};
+    for (const [record,draft] of [[data,retained],[saved,toClassic(saved,model)]]) {
+      const reopened=classicComparison(record,draft,model);
+      assert.deepEqual(reopened.comparisonDifferences,expected);
+      assert.deepEqual(reopened.comparisonTiles[0].classIds,['form:4a','form:'+label.toLowerCase()]);
+      assert.deepEqual(reopened.comparisonIssues,[]);
+      assert.deepEqual(fromClassic(draft,record,model).lessons,edit.lessons);
+    }
+  }
+});
+
+test('Literal starting classes do not merge current memberships using the same separator',()=>{
+  const startLessons=[{...row,className:'Music/Theatre'}];
+  const {data,plan,compare}=source({initialClasses:['Music/Theatre'],startLessons,lessons:startLessons});
+  assert.deepEqual(plan.tiles[0].classIds,['form:music','form:theatre']);
+  const shifted=model.apply(plan,{type:'move',tileId:plan.tiles[0].id,period:7});
+  assert.ok(fromClassic(shifted,data,model).lessons.every(row=>row.className==='Music/Theatre'));
+  assert.ok(compare().comparisonTiles.every(t=>t.changedMembership));
+  assert.deepEqual(compare().comparisonDifferences.map(r=>[r.before[1],r.after[1]]),
+    [['Music/Theatre','Music, Theatre'],['Music/Theatre','Music, Theatre']]);
+  const reverse=source({initialClasses:[],customClasses:['Music/Theatre'],startLessons,lessons:startLessons});
+  assert.deepEqual(reverse.plan.tiles[0].classIds,['form:music/theatre']);
+  assert.ok(reverse.compare().comparisonTiles.every(t=>t.changedMembership));
+  assert.deepEqual(reverse.compare().comparisonDifferences.map(r=>[r.before[1],r.after[1]]),
+    [['Music, Theatre','Music/Theatre'],['Music, Theatre','Music/Theatre']]);
 });

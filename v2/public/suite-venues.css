@@ -124,7 +124,7 @@ main:has(> .venue-board) #suite-actions h1 {
   grid-area: 1 / 1;
   padding-left: var(--gutter);
   margin-left: calc(-1 * var(--gutter));
-  overflow-x: auto;
+  flex-wrap: wrap;
   min-width: 0;
 }
 .venue-board button:where(:not(.sheet-grid button)),
@@ -559,8 +559,22 @@ main:has(> .venue-board) #suite-actions button {
   }
   .venue-board .main-nav {
     grid-area: 2 / 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
     margin-right: calc(-1 * var(--gutter));
     padding-right: var(--gutter);
+  }
+  .venue-board .main-nav:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .venue-board .main-nav button {
+    min-width: 0;
+    white-space: normal;
+    text-wrap: balance;
+    padding: 5px 2px;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
   }
 }
 @media (max-width: 600px) {
@@ -634,6 +648,31 @@ main:has(> .venue-board) #suite-actions button {
     overflow: visible;
   }
 }
+
+dialog .venue-series-review {
+  min-width: 0;
+  font-size: 14px;
+}
+.venue-series-review ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 8px;
+  max-height: 13rem;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+}
+.venue-series-review li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  padding: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.venue-series-review li + li { border-top: 1px solid var(--line); }
+.venue-series-review .clash { color: #972720; font-weight: 650; }
 
 dialog .venue-owners {
   min-width: 0;

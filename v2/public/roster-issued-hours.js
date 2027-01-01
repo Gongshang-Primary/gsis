@@ -41,3 +41,25 @@ export function clockReview(date, starts, issued, now = Date.now()) {
   return 'A published period has started. This release keeps the previous bell times for the whole day, including ' +
     changes.join(', ') + '. Check later cover against these times.';
 }
+
+// Daily review uses the same whole day lock as publication. A different
+// start can change the preceding period's end as well as its own hours.
+export function reviewHours(ctx, date, rows, now = Date.now()) {
+  const times = Object.hasOwn(ctx.issuedByDate || {},date) ? ctx.issuedByDate[date]
+    : ctx.issuedClock?.date===date ? ctx.issuedClock.times : undefined;
+  const periods = [...new Set((rows || []).map(row=>row.period).filter(n=>n>=0 && n<=16))];
+  const issued = {date,times,periods};
+  const starts = ctx.periodStarts || {};
+  const today = new Date(now + 28800000).toISOString().slice(0,10);
+  const damaged = Array.isArray(times) && !times.length;
+  const keep = date<=today && keepIssuedHours(issued,starts,now);
+  const warning = !periods.length ? '' : keep ? clockReview(date,starts,issued,now) :
+    damaged ? 'The saved bell times are incomplete. Check this publication before making changes.' :
+    !times ? 'Earlier bell times were not recorded. The comparison can only verify changes to assignments.' : '';
+  return {
+    warning,
+    previous: period => times?.[period] || '',
+    draft: period => keep ? times[period] || '' :
+      damaged && date<=today ? '' : schoolInterval(starts,period),
+  };
+}

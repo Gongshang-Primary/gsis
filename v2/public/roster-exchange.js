@@ -1,11 +1,12 @@
+import { cancellationCard, cancellationHistory, currentCancellations } from './roster-cancellations.js';
 import { instructionDelivery, noteCounter } from './roster-note-field.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el, modal } from './ui.js';
 import { actions, confirmAction, pick } from './suite-calendar-ui.js';
-import { personalTimetable } from './roster-personal-timetable.js';
+import { dateLabel, personalTimetable } from './roster-personal-timetable.js';
 import { schoolInterval } from './roster-period-time.js';
 import { publicationLabel } from './roster-publication-label.js';
-import { installTableScroll } from './table.js';
+import { personalDutyTable } from './roster-personal-duties.js';
 
 function coverLabel(row) {
   return [row.label, row.venue || 'Venue not recorded', row.time || 'Time not recorded'].join(' · ');
@@ -56,7 +57,7 @@ export function focusIncomingRequest(records, state, date) {
   delete state.focusRequestId;
   if (!id || date !== state.date) return;
   for (const [request, row] of records) {
-    if (request.id !== id || !request.incoming) continue;
+    if (request.id !== id || !request.incoming || request.status !== 'pending') continue;
     row.tabIndex = -1;
     row.scrollIntoView({ block: 'center', inline: 'nearest' });
     row.focus({ preventScroll: true });
@@ -109,10 +110,10 @@ export function proposalPanel(host, ctx, date, { schedule, state, render } = {})
         confirmAction('Send cover request?', date + ' · ' + heading + '. The colleague must reply.',
           'Send request', async () => {
             if (!item.isConnected) throw Error('Open the proposal again.');
-            await ctx.save({ lessonAction: { date, id: p.id, action: 'requestProposal' } });
+            const saved=await ctx.save({ lessonAction: { date, id: p.id, action: 'requestProposal' } });
             if (!item.isConnected) return;
             render();
-            ctx.status('Request saved. Awaiting a reply.');
+            ctx.status(saved?.warning || 'Request saved. Awaiting a reply.');
           })));
     }
     section.append(item);
@@ -158,6 +159,12 @@ function requestStatus(row) {
 
 export function lessonCover({ ui, ctx, date, state, render }) {
   const { blocks = [], requests = [] } = ctx.exchange[date] || {};
+  if (state.unavailableRequest || (state.focusRequestId && !requests.some(r =>
+      r.incoming && r.id === state.focusRequestId && r.status === 'pending'))) {
+    ui.tools.append(el('p','This request is unavailable. Review your current cover requests.'));
+    delete state.unavailableRequest;
+    delete state.focusRequestId;
+  }
   const waiting = requests.filter((r) => r.incoming && r.status === 'pending').length;
   if (state.date !== date) {
     delete state.focusRequestId;
@@ -194,11 +201,11 @@ export function lessonCover({ ui, ctx, date, state, render }) {
   ctx.status(status);
   async function save(action, id, values, message) {
     if (!ui.tools.isConnected) throw Error('Open the lesson again.');
-    await ctx.save({ lessonAction: { date, action, id, ...values } });
+    const saved=await ctx.save({ lessonAction: { date, action, id, ...values } });
     if (!ui.tools.isConnected) return;
     state.requests = action !== 'instruct';
     render();
-    ctx.status(message);
+    ctx.status(saved?.warning || message);
   }
   function instruct(block) {
     const dialog = modal('Lesson instructions');
@@ -271,13 +278,21 @@ export function lessonCover({ ui, ctx, date, state, render }) {
 
 // Only the current visible publication for each date is eligible. No drafts,
 // superseded publications or other teachers' requests belong here.
-export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties }) {
+export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties, noticePublication, unavailableRequest }) {
+  const selected = noticePublication ? date : undefined;
+  const cancellation = currentCancellations(ctx,date);
+  const current = ctx.waDuties?.[date]?.publication || cancellation?.publication;
+  const noticeWarning = !selected || noticePublication===current ? '' : current
+    ? 'This message links to an earlier roster. Review the latest publication below.'
+    : 'This notice cannot be verified for your account. Refresh or check with the duty officer.';
   const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length).sort();
   const content = el('div', null, 'ops-page');
   const periods = day => [...(ctx.waDuties?.[day]?.periods || [])].sort((a,b) => a.period - b.period);
   const time = (day, row) => dutyTime(row.period, ctx.waDuties[day], ctx.periodStarts);
   const sheet = button('View ' + date + ' as a table', () => {
     sheet.replaceWith(button('All duties', () => render()));
+    if (noticeWarning) ui.tools.append(el('p',noticeWarning,'ops-warning'));
+    if (cancellation) ui.tools.append(cancellationCard(date,cancellation));
     personalDuties(date);
     const rows = periods(date).map((row, id) => ({...row, id, time:time(date,row), assignedBy:dutyAuthor(row),
       venue:row.venue || 'Venue not recorded'}));
@@ -288,7 +303,18 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     ctx.status([rows.length + ' published periods', date, rows.length && publicationText(ctx.waDuties[date])]
       .filter(Boolean).join(' · '));
   });
-  ui.tools.append(button('Request relief', request), sheet);
+  ui.tools.append(button('Request relief', request));
+  if (!cancellation || periods(date).length) ui.tools.append(sheet);
+  if (unavailableRequest) content.append(el('p','This request is unavailable. Check your current requests below.','ops-warning'));
+  if (noticeWarning) content.append(el('p',noticeWarning,'ops-warning'));
+  if (selected && cancellation) content.append(cancellationCard(date,cancellation));
+  if (selected && periods(date).length) duties('Selected duties · '+date,'',[date]);
+  if (selected && current && ctx.teacherPattern) {
+    const timetable=el('div');
+    content.append(timetable);
+    personalTimetable(timetable,ctx,date,current);
+  }
+  cancellationHistory(content,ctx,today,selected);
   // V2 receipts cover one exact publication. Review each date separately,
   // including any instructions, even when several updates are waiting.
   function receipts(title, days) {
@@ -329,39 +355,19 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   }
   function duties(title, empty, days) {
     const host = section(title, empty, days);
+    host.className = 'ops-duty-section';
     if (!days.length) return;
-    const wrap = el('div', null, 'table-scroll'), table = el('table', null, 'ops-record-table');
-    const heading = table.createTHead().insertRow();
-    for (const label of ['Date', 'Period and time', 'Class / TG / venue', 'Assigned by', 'Relief instructions'])
-      heading.append(el('th', label));
-    for (const day of days) {
-      const body = table.createTBody();
-      const rows = periods(day);
-      for (const [index, row] of rows.entries()) {
-        const tr = body.insertRow();
-        if (!index) {
-          const cell = tr.insertCell();
-          cell.rowSpan = rows.length;
-          cell.style.overflowWrap = 'anywhere';
-          cell.append(el('strong', day), el('br'));
-          cell.append(el('small', publicationText(ctx.waDuties[day]), 'hint'), el('br'));
-          personalDuties(day, cell);
-        }
-        tr.insertCell().append(el('strong', 'P' + row.period), el('br'), time(day,row));
-        const lesson = tr.insertCell();
-        lesson.append(el('span', [row.className, row.subject, row.venue].filter(Boolean).join(' · ')));
-        if (!row.venue) lesson.append(el('br'), el('small','Venue not recorded','hint'));
-        tr.insertCell().textContent = dutyAuthor(row);
-        tr.insertCell().append(instructionNote(row));
-      }
-    }
-    wrap.append(table);
-    installTableScroll(wrap, table);
-    host.append(wrap);
+    const releases = days.map(day => ({
+      date:day,
+      publication:publicationText(ctx.waDuties[day]),
+      rows:periods(day).map(row => ({...row, author:dutyAuthor(row), time:time(day,row)})),
+    }));
+    host.append(personalDutyTable(title, releases, personalDuties));
   }
-  duties('Today · ' + today, 'No relief duties assigned for today.', dates.filter(day => day === today));
-  duties('Upcoming', 'No published upcoming duties.', dates.filter(day => day > today));
-  duties('Past duties', 'No past duties.', dates.filter(day => day < today).reverse());
+  const other = dates.filter(day=>day!==selected);
+  if (today!==selected) duties('Today · ' + dateLabel(today), 'No published relief duties for today.', other.filter(day => day === today));
+  duties('Upcoming', selected ? 'No other published upcoming duties.' : 'No published upcoming duties.', other.filter(day => day > today));
+  duties('Past duties', selected ? 'No other past duties.' : 'No past duties.', other.filter(day => day < today).reverse());
   const records = Object.entries(ctx.exchange || {}).flatMap(([day, entry]) =>
     (entry.requests || []).filter(r => r.incoming || r.mine).map(r => ({...r, date:day})));
   records.sort((a,b) => Number(b.status === 'pending') - Number(a.status === 'pending') ||
@@ -373,10 +379,10 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
       item.append(el('strong', row.incoming ? row.from : row.to), ' · ' + row.date + ' · ' + coverLabel(row),
         requestStatus(row), responseControls(row, row.date, async (action,id,values,message) => {
           if (!item.isConnected) throw Error('Open the request again.');
-          await ctx.save({ lessonAction:{ date:row.date, action, id, ...values } });
+          const saved=await ctx.save({ lessonAction:{ date:row.date, action, id, ...values } });
           if (!item.isConnected) return;
           render();
-          ctx.status(message);
+          ctx.status(saved?.warning || message);
         }));
       host.append(item);
     }
@@ -384,7 +390,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   requests('Colleagues’ relief requests', 'No colleague requests.', records.filter(r => r.incoming));
   requests('Requests you sent', 'No requests sent.', records.filter(r => r.mine));
   ui.showContent(content);
-  if (ctx.teacherPattern) personalTimetable(content, ctx, today);
+  if (!selected && ctx.teacherPattern) personalTimetable(content, ctx, today);
   ctx.status(dates.length + ' dates with published duties · ' +
     records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
 }

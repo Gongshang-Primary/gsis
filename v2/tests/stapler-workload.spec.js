@@ -14,9 +14,10 @@ async function open(page,canApply=true) {
   await page.goto('https://stapler.test/');
   await page.evaluate(async canApply=>{
     const {sharedStapler}=await import('/roster-stapler.js');
+    const {schoolStarts}=await import('/stapler-timing-editor.js');
     const date='2099-01-05',user={role:canApply?'admin':'user',email:'example@example.org'};
     const lessons=[{id:'art',periods:'1',subject:'Art',teachers:['alias'],className:'4A',venue:'Room'}];
-    const state={date,canApply,canEdit:true,canConfirm:true,requests:[],sponsors:[],revision:1,version:1,
+    const state={date,schoolPeriodStarts:schoolStarts({}),canApply,canEdit:true,canConfirm:true,requests:[],sponsors:[],revision:1,version:1,
       initialised:true,history:[],lessons,startLessons:lessons,operational:lessons,
       staff:[{id:'alias',name:'Example teacher'}],weeklyLoad:{date,week:'odd',categories:[],
         staff:[{alias:'alias',cap:10,basis:'teaching',otherDays:10,baseline:11}]}};
@@ -79,4 +80,24 @@ test('Renewal removes restricted figures and recalculates regained access agains
   await page.clock.fastForward(45001);
   await expect(panel).toHaveCount(0);
   await expect(page.locator('main')).toContainText('Weekly workload unavailable');
+});
+
+test('Original workspace updates the cap on Pit moves and removes unverified week totals on renewal',async ({page})=>{
+  await page.clock.install();
+  await open(page);
+  await page.getByRole('button',{name:'Open STAPLER',exact:true}).click();
+  const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+  const notes=frame.locator('[data-plan-warnings]');
+  await expect(notes).toContainText('Weekly workload is 11 periods against a cap of 10.');
+  await frame.locator('[data-pane=teacher] [data-tile]').click();
+  await frame.locator('[data-pit-selected]').click();
+  await expect(notes).toContainText('0 above cap');
+  await expect(notes).not.toContainText('11 periods');
+  await frame.locator('[data-undo]').click();
+  await expect(notes).toContainText('11 periods');
+  await page.evaluate(()=>{window.renewedLoad={date:'2099-01-05',reason:'Access required for all five dates.'};});
+  await page.clock.fastForward(45001);
+  await expect(notes).toContainText('Access required for all five dates.');
+  await expect(notes).not.toContainText('11 periods');
+  await expect(frame.locator('[data-pane=teacher]')).toContainText('Art');
 });

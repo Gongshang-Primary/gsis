@@ -1,0 +1,152 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { ownDuties } from '../server/wa.mjs';
+import { personalFixture, user, monday, saturday } from './roster-personal-fixture.mjs';
+
+const shell = readFileSync(new URL('../public/roster.html',import.meta.url),'utf8')
+  .replace('<script type="module" src="./suite.js"></script>','');
+const tables = page => page.locator('.ops-duty-table');
+
+async function open(page, waDuties) {
+  await page.setViewportSize({width:390,height:820});
+  await page.clock.setFixedTime(new Date(saturday + 'T10:00:00+08:00'));
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!=='https://roster.test') return route.abort();
+    if (url.pathname==='/') return route.fulfill({contentType:'text/html',body:shell});
+    if (!/^\/[\w.-]+\.(js|css)$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
+  });
+  await page.goto('https://roster.test/?date='+monday+'#Duties');
+  await page.evaluate(async ({user,waDuties})=>{
+    const {mount}=await import('./suite-roster.js');
+    window.sent=[];
+    mount(document.querySelector('main'),{data:{}, user, revision:0, exchange:{}, waDuties,
+      periodStarts:{0:'07:00',1:'07:30',2:'08:00'}, status(){},
+      async whatsapp(action,body) {
+        window.sent.push({action,body});
+        return {acknowledged:true,publication:body.publication};
+      }});
+  },{user,waDuties});
+}
+
+// Run the legacy duty renderer with its own date, period and lesson helpers.
+// Stub only the surrounding page and unrelated requests and notice controls.
+function legacyTables(releases) {
+  const source=readFileSync(new URL('../../roster-update/public/roster-operations-ui.js',import.meta.url),'utf8');
+  const helpers=source.split('\n').filter(line=>
+    /^ (const (esc=v|dateFormat=)|function (dateText|lessonHtml|periodHtml)\()/.test(line));
+  const duties=source.slice(source.indexOf(' function drawDuties('),source.indexOf(' function drawAdhoc('));
+  const draw=runInNewContext([...helpers,duties,'drawDuties'].join('\n'),{
+    ownId:()=>1, notifications:()=>'', drawAcknowledgements(){}, drawTeacherOverlay(){},
+  });
+  const myDuties=Object.entries(releases).flatMap(([date,release])=>release.periods.map(row=>{
+    const [timeStart,timeEnd]=release.periodTimes[row.period].split(' to ');
+    return {...row,date,timeStart,timeEnd,staffId:1,status:'published'};
+  }));
+  const nodes={};
+  draw({ctx:{},data:{today:saturday,myDuties,mutualRequests:[]}},
+    {querySelector:key=>nodes[key]??={},querySelectorAll:()=>[]});
+  return ['today','upcoming','past'].map(key=>nodes['[data-duty-'+key+']'].innerHTML);
+}
+
+test('Classic date groups and all five duty columns retain their order, times, lesson lines and instructions',async({page})=>{
+  const row={period:0,subject:'Art',className:'TG Blue',venue:'Studio',assignedBy:'Officer',
+    instruction:'Read <b>Chapter 1</b>.\nSMC · Collect paper.'};
+  const day=publication=>({publication,periods:[row],periodTimes:{0:'07:00 to 07:30',16:'23:50 to 24:00'}});
+  const releases={
+    '2027-01-05':day('later'), '2026-12-31':day('earlier'), [monday]:day('next'),
+    '2027-01-01':day('yesterday'), [saturday]:{...day('today'),periods:[
+      {...row,period:16,className:'4A',subject:'English',venue:'Library',assignedBy:'Auto allocation'},row,
+    ]},
+  };
+  const reference=legacyTables(releases);
+  await open(page,releases);
+  await expect(page.getByRole('heading',{name:'Today · 2 Jan 2027 (Sat)'})).toBeVisible();
+  const grid=tables(page);
+  await expect(grid).toHaveCount(3);
+  const {actual,expected}=await grid.evaluateAll((tables,reference)=>{
+    const read=table=>[...table.rows].filter(row=>row.cells.length===5).map(row=>
+      [...row.cells].map(cell=>[cell.textContent,cell.querySelectorAll('strong,small,span,br').length]));
+    return {actual:tables.map(read),expected:reference.map(html=>
+      read(new DOMParser().parseFromString(html,'text/html').querySelector('table')))};
+  },reference);
+  expect(actual).toEqual(expected);
+  await expect(grid.first().locator('tbody b')).toHaveCount(0);
+  await expect(grid.first().getByRole('button',{name:'Acknowledge my duties'})).toHaveCount(1);
+  await expect(grid.nth(1).locator('tbody')).toHaveCount(2);
+  expect(await page.evaluate(()=>window.sent)).toEqual([]);
+});
+
+test('Only the signed in published assignment reaches the duty table. A receipt covers its exact publication',async({page})=>{
+  const fixture=personalFixture();
+  let releases, id;
+  try {
+    const result=fixture.publish({stapler:true});
+    id=result.id;
+    releases=ownDuties(fixture.sql,result.data,user.email);
+  } finally { fixture.db.close(); }
+  await open(page,releases);
+  const table=page.getByRole('table',{name:'Upcoming'});
+  await expect(table).toContainText('Relief Art');
+  await expect(table).toContainText('4B / Studio');
+  await expect(table).not.toContainText(/Private|Never visible|Another teacher|medical|@/i);
+  await expect(table).toContainText('No instructions recorded.');
+  await expect(table.getByText('Not recorded',{exact:true})).toBeVisible();
+  await table.getByRole('button',{name:'Acknowledge my duties'}).click();
+  const modal=page.getByRole('dialog');
+  await expect(modal).toContainText('P3 · 4B · Relief Art · Studio');
+  await modal.getByRole('button',{name:'Acknowledge',exact:true}).click();
+  await expect(modal).toHaveCount(0);
+  expect(await page.evaluate(()=>window.sent)).toEqual([{action:'ack',body:{date:monday,publication:id}}]);
+});
+
+test('Hidden publication never supplies table rows, instructions or receipt controls',async({page})=>{
+  const fixture=personalFixture();
+  try {
+    const {data}=fixture.publish({visible:false});
+    await open(page,ownDuties(fixture.sql,data,user.email));
+  } finally { fixture.db.close(); }
+  await expect(tables(page)).toHaveCount(0);
+  await expect(page.locator('main')).toContainText('No published upcoming duties.');
+  await expect(page.locator('main')).not.toContainText(/Relief Art|Studio|Acknowledge my duties/);
+});
+
+test('Unverified and changed hours stay distinct. Long instructions and warnings remain readable on phones',async({page})=>{
+  const note='First line\n'+'x'.repeat(7980)+'\nLast line';
+  await open(page,{
+    [monday]:{publication:'legacy',legacyAccount:true,periods:[{period:0},{period:19}]},
+    [saturday]:{publication:'active',periodTimes:{1:'07:40 to 08:15'},earlierHours:{1:'07:30 to 08:00'},
+      periods:[{period:1,subject:'Reading',className:'4A + TG Blue',venue:'Library',assignedBy:'Peer arrangement',
+        combined:true,instruction:note}]},
+  });
+  const current=tables(page).first(), future=tables(page).last();
+  await expect(future).toContainText('07:00 to 07:30 · Current reference only');
+  await expect(future).toContainText('Time not recorded');
+  await expect(future).toContainText('Subject not recorded');
+  await expect(future).toContainText('Class or TG not recorded');
+  await expect(future).toContainText('Venue not recorded');
+  await expect(future).toContainText('The original account was not recorded.');
+  await expect(current).toContainText('Now 07:40 to 08:15 · Earlier 07:30 to 08:00');
+  await expect(current).toContainText('Published hours differ from current bell times.');
+  await expect(current).toContainText('4A + TG Blue / Library');
+  await expect(current).toContainText('Peer arrangement · Combined');
+  await expect(current).not.toContainText(/Peer approved|Acknowledged/);
+  expect(await current.locator('.ops-text').textContent()).toBe(note);
+  for (const width of [320,390,1366]) {
+    await page.setViewportSize({width,height:810});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    const limits=await current.evaluate(table=>{
+      const host=table.parentElement, note=table.querySelector('.ops-text');
+      host.scrollLeft=host.scrollWidth;
+      const button=table.querySelector('button').getBoundingClientRect();
+      return {left:button.left,right:button.right,scroll:host.scrollLeft,wrap:note.scrollWidth<=note.clientWidth+1};
+    });
+    expect(limits.wrap).toBe(true);
+    expect(limits.left).toBeGreaterThanOrEqual(0);
+    expect(limits.right).toBeLessThanOrEqual(width);
+    if (width<=390) expect(limits.scroll).toBeGreaterThan(0);
+  }
+});

@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import {fileURLToPath} from 'node:url';
 import {display,emptyDay} from '../public/suite-roster-policy.js';
 import {defaultPeriodStarts} from '../server/wa-roster.mjs';
+import {schoolInterval} from '../public/roster-period-time.js';
 
 const first='2099-01-05',second='2099-01-06',email='officer@gsps.edu.sg';
 function fixture(date) {
@@ -24,8 +25,15 @@ const report=(alias,date,id,periods=[2])=>({
   generalNote:'Private note '+id,otherReason:'Private reason '+id,
 });
 const people=['One','Two'].map(name=>({name,email:name.toLowerCase()+'@gsps.edu.sg'}));
-async function open(page,{role='admin',tab='School',absenceCalendar=[],groups=false}={}) {
+async function open(page,{role='admin',tab='School',absenceCalendar=[],groups=false,changedBell=false}={}) {
   const a=fixture(first),b=fixture(second);
+  const starts={...defaultPeriodStarts};
+  const issuedByDate={};
+  if (changedBell) {
+    issuedByDate[first]=Array.from({length:17},(_,i)=>schoolInterval(starts,i));
+    a.day.assignments[0].staffId='Published';
+    starts[3]='08:45';
+  }
   if (groups) {
     a.published[0].groupOnly=true;
     a.published[1].members=[{className:'4A'},{className:'4A',groupOnly:true}];
@@ -42,15 +50,15 @@ async function open(page,{role='admin',tab='School',absenceCalendar=[],groups=fa
     return route.fulfill({path:fileURLToPath(new URL(path,import.meta.url))});
   });
   await page.goto('https://roster.test/');
-  await page.evaluate(async({data,role,tab,first,second,email,people,starts})=>{
+  await page.evaluate(async({data,role,tab,first,second,email,people,starts,issuedByDate})=>{
     const {absenceCalendar}=await import('/suite-absence-calendar.js');
     window.writes=[];
-    const ctx={data,user:{role,email},periodStarts:starts,revision:5,absenceContacts:people,
+    const ctx={data,user:{role,email},periodStarts:starts,issuedByDate,revision:5,absenceContacts:people,
       status(){},save(data){window.writes.push(data);}};
     const ui={tools:document.querySelector('main')};
     const select=(date,draft)=>absenceCalendar(ctx,ui,date,select,tab,second,draft);
     select(first);
-  },{data,role,tab,first,second,email,people,starts:defaultPeriodStarts});
+  },{data,role,tab,first,second,email,people,starts,issuedByDate});
 }
 const click=(root,name)=>root.getByRole('button',{name,exact:true}).click();
 const relief=page=>page.getByRole('tab',{name:'Relief Assignments'}).click();
@@ -184,4 +192,36 @@ test('the school table and downloaded workbook distinguish a class from a group 
     await expect(page.locator('tbody').getByText(text,{exact:true}).first()).toBeVisible();
   const rows=(await workbook(page)).values.flat();
   for (const text of ['TG 4A','4A + TG 4A','4A']) expect(rows).toContain(text);
+});
+
+test('The manager can verify time only changes and missing earlier hours in the exported worksheets',async({page})=>{
+  await open(page,{changedBell:true});
+  await relief(page);
+  const totals=page.locator('.roster-summary');
+  await expect(totals).toContainText('2 unpublished');
+  await expect(totals).toContainText('0 new or changed rows');
+  await expect(totals).toContainText('2 periods with changed hours');
+  const sheet=await workbook(page,'Export All');
+  const [header,firstRow,secondRow,thirdRow]=sheet.values;
+  const times=row=>['Last publication hours','Draft hours','Time change'].map(name=>row[header.indexOf(name)]);
+  expect(times(firstRow)).toEqual(['08:00 to 08:30','08:00 to 08:45','Changed']);
+  expect(times(secondRow)).toEqual(['08:30 to 09:00','08:45 to 09:00','Changed']);
+  expect(times(thirdRow)).toEqual(['09:00 to 09:30','09:00 to 09:30','Unchanged']);
+  await page.getByLabel('Roster view',{exact:true}).selectOption('published');
+  const issued=await workbook(page);
+  expect(issued.values[0]).not.toContain('Draft hours');
+  expect(issued.values[1]).toContain('08:00 to 08:30');
+  expect(JSON.stringify(issued.values)).not.toContain('08:45');
+  await page.getByLabel('Relief date').fill(second);
+  await page.getByLabel('Roster view',{exact:true}).selectOption('draft');
+  await expect(page.getByText(/Earlier bell times were not recorded/)).toBeVisible();
+  const hidden=await workbook(page);
+  expect(times(hidden.values[1])).toEqual(['Not recorded','08:00 to 08:45','Unknown']);
+});
+
+test('A Power account outside duty cannot export manager hours even if stale evidence remains',async({page})=>{
+  await open(page,{role:'power',changedBell:true});
+  await relief(page);
+  const {values}=await workbook(page);
+  expect(JSON.stringify(values)).not.toMatch(/Draft hours|Last publication hours|Time change|08:45|08:30|Unpublished/);
 });

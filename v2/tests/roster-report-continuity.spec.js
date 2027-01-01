@@ -33,6 +33,7 @@ async function open(page,tab='Mine') {
         window.lookups.push(ref);
         return {recent:[],matched:window.lookups.length===1?4:5,changed:window.lookups.length===1};
       }};
+    window.fixture=ctx;
     const send=reporter(ctx,async(action,request)=>{
       window.writes.push(request);
       if (window.oversize) throw Object.assign(Error(reportSizeWarning(request.absenceEntry)),{status:413});
@@ -147,4 +148,124 @@ test('a server size refusal keeps the filled fields editable without an uncertai
   expect(writes).toHaveLength(2);
   expect(writes[1].requestId).not.toBe(writes[0].requestId);
   expect(writes[1].absenceEntry.generalNote).toBe('Short');
+});
+
+test('older receipt stays visible when the next lookup fails and only unresolved references retry',async({page})=>{
+  await open(page);
+  const refs=await page.evaluate(async()=>{
+    await window.uncertain();
+    const recent=Array.from({length:20},(_,i)=>({action:'Edit report',revision:44-i,at:Date.now()}));
+    window.fixture.reportReceipts=async ref=>{
+      window.lookups.push(ref);
+      if (window.lookups.length===2) throw Error('Disconnected');
+      if (window.lookups.length===3) return {recent,matched:null};
+      return {recent,matched:window.lookups.length===1?3:4,changed:window.lookups.length===1};
+    };
+    return window.writes.map(row=>row.requestId);
+  });
+  const dialog=page.getByRole('dialog'), pending=()=>page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'));
+  await click(page,'My save receipts');
+  await expect(dialog).toContainText('receipt 3. This report has since changed');
+  await expect(dialog).toContainText('Unable to check this save');
+  await expect(dialog).toContainText('Edit report · Receipt 44');
+  expect(await pending()).toBe(refs[1]);
+  await click(dialog,'Retry unresolved only');
+  await expect(dialog).toContainText('No matching receipt yet');
+  expect(await pending()).toBe(refs[1]);
+  await click(dialog,'Retry unresolved only');
+  await expect(dialog).toContainText('receipt 3. This report has since changed');
+  await expect(dialog).toContainText('Save confirmed · receipt 4');
+  await expect(dialog.getByRole('button',{name:'Retry unresolved only'})).toBeHidden();
+  expect(await pending()).toBeNull();
+  expect(await page.evaluate(()=>window.lookups)).toEqual([...refs,refs[1],refs[1]]);
+  expect(await page.evaluate(()=>window.writes.length)).toBe(2);
+});
+
+for (const change of ['close','account','role','logout']) test('interrupted receipt check retains opaque references after '+change,async({page})=>{
+  await open(page);
+  const pending=()=>page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'));
+  await page.evaluate(async()=>{
+    await window.uncertain();
+    window.fixture.reportReceipts=ref=>new Promise(resolve=>{
+      window.lookups.push(ref);
+      window.finish=()=>resolve({matched:9,recent:[]});
+    });
+  });
+  const refs=await pending();
+  expect(JSON.parse(refs)).toHaveLength(2);
+  await click(page,'My save receipts');
+  await page.evaluate(change=>{
+    if (change==='close') document.querySelector('dialog').close();
+    if (change==='account') window.fixture.user.email='else@gsps.edu.sg';
+    if (change==='role') window.fixture.user.role='user';
+    if (change==='logout') window.dispatchEvent(new Event('gsis-session-ended'));
+    window.finish();
+  },change);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await pending()).toBe(refs);
+  expect(await page.evaluate(()=>window.lookups.length)).toBe(1);
+});
+
+test('an interrupted cancellation retries the identical command including the reviewed row and request ID',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>{window.fail=true;});
+  await page.locator('summary').click();
+  await click(page,'Cancel absence');
+  const dialog=page.getByRole('dialog');
+  await click(dialog,'Cancel absence');
+  await expect(dialog.getByRole('alert')).toContainText('Cancellation unconfirmed');
+  await expect(dialog.getByRole('alert')).toContainText('Check last save');
+  expect(await page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'))).toMatch(/^[a-f0-9-]{36}$/);
+  await page.evaluate(()=>{window.fail=false;});
+  await click(dialog,'Retry same cancellation');
+  await expect(dialog).toHaveCount(0);
+  const writes=await page.evaluate(()=>window.writes);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toEqual(writes[1]);
+  expect(writes[0].absenceEntry).toEqual({cancel:true,id:'new'});
+  expect(await page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'))).toBeNull();
+});
+
+test('View asks for private lesson evidence only after a click and drops a stale response',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>{
+    window.fixture.reportInstructions=request=>new Promise(resolve=>{
+      window.lookups.push(request);
+      window.finish=()=>resolve({revision:3,lessons:[{period:2,current:{editor:'private',revision:2,at:Date.now()}}]});
+    });
+  });
+  await page.locator('summary').click();
+  await click(page.locator('tbody tr:not(.ops-past)'),'View');
+  const dialog=page.getByRole('dialog');
+  expect(await page.evaluate(()=>window.lookups)).toEqual([]);
+  await click(dialog,'Check instruction editors');
+  await page.evaluate(()=>window.finish());
+  await expect(dialog).toContainText('Latest · Private editor · revision 2');
+  await expect(dialog).toContainText('Original · Unknown');
+  await expect(dialog).toContainText('Latest · Unknown');
+  expect(await page.evaluate(()=>window.lookups)).toEqual([{id:'new',email:'teacher@gsps.edu.sg',date,revision:3}]);
+  await click(dialog,'Close');
+  await click(page.locator('tbody tr:not(.ops-past)'),'View');
+  await click(dialog,'Check instruction editors');
+  await page.evaluate(()=>{window.fixture.revision++;window.finish();});
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('recent receipts have an explicit retry when there are no interrupted saves',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>{
+    window.fixture.reportReceipts=async ref=>{
+      window.lookups.push(ref);
+      if (window.lookups.length===1) throw Error('Temporary interruption');
+      return {recent:[{at:Date.now(),action:'Edit report',revision:2}],matched:null};
+    };
+  });
+  await click(page,'My save receipts');
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Unable to check receipts');
+  await click(dialog,'Retry receipt check');
+  await expect(dialog).toContainText('Edit report · Receipt 2');
+  expect(await page.evaluate(()=>window.lookups)).toEqual([null,null]);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
 });

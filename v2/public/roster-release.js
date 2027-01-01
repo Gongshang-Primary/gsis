@@ -47,9 +47,9 @@ function choose(ctx, row, render) {
     const periods = selected();
     if (!periods.length) throw Error('Choose at least one period.');
     if (revision !== ctx.revision) throw Error('The roster changed. Review the latest periods first.');
-    await ctx.save({ releaseAbsence: { id: row.id, date: row.date, periods, confirmed: true } });
+    const saved=await ctx.save({ releaseAbsence: { id: row.id, date: row.date, periods, confirmed: true } });
     render();
-    ctx.status('Timetable absence updated for ' + row.date + '.');
+    ctx.status(saved?.warning || 'Timetable absence updated for ' + row.date + '.');
   });
   dialog.show();
 }

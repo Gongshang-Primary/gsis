@@ -951,6 +951,12 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   if (initial && state.version>=0)
     output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
+  if (initial && rights.canEdit) {
+    output.startLinksVerified=startLinksVerified(initial,plan);
+    // Keep literal starting names intact even after a later class rename.
+    if (output.startLinksVerified)
+      output.initialClasses=[...(initial.customClasses || []),...(initial.emptyClasses || [])];
+  }
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
@@ -959,7 +965,6 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     ...(plan.formLevels ? {formLevels:plan.formLevels} : {}),
     ...(initial && (initial.starts || initial.initialStarts) ?
       {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
-    ...(initial && rights.canEdit ? {startLinksVerified:startLinksVerified(initial,plan)} : {}),
     ...timing(plan),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });
