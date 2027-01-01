@@ -45,7 +45,7 @@ function fixture(t) {
   const reuse=id=>({deployRevision:revision(),reuseBaseline:{id,date:'2027-01-22',through:'2027-01-25',week:'odd',
     links:[{date:'2027-01-22',source:date},{date:'2027-01-25',source:through}]}});
   const manage=(action,values={},user=admin)=>suite.run('roster','saved-baselines',user,{action,expectedActor:user.email,...values});
-  return {staff,list,save,sql,publish,original,reuse,db,revision,manage};
+  return {admin,staff,list,save,sql,publish,original,reuse,db,revision,manage};
 }
 
 test('An administrator reuses the original timetable with current Deploy names and no operational edits',t=>{
@@ -697,4 +697,102 @@ test('Multiple Unicode source parts round trip independently of dated lessons',t
   sql.exec('DELETE FROM roster_baseline_patterns WHERE seq=1');
   assert.throws(()=>manage('source',query),{status:409});
   assert.equal(manage('export',query).days.length,2);
+});
+
+for (const reused of [false,true]) test('Start STAPLER directly from the original odd and even upload · reused '+reused,t=>{
+  const {admin,save,sql,original,list,reuse}=fixture(t);
+  save(original,0);
+  const [{id}]=list();
+  if (reused) save(reuse(id));
+  const before=readRoster(sql), revision=reused?2:1;
+  const dates=reused?['2027-01-22','2027-01-25']:['2027-01-08','2027-01-11'];
+  for (const [i,date] of dates.entries()) {
+    const run=(action,extra={})=>stapler(sql,admin,{date,action,version:0,revision,...extra},revision,Date.parse('2027-01-02'));
+    const {upload}=run('read');
+    assert.deepEqual(upload,{week:i?'even':'odd',reused,teachers:1,lessons:1,breaks:0,changed:false});
+    const preview=run('read',{upload});
+    assert.equal(preview.initialised,false);
+    assert.equal(preview.previewUpload,true);
+    assert.equal(preview.lessons[0].subject,i?'EL':'Math');
+    for (const field of ['members','token','lock','currentAbsences','operational','requests','sponsors'])
+      assert.ok(!Object.hasOwn(preview,field));
+    assert.equal(run('read').initialised,false);
+    assert.throws(()=>run('read',{upload,revision:revision-1}),{status:409});
+    assert.throws(()=>run('acquire',{copyLessons:true,upload:{...upload,lessons:2}}),{status:409});
+    assert.throws(()=>run('acquire',{copyLessons:true,upload,revision:revision-1}),{status:409});
+    assert.equal(run('read').initialised,false);
+    const start=run('acquire',{copyLessons:true,upload});
+    assert.equal(start.lessons[0].subject,i?'EL':'Math');
+    assert.equal(start.uploadedWeek,upload.week);
+    assert.equal(start.startLinksVerified,true);
+    assert.equal(start.fromDayTimetable,true);
+    assert.equal(start.weekLinked,true);
+    assert.equal(start.confirmedVersion,null);
+    assert.ok(!JSON.stringify(start).includes(id));
+    run('release',{token:start.token});
+    assert.equal(run('read').uploadedWeek,upload.week);
+    assert.equal(run('read').parity,upload.week);
+  }
+  assert.deepEqual(readRoster(sql),before);
+  sql.exec('DELETE FROM roster_baselines');
+  for (const [i,date] of dates.entries()) {
+    const reopened=stapler(sql,admin,{date,action:'read'},revision,Date.parse('2027-01-02'));
+    assert.equal(reopened.weekLinked,undefined);
+    assert.equal(reopened.parity,i?'even':'odd');
+    assert.equal(reopened.startLessons[0].subject,i?'EL':'Math');
+  }
+});
+
+for(const copy of ['upload','working day']) test('The officer chooses the actual '+copy+' after a day edit',t=>{
+  const {admin,sql,save,original}=fixture(t);
+  save(original,0);
+  const {date}=original.importBaseline;
+  const data=readRoster(sql);
+  data.days[date].lessons[0].subject='Changed';
+  save(data);
+  const run=(action,extra={})=>stapler(sql,admin,{date,action,version:0,revision:2,...extra},2,Date.parse('2027-01-02'));
+  const {upload,lessons}=run('read');
+  assert.equal(upload.changed,true);
+  assert.equal(lessons[0].subject,'Changed');
+  const start=run('acquire',{copyLessons:true,...(copy==='upload'?{upload}:{})});
+  assert.equal(start.startLessons[0].subject,copy==='upload'?'Math':'Changed');
+  assert.equal(start.uploadedWeek,copy==='upload'?'odd':undefined);
+  assert.equal(readRoster(sql).days[date].lessons[0].subject,'Changed');
+  assert.equal(sourceWeeks(sql,date).load().days[0].lessons[0].subject,'Math');
+});
+
+test('A missing upload cannot silently start from the working day. A concurrent start keeps its own plan',t=>{
+  const {admin,sql,save,original}=fixture(t);
+  save(original,0);
+  const {date,through}=original.importBaseline;
+  const run=(date,action,extra={})=>stapler(sql,admin,{date,action,version:0,revision:1,...extra},1,Date.parse('2027-01-02'));
+  const {upload}=run(date,'read');
+  const prior=run(through,'read');
+  const held=run(through,'acquire',{blank:true});
+  for (const action of ['read','acquire']) assert.throws(()=>run(through,action,{copyLessons:true,upload:prior.upload}),{status:409});
+  assert.deepEqual(run(through,'read').lock,held.lock);
+  assert.equal(run(through,'read').lessons.length,0);
+  sql.exec('DELETE FROM roster_baseline_parts');
+  const fresh=run(date,'read');
+  assert.equal(fresh.uploadUnavailable,true);
+  assert.equal(fresh.upload,undefined);
+  assert.equal(fresh.lessons[0].subject,'Math');
+  for (const action of ['read','acquire']) assert.throws(()=>run(date,action,{copyLessons:true,upload}),{status:409});
+  assert.equal(run(date,'read').initialised,false);
+  assert.equal(run(date,'read').lock,null);
+});
+
+test('Approval to edit a date gives the planner working lessons only. Source selection stays with the manager',t=>{
+  const {admin,staff,sql,save,original}=fixture(t);
+  save(original,0);
+  const {date}=original.importBaseline;
+  const run=(user,action,extra={})=>stapler(sql,user,{date,action,version:0,revision:1,...extra},1,Date.parse('2027-01-02'));
+  const {upload}=run(admin,'read');
+  const {requests}=run(staff,'request',{sponsor:admin.email});
+  run(admin,'decide',{decision:'approve',id:requests[0].id});
+  const current=run(staff,'read');
+  assert.equal(current.canEdit,true);
+  assert.equal(current.upload,undefined);
+  for (const action of ['read','acquire']) assert.throws(()=>run(staff,action,{copyLessons:true,upload}),{status:403});
+  assert.equal(run(admin,'read').initialised,false);
 });

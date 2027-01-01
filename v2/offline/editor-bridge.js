@@ -30,6 +30,8 @@ function drawLease(s) {
     holder.firstChild.textContent=status+' revision '+staplerRevision+
       (savedVersion!==staplerRevision?' · Latest saved revision '+savedVersion:'')+
       '. No editing lock taken. Local changes are excluded.';
+    if (s.data.previewUpload)
+      holder.firstChild.textContent='Uploaded baseline. No plan created. No editing lock taken.';
     manage.textContent='Close preview';
   }
   manage.onclick=()=>leavePlanner(s,'manage');

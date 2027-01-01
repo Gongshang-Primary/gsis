@@ -107,6 +107,8 @@ function workspace(source,bridge) {
   replace('drawLease(s);scheduleLease(s);','drawLease(s);');
   replace('Confirmed · ready for allocation','Confirmed · Check Apply in plan management');
   replace('Published revision ','Applied revision ');
+  replace("s.data.staplerRevision?'Draft saved':'New draft · not saved'",
+    "s.data.staplerRevision?'Draft saved':s.data.previewUpload?'Uploaded baseline · Preview':'Starting plan · Save before confirming'");
   replace("Plan changed. Save to update the plan used for automatic allocation.","Plan changed. Save a draft, confirm it and review Apply separately.");
   result=result.replaceAll('Current baseline','Starting day timetable');
   if (/\.ctx\.api\(|\b(?:fetch|localStorage|sessionStorage|indexedDB)\b/.test(result))

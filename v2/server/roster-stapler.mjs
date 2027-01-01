@@ -1,7 +1,7 @@
 import {validFormLevels} from '../public/stapler-cohorts.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
-import {sourceWeeks} from './roster-baselines.mjs';
+import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
 import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
@@ -486,6 +486,50 @@ function weekBasis(source,date) {
   return {importId,week,...(reuseBatch ? {reuseBatch} : {})};
 }
 
+// A date can be edited after import. The working day and the actual
+// import are separate choices. Never infer identity from display names.
+function uploadedStart(sql,date,day) {
+  try {
+    const weeks=sourceWeeks(sql,date,true);
+    if (!weeks) return;
+    const stamp=weekBasis(weeks,date);
+    if (!stamp || !day || day.staplerDate) return null;
+    const {day:original,staffIds}=checkedImportDay(weeks,date,weeks.load());
+    const people=new Map(day.staff.map(person=>[person.id,person]));
+    const staff=staffIds.map(id=>people.get(id));
+    if (people.size!==day.staff.length || staff.some(p=>!p || p.group==='Daily ad hoc' || p.baseline===false))
+      return null;
+    if (original.lessons.some(l=>periods(l.periods).some(p=>p>16))) return null;
+    const fields=l=>[l.id,l.subject,l.className,!!l.groupOnly,l.venue||'',String(l.periods),l.teachers,!!l.suspended];
+    const details={week:stamp.week,reused:!!stamp.reuseBatch,teachers:staff.length,
+      lessons:original.lessons.length,breaks:seedBreaks(original,original.lessons).length-original.lessons.length,
+      changed:!same(original.lessons.map(fields),day.lessons.map(fields))};
+    return {stamp,details,day:{...original,staff}};
+  } catch {
+    // A missing or damaged upload cannot invalidate a working timetable.
+    return null;
+  }
+}
+
+function startingGrid(startDay,plan) {
+  const initial={...plan,lessons:seedBreaks(startDay,plan.lessons)};
+  if (startDay.formClasses?.length) {
+    // Keep the dated rows even after the final lesson or recess is removed.
+    // Form names identify the rows. Preserve each card's source spelling.
+    const catalogue=recessForms({formClasses:startDay.formClasses}).map(form=>form.name);
+    if (catalogue.length) {
+      check(validClasses(catalogue,1000),'Check the form class names before copying.');
+      initial.emptyClasses=catalogue;
+      // A teacher's lesson label cannot establish a form level. Freeze
+      // only dated records and leave historic plans untouched.
+      const verified=startDay.formClasses.filter(f=>!f.adhoc && f.traditional!==false && Number.isInteger(f.level));
+      initial.formLevels=recessForms({formClasses:verified}).map(({name,level})=>({name,level}));
+      check(validFormLevels(initial.formLevels),'Check the form names and levels before copying.');
+    }
+  }
+  return initial;
+}
+
 function exportWeek(sql,user,date,day,initial,plan,state) {
   const missing='The original import cannot be verified. Export the day instead.';
   const identity='Check the original teachers and any added or renamed staff. Export the day instead.';
@@ -826,9 +870,34 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     try { return currentAbsences(sql,date,revision,state.version,now,plan,day); }
     catch { throw new Problem('Current absences are unavailable. Retry the check.',503); }
   }
+  let startDay=day, upload;
+  if (body.upload!==undefined) {
+    check((action==='read' || (action==='acquire' && body.copyLessons===true)) && rights.canApply,
+      'Only a date manager can start a new plan from the uploaded baseline.',403);
+    check(!initial,'This date already has a plan. Refresh suspension dates.',409);
+    upload=uploadedStart(sql,date,day);
+    check(upload && same(upload.details,body.upload),'The uploaded baseline changed. Refresh the date and review it again.',409);
+    startDay=upload.day;
+    if (action==='read') {
+      check(body.revision===revision,'The timetable changed. Refresh the date before previewing.',409);
+      const grid=startingGrid(startDay,source(sql,date,startDay,false));
+      validated(date,grid.staff,grid.lessons,grid);
+      // A preview is never a saved plan. Return only the original rows,
+      // temporary aliases and timing needed by the read only renderer.
+      return {date,revision,previewUpload:true,initialised:false,version:0,
+        canEdit:false,canApply:false,canConfirm:false,uploadedWeek:upload.stamp.week,
+        staff:grid.staff,lessons:grid.lessons,emptyClasses:grid.emptyClasses,formLevels:grid.formLevels,
+        schoolPeriodStarts:output.schoolPeriodStarts};
+    }
+  }
+  if (!initial && rights.canApply && action==='read') {
+    const available=uploadedStart(sql,date,day);
+    if (available) output.upload=available.details;
+    else if (available===null) output.uploadUnavailable=true;
+  }
   const standalone=action==='acquire' && body.standalone===true;
   if (!plan && standalone) plan={staff:[],members:[],lessons:[]};
-  if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,day,rights.canApply && published);
+  if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,startDay,rights.canApply && published);
   let lock=held(sql,date,now);
   let name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
   if (!['read','request','decide'].includes(action)) {
@@ -857,26 +926,15 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         if (body.copyLessons) check(plan.lessons.length,'There are no lessons to copy for this date.');
         // Store the explicitly chosen starting plan as a visible version.
         // Never copy a live comparison, mutable timetable or another plan’s source.
-        initial={...plan,lessons:body.blank ? [] : body.copyLessons ? seedBreaks(day,plan.lessons) : plan.lessons};
-        if (body.copyLessons) {
+        initial=body.copyLessons ? startingGrid(startDay,plan) : {...plan,lessons:body.blank ? [] : plan.lessons};
+        if (upload) {
+          initial.weekBasis=upload.stamp;
+          initial.fromUpload=true;
+        } else if (body.copyLessons) {
           try {
             const stamp=weekBasis(sourceWeeks(sql,date,true),date);
             if (stamp) initial.weekBasis=stamp;
           } catch { /* A missing import cannot stop independent day planning. */ }
-        }
-        if (body.copyLessons && day.formClasses?.length) {
-          // Keep the dated rows even after the final lesson or recess is removed.
-          // Form names identify the rows. Preserve each card's source spelling.
-          const catalogue=recessForms({formClasses:day.formClasses}).map(form=>form.name);
-          if (catalogue.length) {
-            check(validClasses(catalogue,1000),'Check the form class names before copying.');
-            initial.emptyClasses=catalogue;
-            // A teacher's lesson label cannot establish a form level. Freeze
-            // only dated records and leave historic plans untouched.
-            const verified=day.formClasses.filter(f=>!f.adhoc && f.traditional!==false && Number.isInteger(f.level));
-            initial.formLevels=recessForms({formClasses:verified}).map(({name,level})=>({name,level}));
-            check(validFormLevels(initial.formLevels),'Check the form names and levels before copying.');
-          }
         }
         validated(date,initial.staff,initial.lessons,initial);
         const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
@@ -974,14 +1032,17 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     try { output.currentAbsences=currentAbsences(sql,date,revision,state.version,now,plan,day); }
     catch { output.currentAbsences=null; }
     if (initial) {
+      if (['odd','even'].includes(initial.weekBasis?.week)) output.parity=initial.weekBasis.week;
       // Give Classic only this date's stored parity. Manual overrides can
       // differ from the calendar week. Missing history needs explicit review.
       try {
         const source=sourceWeeks(sql,date,true);
         if (user.role==='admin' && initial.weekBasis && same(initial.weekBasis,weekBasis(source,date)))
           output.weekLinked=true;
-        const week=source?.sources.find(s=>s.date===date)?.week;
-        if (['odd','even'].includes(week)) output.parity=week;
+        if (!initial.weekBasis) {
+          const week=source?.sources.find(s=>s.date===date)?.week;
+          if (['odd','even'].includes(week)) output.parity=week;
+        }
       } catch { /* A workbook import will require a manual week choice. */ }
       try { output.weeklyLoad=weeklyLoad(sql,user,date,data,plan); }
       catch { output.weeklyLoad={date,reason:'Check the imported timetable and published Deploy settings.'}; }
@@ -1015,6 +1076,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   if (initial && state.version>=0)
     output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
+  if (output.fromDayTimetable && initial.fromUpload && initial.weekBasis)
+    output.uploadedWeek=initial.weekBasis.week;
   // A past day is read only. Its authorised manager still needs the
   // original aliases to compare the two snapshots already in this reply.
   const past=date<new Date(now+8*3600000).toISOString().slice(0,10);

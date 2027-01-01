@@ -2227,6 +2227,7 @@ test('Original STAPLER offers saved teachers for suspension on a blank starting 
   try {
     const {click}=await open(page,model,admin);
     await click('Start blank');
+    await page.getByRole('dialog').getByRole('button',{name:'Start blank plan'}).click();
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await frame.locator('[data-suspend]').click();
@@ -2549,6 +2550,65 @@ test('Original STAPLER compares a past day in preview without reopening the save
     await frame.locator('[data-comparison-toggle]').uncheck();
     await expect(frame.locator('.ghost')).toHaveCount(0);
     expect(actions).toEqual(['dates','read']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+for (const width of [390,1366]) test('A verified upload opens the original STAPLER grids directly at '+width,async({page})=>{
+  const model=school([],true);
+  try {
+    const data=model.read();
+    data.days[date].lessons[0].subject='Changed subject';
+    writeRoster(model.sql,data);
+    const starting=()=>model.request(admin,'stapler',{action:'read',date});
+    const calls=[];
+    page.on('request',req=>{
+      if (req.url().endsWith('/api/stapler')) calls.push(req.postDataJSON());
+    });
+    await page.setViewportSize({width,height:820});
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    const source=page.locator('.stapler-source');
+    await expect(source).toContainText('Uploaded baseline · Odd week');
+    await expect(source).toContainText('2 teachers · 1 lesson · 0 recess blocks');
+    await expect(source).toContainText('The working day below differs from the upload.');
+    await click('Preview upload');
+    const check=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(check.locator('[data-editing-lock]')).toContainText('No plan created. No editing lock taken.');
+    await expect(check.locator('[data-pane=teacher]')).toContainText('Math');
+    await expect(check.locator('[data-pane=class]')).not.toContainText('Changed subject');
+    await expect(check.locator('[data-save]')).toBeDisabled();
+    await check.locator('[data-refresh-lock]').click();
+    await expect(check.locator('[data-stapler-message]')).toContainText('Refreshed');
+    await check.getByRole('button',{name:'Close preview'}).click();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(calls.map(c=>c.action)).toEqual(['dates','read','read','read']);
+    expect(starting().initialised).toBe(false);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    await click('Start blank');
+    await expect(page.getByRole('dialog')).toContainText('without lessons or a starting comparison');
+    await page.keyboard.press('Escape');
+    await click('Start from uploaded baseline');
+    await expect(page.getByRole('dialog')).toContainText(date);
+    await page.keyboard.press('Escape');
+    expect(starting().initialised).toBe(false);
+    await click('Start from uploaded baseline');
+    await page.getByRole('dialog').getByRole('button',{name:'Start STAPLER'}).click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-source]')).toHaveText('Uploaded baseline · odd week');
+    for(const pane of ['teacher','class']) {
+      const grid=frame.locator('[data-pane='+pane+']');
+      await expect(grid).toContainText('Math');
+      await expect(grid).not.toContainText('Changed subject');
+    }
+    await expect(frame.locator('[data-comparison-toggle]')).toBeEnabled();
+    await frame.getByRole('button',{name:'Suspension dates'}).click();
+    await click('Preview STAPLER');
+    await expect(frame.locator('[data-source]')).toHaveText('Uploaded baseline · odd week');
+    expect(calls.filter(c=>c.action==='acquire')).toHaveLength(1);
+    expect(calls.some(c=>['save','confirm','apply'].includes(c.action))).toBe(false);
+    expect(starting().lock).toBeNull();
+    expect(model.read().days[date].lessons[0].subject).toBe('Changed subject');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
