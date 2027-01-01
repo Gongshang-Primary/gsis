@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
+import { recordAbsenceAccounts } from '../server/roster-arrangement-links.mjs';
 import { dispatch, whatsapp } from '../server/wa.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { display, emptyDay } from '../public/suite-roster-policy.js';
@@ -553,6 +554,7 @@ for (const mode of ['quiet','changed']) test('A teacher note follows the reviewe
   }));
   const suite=new Suite(sql,env);
   const state=user=>suite.run('roster','state',user);
+  recordAbsenceAccounts(sql,{},readRoster(sql));
   const before=state(teacher);
   const text='Private instructions only for current relief';
   suite.run('roster','save',teacher,{revision:before.revision,expectedActor:teacher.email,data:{

@@ -113,7 +113,7 @@ test('Native and compact recovery retain original and displaced references witho
     const card=native.tiles.find(t=>t.v2CoverRef);
     card.v2CoverRef.reason='Private text';
     assert.throws(()=>restorePlan(native,context),/Review existing relief/);
-    const compact=recoveryPlan({...context,lessons,emptyClasses:['P4A']});
+    const compact=recoveryPlan({...context,lessons,emptyClasses:['Choir/Band']});
     assert.equal(compact.plan.format,'gsis-stapler/recovery/1');
     assert.deepEqual(restorePlan(compact.plan,context).lessons,lessons);
     const copied=lessons.map(r=>({...r,id:'copy_'+r.id,

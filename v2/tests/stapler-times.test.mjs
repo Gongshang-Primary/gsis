@@ -89,15 +89,15 @@ test('A changed day end alone needs explicit review. The selected schedule stays
 
 test('A manager can recover an explicit grid from compact JSON. Older 17 period files still restore',()=>{
   const plan=standalone(40), source=nativeScope(inspectNativeSetup(plan,options),options,'setup');
-  const data={...source,lessons:[lesson,{...lesson,id:'alias',teachers:['two'],className:'P4A',periods:'39'}]};
+  const data={...source,emptyClasses:['Choir/Band'],lessons:[lesson,{...lesson,id:'alias',teachers:['two'],className:'P4A',periods:'39'}]};
   const {plan:file,reason}=recoveryPlan(data);
-  assert.match(reason,/aliases/);
+  assert.match(reason,/slash/);
   assert.equal(file.endOfDayMinutes,plan.endOfDayMinutes);
   assert.deepEqual(file.periods,plan.periods);
   const scope=nativeScope(inspectNativeSetup(file,options),options,'setup');
   assert.deepEqual(restorePlan(file,scope).lessons,data.lessons);
   assert.throws(()=>restorePlan({...file,endOfDayMinutes:null},scope),/period times/);
-  const older=recoveryPlan({...options,lessons:data.lessons.map(l=>({...l,periods:'2'}))}).plan;
+  const older=recoveryPlan({...options,emptyClasses:data.emptyClasses,lessons:data.lessons.map(l=>({...l,periods:'2'}))}).plan;
   delete older.endOfDayMinutes;
   assert.deepEqual(inspectNativeSetup(older,options).changes,[]);
   assert.equal(restorePlan(older,options).lessons.length,2);

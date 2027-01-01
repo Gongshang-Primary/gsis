@@ -1,6 +1,6 @@
 // Classic's original JSON embeds a complete teacher workbook. Read it on this
 // device and retain only the selected sheet, day, period count and names.
-import {plannerClassNames as classNames} from './roster-membership.js';
+import {plannerClasses,plannerScope} from './roster-membership.js';
 import {recessClassKeys} from './roster-rules.js';
 import {validClasses} from './stapler-classes.js';
 import {periods} from './suite-roster-policy.js';
@@ -74,7 +74,7 @@ export function mergeWorkbook(current,incoming,represented,classes={}) {
   const ids=new Map(incoming.map(r=>[r.id,used.has(r.id)?crypto.randomUUID():r.id]));
   const rows=incoming.map(row=>({...row,id:ids.get(row.id),
     ...(row.coverRefs ? {coverRefs:remapCoverRefs(row,id=>ids.get(id))} : {})}));
-  const signature=r=>JSON.stringify([r.teachers,r.className,!!r.groupOnly,r.subject,r.venue || '',r.periods,
+  const signature=r=>JSON.stringify([r.teachers,plannerScope(r),r.subject,r.venue || '',r.periods,
     r.coverFor,!!r.pit,!!r.suspended,r.mat,r.recess,r.defaultPeriods]);
   const counts=new Map();
   for (const r of rows) counts.set(signature(r),(counts.get(signature(r)) || 0)+1);
@@ -94,13 +94,13 @@ export function mergeWorkbook(current,incoming,represented,classes={}) {
   }
   const combined=[...retained,...rows];
   check(combined.length<=5000,'Too many cards after merging. Review the current draft before importing.');
-  const labels=[...(classes.customClasses || []),...(classes.emptyClasses || []),...combined.flatMap(classNames)];
-  check(validClasses([...new Set(labels)],1000),'The merged class list has conflicting names. Check Plan classes before importing.');
+  const knownClasses=[...(classes.customClasses || []),...(classes.emptyClasses || [])];
+  check(validClasses(knownClasses,1000) && validClasses(plannerClasses(combined,knownClasses),1000),'The merged class list has conflicting names. Check Plan classes before importing.');
   validateCoverRefs(combined);
   const busy=new Set(), markers=new Set(), recess=new Set(), occupied=new Map();
   for (const row of combined) {
     if (row.mat) {
-      const marker=JSON.stringify([row.mat,row.teachers,row.className,periods(row.periods)]);
+      const marker=JSON.stringify([row.mat,row.teachers,plannerScope(row),periods(row.periods)]);
       check(!markers.has(marker),'Review duplicate suspension markers before merging.');
       markers.add(marker);
     }

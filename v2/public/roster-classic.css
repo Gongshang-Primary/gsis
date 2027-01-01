@@ -359,3 +359,5 @@ details.stapler-related {margin:0;padding:0;border:none;background:none;font-siz
 .stapler-range-review {background:#e8f1fc;color:#163b5e;padding:.625rem;border-radius:5px}
 .stapler-bulk-options {display:flex;flex-wrap:wrap;gap:6px;max-height:12rem;overflow:auto}
 .stapler-bulk-options input {width:auto}
+.stapler-unmatched {min-width:0;max-width:100%;margin:0;padding:8px;overflow-wrap:anywhere}
+.stapler-unmatched ul {max-height:10rem;overflow:auto;margin:0;padding-left:1.2rem}

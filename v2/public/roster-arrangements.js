@@ -58,7 +58,7 @@ export function sameSavedLesson(view, item) {
 }
 
 export function canKeepArrangement(view, item) {
-  return sameSavedLesson(view, item) && (!item.staffId ||
+  return !view.unverified?.includes(item.period) && sameSavedLesson(view, item) && (!item.staffId ||
     ((!item.combine || !!item.combineDetails) && validChoice(view, item)));
 }
 
@@ -93,7 +93,7 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
     onKeep([...choices.values()]);
     panel.close();
   },'primary');
-  actions.append(el('span','Draft only. Unselected lessons go to automatic allocation.'),keep);
+  actions.append(el('span','Draft only. No request is sent. The duty team reviews combinations in Assign Relief.'),keep);
   panel.append(heading,sub,tools,status,scroll,summary,actions);
   document.body.append(panel);
   const choices=new Map(selected.filter(c=>c.staffId).map(c=>[c.period,{...c}]));
@@ -129,9 +129,10 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
     sub.textContent=(data.name || name)+' · '+day;
     const query=input.value.trim().toLowerCase();
     const visible=colleagues.filter(c=>c.name.toLowerCase().includes(query));
-    status.textContent=data.message || (active ?
-      'P'+active.period+': choose a blank slot for cover or an existing class to combine. Availability is checked again when you submit.' :
-      'Choose your lesson in the first row, then a colleague in the same period column.');
+    status.textContent=active ?
+      'For P'+active.period+', choose a blank slot for cover or an existing class to combine. Availability is checked again when you submit.' :
+      'Choose your lesson in the first row, then a colleague in the same period column.';
+    if (data.message) status.append(el('span',' '+data.message));
     const left=scroll.scrollLeft, top=scroll.scrollTop;
     table.replaceChildren();
     const header=table.createTHead().insertRow();

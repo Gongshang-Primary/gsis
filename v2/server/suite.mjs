@@ -10,7 +10,8 @@ import { verifyCaps } from './roster-caps.mjs';
 import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
-import { prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
+import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
+import { guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
@@ -495,7 +496,7 @@ export class Suite {
             throw new Problem('Save R calculation settings separately.', 403);
         }
         if (!Object.hasOwn(body.data, 'releaseAbsence')) protectAbsences(previous, data);
-        if (!Object.hasOwn(body.data, 'lessonAction')) {
+        if (!Object.hasOwn(body.data, 'lessonAction') && !Object.hasOwn(body.data,'releaseAbsence')) {
           if (previous.exchange) data = { ...data, exchange: previous.exchange };
           else if (Object.hasOwn(data, 'exchange'))
             throw new Problem('Save lesson actions separately.');
@@ -504,7 +505,7 @@ export class Suite {
           const command=body.data.confirmRelief;
           const report=previous.absenceCalendar.find(r=>r.id===command.id && r.date===command.date);
           data=prepareLessonRequests(data,report,command.staffId,profiles,preferences(this.sql).timing.periodStarts,
-            project,Date.now(),instructionSources(this.sql,report,revision+1));
+            project,Date.now(),instructionSources(this.sql,report,revision+1),this.sql,revision+1);
         }
         if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
           const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));
@@ -512,7 +513,10 @@ export class Suite {
             if (!previous.allocationDrive?.[id] && !available.has(id))
               throw new Problem('Only staff visible allocation logs can be shared.');
         }
-        if (!Object.hasOwn(body.data, 'releaseAbsence')) verifyCaps(this.sql, previous, data, user);
+        if (!Object.hasOwn(body.data, 'releaseAbsence')) {
+          guardPeerPublication(data,data.archive?.[previous.archive?.length || 0],()=>profiles ?? contacts(this.sql));
+          verifyCaps(this.sql, previous, data, user);
+        }
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts, Date.now(),
           providerAvailability(this.sql, data.absenceCalendar || [],profiles));
@@ -520,6 +524,7 @@ export class Suite {
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data,
           Object.hasOwn(body.data,'importBaseline') || Object.hasOwn(body.data,'reuseBaseline'));
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
+        recordAbsenceAccounts(this.sql,previous,data,profiles);
         if (confirmation) confirmation.save(data.days[confirmation.date],data.exchange);
         else {
           writeRoster(this.sql, data, stored);

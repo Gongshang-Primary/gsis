@@ -1,6 +1,6 @@
-import { classNames, timetableGroup } from './roster-membership.js';
+import { timetableClasses as classNames, timetableGroup } from './roster-membership.js';
 import { sourceSettings } from './roster-baseline-forms.js';
-import { baselineDates } from './roster-import.js';
+import { baselineDates, baselineSave } from './roster-import.js';
 import { el, modal, button } from './ui.js';
 const add = (date,n) => new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
 const weekday = date => new Date(date).getUTCDay();
@@ -10,6 +10,7 @@ export function startWeek(source,date) {
   const anchor = source.originalStart || source.start;
   const start = add(anchor,1-weekday(anchor)), target = add(date,1-weekday(date));
   // Preserve the actual imported parity on a manually changed week.
+  if (source.week!=='single' && source.weekParity?.[target]) return source.weekParity[target];
   const saved=source.sources?.find(row=>add(row.date,1-weekday(row.date))===target);
   if (source.week!=='single' && saved?.week) return saved.week;
   const weeks = Math.round((Date.parse(target)-Date.parse(start))/604800000);
@@ -85,7 +86,13 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
         for (const w of (record.week==='single'?['single']:['odd','even'])) week.add(new Option(w+' week',w));
         if (from.value) week.value=startWeek(record,from.value);
       }
+      if (!from.value) throw Error('Choose a start date.');
+      const following=add(from.value,8-weekday(from.value));
+      const saved=week.value!=='single' && following<=through.value && week.value===startWeek(record,from.value)
+        ? startWeek(record,following) : undefined;
       weekParity=Object.fromEntries([...overrides].filter(([monday])=>monday<=through.value));
+      // Starting on an override does not shift later weeks in the source.
+      if (saved===week.value && !overrides.has(following)) weekParity[following]=saved;
       for (const d of baselineDates(from.value,through.value,week.value,2,weekParity)) {
         if (d.date!==from.value && weekday(d.date)===1 && week.value!=='single') {
           const heading=el('label','Week beginning '+d.date);
@@ -132,11 +139,12 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
   through.onchange=week.onchange=()=>draw(false);
   draw(true);
   dialog.add(el('p','Saving can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
+  const save=baselineSave(ctx,dialog);
   dialog.submit('Add timetable days',async()=>{
     if (!agree.checked || !selection().length) throw Error('Review the included days first.');
     if (ctx.revision!==revision || (ctx.quotaInputs?.revision ?? null)!==deployRevision)
       throw Error('Roster or Deploy changed. Refresh and check the dates again.');
-    await ctx.save({reuseBaseline:{id:source.value,sourceRevision:items[source.selectedIndex].revision,date:from.value,through:through.value,week:week.value,
+    await save({reuseBaseline:{id:source.value,sourceRevision:items[source.selectedIndex].revision,date:from.value,through:through.value,week:week.value,
       ...(Object.keys(weekParity).length ? {weekParity} : {}),links:selection()},deployRevision});
     render();
     ctx.status('Timetable days saved. Set availability and weekly R before allocating relief.');
@@ -144,7 +152,23 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
   dialog.show();
 }
 
+// The page can remount after navigation or a successful save elsewhere.
+// Keep unsaved text in this signed-in context only, tied to its revision.
+const catalogueEdits=new WeakMap();
 export function catalogue(host,ctx,today,render) {
+  let edits=catalogueEdits.get(ctx);
+  if (!edits || edits.email!==ctx.user?.email) {
+    edits={email:ctx.user?.email,rows:new Map()};
+    catalogueEdits.set(ctx,edits);
+  }
+  const pending=edits.rows, activations=new Map();
+  const warning=el('p',null,'ops-warning');
+  function guardActivation() {
+    warning.hidden=!pending.size;
+    warning.textContent=pending.size ? 'Save or discard your timetable edits before activating a date.' : '';
+    for (const trigger of activations.values()) trigger.disabled=!!pending.size;
+  }
+  guardActivation();
   const intro=el('p','Checking saved timetables…','baseline-summary');
   const heading=el('div',null,'toolbar'), toggle=el('input'), label=el('label',null,'check');
   toggle.type='checkbox';
@@ -152,7 +176,7 @@ export function catalogue(host,ctx,today,render) {
   heading.append(el('h3','Saved timetables'),label);
   const status=el('p',null,'hint'), list=el('div',null,'baseline-list');
   status.setAttribute('role','status');
-  host.append(intro,heading,el('p','Editing a name or validity changes this list only. Pruning hides a timetable and keeps its lessons. Existing Roster days stay unchanged.','hint'),status,list);
+  host.append(intro,heading,el('p','Editing a name or validity changes this list only. Pruning hides a timetable and keeps its lessons. Existing Roster days stay unchanged.','hint'),warning,status,list);
   const table=el('table');
   table.setAttribute('aria-label','Saved timetables');
   const head=table.createTHead().insertRow();
@@ -191,6 +215,7 @@ export function catalogue(host,ctx,today,render) {
   }
   function addRow(item,row=body.insertRow()) {
     row.replaceChildren();
+    activations.delete(item.id);
     entries.set(row,item);
     const field=(name,value,type='text')=>{
       const input=el('input');
@@ -201,7 +226,10 @@ export function catalogue(host,ctx,today,render) {
     };
     const name=field('Name',item.name), start=field('From',item.start,'date'), finish=field('To',item.finish,'date');
     name.maxLength=160;
-    row.insertCell().textContent=item.teachers ?? 'Unknown';
+    const staffCell=row.insertCell();
+    staffCell.textContent=item.teachers ?? 'Unknown';
+    if (item.reviewNames) staffCell.append(el('small',
+      'Check teacher names against the original file. This older upload skipped its first date.','ops-warning'));
     const actions=row.insertCell();
     const request=(action,values={})=>ctx.savedBaselines({action,id:item.id,revision:item.revision,...values});
     function action(title,fn) {
@@ -216,14 +244,49 @@ export function catalogue(host,ctx,today,render) {
       actions.append(trigger);
       return trigger;
     }
+    let unverified;
     const update=async(kind,values)=>{
-      const {item:saved}=await request(kind,values);
+      const submitted=pending.get(item.id);
+      const expected=kind==='save' ? {...values,pruned:false} :
+        {name:item.name,start:item.start,finish:item.finish,pruned:kind==='prune'};
+      const change=JSON.stringify([kind,expected]);
+      let saved;
+      if (unverified && unverified!==change)
+        throw Error('An earlier change is unverified. Refresh and check Saved timetables before editing again.');
+      if (!unverified) {
+        try { ({item:saved}=await request(kind,values)); }
+        catch (error) {
+          if (error.status && error.status<500 && error.status!==408) throw error;
+          unverified=change;
+        }
+      }
+      if (unverified) {
+        // An interrupted verification must never cause the next click to
+        // issue the same change. Read back the revision and reviewed fields.
+        const latest=await ctx.savedBaselines({showPruned:true}).catch(()=>null);
+        const match=latest?.items?.find(row=>row.id===item.id);
+        if (match?.revision!==item.revision+1 ||
+            Object.entries(expected).some(([key,value])=>value!==match[key]))
+          throw Error('Could not verify the change. Click the same action to check again or refresh Saved timetables.');
+        saved=match;
+      }
       if (saved?.id!==item.id || saved.revision!==item.revision+1) throw Error('Refresh and check the saved timetable.');
-      status.textContent=saved.name+' · '+({save:'Saved',prune:'Pruned',restore:'Restored'})[kind];
+      if (pending.get(item.id)===submitted) pending.delete(item.id);
+      status.textContent=saved.name+' · '+(unverified ? 'Verified in Saved timetables' :
+        ({save:'Saved',prune:'Pruned',restore:'Restored'})[kind]);
       addRow(saved,row);
       refresh();
     };
-    const sensitive=[];
+    const sensitive=[], previous=pending.get(item.id);
+    if (previous && (previous.revision!==item.revision || item.pruned)) {
+      pending.delete(item.id);
+      actions.append(el('p','The saved version changed. Your earlier edit was '+previous.name+
+        ' · '+previous.start+' to '+previous.finish+'. Check the current fields before editing again.','ops-warning'));
+    } else if (previous) {
+      name.value=previous.name;
+      start.value=previous.start;
+      finish.value=previous.finish;
+    }
     if (!item.pruned) {
       action('Save dates/name',()=>{
         if (![name,start,finish].every(input=>input.reportValidity())) return;
@@ -231,7 +294,11 @@ export function catalogue(host,ctx,today,render) {
         if (start.value>finish.value) throw Error('Choose a start date on or before the end date.');
         return update('save',{name:name.value.trim(),start:start.value,finish:finish.value});
       });
-      sensitive.push(action('Activate today',trigger=>reuseDialog(ctx,today,render,trigger,item)));
+      if ([0,6].includes(weekday(today))) {
+        const unavailable=action('Activate today',()=>{});
+        unavailable.disabled=true;
+        actions.append(el('small','Weekends have no timetable. Choose Reuse saved timetable for a weekday.'));
+      } else activations.set(item.id,action('Activate today',trigger=>reuseDialog(ctx,today,render,trigger,item)));
     }
     action('View timetable',async()=>{
       const data=await request('export');
@@ -239,7 +306,7 @@ export function catalogue(host,ctx,today,render) {
       const dialog=modal(item.name,true), viewer=el('section');
       dialog.add(viewer);
       dialog.show();
-      await showWeeks(viewer,data.days.map(day=>({...day,staff:data.staff})),ctx.periodStarts);
+      await showWeeks(viewer,data.days.map(day=>({...day,staff:data.staff})),ctx.periodStarts,data.maxPeriod);
     });
     action('Excel',async()=>{
       const {exportPattern}=await import('./roster-day-excel.js');
@@ -255,17 +322,20 @@ export function catalogue(host,ctx,today,render) {
       });
       const changed=()=>{
         const dirty=name.value!==item.name || start.value!==item.start || finish.value!==item.finish;
+        if (dirty) pending.set(item.id,{revision:item.revision,name:name.value,start:start.value,finish:finish.value});
+        else pending.delete(item.id);
         discard.hidden=!dirty;
         for (const control of sensitive) control.disabled=dirty;
+        guardActivation();
       };
       name.oninput=start.oninput=finish.oninput=changed;
       changed();
-    }
+    } else guardActivation();
   }
   load();
 }
 
-export async function showWeeks(host,days,starts) {
+export async function showWeeks(host,days,starts,maxPeriod,patternSource='Original import') {
   if (!days.length) return;
   const {weeklyGrid}=await import('./roster-timetable.js');
   if (!host.isConnected) return;
@@ -295,7 +365,7 @@ export async function showWeeks(host,days,starts) {
     if (!name.value) return body.replaceChildren(el('p','No matching timetable entries.'));
     selected.set(mode.value,name.value);
     const weekdays=Array.from({length:5},(_,i)=>rows.find(day=>weekday(day.date)===i+1) || {missing:true,weekday:i+1});
-    body.replaceChildren(weeklyGrid(name.value,rows[0].week,weekdays,starts,{type:mode.value}));
+    body.replaceChildren(weeklyGrid(name.value,rows[0].week,weekdays,starts,{type:mode.value,maxPeriod,patternSource}));
   }
   function chooseView() {
     const type=mode.value;

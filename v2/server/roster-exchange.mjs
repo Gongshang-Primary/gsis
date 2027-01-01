@@ -4,6 +4,10 @@ import { periods, schedule, requireThat } from '../public/suite-roster-policy.js
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel, lessonScope } from '../public/roster-arrangements.js';
 import { startFor } from './wa-roster.mjs';
 import { absenceOwner } from './roster-duty-accounts.mjs';
+import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.mjs';
+import { newSharedSources } from './roster-shared-sources.mjs';
+import { absenceBindings, sameBlock, retireLessons } from './roster-lesson-lifecycle.mjs';
+import { Problem } from './classes.mjs';
 const unchanged = day => day;
 const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
 function directory(rows) {
@@ -20,20 +24,22 @@ function directory(rows) {
 }
 function blocks(day, staffId, starts, scheduled, project = unchanged) {
   if (!day?.absences?.some((a) => a.staff === staffId)) return [];
+  const bindingsFor=absenceBindings(day);
   const separate = new Set(day.absences.filter(a=>a.staff===staffId && a.individualRequests===true)
-    .flatMap(a=>String(a.periods).split(',').map(Number)));
+    .flatMap(a=>periods(a.periods)));
   const state = scheduled || schedule(project(day)),
     result = [];
   for (const d of state.demands
     .filter((d) => d.absentStaffIds.includes(staffId))
     .sort((a, b) => String(a.lessonId).localeCompare(String(b.lessonId)) || a.period - b.period)) {
     let block = result.at(-1);
-    const scope = lessonScope(d);
+    const scope = lessonScope(d), bindings=bindingsFor(d);
     if (!block || separate.has(d.period) || separate.has(block.last) || block.lesson !== d.lessonId ||
-        d.period !== block.last + 1 || block.scope !== scope) {
+        d.period !== block.last + 1 || block.scope !== scope ||
+        JSON.stringify(bindings)!==JSON.stringify(block.bindings)) {
       block = {
         lesson: d.lessonId,
-        scope,
+        scope, bindings,
         rows: [],
         first: d.period,
         at: startFor(d, day.date, starts),
@@ -63,6 +69,10 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
   }
   return result;
 }
+export function releaseLessonCover(exchange, prior, revised, row, selected, affected, now) {
+  return retireLessons(exchange,prior,revised,row,selected,affected,now,blocks);
+}
+
 function open(data, date, block, now) {
   if (!block || !Number.isFinite(block.at) || now >= block.at || data.visibility?.[date]) return false;
   return block.rows.every(
@@ -90,50 +100,78 @@ function eligible(block, id) {
 }
 // The same absence can also be opened through My lessons. A staff ID
 // reassigned to a new login cannot reveal or edit the former owner's block.
-function ownsBlock(data, day, block, staffId, email, sql, project) {
-  // A direct note points to its authenticated save. Report instructions
-  // belong to the reported teacher, even when an officer edited the text.
-  const note=data.exchange?.notes?.find(n=>n.date===day.date && n.block===block.id);
-  if (note?.senderRevision) {
-    const sender=sql && [...sql.exec("SELECT actor FROM suite_history WHERE module='roster' AND revision=?",note.senderRevision)];
-    if (sender?.length!==1 || sender[0].actor!==email) return false;
-  }
-  const reportId=note?.source?.reportId || note?.reportId;
-  if (reportId) {
-    const report=project?.reportFor ? project.reportFor(day.date,reportId)
-      : data.absenceCalendar?.find(r=>r.date===day.date && r.id===reportId);
-    if (report?.email!==email) return false;
-  }
-  return !data.exchange?.proposals?.some(p => p.date === day.date && p.from === staffId &&
-    p.reportEmail !== email && day.absences.some(a => a.id === p.absenceId && a.staff === staffId &&
-      block.rows.some(row => periods(a.periods).includes(row.period))));
+function ownsBlock(day,block,staffId,confirmed) {
+  return day.absences.every(a=>a.staff!==staffId || !block.rows.some(d=>periods(a.periods).includes(d.period))
+    || confirmed(a,day.date));
 }
 
 function linkedAccounts(proposal, people) {
-  return !!proposal.reportEmail && !!proposal.recipientEmail &&
+  return !proposal.reviewRequired && !proposal.retiredAt && !!proposal.reportEmail && !!proposal.recipientEmail &&
     people.get(proposal.from)?.email === proposal.reportEmail &&
     people.get(proposal.staffId)?.email === proposal.recipientEmail;
 }
 
+// A combination is reviewed by an officer. A timetable-only colleague is
+// a valid choice for that purpose, but a later login is a different choice.
+function reviewedAccounts(proposal,people) {
+  if (!proposal.reviewed || proposal.reviewRequired || proposal.retiredAt) return false;
+  if (!proposal.combine) return linkedAccounts(proposal,people);
+  return !!proposal.reportEmail && people.get(proposal.sourceContact || proposal.from)?.email===proposal.reportEmail &&
+    people.get(proposal.staffId)?.email===proposal.recipientEmail;
+}
+
+function agreementAccounts(request,proposal,people) {
+  if (request.proposalId) return proposal && proposal.from===request.from && proposal.staffId===request.to &&
+    proposal.date===request.date && !proposal.combine && request.rows.length===1 &&
+    proposal.demandId===request.rows[0] && linkedAccounts(proposal,people);
+  return !!request.fromEmail && !!request.toEmail &&
+    people.get(request.from)?.email===request.fromEmail && people.get(request.to)?.email===request.toEmail;
+}
+
+// Contacts can change without a Roster revision. The new publication must
+// not transfer an earlier peer agreement or its notes to another account.
+// A partial cancellation keeps the original publication account links.
+export function guardPeerPublication(data,record,contacts) {
+  const rows=record?.rows.filter(row=>row.origin==='peer');
+  if (!rows?.length) return;
+  const {people}=directory(contacts());
+  const agreements=new Map();
+  const proposals=new Map(data.exchange?.proposals?.map(p=>[p.id,p]));
+  for (const request of data.exchange?.requests || []) {
+    if (request.date!==record.date) continue;
+    for (const id of request.status==='accepted' ? request.rows : request.retainedRows || [])
+      agreements.set(id,request);
+  }
+  for (const row of rows) {
+    const request=agreements.get(row.id);
+    if (!request || request.to!==row.coverStaffId || !agreementAccounts(request,proposals.get(request.proposalId),people))
+      throw new Problem('A peer agreement cannot be verified. Check both school accounts in Contacts or release the affected periods and review cover before publishing.',409);
+  }
+}
+
 function status(data, r, now, starts, available, project, people) {
   const day = data.days?.[r.date];
-  if (r.status === 'accepted')
+  if (r.status === 'accepted') {
+    if (people && !agreementAccounts(r,r.proposalId && data.exchange?.proposals?.find(p=>p.id===r.proposalId),people))
+      return 'unlinked';
     return day && r.rows.every((id) =>
       day.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
-    ) && (available || blocks(day, r.from, starts, null, project)).some(b => b.id === r.block)
+    ) && (available || blocks(day, r.from, starts, null, project)).some(b => sameBlock(r,b))
       ? 'accepted'
       : 'replaced';
+  }
   if (r.status !== 'pending') return r.status;
+  if (!r.proposalId && (!r.fromEmail || !r.toEmail)) return 'expired';
   if (people && r.fromEmail && (people.get(r.from)?.email !== r.fromEmail ||
       people.get(r.to)?.email !== r.toEmail)) return 'expired';
   if (r.proposalId) {
     const proposal = data.exchange?.proposals?.find(p => p.id === r.proposalId);
-    if (!proposal || (people && !linkedAccounts(proposal, people)) || proposal.combine || proposal.date !== r.date || proposal.from !== r.from ||
+    if (!proposal?.reportEmail || !proposal.recipientEmail || (people && !linkedAccounts(proposal, people)) || proposal.combine || proposal.date !== r.date || proposal.from !== r.from ||
         proposal.staffId !== r.to || r.rows.length !== 1 || r.rows[0] !== proposal.demandId ||
         !sameAbsence(day, proposal) || !sourceReport(data, proposal, project)) return 'expired';
   }
   if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
-  const b = (available || blocks(day, r.from, starts, null, project)).find((x) => x.id === r.block);
+  const b = (available || blocks(day, r.from, starts, null, project)).find((x) => sameBlock(r,x));
   return open(data, r.date, b, now) && eligible(b, r.to) ? 'pending' : 'expired';
 }
 
@@ -179,7 +217,7 @@ function reserved(day, block, recipient) {
     r.staffId === recipient && block.rows.some((row) => r.periods.includes(row.period)));
 }
 function sameAbsence(day, proposal) {
-  return day?.absences.some(a => a.id === proposal.absenceId && a.staff === proposal.from &&
+  return !proposal.retiredAt && day?.absences.some(a => a.id === proposal.absenceId && a.staff === proposal.from &&
     periods(a.periods).includes(proposal.period));
 }
 
@@ -206,8 +244,11 @@ function proposalState(data, proposal, block, people, now, starts, project) {
   const result = (outcome,reason) => ({outcome,reason});
   if (!sameAbsence(day, proposal))
     return result('changed','This period was excluded or the confirmed absence changed.');
+  if (proposal.reviewRequired)
+    return result('unlinked','The original accounts could not be verified. Review the arrangement again.');
   const demand = block?.rows[0];
-  if (!matchesReviewedLesson(proposal,demand) || proposal.demandId !== demand.id)
+  if (!matchesReviewedLesson(proposal,demand) || proposal.demandId !== demand.id ||
+      (proposal.bindings && !sameBlock(proposal,block)))
     return result('changed','The reported lesson changed or is no longer available.');
   if (combine && !combinationMatches(day,proposal))
     return result('changed','The colleague’s lesson changed or cannot be verified. Check both classes.');
@@ -219,6 +260,8 @@ function proposalState(data, proposal, block, people, now, starts, project) {
     const outcome = status(data,request,now,starts,null,project,people);
     return result(outcome,'Cover request ' + outcome + '.');
   }
+  if (!reviewedAccounts(proposal,people))
+    return result('unlinked','The teacher or colleague account changed. Review the arrangement again.');
   if (block.state.manualNoCover.includes(demand.id)) return result('closed','Marked no relief.');
   const assigned = block.state.assignments.find(a=>a.demandId===demand.id);
   if (assigned) {
@@ -263,18 +306,15 @@ function requestViews(data, user, me, people, starts, now, project, sql, onlyDat
     const proposal = proposals.get(r.proposalId);
     const fromEmail = r.proposalId ? proposal?.reportEmail : r.fromEmail;
     const toEmail = r.proposalId ? proposal?.recipientEmail : r.toEmail;
-    // Earlier direct requests lack account snapshots. Keep their current
-    // workflow but never infer entitlement to a reason or a personal history.
-    const legacy = !r.proposalId && !r.fromEmail && !past;
-    const mine = !!me && me === r.from && (legacy || fromEmail === user.email);
-    const incoming = !!me && me === r.to && ((legacy && !toEmail) || toEmail === user.email);
+    // A reused ID is not sufficient to receive a historical request.
+    const mine = !!me && me === r.from && fromEmail === user.email;
+    const incoming = !!me && me === r.to && toEmail === user.email;
     const duty = !past && (user.role === 'admin' || data.onDuty?.[r.date]?.includes(user.email));
     if (!mine && !incoming && !duty) continue;
     // Past days are absent from the staff draft projection. A historical
     // response is not evidence that the assignment was ultimately published.
     const row = {
       id:r.id, label:r.label, from:r.fromName, to:r.toName, mine, incoming,
-      ...(legacy && incoming ? {unverifiedRequester:true} : {}),
       status:past ? (r.status === 'pending' ? 'expired' : r.status)
         : status(data, r, now, starts, null, project, people),
     };
@@ -300,6 +340,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
   const requests = data.exchange?.requests || [],
     notes = data.exchange?.notes || [];
   const owns=absenceOwner(sql,data,me,user.email);
+  const confirmed=confirmationOwner(sql,data,user.email,project);
   const visibleByDate = requestViews(data,user,me,people,starts,now,project,sql,onlyDate);
   for (const [date, visible] of visibleByDate) out[date] = {blocks:[],requests:visible};
   for (const [date, day] of Object.entries(data.days || {})) {
@@ -307,7 +348,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
     const duty = user.role === 'admin' || data.onDuty?.[date]?.includes(user.email);
     const visible = visibleByDate.get(date) || [];
     const mine = me && day.absences?.some(a=>a.staff===me) && owns(date)
-      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(data, day, b, me, user.email, sql, project)).map((b) => {
+      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(day,b,me,confirmed)).map((b) => {
           const pending = requests.some(
             (r) =>
               r.date === date && r.block === b.id && status(data, r, now, starts, null, project, people) === 'pending',
@@ -321,7 +362,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
           return {
             id: b.id,
             label: b.label,
-            instruction: notes.find((n) => n.date === date && n.block === b.id)?.text || '',
+            instruction: notes.find((n) => n.date === date && sameBlock(n,b))?.text || '',
             choices,
           };
         })
@@ -334,7 +375,9 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
       scheduled ??= schedule(project(day));
       if (!byTeacher.has(item.from)) byTeacher.set(item.from,blocks(day,item.from,starts,scheduled));
       const block = proposalBlock(byTeacher.get(item.from),item);
-      const cell = duty && block && sameAbsence(day, item) && block.rows[0].id===item.demandId && matchesReviewedLesson(item,block.rows[0]);
+      const cell = duty && block && reviewedAccounts(item,people) &&
+        sameAbsence(day,item) && sameBlock(item,block) &&
+        block.rows[0].id===item.demandId && matchesReviewedLesson(item,block.rows[0]);
       proposals.push({
         id:item.id, reportId:item.reportId, period:item.period, combine:item.combine,
         fromName:item.fromName, toName:item.toName, label:item.label, at:item.at, atConfirmation:item.atConfirmation,
@@ -363,7 +406,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       'This proposal is unavailable. Refresh and review the period.');
     const request = {
       id:crypto.randomUUID(),proposalId:id,date,at:new Date(now).toISOString(),block:block.id,
-      label:block.label,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,
+      label:block.label,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,
       from:proposal.from,fromName:proposal.fromName,to:proposal.staffId,toName:proposal.toName,
     };
     return withPeerReservations({...data,exchange:{...data.exchange,
@@ -379,18 +422,21 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
   if (action === 'ask' || action === 'instruct') {
     const b = blocks(day, me, starts, null, project).find((b) => b.id === id);
     requireThat(b && absenceOwner(sql,data,me,user.email)(date) &&
-      ownsBlock(data, day, b, me, user.email, sql, project), 'Refresh your lesson blocks.');
+      ownsBlock(day,b,me,confirmationOwner(sql,data,user.email,project)), 'Refresh your lesson blocks.');
     const record = {
       id: crypto.randomUUID(),
       date,
       at,
       block: id,
+      bindings:b.bindings,
       from: me,
       label: b.label,
       rows: b.rows.map((d) => d.id),
       fromName: day.staff.find((p) => p.id === me).name,
     };
     if (action === 'instruct') {
+      requireThat(Number.isFinite(b.at) && now<b.at && b.rows.every(row=>!b.state.startedPeriods.includes(row.period)),
+        'This lesson has started or has no confirmed start time.');
       requireThat(typeof text === 'string' && text.length <= 500, 'Use up to 500 characters.');
       const next = notes.filter((n) => n.block !== id || n.date !== date);
       if (text.trim()) {
@@ -510,7 +556,7 @@ export function instructions(data, date, row) {
       n.rows.includes(row.id) &&
       blocks(data.days?.[date], n.from).some(
         (b) =>
-          b.id === n.block &&
+          sameBlock(n,b) &&
           b.rows.some(d => sameLesson(d,row)),
       ),
   );
@@ -538,7 +584,7 @@ export function exchangeEvents(data, previous, starts, now) {
   }
   for (const n of data.exchange?.notes || []) {
     if (!data.visibility?.[n.date] || n.date < currentDate(now)) continue;
-    const existing = previous.exchange?.notes?.some((note) => note.id === n.id);
+    const existing = previous.exchange?.notes?.some((note) => note.id === n.id || note.id===n.continuedFrom);
     if (
       existing &&
       previous.visibility?.[n.date] &&
@@ -603,37 +649,91 @@ export function exchangeCurrent(data, job, starts, now, contacts = []) {
 
 // Confirmation keeps a dated review record. Sending a free period request
 // and combining classes each require a separate, explicit decision.
-export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now(),sources=new Map()){
-  if(!report?.plan?.length) return data;
+export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now(),sources=new Map(),sql,revision) {
+  if (!report) return data;
   const {date}=report, day=data.days[date];
-  const teacher=day.staff.find(p=>p.id===staffId);
   const exchange=data.exchange || {};
+  if (!report.plan?.length && !exchange.confirmations?.some(c=>c.date===date && c.waiting?.length)) return data;
   const proposals=[...(exchange.proposals || [])], notes=[...(exchange.notes || [])];
-  // confirmRelief appends exactly one absence for the newly reviewed periods.
-  const absence=day.absences.at(-1);
-  const selected=periods(absence.periods);
-  const {people}=directory(contacts);
-  const list=blocks(day,staffId,starts,null,project);
+  const confirmations=[...(exchange.confirmations || [])];
+  const {people,emails}=directory(contacts);
   const at=new Date(now).toISOString();
-  for(const item of report.plan){
-    const block=proposalBlock(list,item);
-    const matching=selected.includes(item.period) && block && matchesReviewedLesson(item,block.rows[0]);
-    if(matching && item.text) notes.push({date,at,block:block.id,from:staffId,fromName:teacher.name,
-      label:block.label,rows:block.rows.map(d=>d.id),id:crypto.randomUUID(),text:item.text,
-      ...(sources.has(item.period) ? {source:sources.get(item.period)} : {reportId:report.id})});
-    if(!item.staffId || proposals.some(p=>p.reportId===report.id && p.period===item.period &&
-        (!selected.includes(item.period) || p.absenceId===absence.id))) continue;
+  const state=schedule(project(day));
+  const list=new Map();
+  function attach(row,record,item,delayed) {
+    const {from,absenceId}=record;
     const {period,lessonId,lessonDetails,staffId:to,combine,combineDetails}=item;
+    const proof=record.links.get(period);
+    const selected=record.selected.includes(period);
+    const verified=proof && proof.teacher===from && proof.source===emails.get(row.email) &&
+      proof.owner===row.email && proof.date===date;
+    if (selected && proof && !verified && !delayed)
+      throw new Problem('The reported teacher’s account or timetable identity changed. Review the report again.',409);
+    if (!list.has(from)) list.set(from,blocks(day,from,starts,state));
+    const block=proposalBlock(list.get(from),item);
+    const demand=block?.rows[0];
+    const shared=demand?.sharedKey && demand.absentStaffIds.length>1 ? demand.absentStaffIds : undefined;
+    const matching=selected && verified && matchesReviewedLesson(item,demand) &&
+      JSON.stringify(shared)===JSON.stringify(proof.shared) && (!delayed || demand.id===delayed.demandId);
+    if (!delayed && selected && verified && proof.shared && !demand)
+      record.waiting.push({period,source:sources.get(period)});
+    const teacher=day.staff.find(p=>p.id===from);
+    if (matching && item.text && !notes.some(n=>n.date===date && n.from===from && sameBlock(n,block))) {
+      const source=delayed ? delayed.source : sources.get(period);
+      notes.push({date,at,block:block.id,bindings:block.bindings,from,fromName:teacher.name,
+        absenceId,confirmationRevision:record.revision,label:block.label,rows:[demand.id],
+        id:crypto.randomUUID(),text:item.text,...(source ? {source} : {reportId:row.id})});
+    }
+    if (!to) return;
+    const index=proposals.findIndex(p=>p.reportId===row.id && p.period===period &&
+        (!selected || p.absenceId===absenceId));
+    if (index>=0 && !delayed) return;
+    const saved=proposals[index];
+    const recipient=people.get(to)?.email;
+    const reviewed=verified && proof.recipient===to &&
+      (proof.email ? proof.email===recipient : combine && !recipient) && (combine || proof.source===from);
     const proposal={
-      id:crypto.randomUUID(),reportId:report.id,absenceId:absence.id,date,at,period,lessonId,lessonDetails,
-      // Private comparison fields. Never include them in the peer projection.
-      reportEmail:report.email,recipientEmail:people.get(to)?.email,reportText:item.text,
-      from:staffId,fromName:teacher.name,staffId:to,toName:day.staff.find(p=>p.id===to)?.name || 'Unknown colleague',
+      id:saved?.id || crypto.randomUUID(),reportId:row.id,absenceId,date,at:saved?.at || at,period,lessonId,lessonDetails,
+      // Preserve the original decision. Never attach a later account to a
+      // proposal if the reviewed evidence was missing or has since changed.
+      reportEmail:row.email,recipientEmail:proof?.email || undefined,reportText:item.text,
+      ...(reviewed && combine && proof.source!==from && {sourceContact:proof.source}),
+      ...(reviewed && !saved?.reviewRequired ? {reviewed:true} : {reviewRequired:true}),
+      from,fromName:teacher.name,staffId:to,toName:day.staff.find(p=>p.id===to)?.name || 'Unknown colleague',
       combine,combineDetails,label:matching ? block.label : 'P'+period,
-      ...(matching ? {demandId:block.rows[0].id} : {}),
+      ...(matching ? {demandId:demand.id,block:block.id,bindings:block.bindings} : {}),
     };
-    proposal.atConfirmation=proposalState(data,proposal,block,people,now,starts,project);
-    proposals.push(proposal);
+    proposal.atConfirmation=saved?.atConfirmation || proposalState(data,proposal,block,people,now,starts,project);
+    if (index<0) proposals.push(proposal);
+    else proposals[index]=proposal;
   }
-  return {...data,exchange:{...exchange,requests:exchange.requests || [],notes,...(proposals.length ? {proposals} : {})}};
+  if (report.plan?.length) {
+    // confirmRelief appends exactly one absence. A confirmation may exclude
+    // periods already covered by another record for the same teacher.
+    const absence=day.absences.at(-1);
+    const record={date,from:staffId,reportId:report.id,absenceId:absence.id,revision,waiting:[],
+      links:arrangementLinks(sql,report.id,revision),selected:periods(absence.periods)};
+    for (const item of report.plan) attach(report,record,item);
+    const {links,selected,waiting,...identity}=record;
+    const confirmed=report.plan.map(item=>item.period).filter(period=>selected.includes(period));
+    if (confirmed.length) confirmations.push({...identity,periods:confirmed,...(waiting.length && {waiting})});
+  }
+  // A shared demand may first appear when a different teacher is confirmed.
+  // Only a still active, previously reviewed participant can supply its note.
+  if (confirmations.some(c=>c.date===date && c.waiting?.length)) {
+    for (const prior of newSharedSources(day,staffId)) {
+      const i=confirmations.findIndex(c=>c.date===date && c.from===prior.staffId && c.absenceId===prior.absenceId);
+      const original=confirmations[i];
+      const waiting=original?.waiting?.find(entry=>entry.period===prior.period);
+      if (!waiting) continue;
+      confirmations[i]={...original,waiting:original.waiting.filter(entry=>entry!==waiting)};
+      const row=data.absenceCalendar?.find(r=>r.id===original.reportId && r.date===date);
+      const item=row?.plan?.find(p=>p.period===prior.period);
+      if (!item || row.reliefRequired===false || !row.periods?.includes(prior.period)) continue;
+      const links=arrangementLinks(sql,row.id,original.revision);
+      attach(row,{...original,links,selected:[prior.period]},item,{...prior,...waiting});
+    }
+  }
+  return {...data,exchange:{...exchange,requests:exchange.requests || [],notes,confirmations,
+    ...(proposals.length ? {proposals} : {})}};
 }

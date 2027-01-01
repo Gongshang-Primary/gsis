@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
+import { recordAbsenceAccounts } from '../server/roster-arrangement-links.mjs';
 import { writeRoster, readRoster } from '../server/suite-roster-storage.mjs';
 import { releaseAbsence, timetableAbsences, protectAbsences } from '../server/roster-release.mjs';
 import { emptyDay, display } from '../public/suite-roster-policy.js';
@@ -68,6 +69,7 @@ function fixture(t) {
       },
     ],
   };
+  recordAbsenceAccounts(sql,{},data);
   const state = (user) => suite.run('roster', 'state', user);
   const save = (user, data, revision = 0) =>
     suite.run('roster', 'save', user, { expectedActor: user.email, revision, data });
@@ -183,6 +185,7 @@ test('Shared cover releases only after the last overlapping absence for the retu
     { id: 'form', className: '1P', subject: 'Form', venue: 'A', teachers: ['A', 'B'], periods: '2' },
   ];
   day.absences.push({ id: 'a2', staff: 'A', periods: '2' });
+  recordAbsenceAccounts(sql,{},data);
   day.assignments = [{ demandId: 'form_2:shared', staffId: 'C', origin: 'peer' }];
   data.published[date] = display(day);
   data.archive[0].rows = data.published[date];

@@ -191,3 +191,16 @@ test('Saved baseline exports distinguish a missing timing from no break and pres
   assert.deepEqual(noForm.at(-1).rows.map(r=>[r[3],r[6]]),[[1,'P5, P6'],[2,'None']]);
   assert.equal(patternSheets({item,staff,days:[{date,week:'single',lessons:[lesson]}]}).length,3);
 });
+
+test('STAPLER grids mark suspended teachers and forms under replacements without exporting the reason',()=>{
+  const marker={mat:'teacher',subject:'Private reason',suspended:true,teachers:['one'],periods:'2',className:''};
+  const before=[{...lesson,id:'original',periods:'1-2'}];
+  const current={...before[0],periods:'2-3'};
+  const [plan,teachers,classes]=staplerSheets({date,staff,before,lessons:[
+    current,marker,{...marker,mat:'class',className:'P1',teachers:[],periods:'3'}]});
+  assert.equal(plan.rows.length,2);
+  assert.deepEqual(teachers.rows[0].slice(3,6),['Moved or removed','P1 · Math · Hall\nSuspended','Edited · P1 · Math · Hall']);
+  assert.deepEqual(classes.rows[0].slice(3,6),['Moved or removed','Math · ET · Hall','Edited · Math · ET · Hall\nSuspended']);
+  assert.doesNotMatch(JSON.stringify([plan,teachers,classes]),/Private reason|PRIVATE/);
+  assert.throws(()=>staplerSheets({date,staff,lessons:[{...marker,teachers:['missing']}]}),/teacher/);
+});

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {tabDraft,forgetTabDrafts,interruptedResult} from '../public/stapler-tab.js';
+import {tabDraft,forgetTabDrafts,interruptedResult,draftSetup,localDraftOptions} from '../public/stapler-tab.js';
+import {recoveryPlan,restorePlan} from '../public/roster-stapler-native.js';
 
 const date='2099-01-05', actor={email:'admin@gsps.edu.sg',role:'admin'};
 const secret=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -16,6 +17,46 @@ function storage(t) {
   t.after(()=>delete globalThis.sessionStorage);
   return items;
 }
+test('Each encrypted copy exports its own teachers, periods, classes and lessons after an online setup change',async t=>{
+  const items=storage(t), tab=tabDraft(date,secret,actor);
+  const starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+  const original={date,version:2,staff:[{id:'privateA',name:'Alpha',email:actor.email}],customClasses:['Club'],emptyClasses:['5A']};
+  const guest={id:'guest_local',name:'Visitor'};
+  const imported={starts:['08:00','09:00'],ends:['08:30','10:15'],endOfDayMinutes:690,
+    customClasses:['Band'],emptyClasses:['6A'],guests:[guest]};
+  const card={id:'L1',subject:'Art',className:'4A',teachers:['privateA'],periods:'2',venue:'Room',suspended:false};
+  const first={version:2,lessons:[card],setup:draftSetup(original,undefined,starts)};
+  const second={version:2,lessons:[{...card,subject:'English',teachers:[guest.id],periods:'1'}],classImport:imported,
+    setup:draftSetup(original,imported,starts)};
+  await tab.write(first);
+  await tab.begin({action:'save',version:2,token:'secret'},second);
+  const online={date,version:5,staff:[{id:'privateA',name:'Replacement'}],lessons:[{...card,subject:'Music'}]};
+  const {drafts}=await tabDraft(date,secret,actor).inspect();
+  assert.deepEqual(drafts,[second,first]);
+  assert.doesNotMatch(JSON.stringify([...items]),/Alpha|Visitor|privateA|English|Art|@gsps/);
+  for (const copy of drafts) {
+    const selected=localDraftOptions(copy,online,starts);
+    const {plan}=recoveryPlan(selected);
+    const restored=restorePlan(plan,selected);
+    assert.deepEqual(restored.lessons,copy.lessons);
+    assert.deepEqual(restored.customClasses,copy.setup.customClasses);
+    assert.deepEqual(restored.emptyClasses,copy.setup.emptyClasses);
+    assert.equal(plan.periods.length,copy.setup.starts.length);
+    assert.equal(plan.endOfDayMinutes,copy.classImport ? 690 : 930);
+    assert.equal(selected.staff[0].name,'Alpha');
+    assert.equal(selected.staff.length,copy.classImport ? 2 : 1);
+    assert.doesNotMatch(JSON.stringify(plan),/privateA|guest_local|Replacement|Music|token|pending|@gsps/);
+  }
+  assert.deepEqual((await tab.inspect()).drafts,drafts);
+});
+test('Older drafts require a matching revision and unambiguous teacher aliases for download',()=>{
+  const state={date,version:3,staff:[{id:'a',name:'Alpha'}]};
+  const copy={version:3,lessons:[{...lesson,teachers:['a'],coverFor:undefined,coverRefs:undefined}]};
+  assert.deepEqual(localDraftOptions(copy,state,['07:00']).staff,state.staff);
+  assert.throws(()=>localDraftOptions(copy,{...state,version:4}),/setup.*version 3/i);
+  assert.throws(()=>localDraftOptions(copy,{...state,staff:[]}),/teacher/i);
+  assert.throws(()=>localDraftOptions({...copy,classImport:{guests:[{id:'a',name:'Mia'}]}},state),/teacher/i);
+});
 test('tab snapshots keep the latest five distinct team and setup drafts in edit order, without request details',async t=>{
   const items=storage(t), tab=tabDraft(date,secret,actor);
   await Promise.all([1,2,3,4,5,6,6].map(version=>tab.write({...draft,version})));
@@ -93,4 +134,28 @@ test('interrupted outcomes require a matching current receipt, team and setup, o
     await tab.finish();
     assert.equal(items.size,0);
   }
+});
+
+test('changed links cannot transfer local lessons or cover to the same alias in another setup',async()=>{
+  const {draftSetup,recoveryIssueFor}=await import('../public/stapler-tab.js');
+  const {comparisonLabels}=await import('../public/stapler-comparison.js');
+  const starts=['09:00','11:00'];
+  const old={version:2,staff:[{id:'a',name:'Visiting artist',guest:true},{id:'b',name:'Beta'}],
+    starts,ends:['10:00','12:00'],endOfDayMinutes:730};
+  const current={...old,version:3,staff:[{id:'a',name:'Alex'},old.staff[1]]};
+  const art={id:'art',subject:'Art',className:'4A',teachers:['a'],periods:'0'};
+  const local={version:old.version,lessons:[art],setup:draftSetup(old,null,starts)};
+  assert.equal(recoveryIssueFor(local,old,starts),'');
+  assert.match(recoveryIssueFor(local,current,starts),/teacher name or link changed/);
+  const labels=rows=>new Map(rows.map(p=>[p.id,p.name]));
+  const describe=comparisonLabels([],local.lessons,labels(current.staff),labels(local.setup.staff));
+  assert.match(describe([null,art])[1],/Visiting artist/);
+  assert.doesNotMatch(describe([null,art])[1],/Alex/);
+  const cover={...art,teachers:['b'],coverFor:['a']};
+  assert.match(recoveryIssueFor({...local,lessons:[cover]},current,starts),/link changed/);
+  assert.match(recoveryIssueFor(local,{...old,staff:[{id:'a',name:'Visiting artist'}]},starts),/link changed/);
+  assert.equal(recoveryIssueFor(local,{...old,staff:[...old.staff,{id:'c',name:'New'}]},starts),'');
+  assert.match(recoveryIssueFor(local,{...old,ends:['10:05','12:00']},starts),/Period times changed/);
+  assert.match(recoveryIssueFor(local,{...old,customClasses:['4E']},starts),/class list changed/);
+  assert.match(recoveryIssueFor({...local,setup:null},current,starts),/no verified teacher list/);
 });

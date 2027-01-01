@@ -61,6 +61,42 @@ function checkIndex(rows,data) {
   return index;
 }
 
+// A cancelled report or released absence can still have private audit rows.
+// Compare them with the receipt at the time of the change. Earlier backups
+// may have no link tables.
+function reportLinks(table,data,revisions) {
+  const account=value=>typeof value==='string' && value===value.toLowerCase() && /^[^@\s]+@gsps\.edu\.sg$/.test(value);
+  const lesson=(r,p)=>r?.plan?.find(item=>item.period===p);
+  const valid=p=>Number.isInteger(p) && p>=0 && p<=16;
+  for (const {report,period,revision,editor,action} of table('roster_instruction_versions')) {
+    const receipt=revisions.get(revision);
+    check(valid(period) && receipt && receipt.actor===editor);
+    const before=lesson(receipt.before.get(report),period);
+    const after=lesson(receipt.after.get(report),period);
+    check(before?.text || after?.text);
+    check(action===(after?.text ? before?.text ? 'revised' : 'added' : 'cleared'));
+  }
+  for (const {report,period,revision,detail} of table('roster_arrangement_links')) {
+    const row=revisions.get(revision)?.after.get(report);
+    const item=lesson(row,period);
+    const link=JSON.parse(detail);
+    check(valid(period) && item && link.date===row.date && date(link.date) &&
+      account(link.owner) && link.owner===row.email && text(link.teacher) && text(link.source));
+    check(link.recipient===item.staffId && (item.staffId ?
+      account(link.email) || (item.combine && link.email===null) : link.email===undefined));
+    if (link.shared!==undefined)
+      check(Array.isArray(link.shared) && link.shared.length>1 && unique(link.shared));
+  }
+  const staffByDate=new Map();
+  for (const {date:day,id,staff,email} of table('roster_absence_accounts')) {
+    check(date(day) && text(id) && text(staff) && (email==='' || account(email)));
+    if (!staffByDate.has(day)) staffByDate.set(day,
+      new Map((data.days?.[day]?.absences || []).map(row=>[row.id,row.staff])));
+    const current=staffByDate.get(day);
+    if (current.has(id)) check(current.get(id)===staff);
+  }
+}
+
 function reports(table,data,index,revision,audit) {
   const entries = data.absenceCalendar || [];
   check(unique(entries.map(r=>r.id)));
@@ -74,6 +110,7 @@ function reports(table,data,index,revision,audit) {
   check(stored.length===(indexed?entries.length:0));
   check(stored.every((row,i)=>row.id===entries[i].id));
   const receipts = table('roster_report_receipts');
+  const revisions = new Map();
   const appliedRevisions = new Set([...audit.values()]
     .filter(row=>['Report absence','Edit report','Cancel report'].includes(row.action)).map(row=>row.revision));
   for (const row of receipts) {
@@ -85,9 +122,16 @@ function reports(table,data,index,revision,audit) {
     check(Array.isArray(request) && request.length===3 && Number.isSafeInteger(request[0]) &&
       request[0]>=0 && request[0]<row.revision && request[1] && typeof request[1]==='object');
     // The row may have been edited or cancelled since this response.
-    if (!Array.isArray(saved)) check(Array.isArray(saved.expected) && unique(saved.expected.map(r=>r.id)));
+    if (!Array.isArray(saved)) {
+      check(Array.isArray(saved.expected) && unique(saved.expected.map(r=>r.id)));
+      const indexRows=rows=>new Map(rows.map(r=>[r.id,r]));
+      const before=request[2];
+      revisions.set(row.revision,{actor:row.actor,after:indexRows(saved.expected),
+        before:indexRows(Array.isArray(before)?before:before?[before]:[])});
+    }
   }
   check(!appliedRevisions.size);
+  reportLinks(table,data,revisions);
   return {reports:entries.length,receipts:receipts.length,storage:indexed?'indexed':'inline'};
 }
 

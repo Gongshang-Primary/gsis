@@ -306,20 +306,37 @@ test('Personal duties use the verified assigning name at the published decision,
   assert.doesNotMatch(JSON.stringify(snapshot),/@|Private reason|New publisher/);
 });
 
-test('Earlier pending requests with no verified sender cannot disclose a new response reason',t=>{
+test('An earlier decline remains private when the sender account cannot be verified',t=>{
   const {sql,act,state}=setup(t);
   const [{id}]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  act('b','decline',{id,reason:'Restricted response'});
   const data=readRoster(sql);
   delete data.exchange.requests[0].fromEmail;
-  delete data.exchange.requests[0].toEmail;
   writeRoster(sql,data);
-  assert.equal(state('b').exchange[date].requests[0].unverifiedRequester,true);
-  act('b','decline',{id,reason:'Restricted response'});
   assert.equal(state('b').exchange[date].requests[0].reason,'Restricted response');
-  assert.equal(state('a').exchange[date].requests[0].status,'declined');
   assert.doesNotMatch(JSON.stringify(state('a')),/Restricted response/);
   sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",user('new').email);
   assert.equal(state('new').exchange[date],undefined);
+});
+
+test('Earlier requests with no account snapshots cannot be claimed or dispatched',async t=>{
+  const {sql,act,state,send}=setup(t);
+  const [{id}]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const data=readRoster(sql);
+  const [request]=data.exchange.requests;
+  delete request.fromEmail;
+  delete request.toEmail;
+  delete request.bindings;
+  writeRoster(sql,data);
+  assert.equal(state('admin').exchange[date].requests[0].status,'expired');
+  assert.equal(state('admin').data.days[date].peerReservations,undefined);
+  assert.equal(state('b').exchange[date],undefined);
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='b'",user('new').email);
+  assert.equal(state('new').exchange[date],undefined);
+  for (const action of ['accept','decline'])
+    assert.throws(()=>act('new',action,{id,reason:'Unverified'}),/expired/);
+  assert.throws(()=>act('a','withdraw',{id}),/expired/);
+  assert.deepEqual(await send(),[]);
 });
 
 test('Combined SMC cover keeps its group label and acknowledgement bound to the current visible publication',async t=>{

@@ -1,3 +1,4 @@
+import { lessonLabel } from '../public/roster-arrangements.js';
 import { guardPeerCover } from './roster-exchange.mjs';
 import { guardCompletedDuty, guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
 import { validateCustomInstructions } from '../public/roster-notices.js';
@@ -43,6 +44,17 @@ export function confirmRelief(command, previous, user, directory, starts, now = 
   return { ...previous, days: { ...previous.days, [input.date]: draft } };
 }
 
+// Calendar writes use the Singapore school day. Historical imports and
+// authorised timetable corrections have separate paths.
+export function checkReportDate(date) {
+  requireThat(validDate(date) && date>=new Date(Date.now()+28800000).toISOString().slice(0,10),
+    'Past absence reports are view only. Choose today or a future date.');
+}
+
+export function reportEditor(user) {
+  return {editedBy:user.email,editedAt:new Date(Date.now()).toISOString()};
+}
+
 // A calendar entry has no timetable identity. Check both sides of a move against
 // the saved duty list, including when an officer switches dates or aliases.
 function recordAbsence(input, previous, user, starts) {
@@ -52,7 +64,8 @@ function recordAbsence(input, previous, user, starts) {
       input &&
       typeof input === 'object' &&
       !Array.isArray(input) &&
-      Object.keys(input).every((k) => ['id', 'ids', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId', 'otherReason'].includes(k)),
+      Object.keys(input).every((k) => ['id', 'ids', 'date', 'alias', 'start', 'end', 'cancel', 'periods', 'until', 'typeId', 'otherReason', 'reliefRequired'].includes(k)) &&
+      (!Object.hasOwn(input,'reliefRequired') || (typeof input.reliefRequired==='boolean' && !input.cancel)),
     'Invalid absence entry.',
   );
   const rows = previous.absenceCalendar || [];
@@ -64,14 +77,16 @@ function recordAbsence(input, previous, user, starts) {
     const selected = rows.filter(r=>ids.has(r.id));
     requireThat(ids.size === input.ids.length && selected.length === ids.size &&
       selected.every(r=>mayRecord(user,previous,r.email,r.date)), 'Cannot change these absences.');
+    for (const row of selected) checkReportDate(row.date);
     return {...previous,absenceCalendar:rows.filter(r=>!ids.has(r.id))};
   }
-  const before = rows.find((r) => r.id === input.id);
+  const before = typeof input.id==='string' && rows.find((r) => r.id === input.id);
   if (Object.hasOwn(input, 'id') || input.cancel) {
     requireThat(
       before && mayRecord(user, previous, before.email, before.date),
       'Cannot change this absence.',
     );
+    checkReportDate(before.date);
   }
   if (input.cancel === true) {
     return {
@@ -83,6 +98,7 @@ function recordAbsence(input, previous, user, starts) {
   const alias = typeof input.alias === 'string' ? input.alias.trim().toLowerCase() : '';
   const email = alias.includes('@') ? alias : alias + '@gsps.edu.sg';
   requireThat(typeof date === 'string' && validDate(date), 'Choose a valid date.');
+  checkReportDate(date);
   requireThat(
     schoolEmail(email) &&
       email.length <= 64 + '@gsps.edu.sg'.length &&
@@ -104,15 +120,18 @@ function recordAbsence(input, previous, user, starts) {
   // this teacher, date and reason. An explicit blank must still be checked.
   const sameTeacher = before && before.email === email;
   const sameReport = sameTeacher && before.date === date;
-  // When every type is retired, the edit dialog has no type picker.
-  // A time correction must retain the original label and private details.
+  // A correction can retain a retired reason for the same person and day.
+  // A move or a new report must use the currently available choices.
   const historic = sameReport && before.typeId && input.typeId == null &&
-    !previous.absenceTypes?.some(type => type.active !== false);
+    !previous.absenceTypes?.some(type => type.id===before.typeId && type.active !== false);
   const keepDetail = sameReport && (before.typeId === input.typeId || historic) &&
     !Object.hasOwn(input,'otherReason') && Object.hasOwn(before,'otherReason');
   const fields = keepDetail ? {...input,otherReason:before.otherReason} : input;
-  const record = { email, start, end, ...validateAbsenceType(previous.absenceTypes,fields,starts),
-    by: user.email, at: new Date().toISOString() };
+  const record = { email, start, end, ...validateAbsenceType(historic ? [] : previous.absenceTypes,fields,starts) };
+  if (before) {
+    for (const key of ['by','at']) if (Object.hasOwn(before,key)) record[key]=before[key];
+    Object.assign(record,reportEditor(user));
+  } else Object.assign(record,{by:user.email,at:new Date(Date.now()).toISOString()});
   if (historic) {
     for (const key of ['typeId','typeLabel','leaveSchoolEarly'])
       if (Object.hasOwn(before,key)) record[key] = before[key];
@@ -140,8 +159,12 @@ function recordAbsence(input, previous, user, starts) {
     for (const key of ['generalNote','reliefRequired'])
       if (Object.hasOwn(before,key)) record[key]=before[key];
   }
-  if (sameReport && before.plan && selection)
-    record.plan=before.plan.filter(i=>record.periods.includes(i.period));
+  if (input.reliefRequired===false) record.reliefRequired=false;
+  else if (input.reliefRequired===true) delete record.reliefRequired;
+  if (sameReport && before.plan && selection && record.reliefRequired!==false) {
+    const retained=before.plan.filter(i=>record.periods.includes(i.period));
+    if (retained.length) record.plan=retained;
+  }
   // Validate the whole range against the saved duty list before any mutation.
   const additions = [];
   for (let ms = Date.parse(date); ms <= Date.parse(until); ms += 86400000) {
@@ -216,13 +239,13 @@ export function view(data, user) {
       continue;
     }
     if (data.visibility?.[date] !== true) continue;
-    published[date] = rows.map(({ period, className, subject, venue, cover }, id) => ({
+    published[date] = rows.map((row, id) => ({
       id,
-      period,
-      className,
-      subject,
-      venue,
-      cover,
+      period: row.period,
+      className: lessonLabel(row),
+      subject: row.subject,
+      venue: row.venue,
+      cover: row.cover,
     }));
   }
   const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));

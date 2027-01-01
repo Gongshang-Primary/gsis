@@ -84,7 +84,7 @@ test('V2 compact recovery preserves existing pending setup while adding only new
   const staff=[...options.staff,{id:'private_ref',name:'Extra'}];
   const starts=options.starts.map(s=>s.replace(/0$/,'5'));
   const lessons=[lesson,{...lesson,id:'alias',className:'P4A',teachers:['private_ref']}];
-  const {plan}=recoveryPlan({...options,starts,staff,lessons});
+  const {plan}=recoveryPlan({...options,starts,staff,lessons,emptyClasses:['Choir/Band']});
   assert.equal(plan.format,'gsis-stapler/recovery/1');
   const pending={customClasses:['Band'],emptyClasses:['4C'],guests:[{id:'prior',name:'Earlier'}]};
   const current={...options,staff:[...options.staff,...pending.guests],classImport:pending};
@@ -105,6 +105,6 @@ test('Preview names each parked recess and warns when individual IDs will be reg
   const parked=legacy.apply(file,{type:'pit',tileId:file.tiles.find(tile=>tile.kind==='recess').id});
   const setup=inspectNativeSetup(parked,options);
   assert.deepEqual(setup.parked,['4A']);
-  assert.equal(restorePlan(parked,options).lessons.some(r=>r.recess),false);
+  assert.deepEqual(restorePlan(parked,options).lessons.find(r=>r.recess),{...recess,pit:true});
   assert.equal(setup.changes.length,0);
 });

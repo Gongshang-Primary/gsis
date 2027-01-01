@@ -220,5 +220,9 @@ test('A sponsored editor cannot import missing staff and a parked recess is name
   const plan=nativePlan({...context,lessons:[...context.lessons,recess]});
   const parked=legacy.apply(plan,{type:'pit',tileId:plan.tiles.find(t=>t.kind==='recess').id});
   await page.getByLabel('Recovery JSON').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(parked))});
-  await expect(page.getByText(/Parked recess stays in the file. Recreate recess for 4A/)).toBeVisible();
+  await expect(page.getByText(/Recess stays in Card Pit for 4A/)).toBeVisible();
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  const rows=JSON.parse(await page.locator('output').textContent());
+  expect(rows.find(row=>row.recess)).toEqual({...recess,pit:true});
 });

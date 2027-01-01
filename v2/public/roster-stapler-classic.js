@@ -1,6 +1,8 @@
 // STAPLER 4.3 has two file layouts. Legacy files hold workbook cards for
 // several days. The V2 Classic build saves just the selected weekday.
 // Embedded files must pass the local workbook reader before this conversion.
+import { legacyClassKey, plannerScope, validMembership } from './roster-membership.js';
+import { validClasses } from './stapler-classes.js';
 import { planCount } from './stapler-times.js';
 import { workbookReview } from './stapler-workbook.js';
 import { periods as parsePeriods } from './suite-roster-policy.js';
@@ -92,13 +94,15 @@ export function restoreClassic(file,options) {
   }
   const rosterReview=single ? null : workbookReview(names,selected,options.staff,reviewed);
   const classes=[], classIds=new Map(), unknown=new Set();
+  check(validClasses(file.customClasses || []),'Check the Classic custom class names. Use distinct names without commas or teaching groups.');
   function classId(name) {
-    if (!classIds.has(name)) {
+    const key=legacyClassKey(name);
+    if (!classIds.has(key)) {
       const id='c'+classes.length;
       classes.push({id,name,adhoc:!!file.customClasses?.includes(name)});
-      classIds.set(name,id);
+      classIds.set(key,id);
     }
-    return classIds.get(name);
+    return classIds.get(key);
   }
   for (const name of file.customClasses || []) classId(name);
   let groups=0, groupOnly=0;
@@ -136,6 +140,7 @@ export function restoreClassic(file,options) {
       let id;
       do { id='classic_mat_'+sequence++; } while (taken.has(id));
       mats.push({id,target,targetId:isClass ? classId(name) : teacherIds.get(name),
+        ...(isClass ? {v2ClassName:marker.v2ClassName ?? name} : {}),
         fromPeriod:marker.from,toPeriod:marker.to,reason:'Classic suspension'});
     }
   }
@@ -143,6 +148,19 @@ export function restoreClassic(file,options) {
   const result=restorePlan({schema:1,baselineId:'classic:'+date,date,periods,endOfDayMinutes,
     baseline:{periods,endOfDayMinutes,tiles:[]},teachers,classes,tiles,
     mats,v2Groups:file.v2Groups},options);
+  // Without the V2 group index the native reader returns one lesson per
+  // selected tile, in order. Restore the source spelling only after checking
+  // that the tile resolves to the very same classes and group.
+  if (file.v2Groups===undefined || options.separateCards) {
+    for (const [index,tile] of selected.entries()) {
+      const row=result.lessons[index];
+      const className=[tile.className,tile.group].filter(Boolean).join(' · ');
+      if (row.className===className) continue;
+      const original={className,groupOnly:row.groupOnly};
+      check(validMembership(original) && plannerScope(original)===plannerScope(row),'Check the Classic class name and group.');
+      row.className=className;
+    }
+  }
   check(!classicMarkerIssue(result.lessons,count),'Check duplicate or overlapping suspension markers in Classic before importing.');
   warnings.push('Classic 4.3 · '+sheet+' · '+day+'. Roster retains its own plan name. Only current card values and the original period of unplaced cards transfer. Filters and relief settings remain in the file.');
   if (groups) warnings.push('Teaching groups appear as Class · Group in V2. Check '+groups+' cards.');
@@ -177,7 +195,7 @@ export function classicMarkerIssue(lessons,count=17) {
     if (!span.length || span.at(-1)>=count || span.at(-1)-span[0]+1!==span.length)
       return problem('with gaps or periods outside the current plan');
     for (const part of teacher ? span : [span.join(',')]) {
-      const key=JSON.stringify([row.mat,teacher ? row.teachers[0] : row.className,part]);
+      const key=JSON.stringify([row.mat,teacher ? row.teachers[0] : legacyClassKey(row.className),part]);
       if (seen.has(key)) return problem(teacher ? 'with overlapping teacher ranges' : 'with duplicate class ranges');
       seen.add(key);
     }
@@ -205,10 +223,10 @@ export function classicPlan(options) {
   const names=new Map(teachers.map(t=>[t.staffId,t.name]));
   const labels=new Map(classes.map(c=>[c.id,c.name]));
   const suspensions=[], teacherSuspensions=[], classSlots=new Set();
-  for (const {target,targetId,fromPeriod:from,toPeriod:to} of plan.mats) {
+  for (const {target,targetId,fromPeriod:from,toPeriod:to,v2ClassName} of plan.mats) {
     if (target==='teacher') teacherSuspensions.push({teacher:names.get(targetId),from,to});
     else {
-      suspensions.push({className:labels.get(targetId),from,to});
+      suspensions.push({className:labels.get(targetId),from,to,...(v2ClassName ? {v2ClassName} : {})});
       for (let p=from;p<=to;p++) classSlots.add(targetId+':'+p);
     }
   }

@@ -171,3 +171,27 @@ The full local STAPLER browser group passed 80 cases. A further phone check keep
 
 Hold for the next review. Investigate released lesson notes returning on a later report, identity changes during confirmation, shared absence previews, staff eligibility in STAPLER, retimed comparisons and weekly reuse after a skipped date. The first integrated service run reloaded the local Worker during a socket expiry test. Verify it again against unchanged code. Do not treat local results as hosted acceptance.
 The unchanged socket expiry check passed in isolation, including a successful save by the second editor after expiry.
+
+## Account changes and timetable continuity on 2 January 2027
+
+[PR 391](https://github.com/Gongshang-Primary/gsis/actions/runs/53168864653) passed all seven jobs at `96b0b3d7`. GitHub reported 1,372 service tests, 570 browser tests and four regression groups. In the separate local run, 1,370 services passed. The silent socket check and offline STAPLER page load timed out. Both passed unchanged in isolation. The Roster integration and Google session checks also passed locally. Keep this build on hold. Changing a contact after peer acceptance and before first publication exposed the teaching instructions to the replacement login in a synthetic reproduction.
+
+Use [the review steps](ROSTER-UI.md#reviewing-a-change-before-release) with synthetic data. Keep the original uploaded timetable untouched.
+
+1. Upgrade a PR 382 database without reassigning staff. Check the same duties and acknowledgements after restart. Repeat with an email change, swap, inactive contact and statutory name correction. A replacement account must not inherit access. Verify draft release, accepted and pending requests, hidden and partially released publications, and the original requester. Older drafts without evidence of ownership require officer review.
+2. Confirm shared lessons in both teacher orders, including class and TG labels that match. Release one period. Reconfirm the remaining lesson. A retired proposal, request or instruction must stay retired. Compare the original and current instruction authors, the active receipt and any later cancellation. Never infer a missing editor.
+3. Compare the matching weekday and period after a five minute retiming. Restore school times and recheck the original card. Test unplaced and linked lessons in the revision table. Compare the actual day workbook and the separate administrator week workbook. Verify the missing weekday, source dates, opposite parity exclusion, active replacement, visible suspension and absent reason.
+4. Test the recovery rehearsal with the report owner, recipient, instruction editor, instruction action and linked account changed independently. Reject inconsistencies even if the inventory matches. Preserve earlier archives without these tables. No production recovery or notification dispatch is part of the rehearsal.
+5. Compare the saved source against selected working days and independent local drafts. Test duplicate names, aliases, parked recesses, skipped dates and conflicting timetable revisions. Keep the original school and live browser columns open until authenticated evidence exists for this build.
+
+### Recovery after a link or time change
+
+Independent review of `40f8304d` verified five earlier STAPLER failures. It also found that the same local teacher alias could point to a newly linked name when a previous draft was reopened. Repeat with a guest, a changed link under the same name, a previous cover teacher and an edited period end. The comparison must use each copy’s own labels. Do not allow direct reuse when the staff link, period settings or class list no longer agree. Keep the local download available subject to current access and a verified setup. Seven local history tests and two Chromium cases passed for this correction.
+
+An isolated PR 382 rollback could reopen older private duties to a replacement login. It also cannot save a plan with a parked recess. Prefer a compatible corrective build. Do not resume the affected routes under a reader that cannot enforce the current ownership or understand the stored planning records.
+
+### Drag stability and timetable presentation
+
+[First PR 392 run](https://github.com/Gongshang-Primary/gsis/actions/runs/53172844819) at `40f8304d` passed 1,524 service and 603 browser cases. Eight browser cases failed. A new warning shared a live region selector with the move result. Starting a drag could open the selection toolbar and shift the grid before the browser accepted a drop. A read only timetable without a signed in user also tried to read the account preference key.
+
+Retest the original click and keyboard clashes, grasp both tiles of a recess, drag a shared lesson with the toolbar collapsed, and drop on the original cell. The grid must stay still until the drop. A cancelled drag must leave the board and undo history unchanged. A timetable without an account must work without using any other account's preferences. All 17 targeted local movement tests and the isolated timetable scroll case passed after correction. Two local Calendar checks timed out under load and both passed separately without changes. Independent review of `bf993c0f` passed 61 checks on recovery, recesses and workbook output. The latest combined run remains a separate gate.

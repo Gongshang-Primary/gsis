@@ -504,3 +504,92 @@ test('My timetable omits duplicate links at publication and carries only publish
   sql.exec('DROP TABLE roster_personal_links');
   assert.deepEqual(mine(),{day:null});
 });
+
+test('Published class breaks are narrow and frozen, keeping original imports distinct from day starts',async t=>{
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const {sql,save,read}=school(t);
+  const admin={role:'admin',email:'admin@gsps.edu.sg'},reader={role:'user'};
+  const day=draft();
+  day.lessons[0].className='4A;4B · Blue';
+  day.formClasses=[{name:'4A',level:4,venue:'Private room'},{name:'4B',level:4},{name:'4C',level:4}];
+  day.baselineRecess={4:[5]};
+  rememberBaseline(sql,admin,{date,week:'single',staffIds:day.staff.map(s=>s.id)},{[date]:day});
+  sql.exec('CREATE TABLE stapler_applied(day TEXT)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?)',date);
+  sql.exec('CREATE TABLE stapler_chunks(day TEXT, version INTEGER, seq INTEGER, content TEXT)');
+  day.lessons[0].subject='Before planning';
+  sql.exec('INSERT INTO stapler_chunks VALUES(?,0,0,?)',date,JSON.stringify(day));
+  day.staplerDate=date;
+  day.appliedRecess={version:2,forms:day.formClasses,defaults:{4:[5]},breaks:[
+    {className:'4A',periods:[6],defaultPeriods:[5]},{className:'4C',periods:[8],defaultPeriods:[5]}]};
+  day.lessons[0].subject='After Apply';
+  day.lessons[1].className='6C · Orange';
+  const published=publish({},day);
+  save({},published);
+  const weekly=(type,name,user=reader)=>teacherPattern(sql,user,date,name,type);
+  assert.deepEqual(weekly('directory').names.class,['4A','4B','6C','TG 1']);
+  assert.deepEqual(weekly('directory').names.tg,['4A/4B · Blue','6C · Orange']);
+  const snapshot=read().day;
+  assert.deepEqual(snapshot.classBreaks,[{className:'4A',periods:[6]},{className:'4B',periods:[5]}]);
+  assert.doesNotMatch(JSON.stringify(snapshot),/private|4C|formClasses|appliedRecess|defaults/i);
+  const selected=weekly('class','4A');
+  assert.equal(selected.patternSource,'Published week');
+  assert.equal(selected.comparisonSource,'Day start');
+  assert.equal(selected.days[0].dayStart,true);
+  assert.equal(selected.days[0].lessons[0].subject,'Before planning');
+  assert.deepEqual(selected.days[0].classBreaks,[{className:'4A',periods:[5]}]);
+  assert.equal(weekly('tg','4A/4B · Blue').days[0].classBreaks,undefined);
+  assert.equal(weekly('teacher','Name A').days[0].classBreaks,undefined);
+  const original=weekly('class','4B',admin);
+  assert.equal(original.comparisonSource,'Original import');
+  assert.equal(original.days[0].lessons[0].subject,'Math');
+  assert.deepEqual(original.days[0].classBreaks,[{className:'4B',periods:[5]}]);
+  assert.deepEqual(weekly('all',undefined,admin).days[0].classLabels,['4A','4B','4C']);
+  for (const [type,name] of [['class','6C'],['tg','6C · Orange']]) {
+    const actual=weekly(type,name);
+    assert.equal(actual.comparisonSource,'Day start');
+    assert.deepEqual(actual.days[0].lessons,[]);
+    assert.deepEqual(actual.days[0].staff,[]);
+  }
+  assert.deepEqual(weekly('class','4C').days,[]);
+  const privateChange=structuredClone(published);
+  privateChange.days[date].appliedRecess.breaks[0].periods=[11];
+  save(published,privateChange);
+  assert.deepEqual(read().day,snapshot);
+  save(privateChange,{...privateChange,visibility:{[date]:false}});
+  assert.deepEqual(weekly('class','6C'),{days:[]});
+});
+
+test('An ordinary publication is a published week and a missing frozen original stays unavailable',t=>{
+  const {sql,save}=school(t);
+  const day=draft();
+  const normal=publish({},day);
+  save({},normal);
+  const visible=()=>teacherPattern(sql,{role:'user'},date,'4A','class');
+  assert.equal(visible().patternSource,'Published week');
+  assert.equal(visible().comparisonSource,'Published week');
+  const applied=publish(normal,{...day,staplerDate:date});
+  save(normal,applied);
+  assert.equal(visible().comparisonSource,'Unavailable');
+  assert.deepEqual(visible().days,[]);
+});
+
+test('Removing the last lesson preserves only a published class break from the same comparison',t=>{
+  const {sql,save,read}=school(t);
+  const day=draft();
+  day.formClasses=[{name:'4A',level:4},{name:'4B',level:4}];
+  day.baselineRecess={4:[5]};
+  sql.exec('CREATE TABLE stapler_applied(day TEXT)');
+  sql.exec('INSERT INTO stapler_applied VALUES(?)',date);
+  sql.exec('CREATE TABLE stapler_chunks(day TEXT, version INTEGER, seq INTEGER, content TEXT)');
+  sql.exec('INSERT INTO stapler_chunks VALUES(?,0,0,?)',date,JSON.stringify(day));
+  day.staplerDate=date;
+  day.appliedRecess={version:1,forms:day.formClasses,defaults:{4:[5]},breaks:[
+    {className:'4A',periods:[7],defaultPeriods:[5]}]};
+  day.lessons[0].className='6C · Orange';
+  save({},publish({},day));
+  const current=read().day;
+  assert.deepEqual(current.classBreaks,[{className:'4A',periods:[7]}]);
+  assert.deepEqual(current.baseline.classBreaks,[{className:'4A',periods:[5]}]);
+  assert.doesNotMatch(JSON.stringify(current),/4B|private|defaults/i);
+});

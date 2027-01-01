@@ -350,12 +350,12 @@ test('Group mats restore only their exact class list, group and periods. Comma s
   }
 });
 
-test('V2 recovery remains available when legacy aliases collide, without exporting account data',async()=>{
+test('V2 recovery remains available when an old class name contains a slash, without exporting account data',async()=>{
   const {recoveryPlan}=await import('../public/roster-stapler-native.js');
   const lessons=[lesson,{...lesson,id:'p',className:'P4A',periods:'3',coverFor:['p1']}];
-  const options={...context,lessons,staff:staff.map(t=>({...t,email:'private@example.org'}))};
+  const options={...context,lessons,emptyClasses:['Choir/Band'],staff:staff.map(t=>({...t,email:'private@example.org'}))};
   const {plan,reason}=recoveryPlan(options);
-  assert.match(reason,/aliases/);
+  assert.match(reason,/slash/);
   assert.equal(plan.format,'gsis-stapler/recovery/1');
   assert.doesNotMatch(JSON.stringify(plan),/private|"p[012]"/);
   assert.deepEqual(restorePlan(copy(plan),{...context,staff:[...staff].reverse()}).lessons,lessons);

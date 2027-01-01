@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { rememberBaseline } from '../server/roster-baselines.mjs';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { emptyDay } from '../public/suite-roster-policy.js';
@@ -11,7 +12,7 @@ const duty = {email:'sponsor@gsps.edu.sg',role:'user'};
 const admin = {email:'admin@gsps.edu.sg',role:'admin'};
 
 // Use the real planning transactions. No network requests leave the fixture.
-function school(extraLessons=[]) {
+function school(extraLessons=[],baseline=false) {
   const db = new DatabaseSync(':memory:');
   const sql = {exec(q,...values) {
     const rows = db.prepare(q).all(...values);
@@ -23,7 +24,14 @@ function school(extraLessons=[]) {
   const day = emptyDay(date);
   day.staff = ['Alex','Beta'].map(name=>({id:'private_'+name,name,group:'EO',quota:'5',available:'0-16'}));
   day.lessons = [{id:'m',className:'4A',subject:'Math',periods:'0',venue:'Room',teachers:['private_Alex']},...extraLessons];
-  writeRoster(sql,{days:{[date]:day},onDuty:{[date]:[duty.email]},runs:[],published:{}});
+  const days={[date]:day};
+  if (baseline) {
+    for (const [target,subject] of [['2099-01-06','Tuesday art'],['2099-01-12','Other week']])
+      days[target]={...day,date:target,lessons:[{...day.lessons[0],subject}]};
+    rememberBaseline(sql,admin,{date,through:'2099-01-12',week:'odd',staffIds:day.staff.map(p=>p.id),
+      days:Object.keys(days).map((key,i)=>({date:key,week:i===2?'even':'odd'}))},days);
+  }
+  writeRoster(sql,{days,onDuty:{[date]:[duty.email]},runs:[],published:{}});
   function request(user,action,body) {
     db.exec('BEGIN');
     try {
@@ -47,7 +55,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       body:'<!doctype html><meta charset="utf-8">'+
         (fromHome ? '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css">' : '')+
         '<link rel="stylesheet" href="/roster-classic.css"><main></main><output></output>'});
-    if (pathname === '/api/stapler' || pathname === '/api/save') {
+    if (pathname === '/api/stapler' || pathname === '/api/save' || pathname === '/api/timetable') {
       const body = route.request().postDataJSON();
       try {
         if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
@@ -90,6 +98,7 @@ async function open(page,model,user,day=date,fromHome=false) {
       return result;
     }
     const ctx = {user,revision:0,stapler:body=>command('stapler',body),
+      teacherPattern:(date,teacher,type)=>command('timetable',{date,teacher,type,weekly:true}),
       status:text=>{document.querySelector('output').textContent=text;},
       save:async data=>{ctx.revision=(await command('save',{data,revision:ctx.revision})).revision;}};
     if (fromHome) {
@@ -1261,6 +1270,98 @@ test('Whole row can include a parked block and a single parked period fits P16',
     await expect(last).toBeEmpty();
     await editor.click('Undo');
     await expect(pit.getByText('Card Pit (1)',{exact:true})).toBeVisible();
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('comparison marks an edited end time and recovers its original status after resetting hours',async({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    const original=page.getByRole('table',{name:'Teachers timetable'})
+      .getByRole('cell',{name:'Alex P0',exact:true}).locator('[data-origin]');
+    await expect(original).toHaveAttribute('data-origin','Original');
+    async function change(reset) {
+      const settings=page.getByText('Plan settings',{exact:true});
+      if (!await page.getByRole('button',{name:'Period setup'}).isVisible()) await settings.click();
+      await editor.click('Period setup');
+      const dialog=page.getByRole('dialog');
+      await dialog.getByLabel('Use school periods').setChecked(reset);
+      if (!reset) await dialog.getByLabel('P0 end',{exact:true}).fill('07:25');
+      await editor.accept('Save period revision');
+    }
+    await change(false);
+    await expect(original).toHaveAttribute('data-origin','Edited');
+    await editor.click('Compare day timetable');
+    const earlier=page.locator('.stapler-unmatched');
+    await earlier.locator('summary').click();
+    await expect(earlier.locator('li')).toContainText('07:00 to 07:30');
+    await expect(earlier.locator('li')).toContainText('Math');
+    await change(true);
+    await expect(original).toHaveAttribute('data-origin','Original');
+    await expect(earlier).toHaveCount(0);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('plan week export highlights a draft suspension and uses only the matching original weekdays',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read();
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.click('Suspend teacher or class');
+    const d=page.getByRole('dialog',{name:'Suspend teacher or class'});
+    await d.getByRole('combobox',{name:'Name',exact:true}).selectOption({label:'Alex'});
+    await d.getByLabel('From period').selectOption('0');
+    await d.getByLabel('Through period').selectOption('0');
+    await d.getByLabel('Reason').fill('Private visit');
+    await editor.accept('Suspend in draft');
+    await page.getByText('Files',{exact:true}).click();
+    const pending=page.waitForEvent('download');
+    await editor.click('Export plan week to Excel');
+    const file=await pending;
+    const {default:ExcelJS}=await import('exceljs');
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.load(await readFile(await file.path()));
+    const teachers=book.getWorksheet('Teachers');
+    expect(teachers.getCell('A1').value).toContain('Odd week · Unsaved draft');
+    expect(teachers.getCell('E3').value).toBe('Suspended');
+    expect(teachers.getCell('E3').fill.fgColor.argb).toBe('FFFFE4BC');
+    expect(teachers.getCell('D4').value).toBe('2099-01-06');
+    expect(teachers.getCell('E4').value).toContain('Tuesday art');
+    expect(teachers.getCell('E5').value).toBe('Day unavailable');
+    for (const sheet of book.worksheets)
+      expect(JSON.stringify(sheet.getSheetValues())).not.toMatch(/Private visit|private_|Other week|2099-01-12/);
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('a recovered lesson cannot inherit a revised bell time even after taking the lock',async({page})=>{
+  const model=school();
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  try {
+    const editor=await open(page,model,admin);
+    await editor.click('Copy these lessons once');
+    await editor.edit('Music');
+    await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+    await editor.click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    const other={email:'second@gsps.edu.sg',role:'admin'};
+    const act=(action,data={})=>model.request(other,'stapler',{date,action,version:0,revision:0,...data});
+    const {token}=act('acquire');
+    act('configure',{token,starts:['09:00','11:00'],ends:['10:00','12:00'],endOfDayMinutes:720});
+    act('release',{token});
+    page.once('dialog',d=>d.accept());
+    const next=await open(page,model,admin);
+    await expect(page.locator('main')).toContainText('Period times changed');
+    await next.click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Download local draft JSON'})).toBeVisible();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lessons[0].subject).toBe('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

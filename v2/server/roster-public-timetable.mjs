@@ -4,7 +4,8 @@ import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display, periods } from '../public/suite-roster-policy.js';
-import { classNames, timetableGroup } from '../public/roster-membership.js';
+import { timetableClasses as classNames, timetableGroup } from '../public/roster-membership.js';
+import { classBreaks, recordedClasses } from '../public/roster-timetable-cells.js';
 import { Problem } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 
@@ -14,7 +15,7 @@ function checkDate(date) {
     throw new Problem('Choose a valid timetable date.');
 }
 
-function projection(day, { includeImportStaff = false, aliases = new Map() } = {}) {
+function projection(day, { includeImportStaff = false, aliases = new Map(), selectedClass, publishedClasses } = {}) {
   // Exclude planning records before collecting aliases. A parked card can
   // be the only reference to a teacher in a historical plan.
   const placed = day.lessons.filter(operationalLesson);
@@ -40,7 +41,22 @@ function projection(day, { includeImportStaff = false, aliases = new Map() } = {
     teachers:row.teachers.map(id=>aliases.get(id)),
     suspended:row.suspended === true,
   }));
-  return {date:day.date,staff,lessons};
+  // Freeze only verified class breaks for names already visible in this
+  // view. Never expose form rooms, supervision records or unrelated classes.
+  const classLabels=includeImportStaff ? recordedClasses(day) : [];
+  const allowed=publishedClasses || (selectedClass===undefined ? new Set([...classLabels,...placed.flatMap(classNames)])
+    : new Set(selectedClass ? [selectedClass] : []));
+  const breaks=classBreaks(day,allowed);
+  return {date:day.date,staff,lessons,...(breaks.length ? {classBreaks:breaks} : {}),
+    ...(classLabels.length ? {classLabels} : {})};
+}
+
+function dayStart(sql,day) {
+  const original=originalGrid(sql,day.date);
+  if (!original) return null;
+  // Only the original forms and the defaults frozen at Apply belong to
+  // the day start. A moved marker or a later draft is never the original.
+  return {...original,formClasses:day.formClasses,baselineRecess:day.appliedRecess?.defaults};
 }
 
 // Names cannot prove account ownership. Keep the original alias links
@@ -129,11 +145,16 @@ export function saveTimetable(sql, previous, data, release = false) {
   if (day?.date !== date || JSON.stringify(display(day)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
   const aliases = new Map(), baseline = new Map();
-  const snapshot = projection(day,{aliases});
+  const original=day.staplerDate===date ? dayStart(sql,day) : null;
+  // Removing a class's last lesson does not remove its recorded break.
+  // Both lesson grids are frozen for this publication, so use only the
+  // headings a reader can already see on one of these two grids.
+  const publishedClasses=original ? new Set([...day.lessons,...original.lessons]
+    .filter(operationalLesson).flatMap(classNames)) : undefined;
+  const snapshot = projection(day,{aliases,publishedClasses});
   if (day.staplerDate === date) {
     snapshot.staplerDate = date;
-    const original = originalGrid(sql,date);
-    if (original) snapshot.baseline = projection(original,{aliases:baseline});
+    if (original) snapshot.baseline = projection(original,{aliases:baseline,publishedClasses});
   }
   personalLinks(sql,id,day,aliases,baseline);
   const json = JSON.stringify(snapshot);
@@ -188,7 +209,14 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
   const people = saved?.staffIds.map((id,i)=>({id,name:saved.names?.[i] || current.staff.find(p=>p.id===id)?.name}));
   const days = [];
   const names = {teacher:new Set(),class:new Set(),tg:new Set()};
-  function collect(day) {
+  const groupView=type==='class' || type==='tg';
+  const matchesLesson=lesson=>operationalLesson(lesson) && (type==='tg' ?
+    timetableGroup(lesson)===name : classNames(lesson).includes(name));
+  const hasForm=day=>type==='class' && recordedClasses(day).includes(name);
+  let knownGroup=groupView && (hasForm(current) || current.lessons.some(matchesLesson));
+  function collect(day,includeImportStaff=false) {
+    for (const label of recordedClasses(day)) names.class.add(label);
+    if (!includeImportStaff && !day.lessons.length) return;
     for (const p of day.staff) if (p.name) names.teacher.add(p.name);
     for (const lesson of day.lessons) {
       if (!operationalLesson(lesson)) continue;
@@ -197,19 +225,20 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
       if (group) names.tg.add(group);
     }
   }
-  if (directory && current.lessons.length) collect(current);
-  function add(day,week,includeImportStaff) {
+  if (directory) collect(current);
+  function add(day,week,includeImportStaff,fromDayStart) {
     if (directory) {
-      if (day.lessons.length || includeImportStaff) collect(day);
+      collect(day,includeImportStaff);
       return;
     }
-    if (all) return days.push({...projection(day,{includeImportStaff}),week});
+    const details={week,...(fromDayStart ? {dayStart:true} : {})};
+    if (all) return days.push({...projection(day,{includeImportStaff}),...details});
     if (type!=='teacher') {
-      const lessons = day.lessons.filter(lesson=>type==='tg' ?
-        timetableGroup(lesson)===name : classNames(lesson).includes(name));
+      const lessons=day.lessons.filter(matchesLesson);
+      if (lessons.length || hasForm(day)) knownGroup=true;
       // An available date with no matching lessons is a blank row. Hidden
       // dates never reach add() and remain unavailable.
-      days.push({...projection({...day,lessons}),week});
+      days.push({...projection({...day,lessons},{selectedClass:type==='class' ? name : ''}),...details});
       return;
     }
     const matches = day.staff.filter(p=>p.name===name);
@@ -218,7 +247,7 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
       .map(({subject,className,groupOnly,venue,periods,suspended})=>({
         subject,className,...(groupOnly===true ? {groupOnly:true} : {}),venue,periods,suspended:suspended===true,teachers:['teacher'],
       }));
-    days.push({date:day.date,week,lessons,staff:[{id:'teacher',name}]});
+    days.push({date:day.date,...details,lessons,staff:[{id:'teacher',name}]});
   }
   const slots = new Set();
   const distance = row => Math.abs(Date.parse(row.date)-Date.parse(date));
@@ -233,13 +262,17 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     // A blank or copied plan's initial grid is not this date's import.
     // Staff can only compare against the baseline frozen at publication.
     const baseline = imported ? {...imported,staff:people} :
-      day?.staplerDate ? (admin ? originalGrid(sql,row.date) : day.baseline) : day;
-    if (baseline) add(baseline,row.week,!!imported);
+      day?.staplerDate ? (admin ? dayStart(sql,day) : day.baseline) : day;
+    if (baseline) add(baseline,row.week,!!imported,!imported && !!day?.staplerDate);
     if (baseline || row.date===date) slots.add(key);
   }
   if (directory) return {names:Object.fromEntries(Object.entries(names).map(([key,list])=>[key,[...list]]))};
   // A guessed or hidden-only label must not manufacture a week of free days.
-  const unknownGroup = (type==='class' || type==='tg') && !days.some(day=>day.lessons.length);
-  return {days:unknownGroup ? [] : days,active:current.staplerDate===date,
+  const visible=groupView && !knownGroup ? [] : days;
+  const selected=visible.find(row=>row.date===date);
+  const patternSource=saved ? 'Original import' : admin && !source ? 'Working timetable' : 'Published week';
+  const comparisonSource=!selected ? 'Unavailable' : selected.dayStart ? 'Day start' : patternSource;
+  return {days:visible,active:current.staplerDate===date,patternSource,comparisonSource,
+    ...(saved?.maxPeriod!==undefined ? {maxPeriod:saved.maxPeriod} : {}),
     week:source?.sources.find(row=>row.date===date)?.week};
 }

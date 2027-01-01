@@ -60,3 +60,10 @@ dialog .report-review label.check input { width:auto; }
   .report-review .review-table thead th:nth-child(2) { width:28%; }
   :is(.ops-report-page,dialog) .report-review textarea { padding:5px; font-size:1rem; }
 }
+
+.report-review .note-counter {
+  display: block;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

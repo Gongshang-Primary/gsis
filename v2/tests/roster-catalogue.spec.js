@@ -77,7 +77,7 @@ test('Activate today limits the reviewed import to today and preserves the origi
   await page.getByLabel(/I checked the dates/).check();
   await button(page,'Add timetable days').click();
   await expect.poll(()=>page.evaluate(()=>window.saves)).toEqual([{deployRevision:'edition:8',reuseBaseline:{
-    id:'item',sourceRevision:1,date:'2027-01-18',through:'2027-01-18',week:'odd',
+    requestId:expect.any(String),id:'item',sourceRevision:1,date:'2027-01-18',through:'2027-01-18',week:'odd',
     links:[{date:'2027-01-18',source:'2027-01-04'}]}}]);
 });
 
@@ -158,4 +158,121 @@ test('Weekly preview retains empty form classes without inventing missing timing
   await dialog.getByRole('combobox',{name:'Class',exact:true}).selectOption('2B');
   await expect(dialog).not.toContainText('=Math');
   expect(await page.evaluate(()=>window.saves)).toEqual([]);
+});
+
+test('A pending catalogue edit survives navigation, blocks other activations and stays local to one user',async({page})=>{
+  await openCatalogue(page);
+  await page.evaluate(async()=>{
+    const {catalogue}=await import('/roster-baselines.js');
+    const items=['Earlier','Later'].map((name,i)=>({id:'term'+i,revision:0,name,start:'2027-01-04',
+      finish:'2027-03-12',teachers:2,pruned:false,sources:[]}));
+    const ctx={user:{email:'first@gsps.edu.sg'},savedBaselines:async()=>({items})};
+    window.remount=(date='2027-01-04',email='first@gsps.edu.sg')=>{
+      const host=document.querySelector('main');
+      host.replaceChildren();
+      ctx.user={email};
+      catalogue(host,ctx,date,()=>{});
+    };
+    window.remount();
+  });
+  const field=page.getByLabel('Name · Earlier');
+  await field.fill('Local change');
+  const activate=button(page,'Activate today');
+  await expect(activate).toHaveCount(2);
+  await expect(activate.last()).toBeDisabled();
+  await page.evaluate(()=>window.remount());
+  await expect(field).toHaveValue('Local change');
+  await button(page,'Discard changes').click();
+  await expect(activate.last()).toBeEnabled();
+  await field.fill('Pending');
+  await page.evaluate(()=>window.remount('2027-01-02','second@gsps.edu.sg'));
+  await expect(field).toHaveValue('Earlier');
+  await expect(activate.first()).toBeDisabled();
+  await expect(activate.last()).toBeDisabled();
+  await expect(page.getByText(/Weekends have no timetable/).first()).toBeVisible();
+});
+
+test('A lost catalogue response checks the saved revision and does not repeat the change',async({page})=>{
+  await openCatalogue(page);
+  await page.evaluate(async()=>{
+    const {catalogue}=await import('/roster-baselines.js');
+    const item={id:'term',revision:0,name:'First',start:'2027-01-04',finish:'2027-03-12',
+      teachers:2,pruned:false,sources:[]};
+    const host=document.querySelector('main');
+    host.replaceChildren();
+    let interrupted=true;
+    catalogue(host,{savedBaselines:async({action,name})=>{
+      if (action && action!=='list') {
+        window.saves.push(action);
+        item.name=name;
+        item.revision++;
+        throw Error('Lost response');
+      }
+      if (item.revision && interrupted) {
+        interrupted=false;
+        throw Error('Read interrupted');
+      }
+      return {items:[{...item}]};
+    }},'2027-01-04',()=>{});
+  });
+  await page.getByLabel('Name · First').fill('Reviewed');
+  await button(page,'Save dates/name').click();
+  await expect(page.locator('main [role=status]')).toContainText('Could not verify the change');
+  await button(page,'Save dates/name').click();
+  await expect(page.locator('main [role=status]')).toContainText('Verified in Saved timetables');
+  await expect(page.getByLabel('Name · Reviewed')).toHaveValue('Reviewed');
+  expect(await page.evaluate(()=>window.saves)).toEqual(['save']);
+});
+
+test('Reuse starts on the saved override and keeps the next week anchored unless manually changed',async({page})=>{
+  await openCatalogue(page);
+  await page.evaluate(async()=>{
+    const {reuseDialog}=await import('/roster-baselines.js');
+    const item={name:'Term',start:'2027-01-04',originalStart:'2027-01-04',finish:'2027-01-25',
+      id:'item',revision:0,week:'odd',weekParity:{'2027-01-11':'odd'},sources:[
+        {date:'2027-01-04',week:'odd',count:1},{date:'2027-01-25',week:'even',count:1}]};
+    const ctx={data:{},quotaInputs:{revision:1,staff:[{}]},savedBaselines:async()=>({items:[item]})};
+    await reuseDialog(ctx,'2027-01-11',()=>{},document.querySelector('main'));
+  });
+  await expect(page.getByLabel('First week')).toHaveValue('odd');
+  await page.getByLabel('Through date').fill('2027-01-18');
+  await page.getByLabel('Through date').blur();
+  const following=page.getByLabel('Week beginning 2027-01-18');
+  await expect(following).toHaveValue('odd');
+  await expect(page.getByLabel(/Mon 2027-01-18/)).toHaveValue('2027-01-04');
+  await following.selectOption('even');
+  await expect(page.getByLabel(/Mon 2027-01-18/)).toHaveValue('2027-01-25');
+});
+
+test('An interrupted reuse checks the original receipt and never adds the days twice',async({page})=>{
+  await openCatalogue(page);
+  await page.evaluate(async()=>{
+    const {reuseDialog}=await import('/roster-baselines.js');
+    const date='2027-01-04',source='2026-12-28',item={name:'Original',id:'source',revision:1,
+      week:'single',start:source,finish:source,sources:[{date:source,week:'single',count:1}]};
+    window.checks=[];
+    const ctx={
+      data:{days:{}},revision:1,quotaInputs:{revision:2,staff:[{}]},status:()=>{},
+      async save(data) { window.saves.push(data); throw Error('Response lost'); },
+      async savedBaselines(options) {
+        window.checks.push(options);
+        if (window.checks.length===1) throw Error('Read lost');
+        return {verified:options.requestId===window.saves[0].reuseBaseline.requestId};
+      },
+      async refreshRoster() { this.data.days[date]={date};return true; },
+    };
+    await reuseDialog(ctx,date,()=>{},document.querySelector('main'),item);
+  });
+  await page.getByLabel(/I checked the dates/).check();
+  await button(page,'Add timetable days').click();
+  await expect(page.getByRole('alert')).toContainText('Save unverified');
+  await expect(page.getByLabel(/I checked the dates/)).toBeDisabled();
+  await button(page,'Check save').click();
+  await expect(page.locator('dialog')).toHaveCount(0);
+  const {checks,saves}=await page.evaluate(()=>({checks:window.checks,saves:window.saves}));
+  expect(saves).toHaveLength(1);
+  expect(checks).toHaveLength(2);
+  expect(checks[0]).toEqual(checks[1]);
+  expect(checks[0]).toEqual({action:'receipt',requestId:saves[0].reuseBaseline.requestId,
+    sourceId:'source',sources:['2026-12-28'],dates:['2027-01-04']});
 });

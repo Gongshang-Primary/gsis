@@ -1,5 +1,5 @@
 import { recessClassNames, recessForms, recessFormKey, validateBaselineRecess } from './roster-rules.js';
-import { validMembership } from './roster-membership.js';
+import { membership, validMembership } from './roster-membership.js';
 import { periodTimeText } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { baselineEditor } from './roster-baseline-forms.js';
@@ -25,9 +25,11 @@ const key = name => name.trim().toLowerCase();
 export function baselineForms(model) {
   const names=new Set();
   const weeks=model.layoutMode==='single-week' ? [model.single] : [model.odd,model.even];
-  for (const week of weeks) for (const {cells} of week.blocks) for (const cell of cells)
+  for (const week of weeks) for (const {cells} of week.blocks) for (const cell of cells) {
+    if (cell[1].includes(' · ')) continue; // Wait for an explicit correction.
     for (const name of recessClassNames({className:cell[1]}))
       if (name.length<=120) names.add(name);
+  }
   return recessForms({lessons:[...names].map(className=>({className}))})
     .filter(row=>row.key.length<=60)
     .map(({name,level,suffix})=>({name,level,suffix}));
@@ -65,8 +67,12 @@ function baselineSetup(input) {
 // Server and preview use the same command. Rebuild staff on the server using
 // the latest published Deploy IDs, never a name or a quota supplied by a file.
 export function buildBaseline(input, deployStaff, policy, recess) {
-  requireThat(fields(input, ['date','week','staffIds','lessons',...setupKeys]), 'Check the timetable import.');
-  const { date, week, staffIds, lessons } = input;
+  requireThat(fields(input, ['date','week','staffIds','lessons','maxPeriod','requestId',...setupKeys]), 'Check the timetable import.');
+  const { date, week, staffIds, lessons, maxPeriod } = input;
+  // The uploaded axis describes the manager's original file only. Never
+  // replace operational period settings or invent unrecorded bell times.
+  if (maxPeriod!==undefined) requireThat(Number.isInteger(maxPeriod) && maxPeriod>=0 && maxPeriod<40,
+    'Check the last period in the timetable.');
   weekday(date);
   requireThat(['single','odd','even'].includes(week), 'Choose the timetable week.');
   requireThat(Array.isArray(staffIds) && staffIds.length && staffIds.length <= 400 &&
@@ -93,6 +99,8 @@ export function buildBaseline(input, deployStaff, policy, recess) {
       (lesson.venue === undefined || typeof lesson.venue === 'string') &&
       Array.isArray(lesson.teachers) && lesson.teachers.length === 1, 'Check the imported lesson fields.');
     const { id, subject, className, venue = '', periods, teachers } = lesson;
+    if (maxPeriod!==undefined) requireThat(Number(periods.split('-').at(-1))<=maxPeriod,
+      'A lesson ends after the last period in the timetable.');
     return { id, subject, className, ...(lesson.groupOnly ? {groupOnly:true} : {}), venue, periods, teachers:[...teachers] };
   });
   schedule(roster);
@@ -125,7 +133,7 @@ export function baselineRows(model, date, week) {
         previous.periods = previous.first + '-' + period;
         continue;
       }
-      const className = type && group && type !== group ? type + ' · ' + group : type || group;
+      const className = type && group ? type + ' · ' + group : type || group;
       previous = { id:'asc_' + i + '_' + period, source:i, first:period, periods:String(period),
         subject, className, ...(!type && group ? {groupOnly:true} : {}), venue, cell };
       rows.push(previous);
@@ -153,7 +161,21 @@ export function matchNames(names, staff, selected) {
   });
 }
 
+// A literal delimiter within either source field would silently change
+// membership on display. Require an explicit review of those rare labels.
+function ambiguousMembership(row) {
+  return row.cell?.[1]?.includes(' · ') || row.cell?.[3]?.includes(' · ');
+}
+function reviewedMembership(row) {
+  if (!ambiguousMembership(row)) return true;
+  const [label,group]=membership(row);
+  return validMembership(row) && !!label===!!row.cell[1] && !!group===!!row.cell[3];
+}
 export function baselineCommand(date, week, staffIds, rows) {
+  for (const row of rows) {
+    requireThat(reviewedMembership(row),
+      'Review the Class / TG label for '+date+' P'+row.periods+'. Keep a middle dot only between class and group.');
+  }
   requireThat(staffIds.every(id => !!id), 'Link every source teacher to Deploy.');
   const lessons = rows.map(({ id, subject, className, groupOnly, venue, periods, source }) =>
     ({ id, subject, className, ...(groupOnly && className ? {groupOnly} : {}), venue, periods, teachers:[staffIds[source]] }));
@@ -231,7 +253,7 @@ export function buildBaselines(input, deployStaff, previous = {}) {
   const { date, through, week, staffIds } = input || {};
   let commands = [input];
   if (input && Object.hasOwn(input,'days')) {
-    requireThat(fields(input,['date','through','week','staffIds','days','skipped','weekParity',...setupKeys]) && Array.isArray(input.days),
+    requireThat(fields(input,['date','through','week','staffIds','days','skipped','weekParity','maxPeriod','requestId',...setupKeys]) && Array.isArray(input.days),
       'Check the timetable range.');
     const span = baselineDates(date,through,week,12,input.weekParity);
     requireThat(span[0].week === week, 'Check the first timetable week.');
@@ -253,7 +275,7 @@ export function buildBaselines(input, deployStaff, previous = {}) {
       requireThat(fields(day,['date','week','lessons',...setupKeys]) &&
         !setupKeys.some(k=>Object.hasOwn(day,k) && Object.hasOwn(input,k)) && day.date === date && day.week === week,
         'Check the date and timetable week for ' + date + '.');
-      return { ...day, ...metadata, staffIds };
+      return { ...day, ...metadata, staffIds, maxPeriod:input.maxPeriod };
     });
     if (through > lastFriday(date,2)) {
       const total = commands.reduce((sum,day) => sum + (Array.isArray(day.lessons) ? day.lessons.length : 0),0);
@@ -272,6 +294,39 @@ export function buildBaselines(input, deployStaff, previous = {}) {
 }
 
 let readers;
+
+// Keep the receipt in this dialog only. If the response is interrupted,
+// further clicks verify the first request without writing the dates again.
+export function baselineSave(ctx,dialog) {
+  let pending;
+  return async command=>{
+    if (!pending) {
+      const requestId=crypto.randomUUID();
+      const key=command.reuseBaseline ? 'reuseBaseline' : 'importBaseline';
+      const input=command[key];
+      try {
+        await ctx.save({...command,[key]:{...input,requestId}});
+        return;
+      } catch (error) {
+        if (error.status && error.status<500 && error.status!==408) throw error;
+        pending={action:'receipt',requestId,
+          dates:(input.links || input.days || [input]).map(day=>day.date),
+          ...(input.links ? {sourceId:input.id,sources:input.links.map(row=>row.source)} : {})};
+        dialog.actions.lastElementChild.textContent='Check save';
+        // Freeze the reviewed input while the receipt is pending. Keep the
+        // dialog's Check save and Cancel controls available.
+        for (const control of dialog.actions.closest?.('form').elements || [])
+          if (!dialog.actions.contains(control)) control.disabled=true;
+      }
+    }
+    let result;
+    try { result=await ctx.savedBaselines(pending); } catch { /* Keep the same receipt. */ }
+    if (!result?.verified) throw Error('Save unverified. Check save again or refresh Saved timetables. No second request was sent.');
+    if (!await ctx.refreshRoster?.() || !pending.dates.every(date=>ctx.data?.days?.[date]))
+      throw Error('Save verified. Refresh Roster to see the dates. No second request was sent.');
+  };
+}
+
 async function loadReaders() {
   function script(file) {
     return new Promise((resolve, reject) => {
@@ -442,18 +497,20 @@ function checkLabels(host, day, names, changed, corrections) {
   const {rows,date,week}=day;
   const invalid = (value) => value.length > 120 || /[\x00-\x1F]/.test(value);
   const keys = ['subject','className','venue'];
-  const fixes = rows.filter(row => keys.some(k => invalid(row[k])));
+  const fixes = rows.filter(row => ambiguousMembership(row) || keys.some(k => invalid(row[k])));
   if (!fixes.length) return;
-  day.corrected=fixes.filter(row=>invalid(row.className));
+  day.corrected=fixes.filter(row=>ambiguousMembership(row) || invalid(row.className));
   host.append(el('h3', date + ' · Check long or invalid labels'),
     el('p', 'Blank fields are allowed. Use up to 120 characters without control characters.'));
+  if (fixes.some(ambiguousMembership)) host.append(el('p',
+    'A class or teaching group contains a middle dot. Replace the dot within that name. Keep one middle dot between the class and group.','ops-warning'));
   const body = table(host, ['Teacher', 'Periods', 'Subject', 'Class / TG', 'Venue']);
   for (const row of fixes) {
     const line = body.insertRow();
     line.append(el('td', names[row.source]), el('td', row.periods));
     for (const k of keys) {
       const cell = line.insertCell();
-      if (!invalid(row[k])) {
+      if (!invalid(row[k]) && !(k==='className' && ambiguousMembership(row))) {
         cell.textContent = row[k];
         continue;
       }
@@ -469,13 +526,15 @@ function checkLabels(host, day, names, changed, corrections) {
         corrections.set(key, row[k]);
         changed();
       };
+      if (k==='className' && ambiguousMembership(row))
+        cell.append(el('small','Class '+(row.cell[1] || 'None')+' / Group '+(row.cell[3] || 'None')));
       cell.append(input);
     }
   }
 }
 
 // Keep large previews responsive. Each selected date has its own complete grid.
-function previewLessons(host, dates, selection, names, starts) {
+function previewLessons(host, dates, selection, names, starts, maxPeriod) {
   const numberOf = (n,label) => n + ' ' + label + (n === 1 ? '' : 's');
   const count = dates.reduce((n,day) => n + day.lessons.length,0);
   const header = el('strong', [numberOf(dates.length,'day'),numberOf(names.length,'teacher'),
@@ -483,7 +542,7 @@ function previewLessons(host, dates, selection, names, starts) {
   const viewer=el('section');
   host.append(header,viewer);
   import('./roster-baselines.js').then(({showWeeks})=>
-    showWeeks(viewer,dates.map((day,i)=>({...day,week:selection[i].week})),starts)
+    showWeeks(viewer,dates.map((day,i)=>({...day,week:selection[i].week})),starts,maxPeriod,'Preview')
   ).catch(()=>{viewer.textContent='Weekly view unavailable. Review the dated lessons below.';});
   for (const [i, day] of dates.entries()) {
     const { week, rows } = selection[i];
@@ -546,7 +605,7 @@ export function importRoster(ctx, date, render) {
   include.setAttribute('role','group');
   include.setAttribute('aria-label','Weekdays to import');
   const actions = el('div',null,'toolbar');
-  const recap = el('span');
+  const recap = el('span'), coverage=el('p',null,'ops-warning');
   const corrections = new Map();
   let selection, modelForDates, namesForDates, sourceForms;
   const fixes = el('div');
@@ -556,6 +615,11 @@ export function importRoster(ctx, date, render) {
     count.textContent = n + ' of ' + total + ' selected' + (total && !n ? ' · Tick at least one weekday.' : '');
     count.classList.toggle('error', !!total && !n);
     recap.textContent = [span.textContent, count.textContent].filter(Boolean).join(' · ');
+    const slots=new Set(selection?.filter(row=>!row.skip).map(row=>row.week+weekday(row.date)));
+    const full=modelForDates?.layoutMode==='odd-even' ? 10 : 5;
+    coverage.hidden=!modelForDates || !week.value || !n || slots.size===full;
+    coverage.textContent=coverage.hidden ? '' : 'Partial timetable · '+slots.size+' of '+full+
+      ' weekday slots selected. Only selected lessons are saved. Keep the original file for the other days.';
   }
   function toggleAll(checked) {
     for (const box of include.querySelectorAll('input')) {
@@ -567,7 +631,7 @@ export function importRoster(ctx, date, render) {
     button('Select all',()=>toggleAll(true)),button('Clear all',()=>toggleAll(false)));
   validity.append(el('legend','Timetable validity'), range, span,
     el('p','Choose up to 12 weeks. Both dates count. Select all covers regular weekdays. Tick Active on each holiday you need. Untick dates in use. The timetable has no weekend lessons.', 'hint'),
-    actions, include);
+    actions, include,coverage);
   dialog.add(validity,el('p', 'Choose a Teachers Summary export up to 8 MB. The file stays on your device.', 'hint'));
   const source = dialog.field('Teachers Summary', '', 'file');
   source.accept = '.xlsx,.xls,.html,.htm';
@@ -585,7 +649,7 @@ export function importRoster(ctx, date, render) {
     // Date corrections to an invalid class label belong only to selected
     // days. A corrected group label never becomes a form.
     const extras=selection?.filter(day=>!day.skip).flatMap(day=>day.corrected || []) || [];
-    const forms=recessForms({formClasses:sourceForms,lessons:extras});
+    const forms=recessForms({formClasses:sourceForms,lessons:extras.filter(reviewedMembership)});
     setup.review(forms.filter(form=>form.key.length<=60).map(({name,level,suffix})=>({name,level,suffix})));
   }
   function dayChoice(day) {
@@ -756,7 +820,7 @@ export function importRoster(ctx, date, render) {
       clear();
       try {
         const {command, dates} = prepareImport();
-        const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names,ctx.periodStarts);
+        const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names,ctx.periodStarts,command.maxPeriod);
         if (command.skipped) preview.append(el('p','Skipped · ' + command.skipped.join(', ')));
         links.open = dates.length > 1;
         header.scrollIntoView({ block:'nearest' });
@@ -784,7 +848,7 @@ export function importRoster(ctx, date, render) {
       week.setAttribute('aria-invalid','true');
       throw Error(dialog.error.textContent || 'Check the timetable dates.');
     }
-    const command = baselineRangeCommand(selection, selectedStaff(), setup.read());
+    const command = {...baselineRangeCommand(selection, selectedStaff(), setup.read()),maxPeriod:modelForDates.maxPeriod};
     return {command, dates:buildBaselines(command,staff,ctx.data)};
 
   }
@@ -805,6 +869,8 @@ export function importRoster(ctx, date, render) {
       const [converter, validator] = await loadReaders();
       const parsed = await converter.parseFile(await file.arrayBuffer());
       if (token !== ticket || !source.isConnected) return;
+      if (parsed.maxPeriod>33 && parsed.timing?.startMinutes===420 && parsed.timing.periodMinutes===30)
+        throw Error('The file goes past midnight at 30 minutes per period from 07:00. This import supports up to P33 with these timings.');
       const fields = parsed.sourceMode === 'five-line-time' ? ' · 5 rows with Time' :
         ['legacy-four-line','xlsx-four-row'].includes(parsed.sourceMode) ? ' · 4 rows' : '';
       status.textContent = parsed.teacherCount + ' teachers · P0 to P' + parsed.maxPeriod + fields;
@@ -828,12 +894,13 @@ export function importRoster(ctx, date, render) {
     }
   };
   dialog.add(el('p','Saving can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
+  const save=baselineSave(ctx,dialog);
   dialog.submit('Save timetable', async () => {
     requireThat(ctx.revision === revision, 'Roster changed. Refresh and review the timetable again.');
     requireThat((ctx.quotaInputs?.revision ?? null) === deployRevision,
       'Deploy changed. Reload the timetable and check the staff links.');
     const {command} = prepareImport();
-    await ctx.save({ importBaseline:command, deployRevision });
+    await save({ importBaseline:command, deployRevision });
     render(command.days?.[0]?.date || command.date);
   });
   dialog.show();

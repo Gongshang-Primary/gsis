@@ -1,4 +1,4 @@
-import {plannerClassNames as classNames,membership,classLabel,validMembership} from './roster-membership.js';
+import {plannerClassNames as classNames,membership,plannerClassMap,plannerScope,validMembership} from './roster-membership.js';
 import {recessClassKeys} from './roster-rules.js';
 import {legacyClassKey,validClasses} from './stapler-classes.js';
 // v0.9.9y shared/roster-stapler.js uses schema 1. Its recovery file wraps
@@ -71,12 +71,12 @@ function validateRows(rows,staff,count) {
         original.some((id,i)=>id!==row.teachers[i]),'Check original teacher links for imported cover.');
     }
     check(!privateText.test(row.subject) && !/\(dropped — swapped w\/ /.test(row.subject),'Check private absence annotations before importing or exporting.');
-    const slots=periods(row.periods,!!row.pit);
+    const slots=periods(row.periods,!!row.pit && !row.recess);
     check(slots.every(p=>p<count),'Only P0 to P'+(count-1)+' have configured Roster timings.');
     const classes=recessClassKeys(row);
     if (row.recess) {
       const [name]=classes;
-      check(classes.length===1 && name && !recesses.has(name) && !row.mat && !row.pit && !row.suspended && !row.teachers.length &&
+      check(validMembership(row) && classes.length===1 && name && !recesses.has(name) && !row.mat && !row.suspended && !row.teachers.length &&
         row.subject==='Recess' && typeof row.defaultPeriods==='string' && row.defaultPeriods.length<=240,
         'Check the class recess card.');
       const base=periods(row.defaultPeriods,false);
@@ -122,6 +122,7 @@ export function nativePlan(options) {
   check(validClasses(customClasses) && validClasses([...customClasses,...emptyClasses],1000),
     'Native recovery requires distinct class names without commas or teaching groups. Check for aliases such as 4A and P4A.');
   checkClassNames([...customClasses,...emptyClasses]);
+  const labels=plannerClassMap(lessons,[...customClasses,...emptyClasses]);
   for (const name of [...customClasses,...emptyClasses]) {
     const id='class:'+classes.length;
     classes.push({id,name,...(customClasses.includes(name)?{adhoc:true}:{}),traditional:false,level:null,venue:''});
@@ -129,8 +130,9 @@ export function nativePlan(options) {
   }
   for (const row of lessons) {
     const {id,subject,className,venue=''}=row;
-    const members=classNames(row), tg=membership(row)[1];
-    check(validMembership(row) && validClasses(members) && classLabel(row).length<=120,
+    const members=classNames(row).map(name=>labels.get(legacyClassKey(name))), tg=membership(row)[1];
+    const resolved=[members.join(', '),tg].filter(Boolean).join(' · ');
+    check(validMembership(row) && validClasses(members) && resolved.length<=120,
       'Check class memberships. Separate class names with commas and use one class per recess.');
     for (const name of members) if (!classIds.has(name)) {
       const ref='class:'+classes.length;
@@ -138,8 +140,9 @@ export function nativePlan(options) {
       classIds.set(name,ref);
     }
     if (row.recess) {
-      const cls=classes.find(c=>c.name===className);
+      const cls=classes.find(c=>c.name===members[0]);
       const level=Number(className.trim().match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?=\D|$)/i)?.[1]);
+      const alias=cls.name===className ? {} : {v2ClassName:className};
       const now=periods(row.periods,false), base=periods(row.defaultPeriods,false);
       const startMinutes=slots[base[0]].startMinutes,endMinutes=slots[base.at(-1)].endMinutes;
       const durationMinutes=endMinutes-startMinutes;
@@ -149,14 +152,17 @@ export function nativePlan(options) {
       if (!level || ![base,now].every(span=>continuous(span.map(p=>slots[p]))) ||
           (def && (def.startMinutes!==startMinutes || def.endMinutes!==endMinutes)) ||
         slots[now.at(-1)].endMinutes-slots[now[0]].startMinutes!==durationMinutes) {
-        v2Recesses.push({id,classId:cls.id,periods:row.periods,defaultPeriods:row.defaultPeriods,venue});
+        v2Recesses.push({id,classId:cls.id,...alias,periods:row.periods,defaultPeriods:row.defaultPeriods,venue,
+          ...(row.pit ? {pit:true} : {})});
         continue;
       }
       if (!def) recessDefaults.push({level,startMinutes,endMinutes});
       Object.assign(cls,{level,traditional:true,venue});
       const source={teacherId:null,classIds:[cls.id],period:base[0],subject:'Recess',venue,group:''};
       tiles.push({...source,id:'recess:'+encodeURIComponent(cls.id),kind:'recess',source,
-        period:now[0],durationMinutes,location:'grid',baselineId:null,v2Id:id});
+        period:row.pit?null:now[0],durationMinutes,location:row.pit?'pit':'grid',baselineId:null,v2Id:id,...alias,
+        ...(row.pit || row.periods!==now.join(',') ? {v2Periods:row.periods} : {}),
+        ...(row.defaultPeriods!==base.join(',') ? {v2DefaultPeriods:row.defaultPeriods} : {})});
       continue;
     }
     if (row.mat) {
@@ -170,11 +176,12 @@ export function nativePlan(options) {
         continue;
       }
       mats.push({id,target:row.mat,targetId:row.mat==='teacher' ? ids.get(row.teachers[0]) : classIds.get(members[0]),
+        ...(row.mat==='class' && resolved!==className ? {v2ClassName:className} : {}),
         fromPeriod:range[0],toPeriod:range.at(-1),reason:subject,v2Periods:row.periods,...(venue ? {v2Venue:venue} : {})});
       continue;
     }
     const group={id,periods:row.periods,pit:!!row.pit,suspended:!!row.suspended,cards:[],
-      ...(row.groupOnly ? {groupOnly:true,className} : classLabel(row)!==className ? {className} : {})};
+      ...(row.groupOnly ? {groupOnly:true,className} : resolved!==className ? {className} : {})};
     const unplaced=group.pit || group.suspended;
     const cardPeriods=periods(row.periods);
     for (const [i,t] of row.teachers.entries()) for (const period of cardPeriods.length ? cardPeriods : [null]) {
@@ -229,7 +236,7 @@ function grouped(index,rows) {
     check(group.cards.length===people.length*slots.length,message);
     check(group.groupOnly===first.groupOnly,message);
     if (group.className!==undefined)
-      check(validMembership(group) && classLabel(group)===first.className,message);
+      check(validMembership(group) && plannerScope({className:group.className,groupOnly:group.groupOnly})===plannerScope(first),message);
     result.push({id:group.id,subject:first.subject,className:group.className ?? first.className,venue:first.venue,
       ...(first.groupOnly ? {groupOnly:true} : {}),
       ...(original.some((id,i)=>id!==people[i]) ? {coverFor:original} : {}),
@@ -240,22 +247,56 @@ function grouped(index,rows) {
   return result;
 }
 
+function recessClass(row,classes,id) {
+  const canonical=classes.get(id);
+  check(canonical,'Check the recess class.');
+  if (row.v2ClassName===undefined) return canonical;
+  const name=label(row.v2ClassName);
+  check(validMembership({className:name,recess:true}) && legacyClassKey(name)===legacyClassKey(canonical),
+    'Check the original recess class name.');
+  return name;
+}
+
+// Legacy parks the entire marker with a null period. Its immutable source
+// gives the last known block when no V2 period history is available.
+// Reset uses the level default, independently of the current placement.
 function restoreRecess(t,plan,classes,index) {
-  check(t.teacherId===null && t.classIds.length===1 && classes.get(t.classIds[0]),'Check the recess class.');
-  const duration=t.durationMinutes ?? plan.periods[t.period].endMinutes-plan.periods[t.period].startMinutes;
-  function span(start) {
-    const slots=plan.periods;
-    check(Number.isInteger(start) && slots[start] && Number.isInteger(duration) && duration>0,'Check the recess start and duration.');
-    const end=slots[start].startMinutes+duration;
+  check(t.teacherId===null && t.classIds.length===1,'Check the recess class.');
+  const [id]=t.classIds, className=recessClass(t,classes,id), pit=t.location==='pit';
+  const {periods:slots}=plan, cls=plan.classes.find(c=>c.id===id);
+  const def=plan.recessDefaults?.find(r=>r.level===cls.level);
+  const base=def ? slots.findIndex(p=>p.startMinutes===def.startMinutes) : t.period;
+  const duration=t.durationMinutes ?? (!pit ? slots[t.period].endMinutes-slots[t.period].startMinutes : null);
+  // Only the old, placed marker format lacks a level and source card.
+  if (pit || cls.traditional || def) {
+    const source=t.source, venue=cls.venue || '';
+    check(def && cls.traditional && base>=0 &&
+      t.durationMinutes===def.endMinutes-def.startMinutes && t.id==='recess:'+encodeURIComponent(id) &&
+      t.baselineId===null && t.subject==='Recess' && t.venue===venue && t.group==='' &&
+      source?.period===base && source.teacherId===null && Array.isArray(source.classIds) &&
+      source.classIds.length===1 && source.classIds[0]===id && source.subject==='Recess' &&
+      source.venue===venue && source.group==='','Check the original recess class, source period and duration.');
+  }
+  function span(start,length) {
+    check(Number.isInteger(start) && slots[start] && Number.isInteger(length) && length>0,'Check the recess start and duration.');
+    const end=slots[start].startMinutes+length;
     const range=slots.slice(start).filter(p=>p.startMinutes<end);
     check(continuous(range) && range.at(-1)?.endMinutes===end,'The recess duration does not match the period times.');
     return range.map(p=>p.period);
   }
-  const current=span(t.period), original=span(t.source?.period ?? t.period);
-  check(current.length===original.length,'Check the recess default period count.');
-  return {id:code(t.v2Id)?t.v2Id:'recess_'+index,recess:true,className:classes.get(t.classIds[0]),
-    subject:'Recess',venue:label(t.venue ?? ''),teachers:[],periods:current.join(','),
-    defaultPeriods:original.join(','),suspended:false};
+  function notation(value) {
+    if (value===undefined) return [];
+    check(typeof value==='string' && value.length<=240,'Check the saved recess periods.');
+    return periods(value,false);
+  }
+  const saved=notation(t.v2Periods), savedBase=notation(t.v2DefaultPeriods);
+  const current=span(pit ? saved[0] ?? base : t.period,duration);
+  const original=span(t.source?.period ?? base,duration);
+  check(current.length===original.length && (!pit || !saved.length || saved.join()===current.join()) &&
+    (!savedBase.length || savedBase.join()===original.join()),'Check the saved recess block and default periods.');
+  return {id:code(t.v2Id)?t.v2Id:'recess_'+index,recess:true,className,subject:'Recess',
+    venue:label(t.venue ?? ''),teachers:[],periods:saved.join()===current.join()?t.v2Periods:current.join(','),
+    defaultPeriods:t.v2DefaultPeriods ?? original.join(','),suspended:false,...(pit ? {pit:true} : {})};
 }
 
 // A V2 offline file may contain several dates, names, balances and reports.
@@ -421,7 +462,15 @@ export function restorePlan(payload,options) {
   const extras=new Set();
   const {tiles,relief,absent,parked}=nativeRelief(plan,teachers);
   const recess=[];
-  let unplaced=0, groups=0, multiple=0;
+  if (tiles.some(t=>t.kind==='recess')) {
+    const defaults=plan.recessDefaults ?? [];
+    check(Array.isArray(defaults) && defaults.length<=6 &&
+      defaults.every(d=>Number.isInteger(d?.level) && d.level>=1 && d.level<=6 &&
+        Number.isInteger(d.startMinutes) && Number.isInteger(d.endMinutes) && d.startMinutes<d.endMinutes) &&
+      new Set(defaults.map(d=>d.level)).size===defaults.length &&
+      JSON.stringify(defaults)===JSON.stringify(plan.baseline.recessDefaults ?? []),'Check the baseline recess defaults.');
+  }
+  let groups=0, multiple=0;
   for (const t of tiles) {
     check(['pit','grid'].includes(t.location) && (t.location==='pit' ? t.period===null :
       Number.isInteger(t.period) && !!plan.periods[t.period]),'Check the native card period and location.');
@@ -434,8 +483,7 @@ export function restorePlan(payload,options) {
       Array.isArray(plan.v2Groups) && !separateCards,
       'Recover linked cover with the original V2 lesson index. Separate cards would lose the original period.');
     if (t.kind==='recess') {
-      if (t.location==='pit') unplaced++;
-      else recess.push(restoreRecess(t,plan,classes,recess.length));
+      recess.push(restoreRecess(t,plan,classes,recess.length));
       continue;
     }
     check(t.kind==='lesson' && teachers.has(t.teacherId) && t.source && typeof t.group==='string','Invalid teacher or lesson card.');
@@ -457,7 +505,6 @@ export function restorePlan(payload,options) {
   }
   if (extras.size) warnings.push('Additional card fields will not transfer: '+[...extras].slice(0,8).join(', ')+'.');
   if (recess.length) warnings.push('Class recess cards restored: '+recess.length+'. Check times and defaults.');
-  if (unplaced) warnings.push('Unplaced recess cards stay in the source file: '+unplaced+'.');
   if (parked.size) warnings.push('Removed cover remains in Card Pit. The original lesson stays on the timetable.');
   if (absent.size) warnings.push('Absence records and reasons stay in the source file. Review the original lessons.');
 
@@ -491,20 +538,24 @@ export function restorePlan(payload,options) {
     check((teacher ? teachers : classes).has(targetId) && (teacher || target==='class') &&
       Number.isInteger(fromPeriod) && Number.isInteger(toPeriod) && fromPeriod>=0 && fromPeriod<=toPeriod &&
       toPeriod<plan.periods.length && label(reason,240).trim(),'Check the suspension marker, target and reason.');
+    const className=teacher ? '' : classes.get(targetId);
+    if (mat.v2ClassName!==undefined)
+      check(!teacher && validMembership({className:mat.v2ClassName,mat:'class'}) &&
+        legacyClassKey(mat.v2ClassName)===legacyClassKey(className),'Check the suspension marker name.');
     const span=fromPeriod===toPeriod ? String(fromPeriod) : fromPeriod+'-'+toPeriod;
     const same=typeof mat.v2Periods==='string' && mat.v2Periods.length<=240 && periods(mat.v2Periods).join()===periods(span).join();
     lessons.push({id:code(mat.id) ? mat.id : 'marker_'+lessons.length,mat:target,subject:reason,
       periods:same ? mat.v2Periods : span,
-      teachers:teacher?[teachers.get(targetId)]:[],className:teacher?'':classes.get(targetId),
+      teachers:teacher?[teachers.get(targetId)]:[],className:mat.v2ClassName ?? className,
       venue:label(mat.v2Venue ?? ''),suspended:true});
   }
   for (const marker of v2Mats) {
     const teacher=marker?.target==='teacher';
     check(marker && validMembership(marker) && Array.isArray(marker.classIds) && marker.classIds.length<=1000 &&
-      marker.classIds.every(id=>classes.has(id)) && typeof marker.group==='string' &&
+      new Set(marker.classIds).size===marker.classIds.length && marker.classIds.every(id=>classes.has(id)) && typeof marker.group==='string' &&
       (teacher ? teachers.has(marker.teacherId) && !marker.className :
         marker.target==='class' && marker.teacherId===null && marker.classIds.length) &&
-      classLabel(marker)===[marker.classIds.map(id=>classes.get(id)).join(', '),marker.group].filter(Boolean).join(' · ') &&
+      plannerScope({className:marker.className})===plannerScope({className:[marker.classIds.map(id=>classes.get(id)).join(', '),marker.group].filter(Boolean).join(' · ')}) &&
       label(marker.reason,240).trim(),'Check the V2 suspension marker, target and reason.');
     lessons.push({id:marker.id,mat:marker.target,subject:marker.reason,periods:marker.periods,
       teachers:teacher?[teachers.get(marker.teacherId)]:[],className:marker.className,
@@ -514,9 +565,9 @@ export function restorePlan(payload,options) {
   if (plan.v2Recesses!==undefined) {
     check(Array.isArray(plan.v2Recesses) && plan.v2Recesses.length<=1000,'Check the V2 recess list.');
     for (const r of plan.v2Recesses) {
-      check(classes.has(r?.classId),'Unknown V2 recess class.');
-      recess.push({id:r.id,recess:true,periods:r.periods,defaultPeriods:r.defaultPeriods,
-        className:classes.get(r.classId),subject:'Recess',venue:label(r.venue),teachers:[],suspended:false});
+      check(classes.has(r?.classId) && (r.pit===undefined || typeof r.pit==='boolean'),'Check the V2 recess class and placement.');
+      recess.push({id:r.id,recess:true,periods:r.periods,defaultPeriods:r.defaultPeriods,...(r.pit ? {pit:true} : {}),
+        className:recessClass(r,classes,r.classId),subject:'Recess',venue:label(r.venue),teachers:[],suspended:false});
     }
     warnings.push('Individual recess settings restored in V2 only: '+plan.v2Recesses.length+'.');
   }
@@ -533,14 +584,14 @@ export function restorePlan(payload,options) {
   }
   check(lessons.length || (!plan.tiles.length && (classes.size || options.ends || staff.some(p=>p.guest))),
     'There are no teacher lessons to restore. The current draft is unchanged.');
-  const usedClasses=new Set(lessons.flatMap(classNames));
+  const usedClasses=new Set(lessons.flatMap(classNames).map(legacyClassKey));
   // A formerly empty row must stay in the catalogue after its last lesson is removed.
   const kept=plan.v2ClassRows ?? [];
   const regular=new Set(plan.classes.filter(c=>!c.adhoc).map(c=>c.id));
   check(Array.isArray(kept) && kept.length<=regular.size && new Set(kept).size===kept.length &&
     kept.every(id=>regular.has(id)),'Check the saved class rows.');
   const saved=new Set(kept);
-  const emptyClasses=plan.classes.filter(c=>!c.adhoc && (saved.has(c.id) || !usedClasses.has(c.name))).map(c=>c.name);
+  const emptyClasses=plan.classes.filter(c=>!c.adhoc && (saved.has(c.id) || !usedClasses.has(legacyClassKey(c.name)))).map(c=>c.name);
   return {lessons,warnings,...(used.size<staff.length ? {represented:[...used]} : {}),...(relief.length ? {relief,absent} : {}),
     ...(customClasses.length ? {customClasses} : {}),...(emptyClasses.length ? {emptyClasses} : {})};
 }

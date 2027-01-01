@@ -422,3 +422,33 @@ test('Both weeks supply form classes even for one imported day. Group labels and
   assert.deepEqual(one.baselineRecess[4],[5,6]);
   for(const k of ['formClasses','baselineRecess']) assert.equal(Object.hasOwn(buildBaseline(command(),deploy),k),false);
 });
+
+test('An explicit group equal to its class survives the original aSc reader and adjacent lesson import',()=>{
+  const raw=single();
+  const {cells}=raw.single.blocks[0];
+  cells[0]=['Math','4A','Hall',''];
+  cells[1]=['Math','4A','Hall','4A'];
+  cells[2]=['Math','4A','Hall','4A'];
+  cells[3]=['Art','4A;4B','Lab','Blue'];
+  const rows=baselineRows(resolve(raw),date,'single');
+  const day=buildBaseline(baselineCommand(date,'single',staffIds,rows),deploy);
+  assert.deepEqual(day.lessons.filter(l=>l.teachers[0]==='teacher1').map(l=>[l.className,l.periods]),
+    [['4A','0'],['4A · 4A','1-2'],['4A;4B · Blue','3']]);
+});
+
+test('A literal source delimiter needs a reviewed correction before creating class or group membership',async()=>{
+  const {baselineForms}=await import('../public/roster-import.js');
+  for (const [label,group,corrected] of [['5A · North','','5A North'],['','Blue · Red','Blue Red'],
+    ['5A · North','Blue','5A North · Blue'],['5A','Blue · Red','5A · Blue Red']]) {
+    const raw=single();
+    raw.single.blocks[0].cells[0]=['Art',label,'Hall',group];
+    const model=resolve(raw);
+    if (label==='5A · North') assert.equal(baselineForms(model).some(form=>form.name==='5A'),false);
+    const rows=baselineRows(model,date,'single');
+    assert.throws(()=>baselineCommand(date,'single',staffIds,rows),/Review the Class/);
+    rows[0].className=corrected;
+    const lesson=buildBaseline(baselineCommand(date,'single',staffIds,rows),deploy).lessons[0];
+    assert.equal(lesson.className,corrected);
+    assert.equal(!!lesson.groupOnly,!label);
+  }
+});

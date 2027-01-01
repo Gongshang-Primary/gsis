@@ -30,7 +30,10 @@ function sourceDay(date,week,source) {
 // Called only after importBaseline validated all source lessons and Deploy IDs.
 export function rememberBaseline(sql,user,input,days) {
   authorise(sql,user);
-  const id = crypto.randomUUID();
+  const id = input.requestId===undefined ? crypto.randomUUID() : input.requestId;
+  check(uuid(id),'Review the timetable import request.');
+  check(![...sql.exec('SELECT 1 FROM roster_baselines WHERE id=?',id)].length,
+    'This import request has already been saved. Refresh and review the timetable.',409);
   const source = input.days || [input];
   const index = source.map(({date,week})=>({date,week,count:days[date].lessons.length}));
   const name = 'Timetable · ' + input.date;
@@ -38,9 +41,17 @@ export function rememberBaseline(sql,user,input,days) {
     input.through||input.date,input.week,JSON.stringify(index),user.email,Date.now());
   record(sql,user,{id,name,start:input.date,finish:input.through||input.date,
     teachers:input.staffIds.length,revision:0,pruned:false});
-  const names=new Map((days[input.date]?.staff || days[source[0].date]?.staff || []).map(p=>[p.id,p.name]));
-  const text = JSON.stringify({staffIds:input.staffIds,names:input.staffIds.map(id=>names.get(id)),
-    weekParity:input.weekParity,
+  // The range may begin on a skipped, occupied date. Only an included
+  // source day is evidence for the reviewed Deploy names.
+  const firstDate=source[0].date, staff=days[firstDate].staff;
+  // Historical recovery can contain lessons and IDs only. Keep those
+  // records unnamed instead of borrowing another day's staff.
+  const names=staff && new Map(staff.map(p=>[p.id,p.name]));
+  if (names) check(names.size===staff.length && input.staffIds.every(id=>names.get(id)),
+    'Check the teacher names in the imported timetable.');
+  const text = JSON.stringify({staffIds:input.staffIds,names:names && input.staffIds.map(id=>names.get(id)),
+    nameDate:names && firstDate!==input.date ? firstDate : undefined,
+    weekParity:input.weekParity,maxPeriod:input.maxPeriod,
     days:source.map(({date,week})=>sourceDay(date,week,days[date]))});
   let seq=0;
   for (let from=0;from<text.length;) {
@@ -69,15 +80,26 @@ function legacyCount(sql,id) {
   const ids=/^\{"staffIds":(\[[^\]]*\])/.exec(part?.content);
   return ids ? JSON.parse(ids[1]).length : pattern(sql,id).staffIds.length;
 }
+// A week can be completely skipped even though it has a reviewed override.
+// Read the small header before the lessons, never all the saved terms.
 function metadata(sql,id) {
   const rows=[...sql.exec(`SELECT b.id,b.week,b.sources,b.start AS originalStart,
+      substr(p.content,1,instr(p.content,',"days":[')-1) AS header,
       coalesce(v.name,b.name) AS name,coalesce(v.start,b.start) AS start,coalesce(v.finish,b.finish) AS finish,
       coalesce(v.revision,0) AS revision,v.teachers,v.pruned
-    FROM roster_baselines b LEFT JOIN roster_baseline_versions v
+    FROM roster_baselines b
+    LEFT JOIN roster_baseline_parts p ON p.id=b.id AND p.seq=0
+    LEFT JOIN roster_baseline_versions v
       ON b.id=v.id AND v.revision=(SELECT max(revision) FROM roster_baseline_versions WHERE id=b.id)
     ${id?'WHERE b.id=?':''} ORDER BY b.saved DESC,b.rowid DESC`,...(id?[id]:[]))];
-  return rows.map(row=>({...row,sources:JSON.parse(row.sources),pruned:!!row.pruned,
-    teachers:row.teachers ?? legacyCount(sql,row.id)}));
+  return rows.map(({header,...row})=>{
+    const sources=JSON.parse(row.sources);
+    const {weekParity,nameDate}=header ? JSON.parse(header+'}') : header==='' ? pattern(sql,row.id) : {};
+    const first=sources[0]?.date;
+    return {...row,sources,pruned:!!row.pruned,
+      ...(first && first!==row.originalStart && first!==nameDate ? {reviewNames:true} : {}),
+      ...(weekParity ? {weekParity} : {}),teachers:row.teachers ?? legacyCount(sql,row.id)};
+  });
 }
 function reviewed(sql,id,revision) {
   check(uuid(id) && Number.isSafeInteger(revision) && revision>=0,'Review the saved timetable first.');
@@ -91,15 +113,31 @@ const validDate = value => typeof value==='string' && /^20\d\d-\d\d-\d\d$/.test(
 export function listBaselines(sql,user,body) {
   authorise(sql,user);
   const {action,id,revision}=body;
+  if (action==='receipt') {
+    const {requestId,dates,sourceId}=body;
+    check(uuid(requestId) && Array.isArray(dates) && dates.length && dates.length<=60 &&
+      dates.every(validDate),'Check the timetable save receipt.');
+    // These immutable keys are written once within the same transaction as
+    // the new days. A check never repeats an import or a booking change.
+    if (sourceId!==undefined) {
+      check(uuid(sourceId),'Check the saved source.');
+      const links=[...sql.exec('SELECT date,id,source FROM roster_baseline_reuse WHERE batch=? ORDER BY date',requestId)];
+      return {verified:links.length===dates.length && links.every((link,i)=>
+        link.id===sourceId && link.date===dates[i] && link.source===body.sources?.[i])};
+    }
+    const [saved]=sql.exec('SELECT sources FROM roster_baselines WHERE id=? AND actor=?',requestId,user.email);
+    const sources=saved ? JSON.parse(saved.sources) : [];
+    return {verified:sources.length===dates.length && sources.every((row,i)=>row.date===dates[i])};
+  }
   if (action==='list') return {items:metadata(sql).filter(r=>body.showPruned===true || !r.pruned)};
   check(['save','prune','restore','export'].includes(action),'Choose saved timetables.');
   const item=reviewed(sql,id,revision);
   if (action==='export') {
-    const {staffIds,days,weekParity,names}=pattern(sql,id);
+    const {staffIds,days,weekParity,names,maxPeriod}=pattern(sql,id);
     // Original imports predate stored display names. Match only by stable ID.
     const fallback=names ? [] : quotaInputs(rosterPublication(sql).plan).staff;
     const staff=staffIds.map((id,i)=>({id,name:names?.[i] || fallback.find(p=>p.id===id)?.name || id}));
-    return {item,staffIds,staff,days,weekParity};
+    return {item,staffIds,staff,days,weekParity,...(maxPeriod!==undefined ? {maxPeriod} : {})};
   }
   check(item.pruned===(action==='restore'),'Check whether this timetable is pruned.',409);
   if (action==='save') {
@@ -118,9 +156,13 @@ export function reuseBaseline(sql,previous,user,command) {
   authorise(sql,user);
   const input = command.reuseBaseline;
   check(Object.keys(command).length===2 && Object.hasOwn(command,'deployRevision') &&
-    uuid(input?.id) && Object.keys(input).every(k=>['id','date','through','week','links','weekParity','sourceRevision'].includes(k)) &&
+    uuid(input?.id) && Object.keys(input).every(k=>['id','date','through','week','links','weekParity','sourceRevision','requestId'].includes(k)) &&
     Array.isArray(input.links) && input.links.length>0 && input.links.length<=10,
     'Review the timetable and its dates.');
+  const batch=input.requestId===undefined ? crypto.randomUUID() : input.requestId;
+  check(uuid(batch),'Review the timetable reuse request.');
+  check(![...sql.exec('SELECT 1 FROM roster_baseline_reuse WHERE batch=?',batch)].length,
+    'This reuse request has already been saved. Refresh and review the timetable.',409);
   const item=reviewed(sql,input.id,input.sourceRevision===undefined ? 0 : input.sourceRevision);
   check(!item.pruned,'Restore this saved timetable before reusing it.',409);
   const {staffIds,days}=pattern(sql,input.id);
@@ -142,7 +184,6 @@ export function reuseBaseline(sql,previous,user,command) {
   const result=importBaseline(sql,previous,user,{importBaseline:importInput,deployRevision:command.deployRevision});
   // The immutable source survives edits and pruning. Link only the dates
   // actually created within this save transaction, never a skipped day.
-  const batch=crypto.randomUUID();
   for (const {date,source} of input.links)
     sql.exec('INSERT INTO roster_baseline_reuse VALUES(?,?,?,?)',date,item.id,source,batch);
   return result;
@@ -174,10 +215,10 @@ function reusedWeeks(sql,date) {
   }
   const remap=new Map(links.map(link=>[link.date,link.source]));
   return {sources,load:()=>{
-    const {staffIds,days}=pattern(sql,anchor.id);
+    const {staffIds,days,maxPeriod}=pattern(sql,anchor.id);
     // Reuse linked current Deploy staff. The caller resolves display names
     // by stable ID on the target date, not the older saved teacher labels.
-    return {staffIds,days:sources.map(({date,week})=>{
+    return {staffIds,...(maxPeriod!==undefined ? {maxPeriod} : {}),days:sources.map(({date,week})=>{
       const day=days.find(d=>d.date===(remap.get(date) || date));
       check(day,'Original timetable day is missing.',409);
       return sourceDay(date,week,day);

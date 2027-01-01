@@ -1,31 +1,57 @@
-// A retry after an interrupted response must reuse the original operation.
-// Never put report content, names or credentials in browser storage.
+import {reportPayload} from './roster-report-size.js';
+
+// Store only opaque references. Keep a single UUID in the original format so
+// a pending report survives a release while this tab stays open.
 const receiptKey = 'gsis.roster.unconfirmed';
-export function pendingReceipt() {
-  try { return sessionStorage.getItem(receiptKey); } catch { return null; }
+let fallback, session=0;
+if (typeof window!=='undefined') window.addEventListener('gsis-session-ended',()=>{session++;});
+export function pendingReceipts() {
+  if (fallback) return [...fallback];
+  try {
+    const value=sessionStorage.getItem(receiptKey);
+    if (!value) return [];
+    const refs=value.startsWith('[') ? JSON.parse(value) : [value];
+    return refs.filter(id=>typeof id==='string' && /^[0-9a-f-]{36}$/i.test(id));
+  } catch { return []; }
+}
+export function pendingReceipt() { return pendingReceipts().at(-1) || null; }
+function store(refs) {
+  try {
+    if (!refs.length) sessionStorage.removeItem(receiptKey);
+    else sessionStorage.setItem(receiptKey,refs.length===1 ? refs[0] : JSON.stringify(refs));
+    fallback=undefined;
+  } catch { fallback=refs; }
 }
 export function clearReceipt(id) {
-  try { if (id && pendingReceipt() === id) sessionStorage.removeItem(receiptKey); } catch {}
+  store(pendingReceipts().filter(ref=>ref!==id));
 }
 function rememberReceipt(id) {
-  // One opaque operation reference for a connection lost during a save.
-  // The server always checks the account. This is never a replay token.
-  try { sessionStorage.setItem(receiptKey,id); } catch {}
+  store([...pendingReceipts().filter(ref=>ref!==id),id]);
 }
+export const uncertainReport = e=>!e.status || e.status>=500 || [401,408,429].includes(e.status);
 export function reporter(ctx, api) {
   const pending = new Map();
+  const {email,role}=ctx.user, epoch=session;
+  const current=()=>epoch===session && ctx.user.email===email && ctx.user.role===role;
+  function checkAccount() {
+    if (!current()) throw Object.assign(Error('Account changed. Refresh Roster.'),{status:403});
+  }
   let latest = ctx.revision;
   return async (absenceEntry) => {
+    checkAccount();
     const signature = JSON.stringify(absenceEntry);
     let request = pending.get(signature);
     if (!request) {
       const rows = new Map((ctx.data.absenceCalendar || []).map(row=>[row.id,row]));
-      request = {
-        requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: ctx.user.email,
-        expectedRole: ctx.user.role,
+      request = structuredClone({
+        requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: email,
+        expectedRole: role,
         absenceEntry, before: absenceEntry.ids
           ? absenceEntry.ids.map(id => rows.get(id)) : rows.get(absenceEntry.id),
-      };
+      });
+      if (reportPayload(request)===null) throw Object.assign(
+        Error('Report too large. Select fewer dates or teachers, or shorten the instructions. Nothing was sent.'),
+        {status:413});
       pending.set(signature, request);
     }
     try {
@@ -35,10 +61,16 @@ export function reporter(ctx, api) {
         result = await api('report',request);
       } catch (e) {
         if (e.status || !navigator.onLine) throw e;
+        checkAccount();
         result = await api('report',request);
       }
+      checkAccount();
+      if (!Number.isSafeInteger(result?.applied) || result.applied<=request.revision ||
+          !Number.isSafeInteger(result.revision) || result.revision<result.applied || !Array.isArray(result.rows))
+        throw Error('The report receipt could not be verified.');
       pending.delete(signature);
       clearReceipt(request.requestId);
+      ctx.lastReportReceipt={email,role,applied:result.applied};
       if (result.revision >= Math.max(latest,ctx.revision)) {
         latest = result.revision;
         ctx.data.absenceCalendar = result.rows;
@@ -48,12 +80,14 @@ export function reporter(ctx, api) {
       }
       if (result.warning) ctx.rosterWarning=result.warning;
       ctx.status('Saved · receipt ' + result.applied);
+      return result.applied;
     } catch (e) {
-      if (e.status && e.status < 500) {
+      if (!current()) throw e;
+      if (!uncertainReport(e)) {
         pending.delete(signature);
         clearReceipt(request.requestId);
       }
-      ctx.status(e.status ? e.message : 'Delivery uncertain. Retry the same report to check its receipt.');
+      ctx.status(uncertainReport(e) ? 'Delivery uncertain. Retry the same report to check its receipt.' : e.message);
       throw e;
     }
   };

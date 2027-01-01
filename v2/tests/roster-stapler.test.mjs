@@ -890,7 +890,7 @@ test('Recess plans round trip through revisions and copies without allocating te
   const mat={...start.lessons[0],id:'mat',mat:'class',teachers:[],suspended:true,subject:'Private reason'};
   const save=rows=>f.call(officer,'save',{...command(start),lessons:rows});
   for (const patch of [{periods:'3,17'},{defaultPeriods:'4,17'},{defaultPeriods:'3'},{className:''},
-    {teachers:pit.teachers},{subject:'Math'},{suspended:true},{pit:true},{periods:'2,3'},{defaultPeriods:'3,5'},{periods:'4,6'}])
+    {teachers:pit.teachers},{subject:'Math'},{suspended:true},{pit:true,periods:''},{pit:true,suspended:true},{periods:'2,3'},{defaultPeriods:'3,5'},{periods:'4,6'}])
     assert.throws(()=>save([...start.lessons,{...recess,...patch}]),{status:400});
   const grouped={...start.lessons[0],className:'4A · Group 1',periods:'3'};
   for (const cards of [[recess,grouped],[grouped,recess]]) assert.throws(()=>save(cards),/Recess overlaps/);
@@ -898,6 +898,10 @@ test('Recess plans round trip through revisions and copies without allocating te
   assert.throws(()=>save([recess,{...recess,id:'repeat',periods:'6,7'}]),{status:400});
   for (const card of [start.lessons[0],pit,mat])
     assert.throws(()=>save([{...card,periods:'16-17'}]),{status:400});
+  assert.throws(()=>save([recess,{...recess,id:'parkedDuplicate',pit:true}]),{status:400});
+  const parked={...recess,pit:true};
+  const review=f.call(officer,'validate',{...command(start),lessons:[grouped,parked]});
+  assert.deepEqual(review.preview[1],parked);
   const draft=save([recess]);
   assert.throws(()=>f.call(officer,'confirm',command(draft,start.token)),/at least one lesson/);
   const saved=f.call(officer,'save',{...command(draft,start.token),lessons:[...start.lessons,recess,pit,mat]});
@@ -1481,7 +1485,125 @@ test('Deleting the only lesson and both recess markers preserves the dated form 
   const draft=acquire();
   assert.equal(draft.lessons.filter(r=>r.recess).length,2);
   const saved=call(officer,'save',{...command(draft),lessons:[]});
-  assert.deepEqual(saved.emptyClasses,['4A','4B']);
+  assert.equal(draft.lessons.find(row=>!row.recess).className,'4A');
+  assert.deepEqual(saved.emptyClasses,['Pri 4A','4B']);
   assert.equal(saved.lessons.length,0);
+  assert.equal(readRoster(sql).days[date].lessons.length,1);
+});
+
+test('A retimed plan compares exact starts and ends against the original school snapshot',async t=>{
+  const {originalSlots,alignIntervals,cardStatus}=await import('../public/stapler-comparison.js');
+  const {clock,minute}=await import('../public/stapler-times.js');
+  const f=fixture(t), initial=f.acquire();
+  const {starts}=initial.initialTiming;
+  assert.equal(starts.length,17);
+  const shifted=starts.map(s=>clock(minute(s)+5));
+  const late=f.call(officer,'configure',{...command(initial),starts:shifted});
+  assert.deepEqual(late.initialTiming,initial.initialTiming);
+  assert.deepEqual(f.call(officer).initialTiming,initial.initialTiming);
+  assert.deepEqual(late.lessons,initial.lessons);
+  const names=new Map(late.staff.map(x=>[x.id,x.name]));
+  const times=alignIntervals(late.initialTiming,late);
+  const original=originalSlots(late.startLessons,late.lessons,names,times);
+  assert.equal(original.count,2);
+  assert.equal(original.unmatched.length,2);
+  assert.ok(original.unmatched[0].includes(starts[1]));
+  assert.equal(original.teacher.size,0);
+  assert.equal(cardStatus(late.startLessons,times)(late.lessons[0],1),'Edited');
+  assert.match(late.blocked,/times/);
+});
+
+test('Renumbering unchanged intervals does not invent a change. A shorter lesson does.',async()=>{
+  const {originalSlots,alignIntervals,cardStatus}=await import('../public/stapler-comparison.js');
+  const before={starts:['08:00'],ends:['08:30']};
+  const after={starts:['07:15','08:00'],ends:['07:45','08:30']};
+  const row={id:'card',teachers:['a'],subject:'Art',className:'1A',periods:'0'};
+  const next={...row,periods:'1'};
+  for (const [end,changed] of [['08:30',false],['08:25',true]]) {
+    const clock=alignIntervals(before,{...after,ends:['07:45',end]});
+    assert.equal(cardStatus([row],clock)(next,1),changed?'Edited':'Original');
+    assert.equal(originalSlots([row],[next],new Map(),clock).count,Number(changed));
+  }
+});
+
+test('older school timing outside the planning day leaves review accessible with a specific warning',async()=>{
+  const {usesSchoolDay,schoolTimingIssue}=await import('../public/stapler-timing-editor.js');
+  const {defaultPeriodStarts}=await import('../server/wa-roster.mjs');
+  const school={periodStarts:defaultPeriodStarts};
+  assert.equal(usesSchoolDay({starts:defaultPeriodStarts},school),true);
+  assert.equal(schoolTimingIssue(school),'');
+  for (const starts of [{...defaultPeriodStarts,16:'23:45'},
+      Array.from({length:17},(_,n)=>'06:'+String(2*n).padStart(2,'0'))]) {
+    const ctx={periodStarts:starts};
+    assert.equal(usesSchoolDay({starts},ctx),false);
+    assert.match(schoolTimingIssue(ctx),/^Check Roster school times/);
+  }
+});
+
+test('the version review explains parked periods, changed reset targets and links without exposing keys',async()=>{
+  const {comparisonLabels}=await import('../public/stapler-comparison.js');
+  const names=new Map([['private_1','One'],['private_2','Two'],['private_3','One']]);
+  const card={id:'private_M',pit:true,periods:'2',subject:'Music',venue:'Hall',className:'4A',teachers:['private_1']};
+  const revised={...card,periods:'3'};
+  const recess={...card,id:'break',teachers:[],recess:true,pit:false,subject:'Recess',defaultPeriods:'4'};
+  const reset={...recess,defaultPeriods:'5'};
+  const cover={...card,id:'relief',pit:false,teachers:['private_2'],
+    coverFor:['private_1'],coverRefs:[{period:2,displaced:card.id}]};
+  const next={...cover,coverRefs:[{period:2,original:card.id}]};
+  const show=comparisonLabels([card,recess,cover],[revised,reset,next],names);
+  const outputs=[show([card,revised]),show([recess,reset]),show([cover,next]),show([card,{...card,teachers:['private_3']}])];
+  assert.match(outputs[0][0],/Card Pit.*From P2/);
+  assert.match(outputs[0][1],/From P3/);
+  assert.match(outputs[1][0],/Reset to P4/);
+  assert.match(outputs[1][1],/Reset to P5/);
+  assert.match(outputs[2][0],/Two P2 displaces 4A · Music/);
+  assert.match(outputs[2][1],/Two P2 covers 4A · Music/);
+  assert.match(outputs[3][1],/Teacher identity changed/);
+  assert.doesNotMatch(JSON.stringify(outputs),/private_/);
+});
+
+test('Parked recess retains a reset block in saved plans and copies without cancelling fixed or following supervision',t=>{
+  const f=fixture(t), day=followRecess(f);
+  day.recess.activations.push({id:'fixed',from:date,to:date,levels:[4],periodsByLevel:{4:[8]}});
+  writeRoster(f.sql,f.data);
+  const before=duties(day), start=f.acquire();
+  const marker={...breakCard('4A',7),pit:true};
+  const mat={id:'suspended',className:'4A',mat:'class',teachers:[],periods:'6-8',subject:'Assembly',venue:'',suspended:true};
+  const lessons=[...start.lessons.filter(r=>!r.recess),marker,mat];
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  const ready=f.call(officer,'confirm',command(saved,start.token));
+  for (const result of [saved,ready,f.call(officer)]) {
+    assert.deepEqual(result.lessons.find(r=>r.recess),marker);
+    assert.equal(result.blocked,'');
+    assert.deepEqual(result.recessReview.after.map(r=>[r.className,r.period]),
+      result.recessReview.before.map(r=>[r.className,r.period]));
+  }
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  const copied=copy.lessons.find(r=>r.recess);
+  assert.deepEqual(copied,{...marker,id:copied.id});
+  assert.notEqual(copied.id,marker.id);
+  assert.deepEqual(duties(readRoster(f.sql).days[date]),before);
+  const applied=f.activate(officer,command(ready,start.token)).days[date];
+  assert.deepEqual(duties(applied),before);
+  assert.deepEqual(applied.appliedRecess.breaks,[]);
+  assert.equal(applied.lessons.some(r=>r.recess || r.mat || r.pit),false);
+  assert.doesNotMatch(JSON.stringify(applied.appliedRecess),/Private planning label|Assembly/);
+});
+
+test('A class setup import keeps dated form names and the original spelling on shared cards',t=>{
+  const {data,sql,acquire,call}=fixture(t);
+  const day=data.days[date];
+  day.formClasses=[{name:'Pri 4A',level:4},{name:'4B',level:4}];
+  day.baselineRecess={4:[6]};
+  writeRoster(sql,data);
+  const draft=acquire();
+  const shared={...draft.lessons[0],id:'team',periods:'3',subject:'Music',className:'P4A / 4B · Blue'};
+  const classImport={customClasses:['Choir'],emptyClasses:draft.emptyClasses};
+  const changes={...command(draft),lessons:[shared,...draft.lessons],classImport};
+  assert.equal(call(officer,'validate',changes).validated,true);
+  const saved=call(officer,'save',changes);
+  assert.deepEqual(saved.emptyClasses,['Pri 4A','4B']);
+  assert.deepEqual(saved.customClasses,['Choir']);
+  assert.deepEqual(saved.lessons.map(row=>row.className),['P4A / 4B · Blue','4A','Pri 4A','4B']);
   assert.equal(readRoster(sql).days[date].lessons.length,1);
 });

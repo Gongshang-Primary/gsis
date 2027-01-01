@@ -5,10 +5,10 @@ import { arrangements, lessonDetails, lessonLabel, validChoice, sameSavedLesson,
 function lessonGroup(row) {
   const values = lessonDetails(row).map(value => value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase());
   if (values[0] === '.') values[0] = '';
-  return JSON.stringify(values);
+  return JSON.stringify([...values,row.shared===true,row.teamIndex ?? null]);
 }
 
-function groups(lessons, notes) {
+export function instructionGroups(lessons, notes) {
   const result = [];
   for (const row of lessons) {
     const previous = result.at(-1)?.at(-1);
@@ -21,6 +21,30 @@ function groups(lessons, notes) {
   return result;
 }
 
+function noteCounter(field) {
+  const counter=el('small',null,'note-counter');
+  function update() {
+    counter.classList.remove('ops-warning');
+    counter.removeAttribute('role');
+    counter.textContent=field.value.length+' / '+field.maxLength+' characters';
+  }
+  function check(event, inserted) {
+    if (field.readOnly || !inserted) return;
+    const retained=field.value.length-(field.selectionEnd-field.selectionStart);
+    if (retained+inserted.replace(/\r\n?/g,'\n').length<=field.maxLength) return;
+    event.preventDefault();
+    counter.classList.add('ops-warning');
+    counter.setAttribute('role','alert');
+    counter.textContent='Text exceeds '+field.maxLength+' characters. No text added. '+
+      (field.maxLength-retained)+' characters available.';
+  }
+  field.addEventListener('paste',event=>check(event,event.clipboardData?.getData('text/plain')));
+  field.addEventListener('beforeinput',event=>check(event,event.data));
+  field.addEventListener('input',update);
+  update();
+  return {counter,update};
+}
+
 function instructionTable(draft, starts, changed) {
   const wrap = el('div', null, 'review-table');
   const table = el('table');
@@ -30,7 +54,7 @@ function instructionTable(draft, starts, changed) {
   tip.append(el('small', 'External relief teachers may lack Shared Drive access and printing. Include links they can open.'));
   headers.append(el('th', 'Period and time'), el('th', 'Subject or TG / class / venue'), tip);
   const body = table.createTBody();
-  for (const group of groups(draft.lessons, draft.notes)) {
+  for (const group of instructionGroups(draft.lessons, draft.notes)) {
     for (const lesson of group) {
       const row = body.insertRow();
       const period = el('th', 'P' + lesson.period);
@@ -40,6 +64,7 @@ function instructionTable(draft, starts, changed) {
       if (lesson !== group[0]) continue;
       const details = row.insertCell();
       details.rowSpan = group.length;
+      if (lesson.shared) details.append(el('small','Shared lesson'));
       if (lesson.groupName) details.append(el('strong', lesson.groupName));
       details.append(el('strong', lesson.subject || '—'), el('div', lessonLabel(lesson) || '—'),
         el('div', lesson.venue || '—'));
@@ -55,7 +80,7 @@ function instructionTable(draft, starts, changed) {
         for (const item of group) draft.notes.set(item.period, text.value);
         changed();
       };
-      cell.append(text);
+      cell.append(text,noteCounter(text).counter);
     }
   }
   wrap.append(table);
@@ -90,7 +115,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
   const notes = memory.notes ??= new Map();
   const choices = memory.choices ??= new Map();
   const personal = memory.personal ??= new Map();
-  const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,...lessonDetails(row)]);
+  const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,...lessonDetails(row),row.shared===true]);
 
   function reset() {
     ticket++;
@@ -121,6 +146,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     toolbar.append(title);
     function selector(label, options) {
       const field = el('label', label), select = el('select');
+      select.setAttribute('aria-label',label);
       for (const [key, value] of options) select.add(new Option(value, key));
       select.onchange = load;
       field.append(select);
@@ -163,12 +189,14 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const multiple = people.length * dates.length > 1;
     note.append(el('small','For duty review. Enter teaching instructions in the lesson table for the assigned relief teacher.'));
     if (multiple) note.append(el('small','Applies to every selected teacher and date unless you enter a separate note below.'));
-    note.append(general);
+    note.append(general,noteCounter(general).counter);
     const override = el('label','Note for this teacher and date');
     const individual = el('textarea');
     individual.maxLength = 1000;
     individual.rows = 2;
-    override.append(individual);
+    individual.setAttribute('aria-label','Note for this teacher and date');
+    const individualCount=noteCounter(individual);
+    override.append(individual,individualCount.counter);
     panel.replaceChildren(toolbar, status, content, note, override, summary, submit);
     let active;
     if ((notes.size || choices.size) && !drafts.size) {
@@ -179,23 +207,31 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     return load();
 
     async function preview(day, address) {
-      const result = await ctx.arrangementPreview({date:day, email:address, periods:input.periods});
-      if (people.length === 1 || !result.colleagues?.length) return result;
-      // A server preview knows the saved timetable. Exclude this form's own
-      // absentees and unsaved proposals as well, before offering another slot.
+      const result = await ctx.arrangementPreview({date:day, email:address, periods:input.periods,
+        ...(people.length>1 ? {batch:addresses} : {})});
+      if (people.length === 1) return result;
+      // Keep local unsaved choices distinct even when both teachers are
+      // entering instructions for the same shared lesson.
       const absent = new Set((ctx.absenceContacts || []).filter(p=>addresses.includes(p.email))
         .map(p=>p.staplerByDate?.[day] || p.id));
-      const reserved = new Set();
+      const reserved = new Set(), shared = new Set();
       for (const draft of drafts.values()) {
         if (draft.date !== day || draft.email === address) continue;
         absent.add(draft.staffId);
-        for (const pick of draft.selected) reserved.add(pick.staffId+'|'+pick.period);
+        for (const pick of draft.selected) {
+          reserved.add(pick.staffId+'|'+pick.period);
+          if (draft.lessons.some(l=>l.period===pick.period && l.shared) &&
+              result.lessons?.some(l=>l.period===pick.period && l.shared && l.id===pick.lessonId))
+            shared.add(pick.period);
+        }
       }
-      const colleagues = result.colleagues.filter(c=>!absent.has(c.id)).map(c=>{
-        const free = p=>!reserved.has(c.id+'|'+p);
+      const colleagues = (result.colleagues || []).filter(c=>!absent.has(c.id)).map(c=>{
+        const free = p=>!shared.has(p) && !reserved.has(c.id+'|'+p);
         return {...c,available:c.available.filter(free),combine:(c.combine || []).filter(free)};
       }).filter(c=>c.available.length || c.combine.length);
-      return {...result,colleagues};
+      const message = shared.size ? 'A colleague is already proposed for ' + [...shared].map(p=>'P'+p).join(', ') +
+        '. Change the proposal under the other teacher.' : result.message;
+      return {...result,colleagues,message};
     }
 
     function describe() {
@@ -216,6 +252,8 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       own.hidden = !active.lessons.length;
       submit.disabled = false;
       status.textContent = active.message || (active.lessons.length ? '' : 'No lessons need relief instructions.');
+      if (active.lessons.some(l=>l.shared))
+        status.append(el('p','Shared lessons need cover only when all their teachers are confirmed absent. Each teacher can add instructions. Choose one colleague per shared period.'));
       content.replaceChildren();
       if (active.lessons.length) content.append(instructionTable(active, starts, remember));
       describe();
@@ -228,6 +266,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       const key = day + '|' + address;
       active = undefined;
       individual.value = personal.get(key)?.text || '';
+      individualCount.update();
       individual.oninput = () => {
         if (individual.value.trim()) personal.set(key,{date:day,email:address,text:individual.value});
         else personal.delete(key);
@@ -353,7 +392,8 @@ function generalField(row) {
   general.maxLength=1000;
   general.value=row.generalNote || '';
   const label=el('label','General note for this absence');
-  label.append(general);
+  general.setAttribute('aria-label','General note for this absence');
+  label.append(general,noteCounter(general).counter);
   return {general,label};
 }
 
@@ -425,20 +465,24 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
   function show(view) {
     const notes = new Map(), withdraw = new Set(), required = new Set();
     const choices = el('div');
+    const locked = new Set(view.locked);
     for (const item of row.plan || []) {
-      const matches = sameSavedLesson(view, item);
+      if (locked.has(item.period)) continue;
+      const unverified = view.unverified?.includes(item.period);
+      const matches = !unverified && sameSavedLesson(view, item);
       if (matches && item.text) notes.set(item.period, item.text);
       if (matches && !item.staffId) continue;
       const valid = canKeepArrangement(view, item);
       if (!valid) required.add(item.period);
-      const colleague = view.colleagues.find(c => c.id === item.staffId);
+      const colleague = !unverified && view.colleagues.find(c => c.id === item.staffId);
       const label = el('label', null, 'check');
       const box = el('input');
       box.type = 'checkbox';
       box.onchange = () => box.checked ? withdraw.add(item.period) : withdraw.delete(item.period);
       const title = item.staffId ? (item.combine ? 'proposed combination' : 'proposed cover') : 'old instructions';
       label.append(box, ['Withdraw P' + item.period + ' ' + title, colleague?.name,
-        !valid && 'The lesson or colleague changed or is unavailable.'].filter(Boolean).join(' · '));
+        unverified ? 'The previous staff links could not be verified. Withdraw this item and enter any new instructions.' :
+          !valid && 'The lesson or colleague changed or is unavailable.'].filter(Boolean).join(' · '));
       choices.append(label);
     }
     const {general,label}=generalField(row);
@@ -446,6 +490,16 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
       instructionTable({lessons:view.lessons,notes}, starts, () => {}), label,
       el('p', 'The general note stays with the absence report. Saving does not send a request or confirm relief.'),
       choices);
+    if (view.lessons.some(l=>l.shared))
+      panel.prepend(el('p','Shared lessons need cover only when all their teachers are confirmed absent.'));
+    if (locked.size) {
+      const message = el('p',[...locked].map(p=>'P'+p).join(', ') +
+        ' already started or confirmed. These instructions stay unchanged. Check confirmed periods in ');
+      const link = el('a','Lesson cover');
+      link.href = '?date=' + encodeURIComponent(date) + '#Lesson%20cover';
+      message.append(link,'.');
+      panel.prepend(message);
+    }
     dialog.submit('Save instructions', async () => {
       panel.inert = true;
       try {

@@ -584,3 +584,279 @@ test('a teaching group label alone is not a class for Combine',t=>{
     else assert.throws(choose,{status:409});
   }
 });
+
+import { newSharedSources } from '../server/roster-shared-sources.mjs';
+
+function batchSchool(t,{indexed=false,coTeaching=false}={}) {
+  const {sql,day,data,suite}=fixture(t), admin=user('admin','admin');
+  const aliases=['teacher','peer'].map(id=>user(id).email);
+  const periods=[2,3];
+  day.lessons=aliases.map((_,i)=>({id:['one','two'][i],teachers:[['teacher','peer'][i]],
+    periods:'2-3',subject:'FORM',className:['4A','4B'][i],venue:'Hall'}));
+  if (coTeaching) day.lessons=[{...day.lessons[0],teachers:['teacher','peer']}];
+  day.staff[3].group='EO';
+  data.absenceCalendar=indexed ? Array.from({length:512},(_,i)=>({
+    id:'old'+i,date:'2026-10-15',periods:[1],email:user('other').email})) : [];
+  writeRoster(sql,data);
+  const read=()=>readRoster(sql);
+  let revision=0;
+  function run(action,actor,body) {
+    const result=suite.run('roster',action,actor,{expectedActor:actor.email,expectedRole:actor.role,revision,...body});
+    revision=result.revision ?? revision;
+    return result;
+  }
+  const review=(i=0,extra={},actor=admin)=>run('arrangements',actor,{date,email:aliases[i],batch:aliases,periods,...extra});
+  const post=(entry,before,actor=admin)=>run('report',actor,{requestId:crypto.randomUUID(),absenceEntry:entry,before});
+  const save=plan=>post({date,alias:aliases[0],aliases,periods,plan});
+  const confirm=i=>{
+    const staffId=['teacher','peer'][i];
+    const {id}=read().absenceCalendar.find(row=>row.email===aliases[i]);
+    return run('save',admin,{data:{confirmRelief:{date,id,staffId,periods,confirmed:true}}});
+  };
+  const plan=()=>aliases.flatMap((email,i)=>review(i).lessons.map(l=>({
+    date,email,lessonId:l.id,period:l.period,lessonDetails:lessonDetails(l),text:'Group '+i+' P'+l.period,
+    ...(i===0 && l.period===2 && {staffId:'other'}),
+  })));
+  return {sql,day,data,review,read,save,plan,post,confirm,aliases,run};
+}
+
+for (const coTeaching of [false,true]) for (const indexed of [false,true])
+  test('a batch previews one shared vacancy, keeps each teacher’s note and proposes only one colleague · co teaching '+coTeaching+' · indexed '+indexed,t=>{
+    const {sql,read,review,save,plan,aliases}=batchSchool(t,{indexed,coTeaching});
+    for (const i of [0,1]) {
+      const view=review(i);
+      assert.deepEqual(view.lessons.map(l=>[l.period,l.id,l.className,l.shared]),
+        [2,3].map(p=>[p,'one',coTeaching?'4A':'4A + 4B',true]));
+      assert.equal(view.colleagues.length,2);
+      assert.doesNotMatch(JSON.stringify(view),/@gsps|private|absentStaffIds|mobile|reportId/);
+      assert.deepEqual(review(i,{batch:[aliases[i]]}).lessons,[]);
+    }
+    const duplicate=plan();
+    duplicate[2].staffId='excluded';
+    assert.throws(()=>save(duplicate),/one colleague for a shared lesson/);
+    assert.equal(read().absenceCalendar.some(r=>r.date===date),false);
+    assert.equal(sql.exec("SELECT count(*) AS n FROM suite_history WHERE module='roster'")[0].n,0);
+    const result=save(plan());
+    for (const [i,email] of aliases.entries()) {
+      const row=result.rows.find(r=>r.email===email);
+      assert.deepEqual(row.plan.map(item=>item.text),['Group '+i+' P2','Group '+i+' P3']);
+      assert.equal(row.plan.filter(item=>item.staffId).length,i===0?1:0);
+      assert.doesNotMatch(JSON.stringify(row.plan),/@gsps|private|absentStaffIds|mobile/);
+    }
+    assert.deepEqual(read().days[date].absences,[]);
+    assert.deepEqual(read().days[date].assignments,[]);
+    assert.deepEqual(read().exchange?.requests || [],[]);
+  });
+
+test('a batch preview needs dated authority for every teacher and rejects mixed saved scopes',t=>{
+  const {review,aliases,save}=batchSchool(t);
+  const self=user('teacher'), duty=user('duty');
+  assert.throws(()=>review(0,{},self),{status:403});
+  assert.throws(()=>review(0,{date:'2099-01-06'},duty),{status:403});
+  assert.equal(review(0,{},duty).lessons.length,2);
+  assert.equal(review(0,{batch:undefined},self).lessons.length,0);
+  for (const batch of [null,[],[aliases[1]],['wrong',aliases[0]],[...aliases,aliases[0].toUpperCase()],Array(367).fill(aliases[0])])
+    assert.throws(()=>review(0,{batch}));
+  const {id}=save([]).rows.find(r=>r.email===aliases[0]);
+  assert.throws(()=>review(0,{reportId:id}));
+  assert.throws(()=>review(0,{reportId:id,batch:undefined,periods:[2]}),{status:409});
+});
+
+test('unavailable STAPLER links block both free slots and combination offers for a whole batch',t=>{
+  const {sql,day,data,review,save,read,aliases}=batchSchool(t);
+  day.staplerDate=date;
+  day.staff[1].id='local';
+  day.lessons[0].subject='Math';
+  Object.assign(day.lessons[1],{teachers:['local'],subject:'Art',periods:'2,5'});
+  writeRoster(sql,data);
+  const view=review(0);
+  assert.ok(!view.colleagues.some(c=>c.id==='local'));
+  assert.deepEqual(review(1,{periods:[3]}).lessons,[]);
+  const single=review(0,{batch:undefined}).colleagues.find(c=>c.id==='local');
+  assert.deepEqual(single.available,[]);
+  assert.deepEqual(single.combine,[2]);
+  for (const period of [2,3]) {
+    const item={date,email:aliases[0],period,lessonId:'one',staffId:'local',combine:period===2};
+    assert.throws(()=>save([item]),/cannot provide cover/);
+    assert.deepEqual(read().absenceCalendar,[]);
+  }
+});
+
+for (const status of ['inactive','duplicate','missing']) test('free choices require a unique active recipient · '+status,t=>{
+  const {sql}=fixture(t);
+  if (status==='inactive')
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.directoryStatus','Inactive') WHERE staff='peer'");
+  if (status==='duplicate')
+    sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','PEER@gsps.edu.sg') WHERE staff='other'");
+  if (status==='missing') sql.exec("DELETE FROM contact_profiles WHERE staff='peer'");
+  const view=arrangementPreview(sql,user('teacher'),report);
+  const peer=view.colleagues.find(c=>c.id==='peer');
+  assert.deepEqual(peer.available,[]);
+  assert.deepEqual(peer.combine,[2]);
+  assert.throws(()=>checkPlan(view,[{period:3,lessonId:'one',staffId:'peer'}]),{status:409});
+});
+
+test('remaining staff, suspended lessons, teaching groups and placeholder rooms do not create a false shared vacancy',t=>{
+  const {day,sql,data,review,plan,save}=batchSchool(t);
+  const previous=plan();
+  day.lessons[1].teachers.push('other');
+  writeRoster(sql,data);
+  assert.deepEqual(review().lessons,[]);
+  assert.throws(()=>save(previous),{status:409});
+  day.lessons[1].teachers.pop();
+  for (const patch of [{suspended:true},{groupOnly:true},{venue:'Studio'}]) {
+    const original={...day.lessons[1]};
+    Object.assign(day.lessons[1],patch);
+    writeRoster(sql,data);
+    assert.ok(review().lessons.every(l=>!l.shared && l.className==='4A'));
+    day.lessons[1]=original;
+  }
+  for (const l of day.lessons) l.venue='TBC';
+  writeRoster(sql,data);
+  assert.ok(review().lessons.every(l=>!l.shared && l.className==='4A'));
+  assert.throws(()=>save(previous),{status:409});
+});
+
+test('a delayed source requires the exact prior absence on the same period',t=>{
+  const {day}=batchSchool(t);
+  day.absences=[{id:'earlier',staff:'teacher',periods:'2,3'},{id:'latest',staff:'peer',periods:'2'}];
+  assert.deepEqual(newSharedSources(day,'peer'),[{absenceId:'earlier',staffId:'teacher',period:2,demandId:'one_2:shared'}]);
+  assert.deepEqual(newSharedSources(day,'teacher'),[]);
+  day.absences.unshift({id:'duplicate',staff:'teacher',periods:'2'});
+  assert.deepEqual(newSharedSources(day,'peer'),[]);
+  day.absences.shift();
+  day.lessons[1].venue='Studio';
+  assert.deepEqual(newSharedSources(day,'peer'),[]);
+});
+
+test('saved shared edits rebuild only reviewed periods, without accepting another teacher list or exposing staff links',t=>{
+  const {save,plan,review,post,aliases,read}=batchSchool(t,{indexed:true});
+  const {rows}=save(plan());
+  const [owner,partner]=aliases.map(email=>rows.find(row=>row.email===email));
+  const actor=user('teacher');
+  const preview=()=>review(0,{reportId:owner.id,batch:undefined},actor);
+  const view=preview();
+  assert.deepEqual(view.lessons.map(l=>l.period),[2,3]);
+  assert.ok(view.lessons.every(l=>l.shared));
+  assert.doesNotMatch(JSON.stringify(view),/@gsps|Group 1|peer|absentStaffIds/);
+  assert.throws(()=>review(0,{reportId:owner.id},actor));
+  const lessons=owner.plan.map(({lessonId,lessonDetails,period})=>({lessonId,lessonDetails,period,text:'New '+period}));
+  post({id:owner.id,instructions:{staffId:'teacher',generalNote:'',lessons,withdraw:[]}},owner,actor);
+  const current=read().absenceCalendar.filter(row=>row.date===date);
+  assert.deepEqual(current.find(row=>row.id===owner.id).plan.map(l=>l.text),['New 2','New 3']);
+  assert.deepEqual(current.find(row=>row.id===partner.id),partner);
+  post({id:partner.id,cancel:true},partner);
+  assert.deepEqual(preview().lessons,[]);
+});
+
+for (const first of [0,1]) for(const coTeaching of [false,true])
+  test('shared proposals and private notes activate once, only after both confirmations · first '+first+' · co teaching '+coTeaching,t=>{
+    const {save,plan,confirm,read}=batchSchool(t,{indexed:true,coTeaching});
+    save(plan());
+    confirm(first);
+    assert.deepEqual(display(read().days[date]),[]);
+    assert.deepEqual(read().exchange.notes,[]);
+    const final=confirm(1-first);
+    const state=read(), rows=display(state.days[date]);
+    assert.equal(rows.length,2);
+    for (const row of rows)
+      assert.deepEqual(instructions(state,date,row).map(n=>n.text).sort(),['Group 0 P'+row.period,'Group 1 P'+row.period]);
+    assert.deepEqual(final.exchange[date].proposals.map(p=>p.outcome),['ready']);
+    assert.deepEqual(state.exchange.requests,[]);
+    assert.deepEqual(state.days[date].assignments,[]);
+    assert.doesNotMatch(JSON.stringify(rows),/Group 0|Group 1|@gsps|absentStaffIds|reportId/);
+  });
+
+test('an earlier calendar cancellation prevents delayed activation of its shared notes or proposals',t=>{
+  const {save,plan,confirm,read,post,aliases}=batchSchool(t);
+  const row=save(plan()).rows.find(r=>r.email===aliases[0]);
+  confirm(0);
+  post({id:row.id,cancel:true},row);
+  confirm(1);
+  const state=read();
+  assert.equal(state.exchange.notes.length,2);
+  assert.ok(state.exchange.notes.every(n=>n.text.startsWith('Group 1')));
+  assert.ok(state.exchange.proposals.every(p=>!p.demandId));
+});
+
+test('a released period with a former proposal is editable without remaking the other confirmed duty',t=>{
+  const {save,plan,confirm,read,post,aliases,run,review}=batchSchool(t);
+  const row=save(plan()).rows.find(r=>r.email===aliases[0]);
+  confirm(0);confirm(1);
+  const day=read().days[date], id=day.absences[0].id;
+  run('save',user('admin','admin'),{data:{releaseAbsence:{date,id,periods:[2],confirmed:true}}});
+  const view=review(0,{reportId:row.id,batch:undefined},user('teacher'));
+  assert.deepEqual(view.locked,[3]);
+  assert.deepEqual(view.lessons.map(l=>l.period),[2]);
+  const lessons=view.lessons.map(l=>({lessonId:l.id,period:l.period,lessonDetails:lessonDetails(l),text:'New instructions'}));
+  const [saved]=post({id:row.id,instructions:{staffId:'teacher',lessons,withdraw:[2],generalNote:''}},row,user('teacher')).rows;
+  assert.deepEqual(saved.plan[1],row.plan[1]);
+  assert.equal(saved.plan[0].text,'New instructions');
+  assert.equal(saved.plan[0].staffId,undefined);
+  const state=read(), rows=display(state.days[date]);
+  assert.equal(rows.length,1);
+  assert.deepEqual(instructions(state,date,rows[0]).map(n=>n.text).sort(),['Group 0 P3','Group 1 P3']);
+});
+
+test('lesson grouping distinguishes changed teaching teams but never identifies a co teacher',t=>{
+  const {day,sql,data}=fixture(t);
+  const original=day.lessons[0];
+  day.lessons=[['teacher','peer'],['peer','teacher'],['teacher','other'],['teacher'],['teacher','peer']]
+    .map((teachers,i)=>({...original,teachers,id:'l'+i,periods:String(i)}));
+  writeRoster(sql,data);
+  const view=arrangementPreview(sql,user('teacher'),{...report,periods:[0,1,2,3,4]});
+  assert.deepEqual(view.lessons.map(l=>l.teamIndex),[0,0,1,undefined,0]);
+  assert.doesNotMatch(JSON.stringify(view.lessons),/peer|other|@|teachers|staffIds/);
+  assert.deepEqual(view.lessons.map(lessonDetails),Array(5).fill(['Math','2A','Hall','']));
+});
+
+test('swapping the source classes inside one shared venue splits adjacent instruction groups',t=>{
+  const {sql,day,data,review}=batchSchool(t);
+  day.lessons=[2,3].flatMap(period=>day.lessons.map((lesson,i)=>({...lesson,id:lesson.id+period,
+    periods:String(period),teachers:day.lessons[period===2?i:1-i].teachers})));
+  writeRoster(sql,data);
+  const {lessons}=review(0);
+  assert.deepEqual(lessons.map(l=>l.className),['4A + 4B','4A + 4B']);
+  assert.deepEqual(lessons.map(l=>l.teamIndex),[0,1]);
+});
+
+test('one teacher can be free on the next date while their local ID was absent on the previous timetable',t=>{
+  const {sql,day,data,post,read,aliases}=batchSchool(t);
+  const later='2099-01-06';
+  day.lessons[0].subject='Math';
+  day.lessons[1].periods='5';
+  data.days[later]=structuredClone({...day,date:later});
+  day.staplerDate=date;
+  day.staff[1].id='local';
+  day.lessons[1].teachers=['local'];
+  writeRoster(sql,data);
+  const choice={email:aliases[0],period:3,lessonId:'one',text:'Math',staffId:'peer'};
+  for (const dateAndId of [{date,staffId:'local'},{date:later,staffId:'peer'}]) {
+    assert.throws(()=>post({date,until:later,alias:aliases[0],aliases,periods:[3],plan:[{...choice,...dateAndId}]}),
+      /cannot provide cover/);
+    assert.deepEqual(read().absenceCalendar,[]);
+  }
+  post({date,alias:aliases[0],aliases,periods:[3]});
+  post({date:later,alias:aliases[0],periods:[3],plan:[{...choice,date:later}]});
+  const rows=read().absenceCalendar;
+  assert.deepEqual(rows.filter(r=>r.date===date).map(r=>r.plan),[undefined,undefined]);
+  assert.equal(rows.find(r=>r.date===later).plan[0].staffId,'peer');
+});
+
+test('P0 remains locked when editing the unstarted P16 instruction',t=>{
+  const {day,sql,data,post,aliases,review,read}=batchSchool(t);
+  day.lessons=[{id:'endpoints',teachers:['teacher'],periods:'0,16',subject:'Math',className:'4A',venue:'Room'}];
+  writeRoster(sql,data);
+  const actor=user('teacher');
+  const plan=[0,16].map(period=>({date,email:aliases[0],period,text:'Original '+period,
+    lessonDetails:['Math','4A','Room',''],lessonId:'endpoints'}));
+  const [row]=post({date,alias:actor.email,periods:[0,16],plan},undefined,actor).rows;
+  const fresh=read();
+  fresh.days[date].started='0';
+  writeRoster(sql,fresh);
+  const result=review(0,{batch:undefined,reportId:row.id,periods:[0,16]},actor);
+  assert.deepEqual(result.locked,[0]);
+  const lessons=result.lessons.map(l=>({period:l.period,lessonId:l.id,lessonDetails:lessonDetails(l),text:'Only P16'}));
+  const [saved]=post({id:row.id,instructions:{staffId:'teacher',generalNote:'',lessons,withdraw:[]}},row,actor).rows;
+  assert.deepEqual(saved.plan.map(i=>[i.period,i.text]),[[0,'Original 0'],[16,'Only P16']]);
+});

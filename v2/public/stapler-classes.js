@@ -22,11 +22,12 @@ export function changeClass(plan,{action,name,next}={}) {
   const add=action==='add', remove=action==='delete';
   if (!add && !remove && action!=='rename') throw Error('Choose a class action.');
   if (!add && !custom.includes(name)) throw Error('Only a custom class can be changed.');
+  if (action==='rename' && next===name) throw Error('Enter a different class name.');
   const label=add ? name : next;
   if (!remove) {
     if (!validName(label) || /[;/]/.test(label)) throw Error('Enter one class name of up to 120 characters without commas, slashes, semicolons or a teaching group.');
     const known=[...custom,...(plan.emptyClasses || []),...plan.lessons.flatMap(membersOf)];
-    if (known.some(value=>(add || value!==name) && legacyClassKey(value)===legacyClassKey(label)))
+    if (known.some(value=>(add || legacyClassKey(value)!==legacyClassKey(name)) && legacyClassKey(value)===legacyClassKey(label)))
       throw Error('This class is already in the plan.');
   }
   const customClasses=add ? [...custom,name] : remove ? custom.filter(n=>n!==name) : custom.map(n=>n===name?next:n);

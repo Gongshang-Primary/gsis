@@ -1,5 +1,5 @@
 import {button,el} from './ui.js';
-import {legacyClassKey,membership,plannerClassNames,validMembership} from './roster-membership.js';
+import {legacyClassKey,membership,plannerClassNames,plannerClasses,plannerScope,validMembership} from './roster-membership.js';
 
 const unique = values => [...new Set(values.filter(Boolean))]
   .sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
@@ -7,15 +7,16 @@ const normal = value => value.trim().normalize('NFKC').toLowerCase();
 
 export function lessonChoices(rows,known=[],options={}) {
   const cards=rows.filter(row=>!row.recess && !row.mat);
-  const classes=new Map();
-  for (const name of [...known,...rows.flatMap(plannerClassNames)]) {
-    const key=legacyClassKey(name);
-    if (!classes.has(key)) classes.set(key,name);
+  const classes=plannerClasses(rows,known);
+  const labels=new Map(classes.map(className=>[plannerScope({className}),className]));
+  for (const row of cards) if (!row.groupOnly && row.className) {
+    const key=plannerScope(row);
+    if (!labels.has(key)) labels.set(key,row.className);
   }
   const venues=(options.venues || []).map(row=>typeof row==='string' ? row : row?.name || row?.code);
   return {
-    classes:unique([...classes.values()]),
-    labels:unique([...classes.values(),...cards.filter(row=>!row.groupOnly).map(row=>row.className)]),
+    classes,
+    labels:unique([...labels.values()]),
     subject:unique([...(options.subjects || []),...cards.map(row=>row.subject)]),
     venue:unique([...venues,...cards.map(row=>row.venue)]),
     group:unique(cards.map(row=>membership(row)[1])),
@@ -139,7 +140,9 @@ export function lessonFields(d,lessons,original,known,options) {
   }
   function filter() {
     const query=normal(find.value);
-    for (const {name,label} of checkboxes.values()) label.hidden=!normal(name).includes(query);
+    const key=legacyClassKey(query);
+    for (const {name,label} of checkboxes.values())
+      label.hidden=!normal(name).includes(query) && !legacyClassKey(name).includes(key);
   }
   function sync() {
     const row=current(), members=plannerClassNames(row);
@@ -154,7 +157,7 @@ export function lessonFields(d,lessons,original,known,options) {
         checkboxes.delete(key);
       }
     }
-    summary.textContent='Classes · '+(members.join(', ') || 'None selected');
+    summary.textContent='Classes · '+(members.map(name=>checkboxes.get(legacyClassKey(name))?.name || name).join(', ') || 'None selected');
     message.textContent='';
   }
   function add() {

@@ -1,4 +1,4 @@
-import { classNames, membership, timetableGroup } from './roster-membership.js';
+import { indexDay, fields, visibleFields, cardLines } from './roster-timetable-cells.js';
 import { periodTimeLabels } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
@@ -10,48 +10,31 @@ const views = { teacher: 'Teacher', class: 'Class', tg: 'TG' };
 const preferences = new WeakMap();
 const order = new Intl.Collator('en', { numeric: true });
 
-function indexDay(day) {
-  const names = new Map(day.staff.map((row) => [row.id, row.name]));
-  const teachers = new Map();
-  // Never merge the timetables of two staff with the same display name.
-  const ambiguous = new Set();
-  for (const {name} of day.staff) {
-    if (!name) continue;
-    if (teachers.has(name)) ambiguous.add(name);
-    teachers.set(name,new Map());
-  }
-  for (const name of ambiguous) teachers.delete(name);
-  const classes = new Map();
-  const groups = new Map();
-  let last = 0;
-  for (const lesson of day.lessons) {
-    const [className, group] = membership(lesson);
-    const linked = new Set(classNames(lesson));
-    const tg = timetableGroup(lesson);
-    for (const name of linked) if (!classes.has(name)) classes.set(name,new Map());
-    if (tg && !groups.has(tg)) groups.set(tg,new Map());
-    const people = lesson.teachers.map((id) => names.get(id)).sort(order.compare);
-    const card = {
-      subject: lesson.subject,
-      className: lesson.groupOnly ? 'TG ' + group : lesson.className,
-      group: lesson.groupOnly ? 'TG ' + group : group,
-      sourceClass: group ? className : '',
-      classes: [...linked].sort(),
-      people,
-      teachers: people.join(', '),
-      venue: lesson.venue,
-      suspended: lesson.suspended,
-    };
-    const destinations = [...Array.from(linked,name=>classes.get(name)), groups.get(tg), ...people.map(name => teachers.get(name))].filter(Boolean);
-    for (const period of periods(lesson.periods)) {
-      last = Math.max(last, period);
-      for (const slots of destinations) {
-        if (!slots.has(period)) slots.set(period, []);
-        slots.get(period).push(card);
-      }
+// Restore only presentation choices for this account in this tab. Search
+// terms, selected records and lesson data stay out of browser storage.
+function displaySettings(ctx) {
+  const owner=ctx.user?.email;
+  const cached=preferences.get(ctx);
+  if (cached && cached.owner===owner) return cached;
+  const key=owner && 'gsis:roster:timetable:'+owner;
+  const settings={owner,type:'teacher',chosen:{},hidden:{}};
+  if (key) try {
+    const saved=JSON.parse(sessionStorage.getItem(key));
+    if (Number.isInteger(saved?.last) && saved.last>=0 && saved.last<40) settings.last=saved.last;
+    for (const type of Object.keys(views)) {
+      const hidden=saved?.hidden?.[type];
+      if (Array.isArray(hidden))
+        settings.hidden[type]=new Set(fields(type).map(([name])=>name).filter(name=>hidden.includes(name)));
     }
-  }
-  return { teacher: teachers, class: classes, tg: groups, last, ambiguous };
+  } catch { /* Storage can be blocked or stale. */ }
+  settings.remember=()=>{
+    if (!key) return;
+    const hidden=Object.fromEntries(Object.entries(settings.hidden).map(([type,set])=>[type,[...set]]));
+    try { sessionStorage.setItem(key,JSON.stringify({last:settings.last,hidden})); }
+    catch { /* Session choices remain available in memory. */ }
+  };
+  preferences.set(ctx,settings);
+  return settings;
 }
 
 function grid(row, columns, printOnly = false) {
@@ -116,8 +99,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   // Without dated lessons the directory can still supply authorised weekly
   // names. A school staff list alone is not evidence of a daily timetable.
   const index = indexDay(day.lessons.length ? day : {...day,staff:[]});
-  const settings = preferences.get(ctx) || { type: 'teacher', chosen: {}, hidden: {} };
-  preferences.set(ctx, settings);
+  const settings=displaySettings(ctx);
   const nav = el('div', null, 'subnav');
   nav.setAttribute('aria-label', 'Timetable pages');
   ui.tools.before(nav);
@@ -138,12 +120,13 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     String(max),
     (v) => {
       settings.last = Number(v);
+      settings.remember();
       draw();
     },
   );
   // An imported day in the other week may finish later than today's lessons.
-  function weekCutoff(days) {
-    let end=last.options.length-1;
+  function weekCutoff(days,maxPeriod=0) {
+    let end=Math.max(maxPeriod,last.options.length-1);
     for (const day of days) {
       if (day.missing) continue;
       for (const lesson of day.lessons)
@@ -164,14 +147,9 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   const directory=ctx.teacherPattern ?
     ctx.teacherPattern(day.date,undefined,'directory').then(result=>result.names).catch(()=>null) : null;
   if (!readOnly) ui.tools.append(button('Edit lessons', () => go('Lessons')));
-  const fields = (type) => [
-    ['subject', 'Subject'],
-    ...(type === 'teacher' ? [['className', 'Class / TG']] : [['teachers', 'Teachers']]),
-    ...(type === 'class' ? [['group', 'TG']] : type === 'tg' ? [['sourceClass', 'Class']] : []),
-    ['venue', 'Venue'],
-  ];
+  const datedSource=readOnly ? 'Published' : 'Working';
   function projection(type, names) {
-    const chosen = fields(type).filter(([key]) => !settings.hidden[type]?.has(key));
+    const chosen = visibleFields(type,settings.hidden[type]);
     const numbers = Array.from({ length: Number(last.value) + 1 }, (_, n) => n);
     const columns = [
       { label: 'Day', value: (r) => r.date },
@@ -180,16 +158,11 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     const rows = names.map((name) => ({
       date: day.date,
       name,
-      label: views[type],
+      label: datedSource + ' ' + views[type],
       fields: chosen.map(([, label]) => label).join(' / '),
       cells: numbers.map((n) =>
         (index[type].get(name).get(n) || [])
-          .map(
-            (card) =>
-              [...chosen.map(([key]) => card[key]), card.suspended && 'Suspended']
-                .filter(Boolean)
-                .join('\n') || 'Lesson',
-          )
+          .map(card=>cardLines(card,chosen,type).join('\n'))
           .join('\n\n'),
       ),
     }));
@@ -199,7 +172,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     const { columns, rows } = projection(type, names);
     const fileColumns = [{ label: views[type], value: (r) => r.name }, ...columns];
     const excel = excelExport({
-      name: views[type] + ' ' + day.date,
+      name: datedSource + ' ' + views[type] + ' ' + day.date,
       columns: fileColumns,
       rows,
       sheet: { visibleColumns: () => fileColumns, visibleRows: () => rows },
@@ -254,13 +227,20 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     const fieldset = el('fieldset');
     fieldset.append(el('legend', 'Fields to show'));
     const hidden = (settings.hidden[type] ??= new Set());
+    let tgTeachers;
     for (const [key, label] of fields(type)) {
       const checkbox = el('input');
       checkbox.type = 'checkbox';
       checkbox.checked = !hidden.has(key);
+      if (key==='tgTeachers') {
+        tgTeachers=checkbox;
+        checkbox.disabled=hidden.has('teachers');
+      }
       checkbox.onchange = () => {
         if (checkbox.checked) hidden.delete(key);
         else hidden.add(key);
+        if (tgTeachers) tgTeachers.disabled=hidden.has('teachers');
+        settings.remember();
         show();
       };
       const control = el('label', null, 'check');
@@ -319,12 +299,18 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
         return;
       }
       settings.chosen[type] = name;
-      const daily=index[type].has(name) ? output(type,[name]) : null;
-      if (daily) {
-        if (ctx.teacherPattern) actions.append(el('span',day.date,'hint'));
+      function datedActions() {
+        if (!index[type].has(name)) {
+          actions.append(el('span','No matching entry on the selected date.','hint'));
+          return null;
+        }
+        const daily=output(type,[name]);
+        actions.replaceChildren();
+        if (ctx.teacherPattern) actions.append(el('span',datedSource+' · '+day.date,'hint'));
         actions.append(daily.print,daily.excel);
+        return daily;
       }
-      else actions.append(el('span','No matching entry on the selected date.','hint'));
+      const daily=datedActions();
       if (!ctx.teacherPattern) {
         const {rows,columns}=daily;
         body.replaceChildren(grid(rows[0], columns));
@@ -345,7 +331,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
             const available = days.filter(day=>!day.missing);
             const week = available.length && available.every(d => d.week === available[0].week) ? available[0].week : null;
             status.textContent = 'Unavailable days have no verified timetable. Print and Excel use the selected date.';
-            weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts));
+            weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts,{type,hidden,last:settings.last}));
           });
           toggle.setAttribute('aria-expanded', 'false');
           actions.prepend(toggle);
@@ -354,14 +340,18 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       }
       const loading = el('p', 'Loading weekly timetable…', 'hint');
       body.replaceChildren(loading);
-      ctx.teacherPattern(day.date,name,type).then(async ({days,week,active}) => {
+      ctx.teacherPattern(day.date,name,type).then(async ({days,week,active,comparisonSource,patternSource,maxPeriod}) => {
         if (!loading.isConnected) return;
-        const opts = {type,hidden,last:weekCutoff(days)};
+        const opts = {type,hidden,last:weekCutoff(days,maxPeriod),patternSource};
+        if (daily && daily.columns.length!==opts.last+2) datedActions();
         const panels = [];
-        if (active || day.staplerDate === day.date) {
-          const baseline = days.find(row=>row.date===day.date);
+        const suspended=day.staplerDate===day.date || (readOnly && active);
+        const baseline=days.find(row=>row.date===day.date);
+        // Dated exports always use the authorised day in front of us. Show
+        // that same day when an edit differs from the saved weekly pattern.
+        if (suspended || (week && differs(index,baseline,type,name))) {
           panels.push(weeklyGrid(name,null,[day,baseline || {date:day.date,missing:true}],ctx.periodStarts,
-            {...opts,comparison:true}));
+            {...opts,comparison:true,currentLabel:suspended ? 'Suspended' : datedSource,comparisonSource}));
         }
         if (week) {
           const pages=patternPages([name],week,days,ctx.periodStarts,opts);
@@ -444,26 +434,37 @@ const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','S
 // include their full teaching team, identified by name rather than dated IDs.
 function lessonKey(lessons,type) {
   return lessons.map(card=>JSON.stringify([
-    card.subject,card.classes,card.group,card.venue || '',!!card.suspended,
+    card.subject,card.classes,card.group,card.venue || '',!!card.suspended,!!card.recess,
     type==='teacher' ? null : [...card.people].sort(),
   ])).sort().join('\n');
 }
 
-function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,comparison=false}={}) {
+function differs(index,baseline,type,name) {
+  const current=index[type].get(name);
+  if (!baseline) return !!current;
+  const before=indexDay(baseline)[type].get(name);
+  if (!before || !current) return !!(before?.size || current?.size);
+  if (before.size!==current.size) return true;
+  for (const [p,cards] of current)
+    if (lessonKey(cards,type)!==lessonKey(before.get(p) || [],type)) return true;
+  return false;
+}
+
+function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,comparison=false,
+    currentLabel='Suspended',comparisonSource='Baseline',patternSource,maxPeriod=0}={}) {
   const parity = weekNames[week];
   const title = [views[type] + ': ' + name,
-    comparison ? 'Suspended timetable · ' + days[0].date : parity].filter(Boolean).join(' · ');
-  const fields = type==='teacher'
-    ? [['subject','Subject'],['className','Class'],['venue','Venue'],['group','Group']]
-    : [['subject','Subject'],['teachers','Teachers'],type==='class'?['group','TG']:['sourceClass','Class'],['venue','Venue']];
-  const visible = fields.filter(([key])=>!hidden?.has(type==='teacher' && key==='group' ? 'className' : key));
+    comparison ? currentLabel+' timetable · '+days[0].date : parity,
+    comparison ? null : patternSource].filter(Boolean).join(' · ');
+  const visible=visibleFields(type,hidden);
   const rows = [];
-  let end=16;
+  let end=Math.max(16,maxPeriod);
   for (const day of days) {
     if (week && day.week && day.week!==week) continue;
     const weekday = day.weekday ?? new Date(day.date).getUTCDay();
     if (!comparison && !(weekday>=1 && weekday<=5)) continue;
-    const label = (comparison ? rows.length ? 'Baseline ' : 'Suspended ' : '') + dayNames[weekday];
+    const source=comparison ? (rows.length ? comparisonSource : currentLabel) : day.dayStart ? 'Day start' : '';
+    const label=[source,dayNames[weekday]].filter(Boolean).join(' ');
     const row={date:day.date,label};
     rows.push(row);
     if (day.missing) continue;
@@ -475,17 +476,11 @@ function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,compar
     if (comparison) row.keys=new Map();
     for (const [p,lessons] of slots) {
       if (comparison) row.keys.set(p,lessonKey(lessons,type));
-      row.cells.set(p,lessons.map(card=>{
-        const content=visible.map(([key])=>type==='teacher' && key==='className' ?
-          (card.group ? card.sourceClass : card.className) : card[key]).filter(Boolean);
-        if (!content.length) content.push('Lesson');
-        if (card.suspended) content.push('Suspended');
-        return content;
-      }));
+      row.cells.set(p,lessons.map(card=>cardLines(card,visible,type)));
     }
   }
   const times=Array.from({length:(last ?? end)+1},(_,p)=>periodTimeLabels(p,starts));
-  return {name,type,title,parity,comparison,fields:visible.map(([,label])=>label).join(' / '),rows,times};
+  return {name,type,title,parity,comparison,patternSource,fields:visible.map(([,label])=>label).join(' / '),rows,times};
 }
 
 function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false) {
@@ -554,7 +549,7 @@ export function weeklyGrid(name,week,days,starts,options) {
 }
 
 function patternPages(names,week,days,starts,options) {
-  const indexed=days.map(day=>({date:day.date,week:day.week,index:indexDay(day)}));
+  const indexed=days.map(day=>({date:day.date,week:day.week,dayStart:day.dayStart,index:indexDay(day)}));
   const result=[];
   for (const parity of week==='single'?['single']:['odd','even']) {
     const weekdays=Array.from({length:5},(_,i)=>
@@ -582,16 +577,18 @@ function weeklySheets(pages) {
 }
 
 function weeklyActions(target,date,pages) {
-  const print=button('Save baseline PDF / Print',()=>printPages(pages.map(page=>renderWeekly(page,true))));
+  const {patternSource,type,fields}=pages[0];
+  const scope=patternSource==='Published week' ? 'published' : 'baseline';
+  const print=button('Save '+scope+' PDF / Print',()=>printPages(pages.map(page=>renderWeekly(page,true))));
   const status=el('span',null,'hint');
   status.setAttribute('role','status');
-  const excel=button('Export baseline Excel',async()=>{
+  const excel=button('Export '+scope+' Excel',async()=>{
     excel.disabled=true;
     status.textContent='Preparing Excel…';
     try {
       const {exportTimetableWeeks}=await import('./roster-day-excel.js');
       if (!target.isConnected) return;
-      await exportTimetableWeeks(date,weeklySheets(pages),views[pages[0].type]+' · '+pages[0].fields);
+      await exportTimetableWeeks(date,weeklySheets(pages),[patternSource,views[type],fields].filter(Boolean).join(' · '));
       status.textContent='';
     } catch (error) { status.textContent=error.message; }
     finally { excel.disabled=false; }
@@ -608,20 +605,20 @@ function allWeeks(box,ctx,date,hidden,weekCutoff) {
     load.disabled=true;
     hint.textContent='Loading baseline…';
     try {
-      const {days,week}=await ctx.teacherPattern(date,undefined,'all');
+      const {days,week,patternSource,maxPeriod}=await ctx.teacherPattern(date,undefined,'all');
       if (!load.isConnected) return;
       if (!week || !days.length) {
         hint.textContent='No saved weekly pattern for this date.';
         return;
       }
-      const last=weekCutoff(days);
+      const last=weekCutoff(days,maxPeriod);
       const indexes=days.map(indexDay);
       for (const [type,label] of [['teacher','All teachers'],['class','All classes'],['tg','All TGs']]) {
         const names=[...new Set(indexes.flatMap(index=>[...index[type].keys()]))].sort(order.compare);
         if (!names.length) continue;
         const actions=el('div',null,'tools');
         actions.append(el('strong',label));
-        weeklyActions(actions,date,patternPages(names,week,days,ctx.periodStarts,{type,hidden:hidden[type],last}));
+        weeklyActions(actions,date,patternPages(names,week,days,ctx.periodStarts,{type,hidden:hidden[type],last,patternSource}));
         downloads.append(actions);
       }
       hint.textContent='Weekly baseline · Excludes suspended changes.';

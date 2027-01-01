@@ -24,8 +24,12 @@ const report=(alias,date,id,periods=[2])=>({
   generalNote:'Private note '+id,otherReason:'Private reason '+id,
 });
 const people=['One','Two'].map(name=>({name,email:name.toLowerCase()+'@gsps.edu.sg'}));
-async function open(page,{role='admin',tab='School',absenceCalendar=[]}={}) {
+async function open(page,{role='admin',tab='School',absenceCalendar=[],groups=false}={}) {
   const a=fixture(first),b=fixture(second);
+  if (groups) {
+    a.published[0].groupOnly=true;
+    a.published[1].members=[{className:'4A'},{className:'4A',groupOnly:true}];
+  }
   const data={days:{[first]:a.day,[second]:b.day},published:{[first]:a.published,[second]:b.published},
     visibility:{[first]:true,[second]:false},onDuty:role==='user'?{[first]:[email]}:{},absenceCalendar};
   await page.route('**/*',route=>{
@@ -170,4 +174,14 @@ test('all matching teachers and dates are listed without private reasons or an a
   await expect(dialog.getByLabel('Absence date')).toHaveValue(second);
   await click(dialog,'Cancel');
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('the school table and downloaded workbook distinguish a class from a group of the same name',async({page})=>{
+  await open(page,{groups:true});
+  await relief(page);
+  await page.getByLabel('Roster view',{exact:true}).selectOption('published');
+  for (const text of ['TG 4A','4A + TG 4A','4A'])
+    await expect(page.locator('tbody').getByText(text,{exact:true}).first()).toBeVisible();
+  const rows=(await workbook(page)).values.flat();
+  for (const text of ['TG 4A','4A + TG 4A','4A']) expect(rows).toContain(text);
 });
