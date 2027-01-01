@@ -66,7 +66,8 @@ test('Native export retains an empty custom class apart from baseline classes',(
   assert.ok(saved.classes.some(c=>c.name==='4B' && c.adhoc));
   assert.ok(saved.baseline.classes.every(c=>c.name!=='4B'));
   assert.deepEqual(restorePlan(saved,context).lessons,lessons);
-  assert.throws(()=>nativePlan({...context,customClasses:['P4A']}),/distinct/);
+  assert.deepEqual(restorePlan(nativePlan({...context,customClasses:['P4A']}),context).lessons,lessons);
+  assert.throws(()=>nativePlan({...context,customClasses:['P4A'],emptyClasses:['4A']}),/distinct/);
 });
 
 test('Teaching groups with no linked class survive both native formats and cannot acquire a class silently',()=>{

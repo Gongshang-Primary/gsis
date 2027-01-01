@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { apply, view } from '../server/suite-roster.mjs';
 import { defaultPeriodStarts } from '../server/wa-roster.mjs';
 
-const day = '2027-01-08';
+const day = '2083-01-08';
 const periodStarts = { ...defaultPeriodStarts, 1: '07:45' };
 async function open(page, tab = 'Report', initial, savedDetails = {}, settings = {}, officer = false, absenceContacts = []) {
   const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' && !officer ? 'user' : 'admin' };
@@ -59,15 +59,15 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
   expect(writes).toHaveLength(0);
   for (const p of [16, 2, 0]) await tile(page, p).click();
   await expect(page.locator('.absence-month')).toHaveCount(0);
-  await page.getByLabel('Start date', { exact: true }).fill('2027-01-09');
+  await page.getByLabel('Start date', { exact: true }).fill('2083-01-09');
   await expect(selected(page)).toHaveCount(3);
-  await page.getByLabel('End date', { exact: true }).fill('2027-01-10');
+  await page.getByLabel('End date', { exact: true }).fill('2083-01-10');
   page.once('dialog', (dialog) => dialog.accept());
   await click(page, "I'm not available during the above selected periods");
   expect(writes).toHaveLength(0);
   await click(page, 'Submit absence');
   await expect(page.locator('tbody')).toContainText('P0, P2, P16');
-  expect(writes).toEqual([{ alias: 'tan', date: '2027-01-09', until: '2027-01-10', periods: [0, 2, 16] }]);
+  expect(writes).toEqual([{ alias: 'tan', date: '2083-01-09', until: '2083-01-10', periods: [0, 2, 16] }]);
   await tile(page, 2).click();
   await click(page, "I'm not available during the above selected periods");
   await expect(page.getByRole('alert')).toContainText('An absence already covers');
@@ -78,7 +78,7 @@ test('report keeps separate periods across dates, checks conflicts and edits a s
   await tile(dialog, 2).click();
   await click(dialog, 'Save absence');
   await expect(page.locator('tbody')).toContainText('P0, P16');
-  expect(writes[1]).toEqual({ id: expect.any(String), alias: 'tan', date: '2027-01-09', periods: [0, 16] });
+  expect(writes[1]).toEqual({ id: expect.any(String), alias: 'tan', date: '2083-01-09', periods: [0, 16] });
 });
 
 test('school entry uses period tiles and preserves historical clock entries', async ({ page }) => {
@@ -103,7 +103,7 @@ test('Report card shows the full school day and wraps the same periods on phones
   await page.setViewportSize({width:1600,height:900});
   const writes = await open(page);
   const entry = page.locator('[data-absence-form]');
-  await expect(entry.getByText('8 Jan 2027 (Fri)',{exact:true})).toHaveCount(2);
+  await expect(entry.getByText('8 Jan 2083 (Fri)',{exact:true})).toHaveCount(2);
   await expect(entry.getByLabel('Is relief required?')).toHaveValue('Yes');
   await expect(entry.getByLabel('Please specify')).toBeVisible();
   const positions = () => entry.locator('[data-period]').evaluateAll(items =>
@@ -231,7 +231,7 @@ test('report keeps private details while adding teachers and clears them on repl
   await click(page,'Remove first@gsps.edu.sg · first@gsps.edu.sg');
   await expect(detail).toHaveValue('');
   await detail.fill('Second only');
-  await page.getByLabel('Start date',{exact:true}).fill('2027-01-11');
+  await page.getByLabel('Start date',{exact:true}).fill('2083-01-11');
   await expect(detail.last()).toHaveValue('');
   expect(writes).toHaveLength(0);
 });
@@ -298,7 +298,7 @@ test('review a saved No relief report before changing '+(transfer?'teacher':'dat
   await click(page,'Edit');
   const dialog=page.getByRole('dialog');
   if (transfer) await dialog.getByLabel(/School alias/).fill('two');
-  else await dialog.getByLabel('Absence date').fill('2027-01-11');
+  else await dialog.getByLabel('Absence date').fill('2083-01-11');
   const prompts=[];
   page.on('dialog',async d=>{
     prompts.push(d.message());
@@ -314,7 +314,7 @@ test('review a saved No relief report before changing '+(transfer?'teacher':'dat
   expect(writes).toEqual([]);
   await click(dialog,'Save absence');
   await expect(dialog).toHaveCount(0);
-  expect(writes).toEqual([{id:expect.any(String),alias:transfer?'two':'one',date:transfer?day:'2027-01-11',periods:[2]}]);
+  expect(writes).toEqual([{id:expect.any(String),alias:transfer?'two':'one',date:transfer?day:'2083-01-11',periods:[2]}]);
 });
 
 test('Saving ordered absence rules updates the staff picker, hidden reasons and allowed times',async({page,context})=>{

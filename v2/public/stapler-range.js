@@ -1,6 +1,6 @@
 import {el} from './ui.js';
 import {lessonChoices,lessonLabel,toggleClass,addedClasses} from './stapler-lesson.js';
-import {legacyClassKey,plannerClassNames,matchesClass} from './roster-membership.js';
+import {legacyClassKey,plannerClassNames,matchesClass,plannerClasses} from './roster-membership.js';
 import {planBulkEdit} from './roster-stapler-cards.js';
 import {planPeriods} from './stapler-board.js';
 import {guardCoverEdit} from './stapler-review.js';
@@ -13,7 +13,8 @@ export function planRange(rows,{axis,key,slots,count,teachers,classes,values,cre
   if (!byClass && axis!=='teacher') throw Error('Choose a grid.');
   if (!slots?.length || slots.some(p=>!Number.isInteger(p) || p<0 || p>=count))
     throw Error('Check the selected periods.');
-  const ids=byClass ? classes : teachers;
+  const ids=byClass ? plannerClasses([],classes) : teachers;
+  if (byClass && key) key=ids.find(name=>legacyClassKey(name)===legacyClassKey(key)) || key;
   if (key && !ids.includes(key)) throw Error('Refresh the plan and choose the row again.');
   if (create && byClass && !teachers.includes(teacher)) throw Error('Choose a teacher for new cards.');
   const result=planBulkEdit(rows,{slots,action:'update',values,includePit:!!key && includePit,

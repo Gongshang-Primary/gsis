@@ -9,7 +9,7 @@ const teacher = user('tan'),
   smc = user('officer'),
   power = user('power', 'power'),
   admin = user('admin', 'admin');
-const date = '2027-01-08';
+const date = '2083-01-08';
 const initial = { onDuty: { [date]: [smc.email] } };
 const save = (actor, values = {}, state = initial) =>
   apply({ absenceEntry: { date, alias: 'Tan', ...values } }, state, actor);
@@ -27,10 +27,10 @@ test('A school alias and a calendar date suffice without a roster day', () => {
     assert.equal(save(actor, { alias: ' TAN@GSPS.EDU.SG ' }).absenceCalendar[0].by, actor.email);
   }
   assert.throws(() => save(other));
-  assert.throws(() => save(smc, { date: '2027-01-09' }));
+  assert.throws(() => save(smc, { date: '2083-01-09' }));
   assert.throws(() => save(teacher, {}, saved));
   for (const values of [
-    { date: '2027-02-29' },
+    { date: '2083-02-29' },
     { alias: 'tan@gsps.edu.sg.bad' },
     { alias: '' },
     { alias: 'a b' },
@@ -48,9 +48,9 @@ test('Part day changes and cancellations respect both dates and never modify rel
   const { id } = saved.absenceCalendar[0];
   const second = save(teacher, { start: '10:00', end: '11:00' }, saved);
   assert.throws(() => save(teacher, { start: '09:59', end: '11:00' }, saved));
-  assert.throws(() => save(smc, { id, date: '2027-01-09' }, saved));
+  assert.throws(() => save(smc, { id, date: '2083-01-09' }, saved));
   assert.throws(() => save(other, { id, alias: 'lim' }, saved));
-  const moved = save(teacher, { id, date: '2027-01-09' }, second);
+  const moved = save(teacher, { id, date: '2083-01-09' }, second);
   assert.equal(view(moved, smc).absenceCalendar.length, 1);
   assert.throws(() => apply({ absenceEntry: { id, cancel: true } }, moved, smc));
   const cancelled = apply({ absenceEntry: { id, cancel: true } }, moved, power);
@@ -205,7 +205,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await submit('Cancel absence');
   assert.equal(state.absenceCalendar.length, 1);
   await click('Report Absence');
-  await page.getByLabel('End date', { exact: true }).fill('2027-01-09');
+  await page.getByLabel('End date', { exact: true }).fill('2083-01-09');
   await page.getByLabel('Absent for', { exact: true }).selectOption('Time range');
   await page.getByLabel('Start time', { exact: true }).fill('09:00');
   await page.getByLabel('End time', { exact: true }).fill('10:30');
@@ -219,7 +219,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
       .map(({ date, start, end }) => [date, start, end]),
     [
       [date, '09:00', '10:30'],
-      ['2027-01-09', '09:00', '10:30'],
+      ['2083-01-09', '09:00', '10:30'],
     ],
   );
   assert.equal(state.days, undefined);
@@ -236,7 +236,7 @@ test('Phone viewport records and reloads a calendar entry without a timetable or
   await page.goto('https://roster.test/?date=' + date + '#Report');
   await page.reload();
   await page.getByLabel(/School alias/).fill('another');
-  await page.getByLabel('End date', { exact: true }).fill('2027-01-09');
+  await page.getByLabel('End date', { exact: true }).fill('2083-01-09');
   await click("I'm not available during the above selected periods");
   await page.getByText(/only report your own absence/).waitFor();
   assert.equal(state.absenceCalendar.length, 2);

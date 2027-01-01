@@ -51,7 +51,7 @@ function finishCoverEdit(edited,extra,release,consume) {
   if (rows.length>5000) throw Error('Use at most 5000 lessons.');
   validateCoverRefs(rows);
   const busy=new Set(), recess=new Set();
-  for (const row of rows) if (row.recess)
+  for (const row of rows) if (row.recess && !row.pit)
     for (const name of recessClassKeys(row)) for (const p of periods(row.periods)) recess.add(name+':'+p);
   for (const row of rows) if (!row.pit && !row.suspended && !row.mat && !row.recess) {
     const names=recessClassKeys(row);

@@ -46,7 +46,7 @@ for(const indexed of [false,true]) test('preconfirmation edits retain reviewed p
   const request=edit();
   const result=call(teacher,'report',request);
   const [saved]=result.rows;
-  assert.deepEqual(saved,{...row,generalNote:changed.generalNote,plan:row.plan.map((p,i)=>({...p,text:lessons[i].text}))});
+  assert.deepEqual(saved,{...row,editedBy:teacher.email,editedAt:saved.editedAt,generalNote:changed.generalNote,plan:row.plan.map((p,i)=>({...p,text:lessons[i].text}))});
   assert.equal(call(teacher,'report',request).applied,result.applied);
   assert.throws(()=>call(teacher,'report',{...request,absenceEntry:{id:row.id,instructions:{...changed,generalNote:'different'}}}),{status:409});
   assert.equal(call(teacher,'report-receipts',{pending:request.requestId}).matched,result.applied);
@@ -80,7 +80,7 @@ test('a report without a plan can add a note, then remove it without changing pe
   const [cleared]=call(teacher,'report',edit({...changed,generalNote:'',lessons:lessons.map(l=>({...l,text:''}))},
     {revision:2,before:updated})).rows;
   const {generalNote,...original}=row;
-  assert.deepEqual(cleared,original);
+  assert.deepEqual(cleared,{...original,editedBy:teacher.email,editedAt:cleared.editedAt});
 });
 
 test('reject unauthorized, stale, mixed and forged instruction writes without changing the saved report',t=>{
@@ -110,10 +110,36 @@ test('a changed colleague class must be reviewed and explicitly withdrawn, and f
   assert.throws(()=>call(teacher,'report',edit(changed,{revision:2,before:saved})),{status:409});
 });
 
-test('an overlapping timetable absence locks the entire report even when one lesson is still open',t=>{
-  const {call,mutate,edit}=fixture(t);
+for (const locked of [2,3]) for (const lock of ['confirmed','started'])
+  test(lock+' P'+locked+' keeps its text and proposal while another lesson is corrected',t=>{
+    const {call,mutate,edit,row,sql}=fixture(t);
+    mutate(day=>{
+      if (lock==='confirmed') day.absences.push({id:'part',staff:'teacher',periods:String(locked)});
+      else day.started=String(locked);
+    });
+    const view=call(teacher,'arrangements',{date,email:row.email,periods:row.periods,reportId:row.id});
+    const open=lessons.filter(l=>l.period!==locked);
+    const command={...changed,lessons:open};
+    assert.deepEqual(view.locked,[locked]);
+    assert.deepEqual(view.lessons.map(l=>l.period),open.map(l=>l.period));
+    assert.throws(()=>call(teacher,'report',edit()),{status:409});
+    assert.throws(()=>call(teacher,'report',edit({...command,withdraw:[locked]})),{status:409});
+    assert.throws(()=>call(teacher,'report',edit({...command,lessons:lessons.filter(l=>l.period===locked)})),{status:409});
+    const [saved]=call(teacher,'report',edit(command)).rows;
+    assert.deepEqual(saved.plan,row.plan.map((item,i)=>item.period===locked ? item : {...item,text:lessons[i].text}));
+    const changes=sql.exec('SELECT period FROM roster_instruction_versions WHERE revision=2');
+    assert.deepEqual(changes.map(r=>r.period),[open[0].period]);
+  });
+
+test('a new publication or a second confirmation closes the remaining editor',t=>{
+  const {call,mutate,edit,row}=fixture(t);
   mutate(day=>day.absences.push({id:'part',staff:'teacher',periods:'2'}));
-  assert.throws(()=>call(teacher,'report',edit()),/Lesson cover/);
+  const command=edit({...changed,lessons:[lessons[1]]});
+  assert.deepEqual(call(teacher,'arrangements',{date,email:row.email,periods:row.periods,reportId:row.id}).locked,[2]);
+  mutate((day,data)=>{data.visibility={[date]:true};});
+  assert.throws(()=>call(teacher,'report',command),/Lesson cover/);
+  mutate((day,data)=>{delete data.visibility;day.absences.push({id:'rest',staff:'teacher',periods:'3'});});
+  assert.throws(()=>call(teacher,'report',command),/Lesson cover/);
 });
 
 test('a reused lesson ID needs explicit retirement and a new review before it gets any instructions',t=>{
@@ -191,7 +217,7 @@ for (const indexed of [true,false]) test('private general note can change withou
   const request={revision:1,requestId:crypto.randomUUID(),before:row,absenceEntry:{id:row.id,generalNote:'  New note  '}};
   const result=call(teacher,'report',request);
   const saved=result.rows.find(r=>r.id===row.id);
-  assert.deepEqual(saved,{...row,generalNote:'New note'});
+  assert.deepEqual(saved,{...row,editedBy:teacher.email,editedAt:saved.editedAt,generalNote:'New note'});
   assert.deepEqual(call(teacher,'report',request).rows,result.rows);
   assert.equal(call(teacher,'report-receipts',{pending:request.requestId}).matched,result.applied);
   assert.throws(()=>call(teacher,'report',{...request,absenceEntry:{id:row.id,generalNote:'Replaced'}}),{status:409});
@@ -201,7 +227,7 @@ for (const indexed of [true,false]) test('private general note can change withou
   assert.throws(()=>call(duty,'report',{...clear,revision:1}),{status:409});
   const cleared=call(duty,'report',clear).rows.find(r=>r.id===row.id);
   const {generalNote,...without}=row;
-  assert.deepEqual(cleared,without);
+  assert.deepEqual(cleared,{...without,editedBy:duty.email,editedAt:cleared.editedAt});
   assert.equal(readRoster(sql).days[date],undefined);
   assert.throws(()=>call(teacher,'report',request),{status:409});
 });
@@ -214,7 +240,7 @@ test('free periods, No relief and older clock reports permit only a private gene
     mutate((day,data)=>{data.absenceCalendar=[before];});
     const request={requestId:crypto.randomUUID(),revision:i+1,before,absenceEntry:{id:row.id,generalNote:'Saved note'}};
     const saved=call(admin,'report',request).rows.find(r=>r.id===row.id);
-    assert.deepEqual(saved,{...before,generalNote:'Saved note'});
+    assert.deepEqual(saved,{...before,editedBy:admin.email,editedAt:saved.editedAt,generalNote:'Saved note'});
   }
 });
 
@@ -228,7 +254,7 @@ test('general note updates never change teaching text, existing proposals or pub
   const confirmed=confirm();
   const prior=readRoster(sql);
   const [saved]=call(teacher,'report',request(confirmed.revision)).rows;
-  assert.deepEqual(saved,{...row,generalNote:'Private'});
+  assert.deepEqual(saved,{...row,editedBy:teacher.email,editedAt:saved.editedAt,generalNote:'Private'});
   const final=readRoster(sql);
   assert.deepEqual(final.exchange,prior.exchange);
   assert.deepEqual(final.days,prior.days);
@@ -248,4 +274,16 @@ test('A confirmed note without a colleague proposal stays private to the reporte
   assert.throws(()=>call(changed,'save',{revision:confirmed.revision,
     data:{lessonAction:{date,id:first.id,action:'instruct',text:'Changed'}}}),/Refresh/);
   assert.deepEqual(readRoster(sql).exchange.notes.map(n=>n.text),lessons.map(l=>l.text));
+});
+
+for (const missing of [false,true]) test('unverified staff links require withdrawal before new teaching text · missing '+missing,t=>{
+  const {call,row,edit,sql}=fixture(t);
+  if (missing) sql.exec('DELETE FROM roster_arrangement_links WHERE report=?',row.id);
+  else sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','another@gsps.edu.sg') WHERE staff='peer'");
+  const view=call(teacher,'arrangements',{date,email:row.email,periods:row.periods,reportId:row.id});
+  assert.deepEqual(view.unverified,[2,3]);
+  assert.doesNotMatch(JSON.stringify(view),/@gsps|another|owner|recipientEmail/);
+  assert.throws(()=>call(teacher,'report',edit()),{status:409});
+  const [saved]=call(teacher,'report',edit({...changed,withdraw:[2,3]})).rows;
+  assert.deepEqual(saved.plan,lessons);
 });

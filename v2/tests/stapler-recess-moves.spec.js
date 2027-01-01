@@ -1,0 +1,195 @@
+import {test,expect} from '@playwright/test';
+import {fileURLToPath} from 'node:url';
+
+async function open(page,options={}) {
+  await page.route('**/*',route=>{
+    const {origin,pathname}=new URL(route.request().url());
+    if (origin!=='https://recess.test') return route.abort();
+    if (pathname==='/') return route.fulfill({contentType:'text/html',body:
+      '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/base.css">'+
+      '<link rel="stylesheet" href="/roster-classic.css"><main><div></div></main>'});
+    if (!/^\/[\w.-]+\.(js|css)$/.test(pathname)) return route.abort();
+    return route.fulfill({path:fileURLToPath(new URL('../public'+pathname,import.meta.url))});
+  });
+  await page.goto('https://recess.test/');
+  await page.evaluate(async ({clash=false,start=4,length=1})=>{
+    const {sharedStapler}=await import('/roster-stapler.js');
+    const {placeRecess}=await import('/stapler-board.js');
+    const date='2099-01-05',user={role:'admin',email:'fixture@example.org'};
+    const rows=[{id:'music',periods:length===1?'2':'6',subject:'Music',className:'P4A / 4B · Blue',
+      teachers:['one','two'],venue:'Hall',suspended:false}];
+    if (clash) rows.push({id:'art',periods:'3',subject:'Art',teachers:['two'],className:'6A',venue:'Lab',suspended:false});
+    const lessons=placeRecess(rows,['4A','4B'],start,start+length-1);
+    const state={date,canApply:true,canEdit:true,canConfirm:true,revision:1,version:1,initialised:true,
+      requests:[],sponsors:[],history:[],emptyClasses:['4A','4B'],lessons,startLessons:lessons,operational:rows,
+      staff:[{id:'one',name:'One'},{id:'two',name:'Two'}]};
+    const ctx={user,status(){},stapler:async ({action})=>{
+      const lock={owner:user.email,expiresAt:Date.now()+120000};
+      if (action==='acquire') return {...state,token:'synthetic',lock};
+      if (action==='renew') return {...state,lock};
+      return state;
+    }};
+    sharedStapler({tools:document.querySelector('main div')},ctx,date,()=>{});
+  },options);
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const cell=name=>page.getByRole('cell',{name,exact:true});
+  const pit=page.locator('.stapler-bin');
+  await button('Start editing').click();
+  await expect(button('Undo')).toBeDisabled();
+  return {button,cell,pit};
+}
+
+for (const action of ['click','drag','keyboard','dialog']) for (const clash of [false,true]) {
+  test('Recess '+action+(clash?' rejects the second teacher’s clash':' preserves the shared lesson'),async ({page})=>{
+    const {button,cell,pit}=await open(page,{clash});
+    const marker=cell('4A P4').getByRole('button',{name:'Recess'});
+    if (action==='drag') await marker.dragTo(cell('4A P2'));
+    if (action==='click') {
+      await marker.click();
+      await cell('4A P2').getByRole('button',{name:/Music/}).click();
+    }
+    if (action==='keyboard') {
+      await marker.click();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await expect(cell('4A P2')).toBeFocused();
+      await page.keyboard.press('Enter');
+    }
+    if (action==='dialog') {
+      await button('Manage recess').click();
+      await button('4A · P4').click();
+      await page.getByLabel('Start at').selectOption('2');
+      await button('Move recess').click();
+    }
+    if (clash) {
+      const message=action==='dialog' ? page.getByRole('dialog').getByRole('alert') :
+        page.locator('.stapler-selection [role=status]');
+      await expect(message).toContainText(/teacher.*P3/);
+      if (action==='dialog') await button('Cancel').click();
+      await expect(button('Undo')).toBeDisabled();
+      await expect(marker).toBeVisible();
+      await expect(cell('Two P3')).toContainText('Art');
+    } else {
+      await expect(button('Undo')).toBeEnabled();
+      await expect(cell('4A P2')).toContainText('Recess');
+    }
+    const period=clash?' P2':' P3';
+    for (const name of ['4A','4B','One','Two']) {
+      await expect(cell(name+period).getByRole('button',{name:/Music.*Blue.*Hall/})).toBeVisible();
+    }
+    await expect(cell('4B P4')).toContainText('Recess');
+    await expect(pit).toContainText('Card Pit (0)');
+  });
+}
+
+for (const start of [4,15]) test('Recess last tile drop on P'+(start+1)+' has no undo record',async ({page})=>{
+  const {button,cell}=await open(page,{start,length:2});
+  const tile=cell('4A P'+(start+1));
+  await tile.getByRole('button',{name:'Recess'}).dragTo(tile,{targetPosition:{x:5,y:5}});
+  await expect(button('Undo')).toBeDisabled();
+  await expect(tile).toContainText('Recess');
+  await expect(cell('4A P'+start)).toContainText('Recess');
+  await expect(cell('4A P6')).toContainText('Music');
+  await expect(page.locator('.stapler-selection [role=status]')).toContainText('Drag a card');
+});
+
+test('Recess level movement identifies every affected class before it parks a lesson',async ({page})=>{
+  const {button,cell,pit}=await open(page,{clash:true});
+  await page.getByLabel('Recess movement').selectOption('level');
+  const attempt=async ()=>{
+    await cell('4A P4').getByRole('button').click();
+    await cell('4B P2').getByRole('button').click();
+  };
+  await attempt();
+  const review=page.getByRole('dialog',{name:'Review recess change'});
+  await expect(review).toContainText('1 lesson card will leave');
+  await expect(review.getByRole('listitem')).toContainText('P2 · P4A / 4B · Blue · Music · Hall');
+  await review.getByRole('button',{name:'Cancel'}).click();
+  await expect(button('Undo')).toBeDisabled();
+  await expect(cell('4B P2')).toContainText('Music');
+  await attempt();
+  await review.getByRole('button',{name:'Move to Card Pit'}).click();
+  await expect(pit).toContainText('Card Pit (1)');
+  await expect(pit).toContainText('Music');
+  await expect(cell('Two P3')).toContainText('Art');
+  for (const name of ['4A','4B']) await expect(cell(name+' P2')).toContainText('Recess');
+  await button('Undo').click();
+  await expect(cell('4A P2')).toContainText('Music');
+  await expect(pit).toContainText('Card Pit (0)');
+});
+
+test('A parked recess can be placed from the Pit or reset after a class suspension',async ({page})=>{
+  const {button,cell,pit}=await open(page,{length:2});
+  await cell('4A P5').getByRole('button').click();
+  await button('Send to Pit').click();
+  const parked=pit.getByRole('button',{name:/Recess · 4A · P4,5/});
+  await expect(parked).toBeVisible();
+  await parked.click();
+  await cell('4A P3').click();
+  await expect(cell('4A P3')).toContainText('Recess');
+  await expect(cell('4A P4')).toContainText('Recess');
+  await expect(pit).toContainText('Card Pit (0)');
+  await button('Suspend teacher or class').click();
+  const d=page.getByRole('dialog',{name:'Suspend teacher or class'});
+  await d.getByLabel('Target').selectOption('class');
+  await d.getByLabel('Name').selectOption('4A');
+  await d.getByLabel('From period').selectOption('3');
+  await d.getByLabel('Through period').selectOption('3');
+  await d.getByLabel('Reason').fill('Assembly');
+  await d.getByRole('button',{name:'Suspend in draft'}).click();
+  await expect(pit).toContainText('Recess · 4A · P3,4');
+  await expect(cell('4A P3')).toContainText('Assembly');
+  await expect(cell('4A P4')).not.toContainText('Recess');
+  await button('Manage recess').click();
+  await expect(button('4A · Card Pit · P3,4')).toBeVisible();
+  await button('Reset recesses').click();
+  await expect(cell('4A P3')).toContainText('Assembly');
+  for (const p of [4,5]) await expect(cell('4A P'+p)).toContainText('Recess');
+  await expect(pit).toContainText('Card Pit (0)');
+});
+
+test('Picking up the second tile anchors a two period recess at the chosen cell for the level',async ({page})=>{
+  const {button,cell,pit}=await open(page,{length:2});
+  await page.getByLabel('Recess movement').selectOption('level');
+  await cell('4A P5').getByRole('button').dragTo(cell('4A P6'));
+  for (const name of ['4A','4B']) {
+    await expect(cell(name+' P4')).toContainText('Music');
+    for (const p of [5,6]) await expect(cell(name+' P'+p)).toContainText('Recess');
+    await expect(cell(name+' P7')).not.toContainText('Recess');
+  }
+  await expect(pit).toContainText('Card Pit (0)');
+  await button('Undo').click();
+  await expect(cell('4A P6')).toContainText('Music');
+  await expect(button('Undo')).toBeDisabled();
+});
+
+test('The recess dialog distinguishes park, place, remove, and reintroducing a break over shared teaching',async ({page})=>{
+  const {button,cell,pit}=await open(page);
+  await button('Manage recess').click();
+  await button('4A · P4').click();
+  await button('Send recess to Pit').click();
+  await expect(pit).toContainText('Recess · 4A · P4');
+  await button('Manage recess').click();
+  await button('4A · Card Pit · P4').click();
+  await page.getByLabel('Start at').selectOption('2');
+  await button('Place recess').click();
+  const review=page.getByRole('dialog',{name:'Review recess change'});
+  await expect(review.getByRole('listitem')).toContainText('P2 · P4A / 4B · Blue · Music · Hall');
+  await review.getByRole('button',{name:'Cancel'}).click();
+  await expect(cell('4A P2')).toContainText('Music');
+  await expect(pit).toContainText('Recess · 4A · P4');
+  await button('Manage recess').click();
+  await button('4A · Card Pit · P4').click();
+  await button('Remove recess').click();
+  await expect(pit).toContainText('Card Pit (0)');
+  await button('Manage recess').click();
+  const manage=page.getByRole('dialog',{name:'Manage recess'});
+  await manage.getByRole('checkbox',{name:'4A'}).check();
+  await manage.getByLabel('From period').selectOption('2');
+  await button('Add recess').click();
+  await expect(review.getByRole('listitem')).toContainText('P2 · P4A / 4B · Blue · Music · Hall');
+  await review.getByRole('button',{name:'Move to Card Pit'}).click();
+  await expect(pit).toContainText('Music');
+  await expect(cell('4A P2')).toContainText('Recess');
+  await expect(cell('4B P2')).not.toContainText('Music');
+});

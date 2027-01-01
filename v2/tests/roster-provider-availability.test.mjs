@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
+import { recordAbsenceAccounts } from '../server/roster-arrangement-links.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
 import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
@@ -42,6 +43,7 @@ function morning(t, later = false, needed = '3', available = '0-16') {
     day.lessons.push({id:'later',subject:'Art',className:'1P',teachers:['A'],periods:'6'});
   }
   day.absences = [{ id: 'cover', staff: 'A', periods: later ? '3,6' : needed }];
+  recordAbsenceAccounts(sql,{},{days:{[date]:day}});
   writeRoster(sql, { days: { [date]: day }, archive: [], published: {}, visibility: {}, runs: [] });
   function transaction(fn) {
     db.exec('BEGIN');

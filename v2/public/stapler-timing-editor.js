@@ -6,8 +6,19 @@ export function schoolStarts(ctx) {
 }
 
 export function usesSchoolDay(timing,ctx) {
-  const standard=planTiming({starts:schoolStarts(ctx)});
-  return JSON.stringify(planTiming(timing))===JSON.stringify(standard);
+  try {
+    const standard=planTiming({starts:schoolStarts(ctx)});
+    return JSON.stringify(planTiming(timing))===JSON.stringify(standard);
+  } catch {
+    // Older school settings can finish outside the planning day.
+    return false;
+  }
+}
+
+export function schoolTimingIssue(ctx) {
+  try { planTiming({starts:schoolStarts(ctx)}); }
+  catch (error) { return 'Check Roster school times. '+error.message; }
+  return '';
 }
 
 // Preserve typed values when the user temporarily shortens a plan or

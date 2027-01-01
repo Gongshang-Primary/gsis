@@ -6,8 +6,8 @@ import {
 
 const starts = Object.fromEntries(Array.from({ length: 17 }, (_, p) =>
   [p, String(7 + (p >> 1)).padStart(2, '0') + (p % 2 ? ':30' : ':00')]));
-const now = Date.parse('2027-01-06T07:30:00+08:00');
-const date = '2027-01-06';
+const now = Date.parse('2083-01-06T07:30:00+08:00');
+const date = '2083-01-06';
 const type = {id:'late', label:'Late arrival', allowSelectAll:false, todayOnly:true,
   allowedPeriods:[0,1,4], afterMinutes:450, minStartMinutes:450};
 const input = {typeId:'late',date,periods:[1,4]};
@@ -27,13 +27,13 @@ test('Singapore time, full date ranges, period restrictions and label snapshot',
   assert.deepEqual(check({}),{typeId:type.id,typeLabel:type.label});
   assert.throws(()=>check({},now-1),/07:30/);
   for(const args of [{typeId:''},{typeId:'unknown'},{periods:[0]},{periods:[3]},
-    {periods:undefined,start:'07:00',end:'10:00'},{until:'2027-01-07'},{date:'2027-01-05'}])
+    {periods:undefined,start:'07:00',end:'10:00'},{until:'2083-01-07'},{date:'2083-01-05'}])
     assert.throws(()=>check(args));
   assert.deepEqual(validateAbsenceType([],{date},starts),{});
   assert.throws(()=>validateAbsenceType([],input,starts));
 });
 
-const row = {id:'r1',from:date,to:'2027-01-08',levels:[4],periodsByLevel:{4:[6,7]}};
+const row = {id:'r1',from:date,to:'2083-01-08',levels:[4],periodsByLevel:{4:[6,7]}};
 const recess = {baseName:'Haze Recess',activations:[row,{...row,id:'r2'}]};
 const day = {date,lessons:['4A','4A','4B','3B','4 Math TG 2','P4','J4'].map(className=>({className}))};
 
@@ -42,14 +42,14 @@ test('overlapping recess dates produce one vacancy per class and period, no publ
   assert.deepEqual(slots.map(x=>[x.className,x.period]),[['4A',6],['4A',7],['4B',6],['4B',7]]);
   assert.equal(new Set(slots.map(x=>x.id)).size,4);
   assert.deepEqual(slots,recessSlots({...recess,activations:[row]},day));
-  assert.deepEqual(recessSlots(recess,{...day,date:'2027-01-09'}),[]);
+  assert.deepEqual(recessSlots(recess,{...day,date:'2083-01-09'}),[]);
   assert.deepEqual(recessSlots(recess,{...day,schoolDay:false}),[]);
   assert.deepEqual(recessSlots(undefined,day),[]);
   assert.equal(day.assignments,undefined);
 });
 
 test('recess settings require valid dates, levels and selected periods',()=>{
-  for(const change of [{from:'2027-02-31'}, {to:'2026-12-31'}, {levels:[0]}, {levels:[4,4]},
+  for(const change of [{from:'2083-02-31'}, {to:'2082-12-31'}, {levels:[0]}, {levels:[4,4]},
     {levels:[]}, {periodsByLevel:{4:[]}}, {periodsByLevel:{5:[1]}}, {periodsByLevel:{4:[-1]}}])
     assert.throws(()=>validateRecess({...recess,activations:[{...row,...change}]}));
 });
@@ -67,7 +67,7 @@ test('server enforces type settings, persists valid ranges and retains historic 
   }
   const saved=apply(settings, {}, admin,starts);
   assert.deepEqual(view(saved,staff).absenceTypes,[current]);
-  const request={alias:'staff',date,until:'2027-01-07',periods:[1,4]};
+  const request={alias:'staff',date,until:'2083-01-07',periods:[1,4]};
   assert.throws(()=>apply({absenceEntry:request},saved,staff,starts),/type/);
   const add={...request,typeId:current.id};
   assert.throws(()=>apply({absenceEntry:{...add,periods:[1,5]}},saved,staff,starts),/permitted/);
@@ -137,7 +137,7 @@ test('mismatched types, multiple records and ranges cannot silently merge',()=>{
   const many=reviewAbsence([prior,{...prior,id:'later',periods:[2]}],incoming,starts);
   assert.equal(many.conflicts.length,2);
   assert.equal(many.merge,undefined);
-  for(const command of [{...incoming,until:'2027-01-07'},{...incoming,typeId:'leave'}])
+  for(const command of [{...incoming,until:'2083-01-07'},{...incoming,typeId:'leave'}])
     assert.equal(reviewAbsence([prior],command,starts).merge,undefined);
   const timed={id:'old',date,email:staff.email,start:'07:20',end:'08:10'};
   const change={date,alias:'staff',start:'08:00',end:'09:00'};
@@ -178,11 +178,11 @@ test('required detail follows a renamed type, rejects whitespace and preserves t
   const merged=apply({absenceEntry:edit},reports,staff,starts);
   assert.equal(merged.absenceCalendar[0].otherReason,'Staff workshop');
   assert.throws(()=>apply({absenceEntry:{...edit,otherReason:'  '}},reports,staff,starts),/detail/i);
-  for (const patch of [{date:'2027-01-07'},{alias:'someone'}])
+  for (const patch of [{date:'2083-01-07'},{alias:'someone'}])
     assert.throws(()=>apply({absenceEntry:{...edit,...patch}},reports,admin,starts),/detail/i);
   const inactive=apply({absenceTypes:[{...rule,active:false}]},reports,admin,starts);
   assert.deepEqual(inactive.absenceCalendar,[row]);
-  assert.throws(()=>apply({absenceEntry:{...add,date:'2027-01-07',otherReason:'Done'}},inactive,staff,starts),/current absence type/);
+  assert.throws(()=>apply({absenceEntry:{...add,date:'2083-01-07',otherReason:'Done'}},inactive,staff,starts),/current absence type/);
   assert.equal(apply({absenceEntry:{id:row.id,cancel:true}},inactive,staff,starts).absenceCalendar.length,0);
   assert.equal(view(reports,{...staff,email:'peer@gsps.edu.sg'}).absenceCalendar,undefined);
 });

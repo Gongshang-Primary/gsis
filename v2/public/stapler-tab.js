@@ -23,9 +23,32 @@ const lessonFields=['id','className','groupOnly','subject','venue','periods','te
   'pit','mat','recess','defaultPeriods','coverFor','coverRefs','period','original','displaced'];
 const timing=['starts','ends','endOfDayMinutes'];
 const classes=['customClasses','emptyClasses'];
-const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes];
+const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes,
+  'setup','staff','guest'];
 const copy=draft=>JSON.parse(JSON.stringify(draft,draftFields));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+// Only for downloading a retained edit. A newer revision may reuse an alias
+// or have different staff and hours. Never restore these links to the server.
+export function draftSetup(online,imported,schoolStarts) {
+  const {starts=schoolStarts,ends,endOfDayMinutes}=imported?.starts ? imported : online;
+  const {customClasses=[],emptyClasses=[]}=imported || online;
+  const staff=online.staff.map(({id,name,guest})=>({id,name,...(guest?{guest:true}:{})}));
+  for (const {id,name} of imported?.guests || []) staff.push({id,name,guest:true});
+  return {staff,customClasses,emptyClasses,starts,...(ends ? {ends,endOfDayMinutes} : {})};
+}
+
+export function localDraftOptions(draft,online,schoolStarts) {
+  // Older encrypted copies kept only the base version and imported changes.
+  if (!draft.setup && draft.version!==online.version)
+    throw Error('This earlier copy lacks the setup for version '+draft.version+'. Keep it in this tab.');
+  const setup=draft.setup || draftSetup(online,draft.classImport,schoolStarts);
+  const ids=new Set(setup.staff.map(p=>p.id));
+  if (ids.size!==setup.staff.length ||
+      draft.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!ids.has(id))))
+    throw Error('This copy has a missing or duplicate teacher. Keep it in this tab and check Plan staff.');
+  return {date:online.date,...setup,lessons:draft.lessons};
+}
 
 export function matchesImport(expected,actual,previous={}) {
   if (!expected) return true;
@@ -134,7 +157,7 @@ export function tabDraft(date,secret,actor={}) {
   }
 
   function record(draft,pending) {
-    const row=draft && copy({version:draft.version,lessons:draft.lessons,classImport:draft.classImport});
+    const row=draft && copy({version:draft.version,lessons:draft.lessons,classImport:draft.classImport,setup:draft.setup});
     return update(book=>{
       if (row) book.drafts=[row,...book.drafts.filter(other=>!same(row,other)).slice(0,4)];
       if (pending) book.pending=pending;

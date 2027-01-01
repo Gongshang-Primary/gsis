@@ -96,3 +96,29 @@ test('an inconsistent publication cannot relabel another date as the selected da
   assert.equal(review.publication,null);
   assert.match(review.issue,/publication/i);
 });
+
+import {view} from '../server/suite-roster.mjs';
+import {reconcileDuties} from '../public/suite-roster-policy.js';
+
+test('shared classes and groups keep distinct labels in school review without disclosing member details',()=>{
+  const ctx=context('power');
+  const rows=ctx.data.published[date];
+  rows[0].groupOnly=true;
+  rows[1].members=[{className:'4A',teachers:['Private name']},
+    {className:'4A',groupOnly:true,teacherId:'Private id'}];
+  const shared=view(ctx.data,ctx.user);
+  const result=dailyAssignments({...ctx,data:shared,rosterSummary:{[date]:{published:true}}},date);
+  const expected=['TG 4A','4A + TG 4A','4A'];
+  assert.deepEqual(result.publication.slice(0,3).map(r=>r.className),expected);
+  assert.doesNotMatch(JSON.stringify(shared.published),/members|Private|coverStaffId|absent|teacherId/);
+  const admin=dailyAssignments({...ctx,user:{role:'admin'}},date);
+  assert.deepEqual(admin.publication.slice(0,3).map(r=>r.className),expected);
+  ctx.data.days[date].lessons[0].groupOnly=true;
+  assert.equal(dailyAssignments({...ctx,user:{role:'admin'}},date).draft[0].className,'TG 4A');
+});
+
+test('same name for different teaching groups still counts as a change to a duty',()=>{
+  const original=context().data.published[date][0];
+  for (const change of [{groupOnly:true},{members:[{className:'4A'},{className:'4A',groupOnly:true}]}])
+    assert.equal(reconcileDuties([{...original,...change}],[original])('first').comparison,'Draft differs');
+});

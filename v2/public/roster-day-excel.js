@@ -1,7 +1,8 @@
 // Export only the supplied authorised day or saved timetable. ExcelJS is bundled offline.
-import { classNames, membership, plannerClassNames, timetableGroup, validMembership } from './roster-membership.js';
+import { classLabel, classNames, membership, plannerClassNames, plannerClassMap, resolvedClassNames, timetableGroup, validMembership } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
+import {cardStatus, originalSlots} from './stapler-comparison.js';
 import { planTiming, clock } from './stapler-times.js';
 
 const order = new Intl.Collator('en-SG',{numeric:true});
@@ -32,7 +33,7 @@ const displayLabel = row => row.groupOnly ? 'TG '+row.className : row.className;
 
 // Keep one charged duty while projecting it into each linked class and TG.
 // Only explicit groups gain a separate sheet. Old single labels stay unchanged.
-function projectMembership(classes,groups,row,p,details,namesFor=classNames) {
+function projectMembership(classes,groups,row,p,details,forms) {
   const linked=new Map(), labels=new Map();
   function add(map,key,value) {
     if (!map.has(key)) map.set(key,new Set());
@@ -40,9 +41,11 @@ function projectMembership(classes,groups,row,p,details,namesFor=classNames) {
   }
   for (const member of row.members || [row]) {
     const [base,group]=membership(member);
-    for (const name of namesFor(member)) add(linked,name,group);
-    const scoped=timetableGroup({...member,subject:member.subject ?? row.subject});
-    if (scoped) add(labels,scoped,base);
+    const names=forms ? resolvedClassNames(member,forms) : classNames(member);
+    for (const name of names) add(linked,name,group);
+    const className=forms ? classLabel(member,forms) : member.className;
+    const scoped=timetableGroup({...member,className,subject:member.subject ?? row.subject});
+    if (scoped) add(labels,scoped,forms ? names.join(', ') : base);
   }
   for (const [name,tgs] of linked) cell(classes,name,p,words(details,...tgs));
   for (const [name,forms] of labels) cell(groups,name,p,words(details,...forms));
@@ -58,13 +61,29 @@ export function staplerSheets(input) {
   checkDate(date,lessons);
   const names=new Map(staff.map(({id,name})=>[id,name]));
   const teachers=new Map(staff.map(({name})=>[name,new Map()]));
+  const labels=input.classLabels || plannerClassMap(lessons,[...customClasses,...emptyClasses]);
   const classes=new Map([...customClasses,...emptyClasses].map(name=>[name,new Map()]));
   const groups=new Map(), rows=[];
+  const {before,intervals}=input;
+  const status=before?.length ? cardStatus(before,intervals) : null;
   const times=starts && planTiming(input).periods.map(p=>clock(p.startMinutes)+' to '+clock(p.endMinutes));
   let last=(times?.length ?? 17)-1;
   for(const l of lessons) {
-    if (l.pit || l.mat) continue;
+    if (l.pit) continue;
     const people=l.teachers.map(id=>names.get(id));
+    if (l.mat) {
+      // A replacement cannot hide a suspension. The reason stays private.
+      const teacher=l.mat==='teacher';
+      const targets=teacher ? people : resolvedClassNames(l,labels);
+      if (!['class','teacher'].includes(l.mat) || !targets.length || targets.some(name=>!name))
+        throw Error('Check the suspended teacher or class.');
+      for (const p of periods(l.periods,false)) {
+        if (times && p>=times.length) throw Error('Check the plan period times.');
+        last=Math.max(last,p);
+        for (const target of targets) cell(teacher?teachers:classes,target,p,'Suspended');
+      }
+      continue;
+    }
     if (l.recess===true) {
       // Classic uses the form room for an unstaffed class recess.
       const room=l.venue===undefined ? '' : l.venue;
@@ -78,10 +97,22 @@ export function staplerSheets(input) {
       if (times && p>=times.length) throw Error('Check the plan period times.');
       last=Math.max(last,p);
       rows.push([date,p,displayLabel(l),l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
+      const change=status?.(l,p);
+      const tag=flag || (['Edited','Transferred','Relief'].includes(change) ? change : '');
       for (const name of people)
-        cell(teachers,name,p,words(flag,displayLabel(l),l.subject,l.venue));
-      projectMembership(classes,groups,l,p,words(flag,l.subject,team,l.venue),plannerClassNames);
+        cell(teachers,name,p,words(tag,l.groupOnly?displayLabel(l):classLabel(l,labels),l.subject,l.venue));
+      projectMembership(classes,groups,l,p,words(tag,l.subject,team,l.venue),labels);
     }
+  }
+  if (status) {
+    const previous=originalSlots(before,lessons,names,intervals,[...labels.values()]);
+    const markEmpty=(grid,key,prior)=>{
+      if (!grid.has(key)) return;
+      for (const p of prior.keys()) if (p<=last && !grid.get(key).has(p))
+        cell(grid,key,p,'Moved or removed');
+    };
+    for (const [id,ps] of previous.teacher) markEmpty(teachers,names.get(id),ps);
+    for (const [name,ps] of previous.class) markEmpty(classes,name,ps);
   }
   return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
     widths:[15,times?26:10,22,20,19,35,16],rows:rows.sort(sorted),times},
@@ -145,9 +176,14 @@ async function download(kind,date,sheets,state) {
         c.alignment={wrapText:true,vertical:'middle'};
         const lines=String(c.value??'').split('\n');
         height=Math.max(height,lines.reduce((n,s)=>n+Math.max(1,Math.ceil(s.length/(widths[i-1]-2))),0));
-        const warning=['Unfilled','Suspended'].includes(c.value);
-        if (warning || row.number%2===0)
-          c.fill={type:'pattern',pattern:'solid',fgColor:{argb:warning?'FFFFE4BC':'FFEAF4F6'}};
+        const planCell=kind==='STAPLER' && name!=='Plan' && i>2 ||
+          kind==='STAPLER week' && values[2]==='Plan' && i>4;
+        const warning=['Unfilled','Suspended'].includes(c.value) ||
+          (planCell && lines.some(s=>s==='Suspended' || s.startsWith('Suspended · ')));
+        const change=planCell && lines.some(s=>/^(?:Edited|Transferred|Relief) · /.test(s));
+        const tint=warning ? 'FFFFE4BC' : change ? 'FFDBF3EA' : planCell && c.value==='Moved or removed' ?
+          'FFE4E4EC' : row.number%2===0 ? 'FFEAF4F6' : '';
+        if (tint) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:tint}};
       });
       row.height=Math.min(405,7+height*15);
     }
@@ -162,9 +198,13 @@ async function download(kind,date,sheets,state) {
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
+const planState=input=>input.dirty ? 'Unsaved draft' : Number.isSafeInteger(input.version) && input.version>0 ?
+  'Version '+input.version : 'Working copy';
+export function downloadPlanWeek(input,sheets,week) {
+  return download('STAPLER week',input.date,sheets,words(week,planState(input),'Other days use the imported baseline'));
+}
 export async function exportStaplerDay(input) {
-  const state=input.dirty ? 'Unsaved draft' : Number.isSafeInteger(input.version) && input.version>0 ?
-    'Version '+input.version : 'Working copy';
+  const state=planState(input);
   return download('STAPLER',input.date,staplerSheets(input),
     words(state,input.endOfDayMinutes && 'End of day '+clock(input.endOfDayMinutes)));
 }

@@ -1,3 +1,4 @@
+import { lessonLabel } from './roster-arrangements.js';
 import {draftStatus} from './roster-draft-time.js';
 import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
@@ -834,7 +835,7 @@ export function mount(root, ctx) {
           for (const row of assignments) {
             const item = el(
               'li',
-              ['P' + row.period, row.className, row.subject, row.venue].filter(Boolean).join(' · '),
+              ['P' + row.period, lessonLabel(row), row.subject, row.venue].filter(Boolean).join(' · '),
             );
             if (row.instruction) item.append(instructionNote(row));
             list.append(item);
@@ -1245,7 +1246,7 @@ export function mount(root, ctx) {
     }
     const reportColumns = [
       ['period', 'Period'],
-      ['className', 'Class / TG'],
+      ['className', 'Class / TG', null, lessonLabel],
       ['subject', 'Subject'],
       ['venue', 'Venue'],
       ['cover', 'Relief teacher'],
@@ -1617,7 +1618,7 @@ export function mount(root, ctx) {
         proposalPanel(ui.tools,ctx,date,{schedule:s,state:plannerState});
         const started = new Set(periods(freezeStarted(day,ctx.periodStarts).started));
         for (const r of overlaps.filter(r => r.origin === 'peer' && !started.has(r.period))) {
-          const label = r.cover + ' · P' + r.period + ' · ' + r.className;
+          const label = r.cover + ' · P' + r.period + ' · ' + lessonLabel(r);
           ui.tools.append(button('Release peer cover · ' + label, () => confirmAction(
             'Release peer cover', label + '. Only this period will reopen. The original absence stays recorded.',
             'Confirm release', async () => {
@@ -1660,7 +1661,7 @@ export function mount(root, ctx) {
       warning.append(el('strong','Review shared cover before publishing'),
         el('p','These duties have no single confirmed room. Release each earlier decision to check the lessons separately. Published duties stay unchanged.'));
       for (const row of rows.filter(r => unclear.has(r.id)))
-        warning.append(el('p',['P'+row.period,row.className,row.venue,row.absent,row.cover || row.origin].filter(Boolean).join(' · ')));
+        warning.append(el('p',['P'+row.period,lessonLabel(row),row.venue,row.absent,row.cover || row.origin].filter(Boolean).join(' · ')));
       ui.tools.append(warning);
     }
     const assignable = retained.size ? rows.filter(row => !retained.has(row.id)) : rows;
@@ -1673,7 +1674,7 @@ export function mount(root, ctx) {
         if (choices.length) ui.tools.append(button('Release earlier decision', () => {
           const dialog = modal('Release earlier decision');
           const options = choices.map(row => [row.id,
-            ['P' + row.period, row.className, row.subject, row.absent, row.cover || row.origin].filter(Boolean).join(' · ')]);
+            ['P' + row.period, lessonLabel(row), row.subject, row.absent, row.cover || row.origin].filter(Boolean).join(' · ')]);
           const decision = pick('Saved decision', [['', 'Choose a decision…'], ...options], '');
           decision.required = true;
           dialog.add(el('p', 'Remove only this decision for ' + date + '. The absence stays recorded.'), decision);
@@ -1732,7 +1733,7 @@ export function mount(root, ctx) {
               [r.period],
             ).periods[0].green;
             const inputs = form(
-              r.className + ' · ' + r.subject + ' · Period ' + r.period,
+              lessonLabel(r) + ' · ' + r.subject + ' · Period ' + r.period,
               [
                 ['decision', 'Cover decision', [
                   ['assign', 'Assign or clear'],

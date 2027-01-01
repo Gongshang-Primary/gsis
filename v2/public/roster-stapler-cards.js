@@ -1,6 +1,7 @@
+import {planStaff} from './stapler-staff.js';
 import {timingEditor} from './stapler-timing-editor.js';
 import {planPeriods,freePeriods} from './stapler-board.js';
-import {plannerClassNames as classNames,matchesClass,membership,validMembership} from './roster-membership.js';
+import {classLabel,legacyClassKey,plannerClassNames,plannerClassMap,plannerScope,resolvedClassNames,matchesClass,membership,validMembership} from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periods } from './suite-roster-policy.js';
 
@@ -34,7 +35,8 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
         fields.className=nextGroup;
       } else fields.className=nextGroup ? label+' · '+nextGroup : label;
     }
-    if (fields.className!==undefined && !validMembership(fields))
+    const members=plannerClassNames(fields).map(legacyClassKey);
+    if (fields.className!==undefined && (!validMembership(fields) || new Set(members).size!==members.length))
       throw Error('Enter distinct classes separated by commas and at most one teaching group.');
     return fields;
   }
@@ -66,6 +68,21 @@ export function planBulkEdit(lessons,{teacher,group,slots,action,values={},creat
   return {rows,changed,created,unchanged:matched-changed};
 }
 
+// Match grid labels, including those chosen from lessons in the Pit. A
+// linked group remains narrower than either of its whole class targets.
+export function classTargets(rows,known=[],bulk=false) {
+  const labels=plannerClassMap(rows,known);
+  const targets=new Set(plannerClassMap([],known).values());
+  for (const row of rows) {
+    if (row.groupOnly || bulk && row.pit) continue;
+    const members=resolvedClassNames(row,labels), group=membership(row)[1];
+    for (const name of members) targets.add(name);
+    if (members.length && (group || bulk && members.length>1))
+      targets.add(classLabel(row,labels));
+  }
+  return [...targets].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+}
+
 export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
   const d=dialog('Edit multiple cards');
   function select(label,items) {
@@ -77,7 +94,7 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
     return input;
   }
   const teacher=select('Teacher',[['','All teachers'],...names]);
-  const groups=[...new Set([...extraClasses,...lessons.filter(l=>!l.pit && !l.groupOnly).flatMap(l=>[...classNames(l),l.className]).filter(Boolean)])].sort();
+  const groups=classTargets(lessons,extraClasses,true);
   const group=select('Class / TG',[['','All classes'],...groups.map(g=>[g,g])]);
   const period=select('Period',[['','All periods'],['several','Choose several'],...Array.from({length:count},(_,p)=>[String(p),'P'+p])]);
   const multiple=d.field('Selected periods','');
@@ -115,7 +132,8 @@ export function bulkCards(dialog,lessons,names,edit,extraClasses=[],count=17) {
   d.show();
 }
 
-export function cardPit(host,lessons,names,editCard,edit,bind,view) {
+export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
+  const labels=plannerClassMap(lessons,known);
   const cards=lessons.filter(l=>l.pit);
   const panel=el('details',null,'stapler-pit');
   panel.open=!view.pitClosed;
@@ -129,11 +147,13 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view) {
   search.setAttribute('aria-label',search.placeholder);
   function draw() {
     view.pitQuery=search.value;
+    const query=search.value.toLowerCase().trim(), key=legacyClassKey(query);
     list.replaceChildren();
     for (const card of cards) {
-      const label=[card.subject,card.groupOnly?'TG '+card.className:card.className,card.venue,card.teachers.map(id=>names.get(id)).join(', '),
+      const label=[card.subject,card.groupOnly?'TG '+card.className:classLabel(card,labels),card.venue,card.teachers.map(id=>names.get(id)).join(', '),
         card.periods && 'P'+card.periods].filter(Boolean).join(' · ');
-      if (label.toLowerCase().includes(search.value.toLowerCase().trim())) {
+      if (label.toLowerCase().includes(query) || card.className?.toLowerCase().includes(query) ||
+          plannerClassNames(card).some(name=>legacyClassKey(name).includes(key))) {
         const control=edit ? button(label,()=>editCard(card)) : el('span',label);
         bind(control,card);
         list.append(control);
@@ -151,10 +171,13 @@ export function suspendCards(rows,target,id,from,to,reason) {
   if (reason.trim().length>240) throw Error('Use up to 240 characters for the reason.');
   const teacher=target==='teacher';
   const next=rows.flatMap(row=>{
-    if (row.pit || row.recess || row.suspended || !(teacher ? row.teachers.includes(id) : matchesClass(row,id))) return [row];
+    if (row.pit || row.suspended || !(teacher ? row.teachers.includes(id) : matchesClass(row,id))) return [row];
     const slots=periods(row.periods);
     const moved=slots.filter(n=>n>=from && n<=to);
     if (!moved.length) return [row];
+    // Recess is one continuous break. Keep its last and default periods
+    // together when any part falls under this class suspension.
+    if (row.recess) return [{...row,pit:true}];
     const remaining=slots.filter(n=>n<from || n>to);
     const parked={...row,pit:true,periods:moved.join(',')};
     if (teacher && row.teachers.length>1 && !row.coverFor) {
@@ -166,7 +189,7 @@ export function suspendCards(rows,target,id,from,to,reason) {
     }
     return remaining.length ? [{...row,periods:remaining.join(',')},{...parked,id:crypto.randomUUID()}] : [parked];
   });
-  const existing=next.findIndex(row=>row.mat===target && (teacher ? row.teachers[0]===id : row.className===id) &&
+  const existing=next.findIndex(row=>row.mat===target && (teacher ? row.teachers[0]===id : plannerScope(row)===plannerScope({className:id})) &&
     periods(row.periods).join()===periods(from+'-'+to).join());
   if (existing>=0) {
     next[existing]={...next[existing],subject:reason.trim()};
@@ -189,7 +212,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[],count=17) {
   const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
   const who=selector('Name',names);
   target.onchange=()=>{
-    const groups=[...new Set([...extraClasses,...rows.flatMap(row=>[...classNames(row),...(!row.groupOnly && membership(row)[1] ? [row.className] : [])])])].sort();
+    const groups=classTargets(rows,extraClasses);
     who.replaceChildren();
     for (const [key,label] of target.value==='teacher' ? names : groups.map(g=>[g,g])) who.add(new Option(label,key));
   };
@@ -199,7 +222,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[],count=17) {
   const reason=d.field('Reason');
   reason.required=true;
   reason.maxLength=240;
-  d.add(el('p','A teacher suspension moves only that teacher to the Card Pit. A class suspension moves the whole shared lesson. The grey mat keeps the reason. You can place cards over it.'));
+  d.add(el('p','A teacher suspension moves only that teacher to the Card Pit. A class suspension moves the whole shared lesson and any overlapping recess to the Card Pit. The grey mat keeps the reason. You can place cards over it.'));
   d.submit('Suspend in draft',()=>{
     if (!edit(suspendCards(rows,target.value,who.value,Number(from.value),Number(to.value),reason.value)))
       throw Error('Refresh before editing.');
@@ -208,21 +231,7 @@ export function suspendDialog(dialog,rows,names,edit,extraClasses=[],count=17) {
 }
 
 export function setupControls(actions,dialog,state,starts,configure) {
-  actions.append(button('Plan staff',()=>{
-    const d=dialog('Plan staff');
-    const name=d.field('Teacher name');
-    name.required=true;
-    name.maxLength=100;
-    const select=el('select');
-    select.setAttribute('aria-label','Teacher source');
-    select.add(new Option('Link by exact published Deploy name','link'));
-    select.add(new Option('Custom teacher for planning only','guest'));
-    const guests=state.staff.filter(p=>p.guest);
-    d.add(select,el('p','To link a custom teacher, enter the same name used in Deploy. A custom teacher can only teach in a draft.'));
-    if (guests.length) d.add(el('p','Planning only · '+guests.map(p=>p.name).join(', ')));
-    d.submit('Save staff revision',()=>configure({teacher:name.value,link:select.value==='link'}));
-    d.show();
-  }),button('Period setup',()=>{
+  actions.append(button('Plan staff',()=>planStaff(dialog,state,configure)),button('Period setup',()=>{
     const d=dialog('Plan period setup');
     const read=timingEditor(d,{...state,starts},!!state.starts);
     d.submit('Save period revision',()=>configure(read()));

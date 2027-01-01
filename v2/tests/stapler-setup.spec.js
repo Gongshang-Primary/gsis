@@ -14,7 +14,7 @@ const file=(subject='Art',customClasses=[])=>nativePlan({date,staff,starts,custo
 
 // Real STAPLER transactions with a private in-memory school. No browser traffic
 // leaves the fixture. Reloading the tab keeps its session recovery key.
-async function school(page) {
+async function school(page,actor=user) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(query,...args) {
     const rows=db.prepare(query).all(...args);
@@ -26,13 +26,14 @@ async function school(page) {
   const day=emptyDay(date);
   day.staff=['Alex','Beta'].map(name=>({id:'private_'+name,name,group:'EO',quota:'5',available:'0-16'}));
   day.lessons=[{id:'base',teachers:['private_Alex'],periods:'0',subject:'Math',className:'4A',venue:'Room'}];
-  writeRoster(sql,{days:{[date]:day},runs:[],published:{}});
+  writeRoster(sql,{days:{[date]:day},runs:[],published:{},
+    ...(actor.role==='user' ? {onDuty:{[date]:[actor.email]}} : {})});
   const secret=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
   const commands=[], errors=[];
   function request(body) {
     db.exec('BEGIN');
     try {
-      const result=suite.run('roster','stapler',user,{expectedActor:user.email,...body});
+      const result=suite.run('roster','stapler',actor,{expectedActor:actor.email,...body});
       db.exec('COMMIT');
       if (body.tabRecovery && result.initialised && result.canEdit) result.tabKey=secret;
       return result;
@@ -57,7 +58,7 @@ async function school(page) {
       const {sharedStapler}=await import('/roster-stapler.js');
       sharedStapler({tools:document.querySelector('main div')},{user,revision:0,
         stapler:window.planRequest,status(){}},date,()=>{});
-    },{date,user});
+    },{date,user:actor});
     await expect(page.getByRole('button',{name:'Refresh plan'})).toBeVisible();
   }
   async function review(payload,setup=true) {
@@ -72,9 +73,90 @@ async function school(page) {
   await enter();
   await click('Copy these lessons once');
   await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
-  return {db,commands,errors,click,enter,review,dialog,read:()=>request({action:'read',date}),
+  return {db,commands,errors,click,enter,review,dialog,request,read:()=>request({action:'read',date}),
+    revoke:()=>writeRoster(sql,{...readRoster(sql),onDuty:{}}),
     baseline:()=>readRoster(sql).days[date],day};
 }
+
+test('Download the selected local copy with its own guest and clock without taking the online lock',async({page})=>{
+  const {db,commands,errors,click,enter,review,dialog,request,read}=await school(page);
+  try {
+    const retained=()=>page.evaluate(()=>JSON.stringify(sessionStorage));
+    await review(file('Art',['Club']));
+    await click('Replace draft',dialog);
+    await expect.poll(retained).toContain('gsis.stapler.recovery');
+    const earlier=await retained();
+    await review(file('English',['Band']),false);
+    await click('Replace draft',dialog);
+    await expect.poll(retained).not.toBe(earlier);
+    const both=await retained();
+    await click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    const {token}=request({action:'acquire',date,version:0,revision:0});
+    request({action:'configure',date,version:0,revision:0,token,teacher:'Later'});
+    const online=read();
+    page.once('dialog',d=>d.accept());
+    await enter();
+    const selection=page.getByLabel('Local draft',{exact:true});
+    await expect(selection).toBeVisible();
+    await expect(page.getByRole('button',{name:'Use my draft'})).toHaveCount(0);
+    async function download(button,detail,filename) {
+      await click(button);
+      await expect(dialog).toContainText(detail);
+      const [download]=await Promise.all([page.waitForEvent('download'),click('Download JSON',dialog)]);
+      expect(download.suggestedFilename()).toContain(filename);
+      const content=await readFile(await download.path(),'utf8');
+      expect(content).not.toMatch(/private_|guest_|@gsps|token|tabKey|pending|requests/);
+      return JSON.parse(content);
+    }
+    const local='Download local draft JSON';
+    const latest=await download(local,'Latest copy','Local_v0_latest');
+    expect(latest.tiles[0].subject).toBe('English');
+    expect(latest.classes.map(c=>c.name)).toContain('Band');
+    await selection.selectOption({index:1});
+    const first=await download(local,'Earlier copy 1','Local_v0_earlier_1');
+    expect(first.tiles[0].subject).toBe('Art');
+    expect(first.classes.map(c=>c.name)).not.toContain('Band');
+    for (const plan of [latest,first]) {
+      expect(plan.teachers.map(p=>p.name)).toEqual(['Alex','Beta','Extra']);
+      expect(plan.periods[1].startMinutes).toBe(455);
+    }
+    await page.getByText('Files',{exact:true}).click();
+    const saved=await download('Download online recovery JSON','Online version 1','Online_v1');
+    expect(saved.tiles[0].subject).toBe('Math');
+    expect(saved.teachers.map(p=>p.name)).toEqual(['Alex','Beta','Later']);
+    expect(saved.periods[1].startMinutes).toBe(450);
+    expect(read().history).toEqual(online.history);
+    expect(read().lock).toEqual(online.lock);
+    expect(commands.filter(c=>c.action==='acquire')).toHaveLength(1);
+    expect(await retained()).toBe(both);
+    expect(errors).toEqual([]);
+  } finally {db.close();}
+});
+
+test('Loss of planning access stops a local draft download already open for review',async({page})=>{
+  const {db,click,enter,review,dialog,revoke,errors}=await school(page,{email:'duty@gsps.edu.sg',role:'user'});
+  try {
+    const downloads=[];
+    page.on('download',file=>downloads.push(file.suggestedFilename()));
+    await review(file());
+    await click('Replace draft',dialog);
+    await expect.poll(()=>page.evaluate(()=>JSON.stringify(sessionStorage))).toContain('gsis.stapler.recovery');
+    await click('Finish editing');
+    await expect(page.locator('main')).toContainText('Editing finished.');
+    page.once('dialog',d=>d.accept());
+    await enter();
+    const local='Download local draft JSON';
+    await click(local);
+    revoke();
+    await click('Download JSON',dialog);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button',{name:local})).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('Extra');
+    expect(downloads).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {db.close();}
+});
 
 test('manager import previews local teachers and times, undo and nested imports keep the right setup',async({page})=>{
   const {db,commands,errors,click,review,dialog,read,baseline,day}=await school(page);

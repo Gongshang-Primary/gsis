@@ -83,7 +83,7 @@ export function reliefTeacher(day, staffId, selected) {
       periods(l.periods).some(p => selected.includes(p)))) return rows[0];
 }
 
-function selection(report, day, directory, starts, now) {
+export function reliefSelection(report, day, directory, starts, now) {
   requireThat(report?.reliefRequired!==false, 'No relief requested for this report.');
   requireThat(report?.periods?.length, 'Only reports with explicit periods can be confirmed.');
   requireThat(day?.date === report.date && day.schoolDay !== false && day.lessons.some((l) => !l.suspended),
@@ -107,12 +107,12 @@ function selection(report, day, directory, starts, now) {
 // The school calendar may list many reports. Do not run a full allocation
 // snapshot for each row. Recheck the saved day at preview and on confirmation.
 export function eligibleRelief(report, day, directory, starts, now = Date.now()) {
-  try { return !!selection(report, day, directory, starts, now); }
+  try { return !!reliefSelection(report, day, directory, starts, now); }
   catch { return false; }
 }
 
 export function previewRelief(report, day, directory, starts, now = Date.now()) {
-  const { staff, selected } = selection(report, day, directory, starts, now);
+  const { staff, selected } = reliefSelection(report, day, directory, starts, now);
   const absence = { id: crypto.randomUUID(), staff: staff.id, periods: selected.join(',') };
   // The server takes this decision from the saved report. Never copy the
   // original reason, reporter or email into timetable data.

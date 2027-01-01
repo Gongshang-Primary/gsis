@@ -1,5 +1,15 @@
 # GSiS V2 task register
 
+## V2 candidate for account changes and timetable continuity · 2 January 2027 SGT
+
+[PR 391](https://github.com/Gongshang-Primary/gsis/pull/391) passed its automated checks. The independent review then reproduced a private instruction reaching a changed login in a synthetic school. Do not promote that revision. See [the reproduction and acceptance checks](ROSTER-ACCEPTANCE.md#account-changes-and-timetable-continuity-on-2-january-2027).
+
+The next changes cover signed in Roster reports, peer arrangements, duty release, baseline imports, weekly views, planning, recovery and workbook exports. Confirm the account again before publishing accepted peer cover. Keep the exact receipt for an uncertain save. Check each open teacher and date separately. A stored receipt cannot establish the current state of a later edit.
+
+Recovery uses additional private SQLite records for reviewed arrangements and confirmed absence accounts. Keep them on rollback. A build without these checks can reopen the account issue. If a rollback is necessary, verify access with synthetic upgrades before resuming affected operations. No role, route, scheduler, credential or external provider change is required.
+
+Legacy Roster remains official. [Dot 381A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) is the existing read only request. Keep the hosted and end to end evidence separate. No real pupil or staff data belongs here.
+
 ## Independent planning and account continuity · 2 January 2027 SGT
 
 [PR 390 results](https://github.com/Gongshang-Primary/gsis/actions/runs/53165465382) are green. Keep version 147 at zero traffic. The account change reproduced with the deployed PR 382 code also affects PR 390. The [review and rollback notes](ROSTER-ACCEPTANCE.md#independent-plans-and-publication-accounts) distinguish older assignments from new account records. Use the [planner controls](ROSTER-UI.md#standalone-plans-and-period-editing) to test timing, matching, bulk edits and recovery. LORD now checks shared stock by identity even where two labels match.

@@ -72,11 +72,11 @@ test('Keeping other teachers parks blank days, preserves Pit and suspensions, an
   assert.equal(mergeWorkbook(merged,candidate.lessons,candidate.represented).length,merged.length);
 });
 
-test('Keeping other teachers blocks conflicting recess, busy staff, class aliases and ambiguous shared covers',()=>{
+test('Keeping other teachers blocks conflicting recess, busy staff, conflicting class definitions and ambiguous shared covers',()=>{
   const recess={...row,recess:true,teachers:[],defaultPeriods:'1',subject:'Recess'};
   assert.throws(()=>mergeWorkbook([recess],[{...row,className:'4B, 4A · Blue'}],['p0']),/recess/);
   assert.throws(()=>mergeWorkbook([row],[{...row,subject:'Art'}],['p1']),/conflicts/);
-  assert.throws(()=>mergeWorkbook([row],[{...row,className:'P4A'}],['p0']),/class/i);
+  assert.throws(()=>mergeWorkbook([row],[row],['p0'],{customClasses:['P4A'],emptyClasses:['4A']}),/class/i);
   assert.throws(()=>mergeWorkbook([{...row,teachers:['p0','p2'],coverFor:['p1','p2']}],[row],['p0']),/shared cover/);
 });
 

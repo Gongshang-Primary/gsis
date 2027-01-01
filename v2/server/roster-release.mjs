@@ -1,3 +1,5 @@
+import { confirmationOwner } from './roster-arrangement-links.mjs';
+import { releaseLessonCover } from './roster-exchange.mjs';
 import { Problem } from './classes.mjs';
 import { contacts } from './wa.mjs';
 import { absenceOwner, uniqueAccounts } from './roster-duty-accounts.mjs';
@@ -33,11 +35,12 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   const starts = preferences(sql).timing.periodStarts;
   const result = [];
   const owns=absenceOwner(sql,data,staff,user.email);
+  const confirmed=confirmationOwner(sql,data,user.email);
   for (const day of days) {
     const manage = mayManage(data, user, day.date);
     const linked = staff && day.absences.some(row=>row.staff===staff) && owns(day.date);
     for (const row of day.absences) {
-      const mine = row.staff === staff && !!linked;
+      const mine = row.staff === staff && !!linked && confirmed(row,day.date);
       if (!mine && !manage) continue;
       const available = editable(day, row, starts, now);
       if (!available.length) continue;
@@ -103,7 +106,8 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   const day = previous.days?.[date];
   const row = day?.absences.find((a) => a.id === id);
   if (!row || (!mayManage(previous, user, date) && (row.staff !== staffLink(sql, user) ||
-      !absenceOwner(sql,previous,row.staff,user.email)(date))))
+      !absenceOwner(sql,previous,row.staff,user.email)(date) ||
+      !confirmationOwner(sql,previous,user.email)(row,date))))
     throw new Problem('You cannot change this timetable absence.', 403);
   if (input.confirmed !== true) throw new Problem('Confirm the periods to release.');
   const allowed = editable(day, row, preferences(sql).timing.periodStarts, now);
@@ -136,6 +140,8 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   }
   schedule(revised);
   const result = { ...previous, days: { ...previous.days, [date]: revised } };
+  if (previous.exchange)
+    result.exchange=releaseLessonCover(previous.exchange,day,revised,row,new Set(input.periods),affected,now);
   const before = previous.published?.[date];
   if (!before?.length || !remove.size) return result;
   const old = previous.archive?.findLast((record) => record.date === date);

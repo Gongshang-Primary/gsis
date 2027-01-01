@@ -244,6 +244,45 @@ body:has(#rosterHome) {
   color: white;
   letter-spacing: normal;
 }
+.roster-account-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: inherit;
+  max-width: 100%;
+}
+header:has(#rosterHome) #account {
+  flex: 1 1 10em;
+  min-width: 0;
+  max-width: none;
+  text-align: right;
+}
+@media (max-width: 620px) {
+  header:has(#rosterHome) {
+    padding-block: 8px;
+    row-gap: 5px;
+  }
+  header:has(#rosterHome) #account {
+    flex-basis: 100%;
+    order: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  header:has(#rosterHome) #account:empty {
+    display: none;
+  }
+  .roster-account-tools {
+    flex-basis: 100%;
+  }
+  .roster-account-tools button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 header:has(#rosterHome) button {
   font-weight: 400;
 }

@@ -15,6 +15,8 @@ const schemas = {
   membership_history: 'module TEXT,at INTEGER,actor TEXT,email TEXT,prior TEXT,role TEXT',
   suite_roster_data: 'part TEXT,seq INTEGER,content TEXT,PRIMARY KEY(part,seq)',
   roster_absence_rows: 'id TEXT UNIQUE,email TEXT,date TEXT,content TEXT',
+  roster_absence_accounts: 'date TEXT,id TEXT,staff TEXT,email TEXT,PRIMARY KEY(date,id)',
+  roster_arrangement_links: 'report TEXT,period INTEGER,revision INTEGER,detail TEXT,PRIMARY KEY(report,period,revision)',
   roster_instruction_versions: 'report TEXT,period INTEGER,revision INTEGER,editor TEXT,action TEXT,PRIMARY KEY(report,period,revision)',
   roster_report_receipts: 'actor TEXT,request TEXT,payload TEXT,revision INTEGER,PRIMARY KEY(actor,request)',
   roster_peer_replies: 'request TEXT PRIMARY KEY,reason TEXT NOT NULL',

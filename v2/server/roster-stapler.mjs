@@ -1,4 +1,4 @@
-import {recessClassKeys,recessForms,recessFormKey} from '../public/roster-rules.js';
+import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
@@ -7,7 +7,7 @@ import {planTiming} from '../public/stapler-times.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
 import {changeClass,validClasses} from '../public/stapler-classes.js';
-import {plannerClassNames as classNames,validMembership} from '../public/roster-membership.js';
+import {plannerClasses,validMembership} from '../public/roster-membership.js';
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
@@ -15,7 +15,8 @@ import { Problem, uuid } from './classes.mjs';
 import { noticeRoster, staplerIndex } from './suite-roster-storage.mjs';
 import { emptyDay, freezeStarted, periods, schedule } from '../public/suite-roster-policy.js';
 import { preferences } from './wa-settings.mjs';
-import { openingCap, quotaInputs, rosterGroup } from '../public/roster-quota.js';
+import { openingCap } from '../public/roster-quota.js';
+import {reviewedMembers,staffChoices,staffDirectory,staffIssue,staffKey} from './stapler-staff.mjs';
 
 const lease = 120000;
 const first = (sql,q,...args) => [...sql.exec(q,...args)][0];
@@ -49,6 +50,12 @@ function setup(sql) {
 // Historical plans contain the full lesson grid and teacher labels, never a
 // pointer to a mutable source, absence reasons, relief work or the staff directory.
 function save(sql,date,version,actor,at,kind,source,snapshot) {
+  // Preserve the comparison clock on the initial snapshot, independently of
+  // whether the editable plan follows future school timing changes.
+  if (!version && !hasTiming(snapshot)) {
+    const school=preferences(sql).timing.periodStarts;
+    snapshot={...snapshot,initialStarts:Array.from({length:17},(_,p)=>school[p])};
+  }
   const text = JSON.stringify(snapshot);
   // Version zero is the initial date snapshot. A new date may be empty.
   sql.exec('INSERT INTO stapler_versions VALUES(?,?,?,?,?,?)',date,version,actor,at,kind,source);
@@ -58,6 +65,7 @@ function save(sql,date,version,actor,at,kind,source,snapshot) {
     sql.exec('INSERT INTO stapler_chunks VALUES(?,?,?,?)',date,version,seq,text.slice(start,end));
     start=end;
   }
+  return snapshot;
 }
 function read(sql,date,version) {
   const chunks=[];
@@ -70,25 +78,17 @@ function read(sql,date,version) {
 }
 // A plan owns its own staff list and complete lessons. Only the server sees
 // the identity map. Never copy contact details, absences, availability or R.
-function publishedStaff(sql) {
-  if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='publications'")) return null;
-  const record=first(sql,'SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
-  if (!record) return null;
-  return quotaInputs(JSON.parse(record.data)).staff.map(r=>({
-    id:r.id, name:r.name?.trim(), group:rosterGroup(r),
-    ...openingCap(r),
-  }));
-}
-function source(sql,date,day,allowDeploy,known) {
+function source(sql,date,day,published,known) {
   let people=(day?.staff||[]).filter(p=>p.group!=='Daily ad hoc');
-  if (!people.length && allowDeploy) people=publishedStaff(sql)||[];
+  if (!people.length && published) people=published()?.rows || [];
   // Only store new aliases in the chosen plan. A read or a comparison
   // must never persist a link to a teacher or a source timetable.
   const aliases=new Map((known || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)])
     .map(r=>[r.id,r.alias]));
   const members=people.map(p=>{
     if (!aliases.has(p.id)) aliases.set(p.id,crypto.randomUUID());
-    return {id:p.id,alias:aliases.get(p.id),group:p.group,...openingCap(p)};
+    return {id:p.id,alias:aliases.get(p.id),group:p.group,...openingCap(p),
+      ...(p.fromDeploy ? {fromDeploy:true} : {})};
   });
   const staff=people.map(({id,name})=>({id:aliases.get(id),name}));
   const lessons=(day?.lessons||[]).map(row=>({
@@ -157,7 +157,7 @@ function validated(date,staff,rows,plan={}) {
       (r.suspended===undefined || typeof r.suspended==='boolean') &&
       Array.isArray(r.teachers) && r.teachers.length<=staff.length && new Set(r.teachers).size===r.teachers.length,
       'Check lesson fields, periods and teachers.');
-    const slots=planPeriods(r.periods,count,r.pit===true);
+    const slots=planPeriods(r.periods,count,r.pit===true && !r.recess);
     check(validMembership(r),'Check class membership. Use distinct classes, at most one group and one class per recess.');
     const groups=recessClassKeys(r),group=groups[0];
     const {coverFor}=r;
@@ -167,7 +167,7 @@ function validated(date,staff,rows,plan={}) {
         'Check the original teachers for this cover.');
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods,count);
-      check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
+      check(r.recess===true && !r.mat && !r.suspended && !r.teachers.length &&
         groups.length===1 && !recessClasses.has(group) && r.subject==='Recess' && original.length===slots.length &&
         [original,slots].every(block=>block.at(-1)-block[0]+1===block.length),'Check the recess class and periods.');
       recessClasses.add(group);
@@ -191,9 +191,9 @@ function validated(date,staff,rows,plan={}) {
   if (!people.length && lessons.some(row=>row.recess || row.mat==='class'))
     people.push({id:'marker',name:'Marker',group:'EO',quota:'',available:''});
   const grid=lessons.map(row=>{
-    if (row.pit) return {...row,suspended:true,periods:row.periods || '0'};
     if (row.mat || row.recess) return {...row,suspended:true,subject:'Marker',
       teachers:row.mat==='teacher' ? row.teachers : [people[0].id]};
+    if (row.pit) return {...row,suspended:true,periods:row.periods || '0'};
     return row;
   });
   try {
@@ -274,7 +274,7 @@ function lifecycle(sql,user,body,now,data) {
       !dest.days?.[destination]?.lessons?.some(row=>row.suspended) &&
       !first(sql,"SELECT 1 FROM stapler_requests WHERE day=? AND status IN ('pending','approved')",destination),
       'Choose an empty destination without planning requests.',409);
-    const copy=independentPlan(sql,destination,plan);
+    const copy=independentPlan(sql,destination,plan,initialPlan(sql,date,state));
     validated(destination,copy.staff,copy.lessons,copy);
     save(sql,destination,0,user.email,now,'Moved draft',null,copy);
     if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',destination,name,user.email,now);
@@ -286,7 +286,7 @@ function lifecycle(sql,user,body,now,data) {
   return {date,version:version+1,kind};
 }
 
-function configure(sql,plan,body,visitorAlias) {
+function configure(plan,body,{visitorAlias,directory}={}) {
   check(Array.isArray(plan.members),'This older plan needs its original staff links.',409);
   const next={...plan,staff:[...plan.staff],members:[...plan.members]};
   if (hasTiming(body)) {
@@ -297,32 +297,46 @@ function configure(sql,plan,body,visitorAlias) {
       'Reset all period times together.');
     else Object.assign(next,timing(body));
   } else {
-    const name=typeof body.teacher==='string' && body.teacher.trim();
-    check(name && name.length<=100 && !/[\x00-\x1f]/.test(name),'Enter a teacher name.');
-    const normal=s=>s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
-    const old=next.staff.find(p=>normal(p.name)===normal(name));
-    check(!old || (old.guest && body.link===true),'That name is already in the plan.');
+    let name=typeof body.teacher==='string' && body.teacher.trim();
+    const link=body.link===true;
+    check(name && name.length<=(link ? 120 : 100) && !/[\x00-\x1f\x7f]/.test(name),'Enter a teacher name.');
+    const sameName=next.staff.find(p=>staffKey(p.name)===staffKey(name));
+    // Old clients submitted only the exact name. New clients explicitly
+    // select the guest alias, even for a spelling change or a new suffix.
+    let old;
+    if (body.guestAlias!==undefined) {
+      old=next.staff.find(p=>p.id===body.guestAlias);
+      check(link && old?.guest && next.members.some(m=>m.alias===old.id && m.guest),
+        'Choose a current guest teacher to link.',409);
+    } else if (link && body.edition===undefined && sameName?.guest) old=sameName;
+    check(!sameName || old===sameName,'That name is already in the plan.');
     check(old || next.staff.length<400,'The plan already has 400 teachers.');
     const alias=old?.id || visitorAlias || crypto.randomUUID();
-    let member={id:crypto.randomUUID(),alias,group:'EO',guest:true};
-    if (body.link===true) {
-      const matches=(publishedStaff(sql)||[]).filter(p=>p.group!=='Daily ad hoc' && normal(p.name)===normal(name));
-      check(matches.length===1 && !next.members.some(m=>m.id===matches[0].id),
-        'Use a unique published Deploy name that is not already linked.');
-      const person=matches[0];
-      member={id:person.id,alias,group:person.group,...openingCap(person)};
+    let member;
+    if (link) {
+      if (body.guestAlias!==undefined || body.edition!==undefined)
+        check(directory && body.edition===directory.edition,'Refresh the plan and choose the published teacher again.',409);
+      const person=directory?.rows.find(p=>staffKey(p.name)===staffKey(name));
+      check(person && !next.members.some(m=>m.id===person.id),
+        'Use a unique eligible published Deploy name that is not already linked.');
+      name=person.name;
+      member={id:person.id,alias,group:person.group,fromDeploy:true,...openingCap(person)};
+    } else member={id:crypto.randomUUID(),alias,group:'EO',guest:true};
+    const staff={id:alias,name,...(member.guest?{guest:true}:{})};
+    if (old) {
+      next.staff[next.staff.indexOf(old)]=staff;
+      next.members[next.members.findIndex(m=>m.alias===alias)]=member;
+    } else {
+      next.staff.push(staff);
+      next.members.push(member);
     }
-    next.staff=next.staff.filter(p=>p.id!==alias);
-    next.members=next.members.filter(m=>m.alias!==alias);
-    next.staff.push({id:alias,name,...(member.guest?{guest:true}:{})});
-    next.members.push(member);
   }
   return next;
 }
 
 // Restore only reviewed planning fields. Existing staff links, the school
 // timetable and confirmation history remain under the server's control.
-function restoreSetup(sql,plan,setup) {
+function restoreSetup(plan,setup) {
   check(setup && typeof setup==='object' && Object.keys(setup).every(key=>
     ['customClasses','emptyClasses','starts','ends','endOfDayMinutes','guests'].includes(key)),'Check the imported plan settings.');
   const {customClasses,emptyClasses,guests=[],starts}=setup;
@@ -333,13 +347,13 @@ function restoreSetup(sql,plan,setup) {
     'Class import cannot remove existing classes. Refresh the plan before importing.');
   check(Array.isArray(guests) && guests.length<=400 && starts!==null,'Check imported staff and times.');
   let next={...plan,customClasses,emptyClasses};
-  if (hasTiming(setup)) next=configure(sql,next,setup);
+  if (hasTiming(setup)) next=configure(next,setup);
   for (const guest of guests) {
     const id=guest?.id;
     check(typeof id==='string' && id.startsWith('guest_') && uuid(id.slice(6)) &&
       !next.staff.some(p=>p.id===id) && Object.keys(guest).every(k=>['id','name'].includes(k)),
       'Check the imported guest teacher.');
-    next=configure(sql,next,{teacher:guest.name},id);
+    next=configure(next,{teacher:guest.name},{visitorAlias:id});
   }
   return next;
 }
@@ -361,7 +375,10 @@ export function applicationSetupIssue(plan,starts=plan.starts) {
   return '';
 }
 function setupIssue(sql,plan) {
-  return applicationSetupIssue(plan,hasTiming(plan) ? preferences(sql).timing.periodStarts : null);
+  const starts=preferences(sql).timing.periodStarts;
+  try { planTiming({starts}); }
+  catch (error) { return 'Check Roster school times. '+error.message; }
+  return applicationSetupIssue(plan,starts);
 }
 
 function current(sql,date) {
@@ -385,13 +402,14 @@ function copies(sql,user,date,data) {
 function copyPlan(sql,user,date,data,copy) {
   checkUser(user,copy.date);
   check(manages(user,data,copy.date) && manages(user,data,date),'Manage both dates to copy a plan.',403);
+  const state=current(sql,copy.date);
   check(copy.date!==date && Number.isSafeInteger(copy.version) && copy.version>0 &&
-    current(sql,copy.date).confirmedVersion===copy.version,'Check the confirmed date and version again.',409);
-  return independentPlan(sql,date,read(sql,copy.date,copy.version));
+    state.confirmedVersion===copy.version,'Check the confirmed date and version again.',409);
+  return independentPlan(sql,date,read(sql,copy.date,copy.version),initialPlan(sql,copy.date,state));
 }
-function independentPlan(sql,date,plan) {
+function independentPlan(sql,date,plan,initial) {
   check(Array.isArray(plan.members),'Check the staff of this earlier version before copying.',409);
-  const members=new Map(plan.members.map(m=>[m.alias,m]));
+  const members=new Map(reviewedMembers(plan.members,initial).map(m=>[m.alias,m]));
   const staff=plan.staff.map(p=>{
     const member=members.get(p.id);
     check(member?.id,'Check the staff for the selected plan.',409);
@@ -574,6 +592,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
   let proposedSetup;
+  const published=staffDirectory(sql,day);
   let plan=state.version ? read(sql,date,state.version) : initial;
   if (action==='absences') {
     check(rights.canApply,'Only a manager for this date may check absences.',403);
@@ -583,7 +602,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   }
   const standalone=action==='acquire' && body.standalone===true;
   if (!plan && standalone) plan={staff:[],members:[],lessons:[]};
-  if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,day,rights.canApply);
+  if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,day,rights.canApply && published);
   let lock=held(sql,date,now);
   let name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
   if (!['read','request','decide'].includes(action)) {
@@ -615,10 +634,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         initial={...plan,lessons:body.blank ? [] : body.copyLessons ? seedBreaks(day,plan.lessons) : plan.lessons};
         if (body.copyLessons && day.formClasses?.length) {
           // Keep the dated rows even after the final lesson or recess is removed.
-          // Prefer the spelling already present on a lesson over a form alias.
-          const labels=new Map();
-          for (const label of plan.lessons.flatMap(classNames)) labels.set(recessFormKey(label),label);
-          const catalogue=recessForms({formClasses:day.formClasses}).map(form=>labels.get(form.key) || form.name);
+          // Form names identify the rows. Preserve each card's source spelling.
+          const catalogue=recessForms({formClasses:day.formClasses}).map(form=>form.name);
           if (catalogue.length) {
             check(validClasses(catalogue,1000),'Check the form class names before copying.');
             initial.emptyClasses=catalogue;
@@ -626,7 +643,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         }
         validated(date,initial.staff,initial.lessons,initial);
         const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
-        save(sql,date,0,user.email,now,kind,null,initial);
+        initial=save(sql,date,0,user.email,now,kind,null,initial);
         if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',date,name,user.email,now);
         state=current(sql,date);
         plan=initial;
@@ -645,7 +662,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
           try { plan=changeClass(plan,body.classEdit); }
           catch (error) { throw new Problem(error.message); }
-        } else plan=configure(sql,plan,body);
+        } else plan=configure(plan,body,{directory:body.link===true ? published() : null});
         plan.lessons=validated(date,plan.staff,plan.lessons,plan);
         save(sql,date,state.version+1,user.email,now,'configure',null,plan);
         state=current(sql,date);
@@ -672,13 +689,13 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         }
         if (body.classImport!==undefined) {
           check(rights.canApply && ['save','validate'].includes(action),'Only plan managers may import class setup.',403);
-          proposedSetup=restoreSetup(sql,selected,body.classImport);
+          proposedSetup=restoreSetup(selected,body.classImport);
           output.previewSetup=previewSetup(selected,proposedSetup,true);
         }
         const setup=proposedSetup || selected;
         const lessons=validated(date,setup.staff,target || confirm ? selected.lessons : body.lessons,setup);
         if (proposedSetup) {
-          const catalogue=[...new Set([...setup.customClasses,...setup.emptyClasses,...lessons.flatMap(classNames)])];
+          const catalogue=plannerClasses(lessons,[...setup.customClasses,...setup.emptyClasses]);
           check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
         }
         if (action==='preview' || action==='validate') {
@@ -721,7 +738,21 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       const review=reviewBreaks(reviewDay,proposed,state.version+(action==='validate'?1:0),preferences(sql).timing.periodStarts);
       if (review) output.recessReview=review;
     }
-    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed) || output.recessReview?.issues[0] || '';
+    let staffBlock='';
+    if (initial && plan.members) {
+      try {
+        const members=reviewedMembers(proposed.members,initial);
+        staffBlock=staffIssue({...proposed,members},reviewDay,published,operationalLesson);
+      } catch {
+        // A damaged publication cannot invalidate an already saved edit.
+        staffBlock='Staff verification is unavailable. Refresh before applying.';
+      }
+      if (lock?.owner===user.email) {
+        try { output.staffChoices=staffChoices(published(),plan); }
+        catch { /* Keep planning guests available without exposing a partial list. */ }
+      }
+    }
+    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed) || staffBlock || output.recessReview?.issues[0] || '';
     if (!output.blocked) {
       output.blocked=placementIssue(proposed.lessons,
         operational.lessons,proposed.staff,output.currentAbsences);
@@ -735,6 +766,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     name,canViewPast:date<new Date(now+8*3600000).toISOString().slice(0,10),
     ...(plan.customClasses ? {customClasses:plan.customClasses} : {}),
     ...(plan.emptyClasses ? {emptyClasses:plan.emptyClasses} : {}),
+    ...(initial && (initial.starts || initial.initialStarts) ?
+      {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
     ...timing(plan),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
     lessons:plan.lessons,
   });
@@ -761,7 +794,11 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const plan=read(sql,date,state.version);
   const issue=setupIssue(sql,plan);
   check(!issue,issue,409);
-  const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
+  const members=plan.members ? reviewedMembers(plan.members,initialPlan(sql,date,state)) :
+    [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
+  const published=staffDirectory(sql,day);
+  const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
+  check(!staffBlock,staffBlock,409);
   // Recheck inside the applying transaction. A saved version, an earlier
   // preview and even the user's editing lease are not availability evidence.
   let availability;
@@ -780,12 +817,10 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const present=new Map(staff.map(p=>[p.id,p]));
   const needed=new Set(lessons.flatMap(row=>row.teachers));
   const missing=plan.staff.filter(p=>!p.guest && !present.has(teachers.get(p.id)));
-  const deployment=missing.length ? publishedStaff(sql) : null;
-  const byId=new Map();
-  for (const row of deployment || []) byId.set(row.id,byId.has(row.id) ? null : row);
+  const directory=missing.length ? published() : null;
   for (const p of missing) {
     const member=members.find(m=>m.alias===p.id);
-    const row=deployment ? byId.get(member?.id) : member;
+    const row=directory || member?.fromDeploy ? directory?.byId.get(member?.id) : member;
     if (!row?.group && !needed.has(member?.id)) continue;
     check(row?.group && row.group!=='Daily ad hoc','Check this plan’s missing teacher in Deploy before applying.',409);
     staff.push({id:row.id,name:row.name || p.name,group:row.group,...openingCap(row),

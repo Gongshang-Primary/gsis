@@ -287,7 +287,7 @@ test('Reuse suggests matching weekday and week, and requires review after a date
   await review.getByRole('checkbox').check();
   await click('Add timetable days');
   await expect(review).toHaveCount(0);
-  expect(saves).toEqual([{deployRevision:'edition:7',reuseBaseline:{id:'pattern',week:'odd',date,through:'2099-01-12',
+  expect(saves).toEqual([{deployRevision:'edition:7',reuseBaseline:{requestId:expect.any(String),id:'pattern',week:'odd',date,through:'2099-01-12',
     links:[{date,source:'2098-12-22'},{date:'2099-01-12',source:'2098-12-29'}]}}]);
   expect(errors).toEqual([]);
 });
@@ -648,4 +648,50 @@ test('A replacement file clears previously reviewed rooms and timing', async ({p
   await expect(dialog.getByLabel('Primary 4 recess',{exact:true})).toHaveValue('');
   await expect(dialog.getByLabel('Classroom for 4A')).toHaveValue('');
   expect([saves,errors]).toEqual([[],[]]);
+});
+
+test('Class and TG identity survive a real file after an explicit delimiter review',async({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  const source=teachersSummary(4,false);
+  source.buffer=Buffer.from(source.buffer.toString().replaceAll('5A<br><br>G2','5A<br><br>5A')
+    .replaceAll('4A<br>Hall<br>G1','4A =C2=B7 North<br>Hall<br>G1'));
+  await file.setInputFiles(source);
+  await click('Match identical names');
+  await expect(dialog.getByText(/Partial timetable/)).toContainText('1 of 5');
+  await expect(dialog.getByText(/contains a middle dot/)).toBeVisible();
+  await click('Save timetable');
+  await expect(dialog.getByRole('alert')).toContainText('Review the Class / TG label');
+  expect(saves).toHaveLength(0);
+  await dialog.getByLabel(date+' One P0-1 className').fill('4A North · G1');
+  await click('Preview lessons');
+  await expect(dialog.getByRole('cell',{name:'5A · 5A',exact:true})).toBeVisible();
+  await click('Save timetable');
+  expect(saves[0].importBaseline.maxPeriod).toBe(16);
+  expect(saves[0].importBaseline.lessons.map(l=>l.className)).toEqual(['4A North · G1','5A · 5A']);
+  expect(errors).toEqual([]);
+});
+
+test('A real summary retains the blank final period and never invents late bell times',async({page})=>{
+  const {dialog,click,saves,errors,file}=await baseline(page);
+  const summary=count=>{
+    const labels=Array.from({length:count},(_,p)=>'<td>'+p+'</td>').join('');
+    const content='<table><tr><th></th>'+days.map(name=>'<th colspan="'+count+'">'+name+'</th>').join('')+
+      '</tr><tr><th>Teacher</th>'+labels.repeat(5)+'</tr><tr><td>One</td>'+
+      ('<td>Music<br>4A<br>Hall<br>Blue</td>'+'<td></td>'.repeat(count-1)).repeat(5)+'</tr></table>';
+    return {name:'summary.xls',mimeType:'application/vnd.ms-excel',buffer:Buffer.from(content)};
+  };
+  await file.setInputFiles(summary(35));
+  await expect(dialog.getByRole('alert')).toContainText('past midnight');
+  expect(saves).toHaveLength(0);
+  await file.setInputFiles(summary(18));
+  await click('Match identical names');
+  await click('Preview lessons');
+  const grid=dialog.locator('.roster-weekly table');
+  await expect(grid.locator('thead tr').last().locator('th').last()).toHaveText('P17');
+  await expect(grid.locator('thead tr').first().locator('th').last()).toHaveText('Time not recorded');
+  await expect(grid.locator('tbody tr').first().locator('td').last()).toHaveText('');
+  await click('Save timetable');
+  expect(saves[0].importBaseline.maxPeriod).toBe(17);
+  expect(saves[0].importBaseline.lessons).toHaveLength(1);
+  expect(errors).toEqual([]);
 });

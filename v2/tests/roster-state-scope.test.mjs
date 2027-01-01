@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
+import { recordAbsenceAccounts } from '../server/roster-arrangement-links.mjs';
 import { appendDraft, readRoster, reportIndex, writeRoster } from '../server/suite-roster-storage.mjs';
 import { dashboard, view } from '../server/suite-roster.mjs';
 import { carryAcknowledgements } from '../server/suite-roster-ack.mjs';
@@ -59,11 +60,15 @@ function school(sql) {
     runs:[visible, duty, withheld].map((date, i) => ({date, id:'draft'+i, text:date})),
     customInstructions:[{ id:'one', enabled:true, levels:[1], classes:['1A'], periods:[2], text:'Meet in the hall' }],
   };
+  recordAbsenceAccounts(sql,{},data);
   carryAcknowledgements(sql, {}, data);
   data.customInstructions[0].text = 'Draft only';
   const [{id}] = exchangeView(data, directory, absent, defaultPeriodStarts)[visible].blocks;
   const noted = exchangeAction(data, directory, absent,
-    { date:visible, id, action:'instruct', text:'Check the worksheet' }, defaultPeriodStarts);
+    { date:visible, id, action:'instruct', text:'Check the worksheet' }, defaultPeriodStarts,Date.now(),undefined,sql);
+  // Direct instructions require attribution to their authenticated save.
+  sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)",
+    noted.exchange.notes[0].senderRevision,absent.email,Date.now(),'Save');
   writeRoster(sql, noted);
   return noted;
 }
@@ -78,7 +83,7 @@ test('Scoped states match full projections for staff, SMC and managers including
     results.set(user, result);
     assert.deepEqual(result.data, view(data, user));
     assert.deepEqual(result.rosterSummary, dashboard(data, user));
-    assert.deepEqual(result.exchange, exchangeView(data, directory, user, defaultPeriodStarts));
+    assert.deepEqual(result.exchange, exchangeView(data, directory, user, defaultPeriodStarts,Date.now(),undefined,sql));
     assert.deepEqual(result.allocationLogs, allocationView(sql, data).allocationLogs);
     if (user.role === 'user') {
       assert.ok(!reads.includes('day/' + withheld));
@@ -119,6 +124,7 @@ test('Report receipts and scheduled draft changes keep scope indexes current wit
   school(sql);
   const entries = [{ id:'notice', email:absent.email, date:visible, periods:[3] }];
   reportIndex(sql).save(entries);
+  recordAbsenceAccounts(sql,{},{days:{[withheld]:day(withheld,true)}});
   appendDraft(sql, day(withheld, true), {date:withheld, id:'add'});
   assert.deepEqual(state(absent).timetableAbsences.map(r => r.date), [visible, withheld]);
   appendDraft(sql, day(withheld), {date:withheld, id:'remove'});

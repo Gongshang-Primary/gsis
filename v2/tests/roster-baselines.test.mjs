@@ -349,3 +349,195 @@ test('New STAPLER copies use each selected source day’s original parity and br
   }
   assert.deepEqual(readRoster(sql),before);
 });
+
+for (const id of ['teacher','replacement']) test('Skipping an occupied start uses reviewed names from the first imported date · '+id,async t=>{
+  const {patternSheets}=await import('../public/roster-day-excel.js');
+  const {list,save,sql,publish,original,revision,manage}=fixture(t);
+  const {date,through,days,week,staffIds}=original.importBaseline;
+  save({deployRevision:revision(),importBaseline:{...days[0],staffIds}},0);
+  publish(4,'New timetable name',id);
+  const lessons=days[1].lessons.map(l=>({...l,teachers:[id]}));
+  save({deployRevision:revision(),importBaseline:{date,through,week,staffIds:[id],
+    days:[{...days[1],lessons}],skipped:[date]}});
+  const [record]=list();
+  const exported=manage('export',{id:record.id,revision:0});
+  assert.equal(readRoster(sql).days[date].staff[0].name,'School name');
+  assert.deepEqual(sourceWeeks(sql,through).load().names,['New timetable name']);
+  assert.deepEqual(exported.staff,[{id,name:'New timetable name'}]);
+  assert.equal(patternSheets(exported)[1].rows[0].at(-1),'New timetable name');
+  const admin={role:'admin'};
+  assert.deepEqual(teacherPattern(sql,admin,through,undefined,'directory').names.teacher,['New timetable name']);
+  assert.equal(teacherPattern(sql,admin,through,'New timetable name').days.length,1);
+  assert.deepEqual(teacherPattern(sql,admin,through,'School name').days,[]);
+});
+
+test('A skipped override week uses the saved Monday even for midweek starts and later validity edits',async t=>{
+  const {baselineDates}=await import('../public/roster-import.js');
+  const {list,save,sql,original,revision,manage}=fixture(t);
+  const {week,staffIds}=original.importBaseline;
+  const date='2027-01-04',through='2027-01-25',target='2027-01-11',weekParity={[target]:'odd'};
+  const span=baselineDates(date,through,week,12,weekParity);
+  const keep=new Set([date,'2027-01-18',through]);
+  const skipped=span.filter(d=>!keep.has(d.date)).map(d=>d.date);
+  const days=span.filter(d=>keep.has(d.date)).map(d=>({...d,lessons:original.importBaseline.days[d.week==='odd'?0:1].lessons}));
+  save({deployRevision:revision(),importBaseline:{date,through,week,staffIds,days,skipped,weekParity}},0);
+  const [item]=list();
+  assert.deepEqual(item.weekParity,weekParity);
+  const {item:saved}=manage('save',{id:item.id,revision:0,name:'Term',start:target,finish:through});
+  assert.equal(startWeek(saved,'2027-01-13'),'odd');
+  assert.equal(startWeek(saved,'2027-01-25'),'even');
+  const proposed=startWeek(saved,target),source=saved.sources.find(d=>d.week===proposed).date;
+  save({deployRevision:revision(),reuseBaseline:{id:saved.id,sourceRevision:saved.revision,
+    date:target,through:target,week:proposed,links:[{date:target,source}]}},1);
+  assert.equal(readRoster(sql).days[target].lessons[0].subject,'Math');
+});
+
+for (const applied of [false,true]) test('New class and TG keep the verified empty original · '+(applied?'applied':'working'),t=>{
+  const {save,sql,original}=fixture(t);
+  const {date}=original.importBaseline;
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  Object.assign(original.importBaseline.days[0].lessons[0],{className:'4A · Blue',periods:'0-1'});
+  Object.assign(original.importBaseline,{formClasses:[{name:'4A',level:4}],baselineRecess:{4:[5]}});
+  save(original,0);
+  const change={className:'6C · Orange',subject:'Actual',periods:'4',venue:'Lab'};
+  if (applied) {
+    const call=(action,data)=>stapler(sql,admin,{date,action,...data},1,Date.parse('2027-01-03'));
+    const opened=call('acquire',{version:0,revision:1,copyLessons:true});
+    const command=state=>({date,version:state.version,revision:state.revision,token:opened.token});
+    const lessons=opened.lessons.map(l=>l.recess ? {...l,periods:'6'} : {...l,...change});
+    const saved=call('save',{...command(opened),lessons});
+    const confirmed=call('confirm',command(saved));
+    save({applyStapler:command(confirmed)},1);
+    assert.deepEqual(readRoster(sql).days[date].appliedRecess.breaks[0].periods,[6]);
+  } else {
+    const working=readRoster(sql);
+    Object.assign(working.days[date].lessons[0],change);
+    save(working,1);
+  }
+  const weekly=(type,name)=>teacherPattern(sql,admin,date,name,type);
+  assert.equal(weekly('teacher','School name').days[0].lessons[0].subject,'Math');
+  for (const [type,name] of [['class','6C'],['tg','6C · Orange']]) {
+    const result=weekly(type,name);
+    assert.equal(result.active,applied);
+    assert.equal(result.comparisonSource,'Original import');
+    assert.equal(result.days[0].date,date);
+    assert.deepEqual(result.days[0].lessons,[]);
+    assert.deepEqual(result.days[0].staff,[]);
+    assert.deepEqual(weekly(type,'Unknown').days,[]);
+  }
+  for (const day of [weekly('all').days[0],weekly('class','4A').days[0]]) {
+    assert.equal(day.lessons[0].subject,'Math');
+    assert.deepEqual(day.classBreaks,[{className:'4A',periods:[5]}]);
+  }
+});
+
+test('Original and reused weekly grids retain a blank last period without adding operational timings',t=>{
+  const {list,save,sql,original,reuse,manage}=fixture(t);
+  const {date}=original.importBaseline;
+  const admin={role:'admin'};
+  for (const maxPeriod of [-1,0,3.5,40,'19']) {
+    assert.throws(()=>save({...original,importBaseline:{...original.importBaseline,maxPeriod}},0),/last period/);
+  }
+  original.importBaseline.maxPeriod=19;
+  save(original,0);
+  const [item]=list();
+  assert.equal(manage('export',{id:item.id,revision:0}).maxPeriod,19);
+  save(reuse(item.id),1);
+  for (const target of [date,'2027-01-22']) {
+    assert.equal(teacherPattern(sql,admin,target,'School name').maxPeriod,19);
+    assert.equal(teacherPattern(sql,admin,target,undefined,'all').maxPeriod,19);
+    assert.equal(sourceWeeks(sql,target).load().maxPeriod,19);
+    assert.equal(readRoster(sql).days[target].maxPeriod,undefined);
+  }
+});
+
+test('An older skipped opening date warns about unverified names without rewriting them',t=>{
+  const {list,save,sql,original}=fixture(t);
+  const {date,through,days,week,staffIds}=original.importBaseline;
+  save({...original,importBaseline:{date,through,week,staffIds,days:days.slice(1),skipped:[date]}},0);
+  assert.equal(list()[0].reviewNames,undefined);
+  sql.exec("UPDATE roster_baseline_parts SET content=json_remove(content,'$.nameDate')");
+  assert.equal(list()[0].reviewNames,true);
+  assert.deepEqual(sourceWeeks(sql,through).load().names,['School name']);
+});
+
+test('Interrupted import and reuse verify their own committed dates without repeating a write',async t=>{
+  const {baselineSave}=await import('../public/roster-import.js');
+  const {list,save,sql,original,reuse,manage,staff}=fixture(t);
+  const dialog={actions:{lastElementChild:{}}};
+  const writes=[],checks=[];
+  let refreshes=0;
+  const ctx={
+    async save(command) {
+      const revision=writes.length;
+      writes.push(command);
+      save(command,revision);
+      throw Error('Response lost');
+    },
+    async savedBaselines(receipt) {
+      checks.push(receipt);
+      if (checks.length%2) throw Error('Read interrupted');
+      return manage('receipt',receipt);
+    },
+    async refreshRoster() { refreshes++;this.data=readRoster(sql);return true; },
+  };
+  for (let i=0;i<2;i++) {
+    const command=i ? reuse(list()[0].id) : original;
+    const attempt=baselineSave(ctx,dialog);
+    await assert.rejects(attempt(command),/Save unverified/);
+    assert.equal(dialog.actions.lastElementChild.textContent,'Check save');
+    await attempt(command);
+    assert.equal(writes.length,i+1);
+    assert.equal(refreshes,i+1);
+    const receipt=checks.at(-1);
+    assert.deepEqual(checks.at(-2),receipt);
+    assert.equal(manage('receipt',receipt).verified,true);
+    assert.equal(manage('receipt',{...receipt,dates:['2027-02-17']}).verified,false);
+    assert.equal(manage('receipt',{...receipt,requestId:crypto.randomUUID()}).verified,false);
+    if (i) assert.equal(manage('receipt',{...receipt,sources:[]}).verified,false);
+    assert.throws(()=>manage('receipt',receipt,staff),{status:403});
+  }
+  assert.equal(list().length,1);
+  assert.equal(Object.keys(readRoster(sql).days).length,4);
+  const extra=reuse(list()[0].id);
+  extra.reuseBaseline.requestId=checks.at(-1).requestId;
+  assert.throws(()=>save(extra,2),/already been saved/);
+});
+
+test('A rejected request can be corrected and invalid receipt IDs cannot save dates',async t=>{
+  const {baselineSave}=await import('../public/roster-import.js');
+  const {list,save,original}=fixture(t);
+  assert.throws(()=>save({...original,importBaseline:{...original.importBaseline,requestId:'invalid'}},0),/request/);
+  assert.deepEqual(list(),[]);
+  let attempts=0;
+  const submit=baselineSave({async save(command) {
+    if (!attempts++) throw Object.assign(Error('Invalid dates'),{status:400});
+    return save(command,0);
+  }});
+  await assert.rejects(submit(original),/Invalid dates/);
+  await submit(original);
+  assert.equal(attempts,2);
+  assert.equal(list().length,1);
+});
+
+test('An imported TG with the same name as its class has separate reviewed absence instructions',async t=>{
+  const {baselineCommand,baselineRows}=await import('../public/roster-import.js');
+  const {arrangementPreview}=await import('../server/roster-arrangements.mjs');
+  const {instructionGroups}=await import('../public/report-review.js');
+  const {save,sql,revision}=fixture(t);
+  const date='2099-01-05',teacher={role:'user',email:'teacher@gsps.edu.sg'};
+  const cells=[
+    ['Math','4A','Hall',''],['Math','4A','Hall','4A'],['Math','4A','Hall','4A'],
+    ['Math','4A','Lab','4A'],['Math','','Lab','4A'],['Math','4A','Lab',''],
+    ['','','',''],['Math','4A','Lab',''],['Math','4A','Lab',''],
+  ];
+  const model={layoutMode:'single-week',single:{perDay:cells.length,blocks:[{cells}]}};
+  const input=baselineCommand(date,'single',['teacher'],baselineRows(model,date,'single'));
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','teacher',
+    JSON.stringify({directoryName:'School name',email:teacher.email}));
+  save({deployRevision:revision(),importBaseline:input},0);
+  const {lessons}=arrangementPreview(sql,teacher,{date,email:teacher.email,periods:cells.map((_,i)=>i)});
+  const rows=notes=>instructionGroups(lessons,notes).map(block=>block.map(row=>row.period));
+  assert.deepEqual(rows(new Map()),[[0],[1,2],[3],[4],[5],[7,8]]);
+  assert.deepEqual(rows(new Map([[2,'Different note']])),[[0],[1],[2],[3],[4],[5],[7,8]]);
+});

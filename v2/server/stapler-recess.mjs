@@ -20,7 +20,7 @@ export function seedBreaks(day,lessons) {
 // A confirmed draft has no effect until Apply. Capture only dated evidence,
 // including verified empty classes. Never copy Pit contents or marker notes.
 export function appliedBreaks(day,plan,version) {
-  const breaks=plan.lessons.filter(row=>row.recess).map(row=>({
+  const breaks=plan.lessons.filter(row=>row.recess && !row.pit).map(row=>({
     className:row.className,periods:periods(row.periods,false),defaultPeriods:periods(row.defaultPeriods,false),
   }));
   // Older uploads have no form catalogue. Freeze just the original dated

@@ -76,14 +76,20 @@ export function inspectNativeSetup(file,options) {
   const custom=compact ? classes : classes.filter(c=>c?.adhoc===true).map(c=>c.name);
   check(custom.every(label),'Check custom classes in the recovery file.');
   const parked=[];
-  if (!compact) {
+  function marker(name) {
+    check(label(name),'Check the parked recess class in the recovery file.');
+    parked.push(name);
+  }
+  if (compact) {
+    check(Array.isArray(plan.lessons) && plan.lessons.length<=5000,'Check the V2 card list.');
+    for (const row of plan.lessons) if (row?.recess && row.pit) marker(row.className);
+  } else {
     check(Array.isArray(plan.tiles) && plan.tiles.length<=20000,'Check the card list in the recovery file.');
     const labels=new Map(classes.map(c=>[c?.id,c?.name]));
-    for (const tile of plan.tiles) if (tile?.kind==='recess' && tile.location==='pit') {
-      const name=labels.get(tile.classIds?.[0]);
-      check(label(name),'Check the parked recess class in the recovery file.');
-      parked.push(name);
-    }
+    for (const tile of plan.tiles) if (tile?.kind==='recess' && tile.location==='pit') marker(labels.get(tile.classIds?.[0]));
+    const extra=plan.v2Recesses ?? [];
+    check(Array.isArray(extra) && extra.length<=1000,'Check the V2 recess list.');
+    for (const row of extra) if (row?.pit) marker(labels.get(row.classId));
   }
   return {...setup,custom,parked,changes,count:periods.length,indexed:compact || plan.v2Groups!==undefined};
 }
@@ -116,7 +122,7 @@ export function reviewNativeSetup(host,setup,options,mode,separateCards,change) 
   list('Custom classes in the file',custom);
   if (changes.length) list('Period changes',changes);
   else if (!issue) host.append(el('p','All '+count+' period times match the current plan.'));
-  if (parked.length) host.append(el('p','Parked recess stays in the file. Recreate recess for '+parked.join(', ')+'.','ops-warning'));
+  if (parked.length) host.append(el('p','Recess stays in Card Pit for '+parked.join(', ')+'. Place or reset the marker to show it on the grid. Check supervision separately.','ops-warning'));
   host.append(el('p',indexed && !separateCards ?
     'V2 checks the saved card IDs. Converting or removing cover can create new IDs.' :
     'Individual teacher cards receive new IDs. V2 does not restore their edit history.'));

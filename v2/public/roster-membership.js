@@ -14,6 +14,12 @@ export function classNames(lesson) {
   return membership(lesson)[0].split(',').map(s=>s.trim()).filter(Boolean);
 }
 
+// aSc timetable headings split commas, line breaks and semicolons. A slash
+// can be part of a single source heading. Keep allocation identity separate.
+export function timetableClasses(lesson) {
+  return [...new Set(membership(lesson)[0].split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean))];
+}
+
 // Imported Classic class fields accept commas, slashes and semicolons.
 // Keep source labels intact in stored cards and published snapshots.
 export function plannerClassNames(lesson) {
@@ -23,15 +29,41 @@ export function plannerClassNames(lesson) {
 export const legacyClassKey=name=>name.trim().normalize('NFKC').toLowerCase()
   .replace(/^(?:primary|pri|p)\s*(?=[1-6])/,'').replace(/\s+/g,'');
 
+// Resolve aliases only for planner views. Registered forms have priority,
+// otherwise prefer the shortest observed spelling, independent of card order.
+export function plannerClassMap(rows,known=[]) {
+  const labels=new Map();
+  for (const name of known) {
+    const key=legacyClassKey(name);
+    if (key && !labels.has(key)) labels.set(key,name);
+  }
+  const fixed=new Set(labels.keys());
+  for (const row of rows) for (const name of plannerClassNames(row)) {
+    const key=legacyClassKey(name), prior=labels.get(key);
+    if (!fixed.has(key) && (!prior || name.length<prior.length || name.length===prior.length && name<prior))
+      labels.set(key,name);
+  }
+  return labels;
+}
+export function plannerClasses(rows,known=[]) {
+  return [...plannerClassMap(rows,known).values()].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+}
+export function resolvedClassNames(row,labels) {
+  return [...new Set(plannerClassNames(row).map(name=>labels.get(legacyClassKey(name)) || name))];
+}
+export function plannerScope(row) {
+  return JSON.stringify([plannerClassNames(row).map(legacyClassKey),membership(row)[1]]);
+}
+
 // Use the same timetable headings as Classic. A label alone does not
 // establish group membership. Leave notice and class matching unchanged.
 const groupOrder=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
 export function timetableGroup(lesson) {
-  const [source,group]=membership(lesson);
+  const [,group]=membership(lesson);
   if (!group || /^(?:Form|PD|Duty|BLK|IMP)$/i.test(lesson.subject?.trim()) ||
       /^(?:EL|MA|SC|whole class|all|entire class|hall,?\s*class|\.)$/i.test(group)) return '';
   // Classic timetables also use line breaks or semicolons between classes.
-  const classes=[...new Set(source.split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean))];
+  const classes=timetableClasses(lesson);
   // Numbered language groups can draw from different classes on each day.
   if (/^(?:CL|ML|TL)\d+(?:\s|$)/i.test(group)) {
     const levels=new Set();
@@ -47,8 +79,9 @@ export function timetableGroup(lesson) {
 
 // Whitespace after a comma is optional. Keep the source spelling in
 // recovery files but compare the actual members and group when matching.
-export function classLabel(lesson) {
-  return [plannerClassNames(lesson).join(', '),membership(lesson)[1]].filter(Boolean).join(' · ');
+export function classLabel(lesson,labels) {
+  const members=labels ? resolvedClassNames(lesson,labels) : plannerClassNames(lesson);
+  return [members.join(', '),membership(lesson)[1]].filter(Boolean).join(' · ');
 }
 export function validMembership(row) {
   if (typeof row.className!=='string' || row.className.length>120) return false;
@@ -76,5 +109,5 @@ export function classKey(lesson) {
 export function matchesClass(lesson,label) {
   if (lesson.groupOnly) return false;
   const target={className:label};
-  return membership(target)[1] || plannerClassNames(target).length>1 ? classLabel(lesson)===classLabel(target) : sharesClass(lesson,target);
+  return membership(target)[1] || plannerClassNames(target).length>1 ? plannerScope(lesson)===plannerScope(target) : sharesClass(lesson,target);
 }

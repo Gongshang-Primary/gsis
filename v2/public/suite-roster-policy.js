@@ -404,7 +404,8 @@ export function publishedCounts(rows, { includeCombined = false } = {}) {
 
 export function reconcileDuties(draft, published) {
   const counts = publishedCounts(published, { includeCombined: true });
-  const key = (r) => JSON.stringify([r.id, r.period, r.className, r.subject, r.venue, r.origin, r.charge ?? 1]);
+  const key = (r) => JSON.stringify([r.id, r.period, r.className, r.subject, r.venue, r.origin, r.charge ?? 1,
+    r.groupOnly===true, r.members?.map(m=>[m.className,m.groupOnly===true])]);
   const duties = (rows, id) => rows.filter((r) => r.coverStaffId === id).map(key).sort();
   return (id) => {
     if (!published) return { published: '', comparison: 'Unpublished' };

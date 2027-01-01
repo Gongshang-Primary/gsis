@@ -456,15 +456,19 @@ test('Offline recovery checks the reviewed timetable parity after a skipped scho
   assert.equal(JSON.parse(result.stdout).restore.baselines,2);
 });
 
+function reportWithInstructions(sql) {
+  const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+  const email='first@gsps.edu.sg';
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','t0',JSON.stringify({directoryName:'First',email}));
+  const lesson=suite.run('roster','arrangements',admin,{
+    expectedActor:admin.email,date,email,periods:[2]}).lessons[0];
+  suite.run('roster','report',admin,{expectedActor:admin.email,revision:1,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text:marker}]}});
+}
+
 test('recovery retains the separate instruction author audit without printing accounts or lesson text',async t=>{
   const f=fixture(t,2,(db,sql)=>{
-    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
-    const email='first@gsps.edu.sg';
-    sql.exec('INSERT INTO contact_profiles VALUES(?,?)','t0',JSON.stringify({directoryName:'First',email}));
-    const lesson=suite.run('roster','arrangements',admin,{
-      expectedActor:admin.email,date,email,periods:[2]}).lessons[0];
-    suite.run('roster','report',admin,{expectedActor:admin.email,revision:1,requestId:crypto.randomUUID(),
-      absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text:marker}]}});
+    reportWithInstructions(sql);
   });
   const manifest=await runRecovery(['inspect',f.original]);
   assert.equal(manifest.tables.roster_instruction_versions.count,1);
@@ -486,4 +490,22 @@ test('Recovery keeps reuse pointers with saved baseline times and verified rooms
   writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
   const result=await runRecovery(['rehearse',f.copy,f.witness]);
   assert.equal(result.restore.appliedDays,1);
+});
+
+for (const [label,mutation] of [
+  ['different report owner',"UPDATE roster_arrangement_links SET detail=json_set(detail,'$.owner','other@gsps.edu.sg')"],
+  ['invented recipient',"UPDATE roster_arrangement_links SET detail=json_set(detail,'$.recipient','t1')"],
+  ['different note editor',"UPDATE roster_instruction_versions SET editor='different@gsps.edu.sg'"],
+  ['unrecorded replacement',"UPDATE roster_instruction_versions SET action='revised'"],
+  ['invalid absence link',"INSERT INTO roster_absence_accounts VALUES ('2099-01-05','a','t0','not a school login')"],
+]) test('rehearsal blocks private report mismatches even with a matching witness · '+label,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    reportWithInstructions(sql);
+    db.exec('CREATE TABLE IF NOT EXISTS roster_absence_accounts(date TEXT,id TEXT,staff TEXT,email TEXT,PRIMARY KEY(date,id))');
+    db.exec(mutation);
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  assert.equal(manifest.tables.roster_arrangement_links.count,1);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/stopped at report identities and receipts/);
 });

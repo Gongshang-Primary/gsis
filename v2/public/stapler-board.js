@@ -1,5 +1,5 @@
 import {guardCoverEdit,moveLinkedCover} from './stapler-review.js';
-import {membership,plannerClassNames as classNames,sharesClass} from './roster-membership.js';
+import {membership,plannerClassNames as classNames,sharesClass,legacyClassKey} from './roster-membership.js';
 import {recessClassKeys,recessFormKey} from './roster-rules.js';
 import {periods} from './suite-roster-policy.js';
 import {planTime,planCount,minute} from './stapler-times.js';
@@ -51,9 +51,10 @@ export function moveCard(rows,card,from,teacher,target) {
       if (new Set(patch.teachers).size!==card.teachers.length) throw Error('That teacher is already on this card.');
     } else {
       const classes=classNames(card), group=membership(card)[1];
-      if (classes.length>1 && !classes.includes(target.key))
+      const sameClass=classes.some(name=>legacyClassKey(name)===legacyClassKey(target.key));
+      if (classes.length>1 && !sameClass)
         throw Error('Edit the shared lesson to change its class list.');
-      patch.className=classes.includes(target.key) ? card.className : [target.key,group].filter(Boolean).join(' · ');
+      patch.className=sameClass ? card.className : [target.key,group].filter(Boolean).join(' · ');
     }
     const next=changedCard(card,patch);
     if (placed(next)) for (const row of rows) {
@@ -91,35 +92,96 @@ function clearRecessSlots(rows,markers,count) {
   guardCoverEdit(rows,next);
   return next;
 }
+// Supervision ignores punctuation that may distinguish two planner rows.
+// If the same supervision key points to different rows, do not guess which
+// lessons should move. Ordinary form aliases still share one identity.
+function recessScope(rows,markers) {
+  const selected=new Map();
+  for (const marker of markers) {
+    const key=recessKey(marker);
+    if (!key || classNames(marker).length!==1 || membership(marker)[1] || /[,;/]/.test(marker.className))
+      throw Error('Choose one form for each recess.');
+    selected.set(key,marker.className);
+  }
+  const seen=new Set();
+  for (const row of rows) {
+    for (const name of classNames(row)) {
+      const key=recessFormKey(name), label=selected.get(key);
+      if (!label) continue;
+      if (legacyClassKey(label)!==legacyClassKey(name))
+        throw Error('Ambiguous recess for '+label+' and '+name+'. Check the class names first.');
+      if (row.recess) {
+        if (seen.has(key)) throw Error('Duplicate recess for '+name+'. Keep one break per class.');
+        seen.add(key);
+      }
+    }
+  }
+  return selected;
+}
 export function placeRecess(rows,classes,from,to,count=17) {
   if (!classes.length || from>to) throw Error('Choose classes and a valid period range.');
   const span=planPeriods(from+'-'+to,count).join(',');
-  const selected=new Map(classes.map(className=>membership({className})[0]).map(name=>[recessFormKey(name),name]));
-  const markers=[...selected.values()].map(className=>{
+  const markers=classes.map(className=>{
     if (rows.some(r=>r.recess && recessKey(r)===recessFormKey(className))) throw Error(className+' already has recess. Move it or remove it first.');
     return {id:uid(),recess:true,periods:span,defaultPeriods:span,className,subject:'Recess',venue:'',teachers:[],suspended:false};
   });
+  recessScope([...rows,...markers],markers);
   return [...clearRecessSlots(rows,markers,count),...markers];
 }
+export function parkRecess(rows,card) {
+  if (!card.recess || !rows.includes(card)) throw Error('The recess has changed.');
+  if (card.pit) return rows;
+  return rows.map(row=>row===card ? {...card,pit:true} : row);
+}
+function atRecess(card,periods) {
+  const {pit,...marker}=card;
+  return {...marker,periods};
+}
 export function resetRecess(rows,count=17) {
-  for (const row of rows) if (row.recess) planPeriods(row.defaultPeriods,count);
-  const next=rows.map(r=>r.recess?{...r,periods:r.defaultPeriods}:r);
+  const markers=rows.filter(r=>r.recess);
+  recessScope(rows,markers);
+  for (const row of markers) planPeriods(row.defaultPeriods,count);
+  if (markers.every(r=>!r.pit && r.periods===r.defaultPeriods)) return rows;
+  const next=rows.map(r=>r.recess ? atRecess(r,r.defaultPeriods) : r);
   return clearRecessSlots(next,next.filter(r=>r.recess),count);
 }
 
-// Shift the whole cohort before testing teacher clashes. Never mutate the saved board.
-export function moveRecess(rows,card,target,cohort,starts,ends) {
+// Dialog destinations are start periods. For a grid drop keep the grabbed
+// tile anchored to the chosen cell, even at the end of a long timetable.
+export function moveRecess(rows,card,target,cohort,starts,ends,{from,key}={}) {
   const initial=rows;
   if (!card.recess || !rows.includes(card)) throw Error('The recess has changed.');
   const count=planCount(starts), original=planPeriods(card.periods,count);
+  if (original.at(-1)-original[0]+1!==original.length) throw Error('Choose one continuous recess block.');
+  const offset=from==null ? 0 : original.indexOf(from);
+  if (offset<0) throw Error('The recess period has changed. Select it again.');
+  if (!Number.isInteger(target) || target<offset || target-offset+original.length>count)
+    throw Error('Recess must fit within P0 to P'+(count-1)+'.');
+  target-=offset;
   const grade=level(card.className);
-  const group=new Set(rows.filter(r=>r===card || (cohort && grade && r.recess &&
-    level(r.className)===grade && periods(r.periods).join()===original.join())).map(recessKey));
+  const together=cohort && grade && !card.pit;
+  const markers=rows.filter(r=>r===card || (together && r.recess && placed(r) &&
+    level(r.className)===grade && periods(r.periods).join()===original.join()));
+  const group=recessScope(rows,markers);
+  if (key!==undefined && !markers.some(r=>legacyClassKey(r.className)===legacyClassKey(key)))
+    throw Error('Move recess within its own class row.');
+  if (!card.pit && target===original[0]) return rows;
+  if (cohort && !together) throw Error('Choose Move one class for a parked break or a class without a level.');
   const duration=n=>{
     const [start,end]=planTime(n,starts,ends).map(minute);
     return end-start;
   };
-  if (!Number.isInteger(target) || target<0 || target+original.length>count) throw Error('Recess must fit within P0 to P'+(count-1)+'.');
+  if (card.pit) {
+    // A parked break has no vacated slot. Retain the exact original marker
+    // and park overlapping teaching for review, just like a new break.
+    const span=original.map((_,i)=>target+i);
+    if (ends && span.some((p,i)=>i && ends[p-1]!==starts[p]))
+      throw Error('Recess cannot span a gap between periods.');
+    const length=slots=>slots.reduce((n,p)=>n+duration(p),0);
+    if (length(span)!==length(original)) throw Error('Recess needs matching period lengths.');
+    const marker=atRecess(card,span.join(','));
+    return clearRecessSlots(rows.map(r=>r===card ? marker : r),[marker],count);
+  }
   const step=Math.sign(target-original[0]);
   for (let n=original[0];n!==target;n+=step) {
     const added=step>0 ? n+original.length : n-1;
@@ -132,15 +194,20 @@ export function moveRecess(rows,card,target,cohort,starts,ends) {
       if (!placed(row) || !recessClassKeys(row).some(c=>group.has(c))) return [row];
       if (row.recess) return [{...row,periods:original.map((_,i)=>n+step+i).join(',')}];
       if (!periods(row.periods).includes(added)) return [row];
-      if (recessClassKeys(row).some(c=>!group.has(c))) return split(row,[added],{pit:true},count);
+      if (together && recessClassKeys(row).some(c=>!group.has(c))) return split(row,[added],{pit:true},count);
       const result=split(row,[added],{periods:String(removed)},count);
       moved.add(result.at(-1));
       return result;
     });
+    // A single class move carries the complete lesson, including its other
+    // classes and teachers. Check the vacated slot after moving the cohort.
     rows=rows.map(row=>{
-      if (!moved.has(row) || !rows.some(other=>other!==row && placed(other) && shares(row,other) &&
-        periods(other.periods).includes(removed))) return row;
-      if (!cohort) throw Error('A teacher already has a lesson in P'+removed+'. Move that lesson first.');
+      if (!moved.has(row)) return row;
+      const blocked=rows.find(other=>other!==row && placed(other) &&
+        (other.recess ? duringRecess(other,row) : shares(row,other)) && periods(other.periods).includes(removed));
+      if (!blocked) return row;
+      if (blocked.recess) throw Error(blocked.className+' has recess in P'+removed+'. Move the breaks together or choose another time.');
+      if (!together) throw Error('A teacher already has a lesson in P'+removed+'. Move that lesson first.');
       return {...row,pit:true,periods:String(added)};
     });
   }

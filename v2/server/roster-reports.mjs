@@ -1,9 +1,10 @@
-import {arrangementPreview,checkPlan} from './roster-arrangements.mjs';
+import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
+import {editsGeneralNote,reportPayload} from '../public/roster-report-size.js';
+import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
 import { combinationDetails, canKeepArrangement, sameSavedLesson } from '../public/roster-arrangements.js';
-import {contacts} from './wa.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
-import { apply, view } from './suite-roster.mjs';
+import { apply, view, checkReportDate, reportEditor } from './suite-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { changeNotices } from './wa.mjs';
 
@@ -31,9 +32,8 @@ export function reportAbsence(sql, user, body, revision) {
   const index = reportIndex(sql,user);
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
-  const payload = JSON.stringify([base, input, before]);
-  const noteEdit = Object.hasOwn(input,'id') && Object.hasOwn(input,'generalNote');
-  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || input.generalNotes || input.instructions || noteEdit || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
+  const payload = reportPayload(body);
+  if (payload===null) throw new Problem('Invalid absence request.');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
   const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
@@ -63,7 +63,7 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem('Refresh the report form.',409);
   let data;
   try {
-    if (noteEdit || Object.hasOwn(input,'instructions')) {
+    if (editsGeneralNote(input) || Object.hasOwn(input,'instructions')) {
       if (base !== revision) throw new Problem('The roster changed. Review the latest instructions.',409);
       data = editInstructions(sql,user,input,previous);
     } else data = prepareReports(sql,user,input,previous);
@@ -72,6 +72,9 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem(e.message);
   }
   const priorCount=previous.absenceCalendar?.length || 0;
+  if (input.plan?.length || input.instructions)
+    saveArrangementLinks(sql,input.id ? data.absenceCalendar.filter(row=>row.id===input.id)
+      : data.absenceCalendar.slice(priorCount),before,revision+1,input.instructions?.withdraw);
   index.save(data.absenceCalendar);
   sql.exec("INSERT OR REPLACE INTO suite_documents VALUES ('roster',?,'{}')",revision+1);
   sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)",revision+1,user.email,Date.now(),
@@ -102,21 +105,29 @@ export function reportReceipts(sql, user, {pending}) {
   const [exists]=sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_report_receipts'");
   if (!exists) return {recent:[],matched:null};
   const [match]=pending
-    ? sql.exec('SELECT revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,pending)
+    ? sql.exec('SELECT revision,payload FROM roster_report_receipts WHERE actor=? AND request=?',user.email,pending)
     : [];
   const recent=Array.from(sql.exec(`SELECT h.revision,h.at,h.action
     FROM roster_report_receipts r JOIN suite_history h
       ON h.module='roster' AND h.revision=r.revision AND h.actor=r.actor
     WHERE r.actor=? AND h.action IN ('Report absence','Edit report','Cancel report')
     ORDER BY h.revision DESC LIMIT 20`,user.email));
+  const expected=match && JSON.parse(match.payload).expected;
+  if (expected?.length) {
+    const visible=view(reportIndex(sql,user).data,user).absenceCalendar || [];
+    const current=new Map(visible.map(row=>[row.id,row]));
+    if (expected.some(row=>JSON.stringify(current.get(row.id))!==JSON.stringify(row)))
+      return {recent,matched:match.revision,changed:true};
+  }
   return {recent,matched:match?.revision ?? null};
 }
 
 function prepareReports(sql,user,input,previous) {
   const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes','reliefRequired'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
+  if (editing && Object.hasOwn(input,'reliefRequired')) base.reliefRequired=input.reliefRequired;
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
       (input.aliases && aliases[0]!==input.alias) || typeof reliefRequired!=='boolean' ||
       typeof generalNote!=='string' || generalNote.length>1000 || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
@@ -138,29 +149,34 @@ function prepareReports(sql,user,input,previous) {
       throw new Problem('Check the teachers and dates in the general notes.');
     notes.set(row,note.text.trim());
   }
-  const requests=new Set(), absent=new Set();
-  const requestedDates=new Set(plan.filter(i=>i?.staffId).map(i=>i.date));
-  if(requestedDates.size && aliases.length>1) {
-    const batch=new Set(rows.map(r=>r.email));
-    for(const p of contacts(sql)) if(batch.has(p.email?.trim().toLowerCase()))
-      for(const date of requestedDates) absent.add(JSON.stringify([date,p.id]));
-  }
-  let used=0;
-  for(const row of rows){
+  const requests=new Set(), sharedRequests=new Set();
+  const batch=[...new Set(rows.map(row=>row.email))];
+  let used=0, projected, date;
+  // Process one date at a time. Do not retain 366 full timetable projections
+  // or alter the committed order of the calendar rows.
+  for(const row of [...rows].sort((a,b)=>a.date.localeCompare(b.date))){
     const text=notes.get(row) || generalNote.trim();
     if(text) row.generalNote=text;
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
-    if(!items.length && !(requestedDates.has(row.date) && aliases.length>1)) continue;
-    const view=arrangementPreview(sql,user,row);
-    if(view.staffId) absent.add(JSON.stringify([row.date,view.staffId]));
     if(!items.length) continue;
+    if(date!==row.date) {
+      date=row.date;
+      projected=arrangementBatch(sql,user,{date,email:row.email,periods:row.periods,batch});
+    }
+    const view=projected.review(row.email);
     if(new Set(items.map(i=>i.period)).size!==items.length) throw new Problem('Choose one request per period.');
     row.plan=items.map(({period,lessonId,text='',staffId,combine=false})=>{
       if(!row.periods?.includes(period) || typeof lessonId!=='string' || typeof text!=='string' ||
          text.length>500 || typeof combine!=='boolean' || (staffId!==undefined && typeof staffId!=='string') ||
          (!text.trim() && !staffId) || (combine && !staffId)) throw new Problem('Check the lesson instructions.');
       if(staffId){
+        if(projected.absent.has(staffId)) throw new Problem('A colleague in this report cannot provide cover.');
+        if(view.lessons.some(l=>l.period===period && l.shared)){
+          const shared=JSON.stringify([row.date,lessonId,period]);
+          if(sharedRequests.has(shared)) throw new Problem('Choose just one colleague for a shared lesson.');
+          sharedRequests.add(shared);
+        }
         const key=JSON.stringify([row.date,staffId,period]);
         if(requests.has(key)) throw new Problem('Choose different colleagues for simultaneous lessons.');
         requests.add(key);
@@ -170,6 +186,7 @@ function prepareReports(sql,user,input,previous) {
     });
     // Keep both server verified lessons for the duty officer's later decision.
     const verified=checkPlan(view,items);
+    retainReview(row,view);
     for(const item of row.plan) {
       item.lessonDetails=verified.get(item.period);
       if (item.combine)
@@ -178,10 +195,6 @@ function prepareReports(sql,user,input,previous) {
     used+=items.length;
   }
   if(used!==plan.length) throw new Problem('Check the teachers and dates in your instructions.');
-  for(const key of requests){
-    const [date,id]=JSON.parse(key);
-    if(absent.has(JSON.stringify([date,id]))) throw new Problem('A colleague in this report cannot provide cover.');
-  }
   return data;
 }
 
@@ -197,11 +210,12 @@ function editInstructions(sql,user,input,previous) {
   const row = view(previous,user).absenceCalendar?.find(r => r.id === input.id);
   if (!row || !['admin','power','user'].includes(user.role) || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(user.email))
     throw new Problem('Cannot edit this report.',403);
+  checkReportDate(row.date);
   // A private note can be edited without a timetable. This command has no
   // lesson fields and cannot alter confirmed instructions or peer requests.
   const generalNote = noteOnly ? input.generalNote : input.instructions.generalNote;
   if (typeof generalNote !== 'string' || generalNote.length > 1000) invalid();
-  const updated = {...row};
+  const updated = {...row,...reportEditor(user)};
   if (generalNote.trim()) updated.generalNote = generalNote.trim();
   else delete updated.generalNote;
   const result = () => ({...previous,absenceCalendar:previous.absenceCalendar.map(r => r.id===row.id ? updated : r)});
@@ -217,10 +231,14 @@ function editInstructions(sql,user,input,previous) {
   if (current.staffId !== staffId || lessons.length !== current.lessons.length ||
       new Set(lessons.map(l => l?.period)).size !== lessons.length)
     throw new Problem('The teacher or lessons changed. Review the latest timetable.',409);
+  const locked = new Set(current.locked);
+  if (withdraw.some(period=>locked.has(period)))
+    throw new Problem('A period has started or was confirmed. Review the latest timetable.',409);
   for (const item of saved)
-    if (!withdraw.includes(item.period) && !canKeepArrangement(current,item))
+    if (!locked.has(item.period) && !withdraw.includes(item.period) && !canKeepArrangement(current,item))
       throw new Problem('A lesson or proposed colleague changed. Review and withdraw the old arrangement.',409);
-  const plan = [];
+  // Preserve earlier instructions and their attribution byte for byte.
+  const plan = saved.filter(item=>locked.has(item.period));
   for (const item of lessons) {
     if (!only(item,['period','lessonId','lessonDetails','text']) || typeof item.text !== 'string' ||
         item.text.length > 500) invalid();
@@ -239,6 +257,7 @@ function editInstructions(sql,user,input,previous) {
   }
   if (plan.length) updated.plan = plan.sort((a,b) => a.period - b.period);
   else delete updated.plan;
+  retainReview(updated,current);
   return result();
 }
 

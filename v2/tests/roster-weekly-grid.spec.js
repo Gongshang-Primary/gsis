@@ -357,3 +357,110 @@ test('A blank staff publication can show authorised weekly TGs while omitted dat
     ['2027-01-05',undefined,'directory'],['2027-01-05','P4 · CL1','tg'],
   ]);
 });
+
+test('Working edits, visible fields and dated print stay separate from the original import',async({page})=>{
+  await localTimetable(page);
+  await page.evaluate(async()=>{
+    const {timetable}=await import('./roster-timetable.js');
+    const {panel}=await import('./suite-calendar-ui.js');
+    const date='2027-01-04',user={role:'admin',email:'example@gsps.edu.sg'};
+    const make=changed=>({date,week:'single',staff:[{id:'a',name:'Casey'}],
+      lessons:[{teachers:['a'],subject:changed?'Actual':'Math',periods:changed?'4':'0-1',
+        className:changed?'6C · Orange':'4A · Blue',venue:changed?'Lab':'Hall'}]});
+    const ctx={user,data:{},teacherPattern:async (date,name,type)=>{
+      const source=make(false);
+      if (type==='directory') return {names:{teacher:['Casey'],class:['4A'],tg:['4A · Blue']}};
+      if (['6C','6C · Orange'].includes(name)) source.staff=source.lessons=[];
+      return {week:'single',maxPeriod:19,patternSource:'Original import',comparisonSource:'Original import',days:[source]};
+    }};
+    window.print=()=>window.printed=document.querySelector('#rosterPrint').textContent;
+    window.openAgain=()=>{
+      const main=document.querySelector('main');
+      main.replaceChildren();
+      timetable({ui:panel(main,user.email),day:make(true),ctx:{...ctx}});
+    };
+    window.openAgain();
+  });
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const first=page.locator('.roster-weekly').first();
+  await page.getByLabel('Teacher',{exact:true}).fill('Casey');
+  await expect(first).toContainText('Working timetable');
+  await expect(first.locator('tbody tr').first()).toContainText('Actual');
+  await expect(first.locator('tbody tr').last()).toContainText('Original import Monday');
+  await expect(first.locator('tbody tr').last()).toContainText('Math');
+  await expect(first.locator('.weekly-change')).toHaveCount(3);
+  await expect(first.locator('thead tr').last().locator('th').last()).toHaveText('P19');
+  await page.getByLabel('Group',{exact:true}).uncheck();
+  await expect(first.locator('tbody')).not.toContainText(/Orange|Blue/);
+  await expect(first.locator('tbody')).toContainText('6C');
+  await click('Save PDF / Print');
+  const dated=await page.evaluate(()=>window.printed);
+  expect(dated).toMatch(/Working Teacher.*Actual.*Lab/s);
+  expect(dated).toContain('P19');
+  expect(dated).not.toMatch(/Math|Orange/);
+  await click('Save baseline PDF / Print');
+  const original=await page.evaluate(()=>window.printed);
+  expect(original).toMatch(/Original import.*P19.*Math/s);
+  expect(original).not.toMatch(/Actual|Blue/);
+  await page.getByLabel('Last period to show').selectOption('10');
+  await page.evaluate(()=>window.openAgain());
+  await expect(page.getByLabel('Group',{exact:true})).not.toBeChecked();
+  await expect(page.getByLabel('Last period to show')).toHaveValue('10');
+  await expect(page.getByLabel('Teacher',{exact:true})).toHaveValue('');
+  expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toMatch(/Casey|Actual|Orange/);
+  for (const [type,name] of [['Class','6C'],['TG','6C · Orange'],['Class','4A']]) {
+    await click(type+' timetables');
+    await page.getByLabel(type,{exact:true}).fill(name);
+    await expect(first.locator('.weekly-change')).toHaveCount(name==='4A'?2:1);
+    await expect(first.locator('tbody')).not.toContainText('Unavailable');
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('Published day starts, changed recess and co-teaching use the same field controls in print and Excel',async({page})=>{
+  await localTimetable(page);
+  await page.evaluate(async()=>{
+    const {timetable}=await import('./roster-timetable.js');
+    const {panel}=await import('./suite-calendar-ui.js');
+    const date='2027-01-04',user={role:'user',email:'example@gsps.edu.sg'};
+    const make=applied=>({date,week:'single',staff:[{id:'a',name:'Casey'},{id:'b',name:'Pat'}],
+      ...(applied ? {staplerDate:date} : {dayStart:true}),
+      classBreaks:[{className:'4A',periods:[applied?6:5]}],
+      lessons:['a','b'].map(id=>({teachers:[id],subject:'Art',periods:'1',className:'4A;4B · Blue',venue:'Lab'}))});
+    const ctx={user,data:{},teacherPattern:async(date,name,type)=>type==='directory'
+      ? {names:{teacher:['Casey','Pat'],class:['4A','4B'],tg:['4A/4B · Blue']}}
+      : {week:'single',active:true,patternSource:'Published week',comparisonSource:'Day start',days:[make(false)]}};
+    window.print=()=>window.printed=document.querySelector('#rosterPrint').textContent;
+    timetable({ui:panel(document.querySelector('main'),user.email),day:make(true),ctx,readOnly:true});
+  });
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Class timetables');
+  await page.getByLabel('Class',{exact:true}).fill('4A');
+  const compared=page.locator('.roster-weekly').first();
+  await expect(compared.locator('.weekly-change')).toHaveCount(2);
+  const current=compared.locator('tbody tr').first();
+  await expect(current.getByText('Art',{exact:true})).toHaveCount(1);
+  await expect(current).toContainText('Casey, Pat');
+  await expect(current).toContainText('Classes: 4A;4B');
+  await expect(current.locator('td').nth(6)).toContainText('Recess');
+  await expect(compared.locator('tbody tr').last()).toContainText('Day start Monday');
+  for (const field of ['Teachers in TG lessons','Shared classes'])
+    await page.getByLabel(field,{exact:true}).uncheck();
+  await expect(current).not.toContainText(/Casey|Pat|4B/);
+  await click('Save PDF / Print');
+  expect(await page.evaluate(()=>window.printed)).toMatch(/Published Class.*Art.*Recess/s);
+  await click('Save published PDF / Print');
+  const printed=await page.evaluate(()=>window.printed);
+  expect(printed).toMatch(/Published week.*Day start Monday.*Art.*Recess/s);
+  expect(printed).not.toMatch(/Casey|Pat|4B/);
+  const [file]=await Promise.all([page.waitForEvent('download'),click('Export published Excel')]);
+  const {default:ExcelJS}=await import('exceljs');
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await file.path());
+  const sheet=book.getWorksheet('Single week');
+  expect(sheet.getCell('A1').text).toContain('Published week');
+  expect(sheet.getCell('B3').text).toBe('Day start Monday');
+  expect(sheet.getCell('E3').text).toBe('Art\nBlue\nLab');
+  expect(sheet.getCell('I3').text).toBe('Recess');
+  expect(sheet.getCell('J3').text).toBe('');
+});

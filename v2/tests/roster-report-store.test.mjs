@@ -141,7 +141,10 @@ test('A duty officer can edit a report on duty but cannot move it to an unassign
     absenceEntry:{id:before.id,alias:before.email,date,periods:[4]}};
   const changed = call(duty,'report',edit).rows.find(row => row.id === before.id);
   assert.deepEqual(changed.periods,[4]);
-  assert.equal(changed.by,duty.email);
+  assert.equal(changed.by,before.by);
+  assert.equal(changed.at,before.at);
+  assert.equal(changed.editedBy,duty.email);
+  assert.ok(Number.isFinite(Date.parse(changed.editedAt)));
   assert.throws(()=>call(duty,'report',{requestId:crypto.randomUUID(),revision:1,before:changed,
     absenceEntry:{...edit.absenceEntry,date:otherDate}}),/only record your own absence/);
   assert.deepEqual(call(duty,'report',edit).rows.find(row => row.id === before.id),changed);
@@ -254,4 +257,104 @@ test('Thirty staff submit from one revision and retry against 5,000 historical r
   for(const [i,{user,body}] of requests.entries()) assert.equal(call(user,'report',body).applied,i+1);
   assert.equal(reportReads.length,90);
   assert.equal(readRoster(sql).absenceCalendar.length,5030);
+});
+
+for(const action of ['report','save']) test(action+' checks Singapore midnight on creation, both sides of moves and every selected cancellation',t=>{
+  const {call,sql}=fixture(t,3);
+  let now=Date.parse(date+'T23:59:59.999+08:00');
+  t.mock.method(Date,'now',()=>now);
+  const newRequest=add(teacher);
+  const original=call(teacher,'report',newRequest);
+  const before=readRoster(sql).absenceCalendar;
+  const [past,today]=before;
+  now+=1;
+  const attempt=(absenceEntry,before)=>call(admin,action,{revision:1,requestId:crypto.randomUUID(),
+    ...(action==='report'?{absenceEntry,before}:{data:{absenceEntry}})});
+  for(const [entry,previous] of [
+    [{date,alias:'new',periods:[4]}],
+    [{date,until:otherDate,alias:'new',periods:[4]}],
+    [{date,alias:today.email,periods:[5],id:today.id},today],
+    [{date:otherDate,alias:past.email,periods:[5],id:past.id},past],
+    [{id:past.id,cancel:true},past],
+    [{ids:[today.id,past.id],cancel:true},[today,past]],
+  ]) assert.throws(()=>attempt(entry,previous),/Past absence reports/);
+  if(action==='report') {
+    assert.throws(()=>attempt({id:past.id,generalNote:'Changed'},past),/Past absence reports/);
+    assert.throws(()=>attempt({id:past.id,instructions:{generalNote:'',staffId:'source',lessons:[],withdraw:[]}},past),
+      /Past absence reports/);
+  }
+  assert.deepEqual(readRoster(sql).absenceCalendar,before);
+  assert.equal(call(teacher,'report',newRequest).applied,original.applied);
+  assert.equal(call(admin,'state').revision,1);
+  attempt({date:otherDate,alias:today.email,id:today.id,periods:[5]},today);
+  const changed=readRoster(sql).absenceCalendar.find(row=>row.id===today.id);
+  assert.equal(changed.by,today.by);
+  assert.equal(changed.at,today.at);
+  assert.equal(changed.editedBy,admin.email);
+  assert.equal(changed.editedAt,new Date(now).toISOString());
+});
+
+for (const action of ['report','save']) test(action+' changes relief choice without reviving removed instructions or changing confirmed duties',t=>{
+  const {call,sql,reports,seed}=fixture(t,2);
+  const old={...reports[0],generalNote:'Private',periods:[1,2],
+    plan:[{period:1,lessonId:'first',staffId:'peer',text:'First'},{period:2,lessonId:'second',text:'Second'}]};
+  seed.days[date].absences=[{staff:'source',id:'confirmed',periods:'1'}];
+  writeRoster(sql,{...seed,absenceCalendar:[old]});
+  const edit=(revision,before,periods,reliefRequired)=>{
+    const absenceEntry={id:before.id,alias:before.email,date,periods,reliefRequired};
+    return call(duty,action,{revision,requestId:crypto.randomUUID(),
+      ...(action==='report'?{absenceEntry,before}:{data:{absenceEntry}})});
+  };
+  edit(0,old,[2],true);
+  const [short]=readRoster(sql).absenceCalendar;
+  assert.deepEqual(short.plan,[old.plan[1]]);
+  edit(1,short,[2],false);
+  const [none]=readRoster(sql).absenceCalendar;
+  assert.equal(none.reliefRequired,false);
+  assert.equal(none.plan,undefined);
+  assert.equal(none.generalNote,old.generalNote);
+  if (action==='report') assert.throws(()=>edit(2,short,[2],true),{status:409});
+  edit(2,none,[1,2],true);
+  const final=readRoster(sql);
+  assert.equal(final.absenceCalendar[0].reliefRequired,undefined);
+  assert.equal(final.absenceCalendar[0].plan,undefined);
+  assert.deepEqual(final.days[date].absences,seed.days[date].absences);
+  assert.deepEqual(final.published,seed.published);
+});
+
+test('a stale receipt reports later changes only to its author and never supplies private content',t=>{
+  const {call}=fixture(t,2);
+  const request=add(teacher);
+  const {rows}=call(teacher,'report',request);
+  const before=rows.at(-1), pending=request.requestId;
+  call(duty,'report',{revision:1,requestId:crypto.randomUUID(),before,
+    absenceEntry:{id:before.id,generalNote:'Private instruction'}});
+  const result=call(teacher,'report-receipts',{pending});
+  assert.equal(result.matched,1);
+  assert.equal(result.changed,true);
+  assert.doesNotMatch(JSON.stringify(result),/Private|@gsps|payload/);
+  assert.equal(call(admin,'report-receipts',{pending}).matched,null);
+  assert.throws(()=>call(teacher,'report',request),{status:409});
+});
+
+test('a clock report with a retired reason retains its snapshot but no invented reporter or transferable private detail',t=>{
+  const {call,sql,seed}=fixture(t,0);
+  const row={date,id:'legacy',email:teacher.email,start:'08:00',end:'09:00',
+    typeId:'leave',typeLabel:'Former label',otherReason:'Private',generalNote:'Teacher note'};
+  const rules=[{id:'leave',active:false,label:'Retired'},{id:'active',label:'Active',allowSelectAll:true}];
+  writeRoster(sql,{...seed,absenceTypes:rules,absenceCalendar:[row]});
+  const input={date,id:row.id,alias:teacher.email,start:'08:00',end:'08:30',reliefRequired:false};
+  const report=(revision,before,absenceEntry)=>call(admin,'report',{revision,before,absenceEntry,requestId:crypto.randomUUID()});
+  const [saved]=report(0,row,input).rows;
+  assert.equal(saved.by,undefined);
+  assert.equal(saved.at,undefined);
+  assert.equal(saved.editedBy,admin.email);
+  assert.equal(saved.typeLabel,row.typeLabel);
+  assert.equal(saved.otherReason,row.otherReason);
+  assert.equal(saved.reliefRequired,false);
+  assert.throws(()=>report(1,saved,{...input,date:otherDate}),/current absence type/);
+  const [moved]=report(1,saved,{...input,typeId:'active',alias:'newteacher'}).rows;
+  assert.equal(moved.reliefRequired,false);
+  assert.equal(moved.generalNote,undefined);
+  assert.equal(moved.otherReason,undefined);
 });

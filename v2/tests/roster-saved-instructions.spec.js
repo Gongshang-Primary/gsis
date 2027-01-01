@@ -26,6 +26,11 @@ async function open(page,mode='normal',action='Edit relief instructions') {
     const preview={staffId:'teacher',name:'Teacher',lessons:[2,3].map(period=>({
       id:'math',period,subject:'Math',className:'2A',venue:'Hall'})),colleagues:[{id:'peer',name:'Peer',combine:[2],
         available:[3],lessons:[{id:'art',period:2,subject:'Art',className:mode==='changed'?'4A':'3B'}]}]};
+    if (mode==='partial') {
+      preview.locked=[2];
+      preview.lessons.shift();
+    }
+    if (mode==='unverified') preview.unverified=[2];
     window.writes=[];
     const ctx={user:{email,role:'user'},periodStarts:starts,revision:5,data:{absenceCalendar:[row]},
       status(){},arrangementPreview:async input=>{
@@ -151,4 +156,61 @@ test('retry after a transient preview failure restores the reviewed lessons with
   await expect(dialog.getByLabel('Instructions for P2 to P3')).toHaveValue('Read chapter one');
   await expect(dialog.getByRole('button',{name:'Retry'})).toHaveCount(0);
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('oversized paste preserves the draft and counts a selected replacement exactly',async({page})=>{
+  const dialog=await open(page);
+  for (const [label,limit] of [['Instructions for P2 to P3',500],['General note for this absence',1000]]) {
+    const text=dialog.getByLabel(label,{exact:true});
+    const counter=text.locator('+ .note-counter');
+    await text.fill('keep');
+    await expect(counter).toHaveText('4 / '+limit+' characters');
+    const paste=value=>text.evaluate((field,value)=>{
+      field.setSelectionRange(1,3);
+      const data=new DataTransfer();
+      data.setData('text/plain',value);
+      return field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true,bubbles:true}));
+    },value);
+    expect(await paste('a'.repeat(limit-1))).toBe(false);
+    await expect(counter).toContainText('No text added. '+(limit-2)+' characters available.');
+    await expect(text).toHaveValue('keep');
+    expect(await paste('a'.repeat(limit-2))).toBe(true);
+    await text.fill('a'.repeat(limit));
+    await expect(counter).toHaveText(limit+' / '+limit+' characters');
+  }
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
+test('a confirmed period stays out of the editable subset and withdrawal controls',async({page})=>{
+  const dialog=await open(page,'partial');
+  await expect(dialog).toContainText('P2 already started or confirmed');
+  await expect(dialog.getByRole('link',{name:'Lesson cover'})).toHaveAttribute('href','?date='+date+'#Lesson%20cover');
+  await expect(dialog.getByLabel(/Instructions for P2|Withdraw P2/)).toHaveCount(0);
+  const field=dialog.getByLabel('Instructions for P3');
+  await expect(field).toHaveValue('Read chapter one');
+  await field.fill('Next chapter');
+  await dialog.getByRole('button',{name:'Save instructions'}).click();
+  await expect(dialog).toHaveCount(0);
+  const [request]=await page.evaluate(()=>window.writes);
+  expect(request.absenceEntry.instructions.lessons).toEqual([
+    {period:3,lessonId:'math',lessonDetails:['Math','2A','Hall',''],text:'Next chapter'}]);
+  expect(request.absenceEntry.instructions.withdraw).toEqual([]);
+});
+
+test('a former unverified proposal needs explicit withdrawal and fresh instructions',async({page})=>{
+  const dialog=await open(page,'unverified');
+  await expect(dialog).toContainText('previous staff links could not be verified');
+  await expect(dialog.getByLabel('Instructions for P2',{exact:true})).toHaveValue('');
+  await expect(dialog.getByLabel('Instructions for P3',{exact:true})).toHaveValue('Read chapter one');
+  const save=dialog.getByRole('button',{name:'Save instructions'});
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Withdraw the outdated choice');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await dialog.getByLabel(/Withdraw P2/).check();
+  await dialog.getByLabel('Instructions for P2',{exact:true}).fill('Use current class only');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  const [request]=await page.evaluate(()=>window.writes);
+  expect(request.absenceEntry.instructions.withdraw).toEqual([2]);
+  expect(request.absenceEntry.instructions.lessons[0].text).toBe('Use current class only');
 });

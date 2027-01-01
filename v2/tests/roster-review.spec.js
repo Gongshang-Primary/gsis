@@ -11,7 +11,7 @@ const opener=origin+'/v2/roster/?date='+first;
 const admin={email:'admin@gsps.edu.sg',role:'admin'};
 
 // Real page, API handlers and SQLite. No external resources or messages.
-async function harness(page,{dropPublication=false,dropCheck=false,shared=false}={}) {
+async function harness(page,{dropPublication=false,dropCheck=false,shared=false,batch=false}={}) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(q,...params){
     const rows=db.prepare(q).all(...params);
@@ -25,15 +25,20 @@ async function harness(page,{dropPublication=false,dropCheck=false,shared=false}
   const day=emptyDay(first);
   day.staff=[{id:'teacher',name:'Example',group:'EO',quota:'5',available:'0-16'}];
   day.lessons=[{id:'one',teachers:['teacher'],periods:'2-3',subject:'Math',className:'2A'}];
-  if (shared) {
+  if (shared || batch) {
     day.policy.sharedCoverSubjects=['Math'];
     day.staff.push({...day.staff[0],id:'second',name:'Example Two'});
     day.lessons[0].venue='Hall';
     day.lessons.push({...day.lessons[0],id:'two',className:'2B',teachers:['second']});
-    day.absences=day.staff.map(p=>({id:p.id,staff:p.id,periods:'2-3'}));
+    if (batch) {
+      day.staff.push({...day.staff[0],id:'free',name:'Free Example'},
+        {...day.staff[0],id:'spare',name:'Spare Example'});
+      for (const p of day.staff.slice(1)) sql.exec('INSERT INTO contact_profiles VALUES(?,?)',p.id,
+        JSON.stringify({directoryName:p.name,email:p.id+'@gsps.edu.sg'}));
+    } else day.absences=day.staff.map(p=>({id:p.id,staff:p.id,periods:'2-3'}));
   }
   const days={[first]:day,[second]:{...day,date:second}};
-  const absenceCalendar=[first,second].map(date=>({id:crypto.randomUUID(),date,periods:[2,3],
+  const absenceCalendar=batch ? [] : [first,second].map(date=>({id:crypto.randomUUID(),date,periods:[2,3],
     email:'teacher@gsps.edu.sg',by:admin.email,at:'2098-01-01T00:00:00.000Z'}));
   writeRoster(sql,{days,absenceCalendar,runs:[],published:{},onDuty:{},archive:[],visibility:{}});
   const traffic=[],errors=[];
@@ -247,6 +252,52 @@ test('My absences keeps Select on one line and scrolls the table within the phon
     });
     expect(sizes.lines).toBe(1);
     expect(sizes.width).toBeLessThanOrEqual(320);
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});
+
+test('two teachers can review a shared class with separate instructions and a single proposal per period',async({page})=>{
+  const f=await harness(page,{batch:true});
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    for (const name of ['teacher','second']) {
+      await alias.fill(name);
+      await alias.press('Enter');
+      await expect(alias).toHaveValue('');
+    }
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await click("I'm not available during the above selected periods");
+    const text=page.getByLabel('Instructions for P2 to P3');
+    await text.fill('Instructions from first');
+    await expect(page.getByText(/Shared lessons need cover only/)).toBeVisible();
+    await click('Own arrangements');
+    await click('P2 · Math · 2A + 2B · Hall');
+    await click('Cover by Free Example · P2');
+    await click('Keep arrangements');
+    await page.getByLabel('Absent teacher',{exact:true}).selectOption('second@gsps.edu.sg');
+    await expect(text).toHaveValue('');
+    await text.fill('Instructions from second');
+    await expect(page.getByText(/already proposed for P2/)).toBeVisible();
+    await click('Own arrangements');
+    await click('P2 · Math · 2A + 2B · Hall');
+    await expect(page.getByRole('button',{name:/Cover by .* · P2/})).toHaveCount(0);
+    await click('P3 · Math · 2A + 2B · Hall');
+    await click('Cover by Free Example · P3');
+    await click('Keep arrangements');
+    expect(f.read().absenceCalendar).toHaveLength(0);
+    await click('Submit absence');
+    await expect.poll(()=>f.read().absenceCalendar.length).toBe(2);
+    const [a,b]=f.read().absenceCalendar;
+    expect(a.plan.map(p=>p.text)).toEqual(['Instructions from first','Instructions from first']);
+    expect(b.plan.map(p=>p.text)).toEqual(['Instructions from second','Instructions from second']);
+    expect(a.plan.map(p=>p.staffId)).toEqual(['free',undefined]);
+    expect(b.plan.map(p=>p.staffId)).toEqual([undefined,'free']);
+    expect(f.read().days[first].absences).toEqual([]);
+    expect(f.read().days[first].assignments).toEqual([]);
+    expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(1);
+    expect(f.traffic.filter(r=>r.action==='arrangements').every(r=>r.body.batch?.length===2)).toBe(true);
     expect(f.errors).toEqual([]);
   } finally {f.close();}
 });

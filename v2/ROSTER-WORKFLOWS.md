@@ -39,6 +39,10 @@ Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4
 21. **Opening balances** → paste → preview matched rows → compare frozen Google data proposal → apply to grid → export CSV or save. Check unmatched rows and cancellation.
 22. **Prune records** → month → preview → archive → view records → more records → open archived copy. Verify recovery before destructive testing.
 
+## Verification across screens
+
+Repeat [the account, report, planning and timetable checks](ROSTER-UI.md#reviewing-a-change-before-release) across the relevant rows above. Confirm the receipt for an uncertain save before submitting again. Compare the active report and publication after changing one period, releasing it and confirming a different lesson. Check exports after reopening the same revision.
+
 ## Source navigation
 
 Each link leads to the implementation at the inspected revision. Dynamic controls, disabled states and role specific paths still require browser verification.
