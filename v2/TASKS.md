@@ -336,3 +336,9 @@ See [PR 345](https://github.com/Gongshang-Primary/gsis/pull/345) and [acceptance
 | --- | --- | --- | --- |
 | 240 | Deploy and Roster | Leave vertical space around all displayed equations, including Allowance and Workload. | [Equation checks](RECOVERY-UAT.md#equation-spacing) passed at 320, 360 and 1280 pixels. Dot 355A verified both modules on desktop. |
 | Regression | LORD | Keep the focused booking cell visible when a larger font changes the header height. | Four equipment tests and eight [repeat checks](RECOVERY-UAT.md#lord-header-resizing) passed locally. |
+
+## SRC 252 · WhatsApp receipts · 1 January 2027 SGT
+
+[Dot confirmed live delivery](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.n45tgfva7v6k) after the owner switched the callback. Verification at 15:12:29 and signed activity at 15:20:08 supersede the earlier inbound blocker. Both replies reached the phone. Refresh conversation exposed the stored receipt.
+
+Candidate only. The [open Inbox checks pending replies](ROSTER-UI.md#whatsapp-receipt-checks) without sending messages. No schema, role or provider changes. Revert the candidate to restore manual checks. Confirm automatic updates on a live conversation after release. Weekly R, duty coverage, positive allocation, peer acceptance and the controlled Roster switch remain open.
