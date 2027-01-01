@@ -542,8 +542,28 @@ test('Roster API receipt poll performs no writes and expires with the session',a
     school.lookupSession=()=>user;
     const response=await poll(user);
     assert.equal(response.status,user===viewer?403:200);
-    if(response.ok) assert.equal((await response.json()).messages[0].status,'sending');
+    if(response.ok) assert.equal((await response.json()).messages[0].status,'uncertain');
   }
   school.lookupSession=()=>null;
   assert.equal((await poll(admin)).status,401);
+});
+
+test('Receipt polling ages a stalled reply without writing and accepts later evidence',async t=>{
+  const {sql,post,call}=fixture(t);
+  await post(payload([message()]));
+  const {id}=await call('Reply',{requestId:crypto.randomUUID(),text:'test'},admin,async()=>sent());
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  sql.exec("UPDATE wa_messages SET status='sending',detail='Waiting',at=? WHERE id=?",now-60000,id);
+  const poll=async()=> (await call('Receipts',{ids:[id]})).messages[0];
+  assert.equal((await poll()).status,'sending');
+  sql.exec("UPDATE wa_messages SET at=? WHERE id=?",now-60001,id);
+  const aged=await poll();
+  assert.equal(aged.status,'uncertain');
+  assert.equal(sql.exec('SELECT status FROM wa_messages WHERE id=?',id)[0].status,'sending');
+  const full=(await call('Thread')).messages.find(row=>row.id===id);
+  assert.equal(full.status,aged.status);
+  assert.equal(full.detail,aged.detail);
+  await post(payload([], [status('out.a','delivered')]));
+  assert.equal((await poll()).status,'delivered');
 });
