@@ -109,6 +109,7 @@ export function panel(root, email) {
       afterLayout: (displayed, byRow) => {
         records = byRow;
         options.onVisibleCount?.(displayed.length);
+        options.onVisibleRows?.(displayed, byRow);
       },
     });
     const args = { name, rows, columns, sheet: table, ...options };

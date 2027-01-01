@@ -2,10 +2,25 @@ import { el, button } from './ui.js';
 import { periodEnd } from './absence-periods.js';
 
 const periods=Array.from({length:17},(_,i)=>i);
-const describe=l=>[l.subject,l.className,l.venue].filter(Boolean).join(' · ') || 'Lesson';
+const describe=l=>[l.groupName,l.subject,l.className,l.venue].filter(Boolean).join(' · ') || 'Lesson';
+
+// A teacher can edit a lesson without replacing its ID. Compare the fields seen
+// at review, including the colleague's own class when proposing a combination.
+export const lessonDetails = l => [l.subject || '',l.className || '',l.venue || '',l.groupName || ''];
+export function matchesReviewedLesson(item,demand) {
+  return !!demand && demand.period===item.period && demand.lessonId===item.lessonId &&
+    (!item.lessonDetails || JSON.stringify(item.lessonDetails)===JSON.stringify(
+      lessonDetails({subject:demand.subject,className:demand.classId,venue:demand.venueId,groupName:demand.groupId})));
+}
+export function combinationDetails(colleague,period) {
+  const lesson=colleague?.lessons.find(l=>l.period===period);
+  return lesson && [lesson.id,...lessonDetails(lesson)];
+}
 export function validChoice(data,choice) {
+  const colleague=data.colleagues.find(c=>c.id===choice.staffId);
   return data.lessons.some(l=>l.period===choice.period && (!choice.lessonId || l.id===choice.lessonId)) &&
-    !!data.colleagues.find(c=>c.id===choice.staffId)?.[choice.combine ? 'combine' : 'available']?.includes(choice.period);
+    !!colleague?.[choice.combine ? 'combine' : 'available']?.includes(choice.period) &&
+    (!choice.combineDetails || JSON.stringify(choice.combineDetails)===JSON.stringify(combinationDetails(colleague,choice.period)));
 }
 
 export function arrangements({date,name,starts,load,selected=[],onKeep}) {
@@ -116,15 +131,17 @@ export function arrangements({date,name,starts,load,selected=[],onKeep}) {
           cell.className='current-period';
           const combine=c.combine?.includes(p);
           if (combine || c.available.includes(p)) {
-            const chosen=choices.get(p)?.staffId===c.id;
+            const chosen=choices.get(p)?.staffId===c.id && validChoice(data,choices.get(p));
             const b=button(text,()=>{
               if (chosen) choices.delete(p);
-              else choices.set(p,{period:p,lessonId:active.id,staffId:c.id,...(combine ? {combine:true} : {})});
+              else choices.set(p,{period:p,lessonId:active.id,staffId:c.id,
+                ...(combine ? {combine:true,combineDetails:combinationDetails(c,p)} : {})});
               draw();
               table.tBodies[0].rows[visible.indexOf(c)+1].cells[p+1].querySelector('button').focus({preventScroll:true});
             });
             b.title=(combine ? 'Combine with ' : 'Cover by ')+c.name+' · P'+p;
             b.setAttribute('aria-label',b.title);
+            b.setAttribute('aria-pressed',String(chosen));
             b.className=chosen ? 'arrange-chosen' : '';
             if (chosen) b.prepend('✓ ');
             cell.append(b);

@@ -98,3 +98,32 @@ test('View timetable uses original dates and filters lessons by the selected tea
   await expect(dialog).not.toContainText('=Math');
   expect(await page.evaluate(()=>window.saves)).toEqual([]);
 });
+
+test('Changing list filters keeps local edits, and pruning cannot discard them',async({page})=>{
+  await openCatalogue(page);
+  const name=page.getByLabel('Name · Term 1');
+  await name.fill('Reviewed locally');
+  await page.getByLabel('Show pruned timetables').check();
+  await expect(name).toHaveValue('Reviewed locally');
+  await expect(button(page,'Prune')).toBeDisabled();
+  await expect(button(page,'Activate today')).toBeDisabled();
+  await button(page,'Discard changes').click();
+  await expect(name).toHaveValue('Term 1');
+  await expect(button(page,'Prune')).toBeEnabled();
+  expect(await page.evaluate(()=>window.saves)).toEqual([]);
+});
+
+test('Original baseline preview shows class and group with authorised teachers only',async({page})=>{
+  await openCatalogue(page);
+  await button(page,'View timetable').click();
+  const dialog=page.locator('dialog[open]');
+  for (const [type,name] of [['class','Class'],['tg','TG']]) {
+    await dialog.getByLabel('View by').selectOption(type);
+    await expect(dialog.getByRole('combobox',{name,exact:true})).toHaveValue('1A');
+    await expect(dialog.getByRole('table')).toContainText('Teacher A');
+    await expect(dialog.getByRole('table')).not.toContainText(/Teacher B|PRIVATE/);
+    await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(5);
+    await expect(dialog.getByRole('table').locator('tbody tr').last()).toContainText('Unavailable');
+  }
+  expect(await page.evaluate(()=>window.saves)).toEqual([]);
+});

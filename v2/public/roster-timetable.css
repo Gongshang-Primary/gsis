@@ -30,7 +30,7 @@
 .roster-weekly table {
   width:100%;
   table-layout:fixed;
-  min-width:80rem;
+  min-width:calc(7.5rem + var(--period-count, 17) * 7rem);
   border-spacing:0;
   font-size:0.875rem;
 }
@@ -45,7 +45,24 @@
 }
 .roster-weekly th { background:#255f89; color:white; }
 .roster-weekly th:first-child { width:7.5rem; position:sticky; left:0; z-index:1; }
+.roster-weekly .weekly-change { display:block; color:#773a00; font-weight:700; }
+.roster-weekly td:has(.weekly-change) { background:#fff1d1; }
 .roster-weekly td:empty { background:#f5f8fa; }
 .roster-weekly :is(strong, span, time) { display:block; }
 .roster-weekly time { font-size:0.8rem; font-weight:400; }
 .roster-weekly td div + div { margin-top:4px; padding-top:4px; border-top:1px solid #b3c4d1; }
+@media print {
+  #rosterPrint .roster-weekly {
+    break-inside:avoid;
+    padding:0;
+    margin:0;
+    border:0;
+  }
+  #rosterPrint .roster-weekly + .roster-weekly { break-before:page; }
+  #rosterPrint .roster-weekly-scroll { overflow:visible; }
+  #rosterPrint .roster-weekly table { min-width:0; font-size:7pt; line-height:1.2; }
+  #rosterPrint .roster-weekly :is(td, th) { padding:3px; }
+  #rosterPrint .roster-weekly th { color:black; background:white; }
+  #rosterPrint .roster-weekly th:first-child { width:62pt; position:static; }
+  #rosterPrint .roster-weekly time { font-size:7pt; }
+}

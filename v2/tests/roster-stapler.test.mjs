@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { emptyDay } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { setupOptions } from '../server/wa-settings.mjs';
-import { stapler, applyStapler, guardStapler } from '../server/roster-stapler.mjs';
+import { stapler, applyStapler, guardStapler, originalGrid } from '../server/roster-stapler.mjs';
 
 const date='2099-01-05', other='2099-01-06';
 const person=(name,role='user')=>({email:name+'@gsps.edu.sg',role});
@@ -203,7 +203,7 @@ test('RO03 saves an independent plan. Applying preserves absence, history and ba
   const restored=f.activate(officer,command(confirmed,open.token),activated,2);
   assert.equal(restored.days[date].lessons[0].venue,'Hall');
   assert.equal(f.call(officer).startLessons[0].venue,'Hall');
-  assert.deepEqual(f.call(officer).history.map(r=>r.kind),['confirm','revert','confirm','save','Independent copy']);
+  assert.deepEqual(f.call(officer).history.map(r=>r.kind),['confirm','revert','confirm','save','Day timetable']);
   // Once applied, a deleted import or source day is not needed to recover
   // the confirmed lesson grid or its original teacher labels.
   writeRoster(f.sql,{...restored,days:{[other]:restored.days[other]}});
@@ -409,6 +409,7 @@ test('Only managers of both dates can copy a confirmed plan. Copies use fresh al
   const ready=f.call(officer,'confirm',command(saved,target.token));
   const after=f.activate(officer,command(ready,target.token));
   assert.equal(after.days[other].lessons[0].venue,'Room B');
+  assert.equal(originalGrid(f.sql,other),null,'a copy from another date is not the baseline');
   assert.equal(after.days[date].lessons[0].venue,'Hall');
   assert.equal(f.call(officer).lessons[0].venue,'Library');
   assert.throws(()=>into(officer,{version:ready.version}),conflict);
@@ -561,4 +562,205 @@ test('Plan names require an active manager lock, respect sponsorship and leave p
   assert.throws(()=>f.call(officer,'rename',rename,later),denied);
   assert.throws(()=>f.call(author,'request',{sponsor:officer.email},later),denied);
   assert.equal(f.call(author,'read',{},later).name,undefined);
+});
+
+test('STAPLER lifecycle retains revisions, invalidates confirmations and respects date locks',t=>{
+  const f=fixture(t), saved=confirm(f);
+  const input={version:saved.version,previousName:''};
+  assert.throws(()=>f.call(admin,'deletePlan',input),conflict);
+  f.call(officer,'release',saved);
+  assert.throws(()=>f.call(author,'deletePlan',input),denied);
+  assert.throws(()=>f.call(officer,'movePlan',{...input,destination:'2099-01-07'}),denied);
+  f.call(admin,'movePlan',{...input,destination:other});
+  assert.throws(()=>f.call(admin,'read'),conflict);
+  const list=f.call(admin,'dates');
+  assert.equal(list.deleted.length,1);
+  assert.equal(list.dates.find(r=>r.date===other).confirmedVersion,null);
+  assert.equal(f.call(admin,'read',{date:other}).lessons[0].venue,'Room B');
+  const restored=f.call(admin,'restorePlan',{...input,version:saved.version+1});
+  assert.equal(f.call(admin).confirmedVersion,null);
+  assert.throws(()=>f.call(admin,'resetPlan',input),conflict);
+  const reset=f.call(admin,'resetPlan',{...input,version:restored.version});
+  assert.equal(f.call(admin).lessons.length,0);
+  const review={previousName:'',targetVersion:restored.version,version:reset.version};
+  assert.equal(f.call(admin,'reviewReset',review).lessons[0].venue,'Room B');
+  f.call(admin,'recoverPlan',review);
+  assert.equal(f.call(admin).lessons[0].venue,'Room B');
+  assert.equal(f.call(admin,'dates').resets.length,2);
+  assert.equal(readRoster(f.sql).days[date].lessons[0].venue,'Hall');
+});
+
+test('Pit cards persist, reserve no periods and never enter operational lessons',t=>{
+  const f=fixture(t), start=f.acquire();
+  const pit={...start.lessons[0],id:'parked',pit:true,periods:''};
+  const saved=f.call(officer,'save',{...command(start),lessons:[...start.lessons,pit]});
+  assert.equal(saved.lessons[1].pit,true);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const applied=f.activate(officer,command(confirmed,start.token));
+  assert.equal(applied.days[date].lessons.length,1);
+  assert.throws(()=>f.call(admin,'deletePlan',{version:confirmed.version,previousName:''}),conflict);
+});
+
+test('only the date manager can add planning staff or custom hours, and apply checks them again',t=>{
+  const f=fixture(t), start=f.acquire(), auth=command(start);
+  const guest=f.call(officer,'configure',{...auth,teacher:'Guest speaker',link:false});
+  assert.equal(guest.staff.at(-1).guest,true);
+  assert.throws(()=>f.call(officer,'configure',{...command(guest,start.token),starts:['09:00']}));
+  const starts=Array.from({length:17},(_,i)=>String(8+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+  const timed=f.call(officer,'configure',{...command(guest,start.token),starts});
+  assert.deepEqual(timed.starts,starts);
+  const approved=f.call(officer,'confirm',command(timed,start.token));
+  assert.throws(()=>f.activate(officer,command(approved,start.token)),/Custom times/);
+  const reset=f.call(officer,'configure',{...command(approved,start.token),starts:null});
+  const lessons=[{...start.lessons[0],teachers:[guest.staff.at(-1).id]}];
+  const draft=f.call(officer,'save',{...command(reset,start.token),lessons});
+  const final=f.call(officer,'confirm',command(draft,start.token));
+  assert.throws(()=>f.activate(officer,command(final,start.token)),/Link custom teachers/);
+  assert.equal(readRoster(f.sql).days[date].staff.length,3);
+});
+
+test('A partial class suspension leaves other periods, with no mat or Pit card in Roster',async t=>{
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  const f=fixture(t), start=f.acquire();
+  const lessons=suspendCards(start.lessons,'class','4A',2,3,'Assembly');
+  assert.equal(lessons[0].periods,'1');
+  assert.equal(lessons[1].pit,true);
+  assert.equal(lessons[1].periods,'2');
+  assert.equal(lessons[2].mat,'class');
+  const draft=f.call(officer,'save',{...command(start),lessons});
+  const final=f.call(officer,'confirm',command(draft,start.token));
+  const live=f.activate(officer,command(final,start.token));
+  assert.deepEqual(live.days[date].lessons.map(l=>l.periods),['1']);
+});
+
+const customStarts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+
+test('A sponsored editor may restore lessons but cannot revert staff, links or period times',t=>{
+  const f=fixture(t), start=f.acquire();
+  deploy(f);
+  const guest=f.call(officer,'configure',{...command(start),teacher:'Andrea'});
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id,decision:'approve'});
+  const linked=f.call(officer,'configure',{...command(guest,start.token),teacher:'Andrea',link:true});
+  f.call(officer,'release',command(linked,start.token));
+  const authorLock=f.acquire(author,linked.version);
+  const staffOnly={...command(authorLock),targetVersion:guest.version};
+  assert.throws(()=>f.call(author,'revert',staffOnly),denied);
+  assert.throws(()=>f.call(author,'configure',{...command(authorLock),teacher:'Another'}),denied);
+  f.call(author,'release',command(authorLock));
+  const managerLock=f.acquire(officer,linked.version);
+  const timed=f.call(officer,'configure',{...command(managerLock),starts:customStarts});
+  const latest=f.call(officer,'save',{...command(timed,managerLock.token),lessons:[{...timed.lessons[0],venue:'Room C'}]});
+  f.call(officer,'release',command(latest,managerLock.token));
+  const editor=f.acquire(author,latest.version);
+  const target=version=>({...command(editor),targetVersion:version});
+  for (const snapshot of [start,guest,linked]) {
+    assert.throws(()=>f.call(author,'revert',target(snapshot.version)),denied);
+    const preview=f.call(author,'preview',target(snapshot.version));
+    assert.deepEqual(preview.previewSetup,{staff:snapshot.staff,starts:null,
+      staffChanged:snapshot!==linked,timesChanged:true,canRestore:false});
+    assert.equal(preview.version,latest.version);
+    assert.doesNotMatch(JSON.stringify(preview),/permanent_|88888888|do-not-show|private_/);
+  }
+  const same=f.call(author,'preview',target(timed.version));
+  assert.deepEqual(same.previewSetup,{staff:timed.staff,starts:customStarts,staffChanged:false,timesChanged:false,canRestore:true});
+  const restored=f.call(author,'revert',target(timed.version));
+  assert.deepEqual(restored.starts,customStarts);
+  assert.equal(restored.lessons[0].venue,'Hall');
+  f.call(author,'release',command(restored,editor.token));
+  const manager=f.acquire(officer,restored.version);
+  const rollback={...command(manager),targetVersion:guest.version};
+  assert.equal(f.call(officer,'preview',rollback).previewSetup.canRestore,true);
+  const result=f.call(officer,'revert',rollback);
+  assert.deepEqual(result.staff,guest.staff);
+  assert.equal(result.starts,undefined);
+  assert.equal(result.confirmedVersion,null);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Reset recovery previews custom staff and hours and refuses a stale or unauthorised restore',t=>{
+  const f=fixture(t), start=f.acquire();
+  const guest=f.call(officer,'configure',{...command(start),teacher:'Guest'});
+  const timed=f.call(officer,'configure',{...command(guest,start.token),starts:customStarts});
+  f.call(officer,'release',command(timed,start.token));
+  const reset=f.call(officer,'resetPlan',{version:timed.version,previousName:''});
+  const open=f.acquire(officer,reset.version);
+  const normal=f.call(officer,'configure',{...command(open),starts:null});
+  f.call(officer,'release',command(normal,open.token));
+  const commandBody={version:normal.version,previousName:'',targetVersion:timed.version};
+  for (const action of ['reviewReset','recoverPlan']) {
+    assert.throws(()=>f.call(author,action,commandBody),denied);
+    assert.throws(()=>f.call(officer,action,{...commandBody,version:reset.version}),conflict);
+  }
+  const review=f.call(officer,'reviewReset',commandBody);
+  assert.deepEqual(review.previewSetup,{staff:guest.staff,starts:customStarts,staffChanged:false,timesChanged:true,canRestore:true});
+  f.call(officer,'recoverPlan',commandBody);
+  assert.throws(()=>f.call(officer,'recoverPlan',commandBody),conflict);
+  const restored=f.call(officer);
+  assert.deepEqual(restored.starts,customStarts);
+  assert.deepEqual(restored.staff,guest.staff);
+  assert.equal(restored.confirmedVersion,null);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});
+
+test('Recess plans round trip through revisions and copies without allocating teachers or disclosing planning cards',t=>{
+  const f=fixture(t), start=f.acquire();
+  const recess={id:'break',recess:true,periods:'3,4',defaultPeriods:'4,5',className:'4A',subject:'Recess',
+    venue:'Canteen',teachers:[],suspended:false};
+  const pit={...start.lessons[0],id:'pit',pit:true,subject:'Private plan'};
+  const mat={...start.lessons[0],id:'mat',mat:'class',teachers:[],suspended:true,subject:'Private reason'};
+  const save=rows=>f.call(officer,'save',{...command(start),lessons:rows});
+  for (const patch of [{periods:'3,17'},{defaultPeriods:'4,17'},{defaultPeriods:'3'},{className:''},
+    {teachers:pit.teachers},{subject:'Math'},{suspended:true},{pit:true},{periods:'2,3'},{defaultPeriods:'3,5'},{periods:'4,6'}])
+    assert.throws(()=>save([...start.lessons,{...recess,...patch}]),{status:400});
+  assert.throws(()=>save([recess,{...recess,id:'overlap'}]),{status:400});
+  assert.throws(()=>save([recess,{...recess,id:'repeat',periods:'6,7'}]),{status:400});
+  for (const card of [start.lessons[0],pit,mat])
+    assert.throws(()=>save([{...card,periods:'16-17'}]),{status:400});
+  const draft=save([recess]);
+  assert.throws(()=>f.call(officer,'confirm',command(draft,start.token)),/at least one lesson/);
+  const saved=f.call(officer,'save',{...command(draft,start.token),lessons:[...start.lessons,recess,pit,mat]});
+  const ready=f.call(officer,'confirm',command(saved,start.token));
+  assert.deepEqual(ready.lessons[1],recess);
+  const copy=f.call(officer,'acquire',{date:other,version:0,revision:1,copy:{date,version:ready.version}});
+  assert.deepEqual(copy.lessons[1],{...recess,id:copy.lessons[1].id});
+  const savedCopy=f.call(officer,'save',{...command(copy),lessons:copy.lessons});
+  const confirmed=f.call(officer,'confirm',command(savedCopy,copy.token));
+  const live=f.activate(officer,command(confirmed,copy.token));
+  assert.equal(live.days[other].lessons.length,1);
+  assert.equal(originalGrid(f.sql,other),null);
+  f.activate(officer,command(ready,start.token),live);
+  assert.deepEqual(originalGrid(f.sql,date).lessons,start.lessons);
+});
+
+test('Moving a date expires its grants and never borrows access or overwrites an occupied date',t=>{
+  const f=fixture(t), open=f.acquire();
+  const guest=f.call(officer,'configure',{...command(open),teacher:'Visiting artist'});
+  const renamed=f.call(officer,'rename',{...command(guest,open.token),name:'Arts',previousName:''});
+  f.call(officer,'release',command(renamed,open.token));
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id,decision:'approve'});
+  const move={destination:other,version:guest.version,previousName:'Arts'};
+  assert.throws(()=>f.call(author,'movePlan',move),denied);
+  assert.throws(()=>f.call(officer,'movePlan',{...move,previousName:''}),conflict);
+  const pending=f.call(author,'request',{date:other,sponsor:officer.email}).requests[0];
+  assert.throws(()=>f.call(officer,'movePlan',move),conflict);
+  f.call(officer,'decide',{date:other,id:pending.id,decision:'reject'});
+  const protectedDay='2099-01-07';
+  const published={...f.data,published:{[protectedDay]:[]},archive:[{date:protectedDay,id:'protected',rows:[]}]};
+  writeRoster(f.sql,published);
+  assert.throws(()=>f.call(admin,'movePlan',{...move,destination:protectedDay}),conflict);
+  assert.equal(f.call(author).canEdit,true);
+  assert.equal(f.call(officer,'read',{date:other}).initialised,false);
+  const moved=f.call(officer,'movePlan',move);
+  const result=f.call(officer,'read',{date:other});
+  assert.equal(result.name,'Arts');
+  assert.equal(result.staff.at(-1).guest,true);
+  assert.notEqual(result.staff.at(-1).id,guest.staff.at(-1).id);
+  assert.equal(f.call(author,'read',{date:other}).canEdit,false);
+  f.call(officer,'restorePlan',{version:moved.version,previousName:'Arts'});
+  assert.equal(f.call(author).canRequest,true);
+  assert.equal(f.call(author).canEdit,false);
+  assert.deepEqual(f.call(officer).staff,guest.staff);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });

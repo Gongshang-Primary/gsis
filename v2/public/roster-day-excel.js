@@ -144,7 +144,12 @@ export function patternSheets({item,staff,days}) {
       if (!teachers.length || teachers.some(name=>!name)) throw Error('Check the teacher for each lesson.');
       const span=periods(l.periods,false);
       for(const id of l.teachers) counts.set(id,(counts.get(id)||0)+span.length);
-      const label='P'+span[0]+(span.length>1?' to P'+span.at(-1):'');
+      const runs=[];
+      for (const slot of span) {
+        if (runs.at(-1)?.end===slot-1) runs.at(-1).end=slot;
+        else runs.push({start:slot,end:slot});
+      }
+      const label=runs.map(({start,end})=>'P'+start+(start===end?'':' to P'+end)).join(', ');
       rows.push([date,week,label,l.subject,l.className,l.venue||'',teachers.join(', ')]);
     }
   }
@@ -160,4 +165,10 @@ export function patternSheets({item,staff,days}) {
 
 export async function exportPattern(input) {
   return download('Baseline',input.item.start+' to '+input.item.finish,patternSheets(input),'Original import');
+}
+
+// The timetable presenter supplies only the fields visible in the selected view.
+export async function exportTimetableWeeks(date,sheets,view) {
+  checkDate(date,[]);
+  return download('Weekly timetable',date,sheets,view);
 }

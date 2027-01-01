@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { Problem } from '../server/classes.mjs';
 import { emptyDay } from '../public/suite-roster-policy.js';
-import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { arrangementPreview, checkPlan } from '../server/roster-arrangements.mjs';
 
 const date='2099-01-05';
@@ -96,5 +96,54 @@ test('Lesson text belongs only to the selected teacher, period and date',t=>{
   const result=suite.run('roster','report',admin,{expectedActor:admin.email,revision:0,
     requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],plan:[item]}});
   assert.equal(result.rows.find(r=>r.email===aliases[0]).plan[0].text,item.text);
+  assert.deepEqual(result.rows.find(r=>r.email===aliases[0]).plan[0].lessonDetails,['Math','2A','Hall','']);
   assert.equal(result.rows.find(r=>r.email===aliases[1]).plan,undefined);
+});
+
+test('teacher and date notes replace only their matching general note and reject unselected targets',t=>{
+  const {suite}=fixture(t), admin=user('admin','admin');
+  const aliases=[user('teacher').email,user('peer').email];
+  const send=generalNotes=>suite.run('roster','report',admin,{expectedActor:admin.email,revision:0,
+    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],generalNote:'Common',generalNotes}});
+  const note={date,email:aliases[0],text:'Teacher only'};
+  for(const invalid of [[note,note],[{...note,date:'2099-01-06'}],[{...note,email:user('other').email}]])
+    assert.throws(()=>send(invalid),/general notes/);
+  const {rows}=send([note]);
+  assert.equal(rows.find(r=>r.email===aliases[0]).generalNote,note.text);
+  assert.equal(rows.find(r=>r.email===aliases[1]).generalNote,'Common');
+});
+
+test('unchanged IDs cannot transfer notes or combinations to changed lessons after review',t=>{
+  const {suite,day,data,sql}=fixture(t), actor=user('teacher');
+  const item={date,email:actor.email,period:2,lessonId:'one',text:'At the hall',staffId:'peer',combine:true,
+    lessonDetails:['Math','2A','Hall',''],combineDetails:['two','Art','3B','','']};
+  const send=()=>suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[2],plan:[item]}});
+  day.lessons[0].venue='New venue';
+  writeRoster(sql,data);
+  assert.throws(send,{status:409});
+  day.lessons[0].venue='Hall';
+  day.lessons[1].className='4A';
+  writeRoster(sql,data);
+  assert.throws(send,{status:409});
+  day.lessons[1].className='3B';
+  writeRoster(sql,data);
+  const saved=send().rows.find(r=>r.email===actor.email).plan;
+  assert.deepEqual(saved,[{period:2,lessonId:'one',lessonDetails:item.lessonDetails,text:'At the hall',staffId:'peer',combine:true}]);
+});
+
+for (const changed of [false,true]) test('SMC only forwards reviewed teaching text · changed class '+changed,t=>{
+  const {suite,day,data,sql}=fixture(t), actor=user('teacher'), admin=user('admin','admin');
+  const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',text:'Read chapter '+period,
+    lessonDetails:['Math','2A','Hall','']}));
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan,generalNote:'Private note',otherReason:'Private reason'}});
+  const row=saved.rows.find(r=>r.email===actor.email);
+  day.lessons[0].periods='2';
+  day.lessons.push({...day.lessons[0],id:'new',periods:'3',className:'2B'});
+  if (changed) day.lessons[0].className='2C';
+  writeRoster(sql,{...data,absenceCalendar:[row]});
+  suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
+    data:{confirmRelief:{id:row.id,date,staffId:'teacher',periods:[2,3],confirmed:true}}});
+  assert.deepEqual((readRoster(sql).exchange?.notes || []).map(n=>n.text),changed?[]:['Read chapter 2']);
 });

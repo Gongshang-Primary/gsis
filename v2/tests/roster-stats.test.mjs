@@ -109,7 +109,7 @@ test('matrix controls page locally and pass the entire range to Export All', t =
   t.after(() => {delete globalThis.document; delete globalThis.Option;});
   let controls, table;
   const ui = {
-    tools:{replaceChildren(...nodes){ controls = nodes; }, after(){}},
+    tools:{style:{},replaceChildren(...nodes){ controls = nodes; }, after(){}},
     render(name,rows,fields,{columns}) { table = {name,rows,fields,columns}; },
   };
   statistics(ui,{data:fixture(),user:admin,status(){}},date(9),{});
@@ -131,4 +131,87 @@ test('matrix controls page locally and pass the entire range to Export All', t =
   back.onclick();
   assert.equal(table.fields.length,9);
   assert.equal(table.columns.length,11);
+});
+
+test('cumulative statistics count each teacher day once and retain gaps in the evidence', () => {
+  const data = fixture();
+  data.days[date(2)].absences[0].periods = '';
+  const summary = summariseRange(data,date(1),date(9),admin);
+  const table = statisticsTable(summary,'running');
+  assert.deepEqual(rowValues(table,date(1)), [date(1),'Visible',1,4,0,2,1,1]);
+  assert.deepEqual(rowValues(table,date(2)), [date(2),'Draft',2,4,1,2,1,1]);
+  assert.deepEqual(rowValues(table,date(9)), [date(9),'Hidden',2,4,1,3,1,2]);
+  const draft = summariseRange(data,date(2),date(2),admin);
+  assert.deepEqual(rowValues(statisticsTable(draft,'running'),date(2)), [date(2),'Draft',1,0,1,'','','']);
+  assert.equal(rowValues(statisticsTable(draft,'matrix','absent'),'b').at(-1),'');
+  assert.deepEqual(statisticsTable(summary,'activity').rows.map(r=>[r.date,r.name,r.type,r.slots]),[
+    [date(1),'Sam','Absence','0, 1, 2, 4'], [date(1),'Sam','Combined','0'], [date(1),'Sam','Relief','1'],
+    [date(2),'Sam','Absence','Unknown'], [date(9),'New name','Relief','4']
+  ]);
+});
+
+test('recorded completion requires evidence, including on duplicate and uncertain duties', () => {
+  const data = fixture();
+  const first = data.published[date(1)];
+  first[0].acknowledged = true;
+  first[1].completionStatus = 'completed';
+  data.published[date(9)][0].status = 'completed';
+  let report = summariseRange(data,date(1),date(9),admin,'completed');
+  assert.equal(report.details[0].relief,'');
+  assert.equal(report.details[8].charged,1);
+  assert.equal(report.entries.filter(e=>e.type!=='Absence').length,1);
+  first[2].completionStatus = 'completed';
+  data.published[date(9)][0].accountingUnconfirmed = true;
+  report = summariseRange(data,date(1),date(9),admin,'completed');
+  assert.equal(report.details[0].relief,1);
+  assert.equal(report.details[0].combined,0);
+  assert.equal(report.details[8].charged,'');
+  assert.equal(report.entries.filter(e=>e.type!=='Absence')[0].date,date(1));
+});
+
+test('annual R uses the latest opening once, excludes combined cover and stops on missing evidence', () => {
+  const data = fixture();
+  const day = n => data.days[date(n)].staff[0];
+  Object.assign(day(1),{given:'2',entitlement:'20'});
+  Object.assign(day(4),{given:'5',entitlement:'20'});
+  Object.assign(data.days[date(4)].staff[1],{given:'0',entitlement:'8'});
+  data.published[date(3)] = [{coverStaffId:'a',cover:'New name',period:3}];
+  data.published[date(4)] = [{coverStaffId:'a',cover:'New name',period:1,charge:0}];
+  data.published[date(6)] = [{coverStaffId:'a',cover:'New name',period:1}];
+  const table = () => statisticsTable(summariseRange(data,date(8),date(9),admin),'annual');
+  assert.deepEqual(rowValues(table(),'a'), [2,'New name',date(4),5,2,7,20,35,date(9),'Published']);
+  assert.deepEqual(rowValues(table(),'b'), [1,'Sam',date(4),0,0,0,8,0,'','Published']);
+  assert.equal(statisticsTable(summariseRange(data,date(1),date(9),officer),'annual').rows.length,0);
+  data.published[date(6)].push({...data.published[date(6)][0]});
+  assert.equal(rowValues(table(),'a')[7],'');
+  assert.match(rowValues(table(),'a').at(-1),/Check/);
+  Object.assign(day(7),{given:'3',entitlement:''});
+  assert.equal(rowValues(table(),'a')[7],'');
+  assert.match(rowValues(table(),'a').at(-1),/opening/);
+  data.days['2028-01-03'] = {staff:[{...day(1),given:'',entitlement:''}],absences:[]};
+  const later = statisticsTable(summariseRange(data,'2028-01-01','2028-01-03',admin),'annual');
+  assert.equal(rowValues(later,'a')[7],'');
+});
+
+test('statistics details omit private text, archives and dates outside a duty assignment', () => {
+  const data = fixture();
+  delete data.onDuty[date(1)];
+  const row = data.published[date(9)][0];
+  Object.assign(row,{className:'4A',subject:'Music',venue:'Room',absent:'Private',reason:'Private'});
+  const report = summariseRange(data,date(1),date(9),officer);
+  const entries = statisticsTable(report,'activity');
+  assert.equal(entries.rows.length,2);
+  assert.deepEqual(rowValues(entries,entries.rows.at(-1).id),
+    [date(9),'New name','Relief','4','4A','Music','Room','Hidden','Published']);
+  assert.doesNotMatch(JSON.stringify(report),/2027-01-01|private|draft-only/i);
+});
+
+test('saved teachers without activity show zero on published dates and blanks on drafts', () => {
+  const data = fixture();
+  const summary = summariseRange(data,date(2),date(3),admin);
+  const rows = statisticsTable(summary,'matrix');
+  assert.deepEqual(rowValues(rows,'a'),['New name',0,'',0]);
+  assert.deepEqual(rowValues(rows,'b'),['Sam',0,'',0]);
+  assert.deepEqual(statisticsTable(summariseRange(data,'',date(3),admin),'teacher').rows,[]);
+  assert.deepEqual(statisticsTable(summariseRange(data,date(3),'',admin),'annual').rows,[]);
 });

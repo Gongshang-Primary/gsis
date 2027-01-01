@@ -1,0 +1,49 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {moveCard,placeRecess,moveRecess,resetRecess,fillEmpty} from '../public/stapler-board.js';
+import {suspendCards} from '../public/roster-stapler-cards.js';
+const lesson={id:'x',teachers:['a','b'],subject:'Art',className:'4A',periods:'1-3',venue:'Lab',suspended:false};
+const drop=(key,period,axis='teacher')=>({key,period,axis});
+test('Moving one period retains co teachers and splits the block',()=>{
+  const rows=moveCard([lesson],lesson,2,'a',drop('c',4));
+  assert.deepEqual(rows[0],{...lesson,periods:'1,3'});
+  assert.deepEqual(rows[1].teachers,['c','b']);
+  assert.equal(rows[1].periods,'4');
+  assert.notEqual(rows[1].id,lesson.id);
+  assert.equal(lesson.periods,'1-3');
+  const parked=moveCard(rows,rows[1],4,'c',{axis:'pit'});
+  assert.equal(parked[1].pit,true);
+  assert.equal(moveCard(parked,parked[1],null,null,drop('4B',0,'class'))[1].className,'4B');
+  assert.throws(()=>moveCard([lesson],lesson,1,'a',drop('b',4)),/already/);
+  assert.throws(()=>moveCard([lesson],lesson,1,'a',drop('a',2)),/already/);
+  assert.throws(()=>moveCard([lesson],lesson,1,'a',drop('a',17)),/16/);
+  assert.throws(()=>moveCard([],lesson,1,'a',drop('a',4)),/changed/);
+});
+test('Overwriting the same mat updates its reason without a duplicate',()=>{
+  const rows=suspendCards([lesson],'class','4A',1,2,'Event');
+  const again=suspendCards(rows,'class','4A',1,2,'Training');
+  assert.equal(again.length,3);
+  assert.deepEqual(again[2],{...rows[2],subject:'Training'});
+});
+test('Recess moves one class or its aligned level. Conflicts go to Pit and reset restores the default',()=>{
+  const other={...lesson,id:'y',teachers:['c'],className:'4B',periods:'3'};
+  const clash={...lesson,id:'z',teachers:['c'],className:'5C',periods:'4'};
+  const rows=placeRecess([lesson,other,clash],['4A','4B'],4,4);
+  const marker=rows.find(r=>r.recess);
+  const single=moveRecess(rows,marker,3,false);
+  assert.deepEqual(single.filter(r=>r.recess).map(r=>r.periods),['3','4']);
+  const group=moveRecess(rows,marker,3,true);
+  assert.deepEqual(group.filter(r=>r.recess).map(r=>r.periods),['3','3']);
+  assert.equal(group.find(r=>r.id==='y').pit,true);
+  assert.ok(group.some(r=>!r.recess && r.className==='4A' && r.periods==='4'));
+  const reset=resetRecess(group);
+  assert.deepEqual(reset.filter(r=>r.recess).map(r=>r.periods),['4','4']);
+  assert.equal(reset.filter(r=>r.pit).length,2);
+  assert.equal(marker.periods,'4');
+  assert.throws(()=>moveCard(rows,lesson,2,'a',drop('a',4)),/recess/);
+});
+test('Bulk creation skips teaching, recess and occupied class periods',()=>{
+  const rows=placeRecess([lesson],['4B'],4,4);
+  const filled=fillEmpty(rows,{...lesson,className:'4B',teachers:['a']},[0,1,2,3,4,5]);
+  assert.deepEqual(filled.slice(rows.length).map(row=>row.periods),['0','5']);
+});

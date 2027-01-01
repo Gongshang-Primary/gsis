@@ -1,3 +1,4 @@
+import { membership } from './roster-membership.js';
 import { baselineDates } from './roster-import.js';
 import { el, modal, button } from './ui.js';
 const add = (date,n) => new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
@@ -7,6 +8,9 @@ const dayLabel = date => ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][weekday(dat
 export function startWeek(source,date) {
   const anchor = source.originalStart || source.start;
   const start = add(anchor,1-weekday(anchor)), target = add(date,1-weekday(date));
+  // Preserve the actual imported parity on a manually changed week.
+  const saved=source.sources?.find(row=>add(row.date,1-weekday(row.date))===target);
+  if (source.week!=='single' && saved?.week) return saved.week;
   const weeks = Math.round((Date.parse(target)-Date.parse(start))/604800000);
   return source.week==='single'||weeks%2===0 ? source.week : source.week==='odd'?'even':'odd';
 }
@@ -128,30 +132,45 @@ export function catalogue(host,ctx,today,render) {
   const status=el('p',null,'hint'), list=el('div',null,'baseline-list');
   status.setAttribute('role','status');
   host.append(intro,heading,el('p','Editing a name or validity changes this list only. Pruning hides a timetable and keeps its lessons. Existing Roster days stay unchanged.','hint'),status,list);
-  let ticket=0;
-  toggle.onchange=load;
+  const table=el('table');
+  table.setAttribute('aria-label','Saved timetables');
+  const head=table.createTHead().insertRow();
+  for (const text of ['Name','From','To','Teachers','Actions']) head.append(el('th',text));
+  const body=table.createTBody(), empty=el('p','No saved timetables. Choose Baseline upload to import one.');
+  const entries=new Map();
+  function refresh() {
+    const active=[];
+    let count=0;
+    for (const [row,item] of entries) {
+      row.hidden=item.pruned && !toggle.checked;
+      if (!row.hidden) count++;
+      if (!item.pruned && item.finish>=today) active.push(item);
+    }
+    active.sort((a,b)=>a.start.localeCompare(b.start));
+    intro.textContent=active.length ? active.map(r=>(r.start<=today?'Current validity':'Upcoming')+' · '+r.name+' · '+r.start+' to '+r.finish).join('  |  ') : 'No current or upcoming timetable';
+    table.hidden=!count;
+    empty.hidden=!!count;
+  }
+  toggle.onchange=refresh;
   async function load() {
-    const id=++ticket;
+    toggle.disabled=true;
     try {
-      const {items}=await ctx.savedBaselines({showPruned:toggle.checked});
-      if (id!==ticket || !host.isConnected) return;
-      const active=items.filter(r=>!r.pruned && r.finish>=today).sort((a,b)=>a.start.localeCompare(b.start));
-      intro.textContent=active.length ? active.map(r=>(r.start<=today?'Current':'Upcoming')+' · '+r.name+' · '+r.start+' to '+r.finish).join('  |  ') : 'No current or upcoming timetable';
-      list.replaceChildren();
-      if (!items.length) return list.append(el('p','No saved timetables. Choose Baseline upload to import one.'));
-      const table=el('table');
-      table.setAttribute('aria-label','Saved timetables');
-      const head=table.createTHead().insertRow();
-      for (const text of ['Name','From','To','Teachers','Actions']) head.append(el('th',text));
-      const body=table.createTBody();
-      for (const item of items) addRow(body,item);
-      list.append(table);
+      // Filtering the existing rows avoids losing pending edits in another row.
+      const {items}=await ctx.savedBaselines({showPruned:true});
+      if (!host.isConnected) return;
+      for (const item of items) addRow(item);
+      refresh();
+      list.replaceChildren(table,empty);
+      toggle.disabled=false;
     } catch(error) {
-      if (id===ticket) {intro.textContent='Could not load saved timetables.';status.textContent=error.message;list.replaceChildren();}
+      intro.textContent='Could not load saved timetables.';
+      status.textContent=error.message;
+      list.replaceChildren(button('Retry',()=>{status.textContent='';list.replaceChildren();load();}));
     }
   }
-  function addRow(body,item) {
-    const row=body.insertRow();
+  function addRow(item,row=body.insertRow()) {
+    row.replaceChildren();
+    entries.set(row,item);
     const field=(name,value,type='text')=>{
       const input=el('input');
       Object.assign(input,{type,value,required:true,disabled:item.pruned});
@@ -174,19 +193,24 @@ export function catalogue(host,ctx,today,render) {
         finally {row.inert=false;}
       });
       actions.append(trigger);
+      return trigger;
     }
     const update=async(kind,values)=>{
       const {item:saved}=await request(kind,values);
       if (saved?.id!==item.id || saved.revision!==item.revision+1) throw Error('Refresh and check the saved timetable.');
       status.textContent=saved.name+' · '+({save:'Saved',prune:'Pruned',restore:'Restored'})[kind];
-      await load();
+      addRow(saved,row);
+      refresh();
     };
+    const sensitive=[];
     if (!item.pruned) {
       action('Save dates/name',()=>{
         if (![name,start,finish].every(input=>input.reportValidity())) return;
+        if (!name.value.trim()) throw Error('Enter a timetable name.');
+        if (start.value>finish.value) throw Error('Choose a start date on or before the end date.');
         return update('save',{name:name.value.trim(),start:start.value,finish:finish.value});
       });
-      action('Activate today',trigger=>reuseDialog(ctx,today,render,trigger,item));
+      sensitive.push(action('Activate today',trigger=>reuseDialog(ctx,today,render,trigger,item)));
     }
     action('View timetable',async()=>{
       const data=await request('export');
@@ -200,7 +224,22 @@ export function catalogue(host,ctx,today,render) {
       const {exportPattern}=await import('./roster-day-excel.js');
       await exportPattern(await request('export'));
     });
-    action(item.pruned?'Restore':'Prune',()=>update(item.pruned?'restore':'prune'));
+    sensitive.push(action(item.pruned?'Restore':'Prune',()=>update(item.pruned?'restore':'prune')));
+    if (!item.pruned) {
+      const discard=action('Discard changes',()=>{
+        name.value=item.name;
+        start.value=item.start;
+        finish.value=item.finish;
+        changed();
+      });
+      const changed=()=>{
+        const dirty=name.value!==item.name || start.value!==item.start || finish.value!==item.finish;
+        discard.hidden=!dirty;
+        for (const control of sensitive) control.disabled=dirty;
+      };
+      name.oninput=start.oninput=finish.oninput=changed;
+      changed();
+    }
   }
   load();
 }
@@ -216,20 +255,45 @@ export async function showWeeks(host,days,starts) {
     weeks.get(monday).push(day);
   }
   const tools=el('div',null,'toolbar'), body=el('div');
-  const teacher=el('select'), week=el('select');
-  for (const [label,select] of [['Teacher',teacher],['Week beginning',week]]) {
-    const field=el('label',label);
-    select.setAttribute('aria-label',label);
-    field.append(select);
+  const mode=el('select'), name=el('select'), week=el('select');
+  const labels={teacher:'Teacher',class:'Class',tg:'TG'};
+  const selected=new Map();
+  const caption=el('span');
+  for (const [label,select] of [['View by',mode],[caption,name],['Week beginning',week]]) {
+    const field=el('label');
+    field.append(label,select);
     tools.append(field);
   }
+  for (const [key,label] of Object.entries(labels)) mode.add(new Option(label,key));
   for (const [date,rows] of weeks) week.add(new Option(date+' · '+rows[0].week,date));
-  for (const p of days[0].staff) teacher.add(new Option(p.name,p.name));
   function draw() {
     const rows=weeks.get(week.value);
-    body.replaceChildren(weeklyGrid(teacher.value,rows[0].week,rows,starts));
+    if (!name.value) return body.replaceChildren(el('p','No matching timetable entries.'));
+    selected.set(mode.value,name.value);
+    const weekdays=Array.from({length:5},(_,i)=>rows.find(day=>weekday(day.date)===i+1) || {missing:true,weekday:i+1});
+    body.replaceChildren(weeklyGrid(name.value,rows[0].week,weekdays,starts,{type:mode.value}));
   }
-  week.onchange=teacher.onchange=draw;
+  function chooseView() {
+    const type=mode.value;
+    caption.textContent=labels[type];
+    const names=new Set();
+    for (const day of days) {
+      if (type==='teacher') {
+        for (const p of day.staff) names.add(p.name);
+      } else {
+        for (const lesson of day.lessons) {
+          const [cls,tg]=membership(lesson);
+          const key=type==='class'?cls:tg || cls;
+          if (key) names.add(key);
+        }
+      }
+    }
+    name.replaceChildren(...[...names].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})).map(n=>new Option(n,n)));
+    if (names.has(selected.get(type))) name.value=selected.get(type);
+    draw();
+  }
+  mode.onchange=chooseView;
+  week.onchange=name.onchange=draw;
   host.append(tools,body);
-  draw();
+  chooseView();
 }

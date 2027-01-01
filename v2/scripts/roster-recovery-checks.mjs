@@ -4,6 +4,7 @@ import { guardDutyPeriods, periodDates } from '../public/roster-duty-periods.js'
 import { baselineDates, buildBaselines } from '../public/roster-import.js';
 import { schedule } from '../public/suite-roster-policy.js';
 import { readRoster, writeRoster, restoreInlineReports } from '../server/suite-roster-storage.mjs';
+import { operationalLesson, validatedStaplerLessons } from '../server/roster-stapler.mjs';
 
 function check(condition) {
   if (!condition) throw Error();
@@ -142,7 +143,12 @@ function plans(table,data) {
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
-    const staff = timetable(plan);
+    // Validate planning cards before excluding them from the applied grid.
+    // Earlier plans without cards keep the original recovery checks.
+    const hasCards=plan.lessons.some(row=>'pit' in row || 'mat' in row || 'recess' in row || 'defaultPeriods' in row);
+    const lessons=hasCards ? validatedStaplerLessons(day,plan.staff,plan.lessons)
+      .filter(operationalLesson) : plan.lessons;
+    const staff = timetable({staff:plan.staff,lessons});
     // Early plans held their initial grid inside version 1 and kept a
     // separate alias directory. Reverting to that start still uses source 0.
     const legacy = records.get(byDay(day,1))?.baseline;
@@ -154,8 +160,8 @@ function plans(table,data) {
     const mapping = new Map(members.map(m=>[m.alias,m.id]));
     check([...staff].every(id=>mapping.has(id)));
     if (kind==='confirm') {
-      check(plan.lessons.length>0);
-      confirmed.set(byDay(day,version),plan.lessons.map(lesson=>({
+      check(lessons.length>0);
+      confirmed.set(byDay(day,version),lessons.map(lesson=>({
         ...lesson,venue:lesson.venue??'',suspended:lesson.suspended===true,
         teachers:lesson.teachers.map(alias=>mapping.get(alias)),
       })));

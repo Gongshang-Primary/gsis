@@ -5,6 +5,7 @@ import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.
 import { absenceOverlap } from './absence-periods.js';
 import { periodTime } from './roster-period-time.js';
 import { reportReview } from './report-review.js';
+import { matchesReviewedLesson } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
@@ -647,6 +648,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     );
     if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote));
     for(const item of row.plan || []) {
+      if (!lessons.some(lesson=>matchesReviewedLesson(item,lesson))) {
+        dialog.add(el('p','P'+item.period+' · Lesson changed or unavailable. Its instructions and proposals will be skipped.'));
+        continue;
+      }
       const name=ctx.data.days[row.date].staff.find(p=>p.id===item.staffId)?.name;
       dialog.add(el('p',['P'+item.period,item.text,name && (item.combine?'Proposed combination with ':'Cover request for ')+name].filter(Boolean).join(' · ')));
     }
@@ -890,7 +895,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const notice = el('p', 'You can report an absence without a timetable. The duty team reviews cover for matching lessons separately.', 'banner');
   entry.append(top, field('Is relief required?', relief), el('hr'));
   const choices = el('div', null, 'ops-actions');
-  const reliefReview = reportReview(ctx, starts, dateText);
+  const reliefReview = reportReview(ctx, starts, dateText, draft.review ??= {});
   const clearError = () => { reliefReview.reset(); error.textContent = ''; choices.replaceChildren(); };
   entry.append(typePicker(types, starts, draft, clearError, true));
   if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
@@ -1011,6 +1016,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       dates.push(d);
     }
     const range = dates.length > 1 ? { until: to.value } : {};
+    if (dates.length * teachers.length > 366) {
+      error.textContent = 'Submit up to 366 teacher dates at a time.';
+      return;
+    }
     const input = { alias: who, date, ...values, ...range };
     if(draft.reliefRequired===false) input.reliefRequired=false;
     if(draft.otherReason?.trim()) input.otherReason=draft.otherReason.trim();

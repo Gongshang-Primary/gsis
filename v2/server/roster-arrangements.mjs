@@ -7,6 +7,7 @@ import { withPeerReservations } from './roster-exchange.mjs';
 import { previewRelief } from '../public/roster-confirm.js';
 import { schedule, periods } from '../public/suite-roster-policy.js';
 import { matches } from '../public/suite-roster-engine.js';
+import { lessonDetails, combinationDetails } from '../public/roster-arrangements.js';
 
 const empty = message => ({name:'', lessons:[], colleagues:[], message});
 
@@ -70,11 +71,17 @@ export function arrangementPreview(sql,user,{date,email,periods:requested}) {
 }
 
 export function checkPlan(view,items) {
-  for (const {period,lessonId,staffId,combine} of items) {
-    if (!view.lessons.some(l=>l.period===period && l.id===lessonId))
+  const verified = new Map();
+  for (const {period,lessonId,staffId,combine,lessonDetails:reviewed,combineDetails} of items) {
+    const lesson=view.lessons.find(l=>l.period===period && l.id===lessonId);
+    if (!lesson || (reviewed!==undefined && JSON.stringify(reviewed)!==JSON.stringify(lessonDetails(lesson))))
       throw new Problem('The lesson changed. Review your arrangements again.',409);
     const colleague=view.colleagues.find(c=>c.id===staffId);
     if ((staffId || combine) && !colleague?.[combine ? 'combine' : 'available'].includes(period))
       throw new Problem('The colleague is no longer available for this period. Review your arrangements again.',409);
+    if (combineDetails!==undefined && (!combine || JSON.stringify(combineDetails)!==JSON.stringify(combinationDetails(colleague,period))))
+      throw new Problem('The colleague’s lesson changed. Review your arrangements again.',409);
+    verified.set(period,lessonDetails(lesson));
   }
+  return verified;
 }

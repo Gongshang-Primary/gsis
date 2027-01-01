@@ -1,7 +1,8 @@
 import { Problem, uuid } from './classes.mjs';
 import { unitKey } from '../public/venue-fields.js';
 import { periods } from '../public/suite-roster-policy.js';
-import { bufferPeriods, clock, minute, periodCount, periodMinutes, time } from '../public/lord-schedule.js';
+import { bufferPeriods, minute, periodCount } from '../public/lord-schedule.js';
+import { periodTime } from '../public/roster-period-time.js';
 import { interval, venueConflict, timetableRows } from '../public/venue-time.js';
 
 // Deploy owns identity. Venues owns operating rules. Never copy a draft or
@@ -115,10 +116,8 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
     limits.set(room.id, Math.max(limits.get(room.id), periodCount + bufferPeriods(other)));
     limits.set(other.id, Math.max(limits.get(other.id), periodCount + bufferPeriods(room)));
   }
-  const times = Array.from({length:Math.max(...limits.values())},(_,p)=>{
-    const from = starts[p] || clock(p);
-    return [from,time(minute(from)+periodMinutes)];
-  });
+  // Booking slots are fixed, but a lesson runs until the next Roster period.
+  const times = Array.from({length:Math.max(...limits.values())},(_,p)=>periodTime(p,starts));
   const days = {};
   function dayRows(day) {
     if (day.schoolDay === false) return;

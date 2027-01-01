@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { display, emptyDay } from '../public/suite-roster-policy.js';
+import { rememberBaseline } from '../server/roster-baselines.mjs';
+import { publishedTimetable, saveTimetable, teacherPattern } from '../server/roster-public-timetable.mjs';
+import { applyStapler, stapler } from '../server/roster-stapler.mjs';
+import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { setupOptions } from '../server/wa-settings.mjs';
+
+const admin={role:'admin',email:'admin@gsps.edu.sg'};
+const source='2099-01-05', date='2099-01-06', now=Date.parse('2099-01-04T12:00:00+08:00');
+function fixture(t) {
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql={exec:(query,...args)=>db.prepare(query).all(...args)};
+  setupOptions(sql);
+  sql.exec('CREATE TABLE module_members(module TEXT,email TEXT,role TEXT)');
+  function day(date,subject) {
+    return {...emptyDay(date),staff:[{id:'a',name:'One',group:'EO',quota:'6',available:'1-12'}],
+      lessons:[{id:'one',subject,className:'4A',periods:'1',teachers:['a']}]};
+  }
+  const data={days:{[source]:day(source,'Art'),[date]:day(date,'Math')},archive:[],published:{},runs:[]};
+  writeRoster(sql,data);
+  const call=(date,action,body)=>stapler(sql,admin,{date,action,...body},1,now);
+  function confirm(date,options,change) {
+    const plan=call(date,'acquire',{version:0,revision:1,...options});
+    const {token}=plan;
+    const saved=call(date,'save',{token,version:0,lessons:change(plan.lessons,plan.staff)});
+    return {date,version:call(date,'confirm',{token,version:saved.version}).version,token,revision:1};
+  }
+  function publish(command) {
+    const applied=applyStapler(sql,data,admin,command,1,now);
+    const rows=display(applied.days[date]);
+    const next={...applied,published:{[date]:rows},archive:[{date,id:'visible',rows}],visibility:{[date]:true}};
+    saveTimetable(sql,applied,next);
+    writeRoster(sql,next);
+    return publishedTimetable(sql,date).day;
+  }
+  return {data,sql,confirm,publish};
+}
+
+test('a copied day cannot publish its Pit, suspension reasons or another date as the baseline',t=>{
+  const {confirm,publish,sql}=fixture(t);
+  const {version}=confirm(source,{copyLessons:true},([row])=>[row,
+    {...row,id:'parked',subject:'Private draft',periods:'8',pit:true},
+    {...row,id:'marker',subject:'Private reason',periods:'9',mat:'class',teachers:[],suspended:true},
+  ]);
+  const published=publish(confirm(date,{copy:{date:source,version}},rows=>rows));
+  assert.deepEqual(published.lessons.map(l=>l.subject),['Art']);
+  assert.doesNotMatch(JSON.stringify(published),/Private/);
+  assert.equal(published.baseline,undefined);
+  const pattern=teacherPattern(sql,{role:'user'},date,'One');
+  assert.doesNotMatch(JSON.stringify(pattern),/Private|Art/);
+});
+
+test('a blank STAPLER start preserves the exact imported date for the administrator comparison',t=>{
+  const {data,sql,confirm,publish}=fixture(t);
+  rememberBaseline(sql,admin,{date,week:'even',staffIds:['a']},data.days);
+  const before=structuredClone(data.days[date].lessons);
+  const published=publish(confirm(date,{blank:true},(_,staff)=>[{...before[0],teachers:[staff[0].id],subject:'Activity'}]));
+  assert.equal(published.lessons[0].subject,'Activity');
+  const result=teacherPattern(sql,admin,date,'One');
+  assert.equal(result.days[0]?.date,date);
+  assert.equal(result.days[0].lessons[0].subject,'Math');
+  assert.deepEqual(data.days[date].lessons,before);
+});
+
+test('weekly class and TG views use the same membership rules and only disclose visible lessons',t=>{
+  const {data,sql}=fixture(t);
+  const other='2099-01-13';
+  const day=data.days[date];
+  day.staff.push({id:'private',name:'Other teacher',group:'EO',quota:'6',available:'1-12'});
+  const row=day.lessons[0];
+  day.lessons=[
+    {...row,className:'4A · Red',suspended:true},
+    {...row,id:'two',className:'4B · Red',periods:'2',subject:'Art'},
+    {...row,id:'three',className:'4A',periods:'3',subject:'Music'},
+    {...row,id:'four',className:'Other',periods:'4',teachers:['private'],subject:'Unrelated'},
+  ];
+  data.days[other]={...day,date:other,lessons:[{...row,className:'4A · Blue',subject:'Hidden'}]};
+  rememberBaseline(sql,admin,{date,through:other,week:'even',staffIds:['a','private'],
+    days:[{date,week:'even'},{date:other,week:'odd'}]},data.days);
+  const rows=display(day);
+  const next={...data,published:{[date]:rows},archive:[{date,id:'visible',rows}],visibility:{[date]:true}};
+  saveTimetable(sql,data,next);
+  writeRoster(sql,next);
+  const read=(name,type,user={role:'user'})=>teacherPattern(sql,user,date,name,type);
+  const byClass=read('4A','class');
+  assert.deepEqual(byClass.days.map(d=>d.date),[date]);
+  assert.deepEqual(byClass.days[0].lessons.map(l=>l.subject),['Math','Music']);
+  assert.equal(byClass.days[0].lessons[0].suspended,true);
+  assert.equal(byClass.days[0].staff.length,1);
+  assert.equal(byClass.days[0].lessons[0].teachers[0],byClass.days[0].staff[0].id);
+  assert.doesNotMatch(JSON.stringify(byClass),/Other teacher|private|Unrelated|Hidden/);
+  assert.deepEqual(read('Red','tg').days[0].lessons.map(l=>l.subject),['Math','Art']);
+  assert.deepEqual(read('4A','tg').days[0].lessons.map(l=>l.subject),['Music']);
+  assert.deepEqual(read('4A','class',admin).days.map(d=>d.date),[date,other]);
+  assert.deepEqual(read('Red','class').days,[]);
+  assert.throws(()=>read('4A','other'),{status:400});
+  assert.doesNotMatch(JSON.stringify(read(undefined,'directory')), /Blue|private/);
+  assert.ok(read(undefined,'directory',admin).names.tg.includes('Blue'));
+  assert.deepEqual(teacherPattern(sql,{role:'user'},other,undefined,'directory'),
+    {names:{teacher:[],class:[],tg:[]}});
+  assert.throws(()=>read(undefined,'all'),{status:403});
+  const exported=read(undefined,'all',admin);
+  assert.deepEqual(exported.days.map(d=>[d.date,d.week]),[[date,'even'],[other,'odd']]);
+  assert.equal(exported.days[0].lessons[0].suspended,true);
+  assert.doesNotMatch(JSON.stringify(exported),/private|quota|available/);
+});

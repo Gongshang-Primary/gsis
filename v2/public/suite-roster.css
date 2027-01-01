@@ -582,6 +582,7 @@ dialog:has(.duty-period-dates) .teacher-chip { white-space:normal; overflow-wrap
   white-space: normal;
 }
 .quota-worked .school-math {
+  scroll-margin-block-start: calc(var(--sheet-scroll-height, 0px) + var(--sheet-header-height, 0px));
   scroll-margin-inline: 4px;
   overscroll-behavior-x: contain;
 }

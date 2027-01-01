@@ -1,0 +1,114 @@
+import {periods} from './suite-roster-policy.js';
+import {periodTime} from './roster-period-time.js';
+
+const uid=()=>crypto.randomUUID();
+const placed=r=>!r.pit && !r.suspended && !r.mat;
+const shares=(a,b)=>a.teachers.some(id=>b.teachers.includes(id));
+const level=name=>name.trim().match(/^(?:P(?:rimary)?\s*)?([1-6])(?=\D|$)/i)?.[1];
+export function planPeriods(value) {
+  const slots=periods(value,false);
+  if (slots.some(n=>n>16)) throw Error('Use periods 0 to 16.');
+  return slots;
+}
+function split(row,selected,change) {
+  const slots=planPeriods(row.periods);
+  const rest=slots.filter(n=>!selected.includes(n));
+  const part={...row,periods:selected.join(','),...change};
+  return rest.length ? [{...row,periods:rest.join(',')},{...part,id:uid()}] : [part];
+}
+export function moveCard(rows,card,from,teacher,target) {
+  if (!rows.includes(card) || card.mat || card.recess) throw Error('This card has changed. Select it again.');
+  const block=card.pit && !card.periods ? [0] : planPeriods(card.periods);
+  const slots=card.pit ? block : [from];
+  if (!slots.every(n=>block.includes(n))) throw Error('The period has changed.');
+  const patch={pit:true};
+  if (target.axis!=='pit') {
+    const dest=slots.map(n=>target.period+n-slots[0]);
+    if (!dest.every(n=>Number.isInteger(n) && n>=0 && n<=16)) throw Error('Choose a start that fits P0 to P16.');
+    patch.pit=false;
+    patch.periods=dest.join(',');
+    if (target.axis==='teacher') {
+      if (!teacher && card.teachers.length>1 && !card.teachers.includes(target.key))
+        throw Error('Choose a specific teacher card or edit the team first.');
+      patch.teachers=card.teachers.map(id=>id===(teacher || card.teachers[0]) ? target.key : id);
+      if (!teacher && card.teachers.includes(target.key)) patch.teachers=card.teachers;
+      if (new Set(patch.teachers).size!==card.teachers.length) throw Error('That teacher is already on this card.');
+    } else patch.className=target.key;
+    const next={...card,...patch};
+    if (placed(next)) for (const row of rows) {
+      if (!placed(row) || !periods(row.periods).some(n=>dest.includes(n) && (row!==card || !slots.includes(n)))) continue;
+      if (shares(row,next)) throw Error('A teacher already has a lesson at that time.');
+      if (row.recess && row.className===next.className) throw Error('This class has recess at that time.');
+    }
+    if (!card.pit && target.period===from && (target.axis==='teacher' ? card.teachers.includes(target.key) : card.className===target.key)) return rows;
+  }
+  return rows.flatMap(r=>r===card ? split(r,slots,patch) : [r]);
+}
+
+export function fillEmpty(rows,template,slots) {
+  const free=slots.filter(n=>!rows.some(r=>placed(r) && (shares(r,template) ||
+    (template.className && r.className===template.className)) && periods(r.periods).includes(n)));
+  if (!free.length) throw Error('No free periods match this selection.');
+  return [...rows,...free.map(n=>({...template,id:uid(),periods:String(n)}))];
+}
+function clearRecessSlots(rows,markers) {
+  return rows.flatMap(row=>{
+    if (row.recess || !placed(row)) return [row];
+    const block=markers.find(m=>m.className===row.className);
+    if (!block) return [row];
+    const overlap=periods(row.periods).filter(n=>periods(block.periods).includes(n));
+    return overlap.length ? split(row,overlap,{pit:true}) : [row];
+  });
+}
+export function placeRecess(rows,classes,from,to) {
+  if (!classes.length || from>to) throw Error('Choose classes and a valid period range.');
+  const span=planPeriods(from+'-'+to).join(',');
+  const markers=classes.map(className=>{
+    if (rows.some(r=>r.recess && r.className===className)) throw Error(className+' already has recess. Move it or remove it first.');
+    return {id:uid(),recess:true,periods:span,defaultPeriods:span,className,subject:'Recess',venue:'',teachers:[],suspended:false};
+  });
+  return [...clearRecessSlots(rows,markers),...markers];
+}
+export function resetRecess(rows) {
+  const next=rows.map(r=>r.recess?{...r,periods:r.defaultPeriods}:r);
+  return clearRecessSlots(next,next.filter(r=>r.recess));
+}
+
+// Shift the whole cohort before testing teacher clashes. Never mutate the saved board.
+export function moveRecess(rows,card,target,cohort,starts) {
+  if (!card.recess || !rows.includes(card)) throw Error('The recess has changed.');
+  const original=planPeriods(card.periods);
+  const grade=level(card.className);
+  const group=new Set(rows.filter(r=>r===card || (cohort && grade && r.recess &&
+    level(r.className)===grade && periods(r.periods).join()===original.join())).map(r=>r.className));
+  const duration=n=>{
+    const [start,end]=periodTime(n,starts).map(time=>{
+      const [h,m]=time.split(':').map(Number);
+      return h*60+m;
+    });
+    return end-start;
+  };
+  if (!Number.isInteger(target) || target<0 || target+original.length>17) throw Error('Recess must fit within P0 to P16.');
+  const step=Math.sign(target-original[0]);
+  for (let n=original[0];n!==target;n+=step) {
+    const added=step>0 ? n+original.length : n-1;
+    const removed=step>0 ? n : n+original.length-1;
+    if (duration(added)!==duration(removed)) throw Error('Recess needs matching period lengths.');
+    const moved=new Set();
+    rows=rows.flatMap(row=>{
+      if (!placed(row) || !group.has(row.className)) return [row];
+      if (row.recess) return [{...row,periods:original.map((_,i)=>n+step+i).join(',')}];
+      if (!periods(row.periods).includes(added)) return [row];
+      const result=split(row,[added],{periods:String(removed)});
+      moved.add(result.at(-1));
+      return result;
+    });
+    rows=rows.map(row=>{
+      if (!moved.has(row) || !rows.some(other=>other!==row && placed(other) && shares(row,other) &&
+        periods(other.periods).includes(removed))) return row;
+      if (!cohort) throw Error('A teacher already has a lesson in P'+removed+'. Move that lesson first.');
+      return {...row,pit:true,periods:String(added)};
+    });
+  }
+  return rows;
+}

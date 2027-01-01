@@ -10,10 +10,10 @@ Use [the nested v0.9.9y paths](ROSTER-WORKFLOWS.md) for each numbered row. Each 
 | 4. **Daily Notify** | Quiet, changed and all recipients. Compare preview counts, quiet visibility, delivery failures and acknowledgement without sending live messages. | Sampled | Pending | Pending |
 | 5. **Absences by Date** | School scope and review. Verify both legacy tabs, date filter, assigned relief detail and restricted access. | Sampled | Pending | Pending |
 | 6. **Manage Ad-hoc relief** | Dated availability. Check new versus existing contact, partial day removal, expiry and private duties link. | Sampled | Pending | Pending |
-| 7. **Stapler** | 372 to 376 add dates, past view, sponsor and revision controls. Check grant and rejection for one date, abandoned locks, rename and recovery. Custom staff, periods, cards, mats, Pit and native 4.3 round trip remain unverified. | Pending | Pending | Pending |
+| 7. **Stapler** | 372 to 376 add dates, past view, sponsor and revision controls. Check grant and rejection for one date, abandoned locks, rename and recovery. 381 adds custom staff, periods, cards, mats, Pit and file exchange. Verify native recovery and Classic 4.3 separately. Classic export rejects mats. | Pending | Pending | Pending |
 | 8. **WhatsApp Inbox** | Check paging, media retry, stale threads, templates, receipt state and access loss. Evaluate 371 separately. | Sampled | Pending | Pending |
 | 9. **Check Availability** | Compare two teachers across absent free periods, suspended lessons and refreshed dates. | Sampled | Pending | Pending |
-| 10. **Timetable** | 378 provides both weeks and a dated STAPLER comparison. Verify a manual parity override. Class and TG share a combined label. Independent group membership and weekly export remain gaps. | Sampled | Pending | Pending |
+| 10. **Timetable** | 378 provides both weeks and a dated STAPLER comparison. Verify a manual parity override. 381 separates Class and TG lookups for explicit combined labels. Check weekly export separately. | Sampled | Pending | Pending |
 | 11. **Daily Updates** | Compare visible assignments before and after replacement. Check hidden snapshots and teacher acknowledgement. | Sampled | Pending | Pending |
 | 12. **Statistics** | Compare filtered and unfiltered totals, detail and export. Historical cumulative reporting remains open. | Pending | Pending | Pending |
 | 13. **Baseline Timetable** | Catalogue, radio clash resolution, optional preview and restore. Check holiday defaults, activation, skip, duplicate save and venue conflict warning. | Pending | Pending | Pending |
@@ -38,3 +38,24 @@ Record build, role, date, expected and actual outcomes, redacted evidence and ex
 Keep unsaved general notes within the same teacher selection. Match lesson notes by teacher, date, period, lesson ID, subject, class and venue. A changed period selection requires a fresh availability review. Do not silently omit notes on dates that have yet to be revisited. Do not persist anything before Submit. Test repeated review, separate teachers and dates, and one submission.
 
 Recheck exact lesson identity on Submit even for a visited date. If a selected lesson has changed, warn before omitting the old note. Cancel must leave the report unsent. Never transfer text to a replacement lesson. Explicit clearing, blank notes and deselected periods do not trigger this warning.
+
+## STAPLER acceptance for SRC 272 to 274
+
+Enter from Home. Refresh dates and compare title, saved revision, confirmed revision, access and editing. Test an authorised SMC date and a different date. Check blocked changes on past, published, applied and locked plans. Move to an empty date. Verify that restoring the retained original leaves the new date independent. Reset, preview, restore, reopen and confirm the new draft. Verify that grants do not move.
+
+Set a custom teacher and timings. Apply must reject incompatible schedules or unlinked active teachers. Suspend a partial block, inspect the mat and Pit, reassign, undo, redo and save. Compare the teacher and class views. Verify a matched file, changed teacher, wrong date and stale version. Check the lesson count after Apply and confirm no unplaced cards or markers became duties. Check the relief publication separately. Use synthetic fixtures for changes. Record Dot's build and hosted observations separately.
+
+For explicit Class · Group, verify the two lookups and their counterpart labels. Check the focused worked formula at 200 percent text size after rotating the viewport twice.
+
+## SRC 275 to 277 · 1 January 2027
+
+[Run 53146763556](https://github.com/Gongshang-Primary/gsis/actions/runs/53146763556) at baa0de59 passed all 922 services and four regression shards. The formula check passed. The period selector in the Card Pit browser case timed out after 389 other passes. The corrected selector has an explicit accessible label. The 11 original STAPLER browser cases passed locally on the revised planner. The combined grids case passed separately with a synthetic date, including a 360 pixel check.
+
+| Path | Additional isolated evidence | Remaining acceptance |
+|---|---|---|
+| 1 | Changed selection, repeated review, period overlap, restored draft text, proposed cover and changed lesson identity. | Verify a signed in report through confirmation and recipient review in isolation. Old reports may lack a lesson snapshot. |
+| 7 | Dated approvals, expired grants, setup restore restrictions, retained setup, move, reset, copy privacy, individual and grouped recess, keyboard and drag, split blocks, mat reason, Pit and interrupted save. Test native, Classic 4.3 and V2 offline imports separately. | Compare Dot 381A with an identified build. Verify real school file compatibility with a private copy. Do not place restricted relief or absence reasons in ordinary subjects. |
+| 10 and 13 | Class and teaching group views, full weeks, separate baseline and active timetable, hidden publication protection, exports and room boundaries. | Confirm school data read only. A copied planning seed cannot substitute for a dated baseline. |
+| 12 and 21 | Filtered activity, published R charges, dated opening balances and Excel. | A publication does not establish completed relief. Check school totals and archive coverage separately. |
+
+The changes do not transfer official Roster authority. Version checks, preview, save, confirmation, application, publication and delivery remain separate. Synthetic success leaves all hosted and end to end statuses above pending.

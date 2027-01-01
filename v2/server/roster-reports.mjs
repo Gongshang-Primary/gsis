@@ -31,7 +31,7 @@ export function reportAbsence(sql, user, body, revision) {
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
   const payload = JSON.stringify([base, input, before]);
-  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
+  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || input.generalNotes || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
   const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
@@ -107,9 +107,9 @@ export function reportReceipts(sql, user, {pending}) {
 }
 
 function prepareReports(sql,user,input,previous) {
-  const {aliases=[input.alias], plan=[], generalNote='', otherReason='', reliefRequired=true, ...base}=input;
+  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], otherReason='', reliefRequired=true, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','otherReason','reliefRequired'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','otherReason','reliefRequired'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
       (input.aliases && aliases[0]!==input.alias) || typeof reliefRequired!=='boolean' ||
@@ -125,6 +125,14 @@ function prepareReports(sql,user,input,previous) {
   }
   if(editing) return data;
   const rows=data.absenceCalendar.slice(offset);
+  const notes=new Map();
+  if(!Array.isArray(generalNotes) || generalNotes.length>rows.length) throw new Problem('Check the general notes.');
+  for(const note of generalNotes){
+    const row=rows.find(r=>r.email===note?.email && r.date===note?.date);
+    if(!row || notes.has(row) || typeof note.text!=='string' || !note.text.trim() || note.text.length>1000)
+      throw new Problem('Check the teachers and dates in the general notes.');
+    notes.set(row,note.text.trim());
+  }
   const requests=new Set(), absent=new Set();
   const requestedDates=new Set(plan.filter(i=>i?.staffId).map(i=>i.date));
   if(requestedDates.size && aliases.length>1) {
@@ -134,7 +142,8 @@ function prepareReports(sql,user,input,previous) {
   }
   let used=0;
   for(const row of rows){
-    if(generalNote.trim()) row.generalNote=generalNote.trim();
+    const text=notes.get(row) || generalNote.trim();
+    if(text) row.generalNote=text;
     if(otherReason.trim()) row.otherReason=otherReason.trim();
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
@@ -152,9 +161,13 @@ function prepareReports(sql,user,input,previous) {
         if(requests.has(key)) throw new Problem('Choose different colleagues for simultaneous lessons.');
         requests.add(key);
       }
-      return {period,lessonId,...(text.trim()?{text:text.trim()}:{}),...(staffId?{staffId,combine}:{})};
+      return {period,lessonId,
+        ...(text.trim()?{text:text.trim()}:{}),...(staffId?{staffId,combine}:{})};
     });
-    checkPlan(view,row.plan);
+    // Retain the teaching context for the later duty review. Combination details
+    // are checked at submission only. A combination still needs an SMC decision.
+    const verified=checkPlan(view,items);
+    for(const item of row.plan) item.lessonDetails=verified.get(item.period);
     used+=items.length;
   }
   if(used!==plan.length) throw new Problem('Check the teachers and dates in your instructions.');

@@ -321,7 +321,7 @@ const roster = {
       ], ['One acknowledgement covers the listed duties for that date.']),
     chapter('timetable', 'Look up or print a timetable', staff, 'Roster › Timetable',
       'A teacher can inspect lessons released with the visible timetable. Duty officers can also check the working day.', [
-        'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match.',
+        'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match. Class and TG are separate when the import explicitly labels both. Combined labels without a separator remain searchable in both lists.',
         'In a teacher’s weekly grid, read Monday to Friday down the left. Read the times above the period numbers. Check the subject, class, venue and group in each lesson. Only dates you can access appear with lesson details.',
         'For an imported timetable, an administrator can also use Saved timetables › View timetable or Preview lessons during upload. Select Teacher and Week beginning. For an alternating timetable, check the odd or even label beside the date.',
         'Choose the fields and periods to display. Check the room and any shared teaching group.',
@@ -333,6 +333,11 @@ const roster = {
         'Choose Open plan to resume a saved date. For a new day, set Suspension date and choose Add new suspension date. If prompted, choose an SMC sponsor under Planning access and select Request planning access. The sponsor or Admin can approve this date.',
         'Choose Start blank for the staff list without lessons or Copy these lessons once for a snapshot of that day. An officer who manages both dates can use Copy a confirmed day.',
         'To start empty directly from the list, set Suspension date and choose Create blank standalone plan. Check the date and confirm with Create plan. This uses the available staff. An existing plan opens instead.',
+        'Managers can change an unused plan date, reset the plan or delete it after everyone finishes editing. Deleted plans restores the original date. Reset history lets you preview a retained revision and restore it as a draft. Confirm again before applying.',
+        'Choose Plan staff to link a published Deploy teacher by exact name or add a custom teacher for planning. Period setup lets you edit draft start times. Link custom teachers or reassign their cards and use school timings before applying.',
+        'Choose Suspend teacher or class. Select the first and last period and enter a reason. Matching cards move to the Card Pit. The grey mat marks the affected slots. Open the Pit to edit and place a card. Removing the mat does not put cards back.',
+        'Choose Edit multiple cards to change matching periods together. Undo and Redo work until the revision is saved. The Excel day sheet excludes unplaced cards.',
+        'Download recovery JSON before making large changes. Store it securely. To recover, start editing, select Import JSON, review the date, names, timings and warnings, then replace the draft. Preview and save separately.',
         'For an existing plan choose Start editing. Use Add lesson or select an existing lesson. Check the teachers, class or TG, subject, periods and room. Mark any suspended lessons and choose Update draft.',
         'Check Teachers and Classes. Use Changes or Preview draft to review possible overlaps. A repeated class, TG or room label in the same period may be intentional for team teaching, split groups or combined classes. Suspended lessons are excluded. Check different spellings and combined labels yourself.',
         'Correct unintended overlaps. Choose Preview draft, then Save draft. The overlap list is advisory. Use Finish editing when ready to hand over. Choose Back to dates to find another plan.'

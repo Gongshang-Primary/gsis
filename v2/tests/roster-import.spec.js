@@ -210,7 +210,7 @@ test('aSc Excel odd/even import invalidates the preview if the week changes', as
   const week = dialog.getByLabel('Timetable week');
   await week.selectOption('odd');
   await click('Preview lessons');
-  await expect(dialog.getByText('Music', {exact:true})).toBeVisible();
+  await expect(dialog.locator('details').getByRole('cell',{name:'Music',exact:true})).toBeVisible();
   await week.selectOption('even');
   await expect(dialog.getByText('Music', {exact:true})).toHaveCount(0);
   await click('Save timetable');
@@ -243,7 +243,7 @@ test('aSc range can skip a used start and a whole week. Save validates the curre
   const skipped = ['05','06','07','08','09'].map(n=>'2099-01-'+n);
   for (const d of skipped) await dialog.getByRole('checkbox',{name:new RegExp('Include .*'+d)}).uncheck();
   await click('Preview lessons');
-  await expect(dialog.getByText('Art',{exact:true})).toBeVisible();
+  await expect(dialog.locator('details').getByRole('cell',{name:'Art',exact:true})).toBeVisible();
   await expect(dialog.getByText('Skipped · '+skipped.join(', '))).toBeVisible();
   await included.last().uncheck();
   await expect(dialog.getByText('Art',{exact:true})).toHaveCount(0);
@@ -429,7 +429,8 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   await week.selectOption('odd');
   await expect(correction).toHaveValue('4A');
   await click('Preview lessons');
-  await expect(dialog.getByText('4A',{exact:true})).toBeVisible();
+  await expect(dialog.locator('details').getByRole('cell',{name:'4A',exact:true})).toBeVisible();
+  await expect(dialog.locator('.roster-weekly').getByText('4A',{exact:true})).toHaveCount(2);
   await file.setInputFiles({...source,name:'updated.xls'});
   await week.selectOption('odd');
   await expect(correction).toHaveValue(tooLong+' · G1');
@@ -438,7 +439,8 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   const next = dialog.getByLabel('2099-01-06 One P0-1 className');
   await next.fill('4A');
   await click('Preview lessons');
-  await expect(dialog.getByText('4C',{exact:true})).toBeVisible();
+  await expect(dialog.locator('details').getByRole('cell',{name:'4C',exact:true})).toBeVisible();
+  await expect(dialog.locator('.roster-weekly').getByText('4C',{exact:true})).toHaveCount(2);
   await next.fill('4D');
   await expect(dialog.getByText('4C',{exact:true})).toHaveCount(0);
   await click('Save timetable');

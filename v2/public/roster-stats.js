@@ -1,0 +1,409 @@
+import { el, button, modal } from './ui.js';
+import { pick, dateControl, plusDays } from './suite-calendar-ui.js';
+import { periods, publishedCounts } from './suite-roster-policy.js';
+
+const measures = [['absent', 'Periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
+const pageSize = 7;
+const counts = () => ({absentDays:0, absent:0, relief:0, combined:0, charged:0});
+const known = value => value !== '' && value != null && Number.isFinite(+value) && +value >= 0;
+const uncertain = row => row.accountingUnconfirmed || row.actualReviewRequired || row.status === 'unconfirmed';
+const completed = row => !uncertain(row) && (row.status === 'completed' || row.completionStatus === 'completed');
+
+// Opening balances are dated snapshots. A newer opening supersedes the older
+// opening and every publication before the new date, including copied balances.
+function annualReport(data, to) {
+  const from = to.slice(0,4) + '-01-01', people = new Map();
+  const dates = [...new Set([...Object.keys(data.days || {}),...Object.keys(data.published || {})])]
+    .filter(d => d >= from && d <= to).sort();
+  for (const date of dates) {
+    for (const {id,name,group,given,entitlement,annual} of data.days?.[date]?.staff || []) {
+      if (group === 'Daily ad hoc' || group === 'Excluded') continue;
+      if (!people.has(id)) people.set(id,{id});
+      const row = people.get(id);
+      row.name = name;
+      if ([given,entitlement,annual].some(known)) {
+        Object.assign(row,{opening:date, given:known(given) ? +given : '',
+          entitlement:known(entitlement) ? +entitlement : '', charges:0, invalid:false});
+      }
+    }
+    const duties = data.published?.[date];
+    if (!duties) continue;
+    const charges = publishedCounts(duties);
+    if (!charges || duties.some(uncertain)) {
+      // An unidentified charge can belong to anyone with an earlier opening.
+      for (const row of people.values()) if (row.opening) row.invalid = true;
+      continue;
+    }
+    for (const [id,count] of Object.entries(charges)) {
+      const row = people.get(id);
+      if (!row || !count) continue;
+      row.last = date;
+      if (row.opening) row.charges += count;
+    }
+  }
+  const rows = [...people.values()].map(row => {
+    const valid = known(row.given) && row.entitlement > 0;
+    const total = valid && !row.invalid ? row.given + row.charges : '';
+    const percent = total === '' ? '' : Number((100 * total / row.entitlement).toFixed(2));
+    return {...row,charges:row.invalid ? '' : row.charges,total,percent,
+      evidence:!valid ? 'Check opening balances' : row.invalid ? 'Check published records' : 'Published'};
+  });
+  rows.sort((a,b) => (a.percent === '' ? Infinity : a.percent) - (b.percent === '' ? Infinity : b.percent)
+    || a.total - b.total || a.name.localeCompare(b.name,'en',{numeric:true}));
+  rows.forEach((row,i) => { if (row.percent !== '') row.rank = i+1; });
+  return rows;
+}
+
+export function summariseRange(data, from, to, user, mode = 'published') {
+  // Never use public copies or earlier publication versions to infer identity.
+  const allowed = d => user === undefined || user?.role === 'admin' ||
+    (['power','user'].includes(user?.role) && !!user.email && data.onDuty?.[d]?.includes(user.email));
+  const valid = d => /^20\d\d-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
+  const validRange = valid(from) && valid(to) && from <= to;
+  const dates = validRange ? Object.keys(data.days || {}).filter(d => d >= from && d <= to && allowed(d)).sort() : [];
+  const totals = new Map(), names = new Map(), publishedStaff = new Set(), details = [], entries = [];
+  const running = {...counts(),unknownDays:0};
+  let unknown = 0, countedDates = 0;
+  const onlyCompleted = mode === 'completed';
+  for (const date of dates) {
+    const day = data.days[date], published = data.published?.[date];
+    const members = new Set(), activity = new Map(), covered = new Set();
+    const daily = {id:date,date,...counts(),members,activity,covered,unknownDays:0,
+      status: !published ? 'Draft' : data.visibility?.[date] ? 'Visible' : 'Hidden'};
+    const person = id => {
+      if (!activity.has(id)) activity.set(id, counts());
+      return activity.get(id);
+    };
+    const entry = (staff,type,slots,values = {}) => entries.push({
+      id:String(entries.length),date,staff,name:names.get(staff) || 'Unknown',type,slots,
+      status:daily.status,...values,
+    });
+    for (const p of day.staff) {
+      names.set(p.id, p.name);
+      members.add(p.id);
+      if (!totals.has(p.id)) totals.set(p.id, {id:p.id,...counts()});
+    }
+    const seen = new Map(), missing = new Set();
+    for (const row of day.absences) {
+      if (!seen.has(row.staff)) seen.set(row.staff, new Set());
+      let slots;
+      try { slots = periods(row.periods); } catch { slots = []; }
+      if (!slots.length) missing.add(row.staff);
+      for (const p of slots) seen.get(row.staff).add(p);
+    }
+    for (const [id, set] of seen) {
+      person(id).absentDays = 1;
+      person(id).absent = set.size;
+      const slots = [...set].sort((a,b)=>a-b).join(', ');
+      if (missing.has(id)) daily.unknownDays++;
+      entry(id,'Absence',missing.has(id) ? (slots ? slots + ' + unknown' : 'Unknown') : slots);
+    }
+    const duties = new Map();
+    for (const row of published || []) {
+      if (!row?.coverStaffId && !row?.cover) continue;
+      const id = row.coverStaffId;
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,54}$/.test(id) ||
+          !Number.isInteger(row.period) || row.period < 0 || row.period > 39 ||
+          (row.charge !== undefined && ![0,1].includes(row.charge))) { unknown++; continue; }
+      const key = id + '/' + row.period;
+      if (duties.has(key)) {
+        const prior = duties.get(key);
+        if (prior && (prior.row.charge ?? 1) !== (row.charge ?? 1)) { duties.set(key,null); unknown++; }
+        else if (prior) {
+          prior.complete &&= completed(row);
+          prior.uncertain ||= uncertain(row);
+        }
+        unknown++;
+      } else duties.set(key,{row,complete:completed(row),uncertain:uncertain(row)});
+    }
+    for (const duty of duties.values()) {
+      if (!duty) continue;
+      if (duty.uncertain) { unknown++; continue; }
+      if (onlyCompleted && !duty.complete) continue;
+      const {row} = duty, id = row.coverStaffId, p = person(id);
+      if (!members.has(id) && row.cover) names.set(id,row.cover);
+      members.add(id);
+      covered.add(id);
+      p.relief++;
+      if (row.charge === 0) p.combined++;
+      else p.charged++;
+      entry(id,row.charge === 0 ? 'Combined' : 'Relief',String(row.period),{
+        className:row.className,subject:row.subject,venue:row.venue,
+        evidence:duty.complete ? 'Recorded complete' : 'Published',
+      });
+    }
+    for (const [id, cell] of activity) {
+      if (!totals.has(id)) totals.set(id, {id,...counts()});
+      for (const key of Object.keys(cell)) {
+        totals.get(id)[key] += cell[key];
+        daily[key] += cell[key];
+      }
+      if (missing.has(id)) cell.absent = '';
+    }
+    for (const key of Object.keys(running)) running[key] += daily[key];
+    const available = onlyCompleted ? covered.size > 0 : !!published;
+    if (available) {
+      countedDates++;
+      for (const id of onlyCompleted ? covered : members) publishedStaff.add(id);
+    } else daily.relief = daily.combined = daily.charged = '';
+    daily.running = {...running};
+    if (!countedDates) daily.running.relief = daily.running.combined = daily.running.charged = '';
+    details.push(daily);
+  }
+  for (const p of totals.values()) {
+    p.name = names.get(p.id) || 'Unknown';
+    if (!publishedStaff.has(p.id)) p.relief = p.combined = p.charged = '';
+  }
+  const annual = user?.role === 'admin' && validRange ? annualReport(data,to) : [];
+  return {totals:[...totals.values()],details,unknown,entries,annual,onlyCompleted,countedDates};
+}
+
+function report(rows,fields,all = fields) {
+  const columns = all.map(([key,label,,value = row => row[key] ?? '']) =>
+    ({key,label,value,excel:value}));
+  return {rows,fields,columns};
+}
+
+export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
+  const {totals,details,annual,entries,onlyCompleted} = summary;
+  if (group === 'running') return report(details.map(({date,status,running})=>({id:date,date,status,...running})),[
+    ['date','Through date'],['status','Publication'],['absentDays','Teacher days absent'],
+    ['absent','Known periods absent'],['unknownDays','Days with unknown periods'],...measures.slice(1),
+  ]);
+  if (group === 'annual') return report(annual,[
+    ['rank','Rank'],['name','Teacher'],['opening','Opening date'],['given','Opening R'],
+    ['charges','Published R since opening'],['total','Total R'],['entitlement','Annual R quota'],
+    ['percent','R used %'],['last','Last published R'],['evidence','Basis'],
+  ]);
+  if (group === 'activity') return report(entries,[
+    ['date','Date'],['name','Teacher'],['type','Activity'],['slots','Periods'],['className','Class / TG'],
+    ['subject','Subject'],['venue','Venue'],['status','Publication'],['evidence','Duty status'],
+  ]);
+  const daily = group === 'date', matrix = group === 'matrix', rows = daily ? details : totals;
+  const fields = daily ? [['date','Date'],['status','Publication']] : [['name','Teacher']];
+  const metrics = matrix ? measures.filter(([key]) => key === metric)
+    : [['absentDays', daily ? 'Absent teachers' : 'Days absent'], ...measures];
+  for (const [key, label] of metrics) {
+    const max = rows.reduce((n,r) => Math.max(n,r[key]),0);
+    fields.push([key, matrix ? 'Range · ' + label : label, row => {
+      if (row[key] === '') return '';
+      const bar = el('span', row[key]);
+      bar.style.cssText = 'display:block;line-height:32px;padding-inline:6px;font-variant-numeric:tabular-nums';
+      if (max) bar.style.background = 'linear-gradient(90deg, #16837b35 ' + (100 * row[key] / max) + '%, transparent 0)';
+      bar.title = label + ' · ' + row[key] + ' (highest ' + max + ')';
+      return bar;
+    }]);
+  }
+  const dates = matrix ? details.map(({date,status,members,activity,covered}) => [
+    date, date + ' · ' + status, undefined, row => {
+      if (!members.has(row.id) || (metric !== 'absent' && (status === 'Draft' || (onlyCompleted && !covered.has(row.id))))) return '';
+      return activity.get(row.id)?.[metric] ?? 0;
+    },
+  ]) : [];
+  return report(rows,[...fields,...dates.slice(offset,offset+pageSize)],[...fields,...dates]);
+}
+
+function showDetails(summary, row, daily) {
+  const items = summary.entries.filter(e=>daily ? e.date === row.date : e.staff === row.id);
+  const dialog = modal('Activity · ' + (daily ? row.date : row.name), true);
+  dialog.add(el('p', items.length + ' records. Use Activity details to filter and export the full list.'));
+  const list = el('ol');
+  for (const e of items.slice(0,100)) {
+    list.append(el('li',[e.date,e.name,e.type,'Periods ' + e.slots,e.className,e.subject,e.venue,e.evidence]
+      .filter(Boolean).join(' · ')));
+  }
+  dialog.add(list);
+  if (items.length > 100) dialog.add(el('p','Showing the first 100 records.'));
+  dialog.show();
+}
+
+function chart(host, rows, daily, open, state) {
+  const measure = pick('Chart measure', [['absentDays',daily ? 'Absent teachers' : 'Days absent'],...measures],
+    state.chartMetric ?? 'relief', value => { state.chartMetric = value; offset = 0; draw(); });
+  const plot = el('div'), info = el('span'), tools = el('div',null,'toolbar');
+  const back = button('Previous bars',()=>{ offset -= 20; draw(); });
+  const next = button('Next bars',()=>{ offset += 20; draw(); });
+  tools.append(measure,back,info,next);
+  host.append(tools,plot);
+  let offset = 0;
+  function draw() {
+    const key = measure.value;
+    const values = rows.filter(r => r[key] !== '');
+    if (!daily) values.sort((a,b)=>b[key]-a[key] || a.name.localeCompare(b.name));
+    const max = values.reduce((n,r)=>Math.max(n,r[key]),1);
+    const end = Math.min(values.length,offset+20);
+    back.disabled = !offset;
+    next.disabled = end === values.length;
+    info.textContent = end ? 'Bars '+(offset+1)+' to '+end+' of '+values.length : 'No matching values';
+    plot.replaceChildren();
+    for (const r of values.slice(offset,end)) {
+      const bar = button('',()=>open(r));
+      bar.style.cssText='display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;align-items:center;gap:10px;text-align:left;width:100%;margin-bottom:4px;overflow-wrap:anywhere';
+      const track = el('span');
+      track.style.cssText='height:12px;background:#e6eef1;border-radius:3px';
+      const fill = el('span');
+      fill.style.cssText='display:block;background:#187a74;border-radius:3px;height:100%;width:'+100*r[key]/max+'%';
+      track.append(fill);
+      bar.append(el('span',daily ? r.date : r.name),track,el('strong',r[key]));
+      plot.append(bar);
+    }
+  }
+  draw();
+}
+
+function pageRows(host,rows,records) {
+  host.replaceChildren();
+  if (rows.length <= 40) return;
+  const info = el('span');
+  let offset = 0;
+  const back = button('Previous rows',()=>{ offset -= 40; draw(); });
+  const next = button('Next rows',()=>{ offset += 40; draw(); });
+  host.append(back,info,next);
+  function draw() {
+    const end = Math.min(offset+40,rows.length);
+    back.disabled = !offset;
+    next.disabled = end === rows.length;
+    info.textContent = 'Rows '+(offset+1)+' to '+end+' of '+rows.length;
+    rows.forEach((row,i)=>{ records.get(row).hidden = i<offset || i>=end; });
+  }
+  draw();
+}
+
+const groups = {
+  teacher: 'By teacher', date: 'By date', matrix: 'Teacher by date',
+  running: 'Cumulative totals', activity: 'Activity details', annual: 'Annual R utilisation',
+};
+
+export function statistics(ui, ctx, date, state) {
+  state.from ??= date.slice(0, 8) + '01';
+  state.to ??= date;
+  state.metric ??= 'relief';
+  state.mode ??= 'published';
+  state.group ??= 'teacher';
+  if (state.group === 'annual' && ctx.user?.role !== 'admin') state.group = 'teacher';
+  const label = (name,field) => {
+    const wrapper = el('label',name);
+    wrapper.append(field);
+    return wrapper;
+  };
+  const start = dateControl('From date',state.from,d=>range(d,state.to));
+  const end = dateControl('To date',state.to,d=>range(state.from,d));
+  let summary;
+  function range(from,to) {
+    state.from = start.value = from;
+    state.to = end.value = to;
+    state.offset = 0;
+    summary = null;
+    draw();
+  }
+  const group = pick('Group by',Object.entries(groups).filter(([key])=>key !== 'annual' || ctx.user?.role === 'admin'),
+    state.group,v=>{state.group=v; summary=null; draw();});
+  const metric = pick('Measure',measures,state.metric,v=>{state.metric=v; draw();});
+  const mode = pick('Relief figures',[['published','All published duties'],['completed','Recorded completed only']],
+    state.mode,v=>{state.mode=v; summary=null; draw();});
+  const back = button('Earlier dates',()=>{state.offset-=pageSize;draw();});
+  const next = button('Later dates',()=>{state.offset+=pageSize;draw();});
+  const monday = plusDays(date,-((new Date(date).getUTCDay()+6)%7));
+  const lastMonth = plusDays(date.slice(0,8)+'01',-1);
+  const lastYear = Number(date.slice(0,4))-1;
+  const presets = pick('Past ranges',[['','Past ranges…'],['week','Past week'],['fortnight','Past fortnight'],
+    ['month','Past month'],['year','Past year']], '',key=>{
+    if (key==='week' || key==='fortnight') range(plusDays(monday,key==='week'?-7:-14),plusDays(monday,-1));
+    if (key==='month') range(lastMonth.slice(0,8)+'01',lastMonth);
+    if (key==='year') range(lastYear+'-01-01',lastYear+'-12-31');
+    presets.value='';
+  });
+  for (const field of [start,end]) {
+    field.min = '2000-01-01';
+    field.max = '2099-12-31';
+    field.onchange = () => range(start.disabled ? state.from : start.value,end.value);
+  }
+  const startField = label('From',start);
+  const clearFilters = button('Clear filters',draw);
+  ui.tools.style.alignItems = 'end';
+  ui.tools.replaceChildren(startField,label('To',end),group,metric,back,next,mode,
+    button('This week',()=>range(monday,date)),button('Year to date',()=>range(date.slice(0,4)+'-01-01',date)),
+    presets);
+  const hint = el('p','','hint'), results = el('div'), pager = el('div',null,'toolbar');
+  ui.tools.after(hint,results,pager);
+  function draw() {
+    const matrix = state.group==='matrix', annual=state.group==='annual', daily=state.group==='date';
+    start.disabled = annual;
+    start.value = annual && state.to ? state.to.slice(0,4)+'-01-01' : state.from;
+    summary ??= summariseRange(ctx.data,start.value,state.to,ctx.user ?? {},state.mode);
+    const {totals,details,unknown,onlyCompleted,countedDates} = summary;
+    if (!state.offset || state.offset>=details.length) state.offset=0;
+    metric.hidden = !matrix;
+    mode.hidden = annual;
+    back.hidden = next.hidden = !matrix || details.length<=pageSize;
+    back.disabled = !state.offset;
+    next.disabled = state.offset+pageSize>=details.length;
+    const missing = details.filter(d=>d.unknownDays).length;
+    hint.textContent = annual ?
+      'Each dated opening replaces earlier balances. The total includes published R from the opening date. Check blank percentages before using these figures. Weekly R and allocation order stay unchanged.' :
+      'Only accessible saved dates count. Combined cover uses no R. Blank means unavailable. ' +
+      (onlyCompleted ? 'Only explicit completion records count. Acknowledgement alone is insufficient.' :
+        'Published duties can include scheduled work. Completion is separate.') +
+      (missing ? ' Some absence periods are unknown. Check Activity details.' : '') +
+      (matrix ? ' Export All includes every date in range.' : '') +
+      (state.group==='running' ? ' Running totals start at From and keep earlier dates when filtering.' : '');
+    const table = statisticsTable(summary,state.group,state.metric,state.offset);
+    const title = daily ? 'Daily statistics' : state.group === 'teacher' ? 'Teacher statistics' : groups[state.group];
+    const interactive = daily || state.group==='teacher' || matrix;
+    const open = row=>showDetails(summary,row,daily);
+    if (interactive) table.fields[0][2] = row=>button(daily ? row.date : row.name,()=>open(row),'roster-link');
+    ctx.status(!start.value || !state.to || start.validity?.valid === false || end.validity?.valid === false ?
+      'Choose both dates from 2000 to 2099.' : start.value > state.to ? 'Choose an end date on or after the start.' :
+      annual ? 'Annual R through '+state.to+' · '+table.rows.length+' teachers' :
+      details.length+' saved dates · '+totals.length+' teachers · '+countedDates+
+      (onlyCompleted ? ' dates with completion records' : ' published dates') +
+      (unknown ? ' · '+unknown+' invalid, uncertain or duplicate duties excluded' : ''));
+    ui.render(title,table.rows,table.fields,{
+      columns:table.columns,
+      exportHint:'Export All includes the full report. Export Visible includes all matching rows across pages and only the displayed columns.',
+      onVisibleRows(rows, records) {
+        results.replaceChildren();
+        pageRows(pager,rows,records);
+        if (rows.length < table.rows.length) pager.append(clearFilters);
+        if (!rows.length) {
+          results.append(el('p','No matching records. Check the dates and filters.','hint'));
+          return;
+        }
+        if (!interactive) return;
+        const sum = key=>rows.reduce((n,r)=>n+(r[key]||0),0);
+        const block = el('div',null,'toolbar');
+        block.style.columnGap = '1.5rem';
+        block.style.fontVariantNumeric = 'tabular-nums';
+        function total(key,label) {
+          const item = el('span');
+          item.append(el('strong',sum(key)), ' '+label);
+          block.append(item);
+        }
+        total('absentDays',sum('absentDays')===1 ? 'teacher day absent' : 'teacher days absent');
+        total('absent',sum('absent')===1 ? 'known period absent' : 'known periods absent');
+        if (rows.some(r=>r.relief!=='')) {
+          total('relief',sum('relief')===1 ? 'cover period' : 'cover periods');
+          total('combined','combined');
+          total('charged','R used');
+        } else block.append(el('span','No '+(onlyCompleted?'completed':'published')+' duties recorded'));
+        const plot = el('section');
+        plot.setAttribute('aria-label', daily ? 'Daily activity chart' : 'Teacher activity chart');
+        const toggle = button('Show chart',()=>{
+          state.chartOpen = !state.chartOpen;
+          updateChart();
+        });
+        function updateChart() {
+          plot.hidden = !state.chartOpen;
+          toggle.textContent = state.chartOpen ? 'Hide chart' : 'Show chart';
+          toggle.setAttribute('aria-expanded',String(!!state.chartOpen));
+          if (state.chartOpen) chart(plot,rows,daily,open,state);
+          else plot.replaceChildren();
+        }
+        updateChart();
+        block.append(toggle);
+        results.append(block,plot);
+      },
+    });
+  }
+  draw();
+}

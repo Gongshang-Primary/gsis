@@ -54,3 +54,11 @@ test('Saved pattern labels new validity separately and retains original dates, w
   assert.doesNotMatch(JSON.stringify(sheets),/PRIVATE/);
   assert.throws(()=>patternSheets({item,staff:[],days}),/teacher/);
 });
+
+test('Saved baseline exports never fill gaps between teaching periods',()=>{
+  const item={name:'Demo',start:date,finish:date};
+  const days=[{date,week:'odd',lessons:[{...lesson,periods:'0,2-3,16'}]}];
+  const sheets=patternSheets({item,staff,days});
+  assert.equal(sheets[1].rows[0][2],'P0, P2 to P3, P16');
+  assert.equal(sheets[2].rows[0][1],4);
+});

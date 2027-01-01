@@ -13,12 +13,18 @@ async function openReview(page) {
     const {reportReview}=await import('./report-review.js');
     const people=['Amy','Ben'].map(name=>({name,email:name+'@gsps.edu.sg'}));
     const ctx={arrangementPreview:async({periods})=>({lessons:periods.map(period=>({
-      id:window.changed && period===2 ? 'replacement' : 'form',period,subject:'Form',className:'3A',venue:'Hall'
-    }))})};
+      id:window.changed && period===2 ? 'replacement' : 'form',period,subject:window.variants && period===2 ? ' ＦＯＲＭ ' : 'Form',className:'3A',
+      venue:(window.newVenue && period===2 || window.variants && period>=4) ? 'Studio' : 'Hall',
+      groupName:window.variants && period>=3 ? 'Group 2' : '',
+
+    })),colleagues:[
+      {id:'tim',name:'Tim',lessons:[],available:[1],combine:[]},
+      {id:'pat',name:'Pat',lessons:[{id:'art',period:1,subject:'Art'}],available:[],combine:window.unavailable?[]:[1]}
+    ]})};
     const review=reportReview(ctx,{},date=>date);
     document.querySelector('main').append(review.panel);
     window.reopen=(periods=[1,2])=>review.show({periods},people[0].email,
-      window.singleDay ? ['2027-01-04'] : ['2027-01-04','2027-01-05'],input=>{window.receipt=input;},people);
+      window.singleDay ? ['2027-01-04'] : ['2027-01-04','2027-01-05'],input=>{window.receipt=input;},window.justAmy ? people.slice(0,1) : people);
     await window.reopen();
   });
 }
@@ -68,4 +74,104 @@ test('deselecting a period omits its note without warning',async ({page})=>{
   await page.evaluate(()=>window.reopen([1]));
   await page.getByRole('button',{name:'Submit absence'}).click();
   expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1]});
+});
+
+test('repeated review refreshes unchanged selections and splits a lesson with a new venue',async({page})=>{
+  await openReview(page);
+  await page.getByLabel('Instructions for P1 to P2').fill('Hall only');
+  await page.evaluate(()=>{window.newVenue=true; return window.reopen();});
+  await expect(page.getByLabel('Instructions for P1',{exact:true})).toHaveValue('Hall only');
+  await expect(page.getByLabel('Instructions for P2',{exact:true})).toHaveValue('');
+});
+
+test('instruction opt out retains private drafts, including general notes, without submitting them',async({page})=>{
+  await openReview(page);
+  await page.evaluate(()=>{window.singleDay=true; return window.reopen();});
+  const text=page.getByLabel('Instructions for P1 to P2');
+  const general=page.getByLabel('General note for this absence');
+  await text.fill('Keep this note');
+  await general.fill('Everyone');
+  const skip=page.getByRole('button',{name:'No relief instructions'});
+  await skip.click();
+  await expect(text).toHaveValue('Keep this note');
+  await expect(text).not.toBeEditable();
+  await expect(general).not.toBeEditable();
+  await skip.click();
+  await expect(text).toBeEditable();
+  await expect(general).toHaveValue('Everyone');
+  await skip.click();
+  await page.getByRole('button',{name:'Submit absence'}).click();
+  expect(await page.evaluate(()=>window.receipt)).toEqual({periods:[1,2]});
+});
+
+test('matching adjacent lessons share one field but a changed group, venue or gap splits them',async({page})=>{
+  await openReview(page);
+  await page.evaluate(()=>{window.variants=true;return window.reopen([1,2,3,4,6]);});
+  await expect(page.getByLabel('Instructions for P1 to P2')).toBeVisible();
+  for(const p of [3,4,6]) await expect(page.getByLabel('Instructions for P'+p,{exact:true})).toBeVisible();
+});
+
+test('changing teacher chips retains only the selected teacher’s lesson and personal note',async({page})=>{
+  await openReview(page);
+  await page.getByLabel('Instructions for P1 to P2').fill('For Amy');
+  await page.getByLabel('Note for this teacher and date').fill('Amy only');
+  await page.getByLabel('Absent teacher').selectOption({label:'Ben'});
+  await page.getByLabel('Instructions for P1 to P2').fill('For Ben');
+  await page.getByLabel('Note for this teacher and date').fill('Ben only');
+  await page.evaluate(()=>{window.justAmy=true;return window.reopen();});
+  await expect(page.getByLabel('Instructions for P1 to P2')).toHaveValue('For Amy');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Submit absence'}).click();
+  const sent=await page.evaluate(()=>window.receipt);
+  expect(sent.plan.map(p=>p.text)).toEqual(['For Amy','For Amy']);
+  expect(sent.generalNotes).toEqual([{date:'2027-01-04',email:'Amy@gsps.edu.sg',text:'Amy only'}]);
+});
+
+test('own arrangements are local, replaceable and rechecked on refresh',async({page})=>{
+  await openReview(page);
+  await page.evaluate(()=>{window.singleDay=true; return window.reopen();});
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const own='Own arrangements', keep='Keep arrangements', choose='P1 · Form · 3A · Hall';
+  await click(own);
+  await click(choose);
+  await click('Cover by Tim · P1');
+  await click('Close arrangements');
+  await click(own);
+  await expect(page.locator('.arrange-summary button')).toHaveCount(0);
+  await click(choose);
+  await click('Cover by Tim · P1');
+  await page.getByLabel('Find colleagues').fill('pat');
+  await click('Combine with Pat · P1');
+  await expect(page.locator('.arrange-summary button')).toHaveCount(1);
+  await click(keep);
+  expect(await page.evaluate(()=>window.receipt)).toBeUndefined();
+  await page.evaluate(()=>window.reopen([1,2,3]));
+  await expect(page.locator('.review-summary')).toContainText('Pat');
+  await click(own);
+  await page.evaluate(()=>{window.unavailable=true;});
+  await click('Refresh availability');
+  await expect(page.getByRole('button',{name:keep})).toBeDisabled();
+  await page.getByRole('button',{name:/Remove P1 · Unavailable/}).click();
+  await click(choose);
+  await click('Cover by Tim · P1');
+  await click(keep);
+  await click('Submit absence');
+  const sent=await page.evaluate(()=>window.receipt);
+  expect(sent.plan).toEqual([expect.objectContaining({period:1,staffId:'tim',lessonId:'form'})]);
+});
+
+test('one colleague cannot cover simultaneous periods for two teachers in a report',async({page})=>{
+  await openReview(page);
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const own='Own arrangements', select='P1 · Form · 3A · Hall';
+  await click(own);
+  await click(select);
+  await click('Cover by Tim · P1');
+  await click('Keep arrangements');
+  await page.getByLabel('Absent teacher').selectOption({label:'Ben'});
+  await click(own);
+  await click(select);
+  await expect(page.getByRole('button',{name:'Cover by Tim · P1'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Combine with Pat · P1'})).toBeVisible();
+  expect(await page.evaluate(()=>window.receipt)).toBeUndefined();
 });

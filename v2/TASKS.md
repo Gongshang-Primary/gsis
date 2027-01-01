@@ -349,3 +349,7 @@ STAPLER lists suspension dates, revisions, access and editing state. Staff can s
 After 4 pm Singapore time, System Health checks the following calendar date. The historical Saturday outcome is not evidence of a failed weekday import. Look for the next active saved date.
 
 [PR 376](https://github.com/Gongshang-Primary/gsis/pull/376) is pending integration and live verification. Keep the existing official roster. Revert application and service together while retaining report and STAPLER records. No live test writes.
+
+## SRC 275 to 277 · V2 continuation · 1 January 2027
+
+[PR 381](https://github.com/Gongshang-Primary/gsis/pull/381) continues from baa0de59. See [release checks](ROSTER-ACCEPTANCE.md) and the [task record](../docs/coordination/tasks/v2-stapler-parity-380.md). Local fixtures exposed and now cover a sponsored restore changing manager settings, parked cards in a copied public comparison, imported private absence labels and incorrect venue occupancy for periods of differing lengths. Preserve existing staff links and review imported relief before a draft replacement. The current production reference is PR 369. Recheck traffic before release. Keep the uploaded baseline and the legacy source of record.
