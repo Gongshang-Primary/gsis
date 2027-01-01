@@ -208,9 +208,12 @@ const roster = {
       ], ['A Power User can arrange duty access. The Power User role alone does not give daily publishing rights.']),
     chapter('absence', 'Report, change or cancel an absence', staff, 'Roster › Report Absence',
       'Anyone signed in with their @gsps.edu.sg account can report their own absence, even without a timetable. The duty team reviews cover separately.', [
-        'Check your school account and dates. Choose the absence type when prompted. Select each period you will be away, including free periods. When Roster can match your account, you cannot be picked to cover someone else during these periods.',
-        'For example, select P1 and P3 if you are available for P2. Use Clear periods to start again. Check any warning about a report that already exists.',
-        'Choose Save absence and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
+        'Check your school account. If you can report for another teacher, search for their name and check the email address. Set the dates, choose Yes or No for relief and give the reason.',
+        'Select a card for every period you will be away, including free periods. For example, select P1 and P3 if you are available for P2. Check any warning about a report that already exists.',
+        'Review the affected lessons. This step does not submit the report. If you can report for several teachers, check every teacher and date. Lesson instructions are optional. Use one note for consecutive periods of the same lesson. Use the general note for instructions that apply to the whole report. Leave out private details.',
+        'For cover you have arranged, open Own arrangements. Select one period, then choose an available colleague in that column. Type part of a name to narrow the list. Refresh to check availability again.',
+        'Repeat for each period, even when two periods share one lesson note. Choose Keep arrangements to return to your draft. This does not contact colleagues or submit the report.',
+        'Check the teacher, dates, periods and arrangements. Submit the report and wait for a receipt. If the reply is lost, select Retry same report so the same request is checked again.',
         'After a reload, use Check last save or My save receipts. Look for your save time and number. A save receipt confirms the report only. Check Manage my absences for the current entry before you submit again.',
         'Open Manage my absences. Use Edit to correct an entry or Delete to cancel it. Tell the duty team if cover has already been arranged.'
       ], ['If you have permission to submit for someone else, check their school email before saving.']),
@@ -247,7 +250,7 @@ const roster = {
       ], ['If Deploy changes during review, reload Roster and check the teacher links again before importing or reusing a timetable.', 'Select at least one available weekday before saving.', 'For four rows, keep the same first four fields and omit Time. Period numbers drive scheduling.', 'For ranges longer than two weeks, split imports above 36,000 lessons into shorter ranges.']),
     chapter('reuse-timetable', 'Reuse a timetable or copy one day', duty, 'Roster › Baseline Timetable',
       'Use the original import to extend a timetable. Copy a working day if you need its edited lessons.', [
-        'As Admin, open Saved timetables. Find the original by name, dates and teacher count. Choose View timetable to inspect the week. Excel downloads the original lessons. Later changes to the working day stay separate.',
+        'As Admin, open Saved timetables. Find the original by name, dates and teacher count. Choose View timetable to inspect the week. Excel downloads the original import. Check the Saved timetable, Lessons and Teachers sheets. Later changes to the working day stay separate.',
         'Change the name, From or To and select Save dates/name. Use up to 160 characters for the name. Changing these dates leaves the original lessons and existing working days unchanged.',
         'Choose Prune to hide an entry. Select Show pruned timetables to find it again. You can still download it. Choose Restore before reusing it.',
         'For today, choose Activate today. Check the timetable week and the source day. If today is already in use, Roster will keep the existing day. Otherwise, tick the review box and choose Add timetable days.',
@@ -319,7 +322,7 @@ const roster = {
       'A teacher can inspect lessons released with the visible timetable. Duty officers can also check the working day.', [
         'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match.',
         'In a teacher’s weekly grid, read Monday to Friday down the left. Read the times above the period numbers. Check the subject, class, venue and group in each lesson. Only dates you can access appear with lesson details.',
-        'For an imported timetable, an administrator can also use Saved timetables › View timetable or Preview lessons during upload. Choose Odd or Even if the timetable alternates.',
+        'For an imported timetable, an administrator can also use Saved timetables › View timetable or Preview lessons during upload. Select Teacher and Week beginning. For an alternating timetable, check the odd or even label beside the date.',
         'Choose the fields and periods to display. Check the room and any shared teaching group.',
         'Use Save PDF / Print or the Excel option. Check the date in the output before circulating it.'
       ], ['If the date has no visible timetable, ask the duty team whether a release is available.']),

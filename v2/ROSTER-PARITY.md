@@ -18,7 +18,7 @@ The project lead checked the live V0.9.9y home screen on 30 December. It showed 
 
 | V0.9 workflow | V1 evidence | V2 baseline and follow up |
 | --- | --- | --- |
-| Report Absence, Manage my absences, Manage school wide absences | saveAbsence, saveInstructions, deleteAbsences, absence clash review and receipt recovery | Calendar entries use an email and time window. Timetable absences use staff IDs and periods. SRC 108 adds period selection and atomic ranges to the first path. Verify which reports need relief before linking the two. |
+| Report Absence, Manage my absences, Manage school-wide absences | saveAbsence, saveInstructions, deleteAbsences, absence clash review and receipt recovery | Calendar entries use an email and time window. Timetable absences use staff IDs and periods. SRC 108 adds period selection and atomic ranges to the first path. Verify which reports need relief before linking the two. |
 | Manage Absence Type | saveTypes and type settings | No equivalent editor found in the V2 home. Review reason rules and reporting deadlines before enabling any automatic conversion. |
 | Assign Relief | assign, combine, undo, returnAutomatic, setNoRelief, optimise | Planner supports manual assign and clear. Auto relief and Fill gaps are distinct. Verify combined lessons, deliberate no cover decisions, releasing protected choices and conflict review separately. |
 | Learn about Auto Allocation | calculations, allocationLearning and allocation snapshots | Relief calculations are available. The baseline Allocation log requires duty access. Private run text and published school reports are separate. SRC 109 calls for a staff explanation and shared audit. |
@@ -51,7 +51,9 @@ The project lead checked the live V0.9.9y home screen on 30 December. It showed 
 
 ## Changes in this review
 
-Report Absence uses P0 through P16 with school times, Select All and Clear periods. Nonconsecutive periods remain separate. Entries with older clock times remain editable. Confirm relief separately.
+Report Absence uses P0 through P16 with school times. Nonconsecutive periods remain separate. Entries with older clock times remain editable. Confirm relief separately.
+
+SRC 259 and 260 are in development and await verification. Compare the earlier form with teacher search, dates, relief choice, reason, period cards and review. A run of matching consecutive lessons shares one note. A gap, a different lesson or a different day starts a new run. Keep the general note separate. Own arrangements selects one available colleague per chosen period. Review, name filtering, availability refresh and Keep arrangements must leave the choices local until submission.
 
 All staff can open Allocation log for visible publications. Each entry shows the saved selection evidence and any recorded manual changes. The server stamps the officer, revision and time. A missing reason is identified. Older reports cannot reconstruct missing evidence.
 
