@@ -21,18 +21,23 @@ const modules = [
   ]},
 ];
 
-async function open(page, suffix='', book=modules) {
+async function open(page, suffix='', book=modules, installed=['test.png']) {
+  const images = [];
   const external = [];
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*', async route=>{
     const {origin,pathname} = new URL(route.request().url());
     if (origin !== 'https://manual.test') { external.push(origin); return route.abort(); }
-    if (pathname === '/v2/api/session') return route.fulfill({json:{enabled:true,email:'example@gsps.edu.sg'}});
+    if (pathname === '/v2/api/session') {
+      errors.push('The public guide must not request a school session.');
+      return route.abort();
+    }
     const name=pathname.slice('/v2/manual/'.length)||'index.html';
-    if (name === 'image-set.js') return route.fulfill({contentType:'text/javascript',body:'export const installed=["test.png"]'});
+    if (name === 'image-set.js' || name.startsWith('images/')) images.push(name);
+    if (name === 'image-set.js') return route.fulfill({contentType:'text/javascript',body:'export const installed='+JSON.stringify(installed)});
     if (name === 'chapters.js') return route.fulfill({contentType:'text/javascript',body:'export const modules='+JSON.stringify(book)});
-    if (name === 'images/test.png') return route.fulfill({contentType:'image/png',
+    if (installed.some(file=>name==='images/'+file)) return route.fulfill({contentType:'image/png',
       body:await readFile(new URL('../public/roster-logo.png',import.meta.url))});
     if (!['index.html','guide.js','guide.css'].includes(name)) {
       errors.push('Unexpected resource '+name);
@@ -43,7 +48,7 @@ async function open(page, suffix='', book=modules) {
   });
   await page.goto('https://manual.test/v2/manual/'+suffix);
   await expect(page.locator('main h1')).toBeVisible();
-  return {errors,external};
+  return {errors,external,images};
 }
 
 test('Manual links, nested contents and browser history are keyboard accessible',async({page})=>{
@@ -177,7 +182,7 @@ test('Published contents have unique permalinks, valid annotations and readable 
   }
   check(book);
   for (const key of related) expect(routes.has(key)).toBe(true);
-  // The repository carries descriptions and paths. Actual school pictures are private.
+  // The repository carries descriptions and paths. Use local stand ins for the release images.
   const {errors,external}=await open(page,'',book);
   await expect(page.locator('main .directory a')).toHaveCount(book.length);
   for (const mod of book) {
@@ -256,4 +261,61 @@ test('Local Worker serves the workspace and online guide including the installed
   await expect(page.locator('main h1')).toHaveText('Schedule the duty team');
   await expect(page.locator('main')).toContainText('10 weekdays before closures');
   expect(failures).toEqual([]);
+});
+
+test('Anonymous readers can search every chapter and load all 34 public screenshots without a session', async ({page}) => {
+  const {modules:book} = await import('../public/manual/chapters.js');
+  const installed = book.flatMap(mod => mod.chapters.flatMap(chapter =>
+    chapter.images.map(image => image.src.split('/').pop())));
+  expect(new Set(installed).size).toBe(34);
+  const {errors,external,images} = await open(page,'#deploy/ip',book,installed);
+  await expect(page.locator('main h1')).toHaveText('Assign teachers to classes and teaching groups');
+  await page.getByRole('searchbox').fill('SIUE');
+  await page.locator('main .directory a[href="#roster/relief-budget"]').click();
+  await expect(page.locator('main')).toContainText('Calculation formulas');
+  for (const mod of book) {
+    for (const chapter of mod.chapters) {
+      const key = mod.id+'/'+chapter.id;
+      await page.evaluate(hash => new Promise(resolve => {
+        if (location.hash === '#'+hash) return resolve();
+        window.addEventListener('hashchange',()=>resolve(),{once:true});
+        location.hash = hash;
+      }), key);
+      await expect(page.locator('main h1')).toHaveText(chapter.title);
+      const pictures = page.locator('main img');
+      await expect(pictures).toHaveCount(chapter.images.length);
+      await pictures.evaluateAll(nodes=>Promise.all(nodes.map(img=>{
+        img.loading='eager';
+        return img.decode();
+      })));
+    }
+  }
+  expect(new Set(images)).toEqual(new Set(['image-set.js', ...installed.map(name=>'images/'+name)]));
+  expect(external).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('The public viewer skips files outside the installed image list',async({page})=>{
+  const {images,errors,external}=await open(page,'#deploy/ip',modules,[]);
+  await expect(page.locator('main h1')).toHaveText('Assign teachers');
+  await expect(page.locator('main img')).toHaveCount(0);
+  expect(images).toEqual(['image-set.js']);
+  expect(external).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Public screenshots stay readable after a school sign out or browser history restoration',async({page})=>{
+  const {images,errors,external}=await open(page,'#deploy/ip');
+  await page.getByRole('button',{name:/Enlarge screenshot/}).click();
+  const photo=page.getByRole('dialog').locator('img');
+  await photo.evaluate(img=>img.decode());
+  await page.evaluate(()=>{
+    window.dispatchEvent(new StorageEvent('storage',{key:'gsis-school-v2-session',newValue:'logout:test'}));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+  });
+  await expect(photo).toBeVisible();
+  await expect(page).toHaveURL(/#deploy\/ip$/);
+  expect(images).toContain('images/test.png');
+  expect(errors).toEqual([]);
+  expect(external).toEqual([]);
 });

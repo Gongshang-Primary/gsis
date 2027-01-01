@@ -358,15 +358,6 @@ function initialise(modules) {
   render(false);
 }
 
-// Session validation also runs on the Worker for each manual asset.
-async function checkSession() {
-  try {
-    const r=await fetch('/v2/api/session',{cache:'no-store'});
-    if (!r.ok) return;
-    const current=await r.json();
-    if (current.enabled && !current.email) location.reload();
-  } catch { /* A connection failure is not a sign out. */ }
-}
 async function start() {
   if (packed) {
     if (!offline) throw Error('Private copy requires a local file.');
@@ -375,15 +366,9 @@ async function start() {
     packed.remove();
     return initialise(book.modules);
   }
-  window.addEventListener('storage',event=>{
-    if (event.key==='gsis-school-v2-session' && event.newValue?.startsWith('logout:')) {
-      document.body.replaceChildren();
-      location.reload();
-    }
-  });
-  document.addEventListener('visibilitychange',()=>{if (!document.hidden) checkSession();});
-  window.addEventListener('pageshow',event=>{if (event.persisted) checkSession();});
-  const [{modules},{installed}]=await Promise.all([import('./chapters.js'),import('./image-set.js')]);
+  const [{modules},{installed}]=await Promise.all([
+    import('./chapters.js'),import('./image-set.js').catch(()=>({installed:[]}))
+  ]);
   available=new Set(installed);
   initialise(modules);
 }
@@ -394,6 +379,6 @@ start().catch(()=>{
   else {
     const home=el('a','GSiS home');
     home.href='/';
-    main.append(el('p','Reload the manual or sign in again from GSiS home.'),home);
+    main.append(el('p','Reload the manual or return to GSiS home.'),home);
   }
 });

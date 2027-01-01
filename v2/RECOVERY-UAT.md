@@ -531,3 +531,14 @@ The three revised instructions and eight related steps rendered at 320 and 1366 
 Local evidence. All 18 baseline and STAPLER checks passed, including rollback, retained history and unaffected dates in a series. All 64 simulated notice checks passed. They covered duplicate triggers, changed recipients and reasons, expired claims, reinstatement and unavailable WhatsApp configuration. No live provider checks or messages were involved. Production verification remains pending.
 
 All 32 synthetic Chromium cases passed, including deletion of a disabled test room with its cancelled history preserved. Confirm “Cancelled · Baseline timetable conflict” and “Cancelled · Suspended timetable conflict” in My bookings, All bookings, Room dashboard with history included and the booking holder link. A special room must have a current owner and be open before approval. The production UAT18 record was untouched by these checks.
+
+## Public manual and school screenshots
+
+[SRC 250 and 251](MANUAL.md). The owner approved all 34 current screenshots for public access. The previous requirement to hide those screenshots on sign out is superseded.
+
+1. Open /v2/manual/ without signing in. Search by task and role, follow a chapter link, reload it and use Back. Repeat at phone width. Check that Admin instructions are readable and that protected module data still requires authorisation.
+2. Compare the public image list and all 34 pictures against the reviewed set. Verify that each approved picture opens directly without a session. Check enlargement, labels and navigation. After signing out, reload and verify that both the text and approved pictures remain available.
+3. Use isolated fixtures to check an unrelated image and a replacement file. Unreviewed pictures must stay out of public chapter views, image listings and direct responses. A text only development build must still support chapter search.
+4. Check that the Worker handles manual requests before static assets and returns no store headers. Keep the original school files, private offline copy and any identifiable captures outside Git.
+
+The owner confirmed landing page access. Earlier tests at `eeaa8d68` checked the previous image policy. Public picture access requires separate evidence from the current release.
