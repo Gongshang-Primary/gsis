@@ -1,3 +1,4 @@
+import { storageSummary } from './roster-storage-summary.mjs';
 import {checkBreaks} from './stapler-recess.mjs';
 import {preferences} from './wa-settings.mjs';
 import { buildBaselines } from '../public/roster-import.js';
@@ -96,6 +97,10 @@ function receiptSource(sql,kind) {
 export function schedulerArchive(sql,user,body,now=Date.now()) {
   administrator(user);
   const {month,before,kind='checks'}=body;
+  if (kind==='storage') {
+    if (month!==undefined || before!==undefined) throw new Problem('Storage covers all dates.');
+    return storageSummary(sql);
+  }
   const source=receiptSource(sql,kind);
   if (month!==undefined && (typeof month!=='string' || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)))
     throw new Problem('Choose an archive month.');

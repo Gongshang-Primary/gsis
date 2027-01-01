@@ -368,3 +368,8 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Check a date with teachers but no lessons. Choose Start blank and cancel. No plan or lease may exist. Repeat and accept. Both original grids and Card Pit should open. Confirm the suspension list still includes eligible teachers.
 2. Copy a confirmed day and create a named standalone plan. Check After starting in both reviews. Open STAPLER should be the default. Choose Stay in plan management to check staff and timing before opening the editor. Confirm neither route changes the working timetable or releases staff duties.
 3. In a synthetic school with P16 at 23:50, [check both grids](tests/roster-stapler.spec.js) in upload preview and the saved plan. The day ends at 24:00 as in My Relief Duties. Check that an invalid school day ending before 07:30 cannot create a saved date or lock it. Valid standalone hours still work.
+
+## Roster storage review · 2 January 2027 SGT
+
+1. Use [read only SQLite fixtures](tests/roster-storage-breakdown.test.mjs) with multiple parts per revision, upload and publication. Check bytes, empty tables and an earlier installation. Only an administrator may receive totals. The response must omit stored contents and identifiers.
+2. In [System Health](tests/roster-ui.spec.js) at 360 pixels open Storage and monthly checks. Select Storage breakdown, then switch back to scheduled checks. Verify the table clears on every switch, a mismatched total and a change of access. Retry a valid result. No write, deletion or change of retention is expected.

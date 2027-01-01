@@ -39,6 +39,8 @@ async function open(page, role, suffix, selected = date) {
       ctx.rosterHealth=async()=>({slots:[],revision:7,records:4,receipts:3,bytes:5000,checked:1});
       ctx.schedulerArchive=async(month,before,kind)=>{
         if (window.denied) throw Error('Access changed.');
+        if (kind==='storage') return {kind,records:3,bytes:window.mismatch?1:2700,rows:[
+          {key:'stapler',records:2,bytes:1700},{key:'imports',records:1,bytes:1000}]};
         if (!month) return {kind,months:[{month:'2026-10',total:kind==='checks'?2:1}]};
         const slot=Date.parse('2026-10-01T05:45:00+08:00');
         if (window.wrongMonth) return {kind,month:'2026-11',rows:[{slot,revision:101,outcome:'wrong record'}]};
@@ -529,5 +531,37 @@ test('Assign Relief reviews earlier shared decisions with placeholder venues bef
   expect(save.days['2099-01-05'].assignments).toEqual([]);
   expect(save.days['2099-01-05'].absences).toHaveLength(2);
   expect(save.overrideClear.demandId).toBe('a_2:shared');
+  expect(errors).toEqual([]);
+});
+
+test('Storage breakdown separates retained plans and uploads and clears stale totals on a phone',async({page})=>{
+  await page.setViewportSize({width:360,height:760});
+  const errors=await open(page,'admin','#systemHealth');
+  await page.getByRole('button',{name:'Storage and monthly checks'}).click();
+  const dialog=page.getByRole('dialog');
+  const kind=dialog.getByLabel('Record type');
+  await expect(kind.locator('option[value=storage]')).toHaveCount(1);
+  await kind.selectOption('storage');
+  const table=dialog.getByRole('table',{name:'Stored Roster data'});
+  await expect(table.getByRole('row',{name:/STAPLER revisions/})).toContainText('1,700');
+  await expect(table.getByRole('row',{name:/Baseline imports/})).toContainText('1,000');
+  await expect(table.getByRole('row',{name:/Total/})).toContainText('2,700');
+  await expect(dialog.getByText(/older than 30 days/)).toBeHidden();
+  expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  await kind.selectOption('checks');
+  await expect(table).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'2026-10 · 2'})).toBeVisible();
+  await page.evaluate(()=>{window.mismatch=true;});
+  await kind.selectOption('storage');
+  await expect(dialog.getByRole('alert')).toContainText('could not be verified');
+  await expect(table).toHaveCount(0);
+  await page.evaluate(()=>{window.mismatch=false;});
+  await dialog.getByRole('button',{name:'Retry'}).click();
+  await expect(table).toBeVisible();
+  await page.evaluate(()=>{window.denied=true;});
+  await kind.selectOption('mail');
+  await expect(dialog.getByRole('alert')).toHaveText('Access changed.');
+  await expect(table).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

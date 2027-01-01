@@ -1,4 +1,9 @@
 # GSiS V2 task register
+
+## Roster storage review · 2 January 2027 SGT
+
+Model: Codex. System Health now distinguishes the existing working record summary from an [administrator review](public/roster-health.js) of listed content across all dates. [SQLite](server/roster-storage-summary.mjs) counts a saved STAPLER revision or upload once even when split across rows. No change to retention, receipts, permissions or the scheduled check.
+
 ## Room settings import · 2 January 2027 SGT
 
 Model: Codex. Deploy can reuse a closed venue unit. A new import used to change the shared room to its replacement even if only a note changed. [Import](public/suite-venues.js) now identifies exported rooms by ID and preserves each unchanged link. Require a manager to resolve ambiguous changes in Edit venue. A missing column blocks the import. A deliberately empty Shared space cell still clears a link. No automatic repair of existing school data.
