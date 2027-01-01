@@ -1,5 +1,14 @@
 # GSiS V2 task register
 
+## Roster baseline import · 1 January 2027 SGT
+
+| Source | Request | Acceptance |
+| --- | --- | --- |
+| [241](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.wp60ursvt5e8) | Accept missing Subject, Class or TG, and Venue values without asking for replacements. | Preserve the teacher, period and supplied fields. Completely empty periods remain free. Keep the 120 character limit and control character checks. |
+| [242](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.o4zrocq756wf) | Make Preview lessons optional. | Save the current valid selection directly without a review checkbox. Keep date, teacher link and clash checks. |
+
+See [import checks](RECOVERY-UAT.md#optional-lesson-fields-and-preview). The existing Roster remains official.
+
 ## School handover · 1 January 2027 at 07:00 SGT
 
 1. [Live checks](RECOVERY-DOCS.md#production-and-acceptance). Dot 361A confirmed that the holiday was inactive. No pending returns or approvals were available. After the session expired, Dot 362A checked five public or signed out home links only.

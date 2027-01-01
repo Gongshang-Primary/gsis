@@ -383,20 +383,20 @@ function resolveSlots(host, clashes, complete) {
   update();
 }
 
-function missingLabels(host, {rows, date, week}, names, changed, corrections) {
-  const invalid = (value, key) => (!value && key !== 'venue') || value.length > 120 || /[\x00-\x1F]/.test(value);
+function checkLabels(host, {rows, date, week}, names, changed, corrections) {
+  const invalid = (value) => value.length > 120 || /[\x00-\x1F]/.test(value);
   const keys = ['subject','className','venue'];
-  const fixes = rows.filter(row => keys.some(k => invalid(row[k], k)));
+  const fixes = rows.filter(row => keys.some(k => invalid(row[k])));
   if (!fixes.length) return;
-  host.append(el('h3', date + ' · Check incomplete or long labels'),
-    el('p', 'Enter the missing subject or class. Use up to 120 characters per field.'));
+  host.append(el('h3', date + ' · Check long or invalid labels'),
+    el('p', 'Blank fields are allowed. Use up to 120 characters without control characters.'));
   const body = table(host, ['Teacher', 'Periods', 'Subject', 'Class / TG', 'Venue']);
   for (const row of fixes) {
     const line = body.insertRow();
     line.append(el('td', names[row.source]), el('td', row.periods));
     for (const k of keys) {
       const cell = line.insertCell();
-      if (!invalid(row[k], k)) {
+      if (!invalid(row[k])) {
         cell.textContent = row[k];
         continue;
       }
@@ -447,7 +447,7 @@ function previewLessons(host, dates, selection, names) {
   return header;
 }
 
-// The workbook stays in the browser. One confirmation sends one reviewed command.
+// The workbook stays in the browser. Save rebuilds the command from the current form.
 export function importRoster(ctx, date, render) {
   if (ctx.user.role !== 'admin' || ctx.offline) return;
   const dialog = modal('Import aSc timetable', true);
@@ -514,9 +514,8 @@ export function importRoster(ctx, date, render) {
   status.setAttribute('role', 'status');
   const clashes = el('div'), form = el('div'), preview = el('div');
   dialog.add(status, clashes, form, preview);
-  let ticket = 0, reviewed, confirmed;
+  let ticket = 0, selectedStaff;
   function clear() {
-    reviewed = confirmed = null;
     preview.replaceChildren();
     dialog.error.textContent = '';
   }
@@ -526,7 +525,7 @@ export function importRoster(ctx, date, render) {
     const labels = el('div');
     if (modelForDates && week.value) {
       day.rows = baselineRows(modelForDates,day.date,day.week);
-      missingLabels(labels, day, namesForDates, clear, corrections);
+      checkLabels(labels, day, namesForDates, clear, corrections);
       labels.hidden = day.skip;
       fixes.append(labels);
     }
@@ -671,7 +670,7 @@ export function importRoster(ctx, date, render) {
     links.open = true;
     links.append(el('summary', 'Link teachers · ' + (ctx.quotaInputs.planName || 'Published Deploy')));
     form.append(links, fixes);
-    const selected = linkStaff(links, names, staff, clear);
+    selectedStaff = linkStaff(links, names, staff, clear);
     modelForDates = model;
     namesForDates = names;
     chooseWeek();
@@ -681,49 +680,46 @@ export function importRoster(ctx, date, render) {
       validity.scrollIntoView({block:'start'});
     }));
     form.append(summary, button('Preview lessons', () => {
-      if (!selection) chooseWeek();
-      if (!selection) {
-        validity.scrollIntoView({block:'start'});
-        return;
-      }
-      if (!selection.some(day=>!day.skip)) {
-        dialog.error.textContent = 'Choose at least one weekday under Timetable validity.';
-        include.querySelector('input')?.focus();
-        validity.scrollIntoView({block:'start'});
-        return;
-      }
-      if (!week.value) {
-        dialog.error.textContent = 'Choose the timetable week.';
-        week.focus();
-        week.setAttribute('aria-invalid','true');
-        return;
-      }
       clear();
       try {
-        const command = baselineRangeCommand(selection,selected());
-        const dates = buildBaselines(command,staff,ctx.data);
+        const {command, dates} = prepareImport();
         const header = previewLessons(preview,dates,selection.filter(day => !day.skip),names);
         if (command.skipped) preview.append(el('p','Skipped · ' + command.skipped.join(', ')));
-        const check = el('label', null, 'check');
-        confirmed = el('input');
-        confirmed.type = 'checkbox';
-        const when = command.through ? command.date + ' through ' + command.through : days[weekday(command.date)] + ' · ' + command.date;
-        const checked = command.skipped ? 'dates, skips' : 'dates';
-        check.append(confirmed, 'I checked the ' + checked + ', teacher links and lessons for ' + when + '.');
-        preview.append(el('p', 'Set availability and weekly R before allocating relief. This import does not publish.', 'hint'), check);
-        reviewed = command;
         links.open = dates.length > 1;
         header.scrollIntoView({ block:'nearest' });
       } catch (error) {
         dialog.error.textContent = error.message;
       }
-    }));
+    }), el('p', 'Preview is optional. Set availability and weekly R before allocating relief. This import does not publish.', 'hint'));
+  }
+  function prepareImport() {
+    requireThat(modelForDates && selectedStaff, 'Choose a Teachers Summary file and resolve any lesson clashes.');
+    if (!selection) chooseWeek();
+    if (!selection) {
+      validity.scrollIntoView({block:'start'});
+      throw Error(dialog.error.textContent || 'Check the timetable dates.');
+    }
+    if (!selection.some(day=>!day.skip)) {
+      dialog.error.textContent = 'Choose at least one weekday under Timetable validity.';
+      include.querySelector('input')?.focus();
+      validity.scrollIntoView({block:'start'});
+      throw Error(dialog.error.textContent || 'Check the timetable dates.');
+    }
+    if (!week.value) {
+      dialog.error.textContent = 'Choose the timetable week.';
+      week.focus();
+      week.setAttribute('aria-invalid','true');
+      throw Error(dialog.error.textContent || 'Check the timetable dates.');
+    }
+    const command = baselineRangeCommand(selection, selectedStaff());
+    return {command, dates:buildBaselines(command,staff,ctx.data)};
+
   }
   source.onchange = async () => {
     const token = ++ticket, file = source.files[0];
     corrections.clear();
     clear();
-    modelForDates = null;
+    modelForDates = selectedStaff = null;
     week.replaceChildren();
     overrides.clear();
     chooseWeek();
@@ -744,7 +740,7 @@ export function importRoster(ctx, date, render) {
         try {
           review(resolveTimetable(parsed, choices, converter, validator));
         } catch (error) {
-          modelForDates = null;
+          modelForDates = selectedStaff = null;
           form.replaceChildren();
           week.replaceChildren();
           overrides.clear();
@@ -759,12 +755,10 @@ export function importRoster(ctx, date, render) {
     }
   };
   dialog.submit('Save timetable', async () => {
-    requireThat(reviewed && confirmed.checked, 'Preview the timetable and confirm the links and date.');
-    for (const day of reviewed.days || [reviewed]) checkImportDate(ctx.data,day.date);
     requireThat(ctx.revision === revision, 'Roster changed. Refresh and review the timetable again.');
     requireThat((ctx.quotaInputs?.revision ?? null) === deployRevision,
       'Deploy changed. Reload the timetable and check the staff links.');
-    const command = reviewed;
+    const {command} = prepareImport();
     await ctx.save({ importBaseline:command, deployRevision });
     render(command.days?.[0]?.date || command.date);
   });

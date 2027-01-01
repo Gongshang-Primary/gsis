@@ -93,13 +93,13 @@ export function snapshot(day, runId = 'preview') {
   const names = new Set();
   for (const l of lessons) {
     requireThat(
-      label(l.subject) &&
-        label(l.className) &&
-        (!l.venue || label(l.venue)) &&
+      (l.subject === '' || label(l.subject)) &&
+        (l.className === '' || label(l.className)) &&
+        (l.venue === undefined || l.venue === '' || label(l.venue)) &&
         Array.isArray(l.teachers) &&
         l.teachers.length &&
         l.teachers.every((id) => staffIds.has(id)),
-      'Check lesson subject, class and teachers.',
+      'Check lesson subject, class, venue and teachers.',
     );
     const level = Number(l.className.match(/[1-6]/)?.[0]) || 0;
     for (const period of periods(l.periods, false)) {
@@ -109,7 +109,7 @@ export function snapshot(day, runId = 'preview') {
         requireThat(!seen.has(key), 'Teacher already timetabled in period ' + period + '.');
         seen.add(key);
         occupied.get(id).push({ period, subject: l.subject });
-        levels.get(id).add(level);
+        if (l.className) levels.get(id).add(level);
       }
       timetable.push({
         id: l.id + '_' + period,
@@ -161,7 +161,7 @@ export function snapshot(day, runId = 'preview') {
         .get(p.id)
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
       available: periods(p.available),
-      subjects: occupied.get(p.id).map((o) => o.subject),
+      subjects: occupied.get(p.id).map((o) => o.subject).filter(Boolean),
       levels: [...levels.get(p.id)],
     };
     // A legacy UT row with a manually entered R still needs verified cap evidence.

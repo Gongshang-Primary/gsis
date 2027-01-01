@@ -2,6 +2,10 @@
 
 31 December 2026, Singapore. SRC 193 records the recovery and SRC 194 to 203 cover Tasks 01 to 10 in order. Use the [task register](TASKS.md) to check ownership and the [acceptance log](RECOVERY-UAT.md) for completed checks. [PR 341](https://github.com/Gongshang-Primary/gsis/pull/341) builds on [PR 340](https://github.com/Gongshang-Primary/gsis/pull/340).
 
+## Roster baseline import · 1 January 2027 SGT
+
+[Requirements for SRC 241 and 242](https://docs.google.com/document/d/1YPFYNMJEWszb3eqUpFNIAf0FIr6zb4-bx2WTGzVH8XE/edit#heading=h.p6ao71xmvr4m) extend SRC 206 and 221. [Acceptance criteria](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.nwjofa3cb8h) distinguish empty lesson fields from free periods. Live captures of the import controls and saved timetable remain pending.
+
 ## Production and acceptance
 
 [PR 364](https://github.com/Gongshang-Primary/gsis/pull/364) received 100% of traffic at 06:12:49 SGT on 1 January 2027. [All seven jobs passed](https://github.com/Gongshang-Primary/gsis/actions/runs/53044555743). See the [release and rollback record](https://docs.google.com/document/d/1DDimc_aneQSxV0GEtR3nVwc0Ef0U2cTPBcXNDVFLDhI/edit#heading=h.os05hah0uiwv). Venues now displays Timetable conflict. The [warning and permission checks](https://docs.google.com/document/d/1QOeyBGlvErxnDrM9PsfTYCAcH3jMjH-66r5hDXtK_wc/edit#heading=h.aghstn2e5isa) used isolated data. Authenticated production acceptance remains open.

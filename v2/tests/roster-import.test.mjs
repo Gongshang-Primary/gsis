@@ -110,7 +110,7 @@ test('Invalid and stale commands cannot add unknown staff, override fields or sc
     {week:''}, {date:'2099-01-10'}, {assignments:[]}, {staffIds:['teacher1','teacher1']},
     {staffIds:['teacher1','missing']}, {lessons:[]},
     {lessons:[lesson, {...lesson,id:'other'}]},
-    ...[{teachers:['unknown']}, {periods:'40'}, {periods:'1,3'}, {subject:''}, {className:''},
+    ...[{teachers:['unknown']}, {periods:'40'}, {periods:'1,3'}, {subject:undefined}, {className:null}, {subject:'x'.repeat(121)}, {className:'A\nB'},
       {venue:{}}, {suspended:true}, {staff:[{quota:100}]}].map(change => ({lessons:[{...lesson,...change}]})),
   ]) assert.throws(() => buildBaseline({...valid, ...edit}, deploy));
   assert.throws(() => buildBaseline(valid, [...deploy,deploy[0]]), /unique ID/);
@@ -119,9 +119,8 @@ test('Invalid and stale commands cannot add unknown staff, override fields or sc
   const missing = single();
   missing.single.blocks[0].cells[1] = ['PD','','',''];
   const rows = baselineRows(resolve(missing), date, 'single');
-  assert.throws(() => buildBaseline(baselineCommand(date,'single',staffIds,rows), deploy), /subject, class/);
-  rows.find(r => r.subject === 'PD').className = 'Staff';
   assert.doesNotThrow(() => buildBaseline(baselineCommand(date,'single',staffIds,rows), deploy));
+  assert.equal(rows.find(r => r.subject === 'PD').className, '');
 });
 
 test('Import refuses existing dates and history, including hidden publications', () => {
@@ -358,4 +357,32 @@ test('Server rejects invalid parity keys, mixed weekdays and week choices on a s
     assert.throws(()=>buildBaselines({...input,weekParity},deploy));
   const single=baselineRangeCommand(selection('single'),staffIds);
   assert.throws(()=>buildBaselines({...single,weekParity:{'2099-01-12':'odd'}},deploy));
+});
+
+
+test('Incomplete labels keep teacher occupation without inferring shared cover, continuity or specialisms', () => {
+  const input = command();
+  const row = (id, periods, teacher, subject, className, venue) =>
+    ({id, periods, teachers:[teacher], subject, className, venue});
+  input.lessons = [
+    row('first','1','teacher1','FORM','','Hall'),
+    row('second','2','teacher1','FORM','','Hall'),
+    row('present','1','teacher2','FORM','','Hall'),
+    row('unknown','3-4','teacher1','','4A',''),
+    row('roomOnly','5','teacher2','','','Lab'),
+    row('pd','6','teacher1','PD','',''),
+  ];
+  const day = buildBaseline(input, deploy);
+  assert.deepEqual(day.lessons, input.lessons);
+  day.absences = [{id:'away', staff:'teacher1', periods:'1-6'}];
+  const state = schedule(day);
+  assert.deepEqual(state.staff.map(p=>p.occupied.map(o=>o.period)), [[1,2,3,4,6],[1,5]]);
+  assert.deepEqual(state.staff[1].subjects,['FORM']);
+  assert.deepEqual(state.staff[1].levels,[]);
+  assert.deepEqual(state.demands.map(d=>d.lessonId),['first','second','unknown','unknown']);
+  assert.ok(state.demands.every(d=>!d.sourceBlock && !d.sharedKey));
+  day.absences.push({id:'alsoAway', staff:'teacher2', periods:'1,5'});
+  assert.deepEqual(schedule(day).demands.map(d=>d.lessonId),['first','present','second','unknown','unknown','roomOnly']);
+  day.policy.noReliefSubjects = ['*'];
+  assert.deepEqual(schedule(day).demands.map(d=>d.lessonId),['unknown','unknown','roomOnly']);
 });

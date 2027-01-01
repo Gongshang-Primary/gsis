@@ -129,7 +129,7 @@ for (const rows of [4,5]) {
       await expect(dialog.getByRole('cell',{name:subject,exact:true})).toBeVisible();
       await expect(dialog.getByRole('cell',{name:'5A · G2'})).toBeVisible();
       expect(saves).toEqual([]);
-      await dialog.getByRole('checkbox',{name:/I checked/}).check();
+      await expect(dialog.getByRole('checkbox')).toHaveCount(1); // The selected weekday only.
       await click('Save timetable');
       await expect(dialog).toHaveCount(0);
       expect(saves).toHaveLength(1);
@@ -149,7 +149,6 @@ for (const rows of [4,5]) {
     await dialog.getByLabel('Timetable week').selectOption('even');
     await click('Match identical names');
     await click('Preview lessons');
-    await dialog.getByRole('checkbox',{name:/I checked/}).check();
     await click('Save timetable');
     await expect(dialog).toHaveCount(0);
     expect(saves).toHaveLength(1);
@@ -160,23 +159,21 @@ for (const rows of [4,5]) {
   });
 }
 
-test('An unexpected fifth field blocks import and clears the previous confirmation', async ({page}) => {
+test('An unexpected fifth field blocks import and clears the previous preview', async ({page}) => {
   const {dialog,click,saves,errors,file} = await baseline(page);
   await file.setInputFiles(teachersSummary(4,false));
   await click('Match identical names');
   await click('Preview lessons');
-  const check = dialog.getByRole('checkbox',{name:/I checked/});
-  await check.check();
   await file.setInputFiles(teachersSummary(5,false,'Extra group'));
   await expect(dialog.getByRole('alert')).toContainText(/ambiguous lesson rows/i);
-  await expect(check).toHaveCount(0);
+  await expect(dialog.getByRole('columnheader',{name:'Deploy teacher',exact:true})).toHaveCount(0);
   await click('Save timetable');
-  await expect(dialog.getByRole('alert')).toContainText('Preview the timetable');
+  await expect(dialog.getByRole('alert')).toContainText('Choose a Teachers Summary file');
   expect(saves).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-test('aSc HTML export requires clash selection, explicit identity and dated confirmation before one save', async ({page}) => {
+test('aSc direct Save requires resolved clashes and explicit teacher links', async ({page}) => {
   const {dialog, click, saves, errors, file} = await baseline(page);
   await file.setInputFiles({name:'summary.xls', mimeType:'application/vnd.ms-excel', buffer:html});
   await expect(dialog.getByText('1 choice left')).toBeVisible();
@@ -184,17 +181,12 @@ test('aSc HTML export requires clash selection, explicit identity and dated conf
   expect(saves).toEqual([]);
   await dialog.getByLabel(/Keep lesson for One/).selectOption('1');
   await click('Match identical names');
-  await click('Preview lessons');
+  await click('Save timetable');
   await expect(dialog.getByRole('alert')).toHaveText(/Link every source teacher/);
   await dialog.getByLabel('Link Old Name').click();
   await page.getByRole('combobox', {name:'Search staff'}).fill('wo');
   await page.locator('[data-staff-search]').getByRole('option', {name:'Two'}).click();
-  await click('Preview lessons');
-  const confirm = dialog.getByRole('checkbox', {name:/I checked.*2099-01-05/});
-  await expect(confirm).toBeVisible();
-  await click('Save timetable');
-  expect(saves).toEqual([]);
-  await confirm.check();
+  await expect(dialog.getByLabel('Link Old Name')).toHaveValue('id2');
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(1);
@@ -212,20 +204,14 @@ test('aSc Excel odd/even import invalidates the preview if the week changes', as
   const {dialog, click, saves, errors, file} = await baseline(page);
   await file.setInputFiles({name:'summary.xlsx', mimeType:'application/octet-stream', buffer:await workbook()});
   await click('Match identical names');
-  await click('Preview lessons');
+  await click('Save timetable');
   await expect(dialog.getByRole('alert')).toHaveText(/Choose the timetable week/);
   const week = dialog.getByLabel('Timetable week');
   await week.selectOption('odd');
   await click('Preview lessons');
   await expect(dialog.getByText('Music', {exact:true})).toBeVisible();
-  await dialog.getByRole('checkbox',{name:/I checked/}).check();
   await week.selectOption('even');
-  await expect(dialog.getByRole('checkbox',{name:/I checked/})).toHaveCount(0);
-  await click('Save timetable');
-  expect(saves).toEqual([]);
-  await click('Preview lessons');
-  await expect(dialog.getByText('Art', {exact:true})).toBeVisible();
-  await dialog.getByRole('checkbox',{name:/I checked/}).check();
+  await expect(dialog.getByText('Music', {exact:true})).toHaveCount(0);
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(1);
@@ -234,7 +220,7 @@ test('aSc Excel odd/even import invalidates the preview if the week changes', as
   expect(errors).toEqual([]);
 });
 
-test('aSc range can skip a used start and a whole week. Changing a closure requires a new preview', async ({page}) => {
+test('aSc range can skip a used start and a whole week. Save validates the current selection', async ({page}) => {
   const {dialog,click,saves,errors,file} = await baseline(page);
   const book = {name:'summary.xlsx',mimeType:'application/octet-stream',buffer:await workbook()};
   const load = async () => {
@@ -242,10 +228,7 @@ test('aSc range can skip a used start and a whole week. Changing a closure requi
     await click('Match identical names');
     await dialog.getByLabel('Timetable week').selectOption('odd');
   };
-  const confirm = dialog.getByRole('checkbox',{name:/I checked/});
   await load();
-  await click('Preview lessons');
-  await confirm.check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   await click('Import aSc');
@@ -254,23 +237,18 @@ test('aSc range can skip a used start and a whole week. Changing a closure requi
   const included = dialog.getByRole('group',{name:'Weekdays to import'}).getByRole('checkbox');
   await expect(included).toHaveCount(6);
   for (const box of await included.all()) await expect(box).toBeChecked();
-  await click('Preview lessons');
+  await click('Save timetable');
   await expect(dialog.getByRole('alert')).toHaveText(/unused date/);
   const skipped = ['05','06','07','08','09'].map(n=>'2099-01-'+n);
   for (const d of skipped) await dialog.getByRole('checkbox',{name:new RegExp('Include .*'+d)}).uncheck();
   await click('Preview lessons');
   await expect(dialog.getByText('Art',{exact:true})).toBeVisible();
   await expect(dialog.getByText('Skipped · '+skipped.join(', '))).toBeVisible();
-  await confirm.check();
   await included.last().uncheck();
-  await expect(confirm).toHaveCount(0);
-  await click('Preview lessons');
+  await expect(dialog.getByText('Art',{exact:true})).toHaveCount(0);
+  await click('Save timetable');
   await expect(dialog.getByRole('alert')).toHaveText(/at least one weekday/);
   await included.last().check();
-  await click('Save timetable');
-  expect(saves).toHaveLength(1);
-  await click('Preview lessons');
-  await confirm.check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(2);
@@ -353,15 +331,15 @@ test('Editable validity includes holidays, skips weekends and checks exact names
   await expect(dialog.getByRole('alert')).toContainText('Choose at least one weekday');
   await click('Select all');
   await click('Preview lessons');
-  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
-  await confirm.check();
+  await finish.fill('2027-01-03');
+  await click('Save timetable');
+  await expect(dialog.getByRole('alert')).toContainText('Monday to Friday');
+  expect(saves).toEqual([]);
   await finish.fill('2027-01-04');
-  await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole('columnheader',{name:'Deploy teacher',exact:true})).toHaveCount(0);
   await expect(group.getByRole('checkbox')).toHaveCount(3);
   await expect(group).toContainText('4 Jan 2027 · odd');
   await group.getByRole('checkbox').first().uncheck();
-  await click('Preview lessons');
-  await confirm.check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves).toHaveLength(1);
@@ -381,8 +359,6 @@ test('A full term fits a phone and saves all sixty selected weekdays',async ({pa
     await page.setViewportSize({width,height:800});
     expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   }
-  await click('Preview lessons');
-  await dialog.getByRole('checkbox',{name:/I checked/}).check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.days).toHaveLength(60);
@@ -414,15 +390,13 @@ test('Revisiting a clash retains manual staff choices and invalidates the old le
   await link.focus();
   await link.selectOption('id2');
   await click('Preview lessons');
-  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
-  await confirm.check();
   await clash.selectOption('0');
-  await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole('cell',{name:'Music',exact:true})).toHaveCount(0);
   await expect(link).toHaveValue('id2');
   await expect(dialog.getByText('Names differ. Check this link.')).toBeVisible();
   await click('Preview lessons');
   await expect(dialog.getByRole('cell',{name:'Art',exact:true})).toBeVisible();
-  await expect(confirm).not.toBeChecked();
+  await expect(dialog.getByRole('checkbox',{name:/I checked/})).toHaveCount(0);
   await file.setInputFiles(upload);
   await expect(dialog.getByText('1 choice left')).toBeVisible();
   await clash.selectOption('1');
@@ -439,14 +413,12 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   const week=dialog.getByLabel('Timetable week');
   const finish=dialog.getByLabel('Valid till');
   const correction=dialog.getByLabel('2099-01-05 One P0-1 className');
-  const confirm=dialog.getByRole('checkbox',{name:/I checked/});
   await file.setInputFiles(source);
   await week.selectOption('odd');
   await correction.fill('4A');
   await click('Preview lessons');
-  await confirm.check();
   await finish.fill('2099-01-06');
-  await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole('columnheader',{name:'Deploy teacher',exact:true})).toHaveCount(0);
   await expect(correction).toHaveValue('4A');
   await expect(dialog.getByLabel('2099-01-06 One P0-1 className')).toHaveValue(tooLong+' · G1');
   await finish.fill('2099-01-05');
@@ -462,9 +434,12 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   await expect(correction).toHaveValue(tooLong+' · G1');
   await correction.fill('4C');
   await finish.fill('2099-01-06');
-  await dialog.getByLabel('2099-01-06 One P0-1 className').fill('4D');
+  const next = dialog.getByLabel('2099-01-06 One P0-1 className');
+  await next.fill('4A');
   await click('Preview lessons');
-  await confirm.check();
+  await expect(dialog.getByText('4C',{exact:true})).toBeVisible();
+  await next.fill('4D');
+  await expect(dialog.getByText('4C',{exact:true})).toHaveCount(0);
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.days.map(day=>day.lessons[0].className)).toEqual(['4C','4D']);
@@ -508,17 +483,13 @@ test('Monday to Sunday rows retain individual holiday opt ins and week overrides
   await expect(friday).not.toBeChecked();
   await friday.check();
   await click('Preview lessons');
-  const confirmation=dialog.getByRole('checkbox',{name:/I checked/});
-  await confirmation.check();
   const second=table.getByLabel('Week beginning 2027-01-04');
   await expect(second).toHaveValue('even');
   await second.selectOption('odd');
-  await expect(confirmation).toHaveCount(0);
+  await expect(dialog.getByRole('columnheader',{name:'Deploy teacher',exact:true})).toHaveCount(0);
   await expect(friday).toBeChecked();
   await expect(tuesday).not.toBeChecked();
   await expect(table.getByLabel('Week beginning 2027-01-11')).toHaveValue('odd');
-  await click('Preview lessons');
-  await confirmation.check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.weekParity).toEqual({'2027-01-04':'odd'});
@@ -546,9 +517,64 @@ test('Explicit week choices stay with their Mondays when the first row changes',
   await expect(third).toHaveValue('even');
   await from.fill('2027-01-18');
   await click('Preview lessons');
-  await dialog.getByRole('checkbox',{name:/I checked/}).check();
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.days.map(d=>d.week)).toEqual(Array(5).fill('even'));
+  expect(errors).toEqual([]);
+});
+
+for (const preview of [false, true]) {
+  test('Blank lesson labels preserve occupied periods ' + (preview ? 'with optional preview' : 'on direct Save'), async ({page}) => {
+    const {dialog,click,saves,errors,file} = await baseline(page);
+    const source = teachersSummary(5,false);
+    source.buffer = Buffer.from(source.buffer.toString()
+      .replace('Mu=\r\nsic<br>4A<br>Hall<br>G1', '<br><br>Hall<br>')
+      .replace('Art<br>5A<br><br>G2', 'Art<br><br><br>'));
+    await file.setInputFiles(source);
+    await expect(dialog.getByText(/2 of 2 linked/)).toBeVisible();
+    if (preview) {
+      await click('Preview lessons');
+      const previewTable = dialog.getByRole('table').filter({
+        has:page.getByRole('columnheader',{name:'Deploy teacher',exact:true}),
+      });
+      await expect(previewTable.getByRole('cell',{name:'Hall',exact:true})).toBeVisible();
+      await expect(previewTable.getByRole('cell',{name:'Art',exact:true})).toBeVisible();
+      await expect(dialog.getByRole('checkbox')).toHaveCount(1); // The selected weekday only.
+      expect(saves).toEqual([]);
+    }
+    await click('Save timetable');
+    await expect(dialog).toHaveCount(0);
+    expect(saves).toHaveLength(1);
+    expect(saves[0].importBaseline.lessons).toEqual([
+      {id:expect.any(String),subject:'',className:'',venue:'Hall',periods:'0-1',teachers:['id1']},
+      {id:expect.any(String),subject:'Art',className:'',venue:'',periods:'16',teachers:['id2']},
+    ]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('Save uses current teacher links even if an earlier preview was valid', async ({page}) => {
+  const {dialog,click,saves,errors,file} = await baseline(page);
+  await file.setInputFiles(teachersSummary(4,false));
+  await click('Preview lessons');
+  await expect(dialog.getByRole('cell',{name:'Music',exact:true})).toBeVisible();
+  const links = dialog.locator('details').filter({hasText:'Link teachers ·'});
+  if (!await links.evaluate(node => node.open)) await links.locator('summary').click();
+  const one = dialog.getByLabel('Link One',{exact:true});
+  const two = dialog.getByLabel('Link Two',{exact:true});
+  await one.focus();
+  await one.selectOption('');
+  await expect(dialog.getByRole('cell',{name:'Music',exact:true})).toHaveCount(0);
+  await click('Save timetable');
+  await expect(dialog.getByRole('alert')).toHaveText(/Link every source teacher/);
+  expect(saves).toEqual([]);
+  await two.focus();
+  await two.selectOption('id1');
+  await one.selectOption('id2');
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toHaveLength(1);
+  expect(saves[0].importBaseline.staffIds).toEqual(['id2','id1']);
+  expect(saves[0].importBaseline.lessons.map(row=>row.teachers)).toEqual([['id2'],['id1']]);
   expect(errors).toEqual([]);
 });

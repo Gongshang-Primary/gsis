@@ -142,7 +142,7 @@ test('Validate before saving. No hidden fields, unknown teachers, clashes or sta
   const send=(action,lessons)=>f.call(officer,action,{...command(start),lessons});
   const row=start.lessons[0];
   for (const patch of [{periods:'40'},{teachers:['private_1']},{teachers:[...row.teachers,...row.teachers]},
-    {note:'private'},{suspended:'no'},{subject:''},{id:'not a valid ID'}])
+    {note:'private'},{suspended:'no'},{subject:null},{id:'not a valid ID'}])
     assert.throws(()=>send('save',[{...row,...patch}]),{status:400});
   assert.throws(()=>send('validate',[row,{...row,id:'l2',periods:'2'}]),/already timetabled/);
   const next=[{...row,suspended:true},{...row,id:'l2',subject:'Math',periods:'2'}];
@@ -451,4 +451,13 @@ test('Old versions can still be applied and restored. The next saved version omi
   assert.equal(restored.lessons[0].subject,'Art');
   const stored=JSON.parse(f.sql.exec('SELECT content FROM stapler_chunks WHERE day=? AND version=3',date)[0].content);
   assert.equal(Object.hasOwn(stored,'baseline'),false);
+});
+
+
+test('Shared STAPLER preserves incomplete timetable labels and their periods on save and reopen',t=>{
+  const f=fixture(t), start=f.acquire();
+  const lessons=[{...start.lessons[0],subject:'',className:'',venue:'Hall'},
+    {...start.lessons[0],id:'next',periods:'3',subject:'PD',className:'',venue:''}];
+  f.call(officer,'save',{...command(start),lessons});
+  assert.deepEqual(f.call(officer).lessons,lessons);
 });
