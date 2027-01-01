@@ -1,6 +1,7 @@
 // STAPLER 4.3 has two file layouts. Legacy files hold workbook cards for
 // several days. The V2 Classic build saves just the selected weekday.
-// Never decode, execute, upload or export an embedded workbook here.
+// Embedded files must pass the local workbook reader before this conversion.
+import { workbookReview } from './stapler-workbook.js';
 import { periods as parsePeriods } from './suite-roster-policy.js';
 import { classicRelief } from './roster-stapler-relief.js';
 import { nativePlan, restorePlan } from './roster-stapler-native.js';
@@ -35,7 +36,15 @@ export function restoreClassic(file,options) {
     'Check the Classic cards and saved plan lists.');
   check((file.suspensions?.length || 0)+(file.teacherSuspensions?.length || 0)<=5000,
     'V2 supports up to 5000 lesson cards and suspension markers.');
-  const count=single ? file.periodsPerDay : 17;
+  const workbook=single ? null : options.workbook;
+  if (!single) {
+    check(workbook?.sheet===sheet && workbook.day===day && ['single','odd','even'].includes(workbook.week) &&
+      workbook.names?.length,'Read the embedded workbook before importing this Classic plan.');
+    const expected=options.parity || options.week;
+    check(!['odd','even'].includes(expected) || workbook.week==='single' || expected===workbook.week,
+      'The workbook week does not match the Roster week for this date. Check the selected sheet in Classic.');
+  }
+  const count=single ? file.periodsPerDay : workbook.perDay;
   check(Number.isInteger(count) && count>=1 && count<=17 && Number.isInteger(file.periodMinutes) &&
     file.periodMinutes>0 && typeof file.startTime==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(file.startTime),
     'Check Classic period settings. Only P0 to P16 have Roster times.');
@@ -57,21 +66,21 @@ export function restoreClassic(file,options) {
   }
   if (!selected.length) {
     check(file.suspensions?.length || file.teacherSuspensions?.length,'No lesson cards match the selected sheet and day.');
-    warnings.push('This date has suspension markers only. Replacing the draft removes all current lessons.');
+    warnings.push('This date has suspension markers only. '+(single ?
+      'Replacing the draft removes all current lessons.' : 'Check which teachers to retain before replacing the draft.'));
   }
-  if (!single) warnings.push('Only '+sheet+' · '+day+' transfers. The embedded workbook is not read. Cards from other days or weeks: '+(file.tiles.length-selected.length)+'.');
-  const roster=single ? file.teachers : [...new Set(selected.map(t=>t.teacher))];
+  if (!single) warnings.push('Only '+sheet+' · '+day+' transfers. The workbook was checked on this device. Cards from other days or weeks: '+(file.tiles.length-selected.length)+'.');
+  const roster=single ? file.teachers : workbook.names;
   check(Array.isArray(roster) && roster.length<=500 && roster.every(text) && new Set(roster).size===roster.length,
     'Check the Classic teacher list. Use up to 500 distinct teacher names.');
   const names=new Set(roster);
-  if (!single) for (const mat of file.teacherSuspensions || []) {
-    check(text(mat?.teacher),'Check the suspended teacher name.');
-    names.add(mat.teacher);
-  }
+  check((file.addedTeachers?.length || 0)<=500,'Use up to 500 added teachers.');
   for (const name of file.addedTeachers || []) {
-    check(text(name),'Check the added teacher names.');
+    check(text(name) && name.length<=160,'Check the added teacher names.');
     names.add(name);
   }
+  check(names.size<=500,'Use up to 500 distinct teacher names.');
+  const rosterReview=single ? null : workbookReview(names,selected,options.staff);
   const teachers=[...names].map((name,i)=>({staffId:'classic:'+i,name,timetableName:name}));
   const teacherIds=new Map(teachers.map(t=>[t.name,t.staffId]));
   const classes=[], classIds=new Map(), unknown=new Set();
@@ -87,7 +96,7 @@ export function restoreClassic(file,options) {
   let groups=0, groupOnly=0;
   const valid=p=>Number.isInteger(p) && p>=0 && p<count;
   const tiles=selected.map(t=>{
-    check(teacherIds.has(t.teacher),'A Classic card refers to a missing teacher.');
+    check(teacherIds.has(t.teacher),'A Classic card refers to a missing teacher. Check the source roster and added teachers.');
     check(['teacher','class','pit'].includes(t.location) &&
       (t.location==='pit' ? t.assignedPeriod===null : valid(t.assignedPeriod)) &&
       (t.sourcePeriod===null || valid(t.sourcePeriod)), 'Check assigned and original Classic periods.');
@@ -137,7 +146,7 @@ export function restoreClassic(file,options) {
     warnings.push('Teachers on cards must already match this plan. Review custom classes before saving.');
   if (extra.length || unknown.size)
     warnings.push('Additional Classic fields will not transfer: '+[...extra,...unknown].slice(0,8).join(', ')+'.');
-  return {...result,warnings:[...warnings,...result.warnings],...(relief.length ? {relief,absent} : {})};
+  return {...result,warnings:[...warnings,...result.warnings],...(rosterReview ? {rosterReview,represented:rosterReview.represented} : {}),...(relief.length ? {relief,absent} : {})};
 }
 
 // Match the two Classic range editors. Teacher ranges may not overlap.

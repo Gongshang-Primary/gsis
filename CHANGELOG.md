@@ -1,3 +1,7 @@
+# V2 Roster and suite verification · 1 January 2027
+
+Model: Codex. [SRC 275 to 277](v2/TASKS.md) records the live V2 revision, evidence and rollback. [Roster acceptance](v2/ROSTER-ACCEPTANCE.md) covers dated STAPLER edits, linked relief, Classic files, absence checks, allocation and timetable comparisons. Calendar receipts, Venues notices and stock controls have separate synthetic checks. Legacy Roster remains official. No authority, route, configuration or school data change. Keep authenticated UAT and delivery confirmation separate from test receipts.
+
 # V2 recovery · 31 December 2026
 
 Model: Codex. [SRC 193 to 203](v2/TASKS.md) covers PAL, staff development totals, device types, period bookings, custody previews, STAPLER and displayed formulas. See [acceptance cases](v2/RECOVERY-UAT.md). Keep existing Roster authority and production routes. Restore the preceding Worker and matching assets together if required. Review explicit PAL grants separately.

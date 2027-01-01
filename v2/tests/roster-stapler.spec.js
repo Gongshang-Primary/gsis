@@ -598,6 +598,49 @@ test('A reloaded planner compares unsaved work in a fresh view and must acquire 
   } finally {model.db.close();}
 });
 
+test('Review combined cover, remove to the Pit, undo, save and reopen with the original period intact',async({page})=>{
+  const model=school();
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const lesson=plan.lessons[0], beta=plan.staff.find(p=>p.name==='Beta');
+    const saved=act('save',{version:0,token:plan.token,lessons:[
+      {...lesson,teachers:[beta.id],coverFor:lesson.teachers,coverRefs:[{period:0,displaced:'own'}]},
+      {...lesson,id:'own',teachers:[beta.id],pit:true,subject:'Art',className:'5B'},
+    ]});
+    act('release',{version:saved.version,token:plan.token});
+    const editor=await open(page,model,admin);
+    await editor.click('Start editing');
+    await editor.click('Review existing relief');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Original lesson · Alex · P0 · 4A · Math');
+    await expect(dialog).toContainText('Displaced lesson in Card Pit · Beta · P0 · 5B · Art');
+    await dialog.getByRole('combobox').selectOption('remove');
+    await expect(dialog.getByRole('status')).toContainText('Beta moves to Card Pit');
+    await expect(dialog.getByRole('status')).toContainText('Return Art to Beta at P0');
+    await editor.accept('Update draft');
+    const cell=name=>page.getByRole('cell',{name:name+' P0',exact:true});
+    await expect(cell('Alex')).toContainText('Math');
+    await expect(cell('Beta')).toContainText('Art');
+    await editor.click('Undo');
+    await expect(cell('Beta')).toContainText('For Alex');
+    await editor.click('Redo');
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft');
+    const {lessons}=act('read');
+    const parked=lessons.find(row=>row.pit);
+    expect(parked.teachers).toEqual([beta.id]);
+    expect(parked.coverRefs).toEqual([{period:0,original:lessons.find(r=>!r.pit && r.subject==='Math').id}]);
+    await editor.click('Review existing relief');
+    await expect(dialog).toContainText('Card Pit · 4A · Math');
+    await expect(dialog).toContainText('On timetable');
+    await editor.accept('Cancel');
+    expect(model.read().days[date].lessons[0].teachers).toEqual(['private_Alex']);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
 test('Reopen existing relief and restore the original without changing operational duties',async({page})=>{
   const model=school();
   try {

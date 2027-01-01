@@ -2,6 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fixture } from './lord-fixture.mjs';
 
+for (const flag of ['unverifiedReturn', 'unverifiedClosure']) {
+  test('A sibling tray cannot leave a cart awaiting ' + flag, async t => {
+    const f = await fixture({ live: 1, spare: 1 });
+    t.after(() => f.db.close());
+    const [loan] = f.existing;
+    const sibling = { ...f.carts[1], cart: loan.name, enabled: false };
+    f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?', JSON.stringify(sibling), sibling.id);
+    const move = { ...sibling, action: 'item', cart: 'Another cart', enabled: true };
+    const save = (data, actor=f.admin, revision=0) => f.save(revision,data,actor,'overlord');
+    const remove = {action:'deleteItem',id:sibling.id};
+    for (const status of ['Booked', 'Collected', 'Returned']) {
+      loan.items[0].out = status === 'Booked' ? 0 : 3;
+      f.put({ ...loan, status, [flag]: status === 'Returned' });
+      await assert.rejects(save(remove), /outstanding returns/);
+      for (const actor of [f.admin,'fixture-power@gsps.edu.sg']) {
+        await assert.rejects(save(move,actor), /outstanding returns/);
+        await assert.rejects(save({...move,cart:''},actor), /outstanding returns/);
+      }
+    }
+    const checked = await save({action:'resolveIssue',id:loan.id,reason:'Counted all devices',checked:true});
+    const moved = await save(move,'fixture-power@gsps.edu.sg',checked.revision);
+    assert.equal(moved.data.items.find(i => i.id === sibling.id).cart,move.cart);
+  });
+}
+
 test('Reconciling one return keeps the same stock locked for a second outstanding physical check', async (t) => {
   const f = await fixture({ live: 1, spare: 0 });
   t.after(() => f.db.close());

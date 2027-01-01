@@ -21,6 +21,42 @@ async function phone(t) {
   return page;
 }
 
+test('A complete phone receipt keeps the destination, year and counts visible until another review',async t=>{
+  const page = await phone(t);
+  for (const target of ['school','parent']) {
+    await page.goto('https://calendar.test/');
+    await page.evaluate(async target=>{
+      const {calendarControls}=await import('/suite-calendar-controls.js');
+      const event={summary:'Assembly',start:{date:'2027-02-01'},end:{date:'2027-02-02'}};
+      const ctx={user:{role:'power'},data:{calendars:{},years:{2027:{published:{events:[]}}}},status(){},
+        helperSync:async ({operation})=>operation==='preview'
+          ? {reviewId:'sample',rows:[{action:'Create',event}]} : {count:1,completed:1}};
+      const board={tools:document.querySelector('main'),render(){}};
+      board.tools.className='cal-tools';
+      document.body.className='calendar-app';
+      function draw(reviewTarget) {
+        board.tools.replaceChildren();
+        calendarControls({board,ctx,year:'2027',draw,reviewTarget});
+      }
+      window.review=()=>draw(target);
+      window.redraw=()=>draw();
+      window.review();
+    },target);
+    await page.getByLabel(/I verified/).check();
+    await page.getByRole('button',{name:'Sync selected changes'}).click();
+    await page.getByRole('dialog').waitFor({state:'detached'});
+    const receipt=page.locator('main [role=status]').filter({hasText:'1 of 1 changes confirmed'});
+    assert.equal(await receipt.count(),1);
+    assert.match(await receipt.innerText(),target==='school'?/School calendar 2027/:/Parent calendar 2027/);
+    assert.ok(await receipt.evaluate(r=>r.scrollWidth<=r.clientWidth && r.getBoundingClientRect().right<=innerWidth));
+    await page.evaluate(()=>window.redraw());
+    assert.equal(await receipt.count(),1);
+    await page.evaluate(()=>window.review());
+    assert.equal(await receipt.count(),0);
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('Google review waits for a receipt before reporting progress', async t => {
   const page = await phone(t);
   for (const target of ['school', 'parent']) {
@@ -78,6 +114,26 @@ test('Google review waits for a receipt before reporting progress', async t => {
     await page.getByRole('button',{name:'Close'}).click();
     await page.getByRole('dialog').waitFor({state:'detached'});
   }
+});
+
+test('Access lost after a confirmed sync removes review details and prevents another submission', async t=>{
+  const page = await phone(t);
+  await page.goto('https://calendar.test/');
+  await page.evaluate(async ()=>{
+    const {calendarControls}=await import('/suite-calendar-controls.js');
+    const event={summary:'Private assembly',start:{date:'2027-02-01'},end:{date:'2027-02-02'}};
+    const ctx={user:{role:'admin'},data:{calendars:{},years:{2027:{published:{events:[]}}}},status(){},
+      helperSync:async ({operation})=>operation==='preview'
+        ? {reviewId:'sample',rows:[{action:'Create',event}]} : {count:1,completed:1,accessChanged:true}};
+    const board={tools:document.querySelector('main'),render(){}};
+    calendarControls({board,ctx,year:'2027',draw(){},reviewTarget:'school'});
+  });
+  await page.getByLabel(/I verified/).check();
+  await page.getByRole('button',{name:'Sync selected changes'}).click();
+  const notice=page.getByRole('dialog',{name:'Calendar access changed'});
+  assert.match(await notice.innerText(),/1 of 1 changes confirmed/);
+  assert.doesNotMatch(await page.locator('body').innerText(),/Private assembly|School calendar|Sync selected changes/);
+  assert.equal(await page.getByRole('button',{name:'Reload'}).count(),1);
 });
 
 test('Closing review ignores a late preview and a changed revision requires a new review', async t => {

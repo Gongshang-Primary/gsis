@@ -6,7 +6,14 @@ import {providerAvailability} from './roster-availability.mjs';
 export function currentAbsences(sql,date,revision,version,now,plan,day) {
   const members=plan.members ?? [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const linked=new Map(members.filter(p=>!p.guest).map(p=>[p.alias,p.id]));
-  const staff=plan.staff.filter(p=>linked.has(p.id)).map(p=>({id:linked.get(p.id),name:p.name}));
+  // Simulate the staff that Apply will retain, including people omitted
+  // from this plan. A duplicate name must still prevent a local name match.
+  const existing=new Map((day?.staff || []).map(p=>[p.id,p]));
+  for (const p of plan.staff) {
+    const id=linked.get(p.id);
+    if (id && !existing.has(id)) existing.set(id,{id,name:p.name});
+  }
+  const staff=[...existing.values()];
   const aliases=new Map(members.filter(p=>!p.guest).map(p=>[p.id,p.alias]));
   const slots=new Map();
   function mark(id,numbers) {
@@ -18,7 +25,7 @@ export function currentAbsences(sql,date,revision,version,now,plan,day) {
       slots.get(staffId).add(p);
     }
   }
-  const projected=providerAvailability(sql)({date,staff,staplerDate:day?.staplerDate});
+  const projected=providerAvailability(sql)({date,staff,staplerDate:date});
   for (const row of projected.reportedAway || []) mark(row.staffId,row.periods);
   for (const row of day?.absences || []) mark(row.staff,periods(row.periods,false));
   return {date,revision,version,checkedAt:new Date(now).toISOString(),

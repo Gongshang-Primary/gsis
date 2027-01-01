@@ -161,6 +161,9 @@ test('Any school account may report periods before a timetable exists. Matching 
 test('Only applied STAPLER lessons allow an exact unique name match for this date', t => {
   const day = {...datedDay(), started:'', absences:[]};
   day.staff[1].baseline = false;
+  // The local teacher has an existing lesson. A new placement in a
+  // reported period would be blocked before Apply.
+  day.lessons.push({...day.lessons[0],id:'existingB',teachers:['B'],periods:'4'});
   const { sql, state, call, command, save } = fixture(t, {days:{[date]:day,[next]:{...day,date:next}}});
   const contact = (id, name, email, directoryStatus='Active') => sql.exec(
     'INSERT OR REPLACE INTO contact_profiles VALUES(?,?)',id,

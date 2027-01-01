@@ -2,6 +2,7 @@ import { installTableScroll } from './table.js';
 import { button, el, modal } from './ui.js';
 import { actions } from './suite-calendar-ui.js';
 import { plannedChanges } from './suite-calendar-google.js';
+import { clearSession } from './session-guard.js';
 const labels = { school: 'School calendar', parent: 'Parent calendar' };
 const when = (time) =>
   time.date || new Date(time.dateTime).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' });
@@ -58,6 +59,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     m.show();
   }
   function preview(r) {
+    delete ctx.calendarReceipt;
+    board.tools.querySelector('.cal-receipt')?.remove();
     const m = modal('Review ' + r.label.toLowerCase() + ' · ' + year, true);
     const dialog = m.actions.closest('dialog');
     dialog.classList.add('cal-sync');
@@ -211,9 +214,21 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       } finally {
         stopWaiting();
       }
-      draw();
       const { completed, count, error } = result || {};
-      if (count !== planned.length || !Number.isInteger(completed) || completed < 0 || completed > count) {
+      const confirmed = count === planned.length && Number.isInteger(completed) && completed >= 0 && completed <= count;
+      if (result?.accessChanged) {
+        // A 401 may already have cleared the page. Never redisplay the old review.
+        if (!dialog.isConnected) return;
+        document.body.replaceChildren();
+        const notice = modal('Calendar access changed');
+        notice.add(el('p', (confirmed ? completed + ' of ' + count + ' changes confirmed.' :
+          'Sync outcome unconfirmed.') + ' Reload to check your access before reviewing again.'));
+        notice.actions.firstElementChild.textContent = 'Reload';
+        notice.actions.closest('dialog').addEventListener('close', clearSession, {once:true});
+        notice.show();
+        return;
+      }
+      if (!confirmed) {
         state.textContent = 'Sync outcome unconfirmed.';
         throw Error('Unexpected sync receipt. Refresh and review again.');
       }
@@ -221,6 +236,8 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       progress.value = completed;
       progress.hidden = false;
       const receipt = completed + ' of ' + count + ' changes confirmed · ' + r.label + ' ' + year;
+      ctx.calendarReceipt = {year, text:receipt, warning:!!error || completed !== count || result.refreshFailed};
+      draw();
       ctx.status(receipt);
       state.textContent = receipt;
       if (result.refreshFailed)
@@ -270,6 +287,15 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
   ];
   if (admin) board.tools.append(button('Calendar settings', settings));
   if (canSync) {
+    if (ctx.calendarReceipt?.year === year) {
+      const receipt = el('p',ctx.calendarReceipt.text,'cal-receipt');
+      if (ctx.calendarReceipt.warning) {
+        receipt.classList.add('warning');
+        receipt.append(' · Reload and review before syncing again.');
+      }
+      receipt.setAttribute('role','status');
+      board.tools.prepend(receipt);
+    }
     board.tools.append(diagnostics(ctx, year, published));
     fields.push(
       ['last', 'Last sync batch'],

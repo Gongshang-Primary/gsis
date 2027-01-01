@@ -1,3 +1,4 @@
+import {readClassicWorkbook,mergeWorkbook} from './stapler-workbook.js';
 import {validClasses} from './stapler-classes.js';
 import {classNames} from './roster-membership.js';
 import { el, button } from './ui.js';
@@ -38,20 +39,58 @@ function reviewDisplaced(host,current,incoming,names,represented) {
   host.append(review);
 }
 
+// Make the scope explicit. A teacher present in the workbook with no cards
+// on this day differs from a teacher who was never in the source roster.
+function reviewWorkbook(host,workbook,candidate,options,refresh) {
+  const {blank,missing,unmatched,represented}=candidate.rosterReview;
+  const names=new Map(options.staff.map(p=>[p.id,p.name]));
+  host.append(el('h3','Review workbook teachers'));
+  for (const [label,values] of [['Matched teachers',represented.map(id=>names.get(id))],
+      ['No lesson cards on this day',blank],['In the plan only',missing],['No match in Plan staff',unmatched]]) {
+    const section=el('details');
+    section.open=values.length>0 && values.length<=8;
+    section.append(el('summary',label+' · '+values.length),el('p',values.join(', ') || 'None'));
+    host.append(section);
+  }
+  function choose(label,values) {
+    const wrapper=el('label',label), input=el('select');
+    input.add(new Option('Choose an option',''));
+    for (const [value,name] of values) input.add(new Option(name,value));
+    wrapper.append(input);
+    input.onchange=refresh;
+    host.append(wrapper);
+    return input;
+  }
+  const week=workbook.week!=='single' && !['odd','even'].includes(options.parity || options.week) &&
+    choose('School week for '+options.date,[['odd','Odd Week'],['even','Even Week']]);
+  if (week) host.append(el('p','The school week is unavailable here. Check the date against the school timetable.','ops-warning'));
+  const scope=choose('Current lessons',[
+    ['keep','Keep teachers outside the workbook and park replaced lessons'],
+    ['replace','Replace all current lessons with the selected day'],
+  ]);
+  host.append(el('p','Keeping teachers also keeps current mats, recess and parked cards. A workbook teacher with no cards on this date will have their current lessons parked.'));
+  return ()=>{
+    if (!scope.value || week && !week.value) return '';
+    if (week && week.value!==workbook.week) throw Error('The school week does not match the selected sheet. Check the date in Classic.');
+    return scope.value;
+  };
+}
+
 function reviewRelief(host,candidate,names,update) {
   const choices=new Array(candidate.relief.length);
   const slots=new Map();
   for (const row of candidate.lessons) if (!row.pit && !row.suspended)
     for (const p of periods(row.periods)) for (const id of row.teachers) slots.set(id+':'+p,row);
   host.append(el('h3','Review existing relief'),el('p',
-    'Keep the original lesson or turn the selected cover into a timetable lesson. Conversion replaces the teacher for this period. It creates no absence, relief record or notification.'));
-  for (const [i,{teacher,period,cover,status,kind,displaced}] of candidate.relief.entries()) {
+    'Keep the original lesson or turn the selected cover into a timetable lesson. When cover has moved to another period, the original lesson stays in its own slot. It creates no absence, relief record or notification.'));
+  host.append(el('p','Removing cover keeps the original lesson and parks the linked cover in Card Pit.'));
+  for (const [i,{teacher,period,cover,status,kind,displaced,targetPeriod}] of candidate.relief.entries()) {
     const row=slots.get(teacher+':'+period), own=slots.get((displaced ?? cover)+':'+period);
     const item=el('fieldset'), action=el('select'), target=el('select');
     const label=['P'+period,names.get(teacher),row?.subject,row?.className,row?.venue].filter(Boolean).join(' · ');
     item.append(el('legend',label),el('p',status+' · '+(kind==='combine'?'Combination':'Cover')+' · '+names.get(cover)));
-    if (kind==='combine' && own) item.append(el('p','Converting this combination parks the original conflicting lesson for '+names.get(displaced ?? cover)+' · '+
-      [own.subject,own.className].filter(Boolean).join(' · ')+' in Card Pit.','ops-warning'));
+    if (kind==='combine' && targetPeriod===undefined && own) item.append(el('p','If the selected teacher has a conflicting lesson, combining parks it in Card Pit. Choosing another teacher keeps this lesson active for '+names.get(displaced ?? cover)+' · '+
+      [own.subject,own.className].filter(Boolean).join(' · ')+'.','ops-warning'));
     action.setAttribute('aria-label','Relief decision · '+label);
     target.setAttribute('aria-label','Replacement teacher · '+label);
     action.add(new Option('Choose an action',''));
@@ -160,12 +199,20 @@ export function interchange(tools,options) {
         const payload=JSON.parse(source);
         const classic=['Staple','Stapler'].includes(payload?.app);
         if (!classic && file.size>8*1024*1024) throw Error('Choose a native recovery file up to 8 MB.');
+        let workbook;
+        if (classic && payload.dayFormat!==1) {
+          const progress=el('p','Checking the embedded workbook on this device…');
+          preview.append(progress);
+          try { workbook=await readClassicWorkbook(payload); }
+          finally { progress.remove(); }
+          if (pending!==ticket || !input.isConnected) return;
+        }
         function review(separateCards) {
           if (pending!==ticket || !input.isConnected) return;
           preview.replaceChildren();
           d.error.textContent='';
           const restore=classic ? restoreClassic : restorePlan;
-          const candidate=restore(payload,{...options,separateCards});
+          const candidate=restore(payload,{...options,workbook,separateCards});
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
           const incomingNames=new Set(candidate.lessons.flatMap(classNames));
           if (!candidate.lessons.length) {
@@ -195,7 +242,10 @@ export function interchange(tools,options) {
           }
           const names=new Map(options.staff.map(p=>[p.id,p.name]));
           const incoming=el('section');
+          let previous=[];
+          const selection=workbook && reviewWorkbook(preview,workbook,candidate,options,()=>update(previous));
           function update(choices) {
+            previous=choices;
             result=null;
             agree.checked=false;
             agree.disabled=submit.disabled=true;
@@ -203,7 +253,10 @@ export function interchange(tools,options) {
             incoming.replaceChildren();
             if (candidate.relief && candidate.relief.some((_,i)=>!choices[i] && choices[i]!==null)) return;
             try {
-              const rows=resolveRelief(candidate,choices,options.staff);
+              const scope=selection ? selection() : 'replace';
+              if (!scope) return;
+              let rows=resolveRelief(candidate,choices,options.staff);
+              if (scope==='keep') rows=mergeWorkbook(lessons,rows,candidate.represented,classImport || options);
               const pit=rows.filter(r=>r.pit).length, suspended=rows.filter(r=>r.suspended && !r.pit).length;
               incoming.append(el('p','Current draft · '+lessons.length+' cards. Incoming · '+rows.length+
                 ' cards including '+pit+' in Card Pit and '+suspended+' suspended. Preview and save separately. Undo is available before saving.'));
@@ -214,7 +267,7 @@ export function interchange(tools,options) {
                 row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue,
                 row.coverFor && 'Original team · '+row.coverFor.map(id=>names.get(id)).join(', '),
               ].filter(Boolean).join(' · ')));
-              reviewDisplaced(incoming,lessons,rows,names,candidate.represented);
+              reviewDisplaced(incoming,lessons,rows,names,scope==='keep' ? undefined : candidate.represented);
               incoming.append(details);
               result={lessons:rows,classImport};
               agree.disabled=false;

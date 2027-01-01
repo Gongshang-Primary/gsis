@@ -61,10 +61,11 @@ function inventoryChecks(fields, row, ctx) {
     : 'Contact an OVERLORD administrator to verify the return.';
   const locked = cart => pending.some(b => (row.id && b.items.some(item => item.id === row.id)) ||
     (cart && b.name === cart));
+  const originalLocked = locked(row.cart);
   const remove = editor.querySelector('button.danger');
-  if (remove) remove.disabled = locked(row.cart);
+  if (remove) remove.disabled = originalLocked;
   function checkCart() {
-    const blocked = locked(fields.cart.value.trim());
+    const blocked = originalLocked || locked(fields.cart.value.trim());
     guidance.textContent = blocked ? 'Awaiting physical check. ' + message : '';
     editor.querySelector('button.primary').disabled = blocked;
   }

@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { interval, linkedRooms, timetableRows, venueConflict } from './venue-time.js';
-import { button, el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import {
   today,
   plusDays,
@@ -30,6 +30,8 @@ function bookingDate(label, read, change) {
   return field;
 }
 const active = (b) => b.status === 'Pending' || b.status === 'Confirmed';
+const timetableLabel = (b) => b.timetableSource === 'suspended' ? 'Suspended timetable' :
+  b.timetableSource === 'baseline' ? 'Baseline timetable' : 'Timetable';
 function statusLabel(b) {
   if (b.status === 'Cancelled' && b.timetableConflict) {
     const type = b.timetableConflict === 'suspended' ? 'Suspended' : 'Baseline';
@@ -83,6 +85,18 @@ export function mount(root, ctx) {
   root.classList.add('venue-board');
   const nav = el('nav', null, 'main-nav');
   nav.setAttribute('aria-label', 'Venues');
+  // Replacing the table resets the tab strip on narrow phones. Move only the
+  // strip, keeping the page at its current vertical position.
+  function revealTab() {
+    const current = nav.querySelector('[aria-current]');
+    if (!current || !nav.isConnected) return;
+    const {left,right} = nav.getBoundingClientRect();
+    const tab = current.getBoundingClientRect();
+    if (tab.left < left) nav.scrollLeft += tab.left - left;
+    else if (tab.right > right) nav.scrollLeft += tab.right - right;
+  }
+  const navSize = new ResizeObserver(revealTab);
+  navSize.observe(nav);
   const sheet = el('section', null, 'card');
   const board = panel(sheet, ctx.user.email),
     admin = ctx.user.role === 'admin',
@@ -439,11 +453,24 @@ export function mount(root, ctx) {
     );
     refreshDialog();
   }
+  function bookingSummary(b) {
+    const r = room(b.room);
+    const details = el('div', null, 'booking-content');
+    details.style.overflowWrap = 'anywhere';
+    details.append(
+      el('strong', r ? roomLabel(r) : b.roomLabel || 'Deleted venue'),
+      el('p', b.date + ' · ' + periodRange(b) + ' · ' + statusLabel(b)),
+    );
+    if (b.owner) details.append(el('p', 'Booked for ' + b.owner));
+    if (b.size) details.append(el('p', 'Group size ' + b.size));
+    if (b.purpose) details.append(el('p', b.purpose));
+    return details;
+  }
   function decide(b, status, series = false) {
     const verb = { Confirmed: 'Approve', Cancelled: 'Cancel', Declined: 'Decline' }[status];
-    confirmAction(
-      verb + (series ? ' remaining occurrences?' : ' reservation?'),
-      room(b.room).unit + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.purpose,
+    const dialog = modal(verb + (series ? ' remaining occurrences?' : ' reservation?'));
+    dialog.add(bookingSummary(b));
+    dialog.submit(
       status === 'Cancelled' ? (series ? 'Cancel series' : 'Cancel booking') : verb,
       () =>
         save(
@@ -462,6 +489,7 @@ export function mount(root, ctx) {
           'Reservation ' + status.toLowerCase() + '.',
         ),
     );
+    dialog.show();
   }
   function bookPage(visible, dates) {
     const card = el('section', null, 'card');
@@ -833,7 +861,7 @@ export function mount(root, ctx) {
           timing.append(el('strong', b.date), el('span', periodRange(b)));
           const detail = el('div', null, 'booking-content');
           // Staff see only their own private details. Other records contain occupancy only.
-          if (b.source === 'Roster') detail.textContent = 'Timetable';
+          if (b.source === 'Roster') detail.textContent = timetableLabel(b);
           else if (admin || b.owner === ctx.user.email)
             detail.append(el('strong', b.purpose), el('div', b.owner, 'row-meta'));
           else detail.textContent = 'Occupied';
@@ -947,16 +975,7 @@ export function mount(root, ctx) {
     }
     tab = pending ? 'Approvals' : 'My bookings';
     const heading = el('h2', pending ? 'Review booking' : 'Your booking');
-    const details = el('div', null, 'booking-content');
-    details.style.overflowWrap = 'anywhere';
-    details.append(
-      el('strong', r ? roomLabel(r) : b.roomLabel || 'Deleted venue'),
-      el('p', b.date + ' · ' + periodRange(b) + ' · ' + statusLabel(b)),
-      el('p', 'Booked for ' + b.owner),
-    );
-    if (b.size) details.append(el('p', 'Group size ' + b.size));
-    if (b.purpose) details.append(el('p', b.purpose));
-    card.append(heading, details);
+    card.append(heading, bookingSummary(b));
     if (pending)
       card.append(
         actions(
@@ -1002,6 +1021,7 @@ export function mount(root, ctx) {
         return item;
       }),
     );
+    requestAnimationFrame(revealTab);
     if (linkedView) {
       root.replaceChildren(nav, linkedView);
       return;
@@ -1155,7 +1175,7 @@ export function mount(root, ctx) {
             .map(
               (b) =>
                 (b.date === date ? '' : b.date + ' · ') +
-                (b.kind === 'Timetable' ? 'Timetable · ' : conflict(b) ? clashLabel + ' · ' : '') +
+                (b.kind === 'Timetable' ? timetableLabel(b) + ' · ' : conflict(b) ? clashLabel + ' · ' : '') +
                 periodRange(b) +
                 (b.room !== r.id ? ' · ' + room(b.room).unit : ''),
             )
@@ -1303,6 +1323,7 @@ export function mount(root, ctx) {
   return {
     destroy() {
       clearInterval(dayTimer);
+      navSize.disconnect();
       document.removeEventListener('visibilitychange', checkDay);
       cleanup();
       board.destroy();

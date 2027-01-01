@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { uuid } from './classes.mjs';
 import { lseTeacher } from './wa-roster.mjs';
 import { contacts } from './wa-directory.mjs';
-import { approvalFields, approvalOwners, cancellationReason, venueMembers } from './wa-venues.mjs';
+import { approvalFields, approvalOwners, cancellationReason, noticeRoom, venueMembers } from './wa-venues.mjs';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const endpoint = 'https://gsis.gsps.edu.sg/v2/venue-mail';
@@ -119,7 +119,7 @@ function claimVenueMail(sql,now,sender) {
   const members=venueMembers(sql);
   for (const row of rows) {
     const b=data?.bookings.find(r=>r.id===row.booking);
-    const room=b && data.rooms.find(r=>r.id===b.room);
+    const room=noticeRoom(data,b);
     const reason = b && cancellationReason(b);
     const valid = row.sender===sender && row.expires>now && room && row.snapshot===slot(b) &&
       (reason ? b.owner===row.recipient && /^[a-z0-9][a-z0-9._-]{0,63}@gsps\.edu\.sg$/.test(row.recipient)

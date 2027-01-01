@@ -52,7 +52,10 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
         d.close();recessDialog(dialog,rows,edit,r,starts);
       }));
       d.add(el('p','Reset returns each class to its first recess time. Overlapping lessons move to the Card Pit.'));
-      d.add(button('Reset recesses',()=>{if (edit(resetRecess(rows))) d.close();}));
+      d.add(button('Reset recesses',()=>{
+        try { if (edit(resetRecess(rows))) d.close(); }
+        catch (error) { d.error.textContent=error.message; }
+      }));
     }
   }
   d.show();

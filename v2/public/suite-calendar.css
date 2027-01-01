@@ -749,6 +749,23 @@ dialog:has(.cal-schedule) .buttons {
 }
 .cal-sync input[type="checkbox"] { margin: 4px 0; }
 .cal-sync :is(.error, .hint):empty { display: none; }
+.cal-receipt {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 9px 12px;
+  border-left: 4px solid #00716b;
+  background: #e8f6f3;
+  color: #154641;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cal-receipt.warning {
+  border-color: #ab6508;
+  background: #fff7e7;
+  color: #71430a;
+}
 .cal-diagnostics {
   min-width: 0;
   flex: 1 1 16rem;

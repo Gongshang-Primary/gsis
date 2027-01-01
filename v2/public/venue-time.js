@@ -31,7 +31,7 @@ export function timetableRows(index, from, through = from) {
         if (prior && prior.to === start) prior.to = end;
         else {
           prior = {id:'roster:'+date+':'+room+':'+p, room, date, from:start, to:end,
-            kind:'Timetable', status:'Confirmed', source:'Roster'};
+            kind:'Timetable', status:'Confirmed', source:'Roster', timetableSource:index.sources?.[date]};
           rows.push(prior);
         }
       }

@@ -33,18 +33,31 @@ test('Native recovery strips private absence details, keeps the original lesson 
   assert.equal(result.relief[0].status,'Already converted');
   assert.deepEqual(result.lessons.filter(r=>!r.pit).map(r=>r.teachers),[['p0'],['p0']]);
   assert.throws(()=>review.resolveRelief(result,[],staff),/Choose/);
-  assert.deepEqual(review.resolveRelief(result,[null],staff),result.lessons);
+  const removed=review.resolveRelief(result,[null],staff);
+  const cover=removed.find(r=>r.pit && r.coverFor);
+  assert.deepEqual(cover.teachers,['p1']);
+  assert.deepEqual(removed.find(r=>r.id===cover.coverRefs[0].original).teachers,['p0']);
+  assert.equal(removed.filter(r=>!r.pit).length,2);
   const moved=review.resolveRelief(result,['p2'],staff);
   assert.deepEqual(moved.find(r=>!r.pit&&r.periods==='1').teachers,['p2']);
   assert.deepEqual(moved.find(r=>!r.pit&&r.periods==='2').teachers,['p0']);
   assert.deepEqual(result.lessons.find(r=>!r.pit&&r.periods==='1').teachers,['p0']);
   const tile=plan.tiles.find(t=>t.importedRelief);
   tile.importedRelief.lesson.date='2027-01-06';
-  assert.throws(()=>restorePlan(plan,context),/review/i);
+  assert.throws(()=>restorePlan(plan,context),error=>{
+    assert.match(error.message,/Needs review.*Card \d+ · P1/);
+    assert.doesNotMatch(error.message,/Secret|medical|One|Two|Edited/);
+    return true;
+  });
   delete tile.importedRelief;
   assert.equal(restorePlan(plan,context).relief[0].status,'Ready to convert');
   tile.venue='Edited';
-  assert.throws(()=>restorePlan(plan,context),/review/i);
+  plan.tiles.find(t=>t.subject.includes('(absent — ')).subject='Changed (absent — private reason)';
+  assert.throws(()=>restorePlan(plan,context),error=>{
+    assert.match(error.message,/Needs review.*Card \d+ · P1.*Card \d+ · P1/);
+    assert.doesNotMatch(error.message,/private|Secret|medical|One|Two|Edited|Changed/);
+    return true;
+  });
 });
 
 test('A verified combination preserves both original lessons and parks displaced duty only by explicit choice',()=>{
@@ -152,6 +165,25 @@ test('A valid signature accepts the saved card, while a stale assigned swap bloc
   assert.throws(()=>restoreClassic(file,context),/older/);
 });
 
+test('A verified legacy move to a new period keeps both original lessons and blocks a loose annotation',()=>{
+  for (const swap of [false,true]) {
+    const plan=finalDay(swap);
+    const tileId=plan.tiles.find(t=>t.importedRelief).id;
+    const moved=legacy.apply(plan,{type:'move',tileId,period:3,teacherId:'p2'});
+    const candidate=restorePlan(moved,context);
+    assert.match(candidate.relief[0].status,/P1.*P3/);
+    const lessons=review.resolveRelief(candidate,['p2'],staff);
+    const linked=lessons.find(r=>r.coverFor);
+    assert.equal(linked.periods,'3');
+    assert.equal(linked.coverRefs[0].period,1);
+    assert.deepEqual(lessons.find(r=>r.id===linked.coverRefs[0].original).teachers,['p0']);
+    if (swap) assert.deepEqual(lessons.find(r=>!r.pit && r.subject==='Art').teachers,['p1']);
+    assert.deepEqual(restorePlan(copy(nativePlan({...context,lessons})),context).lessons,lessons);
+    delete moved.tiles.find(t=>t.id===tileId).importedRelief;
+    assert.throws(()=>restorePlan(moved,context),/Needs review.*Card/);
+  }
+});
+
 test('Legacy linked relief can move to another teacher or the Pit without changing source or copying reasons',()=>{
   for (const swap of [false,true]) {
     const plan=finalDay(swap);
@@ -164,13 +196,14 @@ test('Legacy linked relief can move to another teacher or the Pit without changi
     const cover=converted.find(row=>row.periods==='1'&&!row.pit&&row.subject==='Math');
     assert.deepEqual(cover.teachers,['p2']);
     assert.deepEqual(cover.coverFor,['p0']);
-    if (swap) assert.deepEqual(converted.find(r=>r.subject==='Art'&&r.pit).teachers,['p1']);
+    if (swap) assert.deepEqual(converted.find(r=>r.subject==='Art'&&!r.pit).teachers,['p1']);
     const removed=legacy.apply(moved,{type:'pit',tileId});
     const kept=restorePlan(removed,context);
     assert.equal(kept.relief,undefined);
     assert.deepEqual(kept.lessons.find(r=>r.pit && r.coverFor)?.teachers,['p2']);
     assert.deepEqual(kept.lessons.find(r=>r.pit && r.coverFor)?.coverFor,['p0']);
     assert.deepEqual(kept.lessons.find(r=>!r.pit && r.periods==='1' && r.subject==='Math').teachers,['p0']);
+    if (swap) assert.deepEqual(kept.lessons.find(r=>!r.pit && r.subject==='Art').teachers,['p1']);
     assert.doesNotMatch(JSON.stringify([result,kept,converted]),/Secret|medical|absent —|dropped —|swapped w|for One/);
     assert.deepEqual(restorePlan(copy(nativePlan({...context,lessons:converted})),context).lessons,converted);
     for (const change of [
@@ -263,11 +296,12 @@ test('Workbook teacher mats require a unique staff match even on a day with no c
   file.workbookBase64='opaque';
   file.tiles.push({...file.tiles[0],id:'other',teacher:'Two',day:'Tuesday'});
   file.teacherSuspensions=[{teacher:'Two',from:1,to:2}];
-  const restored=restoreClassic(file,context);
+  const workbook={sheet:'Week',day:'Monday',week:'single',perDay:17,names:['One','Two']};
+  const restored=restoreClassic(file,{...context,workbook});
   assert.deepEqual(restored.lessons.find(row=>row.mat==='teacher').teachers,['p1']);
-  assert.throws(()=>restoreClassic(file,{...context,staff:[staff[0]]}),/unique/);
+  assert.throws(()=>restoreClassic(file,{...context,workbook,staff:[staff[0]]}),/unique/);
   file.customClasses=['Guitar, Red'];
-  assert.throws(()=>restoreClassic(file,context),/commas/);
+  assert.throws(()=>restoreClassic(file,{...context,workbook}),/commas/);
 });
 
 test('Only separators in the Classic class list create memberships',async()=>{

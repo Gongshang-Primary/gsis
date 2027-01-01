@@ -15,6 +15,14 @@ export function cancellationReason(b) {
   if (b.timetableConflict === 'suspended') return 'the suspended timetable requires the room';
   return '';
 }
+// Only a server-recorded timetable cancellation may use the immutable
+// historical label. Approvals always require a current room and assignment.
+export function noticeRoom(data, booking) {
+  if (!booking) return;
+  const room = data.rooms.find(r => r.id === booking.room);
+  if (!booking.roomLabel) return room;
+  if (!room && cancellationReason(booking)) return {unit:booking.roomLabel};
+}
 function eventFor(current, old) {
   if (!old) return 'booked';
   if (current.status !== old.status && current.status !== 'Pending') return current.status.toLowerCase();

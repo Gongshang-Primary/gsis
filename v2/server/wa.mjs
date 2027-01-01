@@ -22,7 +22,7 @@ import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, ls
   reportDeadline, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
-import { approvalFields, approvalOwners, venueMembers, venueNotices } from './wa-venues.mjs';
+import { approvalFields, approvalOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
   day = 1440 * minute;
@@ -456,8 +456,11 @@ function valid(sql, job, now) {
     const saved = first(sql, "SELECT data FROM suite_documents WHERE module='venues'");
     const state = saved && JSON.parse(saved.data);
     const b = state?.bookings.find(row => row.id === bookingId);
-    const room = b && state.rooms.find(r => r.id === b.room);
-    if (!room || b.kind !== 'Booking' || JSON.stringify(b) !== JSON.stringify(job.booking) ||
+    const room = noticeRoom(state,b);
+    if (!room || b.kind !== 'Booking') return false;
+    // Retirement adds only the historical label after the job was queued.
+    const {roomLabel, ...snapshot} = b;
+    if (JSON.stringify(snapshot) !== JSON.stringify(job.booking) ||
         resolver(current.email, true)?.id !== recipient.id) return false;
     // The room label may change independently of an unchanged reservation.
     // Refresh only that label. All other approval fields must still match.
