@@ -599,3 +599,35 @@ test('Pit cards persist, reserve no periods and never enter operational lessons'
   assert.equal(applied.days[date].lessons.length,1);
   assert.throws(()=>f.call(admin,'deletePlan',{version:confirmed.version,previousName:''}),conflict);
 });
+
+test('only the date manager can add planning staff or custom hours, and apply checks them again',t=>{
+  const f=fixture(t), start=f.acquire(), auth=command(start);
+  const guest=f.call(officer,'configure',{...auth,teacher:'Guest speaker',link:false});
+  assert.equal(guest.staff.at(-1).guest,true);
+  assert.throws(()=>f.call(officer,'configure',{...command(guest,start.token),starts:['09:00']}));
+  const starts=Array.from({length:17},(_,i)=>String(8+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+  const timed=f.call(officer,'configure',{...command(guest,start.token),starts});
+  assert.deepEqual(timed.starts,starts);
+  const approved=f.call(officer,'confirm',command(timed,start.token));
+  assert.throws(()=>f.activate(officer,command(approved,start.token)),/Custom times/);
+  const reset=f.call(officer,'configure',{...command(approved,start.token),starts:null});
+  const lessons=[{...start.lessons[0],teachers:[guest.staff.at(-1).id]}];
+  const draft=f.call(officer,'save',{...command(reset,start.token),lessons});
+  const final=f.call(officer,'confirm',command(draft,start.token));
+  assert.throws(()=>f.activate(officer,command(final,start.token)),/Link custom teachers/);
+  assert.equal(readRoster(f.sql).days[date].staff.length,3);
+});
+
+test('A partial class suspension leaves other periods, with no mat or Pit card in Roster',async t=>{
+  const {suspendCards}=await import('../public/roster-stapler-cards.js');
+  const f=fixture(t), start=f.acquire();
+  const lessons=suspendCards(start.lessons,'class','4A',2,3,'Assembly');
+  assert.equal(lessons[0].periods,'1');
+  assert.equal(lessons[1].pit,true);
+  assert.equal(lessons[1].periods,'2');
+  assert.equal(lessons[2].mat,'class');
+  const draft=f.call(officer,'save',{...command(start),lessons});
+  const final=f.call(officer,'confirm',command(draft,start.token));
+  const live=f.activate(officer,command(final,start.token));
+  assert.deepEqual(live.days[date].lessons.map(l=>l.periods),['1']);
+});

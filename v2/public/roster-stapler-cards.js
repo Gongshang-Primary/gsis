@@ -5,7 +5,7 @@ import { periods } from './suite-roster-policy.js';
 export function changeCards(lessons, match, period, values) {
   let count=0;
   const rows=lessons.flatMap(row=>{
-    if (row.pit || !match(row)) return [row];
+    if (row.pit || row.mat || !match(row)) return [row];
     const slots=periods(row.periods);
     if (period!==null && !slots.includes(period)) return [row];
     count++;
@@ -74,4 +74,91 @@ export function cardPit(host,lessons,names,editCard,edit) {
   }
   if (cards.length) { panel.append(search,list); search.oninput=draw; draw(); }
   host.append(panel);
+}
+
+export function suspendCards(rows,target,id,from,to,reason) {
+  if (!id || from>to || !reason.trim()) throw Error('Choose a target, period range and reason.');
+  const teacher=target==='teacher';
+  const next=rows.flatMap(row=>{
+    if (row.pit || row.suspended || !(teacher ? row.teachers.includes(id) : row.className===id)) return [row];
+    const slots=periods(row.periods);
+    const moved=slots.filter(n=>n>=from && n<=to);
+    if (!moved.length) return [row];
+    const remaining=slots.filter(n=>n<from || n>to);
+    const parked={...row,pit:true,periods:moved.join(',')};
+    return remaining.length ? [{...row,periods:remaining.join(',')},{...parked,id:crypto.randomUUID()}] : [parked];
+  });
+  next.push({mat:target,id:crypto.randomUUID(),periods:from===to ? String(from) : from+'-'+to,
+    teachers:teacher?[id]:[],className:teacher?'':id,subject:reason.trim(),venue:'',suspended:true});
+  return next;
+}
+
+export function suspendDialog(dialog,rows,names,edit) {
+  const d=dialog('Suspend teacher or class');
+  function selector(text,values) {
+    const label=el('label',text), s=el('select');
+    for (const [id,name] of values) s.add(new Option(name,id));
+    label.append(s);
+    d.add(label);
+    return s;
+  }
+  const target=selector('Target',[['teacher','Teacher'],['class','Class / TG']]);
+  const who=selector('Name',names);
+  target.onchange=()=>{
+    const groups=[...new Set(rows.map(row=>row.className).filter(Boolean))].sort();
+    who.replaceChildren();
+    for (const [key,label] of target.value==='teacher' ? names : groups.map(g=>[g,g])) who.add(new Option(label,key));
+  };
+  const choices=Array.from({length:17},(_,i)=>[String(i),'P'+i]);
+  const from=selector('From period',choices), to=selector('Through period',choices);
+  to.value='16';
+  const reason=d.field('Reason');
+  reason.required=true;
+  reason.maxLength=120;
+  d.add(el('p','Matching cards move to the Card Pit, including shared lessons. The grey mat keeps the reason. You can place cards over it.'));
+  d.submit('Suspend in draft',()=>{
+    if (!edit(suspendCards(rows,target.value,who.value,Number(from.value),Number(to.value),reason.value)))
+      throw Error('Refresh before editing.');
+  });
+  d.show();
+}
+
+export function setupControls(actions,dialog,state,starts,configure) {
+  actions.append(button('Plan staff',()=>{
+    const d=dialog('Plan staff');
+    const name=d.field('Teacher name');
+    name.required=true;
+    name.maxLength=100;
+    const select=el('select');
+    select.setAttribute('aria-label','Teacher source');
+    select.add(new Option('Link by exact published Deploy name','link'));
+    select.add(new Option('Custom teacher for planning only','guest'));
+    const guests=state.staff.filter(p=>p.guest);
+    d.add(select,el('p','To link a custom teacher, enter the same name used in Deploy. A custom teacher can only teach in a draft.'));
+    if (guests.length) d.add(el('p','Planning only · '+guests.map(p=>p.name).join(', ')));
+    d.submit('Save staff revision',()=>configure({teacher:name.value,link:select.value==='link'}));
+    d.show();
+  }),button('Period setup',()=>{
+    const d=dialog('Plan period setup');
+    const useSchool=el('input'), label=el('label',null,'check');
+    useSchool.type='checkbox';
+    useSchool.checked=!state.starts;
+    label.append(useSchool,'Use school periods');
+    const fields=el('div');
+    fields.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:8px';
+    const inputs=Array.from({length:17},(_,i)=>{
+      const input=el('input'), title=el('label','P'+i+' start');
+      input.type='time';
+      input.value=starts?.[i] || '';
+      input.required=true;
+      title.append(input);
+      fields.append(title);
+      return input;
+    });
+    useSchool.onchange=()=>inputs.forEach(input=>{input.disabled=useSchool.checked;});
+    useSchool.onchange();
+    d.add(label,fields,el('p','Custom times apply to this draft only. P16 lasts 30 minutes. Apply to Roster requires school timings.'));
+    d.submit('Save period revision',()=>configure({starts:useSchool.checked ? null : inputs.map(input=>input.value)}));
+    d.show();
+  }));
 }

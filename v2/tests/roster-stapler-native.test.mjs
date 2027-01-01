@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { nativePlan, restorePlan } from '../public/roster-stapler-native.js';
+
+const date='2027-01-04';
+const starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
+const staff=[{id:'a',name:'One'},{id:'b',name:'Two'}];
+const row={id:'m',periods:'2-3',className:'4A',subject:'Math',venue:'Hall',teachers:['a','b'],suspended:false};
+const lessons=[row,{...row,id:'arch',periods:'',pit:true},{...row,id:'off',periods:'1',suspended:true}];
+const context={date,starts,staff,lessons};
+const clone=obj=>JSON.parse(JSON.stringify(obj));
+
+test('Native cards restore grouped teachers, suspended periods, and unplaced lessons with no account details',()=>{
+  const backup=nativePlan({...context,staff:staff.map(p=>({...p,email:'private@example.org'}))});
+  assert.equal(backup.status,'draft');
+  assert.ok(!JSON.stringify(backup).includes('private'));
+  assert.equal(backup.tiles.filter(t=>t.location==='grid').length,4);
+  const wrapped={schema:2,plan:{...clone(backup),status:'confirmed'},pending:{action:'apply'},date};
+  const result=restorePlan(wrapped,context);
+  assert.deepEqual(result,{lessons,warnings:[]});
+  assert.deepEqual(restorePlan(clone(backup),{...context,staff:staff.slice().reverse()}),result);
+});
+
+function nativeFixture() {
+  const teachers=[{staffId:'src1',name:'One',timetableName:'One'}];
+  const classes=[{id:'class1',name:'4A',traditional:false}];
+  const slots=[{period:0,startMinutes:420,endMinutes:450},{period:1,startMinutes:450,endMinutes:480}];
+  const source={teacherId:'src1',classIds:['class1'],subject:'Math',period:1,venue:'Room',group:''};
+  const tile={...source,kind:'lesson',id:'extra:1',location:'grid',source,baselineId:null};
+  const baseline={teachers,classes,periods:slots,tiles:[],endOfDayMinutes:480,venues:[],parity:null,recessDefaults:[],subjectCategories:{}};
+  return {...baseline,date,schema:1,baselineId:'day',baseline,status:'draft',tiles:[tile],mats:[]};
+}
+
+test('Old native Pit cards retain their source period, with explicit warnings about unsupported metadata',()=>{
+  const plan=nativeFixture();
+  Object.assign(plan.tiles[0],{period:null,location:'pit',group:'G',colour:'blue'});
+  plan.mats.push({target:'teacher',targetId:'src1',fromPeriod:1,toPeriod:1,reason:'Assembly'});
+  plan.tiles.push({kind:'recess',id:'r1',classIds:['class1'],teacherId:null,period:0,location:'grid'});
+  const result=restorePlan(plan,context);
+  assert.match(result.warnings.join(' '),/Class recess/);
+  assert.equal(result.lessons[0].periods,'1');
+  assert.equal(result.lessons[0].pit,true);
+  assert.equal(result.lessons[1].mat,'teacher');
+  assert.equal(result.lessons[1].subject,'Assembly');
+  assert.equal(result.lessons[0].className,'4A · G');
+  assert.match(result.warnings.join(' '),/group labels/);
+  assert.match(result.warnings.join(' '),/colour/);
+});
+
+test('Wrong dates, staff ambiguity, custom timings, duplicate cards and mismatched indexes cannot replace a draft',()=>{
+  const plan=nativeFixture();
+  assert.throws(()=>restorePlan({...plan,date:'2027-01-05'},context),/another date/);
+  assert.throws(()=>restorePlan({schema:2,date:'2027-01-05',plan},context),/another date/);
+  assert.throws(()=>restorePlan(plan,{...context,staff:[]}),/unique current match/);
+  assert.throws(()=>restorePlan(plan,{...context,staff:[...staff,{id:'c',name:'ONE'}]}),/unique current match/);
+  assert.throws(()=>restorePlan(plan,{...context,starts:['07:01',...starts.slice(1)]}),/period times/);
+  assert.throws(()=>restorePlan({...plan,tiles:plan.tiles.concat(plan.tiles)},context),/duplicate/);
+  const modified=nativePlan(context);
+  modified.tiles[0].subject='Different';
+  assert.throws(()=>restorePlan(modified,context),/cards changed/);
+  assert.throws(()=>nativePlan({...context,lessons:[row,{...row,id:'next'}]}),/more than one/);
+});
