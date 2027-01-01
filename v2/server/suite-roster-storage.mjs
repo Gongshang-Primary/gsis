@@ -321,13 +321,13 @@ export function confirmationDay(sql,date) {
       // The notification link needs the current publication identity only.
       archive: latest ? [latest] : [],
     },
-    save(day) {
+    save(day,exchange) {
       if (day?.date !== date || !day.absences?.length) throw Error('Invalid Roster confirmation.');
       writer(sql,records)(key,day);
-      if (!dates.includes(date)) {
-        dates.push(date);
-        write('index',index);
-      }
+      const added=!dates.includes(date);
+      if (added) dates.push(date);
+      if (exchange) index.other.exchange=exchange;
+      if (added || exchange) write('index',index);
     },
   };
 }

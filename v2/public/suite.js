@@ -202,6 +202,7 @@ async function start() {
     root.addEventListener('input', keepForm);
     root.addEventListener('click', keepForm, true);
     ctx.manageDutyLink = input => api('duty-link',{...input,expectedActor:user.email});
+    ctx.arrangementPreview = values => api("arrangements",{...values,expectedActor:user.email});
     ctx.savedBaselines = (options={}) => api('saved-baselines',{action:'list',...options,expectedActor:user.email});
     const signOut = logout.onclick;
     logout.onclick = async () => {

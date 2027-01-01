@@ -18,13 +18,15 @@ function directory(rows) {
 }
 function blocks(day, staffId, starts, scheduled, project = unchanged) {
   if (!day?.absences?.some((a) => a.staff === staffId)) return [];
+  const separate = new Set(day.absences.filter(a=>a.staff===staffId && a.individualRequests===true)
+    .flatMap(a=>String(a.periods).split(',').map(Number)));
   const state = scheduled || schedule(project(day)),
     result = [];
   for (const d of state.demands
     .filter((d) => d.absentStaffIds.includes(staffId))
     .sort((a, b) => String(a.lessonId).localeCompare(String(b.lessonId)) || a.period - b.period)) {
     let block = result.at(-1);
-    if (!block || block.lesson !== d.lessonId || d.period !== block.last + 1) {
+    if (!block || separate.has(d.period) || separate.has(block.last) || block.lesson !== d.lessonId || d.period !== block.last + 1) {
       block = {
         lesson: d.lessonId,
         rows: [],
@@ -371,4 +373,27 @@ export function exchangeCurrent(data, job, starts, now) {
       );
     })
   );
+}
+
+// Confirmation starts peer requests. Combined classes still need an SMC decision.
+export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now()){
+  if(!report?.plan?.length) return data;
+  const {date}=report, day=data.days[date];
+  const teacher=day.staff.find(p=>p.id===staffId);
+  const {people}=directory(contacts);
+  const requests=[...(data.exchange?.requests || [])], notes=[...(data.exchange?.notes || [])];
+  const list=blocks(day,staffId,starts,null,project);
+  for(const item of report.plan){
+    const block=list.find(b=>b.first===item.period && b.last===item.period && b.lesson===item.lessonId);
+    if(!block) continue;
+    const record={date,at:new Date(now).toISOString(),block:block.id,from:staffId,fromName:teacher.name,
+      label:block.label,rows:block.rows.map(d=>d.id)};
+    if(item.text) notes.push({...record,id:crypto.randomUUID(),text:item.text});
+    const to=item.staffId;
+    if(!to || item.combine || !people.has(to) || people.get(staffId)?.email!==report.email ||
+       !open(data,date,block,now) || !eligible(block,to) || reserved(day,block,to)) continue;
+    requests.push({...record,id:crypto.randomUUID(),status:'pending',to,
+      toName:day.staff.find(p=>p.id===to).name,expiresAt:block.at});
+  }
+  return {...data,exchange:{requests,notes}};
 }
