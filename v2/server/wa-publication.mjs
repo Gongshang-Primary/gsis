@@ -1,3 +1,5 @@
+import { dutyAudience } from './roster-duty-accounts.mjs';
+import { exchangeEvents } from './roster-exchange.mjs';
 // A release review is private to this Durable Object. The server chooses all
 // destinations and content. A restart, stale preview or intervening edit requires
 // a fresh review. Only the released snapshot and its mode enter Roster history.
@@ -28,12 +30,26 @@ export function dutyReceipt(sql,date,id,staff,publication=id) {
 export function noticeSummary(job) {
   const fields = job?.fields;
   return fields && (fields.change_details || fields.changed_or_cancelled_duties ||
-    fields.lessons_periods_venues || fields.lesson_period_start_venue);
+    fields.lessons_periods_venues || fields.lesson_period_start_venue ||
+    (fields.conditional_instruction && 'Lesson instructions · ' + fields.class + ' · ' + fields.period_and_time));
+}
+
+export function lessonEventNotices(options,event) {
+  const jobs = rosterNotices({ ...options, mode:'event', date:event.date, event });
+  for (const job of jobs) {
+    job.exchangeId = event.noteId || event.id;
+    job.rowIds = event.rowIds;
+    job.requesterId = event.requesterId || event.absentStaffId;
+    if (event.publicationId) job.publication=event.publicationId;
+  }
+  return jobs;
 }
 
 function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const {id,date,rows,noticeMode} = record;
   const prior = lastVisible(sql,previous,date);
+  const audience = dutyAudience(sql,contacts,undefined,prior.id);
+  prior.rows = audience.priorRows(prior.rows,rows);
   const rules = (previous.customInstructions || []).filter(r=>r.enabled);
   const earlier = publishedRules(sql,prior.id);
   const before = duties(prior.rows,earlier), after = duties(rows,rules);
@@ -47,14 +63,20 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const names = new Map([...prior.rows,...rows].map(r=>[r.coverStaffId,r.cover]));
   const messages = [], skipped = [], jobs = [], templates = [];
   const options = {
-    ...prefs.timing, now, date, contacts,
+    ...prefs.timing, now, date, contacts, audience,
     data:{days:previous.days,published:{[date]:rows},archive:[record],visibility:{[date]:true}},
     previous:{published:{[date]:prior.rows}},
-    onBlocked: ({id,reason,privateDuty}) => skipped.push({name:names.get(id),reason:privateDuty ? reason : 'Check contact or shared number'}),
+    onBlocked: ({id,reason,privateDuty}) => skipped.push({name:names.get(id) || 'Lesson instruction',reason:privateDuty ? reason : 'Check contact or shared number'}),
   };
+  // Only the intended cover sees the note text. The publisher reviews its
+  // recipient, lesson and time, with the same count that will enter the queue.
+  const notes=previous.exchange?.notes?.filter(note=>note.date===date) || [];
+  const events=exchangeEvents({...options.data,exchange:{notes}},
+    {...options.previous,exchange:{notes},visibility:{[date]:!!prior.id}},options.periodStarts,now);
   const candidates = [
     ...rosterNotices({...options,mode:'publish',includeUnchanged}),
     ...directionNotices(options,rules,earlier),
+    ...events.flatMap(event=>lessonEventNotices(options,event)),
   ];
   for (const job of candidates) {
     const {recipient,fields,templateKey,ruleKey} = job;

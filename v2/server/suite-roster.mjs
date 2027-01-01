@@ -380,7 +380,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
   if (Object.keys(next).length === 1 && (Object.hasOwn(next,'absenceTypes') || Object.hasOwn(next,'recess'))) {
     requireThat(user.role === 'admin','Only administrators can change absence or recess settings.');
     if (Object.hasOwn(next,'absenceTypes'))
-      return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes,previous.absenceTypes)};
+      return {...previous, absenceTypes:validateAbsenceTypes(next.absenceTypes,previous.absenceTypes,periodStarts)};
     const recess = validateRecess(next.recess);
     validateRecessChange(recess, previous, periodStarts);
     const days = {...previous.days};
@@ -772,7 +772,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       const staff = new Map(day.staff.map(p=>[p.id,p]));
       for (const row of rows) if (row.coverStaffId && !staff.has(row.coverStaffId))
         staff.set(row.coverStaffId,{id:row.coverStaffId,name:row.cover});
-      const released = project({...day,staff:[...staff.values()]});
+      const released = project({...day,staff:[...staff.values()]},rows);
       const priorVisible = previous.visibility?.[date] === true && previous.published?.[date];
       requireThat(rows.every(row=>!reportedConflict(released,row.coverStaffId,row.period) ||
         sameVisibleStartedRow(date,row,priorVisible,periodStarts)),

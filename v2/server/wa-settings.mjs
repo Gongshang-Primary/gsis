@@ -1,3 +1,5 @@
+import { typeTimingIssue } from '../public/roster-rules.js';
+import { absenceTypeSettings } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
 
 import { defaultPeriodStarts } from './wa-roster.mjs';
@@ -110,6 +112,10 @@ export function savePreferences(sql, body) {
     )
       throw new Problem('Use increasing period start times from P0 to P16.');
     timing.periodStarts[p] = time;
+  }
+  if (Object.entries(timing.periodStarts).some(([p,start])=>previous.timing.periodStarts[p]!==start)) {
+    const issue=typeTimingIssue(absenceTypeSettings(sql),timing.periodStarts);
+    if (issue) throw new Problem(issue);
   }
   const menu = body.menu ?? previous.menu;
   if (typeof menu?.enabled !== 'boolean' || !Array.isArray(menu.links) || menu.links.length !== 4)

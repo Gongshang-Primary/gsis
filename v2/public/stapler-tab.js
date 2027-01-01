@@ -1,15 +1,72 @@
-// Recovery belongs to this browser tab, day and signed in session. Always
-// require a fresh permission check before opening anything from storage.
+// Only open a tab copy after fresh permission and key checks. No request,
+// editing lease or session credential belongs in a recovery copy.
 const prefix='gsis.stapler.recovery.v1.';
 const writing=new Map();
-const decode=data=>Uint8Array.from(atob(data),char=>char.charCodeAt(0));
+let session=0;
+const encoder=new TextEncoder();
+function decode(data) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
+  const raw=atob(data), bytes=new Uint8Array(raw.length);
+  for (let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+  return bytes;
+}
 function encode(bytes) {
+  if (bytes.toBase64) return bytes.toBase64();
   let s='';
   for (let i=0;i<bytes.length;i+=16384) s+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(s);
 }
 
+// Use the same field order for the saved preview and online comparison.
+// Preserve both sides of team cover and references to displaced cards.
+const lessonFields=['id','className','groupOnly','subject','venue','periods','teachers','suspended',
+  'pit','mat','recess','defaultPeriods','coverFor','coverRefs','period','original','displaced'];
+const timing=['starts','ends','endOfDayMinutes'];
+const classes=['customClasses','emptyClasses'];
+const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes];
+const copy=draft=>JSON.parse(JSON.stringify(draft,draftFields));
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+export function matchesImport(expected,actual,previous={}) {
+  if (!expected) return true;
+  return !!actual && (expected.guests || []).every(g=>
+    actual.staff?.some(p=>p.guest && p.id===g.id && p.name===g.name)) &&
+    (!timing.some(k=>expected[k]!==undefined) ||
+      timing.every(k=>same(expected[k] ?? null,actual[k] ?? null))) &&
+    classes.every(k=>same(expected[k] || [],actual[k] ?? previous[k] ?? []));
+}
+
+export function matchesSavedDraft(draft,online) {
+  return Array.isArray(draft?.lessons) &&
+    JSON.stringify(draft.lessons,lessonFields)===JSON.stringify(online.lessons,lessonFields) &&
+    matchesImport(draft.classImport,online);
+}
+
+// There is no request identifier in version history. Describe only the state
+// verified by this fresh read. Never infer which request caused an effect.
+export function interruptedResult({action,version},draft,online,actor) {
+  const receipt=online.history?.[0];
+  const next=online.version===version+1 && receipt?.version===online.version &&
+    receipt.by===actor && receipt.kind===action;
+  let matched=false, message;
+  if (action==='apply' && online.appliedVersion===version) {
+    matched=true;
+    message='Roster records version '+version+' as applied. Refresh Roster to check the day.';
+  } else if (action==='confirm' && next && online.confirmedVersion===online.version) {
+    matched=true;
+    message='Online version '+online.version+' is confirmed.';
+  } else if (action==='save' && next && draft?.version===version && matchesSavedDraft(draft,online)) {
+    matched=true;
+    message='Online version '+online.version+' matches the draft you tried to save.';
+  } else {
+    message='Could not verify the interrupted '+action+' from version '+version+
+      '. Review online version '+online.version+' and its history before making changes.';
+  }
+  return {matched,message:message+' No request was repeated.'};
+}
+
 export function forgetTabDrafts() {
+  session++;
   writing.clear();
   try {
     for (let i=sessionStorage.length-1;i>=0;i--) {
@@ -18,30 +75,80 @@ export function forgetTabDrafts() {
     }
   } catch { /* In private mode, storage can be unavailable. */ }
 }
-export function tabDraft(date,secret) {
-  const name=prefix+date;
+
+export function tabDraft(date,secret,actor={}) {
+  const name=prefix+date, epoch=session;
+  const active=()=>epoch===session;
+  const additionalData=encoder.encode(JSON.stringify([date,actor.email,actor.role]));
   const key=()=>crypto.subtle.importKey('raw',decode(secret),'AES-GCM',false,['encrypt','decrypt']);
-  return {
-    async read() {
-      const value=sessionStorage.getItem(name);
-      if (!value) return;
-      const [iv,data]=value.split('.');
-      const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv)},await key(),decode(data));
-      return JSON.parse(new TextDecoder().decode(plain));
-    },
-    async write({lessons,version,classImport}) {
-      const ticket={};
-      writing.set(name,ticket);
-      const iv=crypto.getRandomValues(new Uint8Array(12));
-      const plain=new TextEncoder().encode(JSON.stringify({version,lessons,classImport}));
-      try {
-        const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(),plain);
-        if (writing.get(name)===ticket) sessionStorage.setItem(name,encode(iv)+'.'+encode(new Uint8Array(sealed)));
-      } finally {
-        if (writing.get(name)===ticket) writing.delete(name);
+
+  async function open() {
+    const value=sessionStorage.getItem(name);
+    if (!value) return {drafts:[]};
+    const parts=value.split('.');
+    // Previous format used the same session, role and date bound key.
+    const single=parts.length===2;
+    if (!single && (parts.length!==3 || parts.shift()!=='2')) throw Error('Unknown recovery format.');
+    const [iv,data]=parts;
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(iv),
+      additionalData:single ? undefined : additionalData},await key(),decode(data));
+    const saved=JSON.parse(new TextDecoder().decode(plain));
+    return single ? {drafts:[copy(saved)]} : saved;
+  }
+
+  async function inspect() {
+    await writing.get(name)?.tail;
+    const book=await open();
+    return active() ? book : {drafts:[]};
+  }
+  // Apply edits in order. Clear and sign out invalidate all queued work.
+  function update(change) {
+    if (!active()) return Promise.resolve();
+    const queue=writing.get(name) || {tail:Promise.resolve()};
+    writing.set(name,queue);
+    const current=()=>writing.get(name)===queue;
+    const step=queue.tail.catch(()=>{}).then(async()=>{
+      if (!current()) return;
+      const book=await open();
+      if (!current()) return;
+      change(book);
+      if (!book.drafts.length && !book.pending) return sessionStorage.removeItem(name);
+      while (current()) {
+        const iv=crypto.getRandomValues(new Uint8Array(12));
+        const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},await key(),
+          encoder.encode(JSON.stringify(book)));
+        if (!current()) return;
+        try {
+          sessionStorage.setItem(name,'2.'+encode(iv)+'.'+encode(new Uint8Array(sealed)));
+          return;
+        } catch (error) {
+          // If space runs out, try fewer older copies. A failed write must
+          // leave the last successful encrypted copy intact.
+          if (error.name!=='QuotaExceededError' || book.drafts.length<2) throw error;
+          book.drafts.pop();
+        }
       }
-    },
+    });
+    queue.tail=step;
+    return step.finally(()=>{ if (current() && queue.tail===step) writing.delete(name); });
+  }
+
+  function record(draft,pending) {
+    const row=draft && copy({version:draft.version,lessons:draft.lessons,classImport:draft.classImport});
+    return update(book=>{
+      if (row) book.drafts=[row,...book.drafts.filter(other=>!same(row,other)).slice(0,4)];
+      if (pending) book.pending=pending;
+    });
+  }
+  return {
+    epoch,active,matches:value=>active() && value===secret,
+    inspect,
+    async read() { return (await inspect()).drafts[0]; },
+    write:draft=>record(draft),
+    begin:({action,version},draft)=>record(draft,{action,version}),
+    finish:()=>update(book=>{ delete book.pending; }),
     clear() {
+      if (!active()) return;
       writing.delete(name);
       try { sessionStorage.removeItem(name); } catch { /* Storage is unavailable. */ }
     },

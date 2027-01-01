@@ -156,9 +156,10 @@ export function responseKind(b, user, now = Date.now()) {
   return '';
 }
 
-function declaration(b, kind, save) {
+function declaration(b, kind, save, name) {
   const collect = kind === 'collection';
-  const dialog = modal('Report ' + kind + ' · ' + b.name);
+  const dialog = modal('Report ' + kind + ' · ' + name);
+  dialog.add(el('p', [loanReference(b), b.date, periodRange(b)].join(' · ')));
   dialog.add(el('p', 'Use the normal photo form when possible. An administrator must review this report. It does not verify a physical return.'));
   const choices = collect
     ? [['notCollected', 'I did not collect the devices. Cancel the booking.'],
@@ -205,6 +206,7 @@ function declaration(b, kind, save) {
 }
 
 export function loanList(area, ctx, { tab, controls, go, save }) {
+  const stock = cartDirectory(ctx.data.items);
   const manage = tab === 'Manage Bookings',
     collect = tab === 'Collect Devices';
   let target = manage && linkedBooking();
@@ -247,8 +249,9 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
     for (const b of rows) {
       if (target && !linkedLoanAccess(b, ctx.user, target)) continue;
       if (!target && manage && b.owner !== ctx.user.email) continue;
+      const name = stock.forBooking(b).name;
       if (
-        ![loanReference(b), b.name, b.owner, b.className, b.subject, b.date, b.notes]
+        ![loanReference(b), name, b.owner, b.className, b.subject, b.date, b.notes]
           .join(' ')
           .toLowerCase()
           .includes(q)
@@ -268,7 +271,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
         row.append(instruction);
       }
       row.append(
-        el('strong', b.name + ' · ' + loanStatus(b)),
+        el('strong', name + ' · ' + loanStatus(b)),
         el('span', b.date + ' · ' + periodRange(b)),
         el('span', [loanReference(b), b.className, b.subject].filter(Boolean).join(' · ')),
       );
@@ -316,7 +319,7 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
             if (target.flow !== kind + '-response') return;
             instruction.textContent = 'Review this booking and report its status below.';
           }
-          report = button('Report ' + kind + ' status', () => declaration(b, kind, save));
+          report = button('Report ' + kind + ' status', () => declaration(b, kind, save, name));
           row.insertBefore(report, share);
         });
       }
@@ -346,26 +349,42 @@ export function loanList(area, ctx, { tab, controls, go, save }) {
   return {destroy: watchClock(updateActions)};
 }
 
-function availableCarts(items) {
-  const map = new Map();
+export function cartDirectory(items = []) {
+  const map = new Map(), byItem = new Map(), names = new Set(), duplicates = new Set();
   for (const item of items.filter((i) => i.enabled)) {
-    const key = item.cart ? 'cart:' + item.cart : item.id;
-    if (!map.has(key))
+    const key = item.cart ? 'cart:' + item.cart : 'asset:' + item.id;
+    if (!map.has(key)) {
+      const name = item.cart || item.name;
+      if (names.has(name)) duplicates.add(name);
+      names.add(name);
       map.set(key, {
-        name: item.cart || item.name,
+        name, originalName: name, grouped: !!item.cart,
         id: item.id,
         capacity: 0,
         buffer: 0,
         location: item.location,
         ids: new Set(),
       });
+    }
     const cart = map.get(key);
     cart.capacity += item.capacity;
     cart.buffer = Math.max(cart.buffer, equipmentBufferPeriods(item));
     if (item.deviceType) cart.deviceType = item.deviceType;
     cart.ids.add(item.id);
+    byItem.set(item.id, cart);
   }
-  return [...map.values()];
+  const carts = [...map.values()];
+  for (const cart of carts) {
+    if (duplicates.has(cart.name)) cart.name += cart.grouped ? ' · Cart' : ' · Standalone';
+  }
+  function forBooking(b) {
+    const id = b.stockId ?? b.items?.find(i => byItem.has(i.id))?.id;
+    const cart = byItem.get(id);
+    // An old booking keeps its own label if the asset was moved, renamed or removed.
+    if (cart && cart.originalName === b.name) return cart;
+    return { id: 'history:' + (b.items?.[0]?.id || '') + ':' + b.name, name: b.name };
+  }
+  return { carts, forBooking };
 }
 function input(form, label, type, value) {
   const field = el('input'),
@@ -405,7 +424,7 @@ function suggestGroups(field, choices, form, staff=false) {
 
 export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHeader }) {
   const { items = [], bookings = [] } = ctx.data;
-  const carts = availableCarts(items);
+  const { carts } = cartDirectory(items);
   const card = el('form', null, 'card booking-card');
   area.append(card);
   const heading = el('div', null, 'loan-heading');
@@ -442,7 +461,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   viewport.append(schedule);
   const scrolling = installTableScroll(viewport, schedule, header);
   const guide = el('p', edit ? 'Choose the first and last periods on one row.' :
-    'Choose Start and End on one row. Repeat for another cart. For one period, select the same cell twice.', 'muted');
+    'Choose Start and End on one row. Repeat for more equipment. For one period, select the same cell twice.', 'muted');
   const progress = el('strong', null, 'booking-progress');
   progress.setAttribute('aria-live','polite');
   const clearStart = button('Clear start', askClearStart);
@@ -656,7 +675,8 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
   function updateInfo(current, entries) {
     const late = entries.some(e => Date.parse(e.date + 'T' + clock(e.startPeriod) + ':00+08:00') < Date.now());
     const message = [current.location, current.capacity + ' devices', current.buffer + ' period buffer',
-      'The whole cart is reserved.', late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
+      current.grouped ? 'The whole cart is reserved.' : 'Only this standalone asset is reserved.',
+      late && 'This booking will be marked as back timed.'].filter(Boolean).join(' · ');
     if (info.textContent !== message) info.textContent = message;
   }
   function draw(focusSlot) {
@@ -667,8 +687,8 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     const reserved = bookings.filter(b => b.id !== edit?.id && ['Booked','Collected'].includes(b.status));
     function conflict(c, a, z, day, buffer, prior) {
       const overlaps = (b, first, last) => b.date === day && a < last + buffer && z + buffer > first;
-      // Other borrowers see the cart or standalone asset name only.
-      const matches = b => b.items ? b.items.some(i => c.ids.has(i.id)) : b.name === c.name;
+      // Other borrowers get one visible stock reference instead of a loan snapshot.
+      const matches = b => b.items ? b.items.some(i => c.ids.has(i.id)) : c.ids.has(b.stockId);
       return reserved.some(b => matches(b) && overlaps(b, period(b.from), period(b.to))) ||
         prior.some(b => b.item === c.id && overlaps(b, b.startPeriod, b.endPeriod + 1));
     }
@@ -677,7 +697,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     choice.onchange = () => {
       if (start !== null && blocked(cart(),start)) {
         choice.value = current.id;
-        error.textContent = 'That equipment is unavailable at the selected start. Choose another cart or clear the start.';
+        error.textContent = 'That equipment is unavailable at the selected start. Choose other equipment or clear the start.';
         return;
       }
       if (!edit) requested.value = defaultCount(cart());
@@ -698,7 +718,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     override.required = !override.disabled;
     updateInfo(current, entries);
     error.textContent = invalid ? 'Choose a date and a valid period range.'
-      : overlap ? 'This cart is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
+      : overlap ? 'This equipment is already reserved.' : buffered && !admin ? 'Allow the full turnaround buffer.' : '';
     // A date change detaches the form from the batch. Do not submit stale
     // rows while the visible quantity and notes belong to an unfinished range.
     const incomplete = !untouched && !activeRange;
@@ -710,7 +730,7 @@ export function bookingForm(area, ctx, { day, manager, go, save, edit, measureHe
     submit.disabled = !!error.textContent || incomplete;
     const old = viewport.scrollLeft;
     schedule.replaceChildren(header);
-    header.replaceChildren(el('strong', 'Cart', 'resource-name'));
+    header.replaceChildren(el('strong', 'Equipment', 'resource-name'));
     for (let t = 0; t < periodCount; t++) {
       const stamp = el('span', 'P' + t + '\n' + clock(t), 'slot-time');
       stamp.style.whiteSpace = 'pre-line';

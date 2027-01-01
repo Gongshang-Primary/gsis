@@ -17,7 +17,7 @@ const conflict = /absen|unavailable|report|conflict|cannot cover|not available|e
 
 // A needs P3 cover. B teaches P5 only, so B's own P3 report must block
 // cover without creating another demand, or requiring an officer to link it.
-function morning(t, later = false) {
+function morning(t, later = false, needed = '3', available = '0-16') {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const sql = { exec(query, ...args) {
@@ -31,17 +31,17 @@ function morning(t, later = false) {
   for (const [id, person] of [['A', a], ['B', b]]) {
     const name = 'Teacher ' + id;
     sql.exec('INSERT INTO contact_profiles VALUES(?,?)', id, JSON.stringify({ directoryName: name, email: person.email }));
-    day.staff.push({ id, name, group: 'EO', quota: '6', available: '0-16' });
+    day.staff.push({ id, name, group: 'EO', quota: '6', available });
   }
   day.lessons = [
-    { id: 'math', subject: 'Math', className: '1P', teachers: ['A'], periods: '3' },
+    { id: 'math', subject: 'Math', className: '1P', teachers: ['A'], periods: needed },
     { id: 'science', subject: 'Science', className: '2B', teachers: ['B'], periods: '5' },
   ];
   if (later) {
     day.staff.push({id:'C',name:'Teacher C',group:'EO',quota:'6',available:'0-16'});
     day.lessons.push({id:'later',subject:'Art',className:'1P',teachers:['A'],periods:'6'});
   }
-  day.absences = [{ id: 'cover', staff: 'A', periods: later ? '3,6' : '3' }];
+  day.absences = [{ id: 'cover', staff: 'A', periods: later ? '3,6' : needed }];
   writeRoster(sql, { days: { [date]: day }, archive: [], published: {}, visibility: {}, runs: [] });
   function transaction(fn) {
     db.exec('BEGIN');
@@ -74,7 +74,7 @@ function morning(t, later = false) {
     updateChoice(data.days[date], schedule(day).demands[0].id, 'B', '', 'assign');
     save(admin, data);
   }
-  const block = () => state(a).exchange[date].blocks.find(row => row.label.startsWith('P3'));
+  const block = () => state(a).exchange[date].blocks.find(row => row.label.startsWith('P'+needed.split('-')[0]));
   function ask() {
     save(a, { lessonAction: { action: 'ask', date, id: block().id, recipientId: 'B' } });
     return state(b).exchange[date].requests[0].id;
@@ -87,7 +87,8 @@ function morning(t, later = false) {
     data.visibility[date] = visible;
     save(admin, data);
   }
-  return { read, state, report, legacy, timetable, cancel, wake, manual, block, ask, accept, publish, save };
+  const seed = data => writeRoster(sql,data);
+  return { read, state, report, legacy, timetable, cancel, wake, manual, block, ask, accept, publish, save, seed };
 }
 
 test('A free-period report blocks scheduled cover without creating another absence or demand', t => {
@@ -291,4 +292,112 @@ test('P16 ends thirty minutes after the configured last bell', t => {
   const away=(start,end)=>reportedAway(data.days[date],[{email:b.email,date,start,end}],absenceContacts,periodStarts);
   assert.deepEqual(away('15:39','15:41'),[{staffId:'B',periods:[16]}]);
   assert.deepEqual(away('15:40','15:45'),[]);
+});
+
+for (const [label,clock] of [['whole day',[]],['clock without later timings',['08:30','08:45']]]) {
+  for (const [slot,availability] of [['17','0-19'],['39','0-39']]) {
+    test(label+' blocks manual, automatic and offline cover at P'+slot, t => {
+      const f=morning(t,false,slot,availability);
+      const report=f.legacy(...clock);
+      assert.throws(f.manual,conflict);
+      f.wake();
+      const stored=f.read().days[date];
+      assert.deepEqual(stored.assignments,[]);
+      assert.equal('reportedAway' in stored,false);
+      assert.deepEqual(stored.absences.map(row=>row.staff),['A']);
+      const ctx=f.state(admin), offline=staplerSnapshot(stored,ctx).data.days[date];
+      const state=schedule(offline);
+      assert.deepEqual(state.demands.map(d=>d.period),[Number(slot)]);
+      const away=state.absences.find(row=>row.reportOnly);
+      assert.equal(away.staffId,offline.staff[1].id);
+      assert.ok(away.periods.includes(Number(slot)));
+      assert.doesNotMatch(JSON.stringify(offline),/@gsps|08:30|08:45/);
+      f.cancel(report);
+      f.manual();
+      f.publish();
+      assert.equal(f.read().published[date][0].coverStaffId,'B');
+    });
+  }
+
+  test(label+' stops a late release at P17 and preserves protected history',t=>{
+    const f=morning(t,false,'17','0-19');
+    f.wake('05:30');
+    f.publish();
+    const before=f.read();
+    assert.equal(before.published[date][0].coverStaffId,'B');
+    f.legacy(...clock);
+    f.wake();
+    assert.throws(f.publish,conflict);
+    const after=f.read();
+    assert.deepEqual(after.days[date].assignments,before.days[date].assignments);
+    assert.deepEqual(after.published,before.published);
+    assert.deepEqual(after.archive,before.archive);
+  });
+
+  test(label+' checks the hidden historical duty even after removing its period and teacher',t=>{
+    const f=morning(t,false,'39','0-39');
+    f.manual();
+    f.publish(false);
+    // A historical archive can outlive its original timetable. Current
+    // editing guards prohibit dropping that absence through a normal save.
+    const draft=f.read();
+    draft.days[date]=emptyDay(date);
+    f.seed(draft);
+    f.legacy(...clock);
+    const release=f.read();
+    release.visibility[date]=true;
+    assert.throws(()=>f.save(admin,release),conflict);
+    assert.equal(f.read().visibility[date],false);
+  });
+}
+
+test('A clock report blocks a P16 and P17 peer block when only P17 has no timing',t=>{
+  const f=morning(t,false,'16-17','0-19');
+  assert.equal(f.block().choices.length,1);
+  const request=f.ask();
+  f.legacy('08:30','08:45');
+  assert.deepEqual(f.block().choices,[]);
+  assert.throws(()=>f.accept(request),conflict);
+  assert.deepEqual(f.read().days[date].assignments,[]);
+});
+
+test('Explicit reports stay limited to P0 through P16, even on a longer timetable',t=>{
+  const f=morning(t,false,'17','0-19');
+  assert.throws(()=>f.report(date,[17]),/P0 to P16/);
+  assert.throws(()=>f.report(date,[39]),/P0 to P16/);
+  f.report(date,Array.from({length:17},(_,i)=>i));
+  f.manual();
+  f.publish();
+  assert.equal(f.read().published[date][0].coverStaffId,'B');
+  const projected={...f.read().days[date],reportedAway:[{staffId:'B',periods:[40]}]};
+  assert.throws(()=>schedule(projected),/reported periods/);
+});
+
+test('Historical period boundaries use their recorded clocks without guessing a missing end',t=>{
+  const f=morning(t,false,'17','0-19');
+  f.timetable({17:'15:40',18:'16:30'});
+  const {periodStarts,absenceContacts,data}=f.state(admin);
+  const blocked=(start,end)=>reportedAway(data.days[date],[{email:b.email,date,start,end}],
+    absenceContacts,periodStarts).flatMap(row=>row.periods).filter(p=>p>16);
+  assert.deepEqual(blocked('15:35','15:40'),[19]);
+  assert.deepEqual(blocked('16:29','16:30'),[17,19]);
+  assert.deepEqual(blocked('16:30','16:31'),[18,19]);
+  f.legacy('16:29','16:30');
+  assert.throws(f.manual,conflict);
+});
+
+test('A late whole day report reopens automatic P17 before publication and covers later free periods',t=>{
+  const f=morning(t,false,'17','0-19');
+  f.timetable({P21:'17:00'});
+  f.wake('05:30');
+  assert.equal(f.read().days[date].assignments[0].staffId,'B');
+  f.legacy();
+  const {data,periodStarts,absenceContacts}=f.state(admin);
+  const away=reportedAway(data.days[date],data.absenceCalendar,absenceContacts,periodStarts);
+  assert.deepEqual(away,[{staffId:'B',periods:Array.from({length:22},(_,p)=>p)}]);
+  assert.throws(f.publish,conflict);
+  f.wake();
+  assert.deepEqual(f.read().days[date].assignments,[]);
+  f.publish();
+  assert.equal(f.read().published[date][0].coverStaffId,null);
 });

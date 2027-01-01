@@ -3,6 +3,7 @@ import { periods } from '../public/suite-roster-policy.js';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 import { contacts } from './wa.mjs';
+import { dutyAudience } from './roster-duty-accounts.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 
 // A link grants one teacher's published periods only. It never creates a school
@@ -68,8 +69,9 @@ function current(sql,data,{date,staff,publication},now) {
     for (const n of periods(a.periods)) available.delete(n);
   const assigned=(data.published?.[date] || []).filter(r=>r.coverStaffId===staff);
   if (!assigned.length || assigned.some(r=>!available.has(r.period))) return;
-  const contact=noticeDirectory(contacts(sql))(staff);
-  if (!contact) return;
+  const directory=contacts(sql);
+  const contact=noticeDirectory(directory)(staff);
+  if (!contact || !dutyAudience(sql,directory,publication).canUsePrivateLink(staff)) return;
   return {mobile:contact.mobile, periods:assigned.map(r=>({
     period:r.period,className:label(r.className),subject:label(r.subject),venue:label(r.venue),
   })).sort((a,b)=>a.period-b.period)};
@@ -88,7 +90,7 @@ export async function manageExternal(school,user,body,sessionId) {
     sql.exec('DELETE FROM roster_external_links WHERE date=? AND staff=? AND publication=?',date,staff,publication);
     return {revoked:true};
   });
-  const changed=()=>new Problem('Check today’s published ad hoc duties, availability and unique Contacts mobile.',409);
+  const changed=()=>new Problem('Check today’s published ad hoc duties, availability, school account and unique Contacts mobile.',409);
   const prior=current(sql,authorise(),body,Date.now());
   if (!prior) throw changed();
   const token=encoded(crypto.getRandomValues(new Uint8Array(32)));

@@ -1,3 +1,5 @@
+import {planCount} from './stapler-times.js';
+import {teacherMatches,reviewTeacherMatches} from './stapler-teacher-matches.js';
 import {inspectNativeSetup,nativeScope,reviewNativeSetup} from './stapler-native-setup.js';
 import {readClassicWorkbook,mergeWorkbook} from './stapler-workbook.js';
 import {validClasses} from './stapler-classes.js';
@@ -147,7 +149,7 @@ export function interchange(tools,options) {
     const d=dialog('Export Classic 4.3 JSON');
     d.add(el('p','Open this file in the GSiS Classic 4.3 download. It contains one weekday and teacher names. It excludes the source workbook and all relief records. Store it securely.'),
       el('p','Classic reads Class · Group as separate fields and shows suspended lessons in the Card Pit. Saving again in Classic splits team lessons into separate cards and removes V2 suspension flags. Keep the recovery JSON to retain the original groups and flags.'));
-    const issue = classicMarkerIssue(lessons);
+    const issue = classicMarkerIssue(lessons,planCount(options.starts));
     if (issue) {
       d.add(el('p',issue,'ops-warning'));
       d.show();
@@ -208,7 +210,8 @@ export function interchange(tools,options) {
           finally { progress.remove(); }
           if (pending!==ticket || !input.isConnected) return;
         }
-        const setup=classic ? null : inspectNativeSetup(payload,options);
+        const rows=teacherMatches(payload,options,workbook);
+        const choices={mapping:new Map()};
         function review(mode,separateCards=false) {
           if (pending!==ticket || !input.isConnected) return;
           result=null;
@@ -216,8 +219,11 @@ export function interchange(tools,options) {
           agree.disabled=submit.disabled=true;
           preview.replaceChildren();
           d.error.textContent='';
-          if (!reviewNativeSetup(preview,setup,options,mode,separateCards,render)) return;
-          const source=nativeScope(setup,options,mode);
+          reviewTeacherMatches(preview,rows,choices,options,()=>render(''));
+          const reviewed=choices.mapping.size ? {...options,teacherMapping:new Map(choices.mapping)} : options;
+          const setup=classic ? null : inspectNativeSetup(payload,reviewed);
+          if (!reviewNativeSetup(preview,setup,reviewed,mode,separateCards,render)) return;
+          const source=nativeScope(setup,reviewed,mode);
           const restore=classic ? restoreClassic : restorePlan;
           const candidate=restore(payload,{...source,workbook,separateCards});
           if ([...(candidate.customClasses || []),...(candidate.emptyClasses || [])].some(name=>/[;/]/.test(name)))
@@ -225,8 +231,14 @@ export function interchange(tools,options) {
           for (const warning of candidate.warnings) preview.append(el('p',warning,'ops-warning'));
           const incomingNames=new Set(candidate.lessons.flatMap(classNames));
           if (!candidate.lessons.length) {
+            const count=planCount(source.starts);
+            if (lessons.some(row=>[...periods(row.periods),...periods(row.defaultPeriods)].some(p=>p>=count) ||
+                row.coverRefs?.some(ref=>ref?.period>=count)))
+              throw Error('The new period times would leave current cards outside this plan. Review the lessons first.');
             candidate.lessons=lessons;
-            preview.append(el('p','This file contains only class names. Your existing lessons will stay in the draft.','ops-warning'));
+            const text=candidate.customClasses?.length || candidate.emptyClasses?.length ?
+              'This file contains only class names.' : 'This file contains no lessons.';
+            preview.append(el('p',text+' Your existing lessons will stay in the draft.','ops-warning'));
           }
           let classImport=source.classImport;
           if (candidate.customClasses || candidate.emptyClasses || options.customClasses?.length || options.emptyClasses?.length) {

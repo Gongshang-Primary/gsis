@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { initialPage, pages } from '../public/roster-home.js';
-import { focusIncomingRequest } from '../public/roster-exchange.js';
+import { focusIncomingRequest, myReliefDuties } from '../public/roster-exchange.js';
 import { updateChoice, summariseRange, openingChanges, readOpeningPaste, dutyRange, availability, availabilityPeriods, meetingAvailability } from '../public/roster-tools.js';
-import { timetable } from '../public/roster-timetable.js';
+import { timetable, weeklyGrid } from '../public/roster-timetable.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { emptyDay, display, schedule, run, inspectCapacity, publishedCounts } from '../public/suite-roster-policy.js';
 import { calculateQuotas, quotaInputs, openingCap } from '../public/roster-quota.js';
@@ -82,7 +82,11 @@ function controls(t) {
   // These controls are detached. The browser suite measures the rendered scrollbar.
   function createElement(tag) {
     const node = {
-      tag, children:[], attrs:{}, classList:{add(){},remove(){}}, style:{removeProperty(){}},
+      tag, children:[], attrs:{}, classList:{add(){},remove(){}}, style:{removeProperty(){},setProperty(){}},
+      createTHead(){return createElement('thead');},
+      createTBody(){return createElement('tbody');},
+      insertRow(){return createElement('tr');},
+      insertCell(){return createElement('td');},
       prepend(child){
         this.children.unshift(child);
         Object.defineProperty(child,'parentElement',{value:this,configurable:true});
@@ -176,6 +180,60 @@ test('Manager compares reported gaps, relief, pending work and suspended classes
   assert.doesNotMatch(JSON.stringify(box),/absence|reported|private|peer|quota|teacherA|teacherB|teacherC/i);
   day.lessons.at(-1).periods='17-19';
   assert.equal(availabilityPeriods(day).at(-1),19);
+});
+
+test('Meeting and capacity grids keep imported periods without guessing missing times',t=>{
+  const {ui,nodes}=controls(t);
+  const day=fixture();
+  day.lessons[0].periods='17-19';
+  const ctx={periodStarts:{16:'16:10',18:'17:20',19:'17:45'}};
+  const snapshot=schedule(day);
+  const expected=[
+    ['P16','16:10 to 16:40'],['P17','Time not recorded'],
+    ['P18','17:20 to 17:45'],['P19','17:45 to 18:15'],
+  ];
+  meetingAvailability(ui,day,{ctx,snapshot});
+  const picker=nodes.find(n=>n.tag==='select');
+  picker.value='teacherC';
+  picker.onchange();
+  const rows=nodes.find(n=>n.tag==='table').children[1].children;
+  assert.deepEqual(rows.slice(16).map(({children:[label]})=>[label.textContent,label.children[0].textContent]),expected);
+  const cap=inspectCapacity(snapshot,day.policy,availabilityPeriods(day,ctx.periodStarts));
+  let capacity;
+  ui.render=(_,rows)=>{capacity=rows;};
+  availability(ui,day,cap,{ctx});
+  assert.deepEqual(capacity.slice(16).map(({period,time})=>[period,time]),expected);
+});
+
+test('Weekly baseline preserves an untimed late lesson and labels its period',t=>{
+  const {nodes}=controls(t);
+  const day=buildBaseline({
+    date,week:'odd',staffIds:['A'],
+    lessons:[{id:'late',subject:'Music',periods:'17',className:'4A',teachers:['A']}],
+  },[{id:'A',name:'Teacher A',employment:'Full time'}]);
+  weeklyGrid('Teacher A','odd',[day],{16:'16:10'});
+  const [times,periods]=nodes.filter(n=>n.tag==='tr');
+  assert.deepEqual(times.children.at(-1).children.map(n=>n.textContent),['Time not recorded']);
+  assert.equal(periods.children.at(-1).textContent,'P17');
+  assert.ok(nodes.some(n=>n.tag==='strong' && n.textContent==='Music'));
+});
+
+test('My Relief Duties and the personal timetable agree on untimed duties',async t=>{
+  const {ui,nodes}=controls(t);
+  const ctx={
+    periodStarts:{16:'16:10'},status(){},
+    waDuties:{[date]:{publication:'published',periods:[{period:17,subject:'Music'}]}},
+    teacherPattern:async()=>({publication:'published',day:{date,absent:[],lessons:[]}}),
+  };
+  let content;
+  ui.showContent=node=>{content=node;};
+  myReliefDuties({ui,ctx,date,today:date,personalDuties(){}});
+  content.children[0].isConnected=true;
+  await Promise.resolve();
+  const duty=nodes.find(n=>n.tag==='td' && n.children[0]?.textContent==='P17');
+  assert.equal(duty.children.at(-1),'Time not recorded');
+  const header=nodes.find(n=>n.tag==='th' && n.textContent==='P17');
+  assert.equal(header.children.at(-1).textContent,'Time not recorded');
 });
 
 test('Check availability does not certify closure dates or unverified or completely suspended plans',t=>{

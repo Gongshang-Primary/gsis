@@ -2,6 +2,7 @@ import {recessClassNames,recessFormKey} from './roster-rules.js';
 import {button,el} from './ui.js';
 import {moveCard,moveRecess,placeRecess,resetRecess} from './stapler-board.js';
 import {cardPit} from './roster-stapler-cards.js';
+import {planCount} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
 
 function choose(d,title,choices) {
@@ -12,9 +13,10 @@ function choose(d,title,choices) {
   d.add(label);
   return select;
 }
-export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
+export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends) {
   const d=dialog(card ? 'Move recess' : 'Manage recess');
-  const slots=Array.from({length:17},(_,n)=>[n,'P'+n]);
+  const count=planCount(starts);
+  const slots=Array.from({length:count},(_,n)=>[n,'P'+n]);
   const names=[...new Set([...extraClasses.flatMap(className=>recessClassNames({className})),...rows.flatMap(recessClassNames)])].sort();
   const available=names.filter(name=>!rows.some(r=>r.recess && recessFormKey(r.className)===recessFormKey(name)));
   const markers=rows.filter(r=>r.recess);
@@ -27,7 +29,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
     d.add(el('p','Lessons move into the vacated periods. A level move sends teacher conflicts to the Card Pit.'));
     d.add(button('Remove recess',()=>{if (edit(rows.filter(r=>r!==card))) d.close();}));
     d.submit('Move recess',()=>{
-      if (!edit(moveRecess(rows,card,Number(at.value),mode.value==='level',starts))) throw Error('Refresh before editing.');
+      if (!edit(moveRecess(rows,card,Number(at.value),mode.value==='level',starts,ends))) throw Error('Refresh before editing.');
     });
   } else {
     d.add(el('p','Choose classes. Overlapping lessons move to the Card Pit. When an officer applies the plan, only supervision rules that follow the timetable use the moved breaks. Fixed periods stay in place.'));
@@ -43,17 +45,17 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
       from.onchange=()=>{to.value=from.value;};
       d.submit('Add recess',()=>{
         const classes=selected.filter(s=>s.input.checked).map(s=>s.name);
-        if (!edit(placeRecess(rows,classes,Number(from.value),Number(to.value)))) throw Error('Refresh before editing.');
+        if (!edit(placeRecess(rows,classes,Number(from.value),Number(to.value),count))) throw Error('Refresh before editing.');
       });
     } else if (!markers.length) d.add(el('p','Add a lesson with a class first.'));
     if (markers.length) {
       d.add(el('h3','Current breaks'));
       for (const r of markers) d.add(button(r.className+' · P'+r.periods,()=>{
-        d.close();recessDialog(dialog,rows,edit,r,starts);
+        d.close();recessDialog(dialog,rows,edit,r,starts,extraClasses,ends);
       }));
       d.add(el('p','Reset returns each class to its first recess time. Overlapping lessons move to the Card Pit.'));
       d.add(button('Reset recesses',()=>{
-        try { if (edit(resetRecess(rows))) d.close(); }
+        try { if (edit(resetRecess(rows,count))) d.close(); }
         catch (error) { d.error.textContent=error.message; }
       }));
     }
@@ -61,7 +63,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[]) {
   d.show();
 }
 
-export function workspace(host,{editTools,compare,absences,rows,customClasses,names,view,edit,editCard,starts,grid}) {
+export function workspace(host,{editTools,compare,absences,rows,customClasses,names,view,edit,editCard,starts,ends,grid,bulk,statusOf}) {
   const board=el('section',null,'stapler-board'), panes=el('div',null,'stapler-panes');
   const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
   const pit=el('div',null,'stapler-bin');
@@ -155,8 +157,8 @@ export function workspace(host,{editTools,compare,absences,rows,customClasses,na
     try {
       if (card.recess && (target.axis!=='class' || target.key!==card.className))
         throw Error('Move recess within its own class row.');
-      const next=card.recess ? moveRecess(rows,card,target.period,view.cohort,starts) :
-        moveCard(rows,card,from,teacher,target);
+      const next=card.recess ? moveRecess(rows,card,target.period,view.cohort,starts,ends) :
+        moveCard(rows,card,from,teacher,{...target,count:planCount(starts)});
       if (next===rows) return select(null);
       if (!edit(next)) throw Error('Refresh before editing.');
     } catch(error) {
@@ -238,7 +240,7 @@ export function workspace(host,{editTools,compare,absences,rows,customClasses,na
     const pane=el('div',null,'stapler-pane');
     panes.append(pane);
     const filter=view[tab]??={tab,query:'',offset:0,top:0};
-    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,original:compare?.original,absences,customClasses,destination,scroll(box){
+    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,ends,bulk,status:statusOf,original:compare?.original,absences,customClasses,destination,scroll(box){
       box.scrollLeft=view.left || 0;
       box.scrollTop=filter.top;
       box.addEventListener('scroll',()=>{

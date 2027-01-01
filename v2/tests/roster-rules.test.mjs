@@ -432,3 +432,16 @@ test('follow checks every class sharing a lesson on preview, activation and late
   for (const flag of ['groupOnly','suspended','recess','mat','pit'])
     assert.deepEqual(reviewRecessDay(indoor,{...day,lessons:[{...lesson,[flag]:true}]},starts).issues,[]);
 });
+
+test('A saved active type must leave a selectable period, including when an older editor omits active',async()=>{
+  const {apply}=await import('../server/suite-roster.mjs');
+  const admin={role:'admin'};
+  const impossible={...type,allowedPeriods:[0]};
+  const save=(entry,previous={})=>apply({absenceTypes:[entry]},previous,admin,starts);
+  assert.throws(()=>save(impossible),/at least one period/);
+  const inactive=save({...impossible,active:false});
+  assert.equal(inactive.absenceTypes[0].active,false);
+  assert.equal(save(impossible,inactive).absenceTypes[0].active,false);
+  assert.throws(()=>save({...impossible,active:true},inactive),/at least one period/);
+  assert.deepEqual(typePeriods(save(type).absenceTypes[0],starts),[1,4]);
+});

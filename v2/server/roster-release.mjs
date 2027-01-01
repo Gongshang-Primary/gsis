@@ -1,5 +1,6 @@
 import { Problem } from './classes.mjs';
 import { contacts } from './wa.mjs';
+import { absenceOwner, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { periods, schedule } from '../public/suite-roster-policy.js';
@@ -9,16 +10,18 @@ const mayManage = (data, user, date) =>
 
 // Never match a timetable name or an absence calendar alias.
 function staffLink(sql, user, profiles) {
-  const matches = (profiles ?? contacts(sql)).filter((row) => row.email === user.email);
-  return matches.length === 1 ? matches[0].id : null;
+  return uniqueAccounts(profiles ?? contacts(sql)).get(user.email) || null;
 }
 function editable(day, row, starts, now) {
   const today = new Date(now + 28800000).toISOString().slice(0, 10);
   if (day.date < today) return [];
   const started = new Set(periods(day.started));
-  return periods(row.periods, false).filter(
-    (period) => !started.has(period) && (startFor({ period }, day.date, starts) ?? Infinity) > now,
-  );
+  return periods(row.periods, false).filter(period => {
+    if (started.has(period)) return false;
+    // A future date is safe. Today an untimed imported lesson may already have started.
+    const at = startFor({ period }, day.date, starts);
+    return at === null ? day.date > today : at > now;
+  });
 }
 
 // Kept outside the editable document. People can release their own periods
@@ -29,10 +32,12 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   const staff = staffLink(sql, user, profiles);
   const starts = preferences(sql).timing.periodStarts;
   const result = [];
+  const owns=absenceOwner(sql,data,staff,user.email);
   for (const day of days) {
     const manage = mayManage(data, user, day.date);
+    const linked = staff && day.absences.some(row=>row.staff===staff) && owns(day.date);
     for (const row of day.absences) {
-      const mine = row.staff === staff;
+      const mine = row.staff === staff && !!linked;
       if (!mine && !manage) continue;
       const available = editable(day, row, starts, now);
       if (!available.length) continue;
@@ -97,7 +102,8 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
   const { date, id } = input;
   const day = previous.days?.[date];
   const row = day?.absences.find((a) => a.id === id);
-  if (!row || (!mayManage(previous, user, date) && row.staff !== staffLink(sql, user)))
+  if (!row || (!mayManage(previous, user, date) && (row.staff !== staffLink(sql, user) ||
+      !absenceOwner(sql,previous,row.staff,user.email)(date))))
     throw new Problem('You cannot change this timetable absence.', 403);
   if (input.confirmed !== true) throw new Problem('Confirm the periods to release.');
   const allowed = editable(day, row, preferences(sql).timing.periodStarts, now);

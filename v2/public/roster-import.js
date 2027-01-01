@@ -1,6 +1,6 @@
 import { recessClassNames, recessForms, recessFormKey, validateBaselineRecess } from './roster-rules.js';
 import { validMembership } from './roster-membership.js';
-import { periodTime } from './roster-period-time.js';
+import { periodTimeText } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { baselineEditor } from './roster-baseline-forms.js';
 import { ascGuide } from './roster-asc-guide.js';
@@ -413,7 +413,7 @@ function resolveSlots(host, clashes, starts, complete) {
   for (const slot of clashes) {
     const fieldset = el('fieldset', null, 'asc-clash');
     const week = {odd:'Odd week', even:'Even week', single:'Single week'}[slot.week];
-    const timing = periodTime(slot.period, starts).join(' to ');
+    const timing = periodTimeText(slot.period, starts);
     const legend = [slot.teacher, week, slot.day, 'P' + slot.period + ' (' + timing + ')'].join(' · ');
     const options = el('div', null, 'asc-clash-options');
     fieldset.append(el('legend', legend), options);

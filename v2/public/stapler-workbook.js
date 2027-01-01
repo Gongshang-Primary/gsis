@@ -44,24 +44,25 @@ export async function readClassicWorkbook(file) {
   return {sheet,day,week,perDay:source.perDay,names:source.blocks.map(b=>b.name)};
 }
 
-export function workbookReview(names,selected,staff) {
+export function workbookReview(names,selected,staff,reviewed=new Map()) {
   const lookup=new Map(), represented=[], unmatched=[], blank=[];
   for (const p of staff) {
     const key=nameKey(p.name);
     lookup.set(key,lookup.has(key) ? null : p.id);
   }
-  const known=new Set(), ambiguous=[], occupied=new Set(selected.map(t=>t.teacher));
+  const known=new Map(), ambiguous=[], occupied=new Set(selected.map(t=>t.teacher));
   for (const name of names) {
-    const key=nameKey(name);
-    if (known.has(key) || lookup.get(key)===null) ambiguous.push(name);
-    known.add(key);
-    const id=lookup.get(key);
+    const key=nameKey(name), manual=reviewed.has(name);
+    if ((known.has(key) && !(manual && known.get(key))) || (!manual && lookup.get(key)===null)) ambiguous.push(name);
+    known.set(key,manual);
+    const id=manual ? reviewed.get(name) : lookup.get(key);
+    if (id && represented.includes(id)) ambiguous.push(name);
     if (id) represented.push(id);
     else unmatched.push(name);
     if (!occupied.has(name)) blank.push(name);
   }
   check(!ambiguous.length,'No unique match for these ambiguous workbook names. Check Plan staff and the source file. '+ambiguous.join(', '));
-  const missing=staff.filter(p=>!known.has(nameKey(p.name))).map(p=>p.name);
+  const missing=staff.filter(p=>!represented.includes(p.id)).map(p=>p.name);
   return {represented,unmatched,blank,missing};
 }
 

@@ -176,9 +176,11 @@ test('Manager chooses compatible setup explicitly and reviews the changed time a
   await agree.check();
   await page.getByRole('button',{name:'Replace draft'}).click();
   const output=page.locator('output'), setup=JSON.parse(await output.getAttribute('data-setup'));
-  expect(Object.keys(setup).sort()).toEqual(['customClasses','emptyClasses','guests','starts']);
+  expect(Object.keys(setup).sort()).toEqual(['customClasses','emptyClasses','endOfDayMinutes','ends','guests','starts']);
   expect(setup.customClasses).toEqual(['Band']);
   expect(setup.starts[0]).toBe('07:05');
+  expect(setup.ends).toEqual([...setup.starts.slice(1),'15:35']);
+  expect(setup.endOfDayMinutes).toBe(935);
   expect(setup.guests).toEqual([{id:expect.stringMatching(/^guest_[\da-f-]{36}$/),name:'Extra'}]);
   expect(JSON.parse(await output.textContent())[0].teachers).toEqual([setup.guests[0].id]);
   expect(await output.innerHTML()).not.toMatch(/private|confirm|absence/i);

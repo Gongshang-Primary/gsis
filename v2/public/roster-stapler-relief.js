@@ -23,13 +23,13 @@ export function validateCoverRefs(rows) {
     if (refs===undefined) continue;
     check(!row.mat && !row.recess && !row.suspended && (!row.pit || row.teachers.length===1) && Array.isArray(row.coverFor) &&
       Array.isArray(refs) && refs.length===row.teachers.length && refs.some(Boolean) &&
-      row.coverFor.length===refs.length && /^(?:[0-9]|1[0-6])$/.test(row.periods),invalid);
+      row.coverFor.length===refs.length && /^(?:[0-9]|[1-3][0-9])$/.test(row.periods),invalid);
     for (const [i,ref] of refs.entries()) {
       const original=row.coverFor[i], current=row.teachers[i];
       if (original===current) { check(ref===null,invalid); continue; }
       check(ref && typeof ref==='object' && !Array.isArray(ref) &&
         Object.keys(ref).every(k=>['period','original','displaced'].includes(k)) &&
-        Number.isInteger(ref.period) && ref.period>=0 && ref.period<=16,invalid);
+        Number.isInteger(ref.period) && ref.period>=0 && ref.period<=39,invalid);
       const separate=!!row.pit || String(ref.period)!==row.periods;
       check(Object.hasOwn(ref,'original')===separate && !(separate && Object.hasOwn(ref,'displaced')),invalid);
       for (const field of ['original','displaced']) {
@@ -64,7 +64,7 @@ export function nativeRelief(plan,teachers) {
       catch {
         // Never quote an arbitrary name, subject, reason or ID from a file.
         const p=t.source?.period;
-        issues.add('Card '+(n+1)+(Number.isInteger(p) && p>=0 && p<=16 ? ' · P'+p : ''));
+        issues.add('Card '+(n+1)+(Number.isInteger(p) && p>=0 && p<=39 ? ' · P'+p : ''));
       }
     }
   }
@@ -149,15 +149,24 @@ export function nativeRelief(plan,teachers) {
   return {tiles,relief,absent,parked};
 }
 
-export function classicRelief(file,cards,staff,count) {
+export function classicRelief(file,cards,staff,count,reviewed=new Map()) {
   const relief=[], absent=new Set(), assigned=new Set(), active=new Map();
   const names=new Map();
   for (const person of staff) {
     const key=normalize(person.name);
     names.set(key,names.has(key)?null:person.id);
   }
+  // Resolve the original teacher, replacement and any swap against the
+  // same reviewed file names. A separate name must not reuse a claimed id.
+  const aliases=new Map(), claimed=new Set(reviewed.values());
+  for (const [name,target] of reviewed) {
+    const key=normalize(name);
+    aliases.set(key,aliases.has(key)?null:target);
+  }
   const id=name=>{
-    const value=typeof name==='string' && names.get(normalize(name));
+    const key=typeof name==='string' && normalize(name);
+    const value=reviewed.has(name) ? reviewed.get(name) : aliases.has(key) ? aliases.get(key) :
+      !claimed.has(names.get(key)) && names.get(key);
     check(value,'A relief teacher has no unique match. Check Plan staff first.');
     return value;
   };

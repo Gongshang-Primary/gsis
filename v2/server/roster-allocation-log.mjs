@@ -209,12 +209,13 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
   captureEdits(sql, before, data, actor, revision, command, user.email, stamp);
   if (record) {
     markVisible(sql, before, prior.get(record.date));
-    let decisions, assignedBy;
+    let decisions, assignedBy, accountLinks = !release;
     if (release) {
       // A release republishes a subset of the previous snapshot. The current
       // draft may contain private edits and must never supply its evidence.
       const old = prior.get(record.date);
       const saved = old && stored(sql, old.id);
+      accountLinks = saved?.accountLinks === true;
       const byId = new Map(old?.rows.map((r, i) => [r.id, saved?.decisions[i]]) || []);
       decisions = record.rows.map((r) => byId.get(r.id) || 'Limited evidence.');
       const authors = new Map(saved?.assignedBy || []);
@@ -222,7 +223,7 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     } else ({decisions, assignedBy} = explain(sql, data, record));
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
-      header, decisions, assignedBy, revision, release, staffVisible:visible(data,record.date),
+      header, decisions, assignedBy, revision, release, accountLinks, staffVisible:visible(data,record.date),
     }));
     markVisible(sql, data, record);
   }

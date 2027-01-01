@@ -150,3 +150,21 @@ test('Signed list reply uses the provider ID, ignores the visible title and does
   assert.equal(received.length, 1);
   assert.match(received[0].text.body, /School Layout/);
 });
+
+test('Changing the school clock cannot leave an active report type without a period',t=>{
+  const {sql}=fixture(t);
+  const previous=preferences(sql);
+  const timing=structuredClone(previous.timing);
+  const time=timing.periodStarts[16];
+  const minutes=Number(time.slice(0,2))*60+Number(time.slice(3));
+  const earlier=minutes-1;
+  timing.periodStarts[16]=String(Math.floor(earlier/60)).padStart(2,'0')+':'+String(earlier%60).padStart(2,'0');
+  const rule={id:'late',label:'Late duty',minStartMinutes:minutes,allowedPeriods:[16],
+    afterMinutes:null,todayOnly:false,allowSelectAll:false};
+  writeRoster(sql,{absenceTypes:[rule]});
+  assert.throws(()=>savePreferences(sql,{...previous,timing}),/Late duty/);
+  assert.deepEqual(preferences(sql),previous);
+  writeRoster(sql,{absenceTypes:[{...rule,active:false}]});
+  savePreferences(sql,{...previous,timing});
+  assert.deepEqual(preferences(sql).timing,timing);
+});

@@ -4,7 +4,7 @@ import { custodyFields } from './lord-custody-ui.js';
 import { bookingEmail, proofLabel } from './suite-lord-proof.js';
 import { button, el, modal } from './ui.js';
 import { today, form, panel, actions, confirmAction, dateControl } from './suite-calendar-ui.js';
-import { loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck } from './suite-lord.js';
+import { cartDirectory, loanReference, landing, loanList, bookingForm, bookingWhatsApp, outstandingItems, loanStatus, awaitingCheck } from './suite-lord.js';
 import { dashboard, records, movementState } from './suite-overlord.js';
 
 function brand(ctx) {
@@ -61,7 +61,8 @@ function inventoryChecks(fields, row, ctx) {
     : 'Contact an OVERLORD administrator to verify the return.';
   // A future reservation can coexist with an earlier unverified return.
   const checks = bookings.filter(awaitingCheck);
-  const lock = item => checks.find(b => locksStock(b, item)) || bookings.find(b => locksStock(b, item));
+  const lock = item => checks.find(b => locksStock(b, item, ctx.data.items)) ||
+    bookings.find(b => locksStock(b, item, ctx.data.items));
   const original = lock(row);
   const remove = editor.querySelector('button.danger');
   if (remove) remove.disabled = !!original;
@@ -84,8 +85,8 @@ function when(b) {
   }
   return loanStatus(b);
 }
-const commonFields = [
-  ['name', 'Equipment'],
+const commonFields = (name) => [
+  ['name', 'Equipment', null, name],
   ['date', 'Date'],
   ['periods', 'Periods', null, periodRange],
   ['status', 'Status', null, when],
@@ -114,7 +115,7 @@ function signage(root, ctx) {
       }),
       button('Full screen', () => root.requestFullscreen()),
     );
-    ui.render('Equipment bookings', bookings(ctx.data, day, all), commonFields);
+    ui.render('Equipment bookings', bookings(ctx.data, day, all), commonFields());
   }
   draw();
   const timer = setInterval(() => {
@@ -319,7 +320,7 @@ export function mount(root, ctx) {
   async function custody(b) {
     const collect = b.status === 'Booked';
     const label = collect ? 'Collect' : 'Return';
-    const dialog = modal(label + ' · ' + b.name + ' · ' + loanReference(b));
+    const dialog = modal(label + ' · ' + cartDirectory(ctx.data.items).forBooking(b).name + ' · ' + loanReference(b));
     const fields = el('fieldset');
     dialog.add(el('p', b.date + ' · ' + periodRange(b) + ' · Requested ' + b.requested), fields);
     try {
@@ -374,7 +375,7 @@ export function mount(root, ctx) {
           () =>
             confirmAction(
               'Cancel booking',
-              b.name + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.owner,
+              cartDirectory(ctx.data.items).forBooking(b).name + ' · ' + b.date + ' · ' + periodRange(b) + ' · ' + b.owner,
               'Cancel booking',
               () => save('cancel', { id: b.id }),
             ),
@@ -491,8 +492,9 @@ export function mount(root, ctx) {
     );
     if (lord) ui.tools.append(button('Book equipment', () => go('Book Devices'), 'primary'));
     const rows = bookings(ctx.data, day, all);
+    const stock = cartDirectory(items);
     const {records: byBooking, refresh} = ui.render('Equipment bookings', rows, [
-      ...commonFields,
+      ...commonFields(b => stock.forBooking(b).name),
       ['reference', 'Reference', null, loanReference],
       ['className', 'Class / TG or activity'],
       ['subject', 'Subject'],

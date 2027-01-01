@@ -20,6 +20,15 @@ function readChunks(sql, records, names) {
     row.push(content);
   }
 }
+// Changing bell times only needs the current rules. Keep historical records
+// and private absence details out of the notification settings path.
+export function absenceTypeSettings(sql) {
+  setup(sql);
+  const records=new Map();
+  readChunks(sql,records,['index']);
+  const index=records.get('index');
+  return index ? JSON.parse(index.join('')).other?.absenceTypes || [] : [];
+}
 function stored(sql) {
   setup(sql);
   const records = new Map();

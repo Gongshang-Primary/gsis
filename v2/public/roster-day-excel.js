@@ -2,7 +2,7 @@
 import { classNames, membership, plannerClassNames, timetableGroup, validMembership } from './roster-membership.js';
 import { excelLibrary } from './excel.js';
 import { periods } from './suite-roster-policy.js';
-import { periodTime } from './roster-period-time.js';
+import { planTiming, clock } from './stapler-times.js';
 
 const order = new Intl.Collator('en-SG',{numeric:true});
 function checkDate(date,rows) {
@@ -53,13 +53,15 @@ function classGrids(date,classes,groups,last,times) {
   return sheets;
 }
 
-export function staplerSheets({date,staff,lessons,starts,customClasses=[],emptyClasses=[]}) {
+export function staplerSheets(input) {
+  const {date,staff,lessons,starts,customClasses=[],emptyClasses=[]}=input;
   checkDate(date,lessons);
   const names=new Map(staff.map(({id,name})=>[id,name]));
   const teachers=new Map(staff.map(({name})=>[name,new Map()]));
   const classes=new Map([...customClasses,...emptyClasses].map(name=>[name,new Map()]));
   const groups=new Map(), rows=[];
-  let last=16;
+  const times=starts && planTiming(input).periods.map(p=>clock(p.startMinutes)+' to '+clock(p.endMinutes));
+  let last=(times?.length ?? 17)-1;
   for(const l of lessons) {
     if (l.pit || l.mat) continue;
     const people=l.teachers.map(id=>names.get(id));
@@ -73,6 +75,7 @@ export function staplerSheets({date,staff,lessons,starts,customClasses=[],emptyC
     const team=people.join(', ');
     const flag=l.suspended?'Suspended':'';
     for (const p of periods(l.periods,false)) {
+      if (times && p>=times.length) throw Error('Check the plan period times.');
       last=Math.max(last,p);
       rows.push([date,p,displayLabel(l),l.subject,l.venue||'',team,l.recess===true?'Recess':flag||'Active']);
       for (const name of people)
@@ -80,12 +83,6 @@ export function staplerSheets({date,staff,lessons,starts,customClasses=[],emptyC
       projectMembership(classes,groups,l,p,words(flag,l.subject,team,l.venue),plannerClassNames);
     }
   }
-  const times=starts && Array.from({length:last+1},(_,p)=>{
-    const [start,end]=periodTime(p,starts);
-    if (![start,end].every(t=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)) || start>=end)
-      throw Error('Check the period times.');
-    return start+' to '+end;
-  });
   return [{name:'Plan',headers:['Date','Period','Class / TG','Subject','Room','Teachers','Status'],
     widths:[15,times?26:10,22,20,19,35,16],rows:rows.sort(sorted),times},
     grid('Teachers','Teacher',date,teachers,last,times),...classGrids(date,classes,groups,last,times)];
@@ -168,7 +165,8 @@ async function download(kind,date,sheets,state) {
 export async function exportStaplerDay(input) {
   const state=input.dirty ? 'Unsaved draft' : Number.isSafeInteger(input.version) && input.version>0 ?
     'Version '+input.version : 'Working copy';
-  return download('STAPLER',input.date,staplerSheets(input),state);
+  return download('STAPLER',input.date,staplerSheets(input),
+    words(state,input.endOfDayMinutes && 'End of day '+clock(input.endOfDayMinutes)));
 }
 export async function exportReliefDay(input) {
   return download('Relief',input.date,reliefSheets(input),input.offline?'Offline copy':'Working copy');

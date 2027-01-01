@@ -132,6 +132,40 @@ for (const [name,cards] of [
   assert.equal(result.restore.appliedDays,1);
 });
 
+test('Recovery checks a standalone draft with no staff, forty periods and a long class mat',async t=>{
+  for (const edit of [null,['$.ends[0]','07:00'],['$.lessons[0].subject','A'.repeat(241)]]) {
+    const f=fixture(t,2,(db,sql)=>{
+      const date='2099-01-12', times=Array.from({length:41},(_,i)=>
+        String(7+Math.floor(i/4)).padStart(2,'0')+':'+String((i%4)*15).padStart(2,'0'));
+      const {token}=stapler(sql,admin,{date,action:'acquire',version:0,revision:1,blank:true,standalone:true,
+        name:'Science Day',starts:times.slice(0,-1),ends:times.slice(1),endOfDayMinutes:1020},1,now);
+      stapler(sql,admin,{date,action:'save',version:0,revision:1,token,lessons:[
+        {id:'class',mat:'class',periods:'39',className:'4A',teachers:[],subject:'A'.repeat(240),suspended:true},
+      ]},1,now);
+      sql.exec('UPDATE stapler_locks SET rowid=9223372036854775806 WHERE day=?',date);
+      if (edit) sql.exec('UPDATE stapler_chunks SET content=json_set(content,?,?) WHERE day=? AND version=1',...edit,date);
+    });
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const run=runRecovery(['rehearse',f.copy,f.witness]);
+    if (edit) await assert.rejects(run,/Roster recovery stopped at baseline and STAPLER/);
+    else assert.equal((await run).restore.versions,5);
+  }
+});
+
+test('Rehearsal rejects an applied version with unlinked staff or nonstandard hours',async t=>{
+  for (const edit of ['guest','member','hours']) {
+    const f=fixture(t,2,(db,sql)=>{
+      const plan=JSON.parse(sql.exec('SELECT content FROM stapler_chunks WHERE version=2')[0].content);
+      if (edit==='guest') plan.staff[0].guest=true;
+      else if (edit==='member') plan.members[0].guest=true;
+      else Object.assign(plan,{starts:['08:00','08:30','09:00'],ends:['08:30','09:00','09:30'],endOfDayMinutes:570});
+      sql.exec('UPDATE stapler_chunks SET content=? WHERE version=2',JSON.stringify(plan));
+    });
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/Roster recovery stopped at baseline and STAPLER/);
+  }
+});
+
 test('Recovery preserves forms from an earlier upload and detects missing applied supervision',async t=>{
   for (const damaged of [false,true]) {
     const f=fixture(t,2,db=>{
@@ -157,14 +191,17 @@ for (const [name,index,path,value] of [
 });
 
 test('Offline rehearsal restores a complete dated Roster and holds all dispatch material',t=>{
-  const f=fixture(t,511);
+  const f=fixture(t,511,(db,sql)=>{
+    sql.exec('CREATE TABLE IF NOT EXISTS contact_legacy_accounts(staff TEXT PRIMARY KEY,email TEXT NOT NULL)');
+    sql.exec('INSERT INTO contact_legacy_accounts VALUES(?,?)',marker,admin.email);
+  });
   const before=readFileSync(f.original);
   const manifest=f.seal();
   assert.equal(manifest.tables.suite_documents.count,1);
   assert.equal(manifest.tables.roster_absence_rows.count,512);
   assert.equal(manifest.tables.roster_slots.count,1);
   assert.equal(manifest.tables.wa_ack.count,1);
-  for (const name of ['wa_jobs','wa_retry','wa_receipts','stapler_locks','roster_external_links']) {
+  for (const name of ['wa_jobs','wa_retry','wa_receipts','stapler_locks','roster_external_links','contact_legacy_accounts']) {
     assert.ok(manifest.isolated[name].count);
     assert.equal(manifest.tables[name],undefined);
   }

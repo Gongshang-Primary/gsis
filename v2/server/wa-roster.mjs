@@ -161,6 +161,7 @@ export function externalDuty(day,recipient,resolver) {
   return !!recipient && !hasSchoolLogin(recipient,resolver) &&
     !!day?.staff?.some(p=>p.id===recipient.id && p.group==='Daily ad hoc');
 }
+export const accountWarning = 'Check the published account. Review Contacts and publish the duties again.';
 export const privateDutyReason = assigned => assigned
   ? 'No unique school login. Share Private duties on the duty date.'
   : 'No unique school login. Contact the teacher privately about the cancellation.';
@@ -222,10 +223,16 @@ function context(o) {
       });
       return;
     }
-    if (privateDutyLink(detail) && externalDuty(day,recipient,resolver)) {
+    if (privateDutyLink(detail)) {
       const assigned = data.published?.[date]?.some(row=>row.coverStaffId===recipient.id);
-      o.onBlocked?.({date,templateKey,id,ruleKey:options.ruleKey,privateDuty:true,reason:privateDutyReason(assigned)});
-      return;
+      const external = externalDuty(day,recipient,resolver) &&
+        (!o.audience || o.audience.canUsePrivateLink(recipient.id,assigned));
+      const reason = external ? privateDutyReason(assigned)
+        : o.audience && !o.audience.canNotifyDuty(recipient.id,assigned) ? accountWarning : '';
+      if (reason) {
+        o.onBlocked?.({date,templateKey,id,ruleKey:options.ruleKey,privateDuty:true,reason});
+        return;
+      }
     }
     const key = keyFor('roster', date, identity, recipient.id);
     if (used.has(key)) return;

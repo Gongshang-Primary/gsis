@@ -2,18 +2,9 @@ import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 import { enhanceStaffSelect } from './staff-picker.js';
-import { periods } from './roster-periods.js';
-import { periodTime } from './roster-period-time.js';
-
-// Show the whole configured day, including gaps before and after lessons.
-// A longer imported timetable can still have periods beyond P16.
-export function availabilityPeriods(day, starts) {
-  let last = 16;
-  for (const p of Object.keys(starts || {})) if (+p < 40 && Number.isInteger(+p)) last = Math.max(last,+p);
-  for (const lesson of day.lessons) last = Math.max(last,periods(lesson.periods).at(-1) ?? 0);
-  for (const person of day.staff) last = Math.max(last,periods(person.available).at(-1) ?? 0);
-  return Array.from({length:last+1},(_,p)=>p);
-}
+import { periods, availabilityPeriods } from './roster-periods.js';
+import { periodTimeText } from './roster-period-time.js';
+export { availabilityPeriods };
 
 const selections = new WeakMap();
 function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
@@ -67,7 +58,7 @@ export function availability(ui, day, cap, options={}) {
       return {
         id: p.period,
         period: 'P'+p.period,
-        time: periodTime(p.period,ctx?.periodStarts).join(' to '),
+        time: periodTimeText(p.period,ctx?.periodStarts),
         count: available.size,
         names: p.green.map(x => names.get(x)).join(', '),
         blocked: Object.entries(p.exclusions).map(([k, n]) => k + ' × ' + n).join(', '),
@@ -255,7 +246,7 @@ export function meetingAvailability(ui, day, options={}) {
       const row = el('tr',null,together ? full?'common-free':'baseline-common-free' : '');
       const label = el('th','P'+p);
       label.scope = 'row';
-      label.append(el('small',periodTime(p,ctx?.periodStarts).join(' to ')));
+      label.append(el('small',periodTimeText(p,ctx?.periodStarts)));
       const cell = teacherCell(gaps,names);
       if (together) {
         common.push('P'+p);

@@ -43,7 +43,8 @@ test('A normal borrower reads only their history and current reservations. Other
   assert.equal(data.bookings.length,11);
   assert.deepEqual(data.events,[]);
   for(const b of data.bookings.filter(b=>!b.owner)) {
-    assert.deepEqual(Object.keys(b).sort(),['date','from','id','name','status','to']);
+    assert.deepEqual(Object.keys(b).sort(),['date','from','id','name','status','stockId','to']);
+    assert.equal(b.stockId,data.items.find(i=>i.cart===b.name).id);
     assert.equal(b.id.length,8);
   }
   assert.ok(f.rowCount()-before<60,'Do not load another borrower’s history or receipt summaries');
@@ -51,6 +52,38 @@ test('A normal borrower reads only their history and current reservations. Other
   assert.equal(manager.data.bookings.length,704);
   assert.equal(manager.data.jobs.length,704);
   assert.equal(manager.data.events.length,704);
+});
+
+test('Anonymous reservations reference only visible LORD stock even when a cart and asset have the same name',async t=>{
+  const f=await sample(t,{spare:4});
+  const [solo,tray,sibling,hidden]=f.carts;
+  Object.assign(solo,{name:'Shared',cart:''});
+  tray.cart=sibling.cart=hidden.cart='Shared';
+  hidden.enabled=false;
+  for (const item of f.carts)
+    f.sql.exec('UPDATE equipment_inventory SET record=? WHERE id=?',JSON.stringify(item),item.id);
+  const other='fixture-other@gsps.edu.sg';
+  const first=await f.save(0,f.command(0),other);
+  const second=await f.save(1,f.command(2),other);
+  const cart=second.data.bookings[1];
+  assert.deepEqual(cart.items.map(i=>i.id),[tray.id,sibling.id]);
+  f.put({...cart,items:[{...hidden},...cart.items]});
+  const {data}=await f.state();
+  assert.deepEqual(data.bookings.map(b=>[b.name,b.stockId]),[['Shared',solo.id],['Shared',tray.id]]);
+  assert.equal(data.bookings[0].id,first.data.bookings[0].id.slice(0,8));
+  assert.ok(data.bookings.every(b=>data.items.some(i=>i.id===b.stockId)));
+  for (const field of [other,hidden.id,hidden.name,cart.id]) assert.ok(!JSON.stringify(data).includes(field));
+  const owner=await f.state(other);
+  assert.ok(owner.data.bookings.every(b=>b.items && !('stockId' in b)));
+  const publicBoard=await f.board();
+  assert.ok(publicBoard.bookings.length===2 && publicBoard.bookings.every(b=>!('stockId' in b)));
+  assert.ok(!JSON.stringify(publicBoard).includes(solo.id));
+  await assert.rejects(f.save(2,f.command(0)),/overlap/i);
+  await assert.rejects(f.save(2,f.command(1)),/overlap/i);
+  f.put({...cart,items:[{...hidden}]});
+  const unavailable=(await f.state()).data.bookings[1];
+  assert.equal(unavailable.stockId,null);
+  assert.ok(!JSON.stringify(unavailable).includes(hidden.id));
 });
 
 test('Simultaneous attempts to reserve one cart yield one booking, one receipt and one audit event',async t=>{

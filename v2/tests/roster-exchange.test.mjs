@@ -345,3 +345,70 @@ test('Combined SMC cover keeps its group label and acknowledgement bound to the 
   assert.equal(duty(),undefined);
   await assert.rejects(ack('b'),/Refresh/);
 });
+
+test('Teacher instructions and cancellation rights do not follow a changed login, including hidden publications', t=>{
+  const {state,act,sql,save}=setup(t);
+  const change=(staff,id)=>sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff=?",user(id).email,staff);
+  const note='Use only the original class worksheet';
+  act('a','instruct',{text:note});
+  assert.equal(state('a').exchange[date].blocks[0].instruction,note);
+  assert.doesNotMatch(JSON.stringify(readRoster(sql).exchange.notes),/@/);
+  change('a','replacement');
+  assert.doesNotMatch(JSON.stringify(state('replacement').exchange),/original class worksheet/);
+  assert.throws(()=>act('replacement','instruct',{text:'Overwrite'}),/Refresh/);
+  change('a','a');
+  const data=readRoster(sql), day=data.days[date];
+  day.assignments=display(day).map(row=>({demandId:row.id,staffId:'b',origin:'manual'}));
+  const rows=display(day);
+  save('admin',{...data,visibility:{[date]:true},published:{[date]:rows},
+    archive:[{date,rows,id:crypto.randomUUID(),at:new Date().toISOString()}]});
+  assert.equal(state('b').waDuties[date].periods[0].instruction,'A · '+note);
+  assert.equal(state('a').timetableAbsences.length,1);
+
+  change('b','newcover');
+  act('a','instruct',{text:'Only the original cover should see this'});
+  assert.equal(state('newcover').waDuties[date],undefined);
+  assert.equal(sql.exec("SELECT 1 FROM wa_jobs WHERE payload LIKE '%Only the original cover%'").length,0);
+
+  change('a','replacement');
+  const verify=()=>{
+    assert.deepEqual(state('replacement').timetableAbsences,[]);
+    assert.doesNotMatch(JSON.stringify(state('replacement')),/Only the original cover/);
+    assert.throws(()=>act('replacement','instruct',{text:'Overwrite'}),/Refresh/);
+    assert.throws(()=>save('replacement',{releaseAbsence:{date,id:'one',periods:[2],confirmed:true}}),{status:403});
+  };
+  verify();
+  save('admin',{...readRoster(sql),visibility:{[date]:false}});
+  verify();
+  change('a','a');
+  assert.equal(state('a').exchange[date].blocks[0].instruction,'Only the original cover should see this');
+  assert.equal(state('a').timetableAbsences.length,1);
+});
+
+test('Every hidden publication uses its own account even when staff cannot load the archive', t=>{
+  const {state,sql,save}=setup(t);
+  const next='2098-01-07';
+  const change=id=>sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='a'",user(id).email);
+  const publish=target=>{
+    const data=readRoster(sql);
+    if (target!==date) data.days[target]={...structuredClone(data.days[date]),date:target};
+    const rows=display(data.days[target]);
+    save('admin',{...data,visibility:{...data.visibility,[target]:false},
+      published:{...data.published,[target]:rows},
+      archive:[...(data.archive || []),{date:target,rows,id:crypto.randomUUID(),at:new Date().toISOString()}]});
+  };
+  const check=(id,expected)=>{
+    const result=state(id);
+    assert.equal(result.data.archive,undefined);
+    assert.deepEqual(result.timetableAbsences.map(day=>day.date),expected);
+    assert.deepEqual(Object.keys(result.exchange),expected);
+  };
+  publish(date);
+  change('newteacher');
+  publish(next);
+  check('newteacher',[next]);
+  change('a');
+  check('a',[date]);
+  change('other');
+  check('other',[]);
+});

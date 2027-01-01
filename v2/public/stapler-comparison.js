@@ -30,3 +30,24 @@ export function originalSlots(before,after,names) {
   }
   return slots;
 }
+
+// Match content per occupied period so a split block keeps its unchanged
+// cells. A known teacher change is distinct from an ordinary lesson edit.
+export function cardStatus(before) {
+  const byId=new Map(), cells=new Map();
+  const key=row=>JSON.stringify([row.subject,row.className,!!row.groupOnly,row.venue || '',[...row.teachers].sort()]);
+  for (const row of before) {
+    if (row.mat || row.pit || row.recess || row.suspended) continue;
+    byId.set(row.id,row);
+    cells.set(key(row),new Set([...(cells.get(key(row)) || []),...periods(row.periods)]));
+  }
+  return (row,period)=>{
+    if (row.mat) return 'Suspension';
+    if (row.recess) return 'Recess';
+    if (row.suspended) return 'Suspended';
+    if (row.coverFor?.some((id,i)=>id!==row.teachers[i])) return 'Relief';
+    if (cells.get(key(row))?.has(period)) return 'Original';
+    const prior=byId.get(row.id);
+    return prior && row.teachers.some(id=>!prior.teachers.includes(id)) ? 'Transferred' : 'Edited';
+  };
+}

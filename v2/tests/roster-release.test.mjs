@@ -154,6 +154,29 @@ test('Started Singapore periods stay locked at the boundary. Absent calendar row
   assert.deepEqual(timetableAbsences(sql, data, teacher, at + 86400000), []);
 });
 
+test('An untimed duty can be released only before its Singapore date and before a manual lock', t => {
+  const { day, data, sql } = fixture(t);
+  day.staff.find(p => p.id === 'C').available = '1-17';
+  day.lessons.push({ id:'late', subject:'Art', className:'1P', teachers:['A'], periods:'17' });
+  day.absences[0].periods = '1-3,17';
+  day.assignments.push({ demandId:'late_17:A', staffId:'C', origin:'manual' });
+  data.published[date] = data.archive[0].rows = display(day);
+  const midnight = Date.parse(date + 'T00:00:00+08:00');
+  const available = now => timetableAbsences(sql, data, teacher, now)[0]?.periods || [];
+  const release = now => releaseAbsence(sql, action([17]), data, teacher, now);
+  assert.deepEqual(available(midnight - 1), [1, 2, 3, 17]);
+  assert.deepEqual(release(midnight - 1).published[date], data.published[date].filter(r => r.period !== 17));
+  assert.deepEqual(available(midnight), [1, 2, 3]);
+  for (const at of [midnight, midnight + 86399999, midnight + 86400000]) {
+    assert.throws(() => release(at), /unstarted/);
+    assert.throws(() => releaseAbsence(sql, action([1,17]), data, admin, at), /unstarted/);
+  }
+  assert.ok(data.published[date].some(r => r.period === 17 && r.coverStaffId === 'C'));
+  day.started = '17';
+  assert.deepEqual(available(midnight - 1), [1, 2, 3]);
+  assert.throws(() => release(midnight - 1), /unstarted/);
+});
+
 test('Shared cover releases only after the last overlapping absence for the returning teacher is lifted', (t) => {
   const { day, data, sql } = fixture(t);
   day.lessons = [

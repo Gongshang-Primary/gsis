@@ -31,17 +31,24 @@ export function validateDevice(name, thumbnail) {
 }
 export function view(data, user, app) {
   const manager = user.role !== 'user' && app !== 'starlord';
+  const items = app === 'starlord' ? [] : (data.items || []).filter(i => manager || i.enabled);
+  const visible = app === 'lord' && !manager ? new Set(items.map(i => i.id)) : null;
   const bookings = (data.bookings || [])
     .filter((b) => manager || active(b) || (app === 'lord' && b.owner === user.email))
     .map((b) =>
       manager || (app === 'lord' && b.owner === user.email)
         ? b
-        : { id: b.id, name: b.name, date: b.date, from: b.from, to: b.to, status: b.status },
+        : {
+          id: b.id, name: b.name, date: b.date, from: b.from, to: b.to, status: b.status,
+          // A single visible tray identifies its whole cart. Never return
+          // another borrower's custody snapshot or a disabled asset ID.
+          ...(visible && { stockId: b.items?.find(i => visible.has(i.id))?.id ?? null }),
+        },
     );
   return {
     bookings,
     ...(app === 'overlord' && ['admin','power'].includes(user.role) && { customDevices: data.customDevices || [] }),
-    items: app === 'starlord' ? [] : (data.items || []).filter((i) => manager || i.enabled),
+    items,
     events: manager ? data.events || [] : [],
   };
 }
@@ -86,7 +93,7 @@ export function apply(cmd, data, user, app) {
     check(
       // A disabled sibling can belong to the reserved cart without appearing
       // in the loan snapshot. Check both ends of a move.
-      !bookings.some(b => locksStock(b, value) || (original && locksStock(b, original))),
+      !bookings.some(b => locksStock(b, value, items) || (original && locksStock(b, original, items))),
       'Resolve open reservations and outstanding returns before changing this cart.',
     );
     if (value.enabled && value.cart)
@@ -102,7 +109,7 @@ export function apply(cmd, data, user, app) {
     const index = items.findIndex(i => i.id === id);
     check(typeof id === 'string' && id && index >= 0, 'Choose an existing asset.');
     const item = items[index];
-    check(!bookings.some(b => locksStock(b, item)),
+    check(!bookings.some(b => locksStock(b, item, items)),
       'Resolve open bookings and outstanding returns before deleting this asset.');
     // Loan snapshots retain their own names, quantities and identifiers.
     items.splice(index, 1);

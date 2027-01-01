@@ -10,11 +10,15 @@ export const bufferPeriods = item => Math.ceil((item.buffer ?? 0) / periodMinute
 // Older equipment may carry a zero minute turnaround. The minimum applies
 // when reserving equipment only. Venues retains its own room buffer.
 export const equipmentBufferPeriods = item => Math.max(1, bufferPeriods(item));
-// Disabled sibling trays may be absent from the original loan snapshot.
-export function locksStock(booking, item) {
-  return (booking.status === 'Booked' || booking.status === 'Collected' ||
-    booking.unverifiedClosure || booking.unverifiedReturn) &&
-    (booking.items.some(i => i.id === item.id) || (item.cart && booking.name === item.cart));
+export function locksStock(booking, item, inventory = []) {
+  if (booking.status !== 'Booked' && booking.status !== 'Collected' &&
+      !booking.unverifiedClosure && !booking.unverifiedReturn) return false;
+  if (booking.items.some(i => i.id === item.id)) return true;
+  if (!item.cart || booking.name !== item.cart) return false;
+  // Keep disabled siblings locked, including when a historical tray is
+  // missing. A known standalone asset can share the cart's display name.
+  return booking.items.length !== 1 ||
+    !inventory.some(i => i.id === booking.items[0].id && !i.cart && i.name === booking.name);
 }
 export function periodRange({from, to}) {
   const a = period(from), b = period(to) - 1;
