@@ -538,7 +538,9 @@ All 32 synthetic Chromium cases passed, including deletion of a disabled test ro
 
 1. Open /v2/manual/ without signing in. Search by task and role, follow a chapter link, reload it and use Back. Repeat at phone width. Check that Admin instructions are readable and that protected module data still requires authorisation.
 2. Compare the public image list and all 34 pictures against the reviewed set. Verify that each approved picture opens directly without a session. Check enlargement, labels and navigation. After signing out, reload and verify that both the text and approved pictures remain available.
-3. Use isolated fixtures to check an unrelated image and a replacement file. Unreviewed pictures must stay out of public chapter views, image listings and direct responses. A text only development build must still support chapter search.
+3. Use isolated fixtures to check an unrelated image and a replacement file. Every replacement needs a new filename. Verify that an unlisted filename requires school sign in for both GET and HEAD. Unreviewed pictures must stay out of public chapter views, image listings and direct responses. A text only development build must still support chapter search.
 4. Check that the Worker handles manual requests before static assets and returns no store headers. Keep the original school files, private offline copy and any identifiable captures outside Git.
 
-The owner confirmed landing page access. Earlier tests at `eeaa8d68` checked the previous image policy. Public picture access requires separate evidence from the current release.
+The owner confirmed landing page access. Earlier tests at `eeaa8d68` checked the previous image policy. Four updated route tests passed locally, including public GET and HEAD for the 34 reviewed filenames. [PR 369](https://github.com/Gongshang-Primary/gsis/pull/369) passed [all seven jobs](https://github.com/Gongshang-Primary/gsis/actions/runs/53093692827), including 886 service and 372 browser checks.
+
+After the 13:36:54 SGT release, anonymous GET requests matched all 42 expected file hashes, including the 34 WebP images and image index. The live index contained exactly 34 unique approved filenames. An unlisted image and the Roster and Venues state endpoints each returned HTTP 401. Dot 369A was requested. Independent browser acceptance remains pending.
