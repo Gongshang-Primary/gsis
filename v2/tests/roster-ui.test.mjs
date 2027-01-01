@@ -91,6 +91,7 @@ function controls(t) {
       tag, children:[], attrs:{}, classList:{add(){},remove(){}}, style:{removeProperty(){},setProperty(){}},
       createTHead(){return createElement('thead');},
       createTBody(){return createElement('tbody');},
+      get cells(){return this.children.filter(n=>n.tag==='th' || n.tag==='td');},
       insertRow(){return createElement('tr');},
       insertCell(){return createElement('td');},
       prepend(child){
@@ -237,7 +238,8 @@ test('My Relief Duties and the personal timetable agree on untimed duties',async
   content.children[0].isConnected=true;
   await Promise.resolve();
   const duty=nodes.find(n=>n.tag==='td' && n.children[0]?.textContent==='P17');
-  assert.equal(duty.children.at(-1),'Time not recorded');
+  assert.equal(duty.children.at(-1).textContent,'Time not recorded');
+  assert.equal(nodes.find(n=>n.className==='duty-publication').colSpan,5);
   const header=nodes.find(n=>n.tag==='th' && n.textContent==='P17');
   assert.equal(header.children.at(-1).textContent,'Time not recorded');
 });
