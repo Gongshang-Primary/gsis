@@ -124,9 +124,11 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     const other = await context.newPage();
     const officer = await open(other,model,duty);
     await officer.click('Approve');
+    await other.getByLabel('Comment, optional').fill('Check hall use');
     await officer.accept('Approve access');
     await expect(other.locator('main')).toContainText('approved');
     await teacher.click('Refresh plan');
+    await expect(page.locator('main')).toContainText('Check hall use');
     await teacher.click('Copy these lessons once');
     await teacher.edit('Art');
     await teacher.click('Undo');
@@ -227,6 +229,7 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     await expect(page.getByRole('table',{name:'Teachers timetable'})).not.toContainText('Coding');
     await expect(page.getByRole('table',{name:'Classes timetable'})).toContainText('Coding');
     const pending=page.waitForEvent('download');
+    await page.getByText('Files',{exact:true}).click();
     await editor.click('Export day to Excel');
     const xlsx=await pending;
     expect(xlsx.suggestedFilename()).toBe('GSiS STAPLER '+day+'.xlsx');
@@ -326,6 +329,7 @@ test('Shared STAPLER lists suspension dates, copies one baseline and reopens the
     await expect(page.locator('main')).toContainText('Choose a starting point for '+date);
     await editor.click('Copy these lessons once');
     await expect(page.locator('main')).toContainText('This plan belongs to '+date);
+    await page.getByText('Plan settings',{exact:true}).click();
     await editor.click('Rename');
     await page.getByLabel('Plan name').fill('Sports Day');
     await editor.accept('Save name');
@@ -462,10 +466,24 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     await expect(teachers).toBeVisible();
     await expect(classes).toBeVisible();
     const bar=page.getByRole('separator',{name:/Resize teacher/});
+    await editor.click('Expand grids');
+    await expect(page.locator('.stapler-board')).toHaveClass(/expanded/);
+    const expanded=page.getByRole('dialog',{name:'Expanded timetables'});
+    await expect(expanded).toBeVisible();
+    await cell(teachers,'Alex P0').getByRole('button').click();
+    await page.keyboard.press('Escape');
+    await expect(expanded).toBeVisible();
+    await expect(expanded.getByRole('button',{name:'Cancel move'})).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.stapler-board')).not.toHaveClass(/expanded/);
+    await expect(page.getByRole('button',{name:'Expand grids'})).toBeFocused();
     await bar.press('ArrowDown');
     await expect(bar).toHaveAttribute('aria-valuenow','55');
     await cell(teachers,'Alex P0').getByRole('button').click();
-    await cell(teachers,'Beta P1').press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await expect(cell(teachers,'Beta P1')).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(cell(classes,'4A P1')).toContainText('Beta');
     await cell(classes,'4A P1').getByRole('button').dragTo(page.locator('.stapler-bin'));
     await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
@@ -491,6 +509,25 @@ test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess w
     await editor.click('Both');
     await expect(cell(classes,'4A P0')).toContainText('Recess');
     expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('An administrator checks the editor before releasing an abandoned lock from suspension dates',async({page})=>{
+  const model=school();
+  try {
+    model.request(duty,'stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
+    const editor=await open(page,model,admin,date,true);
+    await expect(page.locator('main')).not.toContainText(duty.email);
+    await editor.click('Release abandoned lock');
+    await expect(page.getByRole('dialog')).toContainText(duty.email);
+    await editor.accept('Cancel');
+    await editor.click('Release abandoned lock');
+    await editor.accept('Release lock');
+    await expect(page.locator('.stapler-dates tbody')).toContainText('Available');
+    await editor.click('Open plan');
+    await editor.click('Start editing');
+    await expect(page.locator('main')).toContainText('Math');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });

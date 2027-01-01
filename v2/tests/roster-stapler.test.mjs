@@ -764,3 +764,43 @@ test('Moving a date expires its grants and never borrows access or overwrites an
   assert.deepEqual(f.call(officer).staff,guest.staff);
   assert.deepEqual(readRoster(f.sql).days,f.data.days);
 });
+
+test('Dated sponsor comments are optional, bounded and private to the decision',t=>{
+  const f=fixture(t);
+  const {id}=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  const decision={id,decision:'approve'};
+  for(const comment of [23,'x'.repeat(501),'name\nprivate'])
+    assert.throws(()=>f.call(officer,'decide',{...decision,comment}),{status:400});
+  assert.equal(f.call(author).requests[0].status,'pending');
+  f.call(officer,'decide',{...decision,comment:'  Check the hall first.  '});
+  assert.equal(f.call(author).requests[0].comment,'Check the hall first.');
+  assert.equal(f.call(admin).requests[0].comment,'Check the hall first.');
+  assert.doesNotMatch(JSON.stringify(f.call(another)),/Check the hall/);
+  assert.doesNotMatch(JSON.stringify(f.call(author,'read',{date:other})),/Check the hall/);
+  assert.doesNotMatch(JSON.stringify(f.call(author,'dates')),/Check the hall/);
+  f.call(admin,'decide',{id,decision:'revoke',comment:'Duty changed.'});
+  assert.equal(f.call(author).requests[0].comment,'Duty changed.');
+  assert.equal(f.call(author).canEdit,false);
+});
+
+test('Only admins can review and release the exact abandoned lock without changing a revision',t=>{
+  const f=fixture(t), start=f.acquire();
+  const review=()=>f.call(admin,'reviewLock',{version:0});
+  const release=lock=>f.call(admin,'releaseAbandoned',{version:0,lock},now+1);
+  const {lock}=review();
+  assert.equal(lock.owner,officer.email);
+  assert.doesNotMatch(JSON.stringify(review()),new RegExp(start.token+'|lessons|staff'));
+  for (const action of ['reviewLock','releaseAbandoned'])
+    assert.throws(()=>f.call(officer,action,{version:0,lock}),denied);
+  f.call(officer,'renew',command(start),now+1);
+  assert.throws(()=>release(lock),conflict);
+  const renewed=review().lock;
+  f.call(officer,'release',command(start),now+1);
+  const second=f.acquire(officer,0,1,now+1);
+  assert.throws(()=>release(renewed),conflict);
+  assert.throws(()=>release({...review().lock,owner:another.email}),conflict);
+  assert.deepEqual(release(review().lock),{released:true,date,version:0});
+  assert.throws(()=>release(renewed),conflict);
+  assert.throws(()=>f.call(officer,'renew',command(second),now+2),conflict);
+  assert.deepEqual(f.call(admin).lessons,start.lessons);
+});

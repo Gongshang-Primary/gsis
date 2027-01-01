@@ -130,6 +130,11 @@ function plans(table,data) {
     revisions.set(row.id,row.revision);
   }
 
+  const requests=new Set(table('stapler_requests').map(row=>row.id));
+  for (const row of table('stapler_comments')) {
+    check(requests.has(row.request) && ['approved','rejected','revoked'].includes(row.status) &&
+      text(row.comment) && row.comment.length<=500 && !/[\x00-\x1F]/.test(row.comment));
+  }
   const aliases = table('stapler_aliases');
   const versions = table('stapler_versions','day,version');
   const records = chunks(table('stapler_chunks','day,version,seq'),r=>byDay(r.day,r.version));

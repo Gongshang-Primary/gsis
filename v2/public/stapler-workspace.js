@@ -68,8 +68,38 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
   status.setAttribute('role','status');
   tools.append(status,editSelection,park,clear);
   if (edit) board.append(tools);
+  const screen=el('dialog',null,'stapler-screen');
+  screen.setAttribute('aria-label','Expanded timetables');
+  screen.oncancel=e=>{
+    e.preventDefault();
+    if (selected) select(null);
+    else expand.click();
+  };
+  const expand=button('Expand grids',()=>{
+    view.expanded=!view.expanded;
+    syncLayout();
+    expand.focus({preventScroll:true});
+    if (!view.expanded) board.scrollIntoView({block:'nearest'});
+  });
+  function syncLayout() {
+    board.classList.toggle('expanded',!!view.expanded);
+    expand.textContent=view.expanded?'Return to plan':'Expand grids';
+    expand.setAttribute('aria-pressed',String(!!view.expanded));
+    if (view.expanded) {
+      host.append(screen);
+      screen.append(board);
+      screen.showModal();
+    } else if (screen.open) {
+      screen.close();
+      host.append(board);
+      screen.remove();
+    }
+  }
+  if (!edit) {board.append(tools); status.hidden=true;}
+  tools.append(expand);
   board.append(panes,pit);
   host.append(board);
+  syncLayout();
   function select(value) {
     selected=value;
     board.classList.toggle('placing',!!value);
@@ -77,7 +107,10 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
       b.setAttribute('aria-pressed',String(!!value && b.dataset.card===value.card.id &&
         (value.card.recess || b.dataset.period===String(value.from))));
     }
-    for (const cell of board.querySelectorAll('[data-target]')) cell.tabIndex=value ? 0 : -1;
+    for (const cell of board.querySelectorAll('[data-target]')) {
+      cell.tabIndex=value && (cell===pit || cell.querySelector('[aria-pressed=true]') ||
+        cell.matches('tbody tr:first-child td:nth-child(2)')) ? 0 : -1;
+    }
     editSelection.hidden=clear.hidden=!value;
     park.hidden=!value || value.card.pit || value.card.recess;
     status.textContent=value ? [value.card.subject,value.card.className,value.from!=null && 'P'+value.from,
@@ -101,10 +134,21 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
   function destination(cell,target) {
     if (!edit) return;
     cell.dataset.target=target.axis;
-    cell.tabIndex=selected?0:-1;
+    cell.tabIndex=selected && cell.cellIndex===1 && cell.parentElement.sectionRowIndex===0 ? 0 : -1;
     cell.addEventListener('click',e=>{if (e.target===cell) place(target);});
     cell.addEventListener('keydown',e=>{
-      if (e.target===cell && ['Enter',' '].includes(e.key)) {e.preventDefault();place(target);}
+      if (!selected || target.axis==='pit') return;
+      if (e.target===cell && ['Enter',' '].includes(e.key)) {e.preventDefault();place(target);return;}
+      const delta={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[-1,0],ArrowDown:[1,0]}[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      const row=cell.parentElement;
+      const next=row.parentElement.rows[row.sectionRowIndex+delta[0]]?.cells[cell.cellIndex+delta[1]];
+      if (next?.dataset.target) {
+        cell.tabIndex=-1;
+        next.tabIndex=0;
+        next.focus();
+      }
     });
     cell.ondragover=e=>{
       if (!dragging) return;
@@ -127,8 +171,11 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
     b.dataset.period=String(from);
     b.draggable=true;
     b.setAttribute('aria-pressed','false');
-    b.onclick=()=>select(value);
-    b.ondblclick=()=>editCard(card);
+    b.onclick=()=>{
+      if (selected?.card===card && selected.from===from && selected.teacher===teacher) editCard(card);
+      else select(value);
+    };
+
     b.ondragstart=e=>{
       dragging=true;
       select(value);
@@ -141,7 +188,9 @@ export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
       for (const cell of board.querySelectorAll('.drop-here')) cell.classList.remove('drop-here');
     };
   }
-  board.onkeydown=e=>{if(e.key==='Escape') select(null);};
+  board.onkeydown=e=>{
+    if (!view.expanded && e.key==='Escape') select(null);
+  };
   if (edit && rows.some(r=>r.recess)) {
     const mode=el('select');
     mode.setAttribute('aria-label','Recess movement');

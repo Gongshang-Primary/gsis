@@ -296,7 +296,7 @@ export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
   const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
   if (!nav.isConnected) ui.tabs.append(nav);
-  if (!['Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression'].includes(tab))
+  if (!['Stapler', 'Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression'].includes(tab))
     ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],
