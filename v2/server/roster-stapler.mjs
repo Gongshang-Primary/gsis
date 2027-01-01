@@ -493,12 +493,12 @@ function weekBasis(source,date) {
 
 // A date can be edited after import. The working day and the actual
 // import are separate choices. Never infer identity from display names.
-function uploadedStart(sql,date,day) {
+function uploadedStart(sql,date,day,previewSource=false) {
   try {
     const weeks=sourceWeeks(sql,date,true);
     if (!weeks) return;
     const stamp=weekBasis(weeks,date);
-    if (!stamp || !day || day.staplerDate) return null;
+    if (!stamp || !day || (day.staplerDate && !previewSource)) return null;
     const {day:original,staffIds}=checkedImportDay(weeks,date,weeks.load());
     const people=new Map(day.staff.map(person=>[person.id,person]));
     const staff=staffIds.map(id=>people.get(id));
@@ -817,7 +817,12 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   setup(sql);
   if (body.snapshot!==undefined) check(['read','absences'].includes(action) &&
     ['confirmed','applied'].includes(body.snapshot),'Choose a saved timetable to preview.');
-  if (action==='dates') return planningDates(sql,user,now);
+  // A saved plan's source preview is strictly read only. It is separate
+  // from the one time choice to seed a date from the original upload.
+  if (body.previewSource!==undefined)
+    check(body.previewSource===true && action==='read' && body.snapshot===undefined &&
+      body.upload===undefined && body.copyLessons===undefined,'Choose only a baseline preview.');
+  if (action==='dates') return {...planningDates(sql,user,now),revision};
   const data=noticeRoster(sql,date,date);
   if (Object.hasOwn(dateActions,action) || ['reviewReset','prepareDateChange','checkDateChange'].includes(action))
     return lifecycle(sql,user,body,now,data);
@@ -839,6 +844,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     authority(sql,user,date,body,rights,now);
     rights=access(sql,user,date,data,now);
   }
+  if (body.previewSource)
+    check(manages(user,data,date),'Only a date manager can preview the uploaded baseline.',403);
   const {permitted,...publicRights}=rights;
   const output={date,revision,...publicRights,version:0,confirmedVersion:null,appliedVersion:null,
     blocked:'',lock:null,staff:[],startLessons:[],lessons:[],history:[],initialised:false};
@@ -860,6 +867,17 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   let proposedSetup;
   const published=staffDirectory(sql,day);
   let plan=state.version ? read(sql,date,state.version) : initial;
+  if (action==='reviewHistory') {
+    check(manages(user,data,date),'Only a date manager can inspect this history without editing.',403);
+    const {targetVersion}=body;
+    check(initial && body.version===state.version && revision===body.revision &&
+      Number.isSafeInteger(targetVersion) && targetVersion>=0 && targetVersion<state.version &&
+      (targetVersion===0 || state.history.some(row=>row.version===targetVersion)),
+      'Refresh this date and choose an earlier saved version.',409);
+    const archived=targetVersion===0 ? initial : read(sql,date,targetVersion);
+    return {date,version:state.version,revision,targetVersion,lessons:archived.lessons,
+      previewSetup:{...previewSetup(plan,archived,true),canRestore:false,viewOnly:true}};
+  }
   if (action==='exportWeek') {
     check(user.role==='admin' && rights.canApply,'Only an administrator can export a plan week.',403);
     check(body.version===state.version && body.revision===revision,'Refresh the plan before exporting its week.',409);
@@ -876,12 +894,18 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     catch { throw new Problem('Current absences are unavailable. Retry the check.',503); }
   }
   let startDay=day, upload;
-  if (body.upload!==undefined) {
-    check((action==='read' || (action==='acquire' && body.copyLessons===true)) && rights.canApply,
-      'Only a date manager can start a new plan from the uploaded baseline.',403);
-    check(!initial,'This date already has a plan. Refresh suspension dates.',409);
-    upload=uploadedStart(sql,date,day);
-    check(upload && same(upload.details,body.upload),'The uploaded baseline changed. Refresh the date and review it again.',409);
+  if (body.upload!==undefined || body.previewSource) {
+    if (body.previewSource) {
+      check(initial && state.version===body.version,'The plan changed. Refresh suspension dates.',409);
+      upload=uploadedStart(sql,date,day,true);
+      check(upload,'No verified upload for this date. The saved plan stays unchanged.',409);
+    } else {
+      check((action==='read' || (action==='acquire' && body.copyLessons===true)) && rights.canApply,
+        'Only a date manager can start a new plan from the uploaded baseline.',403);
+      check(!initial,'This date already has a plan. Refresh suspension dates.',409);
+      upload=uploadedStart(sql,date,day);
+      check(upload && same(upload.details,body.upload),'The uploaded baseline changed. Refresh the date and review it again.',409);
+    }
     startDay=upload.day;
     if (action==='read') {
       check(body.revision===revision,'The timetable changed. Refresh the date before previewing.',409);
@@ -890,6 +914,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       // A preview is never a saved plan. Return only the original rows,
       // temporary aliases and timing needed by the read only renderer.
       return {date,revision,previewUpload:true,initialised:false,version:0,
+        ...(body.previewSource ? {retainedVersion:state.version} : {}),
         canEdit:false,canApply:false,canConfirm:false,uploadedWeek:upload.stamp.week,
         staff:grid.staff,lessons:grid.lessons,emptyClasses:grid.emptyClasses,formLevels:grid.formLevels,
         schoolPeriodStarts:output.schoolPeriodStarts};

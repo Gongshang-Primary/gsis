@@ -11,7 +11,8 @@ export function previewPlan({page,ctx,day,live,close,fail,snapshot,version,uploa
     const next=await ctx.stapler({action:'read',date:day,...selection});
     if (!active()) return false;
     if (upload) {
-      if (!next.previewUpload || next.initialised || next.date!==day || next.revision!==upload.revision)
+      if (!next.previewUpload || next.initialised || next.date!==day || next.revision!==upload.revision ||
+          (upload.previewSource && next.retainedVersion!==upload.version))
         throw Error('The upload is unavailable. Refresh this date.');
       // Only this in memory preview treats the upload as a starting grid.
       Object.assign(next,{initialised:true,fromDayTimetable:true,startLinksVerified:true,

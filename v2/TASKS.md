@@ -1,4 +1,9 @@
 # GSiS V2 task register
+## SRC 280 · Read only comparison after a plan starts · 2 January 2027 SGT
+
+Model: Codex. A manager can inspect the [dated upload](public/classic-preview.js) from an existing date, independently of the saved plan or its frozen starting grid. The [service](server/roster-stapler.mjs) checks the date, role, version, Roster revision, selected week and teacher mapping. An existing plan cannot be seeded again. Show current school times for reference. Managers can inspect earlier revisions without taking the editing lock. No restore option in these views.
+
+Four new cases failed before the change. All 120 baseline and STAPLER service checks passed. Six Chromium cases cover new dates, edits, previews, retained dates and the published source. Two further checks cover a second observer and a past date. After Apply, a separate original recess check passed in the 39 baseline cases. No schema, school data or authority change. Roll back to PR 407 after its verification to retain explicit archive review. Keep the existing Roster official.
 ## SRC 280 and 281 · Archive review and timetable fields · 2 January 2027 SGT
 
 Model: Codex. Hold PRs 403 through 406. Reproduced an unintended recovery in a synthetic school. Enter in the archive filter submitted the restore form and created revision 3. The same form is present in version 154. There is no evidence here about staff actions. [Review](public/stapler-revision.js) now keeps the grids and markers together. Search cannot submit. [The service](server/roster-stapler.mjs) requires explicit archive review and returns the date and both versions to check. Recovery backs up the current revision, preserves the baseline and produces an unconfirmed draft. Receipt checking stays separate. Deleted dates link to retained plans.
