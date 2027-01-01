@@ -109,6 +109,7 @@ const calendar = {
         'Open the correct year and choose List, then Export Excel. Export All includes private planning notes from earlier versions. Use Export Visible to omit those notes. Check the file before sharing.',
         'For an import, keep the original workbook headers. The current Notes field for Google Calendar stays in the event editor.',
         'Use the selected year for both dates. Enter dates as year, month and day in the template format. Enter 24 hour times as text. Match the category and any configured shift labels.',
+        'Check flagged rows before applying the workbook. Correct dates, start and end times, category and parent title. A year can hold up to 5,000 events.',
         'Select Import Excel and check the preview. Rows without IDs match by date, start time and title. Remove exact duplicates of new events. If two rows match one event, keep one row and try again.',
         'Choose Apply events. Matched events keep their visibility. Unmatched rows become hidden drafts. Review each one before clearing the hidden setting. Its venue stays private to staff even after you unhide it.',
         'Select Save. Reopen the list and compare the amended records with the source.'
@@ -171,6 +172,7 @@ const calendar = {
         'If the original has a separate Update that moves it to another date, check and apply that change first. Review again for the new event. To change a synced event, edit the original GSiS entry where possible. If you cannot identify the original, leave removals off and ask a Calendar Admin to check before you continue.',
         'For the staff destination, check the published Notes. For the parent destination, check Parent details. Day notes and older private planning notes stay out of both Google calendars.',
         'In Sync selection choose one change or the next batch of up to 50. Keep removals clear unless you have checked the listed V2 events and intend to remove them.',
+        'If another editor saves changes during the preview, close it and review again. Wait for the result after confirming. If Google confirmed a batch but the screen could not refresh, keep the receipt and reload before preparing another sync.',
         'Tick the destination and changes confirmation. Select Sync selected changes. Compare the number confirmed with the number selected.',
         'Review again for remaining changes. If a response is lost or the batch stops, refresh and review the latest Google state before another attempt.',
         'Open the destination and check a date, title and description. Repeat the review separately for the other calendar.'

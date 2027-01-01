@@ -72,15 +72,20 @@ function duration(event, year) {
   return days;
 }
 
+export function checkEventFields(values) {
+  if (!values.title.trim()) throw Error('Enter an event title.');
+  if ((values.from || values.to) && (![values.from, values.to].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ||
+      values.from >= values.to))
+    throw Error('Choose both times, with the end after the start.');
+  if (values.audience === 'Staff and parents' && !values.parentText.trim())
+    throw Error('Enter the parent event title.');
+}
+
 // Expand only in the draft. Publication still uses the ordinary event field
 // allowlist. An edit to one occurrence keeps its series and original date.
 export function editOccurrences(events, year, row, values, rule = null) {
   const span = duration(values, year);
-  if (!values.title.trim()) throw Error('Enter an event title.');
-  if ((values.from || values.to) && (!values.from || !values.to || values.from >= values.to))
-    throw Error('Choose both times, with the end after the start.');
-  if (values.audience === 'Staff and parents' && !values.parentText.trim())
-    throw Error('Enter the parent event title.');
+  checkEventFields(values);
   if (row && !events.some((e) => e.id === row.id)) throw Error('Reopen this event before editing.');
   if (!rule) {
     if (!row && events.length >= 5000) throw Error('A year can contain up to 5000 events.');
