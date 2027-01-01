@@ -2,7 +2,9 @@ import { installTableScroll } from './table.js';
 import { pendingReceipt, clearReceipt } from './roster-reports.js';
 import { button, el, modal } from './ui.js';
 import { confirmAction, form, pick, plusDays, today } from './suite-calendar-ui.js';
-import { absenceOverlap, periodEnd } from './absence-periods.js';
+import { absenceOverlap } from './absence-periods.js';
+import { periodTime } from './roster-period-time.js';
+import { reportReview } from './report-review.js';
 import { confirmationReview, eligibleRelief, previewRelief } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType } from './roster-rules.js';
 import { excelExport } from './excel.js';
@@ -25,18 +27,50 @@ function field(label, input) {
 }
 
 // Keep typed fragments separate from the address committed to the absence.
-function teacherPicker(input, ctx, existing = '') {
-  if (input.readOnly || !ctx.absenceContacts?.length) return;
-  const contacts = ctx.absenceContacts;
+function teacherPicker(input, ctx, existing = '', draft) {
+  if (input.readOnly || (!draft && !ctx.absenceContacts?.length)) return;
+  const contacts = ctx.absenceContacts || [];
   const matches = el('div', null, 'absence-matches');
   const hint = el('small', null, 'hint');
   hint.setAttribute('aria-live', 'polite');
   input.autocomplete = 'off';
-  input.placeholder = 'Name, school alias or email';
+  input.placeholder = draft ? 'Search and add teachers' : 'Name, school alias or email';
   input.closest('label').after(hint, matches);
   const choices = () => [...matches.querySelectorAll('button')];
+  const chips = el('div', null, 'report-teacher-chips');
+  if (draft) {
+    draft.teachers ??= [];
+    matches.after(chips);
+    renderChips();
+  }
+  const selected = email => draft?.teachers.some(person => person.email === email);
+  function renderChips() {
+    input.required = draft.teachers.length === 0;
+    chips.replaceChildren();
+    for (const person of draft.teachers) {
+      const remove = button(person.name + ' ×', () => {
+        draft.teachers = draft.teachers.filter(item => item.email !== person.email);
+        renderChips();
+        change(input.value);
+      });
+      remove.title = person.email;
+      remove.setAttribute('aria-label', 'Remove ' + person.name + ' · ' + person.email);
+      chips.append(remove);
+    }
+  }
   function choose(person) {
-    input.value = person.email;
+    if (draft && !selected(person.email) && contacts.filter(item => item.email === person.email).length <= 1) {
+      draft.teachers.push({ name: person.name, email: person.email });
+      renderChips();
+      change('');
+    } else change(person.email);
+  }
+  function offer(person) {
+    if (!selected(person.email))
+      matches.append(button(person.name === person.email ? person.email : person.name + ' · ' + person.email, () => choose(person)));
+  }
+  function change(value) {
+    input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus();
   }
@@ -46,11 +80,17 @@ function teacherPicker(input, ctx, existing = '') {
     const exact = contacts.filter((person) => person.email === address);
     matches.replaceChildren();
     input.setCustomValidity('');
+    if (selected(address)) {
+      hint.textContent = 'Already selected. Clear the search or choose another teacher.';
+      return;
+    }
     if (exact.length === 1) {
+      if (draft && document.activeElement === input) offer(exact[0]);
       hint.textContent = exact[0].name + ' · ' + address;
       return;
     }
-    if (address === ctx.user.email || address === existing) {
+    if (!exact.length && (address === ctx.user.email || address === existing)) {
+      if (draft && document.activeElement === input) offer({ name: ctx.user.name || address, email: address });
       hint.textContent = address;
       return;
     }
@@ -64,24 +104,45 @@ function teacherPicker(input, ctx, existing = '') {
       return;
     }
     if (/^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/.test(q)) {
+      if (draft) offer({name:q, email:q});
       hint.textContent = 'Email not found in Contacts. Check the address before saving.';
       return;
     }
     const found = contacts.filter(({ name, email }) =>
-      name.toLowerCase().includes(q) || email.split('@')[0].includes(q),
+      !selected(email) && (name.toLowerCase().includes(q) || email.split('@')[0].includes(q)),
     );
     const message = found.length
       ? 'Choose a teacher or enter a full school email.'
       : 'No match. Enter a full school email.';
     input.setCustomValidity(message);
     hint.textContent = message;
-    for (const person of found)
-      matches.append(button(person.name + ' · ' + person.email, () => choose(person)));
+    for (const person of found) offer(person);
+  }
+  const container = input.closest('[data-absence-teacher]');
+  if (container) {
+    const buttons = el('div', null, 'report-teacher-actions');
+    const clear = button('×', () => change(''));
+    clear.setAttribute('aria-label', 'Clear absent teacher');
+    const list = button('▾', () => {
+      if (matches.childElementCount) matches.replaceChildren();
+      else for (const person of contacts) offer(person);
+      input.focus();
+    });
+    list.setAttribute('aria-label', 'Show teachers');
+    buttons.append(clear, list);
+    container.classList.add('report-teacher-picker');
+    container.append(buttons);
+    container.addEventListener('focusout', event => {
+      if (!container.contains(event.relatedTarget)) matches.replaceChildren();
+    });
   }
   input.addEventListener('input', search);
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'ArrowDown' && matches.firstChild) {
+    if (e.key === 'Escape' && matches.firstChild) {
+      e.preventDefault();
+      matches.replaceChildren();
+    } else if (e.key === 'ArrowDown' && matches.firstChild) {
       e.preventDefault();
       matches.firstChild.focus();
     } else if (e.key === 'Enter' && matches.childElementCount === 1) {
@@ -95,6 +156,7 @@ function teacherPicker(input, ctx, existing = '') {
     const buttons = choices();
     const next = buttons.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
     (e.key === 'Escape' ? input : buttons[next] || input).focus();
+    if (e.key === 'Escape') matches.replaceChildren();
   };
   search();
 }
@@ -356,7 +418,7 @@ function records(container, name, rows, columns, { school, actions, remove, view
   return () => selected.size > 0 || !!panel.querySelector('details[open]');
 }
 
-function periodPicker(starts, draft, changed, type) {
+function periodPicker(starts, draft, changed, type, reportActions) {
   const node = el('div'),
     actions = el('div', null, 'ops-actions'),
     tiles = el('div', null, 'ops-periods'),
@@ -367,8 +429,7 @@ function periodPicker(starts, draft, changed, type) {
   const periods = Object.keys(starts).map(Number).sort((a, b) => a - b);
   const allowed = typePeriods(type, starts);
   const buttons = periods.map((p) => {
-    const start = starts[p],
-      end = periodEnd(p, starts);
+    const [start, end] = periodTime(p, starts);
     const tile = button(null, () => {
       const selected = new Set(draft.periods);
       if (selected.has(p)) selected.delete(p);
@@ -400,21 +461,41 @@ function periodPicker(starts, draft, changed, type) {
     status,
   );
   update((draft.periods || []).filter(p => allowed.includes(p)));
+  if (reportActions) {
+    reportActions.replaceChildren(actions);
+    node.append(el('h3', 'Periods and timings'), tiles);
+    return node;
+  }
   node.append(el('h3', 'Periods and timings'), actions, tiles,
     el('p', 'Select every period you are unavailable, including free periods. Times are Singapore time.', 'hint'));
   return node;
 }
 
-function typePicker(types, starts, draft, changed) {
+function typePicker(types, starts, draft, changed, report = false) {
   const node = el('div');
   const info = el('p', null, 'hint');
   const picker = el('div');
-  const choices = [['', 'Choose a type'], ...types.map(t => [t.id,t.label])];
-  const input = pick('Absence type', choices, draft.typeId || '', refresh);
-  input.required = true;
+  const choices = types.length ? [['', report ? 'Choose a reason' : 'Choose a type'],
+    ...types.map(t => [t.id,t.label])] : [['', 'Others']];
+  const label = report ? 'Reason' : 'Absence type';
+  const input = pick(label, choices, draft.typeId || '', refresh);
+  input.required = types.length > 0;
+  const actions = report ? el('div') : null;
+  const detail = el('input');
+  detail.maxLength = 120;
+  detail.value = draft.otherReason || '';
+  detail.oninput = () => { draft.otherReason = detail.value; };
+  const specify = field('Please specify', detail);
   function refresh(id) {
     draft.typeId = id;
     const type = types.find(t => t.id === id);
+    if (report) {
+      draft.reason = type?.label || (types.length ? '' : 'Others');
+      specify.hidden = !/^others?$/i.test(draft.reason.trim());
+      detail.disabled = specify.hidden;
+      detail.required = !specify.hidden && types.length > 0;
+      if (specify.hidden) draft.otherReason = detail.value = '';
+    }
     const notes = [];
     if (type?.todayOnly) notes.push('Today only');
     if (type?.afterMinutes != null) {
@@ -424,10 +505,14 @@ function typePicker(types, starts, draft, changed) {
     }
     info.textContent = notes.join(' · ');
     info.hidden = !notes.length;
-    if (starts) picker.replaceChildren(periodPicker(starts, draft, changed, type));
+    if (starts) picker.replaceChildren(periodPicker(starts, draft, changed, type, actions));
   }
   refresh(input.value);
-  node.append(field('Absence type',input),info,picker);
+  if (report) {
+    const row = el('div', null, 'report-reason');
+    row.append(field(label,input), actions);
+    node.append(row, specify, info, picker);
+  } else node.append(field(label,input),info,picker);
   return node;
 }
 
@@ -556,6 +641,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         'Assignments and publications stay unchanged.'),
       el('strong', lessons.length + ' lesson periods requiring relief'),
     );
+    if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote));
+    for(const item of row.plan || []) {
+      const name=ctx.data.days[row.date].staff.find(p=>p.id===item.staffId)?.name;
+      dialog.add(el('p',['P'+item.period,item.text,name && (item.combine?'Proposed combination with ':'Cover request for ')+name].filter(Boolean).join(' · ')));
+    }
     for (const d of lessons)
       dialog.add(el('p', ['P' + d.period, d.classId, d.subject, d.venueId].filter(Boolean).join(' · ')));
     dialog.submit('Confirm relief periods', async () => {
@@ -781,23 +871,29 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const teacher = el('div');
   teacher.dataset.absenceTeacher = '';
   teacher.append(field('Absent teacher(s)', alias));
-  teacherPicker(alias, ctx);
+  teacherPicker(alias, ctx, '', draft);
   top.append(teacher, firstField, lastField);
-  const submit = el('button', 'Save absence', 'primary'),
+  draft.reliefRequired ??= true;
+  const relief = pick('Is relief required?', ['Yes','No'], draft.reliefRequired ? 'Yes' : 'No',
+    value => { draft.reliefRequired = value === 'Yes'; });
+  const submitLabel = "I'm not available during the above selected periods";
+  const submit = el('button', submitLabel, 'primary'),
     submitRow = el('div', null, 'ops-actions'),
     error = el('p', null, 'error');
-  submitRow.append(submit);
+  submitRow.append(submit, el('span', 'Review relief instructions below. Nothing is saved yet.', 'hint'));
   error.setAttribute('role', 'alert');
   const hint = el('p', 'Times are Singapore time.', 'hint');
   const notice = el('p', 'You can report an absence without a timetable. The duty team reviews cover for matching lessons separately.', 'banner');
-  entry.append(top, el('hr'));
+  entry.append(top, field('Is relief required?', relief), el('hr'));
   const choices = el('div', null, 'ops-actions');
-  const clearError = () => { error.textContent = ''; choices.replaceChildren(); };
-  if (types.length) entry.append(typePicker(types, starts, draft, clearError));
-  else if (starts) entry.append(periodPicker(starts, draft, clearError));
+  const reliefReview = reportReview(ctx, starts, dateText);
+  const clearError = () => { reliefReview.reset(); error.textContent = ''; choices.replaceChildren(); };
+  entry.append(typePicker(types, starts, draft, clearError, true));
   if (!starts) entry.append(el('h3', 'Periods and timings'), clockPicker(draft), hint);
-  entry.append(notice, error, choices, submitRow);
-  body.append(entry);
+  if (starts) entry.append(el('p', 'Select every period you are unavailable, including free periods. Unselected periods may be assigned for relief.', 'report-info'));
+  else entry.append(notice);
+  entry.append(error, choices, submitRow);
+  body.append(entry, reliefReview.panel);
   if (!manage && draft.alias && ![ownAlias, email].includes(draft.alias.trim().toLowerCase())) {
     error.textContent = 'You can only report your own absence on this date.';
   }
@@ -832,7 +928,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         if (node !== error && node !== submitRow) node.inert = command.pending();
       entry.inert = false;
       submit.disabled = false;
-      submit.textContent = command.pending() ? 'Retry same report' : 'Save absence';
+      submit.textContent = command.pending() ? 'Retry same report' : submitLabel;
+      if (command.pending()) reliefReview.reset();
+      if (error.textContent) error.scrollIntoView({block:'nearest'});
     }
   }
   function resolveOverlap(plan) {
@@ -874,8 +972,13 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (submit.disabled) return;
     if (command.pending()) return commit();
     clearError();
-    const who = alias.value.trim().toLowerCase(),
-      target = who.includes('@') ? who : who + '@gsps.edu.sg';
+    const teachers=manage ? [...(draft.teachers || [])] : [];
+    const typed=alias.value.trim().toLowerCase();
+    const address=typed.includes('@') ? typed : typed+'@gsps.edu.sg';
+    if(typed && !teachers.some(p=>p.email===address))
+      teachers.push({email:address,name:ctx.absenceContacts?.find(p=>p.email===address)?.name || typed});
+    if(!teachers.length){error.textContent='Choose an absent teacher.';return;}
+    const target=teachers[0].email, who=teachers.length===1 && typed ? typed : target;
     if (starts && !draft.periods.length) {
       error.textContent = missingPeriods;
       return;
@@ -897,7 +1000,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const dates = [];
     for (let d = date; d <= to.value; d = plusDays(d, 1)) {
-      if (target !== email && !canManage(d)) {
+      if (teachers.some(p=>p.email!==email) && !canManage(d)) {
         error.textContent = 'You can only report your own absence on ' + dateText(d) + '.';
         return;
       }
@@ -905,50 +1008,20 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     }
     const range = dates.length > 1 ? { until: to.value } : {};
     const input = { alias: who, date, ...values, ...range };
-    const plan = reviewAbsence(entries, input, starts);
-    if (plan.conflicts.length) return resolveOverlap(plan);
-    if (
-      dates.length > 1 &&
-      !window.confirm('Save ' + dates.length + ' calendar days, including weekends, for ' + target + '?')
-    )
+    if(draft.reliefRequired===false) input.reliefRequired=false;
+    if(draft.otherReason?.trim()) input.otherReason=draft.otherReason.trim();
+    if(teachers.length>1) input.aliases=teachers.map(p=>p.email);
+    for(const person of teachers){
+      const plan=reviewAbsence(entries,{...input,alias:person.email},starts);
+      if(!plan.conflicts.length) continue;
+      if(teachers.length===1) {
+        if(plan.merge){delete plan.merge.reliefRequired;delete plan.merge.otherReason;}
+        return resolveOverlap(plan);
+      }
+      error.textContent=person.name+' already has an overlapping absence. Check the selected teachers.';
       return;
-    return commit(input);
+    }
+    return reliefReview.show(input,target,dates,commit,teachers);
   };
-  const month = date.slice(0, 7);
-  const first = month + '-01';
-  const last = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
-  const counts = new Map();
-  for (const row of entries)
-    if (row.date.startsWith(month)) counts.set(row.date, (counts.get(row.date) || 0) + 1);
-  const calendar = el('section', null, 'absence-month');
-  calendar.setAttribute('aria-label', 'Absence calendar');
-  const previous = button('‹', () => selectStart(plusDays(first, -1)));
-  const next = button('›', () => selectStart(plusDays(first, last)));
-  previous.setAttribute('aria-label', 'Previous month');
-  next.setAttribute('aria-label', 'Next month');
-  previous.disabled = month === '2000-01';
-  next.disabled = month === '2099-12';
-  const monthTitle = new Date(first).toLocaleDateString('en-SG', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
-  const header = el('div', null, 'absence-heading');
-  header.append(previous, el('strong', monthTitle), next);
-  const grid = el('div', null, 'absence-dates');
-  for (const name of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) grid.append(el('span', name));
-  for (let n = 0; n < (new Date(first).getUTCDay() + 6) % 7; n++) grid.append(el('span'));
-  for (let n = 1; n <= last; n++) {
-    const key = month + '-' + String(n).padStart(2, '0'),
-      count = counts.get(key) || 0;
-    const day = button(n, () => selectStart(key), date === key ? 'primary' : '');
-    day.setAttribute('aria-pressed', String(date === key));
-    day.setAttribute('aria-label', key + ' · ' + count + ' ' + (count === 1 ? 'absence' : 'absences'));
-    if (count) day.append(el('span', count));
-    grid.append(day);
-  }
-  calendar.append(header, grid);
-  header.append(button('Today', () => selectStart(today())));
-  body.append(calendar);
   records(body, 'Absence calendar', rows, columns, { actions });
 }

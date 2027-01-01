@@ -118,17 +118,18 @@ test('System Health distinguishes a missing Saturday from the following saved Mo
 });
 
 test('System Health shows missing weekdays and skips closed or suspended dates when looking ahead', t=>{
-  const {sql,day}=fixture(t);
-  const now=Date.parse('2027-01-03T23:59:00+08:00');
+  const {sql,day,saved}=fixture(t);
+  const date='2027-01-11';
+  const now=Date.parse('2027-01-10T23:59:00+08:00');
   const check=()=>rosterHealth(sql,{role:'admin'},8,now);
-  writeRoster(sql,{days:{
-    '2027-01-05':{...day,date:'2027-01-05',schoolDay:false},
-    '2027-01-06':{...day,date:'2027-01-06',lessons:day.lessons.map(l=>({...l,suspended:true}))},
+  writeRoster(sql,{...saved,days:{...saved.days,
+    '2027-01-12':{...day,date:'2027-01-12',schoolDay:false},
+    '2027-01-13':{...day,date:'2027-01-13',lessons:day.lessons.map(l=>({...l,suspended:true}))},
   }});
   const report=check();
   assert.equal(report.target,date);
   assert.deepEqual(report.timetable[date],{configured:false,nextSaved:null});
   const label=timetableStatus(date,report.timetable[date]);
-  assert.match(label,/No active timetable.*Mon.*4 Jan 2027.*No later active timetable/);
+  assert.match(label,/No active timetable.*Mon.*11 Jan 2027.*No later active timetable/);
   assert.doesNotMatch(label,/weekend/);
 });

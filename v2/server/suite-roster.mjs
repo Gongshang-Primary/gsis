@@ -38,6 +38,7 @@ export function confirmRelief(command, previous, user, directory, starts, now = 
       'The report or timetable changed. Review the latest report.');
   requireThat(input.staffId === staff.id && same(input.periods, selected),
     'The teacher or eligible periods changed. Review the report again.');
+  if(report.plan?.length) draft.absences.at(-1).individualRequests=true;
   return { ...previous, days: { ...previous.days, [input.date]: draft } };
 }
 
@@ -115,6 +116,11 @@ function recordAbsence(input, previous, user, starts) {
       (start === '' && end === '') || (time(start) && time(end) && start < end),
       'Enter both times with the end after the start, or leave both blank for all day.',
     );
+  }
+  if(before && before.email===email && before.date===date){
+    for(const key of ['generalNote','reliefRequired','otherReason'])
+      if(Object.hasOwn(before,key)) record[key]=before[key];
+    if(before.plan && selection) record.plan=before.plan.filter(i=>record.periods.includes(i.period));
   }
   // Validate the whole range against the saved duty list before any mutation.
   const additions = [];

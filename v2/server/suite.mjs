@@ -1,3 +1,4 @@
+import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterHolidays } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
@@ -9,7 +10,7 @@ import { verifyCaps } from './roster-caps.mjs';
 import { reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
-import { exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
+import { prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
 import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
@@ -324,6 +325,7 @@ export class Suite {
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)
       return dailyReport(this.sql,user,body,revision,Date.now(),this.dailyMail);
+    if (app === 'roster' && action === 'arrangements' && body) return arrangementPreview(this.sql,user,body);
     if (app === 'roster' && action === 'saved-baselines' && body)
       return listBaselines(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
@@ -454,6 +456,11 @@ export class Suite {
           else if (Object.hasOwn(data, 'exchange'))
             throw new Problem('Save lesson actions separately.');
         }
+        if (Object.hasOwn(body.data,'confirmRelief')) {
+          const command=body.data.confirmRelief;
+          const report=previous.absenceCalendar.find(r=>r.id===command.id && r.date===command.date);
+          data=prepareLessonRequests(data,report,command.staffId,profiles,preferences(this.sql).timing.periodStarts,project);
+        }
         if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
           const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));
           for (const id of Object.keys(data.allocationDrive))
@@ -467,7 +474,7 @@ export class Suite {
         saveTimetable(this.sql, previous, data, Object.hasOwn(body.data,'releaseAbsence'));
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data);
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
-        if (confirmation) confirmation.save(data.days[confirmation.date]);
+        if (confirmation) confirmation.save(data.days[confirmation.date],data.exchange);
         else {
           writeRoster(this.sql, data, stored);
           const now = Date.now();

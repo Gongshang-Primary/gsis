@@ -1,3 +1,5 @@
+import {arrangementPreview,checkPlan} from './roster-arrangements.mjs';
+import {contacts} from './wa.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { apply, view } from './suite-roster.mjs';
@@ -29,7 +31,7 @@ export function reportAbsence(sql, user, body, revision) {
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
   const payload = JSON.stringify([base, input, before]);
-  if (payload.length > (Array.isArray(input.ids) ? 524288 : 4096)) throw new Problem('Invalid absence request.');
+  if (payload.length > (Array.isArray(input.ids) || input.plan || input.aliases || before?.plan ? 524288 : 4096)) throw new Problem('Invalid absence request.');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
   const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
@@ -59,8 +61,9 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem('Refresh the report form.',409);
   let data;
   try {
-    data = apply({absenceEntry: input},previous,user,preferences(sql).timing.periodStarts);
+    data = prepareReports(sql,user,input,previous);
   } catch (e) {
+    if(e instanceof Problem) throw e;
     throw new Problem(e.message);
   }
   const priorCount=previous.absenceCalendar?.length || 0;
@@ -101,4 +104,63 @@ export function reportReceipts(sql, user, {pending}) {
     WHERE r.actor=? AND h.action IN ('Report absence','Edit report','Cancel report')
     ORDER BY h.revision DESC LIMIT 20`,user.email));
   return {recent,matched:match?.revision ?? null};
+}
+
+function prepareReports(sql,user,input,previous) {
+  const {aliases=[input.alias], plan=[], generalNote='', otherReason='', reliefRequired=true, ...base}=input;
+  const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
+  if(editing && ['aliases','plan','generalNote','otherReason','reliefRequired'].some(k=>Object.hasOwn(input,k)))
+    throw new Problem('Review this report separately before editing.');
+  if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
+      (input.aliases && aliases[0]!==input.alias) || typeof reliefRequired!=='boolean' ||
+      typeof generalNote!=='string' || generalNote.length>1000 || typeof otherReason!=='string' ||
+      otherReason.length>250 || !Array.isArray(plan) || plan.length>6222 || (!reliefRequired && plan.length))
+    throw new Problem('Check the report details.');
+  const starts=preferences(sql).timing.periodStarts;
+  let data=previous;
+  const offset=previous.absenceCalendar?.length || 0;
+  for(const alias of aliases){
+    data=apply({absenceEntry:input.aliases?{...base,alias}:base},data,user,starts);
+    if(data.absenceCalendar.length-offset>366) throw new Problem('Submit up to 366 teacher dates at a time.');
+  }
+  if(editing) return data;
+  const rows=data.absenceCalendar.slice(offset);
+  const requests=new Set(), absent=new Set();
+  const requestedDates=new Set(plan.filter(i=>i?.staffId).map(i=>i.date));
+  if(requestedDates.size && aliases.length>1) {
+    const batch=new Set(rows.map(r=>r.email));
+    for(const p of contacts(sql)) if(batch.has(p.email?.trim().toLowerCase()))
+      for(const date of requestedDates) absent.add(JSON.stringify([date,p.id]));
+  }
+  let used=0;
+  for(const row of rows){
+    if(generalNote.trim()) row.generalNote=generalNote.trim();
+    if(otherReason.trim()) row.otherReason=otherReason.trim();
+    if(!reliefRequired) row.reliefRequired=false;
+    const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
+    if(!items.length && !(requestedDates.has(row.date) && aliases.length>1)) continue;
+    const view=arrangementPreview(sql,user,row);
+    if(view.staffId) absent.add(JSON.stringify([row.date,view.staffId]));
+    if(!items.length) continue;
+    if(new Set(items.map(i=>i.period)).size!==items.length) throw new Problem('Choose one request per period.');
+    row.plan=items.map(({period,lessonId,text='',staffId,combine=false})=>{
+      if(!row.periods?.includes(period) || typeof lessonId!=='string' || typeof text!=='string' ||
+         text.length>500 || typeof combine!=='boolean' || (staffId!==undefined && typeof staffId!=='string') ||
+         (!text.trim() && !staffId) || (combine && !staffId)) throw new Problem('Check the lesson instructions.');
+      if(staffId){
+        const key=JSON.stringify([row.date,staffId,period]);
+        if(requests.has(key)) throw new Problem('Choose different colleagues for simultaneous lessons.');
+        requests.add(key);
+      }
+      return {period,lessonId,...(text.trim()?{text:text.trim()}:{}),...(staffId?{staffId,combine}:{})};
+    });
+    checkPlan(view,row.plan);
+    used+=items.length;
+  }
+  if(used!==plan.length) throw new Problem('Check the teachers and dates in your instructions.');
+  for(const key of requests){
+    const [date,id]=JSON.parse(key);
+    if(absent.has(JSON.stringify([date,id]))) throw new Problem('A colleague in this report cannot provide cover.');
+  }
+  return data;
 }
