@@ -293,3 +293,10 @@ The original editor exposed two defects in additional synthetic review. Applying
 5. [Absence review](tests/roster-review.spec.js) and [report continuity](tests/roster-report-continuity.spec.js) check saved outcomes, retries, editor evidence and retained filters. [Venue checks](tests/venues-board.spec.js) cover the narrow phone toolbar, recurring dates, conflicts and cancellations.
 
 These fixtures do not establish authenticated acceptance, delivery or historical coverage. Keep Dot request 381A open. Legacy Roster remains official.
+
+## Laptop planner and report selection
+
+1. [STAPLER school fixture](tests/roster-stapler.spec.js) checks the 100 teacher and 40 class plans at 1920 by 1080, 1366 by 768 and 1366 by 900. Both grid panels and Card Pit must fit vertically on the laptop. Keep period scrolling synchronised. Expanded details may take a full row.
+2. [Report selection](tests/roster-review.spec.js) verifies that omitted text is absent in the submitted command and the saved SQLite rows after adding a teacher, extending dates or shortening dates. Preserve matching notes and a valid colleague on the remaining day. [Navigation](tests/report-navigation.test.mjs) checks role changes, sign out and uncertain receipts.
+3. [Personal history service](tests/roster-personal-history.test.mjs) and [browser](tests/roster-personal-history.spec.js) check the current teacher, visible publication history, pagination and receipts. Earlier Google records, old teaching instructions and provider delivery cannot be inferred. No retrospective acknowledgement or notification is created.
+4. Revert the V2 Worker version if needed and retain school data, receipts and publishing authority. Repeat Dot 381A read checks on the actual serving build before accepting live behaviour.

@@ -12,7 +12,7 @@ const opener=origin+'/v2/roster/?date='+first;
 const admin={email:'admin@gsps.edu.sg',role:'admin'};
 
 // Real page, API handlers and SQLite. No external resources or messages.
-async function harness(page,{socket=false,incoming=false,confirmed=false,dropDecision=false,dropDecisionCheck=false,dropPublication=false,dropCheck=false,shared=false,batch=false}={}) {
+async function harness(page,{socket=false,incoming=false,confirmed=false,dropDecision=false,dropDecisionCheck=false,dropPublication=false,dropCheck=false,shared=false,batch=false,separateRooms=false}={}) {
   const db=new DatabaseSync(':memory:');
   const sql={exec(q,...params){
     const rows=db.prepare(q).all(...params);
@@ -31,6 +31,7 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
     day.staff.push({...day.staff[0],id:'second',name:'Example Two'});
     day.lessons[0].venue='Hall';
     day.lessons.push({...day.lessons[0],id:'two',className:'2B',teachers:['second']});
+    if (separateRooms) day.lessons[1].venue='Room Two';
     if (batch) {
       day.staff.push({...day.staff[0],id:'free',name:'Free Example'},
         {...day.staff[0],id:'spare',name:'Spare Example'});
@@ -596,6 +597,102 @@ test('lost decision prevention · a second tab conflict retires the incoming but
     await page.reload();
     await expect(page.getByText(/This request is unavailable/)).toBeVisible();
     await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+for (const change of ['extend dates','add teacher','shorten dates']) {
+  test('No relief instructions survives a scope change to '+change,async({page})=>{
+    const f=await harness(page,{batch:true,separateRooms:true});
+    page.on('dialog',d=>d.accept());
+    try {
+      await page.goto(opener+'#Report');
+      const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+      const end=page.getByLabel('End date',{exact:true});
+      const click=name=>page.getByRole('button',{name,exact:true}).click();
+      const review=()=>click("I'm not available during the above selected periods");
+      const add=async name=>{
+        await alias.fill(name);
+        await alias.press('Enter');
+        await expect(alias).toHaveValue('');
+      };
+      await add('teacher');
+      if(change==='shorten dates') await end.fill(second);
+      for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+      await review();
+      const text=page.getByLabel('Instructions for P2 to P3');
+      await text.fill('Withheld lesson');
+      await page.getByLabel('General note for this absence').fill('Withheld general');
+      if(change==='shorten dates')
+        await page.getByLabel('Note for this teacher and date').fill('Withheld personal');
+      await click('No relief instructions');
+      if(change==='add teacher') await add('second');
+      else await end.fill(change==='extend dates'?second:first);
+      await review();
+      await expect(text).toHaveValue('Withheld lesson');
+      await expect(page.getByText(/earlier general note was cleared/)).toBeVisible();
+      const skip=page.getByRole('button',{name:'No relief instructions'});
+      await expect(skip).toHaveAttribute('aria-pressed','true');
+      await expect(text).toHaveJSProperty('readOnly',true);
+      await expect(page.locator('.review-summary')).toContainText('All instructions and general notes are excluded');
+      f.releaseReport();
+      await click('Submit absence');
+      const n=change==='shorten dates'?1:2;
+      await expect.poll(()=>f.read().absenceCalendar.length).toBe(n);
+      const requests=f.traffic.filter(r=>r.action==='report');
+      expect(requests.length).toBeGreaterThan(0);
+      expect(JSON.stringify(requests)).not.toContain('Withheld');
+      const rows=f.read().absenceCalendar;
+      expect(rows.every(r=>r.instructionsNA===true)).toBe(true);
+      expect(JSON.stringify(rows)).not.toContain('Withheld');
+      expect(f.errors).toEqual([]);
+    } finally { f.close(); }
+  });
+}
+
+test('Narrowing an absence keeps exact matching dated instructions and an eligible colleague only',async({page})=>{
+  const f=await harness(page,{batch:true,separateRooms:true});
+  page.on('dialog',d=>d.accept());
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    const review=()=>click("I'm not available during the above selected periods");
+    await alias.fill('teacher');
+    await alias.press('Enter');
+    await page.getByLabel('End date',{exact:true}).fill(second);
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await review();
+    const text=page.getByLabel('Instructions for P2 to P3');
+    const personal=page.getByLabel('Note for this teacher and date');
+    const general=page.getByLabel('General note for this absence');
+    await text.fill('Removed day');
+    await personal.fill('Removed note');
+    await general.fill('Only the original range');
+    await page.getByLabel('Absence date',{exact:true}).selectOption(second);
+    await expect(text).toHaveValue('');
+    await text.fill('Tuesday lesson');
+    await personal.fill('Tuesday only');
+    await click('Own arrangements');
+    await click('P2 · Math · 2A · Hall');
+    await click('Cover by Free Example · P2');
+    await click('Keep arrangements');
+    await page.getByLabel('Start date',{exact:true}).fill(second);
+    await expect(page).toHaveURL(new RegExp('date='+second));
+    await review();
+    await expect(text).toHaveValue('Tuesday lesson');
+    await expect(personal).toHaveValue('Tuesday only');
+    await expect(page.getByText(/earlier general note was cleared/)).toBeVisible();
+    await expect(general).toHaveValue('');
+    f.releaseReport();
+    await click('Submit absence');
+    await expect.poll(()=>f.read().absenceCalendar.length).toBe(1);
+    const [saved]=f.read().absenceCalendar;
+    expect(saved.date).toBe(second);
+    expect(saved.generalNote).toBe('Tuesday only');
+    expect(saved.plan.map(p=>p.text)).toEqual(['Tuesday lesson','Tuesday lesson']);
+    expect(saved.plan.map(p=>p.staffId)).toEqual(['free',undefined]);
+    expect(JSON.stringify(saved)).not.toMatch(/Removed|original range/);
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
 });

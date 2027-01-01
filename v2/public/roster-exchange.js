@@ -6,6 +6,7 @@ import { actions, confirmAction, pick } from './suite-calendar-ui.js';
 import { dateLabel, personalTimetable } from './roster-personal-timetable.js';
 import { schoolInterval } from './roster-period-time.js';
 import { publicationLabel } from './roster-publication-label.js';
+import { personalHistoryPanel } from './roster-personal-history.js';
 import { personalDutyTable } from './roster-personal-duties.js';
 
 function coverLabel(row) {
@@ -317,12 +318,15 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   cancellationHistory(content,ctx,today,selected);
   // V2 receipts cover one exact publication. Review each date separately,
   // including any instructions, even when several updates are waiting.
-  function receipts(title, days) {
+  function receipts(host, title, days, pending=false) {
     if (!days.length) return;
     const panel = el('details');
     panel.style.overflowWrap = 'anywhere';
-    panel.append(el('summary', title + ' · ' + days.length),
-      el('p','Only the latest visible duties for each date are listed.','hint'));
+    const summary = el('summary');
+    const label = el(pending ? 'h3' : 'span', title + ' · ' + days.length);
+    label.style.display = 'inline';
+    summary.append(label);
+    panel.append(summary, el('p','Only the latest visible duties for each date are listed. A receipt covers the duties in one publication.','hint'));
     let offset = 0;
     const more = button('Show more dates', show);
     function show() {
@@ -338,14 +342,20 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
       if (offset < days.length) panel.append(more);
     }
     panel.ontoggle = () => { if (panel.open && !offset) show(); };
-    content.append(panel);
+    host.append(panel);
   }
-  if (typeof ctx.whatsapp === 'function') {
+  if (typeof ctx.whatsapp === 'function' && ctx.waDuties && !ctx.brief) {
+    const updates = el('section',null,'ops-acknowledgements');
     const pending = dates.filter(day => !ctx.waDuties[day].acknowledged);
-    if (dates.length && !pending.length) content.append(el('p','All visible duties acknowledged.','hint'));
-    receipts('Updates to acknowledge', [...pending.filter(day => day >= today), ...pending.filter(day => day < today).reverse()]);
-    receipts('Acknowledgement history', dates.filter(day => ctx.waDuties[day].acknowledged).reverse());
+    if (!pending.length) updates.append(el('h3','Updates to acknowledge'),
+      el('p','No outstanding updates.'),el('p','Only visible V2 relief duties are included.','hint'));
+    receipts(updates,'Updates to acknowledge', [...pending.filter(day => day >= today), ...pending.filter(day => day < today).reverse()],true);
+    receipts(updates,'Acknowledgement history', dates.filter(day => ctx.waDuties[day].acknowledged).reverse());
+    content.append(updates);
   }
+  if (ctx.personalHistory && !ctx.brief) content.append(personalHistoryPanel(ctx));
+  const timetable = !selected && ctx.teacherPattern && el('div');
+  if (timetable) content.append(timetable);
   function section(title, empty, items) {
     const host = el('section');
     host.append(el('h3', title));
@@ -390,7 +400,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   requests('Colleagues’ relief requests', 'No colleague requests.', records.filter(r => r.incoming));
   requests('Requests you sent', 'No requests sent.', records.filter(r => r.mine));
   ui.showContent(content);
-  if (!selected && ctx.teacherPattern) personalTimetable(content, ctx, today);
+  if (timetable) personalTimetable(timetable, ctx, today);
   ctx.status(dates.length + ' dates with published duties · ' +
     records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
 }

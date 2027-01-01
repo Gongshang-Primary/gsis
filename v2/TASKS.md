@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 280 and 281 · Laptop grids, withheld instructions and personal history · 2 January 2027 SGT
+
+Model: Codex. The previous original editor revision passed [CI](https://github.com/Gongshang-Primary/gsis/actions/runs/53193923287). Additional synthetic testing identified a Class POV scope defect. The next revision, 31d0830a, passed 1,828 local service checks including the corrected detached table fixture. Keep both candidates off traffic. In a separate Report Absence test, changing the dates or teachers could restore instructions after an explicit omission.
+
+The correction keeps the omission active across form changes. My Relief Duties shows the signed in teacher’s verified V2 publications and the current acknowledgement scope. Both original planner grids and the Card Pit now fit a 1366 by 768 laptop in the synthetic school fixture. See [acceptance](ROSTER-ACCEPTANCE.md). Verify the exact release in CI before changing V2 traffic. Legacy Roster remains official. No dispatch, migration or replacement of school data.
+
 ## SRC 280 and 281 · Saved preview and original period scope · 2 January 2027 SGT
 
 Model: Codex. The first original editor candidate must stay off traffic. Additional synthetic Class POV testing changed two lessons without classes. The corrected adapter limits scope, previews changes and preserves Teacher POV. Preview STAPLER opens the saved workspace without acquiring an editing lock. See [the workflow](ROSTER-WORKFLOWS.md) and [test evidence](ROSTER-ACCEPTANCE.md).

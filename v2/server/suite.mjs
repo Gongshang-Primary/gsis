@@ -9,6 +9,7 @@ import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
+import { personalHistory } from './roster-personal-history.mjs';
 import { personalQuota } from './roster-personal-quota.mjs';
 import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
@@ -393,6 +394,8 @@ export class Suite {
       return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : publishedTimetable(this.sql,body.date);
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'personal-history')
+      return personalHistory(this.sql,user,body,revision);
     if (app === 'roster' && action === 'personal-quota' && body)
       return personalQuota(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)

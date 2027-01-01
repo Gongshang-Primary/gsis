@@ -115,3 +115,10 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 1. Check My Relief Duties using Singapore today while a different work date is selected. Compare the published row and usual baseline under the same times. Review Today, Upcoming and Past duties by period, class or group, venue, source and instructions.
 2. A cancellation removes the affected duty from current assignments. Check its date and earlier acknowledgement separately. An unverified publication, broken account link or missing time must not produce a positive receipt.
 3. On a synthetic absence with several teachers, review each outcome. Check the original reporter and the latest verified editor for each instruction. A lost reply requires checking its saved result before any retry. Keep confirmed rows out of Retry unresolved.
+
+## Reviewing a changed absence selection
+
+1. Select two adjacent lessons. Enter instructions, an individual note and an eligible colleague proposal. Choose No relief instructions and accept the omission.
+2. Change the end date, add another teacher or shorten the range. Review again. The omission stays selected. The old general note clears and the form explains why. A valid colleague arrangement remains independent of omitted text.
+3. Narrow the start date. Review the remaining teacher and day. Only matching lessons can recover instructions and proposals. The current preview must still allow the proposed colleague. A new recipient does not inherit the old note.
+4. Open My Relief Duties. Check Updates to acknowledge and My published duty history. Review the original hours and exact receipt for an issued duty. Earlier publications do not replace the current one. A publication, an acknowledgement and a delivered message are separate records.

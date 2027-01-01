@@ -63,6 +63,21 @@ function instructionTable(draft, starts, changed) {
   return wrap;
 }
 
+// Rebuild lesson previews after a start date change. Keep only exact dated
+// keys that still belong to the selection and the current reporting role.
+// Never reuse the general note, reviewed timetable or colleague availability.
+export function retainedReview(review,first,last,canReview) {
+  if (!review) return {};
+  const included=(day,address)=>day>=first && day<=last && canReview(day,address);
+  const lessons=map=>new Map([...(map || [])].filter(([key])=>{
+    const [day,address]=JSON.parse(key);
+    return included(day,address);
+  }));
+  const personal=new Map([...(review.personal || [])].filter(([,item])=>included(item.date,item.email)));
+  const generalCleared=!!(review.general?.trim() || review.generalCleared);
+  return {omit:review.omit===true,notes:lessons(review.notes),choices:lessons(review.choices),personal,generalCleared};
+}
+
 function planRows(drafts, omitNotes) {
   const result = [];
   for (const {date, email, lessons, selected, notes} of drafts.values()) {
@@ -105,7 +120,12 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const people = teachers.length ? teachers : [{name:email,email}];
     const addresses = people.map(person=>person.email).sort();
     const scope = JSON.stringify([addresses,dates]);
-    if (memory.scope !== scope) Object.assign(memory,{scope,general:'',omit:false});
+    // A general note belongs to the exact selection. The exclusion applies
+    // to this whole report until the author explicitly switches it off.
+    if (memory.scope !== scope) {
+      if (memory.general?.trim()) memory.generalCleared=true;
+      Object.assign(memory,{scope,general:''});
+    }
     const included = (day,address) => dates.includes(day) && addresses.includes(address);
     const selection = JSON.stringify([scope,input.periods,input.reliefRequired,input.start,input.end]);
     if (memory.selection !== selection) Object.assign(memory,{selection,drafts:new Map()});
@@ -160,7 +180,13 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const general = el('textarea');
     general.rows = 3;
     general.value = memory.general;
-    general.oninput = () => { memory.general = general.value; };
+    const cleared=el('small','The teachers or dates changed. The earlier general note was cleared. Enter a new note only if it applies to this selection.','ops-warning');
+    if (memory.generalCleared) note.append(cleared);
+    general.oninput = () => {
+      memory.general = general.value;
+      memory.generalCleared=false;
+      cleared.remove();
+    };
     general.setAttribute('aria-label','General note for this absence');
     const multiple = people.length * dates.length > 1;
     note.append(el('small','For duty review. Enter teaching instructions in the lesson table for the assigned relief teacher.'));
@@ -218,9 +244,9 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       const items = planRows(drafts,memory.omit).length;
       if (items) summary.append(el('div', items + (items === 1 ? ' period' : ' periods') +
         ' with instructions or arrangements across this report.'));
-      skip.setAttribute('aria-pressed', String(memory.omit));
+      skip.setAttribute('aria-pressed', String(!!memory.omit));
       for (const text of panel.querySelectorAll('textarea')) text.readOnly = memory.omit;
-      if (memory.omit) summary.append(el('div','All instructions and general notes are excluded. Your text stays in this form. Relief choices are unchanged.'));
+      if (memory.omit) summary.append(el('div','All instructions and general notes are excluded. Relief choices are unchanged. Select No relief instructions again to include matching text.'));
     }
 
     function draw() {

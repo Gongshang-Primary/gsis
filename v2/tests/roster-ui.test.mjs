@@ -235,7 +235,14 @@ test('My Relief Duties and the personal timetable agree on untimed duties',async
   let content;
   ui.showContent=node=>{content=node;};
   myReliefDuties({ui,ctx,date,today:date,personalDuties(){}});
-  content.children[0].isConnected=true;
+  // The timetable can be nested alongside acknowledgment and history panels.
+  // Mark the mounted subtree, independent of the order of those sections.
+  function connect(node) {
+    if (!node?.children) return;
+    node.isConnected=true;
+    node.children.forEach(connect);
+  }
+  connect(content);
   await Promise.resolve();
   const duty=nodes.find(n=>n.tag==='td' && n.children[0]?.textContent==='P17');
   assert.equal(duty.children.at(-1).textContent,'Time not recorded');
