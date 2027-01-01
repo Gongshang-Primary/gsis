@@ -487,3 +487,5 @@ export function restorePlan(payload,{date,staff,starts,separateCards=false}) {
   return {lessons,warnings,...(used.size<staff.length ? {represented:[...used]} : {}),...(relief.length ? {relief,absent} : {}),
     ...(customClasses.length ? {customClasses} : {}),...(emptyClasses.length ? {emptyClasses} : {})};
 }
+
+export {key as nativeName,timing as nativePeriods,compactFormat};

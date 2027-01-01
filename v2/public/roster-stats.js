@@ -2,7 +2,8 @@ import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, today, daysBetween } from './suite-calendar-ui.js';
 import { periods, publishedCounts } from './suite-roster-policy.js';
 
-const measures = [['absent', 'Periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
+const measures = [['absent', 'Known timetable periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
+const absenceDays = daily => ['absentDays',daily ? 'Teachers absent on timetable' : 'Timetable absence days'];
 const pageSize = 7;
 const counts = () => ({absentDays:0, absent:0, relief:0, combined:0, charged:0});
 const known = value => value !== '' && value != null && Number.isFinite(+value) && +value >= 0;
@@ -10,6 +11,18 @@ const uncertain = row => row.accountingUnconfirmed || row.actualReviewRequired |
 // The V2 publication stored by display() has no verified completion source.
 // Neither a visible assignment nor an acknowledgement proves work performed.
 const unavailable = 'Completion unavailable. Roster records publication and acknowledgement only.';
+
+// Keep verified subtotals separate from exact figures. The table, filters and
+// workbook must use the same labels, and charts must not plot incomplete bars.
+function markPartial(row) {
+  const {relief,combined,charged}=row;
+  row.partial={relief,combined,charged};
+  row.relief=row.combined=row.charged='';
+}
+function figure(row,key) {
+  if (row.partial?.[key]===undefined) return row[key];
+  return row.partial.relief ? row.partial[key]+' known' : 'Unavailable';
+}
 
 // Opening balances are dated snapshots. A newer opening supersedes the older
 // opening and every publication before the new date, including copied balances.
@@ -68,7 +81,8 @@ export function summariseRange(data, from, to, user, mode = 'published') {
   const validRange = valid(from) && valid(to) && from <= to;
   const dates = validRange ? Object.keys(data.days || {}).filter(d => d >= from && d <= to && allowed(d)).sort() : [];
   const totals = new Map(), names = new Map(), publishedStaff = new Set(), details = [], entries = [];
-  const running = {...counts(),unknownDays:0};
+  const running = {...counts(),unknownDays:0}, partialStaff = new Set();
+  let partialRange=false;
   let unknown = 0, countedDates = 0;
   const onlyCompleted = mode === 'completed';
   const calendarDays = validRange ? daysBetween(from,to) + 1 : 0;
@@ -107,33 +121,45 @@ export function summariseRange(data, from, to, user, mode = 'published') {
       person(id).absent = set.size;
       const slots = [...set].sort((a,b)=>a-b).join(', ');
       if (missing.has(id)) daily.unknownDays++;
-      entry(id,'Absence',missing.has(id) ? (slots ? slots + ' + unknown' : 'Unknown') : slots);
+      entry(id,'Timetable absence',missing.has(id) ? (slots ? slots + ' + unknown' : 'Unknown') : slots);
     }
-    const duties = new Map();
-    for (const row of published || []) {
-      if (!row?.coverStaffId && !row?.cover) continue;
-      const id = row.coverStaffId;
-      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,54}$/.test(id) ||
-          !Number.isInteger(row.period) || row.period < 0 || row.period > 39 ||
-          (row.charge !== undefined && ![0,1].includes(row.charge))) { unknown++; continue; }
+    const duties = new Map(), incomplete = new Set();
+    let unidentified=false;
+    function exclude(id,period) {
+      unknown++;
+      if (onlyCompleted) return;
+      if (id) incomplete.add(id);
+      else unidentified=true;
+      entry(id,'Unverified cover',period==null ? 'Unknown' : String(period),{evidence:'Excluded from totals'});
+    }
+    for (const row of !published ? [] : Array.isArray(published) ? published : [null]) {
+      if (!row || typeof row!=='object' || Array.isArray(row)) { exclude(); continue; }
+      if (!row.coverStaffId && !row.cover) continue;
+      const id=row.coverStaffId;
+      const validPeriod=Number.isInteger(row.period) && row.period>=0 && row.period<=39;
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,54}$/.test(id)) {
+        exclude(undefined,validPeriod ? row.period : undefined);
+        continue;
+      }
+      if (!onlyCompleted) {
+        if (!members.has(id) && row.cover) names.set(id,row.cover);
+        members.add(id);
+      }
+      if (!validPeriod) { exclude(id); continue; }
       const key = id + '/' + row.period;
+      const invalid=!row.cover || uncertain(row) || (row.charge!==undefined && ![0,1].includes(row.charge));
       if (duties.has(key)) {
         const prior = duties.get(key);
-        if (prior && (prior.row.charge ?? 1) !== (row.charge ?? 1)) { duties.set(key,null); unknown++; }
-        else if (prior) {
-          prior.uncertain ||= uncertain(row);
-        }
+        prior.uncertain ||= invalid || (prior.row.charge ?? 1) !== (row.charge ?? 1);
         unknown++;
-      } else duties.set(key,{row,uncertain:uncertain(row)});
+      } else duties.set(key,{row,uncertain:invalid});
     }
     for (const duty of duties.values()) {
-      if (!duty) continue;
-      if (duty.uncertain) { unknown++; continue; }
+      const {row}=duty, id=row.coverStaffId;
+      if (duty.uncertain) { exclude(id,row.period); continue; }
       coverage.assigned++;
       if (onlyCompleted) continue;
-      const {row} = duty, id = row.coverStaffId, p = person(id);
-      if (!members.has(id) && row.cover) names.set(id,row.cover);
-      members.add(id);
+      const p=person(id);
       p.relief++;
       if (row.charge === 0) p.combined++;
       else p.charged++;
@@ -155,13 +181,26 @@ export function summariseRange(data, from, to, user, mode = 'published') {
     if (available) {
       countedDates++;
       for (const id of members) publishedStaff.add(id);
+      // A name alone cannot identify which teacher's charge is missing.
+      // Limit the uncertainty to this date's roster and its range totals.
+      if (unidentified || incomplete.size) {
+        partialRange=true;
+        markPartial(daily);
+        for (const id of unidentified ? members : incomplete) {
+          markPartial(person(id));
+          partialStaff.add(id);
+          if (!totals.has(id)) totals.set(id,{id,...counts()});
+        }
+      }
     } else daily.relief = daily.combined = daily.charged = '';
     daily.running = {...running};
+    if (partialRange) markPartial(daily.running);
     if (!countedDates) daily.running.relief = daily.running.combined = daily.running.charged = '';
     details.push(daily);
   }
   for (const p of totals.values()) {
     p.name = names.get(p.id) || 'Unknown';
+    if (partialStaff.has(p.id)) markPartial(p);
     if (!publishedStaff.has(p.id)) p.relief = p.combined = p.charged = '';
   }
   const annual = user?.role === 'admin' && validRange ? annualReport(data,to) : [];
@@ -177,8 +216,9 @@ function report(rows,fields,all = fields) {
 export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
   const {totals,details,annual,entries,onlyCompleted} = summary;
   if (group === 'running') return report(details.map(({date,status,running})=>({id:date,date,status,...running})),[
-    ['date','Through date'],['status','Publication'],['absentDays','Teacher days absent'],
-    ['absent','Known periods absent'],['unknownDays','Days with unknown periods'],...measures.slice(1),
+    ['date','Through date'],['status','Publication'],['absentDays','Timetable absence days'],
+    measures[0],['unknownDays','Days with unknown periods'],...measures.slice(1).map(([key,label])=>
+      [key,label,undefined,row=>figure(row,key)]),
   ]);
   if (group === 'annual') return report(annual,[
     ['rank','Usage rank'],['name','Teacher'],['opening','Opening date'],['given','Opening R'],
@@ -192,22 +232,22 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
   const daily = group === 'date', matrix = group === 'matrix', rows = daily ? details : totals;
   const fields = daily ? [['date','Date'],['status','Publication']] : [['name','Teacher']];
   const metrics = matrix ? measures.filter(([key]) => key === metric)
-    : [['absentDays', daily ? 'Absent teachers' : 'Days absent'], ...measures];
+    : [absenceDays(daily), ...measures];
   for (const [key, label] of metrics) {
     const max = rows.reduce((n,r) => Math.max(n,r[key]),0);
     fields.push([key, matrix ? 'Range · ' + label : label, row => {
-      if (row[key] === '') return '';
+      if (row[key] === '') return figure(row,key);
       const bar = el('span', row[key]);
       bar.style.cssText = 'display:block;line-height:32px;padding-inline:6px;font-variant-numeric:tabular-nums';
       if (max) bar.style.background = 'linear-gradient(90deg, #16837b35 ' + (100 * row[key] / max) + '%, transparent 0)';
       bar.title = label + ' · ' + row[key] + ' (highest ' + max + ')';
       return bar;
-    }]);
+    },row=>figure(row,key)]);
   }
   const dates = matrix ? details.map(({date,status,members,activity}) => [
     date, date + ' · ' + status, undefined, row => {
       if (!members.has(row.id) || (metric !== 'absent' && (status === 'Draft' || onlyCompleted))) return '';
-      return activity.get(row.id)?.[metric] ?? 0;
+      return activity.has(row.id) ? figure(activity.get(row.id),metric) : 0;
     },
   ]) : [];
   return report(rows,[...fields,...dates.slice(offset,offset+pageSize)],[...fields,...dates]);
@@ -217,6 +257,7 @@ function showDetails(summary, row, daily) {
   const items = summary.entries.filter(e=>daily ? e.date === row.date : e.staff === row.id);
   const dialog = modal('Activity · ' + (daily ? row.date : row.name), true);
   dialog.add(el('p', items.length + ' records. Use Activity details to filter and export the full list.'));
+  if (row.partial) dialog.add(el('p','Some published duties could not be verified. Totals are incomplete.'));
   if (summary.onlyCompleted) dialog.add(el('p',unavailable));
   const list = el('ol');
   for (const e of items.slice(0,100)) {
@@ -229,7 +270,7 @@ function showDetails(summary, row, daily) {
 }
 
 function chart(host, rows, daily, open, state) {
-  const measure = pick('Chart measure', [['absentDays',daily ? 'Absent teachers' : 'Days absent'],...measures],
+  const measure = pick('Chart measure', [absenceDays(daily),...measures],
     state.chartMetric ?? 'relief', value => { state.chartMetric = value; offset = 0; draw(); });
   const plot = el('div'), info = el('span'), tools = el('div',null,'toolbar');
   const back = button('Previous bars',()=>{ offset -= 20; draw(); });
@@ -379,14 +420,15 @@ export function statistics(ui, ctx, date, state) {
     evidence.hidden = !coverage.calendarDays;
     heading.textContent = 'Data coverage · '+details.length+' of '+coverage.calendarDays+' calendar dates saved and accessible';
     notes.textContent = coverage.visible+' visible publications · '+coverage.hidden+' hidden publications · '+
-      coverage.draft+' drafts · '+coverage.assigned+' assigned periods. '+
+      coverage.draft+' drafts · '+coverage.assigned+' assigned periods with usable charge records. '+
       (coverage.unavailableDates ? 'Other dates may be closed, missing or outside your access. Do not assume zero activity. ' : '')+
       unavailable+' Past terms use released Calendar dates. Semesters require both Terms 1 and 2 or both Terms 3 and 4.';
     const missing = details.filter(d=>d.unknownDays).length;
     hint.textContent = annual ?
       'Each dated opening replaces earlier balances. The total includes published R from the opening date. Usage rank compares the percentage of annual quota used. It does not establish completion or allocation priority. Weekly R stays unchanged.' :
-      'Only accessible saved dates count. Combined cover uses no R. Blank means unavailable. ' +
+      'Absences count timetable entries only. Calendar reports alone are excluded. Combined cover uses no R. Blank means unavailable. ' +
       (onlyCompleted ? unavailable : 'Published duties include scheduled work. Completion is unverified.') +
+      (details.some(d=>d.partial) ? ' Totals labelled “known” exclude unverified duties. Charts omit incomplete totals. Check Activity details.' : '') +
       (missing ? ' Some absence periods are unknown. Check Activity details.' : '') +
       (matrix ? ' Export All includes every date in range.' : '') +
       (state.group==='running' ? ' Running totals start at From and keep earlier dates when filtering.' : '');
@@ -413,7 +455,8 @@ export function statistics(ui, ctx, date, state) {
           return;
         }
         if (!interactive) return;
-        const sum = key=>rows.reduce((n,r)=>n+(r[key]||0),0);
+        const partial=rows.some(r=>r.partial);
+        const sum = key=>rows.reduce((n,r)=>n+(r.partial?.[key] ?? (r[key] || 0)),0);
         const block = el('div',null,'toolbar');
         block.style.columnGap = '1.5rem';
         block.style.fontVariantNumeric = 'tabular-nums';
@@ -422,12 +465,14 @@ export function statistics(ui, ctx, date, state) {
           item.append(el('strong',sum(key)), ' '+label);
           block.append(item);
         }
-        total('absentDays',sum('absentDays')===1 ? 'teacher day absent' : 'teacher days absent');
-        total('absent',sum('absent')===1 ? 'known period absent' : 'known periods absent');
-        if (rows.some(r=>r.relief!=='')) {
-          total('relief',sum('relief')===1 ? 'cover period' : 'cover periods');
-          total('combined','combined');
-          total('charged','R used');
+        total('absentDays',sum('absentDays')===1 ? 'timetable absence day' : 'timetable absence days');
+        total('absent',sum('absent')===1 ? 'known timetable period absent' : 'known timetable periods absent');
+        const prefix=partial ? 'known ' : '';
+        if (partial && !sum('relief')) block.append(el('span','Cover and R unavailable'));
+        else if (partial || rows.some(r=>r.relief!=='')) {
+          total('relief',prefix+(sum('relief')===1 ? 'cover period' : 'cover periods'));
+          total('combined',prefix+'combined');
+          total('charged',prefix+'R used');
         } else block.append(el('span',onlyCompleted ? 'Completion unavailable' : 'No published duties recorded'));
         const plot = el('section');
         plot.setAttribute('aria-label', daily ? 'Daily activity chart' : 'Teacher activity chart');

@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { readRoster } from '../server/suite-roster-storage.mjs';
 import { startWeek } from '../public/roster-baselines.js';
+import { sourceWeeks } from '../server/roster-baselines.mjs';
+import { teacherPattern } from '../server/roster-public-timetable.mjs';
+import { stapler } from '../server/roster-stapler.mjs';
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -212,4 +215,108 @@ test('Reuse honours the recorded override when starting in the middle of a saved
   const record={start:'2027-01-04',week:'odd',sources:[{date:'2027-01-14',week:'odd'}]};
   assert.equal(startWeek(record,'2027-01-12'),'odd');
   assert.equal(startWeek(record,'2027-01-22'),'odd');
+});
+
+test('A saved import preserves the whole form catalogue and explicit recess choices through reuse and restore',t=>{
+  const {save,sql,original,list,manage,reuse}=fixture(t);
+  const baselineRecess={1:[0],2:[],3:[15,16]};
+  const formClasses=[{name:'1A',level:1,suffix:'Apple',venue:'Room A'},{name:'2Bee',level:2},{name:'3C',level:3}];
+  Object.assign(original.importBaseline,{baselineRecess,formClasses});
+  save(original,0);
+  let [item]=list();
+  const action=kind=>manage(kind,{id:item.id,revision:item.revision});
+  item=action('prune').item;
+  item=action('restore').item;
+  const exported=action('export');
+  for (const source of exported.days) {
+    assert.deepEqual(source.baselineRecess,baselineRecess);
+    assert.deepEqual(source.formClasses,formClasses);
+    assert.equal(source.baselineRecess[4],undefined);
+  }
+  const command=reuse(item.id);
+  command.reuseBaseline.sourceRevision=item.revision;
+  assert.throws(()=>save({...command,reuseBaseline:{...command.reuseBaseline,baselineRecess:{1:[7]}}}),/Review/);
+  save(command);
+  const {days}=readRoster(sql);
+  assert.equal(Object.keys(days).length,4);
+  for (const day of Object.values(days)) {
+    assert.deepEqual(day.baselineRecess,baselineRecess);
+    assert.deepEqual(day.formClasses,formClasses);
+    assert.deepEqual(day.assignments,[]);
+    assert.equal(day.appliedRecess,undefined);
+  }
+});
+
+test('Baseline metadata rejects alias collisions, forged fields, malformed levels and ambiguous timing atomically',t=>{
+  const {save,original,list,sql}=fixture(t);
+  for (const metadata of [
+    {baselineRecess:{1:[1,3]}},{baselineRecess:{0:[]}},{baselineRecess:{2:[17]}},{baselineRecess:{1:null}},
+    {formClasses:[{name:'1A',level:1},{name:'P1A',level:1}]},{formClasses:[{name:'2B',level:1}]},
+    {formClasses:[{name:'1A',level:1,absences:['private']}]},{formClasses:[{name:'TG1',level:1}]},
+    {formClasses:[{name:'1A',level:1,venue:['Hall']}]}])
+    assert.throws(()=>save({...original,importBaseline:{...original.importBaseline,...metadata}},0));
+  assert.deepEqual(list(),[]);
+  assert.deepEqual(readRoster(sql).days ?? {},{});
+});
+
+test('Reuse points to the original pattern and both parities after pruning, with current staff names',t=>{
+  const {list,save,sql,original,reuse,publish,manage,staff}=fixture(t);
+  save(original,0);
+  const [pattern]=list();
+  const source=JSON.stringify(sourceWeeks(sql,'2027-01-08').load());
+  publish(4,'Updated name');
+  save(reuse(pattern.id));
+  manage('prune',{id:pattern.id,revision:0});
+  const dates=['2027-01-22','2027-01-25'];
+  const admin={role:'admin',email:'admin@gsps.edu.sg'};
+  for (const [i,date] of dates.entries()) {
+    const mapping=sourceWeeks(sql,date);
+    const parity=i?'even':'odd';
+    assert.equal(mapping.sources.find(row=>row.date===date).week,parity);
+    assert.equal(mapping.load().days.find(row=>row.date===date).lessons[0].subject,i?'EL':'Math');
+    const result=teacherPattern(sql,admin,date,'Updated name');
+    assert.equal(result.week,parity);
+    assert.deepEqual(result.days.map(row=>row.date).sort(),dates);
+    assert.deepEqual(result.days.map(row=>row.lessons[0].subject).sort(),['EL','Math']);
+    assert.deepEqual(teacherPattern(sql,staff,date,'Updated name'),{days:[]});
+  }
+  assert.equal(JSON.stringify(sourceWeeks(sql,'2027-01-08').load()),source);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM roster_baselines')[0].n,1);
+});
+
+test('Single day reuse retains the other week without creating or exposing an operational date',t=>{
+  const {list,save,sql,original,reuse}=fixture(t);
+  save(original,0);
+  const cmd=reuse(list()[0].id);
+  cmd.reuseBaseline.through=cmd.reuseBaseline.date;
+  cmd.reuseBaseline.links.pop();
+  save(cmd);
+  const {sources}=sourceWeeks(sql,'2027-01-22');
+  assert.deepEqual(sources.filter(row=>row.fallbackOriginal).map(row=>row.date),['2027-01-11']);
+  assert.deepEqual(sources.filter(row=>!row.fallbackOriginal).map(row=>row.date),['2027-01-22']);
+  const result=teacherPattern(sql,{role:'admin'},'2027-01-22','School name');
+  assert.equal(result.week,'odd');
+  assert.deepEqual(result.days.map(row=>row.date).sort(),['2027-01-11','2027-01-22']);
+  assert.equal(readRoster(sql).days['2027-01-25'],undefined);
+  assert.equal(sourceWeeks(sql,'2027-01-25'),null);
+});
+
+test('New STAPLER copies use each selected source day’s original parity and break information',t=>{
+  const {list,save,sql,original,reuse}=fixture(t);
+  original.importBaseline.formClasses=[{name:'1A',level:1},{name:'2B',level:2}];
+  original.importBaseline.days[0].baselineRecess={1:[6],2:[]};
+  original.importBaseline.days[1].baselineRecess={1:[7],2:[4,5]};
+  save(original,0);
+  save(reuse(list()[0].id));
+  const before=readRoster(sql);
+  for (const [date,week,expected] of [
+    ['2027-01-22','odd',[['1A','6']]],
+    ['2027-01-25','even',[['1A','7'],['2B','4,5']]],
+  ]) {
+    const admin={role:'admin',email:'admin@gsps.edu.sg'};
+    const opened=stapler(sql,admin,{action:'acquire',date,version:0,revision:2,copyLessons:true},2,Date.parse('2027-01-20'));
+    assert.equal(opened.parity,week);
+    assert.deepEqual(opened.lessons.filter(r=>r.recess).map(r=>[r.className,r.periods]),expected);
+  }
+  assert.deepEqual(readRoster(sql),before);
 });

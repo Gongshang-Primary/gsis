@@ -42,6 +42,7 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
         {
           teachers: ['t1'],
           className: 'Mixed TG',
+          groupOnly: true,
           subject: 'Math',
           venue: 'Lab',
           periods: '2',
@@ -82,16 +83,25 @@ test('Dated timetable views share lesson labels, guard proposals and export the 
   assert.match(await grid.innerText(), /Suspended/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   await click('TG timetables');
-  await page.getByLabel('TG', { exact: true }).fill('Mixed TG');
+  await page.getByLabel('TG', { exact: true }).fill('Unspecified level · Mixed TG');
   assert.match(await grid.innerText(), /Alpha/);
   const options = () => page.locator('#nameOptions option').evaluateAll(nodes => nodes.map(n => n.value));
-  assert.deepEqual(await options(), ['1C', 'Blue', 'Mixed TG', 'Red']);
-  await page.getByLabel('TG', { exact: true }).fill('Blue');
+  assert.deepEqual(await options(), ['1C · Blue', '1D · Blue', '1D · Red', 'Unspecified level · Mixed TG']);
+  const group=page.getByLabel('TG', { exact: true });
+  await group.fill('Blue');
+  await group.press('Enter');
+  assert.equal(await grid.count(),0);
+  await group.fill('1C · Blue');
   assert.match(await grid.innerText(), /Art\s+Beta\s+1C/);
+  assert.doesNotMatch(await grid.innerText(), /Music|Dance|FORM/);
+  await click('Save PDF / Print');
+  assert.match(await page.evaluate(() => window.printed),/1C · Blue.*Art/s);
+  assert.doesNotMatch(await page.evaluate(() => window.printed),/Music|Dance|FORM/);
+  await group.fill('1D · Blue');
   assert.match(await grid.innerText(), /Music\s+Alpha\s+1D/);
-  assert.doesNotMatch(await grid.innerText(), /Dance|FORM/);
+  assert.doesNotMatch(await grid.innerText(), /Art|Dance|FORM/);
   await click('Class timetables');
-  assert.deepEqual(await options(), ['1C', '1D', 'Mixed TG']);
+  assert.deepEqual(await options(), ['1C', '1D']);
   await page.getByLabel('Class', { exact: true }).fill('1C');
   assert.match(await grid.innerText(), /Alpha, Beta/);
   assert.match(await grid.innerText(), /Art\s+Beta\s+Blue/);

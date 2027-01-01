@@ -183,6 +183,45 @@ test('teacher and date notes replace only their matching general note and reject
   assert.equal(rows.find(r=>r.email===aliases[1]).generalNote,'Common');
 });
 
+for (const action of ['save','report']) test(action+' preserves No relief and the teacher’s note after a date correction',t=>{
+  const {suite}=fixture(t), actor=user('admin','admin'), teacher=user('teacher'), peer=user('peer');
+  const run=(revision,absenceEntry,before)=>suite.run('roster',action,actor,{
+    expectedActor:actor.email,revision,...(action==='save' ? {data:{absenceEntry}} :
+      {absenceEntry,before,requestId:crypto.randomUUID()})});
+  const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
+    absenceEntry:{alias:teacher.email,date,periods:[2],reliefRequired:false,
+      generalNote:'Teacher only',otherReason:'Old date only'}});
+  const old=saved.rows.find(r=>r.email===teacher.email);
+  const entry={id:old.id,alias:'TEACHER',date:'2099-01-06',periods:[3]};
+  const get=result=>(result.rows || result.data.absenceCalendar).find(r=>r.id===old.id);
+  const result=run(saved.revision,entry,old), moved=get(result);
+  assert.equal(moved.date,entry.date);
+  assert.equal(moved.reliefRequired,false);
+  assert.equal(moved.generalNote,'Teacher only');
+  assert.equal(moved.otherReason,undefined);
+  assert.doesNotMatch(JSON.stringify(suite.run('roster','state',peer)),/Teacher only/);
+  const next=get(run(result.revision,{...entry,alias:peer.email},moved));
+  assert.equal(next.email,peer.email);
+  assert.equal(next.generalNote,undefined);
+  assert.equal(next.reliefRequired,undefined);
+  assert.doesNotMatch(JSON.stringify(suite.run('roster','state',peer)),/Teacher only|Old date only/);
+});
+
+test('lesson text and arrangements stay scoped to the original teacher and date when moving a report',t=>{
+  const {suite}=fixture(t), admin=user('admin','admin'), teacher=user('teacher'), peer=user('peer');
+  for (const [i,change] of [{date:'2099-01-06'},{alias:peer.email}].entries()) {
+    const period=3;
+    const entry={date,alias:teacher.email,periods:[period]};
+    const save=(revision,absenceEntry,before)=>suite.run('roster','report',admin,{
+      expectedActor:admin.email,revision,requestId:crypto.randomUUID(),absenceEntry,before});
+    const saved=save(i*2,{...entry,plan:[{date,email:teacher.email,lessonId:'one',period,staffId:'peer',text:'Lesson only'}]});
+    const row=saved.rows.find(r=>r.email===teacher.email && r.date===date);
+    assert.equal(row.plan[0].staffId,'peer');
+    const moved=save(saved.revision,{...entry,id:row.id,...change},row);
+    assert.equal(moved.rows.find(r=>r.id===row.id).plan,undefined);
+  }
+});
+
 test('unchanged IDs cannot transfer notes or combinations to changed lessons after review',t=>{
   const {suite,day,data,sql}=fixture(t), actor=user('teacher');
   const item={date,email:actor.email,period:2,lessonId:'one',text:'At the hall',staffId:'peer',combine:true,
@@ -499,4 +538,32 @@ for (const action of ['valid','cancel','reassign']) test('synthetic dispatch rec
     });
   assert.equal(bodies.length,action==='valid'?1:0);
   assert.doesNotMatch(JSON.stringify(bodies),/Private note|Private reason|teacher@gsps/);
+});
+
+test('An activity without a class label can be proposed, but a duty or an empty slot cannot be combined',t=>{
+  const {sql,data,day}=fixture(t);
+  for (const [subject,className,allowed] of [['Learning Event','',true],['','4A',true],['','',false],
+    ['Recess duty','3A',false],['AM DUTY','',false],['PD workshop','3A',false],['BLK','3A',false]]) {
+    Object.assign(day.lessons[1],{subject,className,venue:'Hall'});
+    writeRoster(sql,data);
+    const view=arrangementPreview(sql,user('teacher'),report);
+    const peer=view.colleagues.find(c=>c.id==='peer');
+    assert.deepEqual(peer.combine,allowed?[2]:[],subject+' '+className);
+    const plan=()=>checkPlan(view,[{period:2,lessonId:'one',staffId:'peer',combine:true}]);
+    if (allowed) assert.doesNotThrow(plan);
+    else assert.throws(plan,{status:409});
+  }
+});
+
+test('SMC cannot combine into a duty, including after the proposed class has changed',t=>{
+  const {sql,admin,suite,state}=proposals(t);
+  const data=readRoster(sql);
+  const day=data.days[date];
+  Object.assign(day.lessons[1],{subject:'Recess duty',className:'3A'});
+  writeRoster(sql,data);
+  const current=state(admin);
+  assert.equal(current.exchange[date].proposals[0].outcome,'changed');
+  day.assignments=[{demandId:'one_2:teacher',staffId:'peer',origin:'smc',charge:0,overrideReason:'Supervise together'}];
+  assert.throws(()=>suite.run('roster','save',admin,{expectedActor:admin.email,revision:current.revision,data}),/combine/i);
+  assert.equal(readRoster(sql).days[date].assignments.length,0);
 });

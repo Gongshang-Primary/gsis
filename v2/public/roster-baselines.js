@@ -1,4 +1,5 @@
-import { classNames, membership } from './roster-membership.js';
+import { classNames, timetableGroup } from './roster-membership.js';
+import { sourceSettings } from './roster-baseline-forms.js';
 import { baselineDates } from './roster-import.js';
 import { el, modal, button } from './ui.js';
 const add = (date,n) => new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
@@ -40,7 +41,25 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
   const agree=el('input'),label=el('label',null,'check');
   agree.type='checkbox';
   label.append(agree,'I checked the dates, holidays and timetable week.');
-  dialog.add(week,el('p','Up to two weeks per save. Skip holidays. Existing dates stay unchanged.','hint'),grid,status,label);
+  const review=el('div'), inspect=button('Review form classes and recess',async()=>{
+    const request=++ticket;
+    inspect.disabled=true;
+    review.textContent='Checking selected sources…';
+    try {
+      const {days}=await ctx.savedBaselines({action:'export',id:source.value,revision:items[source.selectedIndex].revision});
+      if (request!==ticket || !review.isConnected) return;
+      const selected=new Set(selection().map(link=>link.source));
+      const rows=days.filter(day=>selected.has(day.date));
+      if (rows.length!==selected.size) throw Error('Refresh and review the timetable again.');
+      review.replaceChildren(sourceSettings(rows));
+    } catch (error) {
+      if (request===ticket) review.textContent=error.message;
+    } finally {
+      if (request===ticket) inspect.disabled=false;
+    }
+  });
+  let ticket=0;
+  dialog.add(week,el('p','Up to two weeks per save. Skip holidays. Existing dates stay unchanged.','hint'),grid,status,inspect,review,label);
   let choices=[], weekParity={};
   const overrides=new Map();
   const reviewed = new Map();
@@ -48,7 +67,9 @@ export async function reuseDialog(ctx,date,render,trigger,activate) {
   function changed() {
     agree.checked=false;
     const count=selection().length;
-    agree.disabled=!count;
+    agree.disabled=inspect.disabled=!count;
+    ticket++;
+    review.replaceChildren();
     status.textContent=count+(count===1?' day':' days')+' to add · '+(choices.length-count)+' skipped';
   }
   function draw(reset) {
@@ -266,8 +287,11 @@ export async function showWeeks(host,days,starts) {
   }
   for (const [key,label] of Object.entries(labels)) mode.add(new Option(label,key));
   for (const [date,rows] of weeks) week.add(new Option(date+' · '+rows[0].week,date));
+  const settings=el('details'), contents=el('div');
+  settings.append(el('summary','Recess and form classes for this week'),contents);
   function draw() {
     const rows=weeks.get(week.value);
+    contents.replaceChildren(sourceSettings(rows));
     if (!name.value) return body.replaceChildren(el('p','No matching timetable entries.'));
     selected.set(mode.value,name.value);
     const weekdays=Array.from({length:5},(_,i)=>rows.find(day=>weekday(day.date)===i+1) || {missing:true,weekday:i+1});
@@ -281,9 +305,12 @@ export async function showWeeks(host,days,starts) {
       if (type==='teacher') {
         for (const p of day.staff) names.add(p.name);
       } else {
+        if (type==='class') for (const form of day.formClasses || []) names.add(form.name);
         for (const lesson of day.lessons) {
-          const [,tg]=membership(lesson);
-          for (const key of type==='tg' && tg ? [tg] : classNames(lesson)) names.add(key);
+          if (type==='tg') {
+            const group=timetableGroup(lesson);
+            if (group) names.add(group);
+          } else for (const key of classNames(lesson)) names.add(key);
         }
       }
     }
@@ -293,6 +320,6 @@ export async function showWeeks(host,days,starts) {
   }
   mode.onchange=chooseView;
   week.onchange=name.onchange=draw;
-  host.append(tools,body);
+  host.append(tools,settings,body);
   chooseView();
 }

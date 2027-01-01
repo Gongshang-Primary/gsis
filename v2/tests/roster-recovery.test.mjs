@@ -229,12 +229,18 @@ for (const [name,query,step] of [
   ['empty baseline',"UPDATE roster_baseline_parts SET content=json_set(content,'$.days',json('[]')); UPDATE roster_baselines SET sources='[]'",'baseline and STAPLER'],
   ['changed saved teacher count',"UPDATE roster_baseline_versions SET teachers=3",'baseline and STAPLER'],
   ['invalid saved validity',"UPDATE roster_baseline_versions SET finish='2000-01-01'",'baseline and STAPLER'],
+  ['lost reuse source',"INSERT INTO roster_baseline_reuse VALUES('2099-01-06','missing','2098-12-30','one')",'baseline and STAPLER'],
+  ['weekday mismatch on reuse',"INSERT INTO roster_baseline_reuse SELECT '2099-01-06',id,start,'one' FROM roster_baselines",'baseline and STAPLER'],
+  ['absent reuse target',"INSERT INTO roster_baseline_reuse SELECT '2099-01-12',id,start,'one' FROM roster_baselines",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
   ['orphan STAPLER comment',"INSERT INTO stapler_comments VALUES('absent','approved','Trial')",'baseline and STAPLER'],
   ['unlinked STAPLER name',"INSERT INTO stapler_names VALUES('2080-12-25','Trial','admin',1)",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
   ['unknown STAPLER cover alias',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].coverFor',json_array('missing')) WHERE version=1",'baseline and STAPLER'],
+  ['wrong applied break version',"UPDATE suite_roster_data SET content=json_set(content,'$.appliedRecess.version',7) WHERE part='day/2099-01-05'",'baseline and STAPLER'],
+  ['unknown applied break',"UPDATE suite_roster_data SET content=json_set(content,'$.appliedRecess.breaks[0].className','4Z') WHERE part='day/2099-01-05'",'baseline and STAPLER'],
+  ['breaks on another date',"UPDATE suite_roster_data SET content=json_set(content,'$.appliedRecess',json('{}')) WHERE part='day/2099-01-06'",'baseline and STAPLER'],
   ['STAPLER drift',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].subject','Changed') WHERE version=2",'baseline and STAPLER'],
 ]) test('A matching witness cannot hide '+name,async t=>{
   const f=fixture(t,name==='damaged indexed report key'?511:2,db=>db.exec(query));
@@ -358,4 +364,18 @@ test('recovery retains the separate instruction author audit without printing ac
   const result=await runRecovery(['rehearse',f.copy,f.witness]);
   assert.equal(result.rehearsalDispatchEnabled,false);
   assert.doesNotMatch(JSON.stringify(result),/@gsps|NEVER_PRINT_THIS_RECORD/);
+});
+
+test('Recovery keeps reuse pointers with saved baseline times and verified rooms',async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const date='2098-12-30', staff=[{id:'t0',name:'First'}];
+    const lessons=[{id:'l1',className:'4A',subject:'Art',venue:'Hall',teachers:['t0'],periods:'1-2'}];
+    rememberBaseline(sql,admin,{date,week:'even',staffIds:['t0']},{[date]:{
+      lessons,staff,baselineRecess:{4:[6,7],5:[]},formClasses:[{name:'4A',level:4,venue:'Room A'}],
+    }});
+    db.exec("INSERT INTO roster_baseline_reuse SELECT '2099-01-06',id,start,'one' FROM roster_baselines WHERE start='2098-12-30'");
+  });
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.appliedDays,1);
 });

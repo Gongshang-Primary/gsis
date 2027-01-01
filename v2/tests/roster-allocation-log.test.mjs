@@ -266,6 +266,102 @@ test('Clearing an automatic duty records the officer and reason without storing 
     /Manual override by duty\.smc .*Teacher [BC] \(automatic\) → Unfilled .*Cover no longer needed/);
 });
 
+test('Reusing a demand ID for another lesson ends automatic and manual attribution, including unfilled slots',t=>{
+  const {state,save,trail}=fixture(t);
+  const first=save(smc,auto).data.days[date];
+  const id=first.assignments[0].demandId;
+  save(smc,data=>{
+    data.days[date].assignments.shift();
+    data.overrideClear={date,demandId:id,reason:'Review prior class'};
+  });
+  save(admin,data=>Object.assign(data.days[date].lessons[0],{subject:'Drama',className:'NEWCLASS'}));
+  save(admin,publish);
+  const history=trail()[date].filter(event=>event.rows.some(r=>r.id===id));
+  assert.deepEqual(history.map(e=>e.revision),[1,2,3,4]);
+  assert.match(history[2].heading,/Lesson changed by admin/);
+  assert.equal(history[2].rows[0].reset,true);
+  assert.match(history[2].rows[0].lesson,/Drama/);
+  assert.match(history[1].rows[0].text,/Review prior class/);
+  const log=state().allocationLogs[0].text;
+  assert.match(log,/NEWCLASS.*Drama/);
+  assert.doesNotMatch(log,/Review prior class|Automatic selection|Remaining R/);
+  assert.match(log,/Limited evidence/);
+  save(admin,data=>Object.assign(data.days[date].lessons[0],{subject:'Math',className:'1P'}));
+  save(admin,publish);
+  assert.doesNotMatch(state().allocationLogs[0].text,/Review prior class|Automatic selection/);
+  save(admin,auto);
+  save(admin,publish);
+  assert.match(state().allocationLogs[0].text,/Automatic selection/);
+});
+
+test('An absent lesson that returns with the same ID cannot inherit an earlier explanation',t=>{
+  const {state,save,trail}=fixture(t);
+  save(smc,auto);
+  save(smc,data=>{
+    const {demandId}=data.days[date].assignments.shift();
+    data.overrideClear={date,demandId,reason:'First period reason'};
+  });
+  save(admin,data=>{data.days[date].lessons[0].periods='4';});
+  save(admin,data=>{data.days[date].lessons[0].periods='2,4';});
+  save(admin,publish);
+  assert.ok(trail()[date].some(e=>e.revision===3 && e.rows[0].reset));
+  const log=state().allocationLogs[0].text;
+  assert.doesNotMatch(log,/First period reason/);
+  assert.equal(log.match(/Automatic selection/g)?.length,1);
+});
+
+test('Changing a shared cohort ends its explanation even when the combined class label stays the same',t=>{
+  const {state,save,trail}=fixture(t);
+  save(admin,data=>{
+    const day=data.days[date];
+    day.policy.sharedCoverSubjects=['Math'];
+    day.lessons[0].venue='Hall';
+    day.lessons.push({...day.lessons[0],id:'second',teachers:['B']});
+    day.absences.push({id:'second',staff:'B',periods:'2,4'});
+  });
+  save(smc,auto);
+  save(admin,data=>{data.days[date].lessons.pop();});
+  save(admin,publish);
+  assert.ok(trail()[date].some(e=>e.revision===3 && e.rows[0].reset));
+  assert.doesNotMatch(state().allocationLogs[0].text,/Automatic selection/);
+});
+
+test('A class relabelled as a group loses its old ranking even if the next decision replaces the carried cover',t=>{
+  const {state,save}=fixture(t);
+  save(smc,auto);
+  save(admin,data=>{data.days[date].lessons[0].groupOnly=true;});
+  save(smc,reassign);
+  save(admin,publish);
+  const log=state().allocationLogs[0].text;
+  assert.match(log,/Class continuity/);
+  assert.doesNotMatch(log,/Automatic selection|\(automatic\) →/);
+});
+
+test('Preexisting records without lesson tracking remain in review history only',t=>{
+  const {sql,state,save,trail}=fixture(t);
+  save(smc,auto);
+  save(smc,reassign);
+  sql.exec("UPDATE roster_edits SET detail=json_remove(detail,'$.tracked')");
+  save(admin,publish);
+  const [run,manual]=trail()[date];
+  assert.ok(run.rows[0].unverified && manual.rows[0].unverified);
+  assert.match(manual.rows[0].text,/Class continuity/);
+  assert.match(state().allocationLogs[0].text,/Limited evidence/);
+  assert.doesNotMatch(state().allocationLogs[0].text,/Automatic selection|Class continuity/);
+});
+
+test('Superseded private edits stay in day history and out of a new visible log',t=>{
+  const {state,save,trail}=fixture(t);
+  save(smc,auto);
+  save(smc,reassign);
+  save(admin,data=>publish(data,false));
+  save(admin,data=>{data.days[date].assignments[0].overrideReason='Approved explanation';});
+  save(admin,publish);
+  assert.match(JSON.stringify(trail()),/Class continuity/);
+  assert.match(state().allocationLogs[0].text,/Approved explanation/);
+  assert.doesNotMatch(state().allocationLogs[0].text,/Class continuity|duty\.smc/);
+});
+
 test('Legacy logs disclose missing evidence and fabricated winners or private reasons are rejected', (t) => {
   const { state, save } = fixture(t, true);
   const [legacy] = state().allocationLogs;

@@ -2,20 +2,27 @@ import {button,el,modal} from './ui.js';
 
 export function noticeGroups(rows,demands,staff,by) {
   const names=new Map(staff.map(p=>[p.id,p.name]));
-  const members=new Map(demands.map(d=>[d.id,d.absentStaffIds]));
-  const people=new Map(),open=[],skipped=[];
+  const members=new Map(demands.map(d=>[d.id,d]));
+  const people=new Map(),open=[],skipped=[],supervision=[],unlinked=[];
   for (const row of rows) {
     if (by==='relief' && !row.coverStaffId) {
       (row.origin==='No relief'?skipped:open).push(row);
       continue;
     }
-    const ids=by==='absent'?members.get(row.id):[row.coverStaffId];
+    const demand=members.get(row.id);
+    if (by==='absent' && !demand?.absentStaffIds?.length) {
+      (demand?.recessGroup ? supervision : unlinked).push(row);
+      continue;
+    }
+    const ids=by==='absent'?demand.absentStaffIds:[row.coverStaffId];
     for (const id of new Set(ids)) {
       if (!people.has(id)) people.set(id,{name:names.get(id) || 'Unknown teacher',rows:[]});
       people.get(id).rows.push(row);
     }
   }
   const groups=[...people.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  if (supervision.length) groups.push({name:'Recess supervision',rows:supervision});
+  if (unlinked.length) groups.push({name:'No linked absence',rows:unlinked});
   if (open.length) groups.push({name:'Unfilled',rows:open});
   if (skipped.length) groups.push({name:'No relief',rows:skipped});
   for (const group of groups) group.rows.sort((a,b)=>a.period-b.period);

@@ -154,7 +154,9 @@ export function compareSave(base,draft,online,cell,publication) {
   if (publication) {
     const {date,id}=publication;
     const sent=draft.archive?.at(-1);
-    const latest=online.archive?.findLast(row=>row.date===date);
+    // protectAbsences adds staff links for future shared cover releases.
+    // Only the server writes these links. Compare every submitted field.
+    const {sharedAbsences,...latest}=online.archive?.findLast(row=>row.date===date) || {};
     if (sent?.date===date && sent.id===id && same(sent,latest) &&
         online.visibility?.[date]===true && same(online.published?.[date],sent.rows))
       return result(true,'Publication verified against the saved record. Check WhatsApp status separately.');

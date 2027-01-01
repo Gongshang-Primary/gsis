@@ -1,12 +1,12 @@
 import { guardPeerCover } from './roster-exchange.mjs';
-import { guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
+import { guardCompletedDuty, guardDutyPeriods, lineUpDuty } from '../public/roster-duty-periods.js';
 import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess, validateRecessChange, guardRecessDecisions } from '../public/roster-rules.js';
 import { absenceOverlap } from '../public/absence-periods.js';
 import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
-import { display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
+import { combinableLesson, combineBase, display, schedule, run, publishedCounts, requireThat, periods, freezeStarted, reportedConflict, sameVisibleStartedRow } from '../public/suite-roster-policy.js';
 import { defaultPolicy, physicalVenue, validatePolicy } from '../public/suite-roster-engine.js';
 const validDate = (d) =>
   /^20\d\d-\d\d-\d\d$/.test(d) &&
@@ -102,7 +102,8 @@ function recordAbsence(input, previous, user, starts) {
   }
   // Period merges omit unchanged private details. Reuse them only for
   // this teacher, date and reason. An explicit blank must still be checked.
-  const sameReport = before && before.email === email && before.date === date;
+  const sameTeacher = before && before.email === email;
+  const sameReport = sameTeacher && before.date === date;
   // When every type is retired, the edit dialog has no type picker.
   // A time correction must retain the original label and private details.
   const historic = sameReport && before.typeId && input.typeId == null &&
@@ -133,11 +134,14 @@ function recordAbsence(input, previous, user, starts) {
       'Enter both times with the end after the start, or leave both blank for all day.',
     );
   }
-  if(sameReport){
-    for(const key of ['generalNote','reliefRequired'])
-      if(Object.hasOwn(before,key)) record[key]=before[key];
-    if(before.plan && selection) record.plan=before.plan.filter(i=>record.periods.includes(i.period));
+  // A date correction keeps this teacher’s relief choice and duty note.
+  // Lesson instructions and arrangements belong to the original date.
+  if (sameTeacher) {
+    for (const key of ['generalNote','reliefRequired'])
+      if (Object.hasOwn(before,key)) record[key]=before[key];
   }
+  if (sameReport && before.plan && selection)
+    record.plan=before.plan.filter(i=>record.periods.includes(i.period));
   // Validate the whole range against the saved duty list before any mutation.
   const additions = [];
   for (let ms = Date.parse(date); ms <= Date.parse(until); ms += 86400000) {
@@ -427,6 +431,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     );
     const merged = { ...previous, onDuty: next.onDuty };
     visibility(merged, previous, user);
+    guardCompletedDuty(previous.onDuty, merged.onDuty);
     return merged;
   }
   if (keys.length === 1 && keys[0] === 'policy') {
@@ -456,6 +461,10 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
     );
     next = mergeDuty(next, previous, user);
   }
+  // Duty changes need a separate, audited command. A general save from an
+  // older editor without this field must not revoke the current schedule.
+  if (previous.onDuty && !Object.hasOwn(next,'onDuty')) next = {...next,onDuty:previous.onDuty};
+  requireThat(same(next.onDuty ?? {},previous.onDuty ?? {}), 'Save SMC duty changes separately.');
   if (previous.dutyPeriods) {
     requireThat(!previous.dutyPeriods.length || next.onDuty, 'Keep the duty periods when saving this roster.');
     next={...next,dutyPeriods:previous.dutyPeriods};
@@ -472,7 +481,7 @@ export function apply(next, previous = {}, user, periodStarts = defaultPeriodSta
   return next;
 }
 function visibility(next, previous, user) {
-  const duty = next.onDuty || {},
+  const duty = Object.hasOwn(next,'onDuty') ? next.onDuty : {},
     admin = user.role === 'admin',
     visible = next.visibility || {};
   requireThat(
@@ -480,7 +489,7 @@ function visibility(next, previous, user) {
     'Only administrators and power users can schedule on duty SMC.',
   );
   requireThat(
-    typeof duty === 'object' && !Array.isArray(duty) && next.onDuty !== null,
+    duty !== null && typeof duty === 'object' && !Array.isArray(duty),
     'Invalid SMC schedule.',
   );
   for (const [date, emails] of Object.entries(duty))
@@ -680,7 +689,15 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     const current = new Map(day.assignments.map(a=>[a.demandId,a]));
     const conflict = 'The relief teacher reported an absence for this period. Choose another teacher.';
     for (const a of state.assignments) {
-      if (same(saved.get(a.demandId),current.get(a.demandId))) continue;
+      const retained=same(saved.get(a.demandId),current.get(a.demandId));
+      // Keep earlier records readable. New combinations and changes to
+      // the colleague's lesson need an eligible occupied period.
+      if (a.charge===0) {
+        const base=combineBase(day,a.staffId,a.period);
+        if (!retained || !same(base,combineBase(before,a.staffId,a.period)))
+          requireThat(combinableLesson(base),'Combine requires an active lesson. Choose a different period for a duty.');
+      }
+      if (retained) continue;
       requireThat(!reportedConflict(project(day),a.staffId,a.period) &&
         (!before || !reportedConflict(project(before),a.staffId,a.period)), conflict);
     }
@@ -728,6 +745,10 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         same(latest.rows, published[latest.date]),
       'Invalid archive snapshot.',
     );
+    const releasing=days[latest.date];
+    for (const row of latest.rows) if (row.charge===0 && row.coverStaffId)
+      requireThat(combinableLesson(combineBase(releasing,row.coverStaffId,row.period)),
+        'Review combined lessons in Assign Relief before publishing.');
   }
   requireThat(
     Object.keys(previous.published || {}).every((d) => Object.hasOwn(published, d)),

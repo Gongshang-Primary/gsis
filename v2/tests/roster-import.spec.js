@@ -446,6 +446,7 @@ test('Date changes keep reviewed lesson corrections isolated by upload, day and 
   await click('Save timetable');
   await expect(dialog).toHaveCount(0);
   expect(saves[0].importBaseline.days.map(day=>day.lessons[0].className)).toEqual(['4C','4D']);
+  expect(saves[0].importBaseline.formClasses.map(row=>row.name)).toEqual(['4C','4D','5A']);
   expect(errors).toEqual([]);
 });
 
@@ -607,4 +608,44 @@ test('Clash cards show slot times, support one click and keyboard selection, and
   expect(bottom).toBeGreaterThan(top);
   expect(await slot.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('Recess distinguishes None from an unknown time and saves only a verified classroom', async ({page}) => {
+  const {dialog,click,saves,errors,file} = await baseline(page);
+  await file.setInputFiles(teachersSummary(5,true));
+  await dialog.getByLabel('Timetable week').selectOption('odd');
+  await click('Match identical names');
+  await dialog.getByText('Form classes and recess',{exact:true}).click();
+  const first=dialog.getByLabel('Primary 4 recess',{exact:true});
+  const last=dialog.getByLabel('Primary 4 through',{exact:true});
+  await expect(first).toHaveValue('');
+  await expect(last).toBeDisabled();
+  await first.selectOption('0');
+  await last.selectOption('1');
+  await dialog.getByLabel('Primary 5 recess',{exact:true}).selectOption('none');
+  await expect(dialog.getByLabel('Classroom for 4A')).toHaveValue('');
+  await dialog.getByLabel('Classroom for 4A').fill('Apple');
+  await click('Preview lessons');
+  await click('Save timetable');
+  await expect(dialog).toHaveCount(0);
+  expect(saves[0].importBaseline).toMatchObject({baselineRecess:{4:[0,1],5:[]},
+    formClasses:[{name:'4A',level:4,venue:'Apple'},{name:'5A',level:5}]});
+  expect(saves[0].importBaseline.formClasses[1]).not.toHaveProperty('venue');
+  expect(saves[0].importBaseline.baselineRecess).not.toHaveProperty('6');
+  expect(errors).toEqual([]);
+});
+
+test('A replacement file clears previously reviewed rooms and timing', async ({page}) => {
+  const {dialog,file,saves,errors} = await baseline(page);
+  await file.setInputFiles(teachersSummary(5,true));
+  const title=dialog.getByText('Form classes and recess',{exact:true});
+  await title.click();
+  await dialog.getByLabel('Primary 4 recess',{exact:true}).selectOption('6');
+  await dialog.getByLabel('Classroom for 4A').fill('Apple');
+  await file.setInputFiles(teachersSummary(4,false));
+  await expect(dialog.getByLabel('Timetable week')).toHaveValue('single');
+  await title.click();
+  await expect(dialog.getByLabel('Primary 4 recess',{exact:true})).toHaveValue('');
+  await expect(dialog.getByLabel('Classroom for 4A')).toHaveValue('');
+  expect([saves,errors]).toEqual([[],[]]);
 });

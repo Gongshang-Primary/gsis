@@ -11,7 +11,7 @@ const days = {
   '2099-01-06':{date:'2099-01-06',schoolDay:false},
   '2099-01-07':{date:'2099-01-07',lessons:[{className:'5B'}]},
 };
-async function open(page,activations=[]) {
+async function open(page,activations=[],calendar=days,starts={6:'10:00',7:'10:30'}) {
   const writes = [];
   await page.exposeFunction('savePlan', change=>{ writes.push(change); });
   await page.route('https://roster.test/**', route=>{
@@ -20,13 +20,13 @@ async function open(page,activations=[]) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+path,import.meta.url))});
   });
   await page.goto('https://roster.test/');
-  await page.evaluate(async({date,days,activations})=>{
+  await page.evaluate(async({date,days,activations,starts})=>{
     const {rosterRules} = await import('./roster-rules.js');
     rosterRules({ui:document.querySelector('main'),tab:'Recess Regression',admin:true,day:days[date],
-      days,starts:{6:'10:00',7:'10:30'},save:window.savePlan,
+      days,starts,save:window.savePlan,
       published:{[date]:[{id:'recess:p4alpha:6',cover:'Teacher A'}]},
       recess:{baseName:'Duty',activations}});
-  },{date,days,activations});
+  },{date,days:calendar,activations,starts});
   return writes;
 }
 
@@ -71,4 +71,84 @@ test('deactivation reviews affected assignments, overlapping plans and publicati
   await dialog.getByRole('button',{name:'Deactivate'}).click();
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes).toEqual([{recess:{baseName:'Duty',activations:[plan]}}]);
+});
+
+const fromPlan = {...plan,periodsByLevel:{},followLevels:[4]};
+const followedDays = {
+  ...days,
+  [date]:{date,staplerDate:date,appliedRecess:{
+    version:3,forms:[{name:'4A',level:4},{name:'4B',level:4}],defaults:{4:[6]},
+    breaks:[{className:'P4A',periods:[8],defaultPeriods:[6]}],
+  }},
+  '2099-01-07':{date:'2099-01-07',lessons:[{className:'4A',periods:'2'}],baselineRecess:{4:[7]}},
+};
+const starts={6:'10:00',7:'10:30',8:'11:00',9:'11:30'};
+
+test('follow timetable previews individual moved breaks and dated defaults, and preserves fixed period selections',async({page})=>{
+  const writes=await open(page,[],followedDays,starts);
+  const preview=page.locator('.ops-recess-groups');
+  await page.getByRole('checkbox',{name:'Primary 4',exact:true}).check();
+  await page.getByRole('button',{name:'P6 10:00'}).click();
+  await page.getByLabel('To',{exact:true}).fill('2099-01-07');
+  const follow=page.getByRole('checkbox',{name:'Follow timetable for P4'});
+  await follow.check();
+  await expect(preview).toContainText('Applied STAPLER v3 · P8 11:00');
+  await expect(preview).toContainText('Plan default v3 · P6 10:00');
+  await expect(preview).toContainText('Baseline · P7 10:30');
+  await expect(preview).toContainText('School closed');
+  await follow.uncheck();
+  await expect(page.getByRole('button',{name:'P6 10:00'})).toHaveAttribute('aria-pressed','true');
+  await expect(preview).not.toContainText('STAPLER');
+  await follow.check();
+  await page.getByRole('button',{name:'Activate'}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0].recess.activations[0]).toMatchObject({periodsByLevel:{},followLevels:[4]});
+});
+
+test('editing a follow plan can switch to fixed periods and cancel without rewriting supervision',async({page})=>{
+  const writes=await open(page,[fromPlan],followedDays,starts);
+  await expect(page.locator('.ops-toolbar')).toContainText('Primary 4 · Follow timetable');
+  await page.getByRole('button',{name:'Edit'}).click();
+  const follow=page.getByRole('checkbox',{name:'Follow timetable for P4'});
+  await expect(follow).toBeChecked();
+  await follow.uncheck();
+  await page.getByRole('button',{name:'P6 10:00'}).click();
+  const save=page.getByRole('button',{name:'Save changes'});
+  await save.click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('4A · P8 · Unfilled · Removed');
+  await expect(dialog).toContainText('4B · P6 · Unfilled · Retained');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  expect(writes).toEqual([]);
+  await save.click();
+  await dialog.getByRole('button',{name:'Save changes'}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0].recess.activations).toEqual([{...plan,periodsByLevel:{4:[6]}}]);
+});
+
+test('follow cannot save a partial date when a class has no recess timing',async({page})=>{
+  const appliedRecess={...followedDays[date].appliedRecess,defaults:{}};
+  const writes=await open(page,[],{[date]:{...followedDays[date],appliedRecess}},starts);
+  await page.getByRole('checkbox',{name:'Primary 4',exact:true}).check();
+  await page.getByRole('checkbox',{name:'Follow timetable for P4'}).check();
+  await expect(page.locator('.ops-recess-groups')).toContainText('4B has no verified recess timing');
+  await page.getByRole('button',{name:'Activate'}).click();
+  await expect(page.getByRole('alert')).toContainText('4B has no verified recess timing');
+  expect(writes).toEqual([]);
+});
+
+test('follow identifies a clash on a later date before the administrator saves',async({page})=>{
+  const later='2099-01-07';
+  const calendar={...followedDays,[later]:{...followedDays[later],
+    lessons:[{className:'4A, Primary 4B · Green',periods:'6-7'}]}};
+  const writes=await open(page,[],calendar,starts);
+  await page.getByRole('checkbox',{name:'Primary 4',exact:true}).check();
+  await page.getByLabel('To',{exact:true}).fill(later);
+  await page.getByRole('checkbox',{name:'Follow timetable for P4'}).check();
+  const preview=page.locator('.ops-recess-groups');
+  await expect(preview).toContainText('4A has a lesson during recess at P7');
+  await expect(preview).toContainText('Primary 4B has a lesson during recess at P7');
+  await page.getByRole('button',{name:'Activate'}).click();
+  await expect(page.getByRole('alert')).toContainText(/2099-01-07.*4A.*P7/);
+  expect(writes).toEqual([]);
 });

@@ -8,36 +8,14 @@ import { withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
 import { scheduledCaps } from './roster-caps.mjs';
 
-const minute = 60000;
-const dayMs = 1440 * minute;
-const singapore = 480 * minute;
-const midnight = now => Math.floor((now + singapore) / dayMs) * dayMs - singapore;
-// Target the next calendar date from 16:00. The day itself must have a
-// configured timetable. Never roll an unconfigured holiday into a later day.
-const slots = [
-  ...Array.from({length:12}, (_,i)=>i*30), 345, 360, 375, 389,
-  ...Array.from({length:16}, (_,i)=>960+i*30),
-];
+import {draftWindow,nextDraftSlot} from '../public/roster-draft-time.js';
+export {draftWindow};
 const rosterDocument = sql =>
   [...sql.exec("SELECT revision FROM suite_documents WHERE module='roster'")][0];
 
 export function nextDraftAlarm(sql, now = Date.now()) {
   if (!rosterDocument(sql)) return Infinity;
-  const zero = midnight(now);
-  return zero + (slots.find(m => zero + m*minute > now) ?? 1440)*minute;
-}
-
-export function draftWindow(now) {
-  const zero = midnight(now);
-  const elapsed = (now-zero)/minute;
-  if (elapsed >= 390 && elapsed < 960) return null;
-  const offset = slots.findLast(m => m <= elapsed);
-  const start = zero + offset*minute;
-  return {
-    start,
-    label: new Date(start+singapore).toISOString().slice(11,16),
-    date: new Date(zero+singapore+(offset>=960 ? dayMs : 0)).toISOString().slice(0,10),
-  };
+  return nextDraftSlot(now);
 }
 
 // Claim just the current slot. A delayed wake cannot replay earlier slots.

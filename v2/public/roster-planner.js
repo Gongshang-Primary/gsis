@@ -2,8 +2,8 @@ import { installTableScroll } from './table.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { pick } from './suite-calendar-ui.js';
 import { button, el, modal } from './ui.js';
-import { periods } from './suite-roster-policy.js';
-import { inspectCapacity, resolveLayer, matches } from './suite-roster-engine.js';
+import { periods, combinableLesson } from './suite-roster-policy.js';
+import { inspectCapacity, resolveLayer } from './suite-roster-engine.js';
 import { reliefTeacher } from './roster-confirm.js';
 
 const unfilled = (row) => !row.coverStaffId && row.origin !== 'No relief';
@@ -150,11 +150,11 @@ function candidateCard(person, row, times, balance, tier, eligible, assign) {
       );
       const combine = !eligible && lesson && !lesson.suspended && !person.absent.has(p) &&
         !person.relief.has(p) && periods(person.available).includes(p) &&
-        !matches(lesson.subject, ['BLK*','BLOCK','PD*','DUTY*','IMP']);
+        combinableLesson(lesson);
       if (combine) {
         action.textContent = 'Combine';
         action.onclick = () => decision(row, person, assign, 'combine', 'Combine',
-          'Teach both classes together with ' + lesson.className + '. No extra relief period is charged.');
+          'Teach both together with ' + (lesson.className || lesson.subject) + '. No extra relief period is charged.');
       }
       action.disabled = !eligible && !combine;
       action.setAttribute('aria-label', action.textContent + ' ' + person.name + ' for P' + p);
@@ -280,6 +280,7 @@ function allocationHistory(date, events, selected) {
       const entry = el('p');
       if (row.lesson) entry.append(el('strong',row.lesson),el('br'));
       entry.append(el('span',row.text));
+      if (row.unverified) entry.append(el('small',' Earlier record. Lesson identity was not tracked.'));
       target.append(entry);
     }
     (event.revision == null ? undated : ordered).append(item);
@@ -324,11 +325,15 @@ function selectedDetails(row, model, assign, date, trail) {
     el('span', row.cover ? row.cover + ' · ' + (row.charge === 0 ? 'Combined' : row.origin) : row.origin === 'No relief' ? row.origin : 'Unassigned'),
   );
   if (trail) {
-    const last = trail.findLast(event => !event.publication && event.revision != null &&
-      event.rows.some(r => r.id === row.id && !r.retained && !r.unchanged));
+    // Changing a lesson can keep its old slot ID. Earlier decisions remain in
+    // Day history but cannot explain the current lesson.
+    const boundary = trail.findLastIndex(event => event.rows.some(r => r.id === row.id && r.reset));
+    const current = boundary < 0 ? trail : trail.slice(boundary).filter(event => event.revision != null);
+    const last = current.findLast(event => !event.publication && event.revision != null &&
+      event.rows.some(r => r.id === row.id && !r.unverified && !r.retained && !r.unchanged));
     info.append(
       el('span',last ? 'Latest decision · ' + last.heading : 'No verified decision for this period.', 'ops-assignment-provenance'),
-      button('Decision history', () => allocationHistory(date, trail, row)),
+      button('Decision history', () => allocationHistory(date, current, row)),
     );
   }
   const group = document.createDocumentFragment();

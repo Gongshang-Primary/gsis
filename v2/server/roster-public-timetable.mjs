@@ -3,7 +3,7 @@ import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display } from '../public/suite-roster-policy.js';
-import { classNames, membership } from '../public/roster-membership.js';
+import { classNames, timetableGroup } from '../public/roster-membership.js';
 import { Problem } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 
@@ -130,21 +130,21 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
     for (const p of day.staff) if (p.name) names.teacher.add(p.name);
     for (const lesson of day.lessons) {
       if (!operationalLesson(lesson)) continue;
-      const [,group] = membership(lesson);
-      const linked = classNames(lesson);
-      for (const name of linked) names.class.add(name);
-      for (const name of group ? [group] : linked) names.tg.add(name);
+      for (const name of classNames(lesson)) names.class.add(name);
+      const group = timetableGroup(lesson);
+      if (group) names.tg.add(group);
     }
   }
-  if (directory) collect(current);
+  if (directory && current.lessons.length) collect(current);
   function add(day,week,includeImportStaff) {
-    if (directory) return collect(day);
+    if (directory) {
+      if (day.lessons.length || includeImportStaff) collect(day);
+      return;
+    }
     if (all) return days.push({...projection(day,{includeImportStaff}),week});
     if (type!=='teacher') {
-      const lessons = day.lessons.filter(lesson=>{
-        const [,group] = membership(lesson);
-        return type==='tg' && group ? group===name : classNames(lesson).includes(name);
-      });
+      const lessons = day.lessons.filter(lesson=>type==='tg' ?
+        timetableGroup(lesson)===name : classNames(lesson).includes(name));
       // An available date with no matching lessons is a blank row. Hidden
       // dates never reach add() and remain unavailable.
       days.push({...projection({...day,lessons}),week});
@@ -161,6 +161,9 @@ export function teacherPattern(sql,user,date,name,type='teacher') {
   const slots = new Set();
   const distance = row => Math.abs(Date.parse(row.date)-Date.parse(date));
   for (const row of (source?.sources || [{date}]).sort((a,b)=>distance(a)-distance(b))) {
+    // An earlier import can fill the administrator's pattern only. Staff
+    // need a visible publication for a date in this reuse batch.
+    if (!admin && row.fallbackOriginal) continue;
     const key = row.week + '/' + new Date(row.date).getUTCDay();
     if (slots.has(key)) continue;
     const day = row.date===date ? current : saved ? null : visibleDay(sql,row.date,headers).day;

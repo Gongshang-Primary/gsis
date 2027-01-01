@@ -1,3 +1,5 @@
+import {recessFormKey} from '../public/roster-rules.js';
+import {appliedBreaks,checkBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks} from './roster-baselines.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
@@ -134,7 +136,7 @@ function validated(date,staff,rows) {
       'Check lesson fields, periods and teachers.');
     const slots=planPeriods(r.periods,r.pit===true);
     check(validMembership(r),'Check class membership. Use distinct classes, at most one group and one class per recess.');
-    const groups=classKeys(r),group=groups[0];
+    const groups=classKeys(r).map(recessFormKey),group=groups[0];
     const {coverFor}=r;
     if (coverFor!==undefined)
       check(!r.mat && !r.recess && Array.isArray(coverFor) && coverFor.length===r.teachers.length &&
@@ -248,7 +250,7 @@ function lifecycle(sql,user,body,now,data) {
   return {date,version:version+1,kind};
 }
 
-function configure(sql,plan,body) {
+function configure(sql,plan,body,visitorAlias) {
   check(Array.isArray(plan.members),'This older plan needs its original staff links.',409);
   const next={...plan,staff:[...plan.staff],members:[...plan.members]};
   if (body.starts!==undefined) {
@@ -268,7 +270,7 @@ function configure(sql,plan,body) {
     const old=next.staff.find(p=>normal(p.name)===normal(name));
     check(!old || (old.guest && body.link===true),'That name is already in the plan.');
     check(old || next.staff.length<400,'The plan already has 400 teachers.');
-    const alias=old?.id || crypto.randomUUID();
+    const alias=old?.id || visitorAlias || crypto.randomUUID();
     let member={id:crypto.randomUUID(),alias,group:'EO',guest:true};
     if (body.link===true) {
       const matches=(publishedStaff(sql)||[]).filter(p=>p.group!=='Daily ad hoc' && normal(p.name)===normal(name));
@@ -281,6 +283,30 @@ function configure(sql,plan,body) {
     next.members=next.members.filter(m=>m.alias!==alias);
     next.staff.push({id:alias,name,...(member.guest?{guest:true}:{})});
     next.members.push(member);
+  }
+  return next;
+}
+
+// Restore only reviewed planning fields. Existing staff links, the school
+// timetable and confirmation history remain under the server's control.
+function restoreSetup(sql,plan,setup) {
+  check(setup && typeof setup==='object' && Object.keys(setup).every(key=>
+    ['customClasses','emptyClasses','starts','guests'].includes(key)),'Check the imported plan settings.');
+  const {customClasses,emptyClasses,guests=[],starts}=setup;
+  check(validClasses(customClasses) && validClasses(emptyClasses,1000) &&
+    validClasses([...customClasses,...emptyClasses],1000),'Check imported class names.');
+  check((plan.customClasses || []).every(name=>customClasses.includes(name)) &&
+    (plan.emptyClasses || []).every(name=>emptyClasses.includes(name)),
+    'Class import cannot remove existing classes. Refresh the plan before importing.');
+  check(Array.isArray(guests) && guests.length<=400 && starts!==null,'Check imported staff and times.');
+  let next={...plan,customClasses,emptyClasses};
+  if (starts!==undefined) next=configure(sql,next,{starts});
+  for (const guest of guests) {
+    const id=guest?.id;
+    check(typeof id==='string' && id.startsWith('guest_') && uuid(id.slice(6)) &&
+      !next.staff.some(p=>p.id===id) && Object.keys(guest).every(k=>['id','name'].includes(k)),
+      'Check the imported guest teacher.');
+    next=configure(sql,next,{teacher:guest.name},id);
   }
   return next;
 }
@@ -505,6 +531,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   let state=current(sql,date);
   const day=data.days?.[date];
   let initial=initialPlan(sql,date,state);
+  let proposedSetup;
   let plan=state.version ? read(sql,date,state.version) : initial;
   if (action==='absences') {
     check(rights.canApply,'Only a manager for this date may check absences.',403);
@@ -531,7 +558,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         if (body.copyLessons) check(plan.lessons.length,'There are no lessons to copy for this date.');
         // Store the explicitly chosen starting plan as a visible version.
         // Never store an operational comparison, source date or timetable link.
-        initial={...plan,lessons:body.blank ? [] : plan.lessons};
+        initial={...plan,lessons:body.blank ? [] : body.copyLessons ? seedBreaks(day,plan.lessons) : plan.lessons};
         validated(date,initial.staff,initial.lessons);
         const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
         save(sql,date,0,user.email,now,kind,null,initial);
@@ -579,29 +606,23 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           if (action==='preview') output.previewSetup=setup;
           else check(setup.canRestore,'Only plan managers may restore different staff or period times.',403);
         }
-        const lessons=validated(date,selected.staff,target || confirm ? selected.lessons : body.lessons);
-        // Import only validated class names in the same revision as the
-        // reviewed lessons. Never accept replacement staff or settings.
-        let imported;
         if (body.classImport!==undefined) {
           check(rights.canApply && ['save','validate'].includes(action),'Only plan managers may import class setup.',403);
-          const {customClasses,emptyClasses}=body.classImport || {};
-          check(validClasses(customClasses) && validClasses(emptyClasses,1000) &&
-            validClasses([...customClasses,...emptyClasses],1000),'Check imported class names.');
-          check((selected.customClasses || []).every(name=>customClasses.includes(name)) &&
-            (selected.emptyClasses || []).every(name=>emptyClasses.includes(name)),
-            'Class import cannot remove existing classes. Refresh the plan before importing.');
-          const catalogue=[...new Set([...customClasses,...emptyClasses,...lessons.flatMap(classNames)])];
+          proposedSetup=restoreSetup(sql,selected,body.classImport);
+          output.previewSetup=previewSetup(selected,proposedSetup,true);
+        }
+        const setup=proposedSetup || selected;
+        const lessons=validated(date,setup.staff,target || confirm ? selected.lessons : body.lessons);
+        if (proposedSetup) {
+          const catalogue=[...new Set([...setup.customClasses,...setup.emptyClasses,...lessons.flatMap(classNames)])];
           check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
-          imported={...selected,customClasses,emptyClasses};
-          output.previewSetup=previewSetup(selected,imported,true);
         }
         if (action==='preview' || action==='validate') {
           output.preview=lessons;
           output.validated=true;
         } else {
           if (confirm) check(lessons.some(operationalLesson),'Save at least one lesson before confirming.');
-          plan={...(imported || selected),lessons};
+          plan={...setup,lessons};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
           state=current(sql,date);
         }
@@ -630,11 +651,16 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       try { output.weeklyLoad=weeklyLoad(sql,user,date,data,plan); }
       catch { output.weeklyLoad={date,reason:'Check the imported timetable and published Deploy settings.'}; }
     }
-    const proposed=action==='validate' ? {...plan,lessons:output.preview} : plan;
-    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed);
+    const proposed=action==='validate' ? {...(proposedSetup || plan),lessons:output.preview} : plan;
+    const reviewDay=day || {...emptyDay(date),recess:data.recess};
+    if (initial && reviewDay.recess) {
+      const review=reviewBreaks(reviewDay,proposed,state.version+(action==='validate'?1:0),preferences(sql).timing.periodStarts);
+      if (review) output.recessReview=review;
+    }
+    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed) || output.recessReview?.issues[0] || '';
     if (!output.blocked) {
       output.blocked=placementIssue(proposed.lessons,
-        operational.lessons,plan.staff,output.currentAbsences);
+        operational.lessons,proposed.staff,output.currentAbsences);
       if (output.blocked) output.placementBlocked=true;
     }
   }
@@ -703,7 +729,8 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   }
   for (const id of needed) check(present.get(id)?.group!=='Daily ad hoc',
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
-  const updated={...day,staff,lessons,staplerDate:date};
+  const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version)};
+  if (updated.recess) checkBreaks(updated,preferences(sql).timing.periodStarts);
   try { schedule(updated); }
   catch (e) { throw new Problem(e.message); }
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
@@ -713,10 +740,16 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
 
 // Ordinary save commands must never silently replace an activated timetable.
 // Do not create planning tables for schools which have not used the planner.
-export function guardStapler(sql,previous,data) {
-  for (const [date,day] of Object.entries(data.days || {}))
+export function guardStapler(sql,previous,data,importing=false) {
+  for (const [date,day] of Object.entries(data.days || {})) {
+    const original=previous.days?.[date];
+    check(same(day.appliedRecess,original?.appliedRecess),
+      'Only applying a STAPLER plan can change its saved breaks.',409);
+    if (!importing) check(same(day.baselineRecess,original?.baselineRecess) &&
+      same(day.formClasses,original?.formClasses),'Only a timetable import can change class and break settings.',409);
     check(day.staplerDate===previous.days?.[date]?.staplerDate,
       'Only applying a STAPLER plan can change the timetable source.',409);
+  }
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'")) return;
   for (const {day} of sql.exec('SELECT DISTINCT day FROM stapler_applied')) {
     const before=previous.days?.[day], after=data.days?.[day];

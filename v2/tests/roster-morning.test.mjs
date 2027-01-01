@@ -325,11 +325,37 @@ test('Only administrators receive the SMC change history, with the recorded acto
   assert.equal(record.revision,1);
   assert.equal(record.actor,admin.email);
   assert.match(record.action,/Added SMC duty period 2099-02-02/);
+  assert.deepEqual(record.changes,[{dates:[from],before:[],after:[duty.email]}]);
   assert.deepEqual(command(admin,'review',{reviewDate:from,expectedRole:'admin'}).dutyHistory,[record]);
   assert.equal(command(duty,'state').dutyHistory,undefined);
   assert.equal(command(actor('power','power'),'review',{reviewDate:from,expectedRole:'power'}).dutyHistory,undefined);
   save(admin,{dutyPeriod:{before:row,after:null}},1);
   assert.deepEqual(command(admin,'state').dutyHistory.map(r=>r.revision),[2,1]);
+  assert.deepEqual(command(admin,'state').dutyHistory[0].changes,[{dates:[from],before:[duty.email],after:[]}]);
+});
+
+test('The duty audit includes exact dates, grants and revocations without duplicating the team per day',t=>{
+  const {save,command,sql}=fixture(t);
+  const power=actor('power','power');
+  sql.exec("INSERT INTO module_members(module,email,role) VALUES('roster',?,'power')",power.email);
+  const onDuty={[date]:[power.email],'2099-01-06':[duty.email],'2099-01-08':[duty.email]};
+  const changed=save(power,{onDuty});
+  assert.equal(changed.dutyHistory,undefined);
+  const state=command(admin,'state');
+  assert.equal(state.dutyHistory[0].actor,power.email);
+  assert.equal(state.dutyHistory[0].revision,1);
+  assert.deepEqual(state.dutyHistory[0].changes,[
+    {dates:[date],before:[duty.email],after:[power.email]},
+    {dates:['2099-01-06','2099-01-08'],before:[],after:[duty.email]},
+  ]);
+  assert.equal(state.history[0].action,'Edited SMC duty dates');
+  assert.throws(()=>save(admin,{onDuty:{}},0),{status:409});
+  assert.throws(()=>save(admin,{...state.data,onDuty:{}},1),/duty.*separately/i);
+  assert.equal(command(admin,'state').dutyHistory.length,1);
+  sql.exec("INSERT INTO suite_history VALUES('roster',0,?,?,'Edited SMC duty dates')",admin.email,Date.now());
+  const earlier=command(admin,'state').dutyHistory[1];
+  assert.equal(earlier.action,'Edited SMC duty dates');
+  assert.equal(earlier.changes,undefined);
 });
 
 test('Monthly storage keeps the scheduling receipt, pages oldest checks and uses Singapore month boundaries',t=>{

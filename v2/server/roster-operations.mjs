@@ -1,3 +1,5 @@
+import {checkBreaks} from './stapler-recess.mjs';
+import {preferences} from './wa-settings.mjs';
 import { buildBaselines } from '../public/roster-import.js';
 import { quotaInputs } from '../public/roster-quota.js';
 import { Problem } from './classes.mjs';
@@ -25,7 +27,11 @@ export function importBaseline(sql, previous, user, command) {
     throw new Problem('Deploy changed. Reload the timetable and check the staff links.',409);
   const batch = buildBaselines(command.importBaseline, quotaInputs(plan).staff, previous);
   const days = {...previous.days};
-  for (const day of batch) days[day.date] = day;
+  const starts=previous.recess?.activations?.length && preferences(sql).timing.periodStarts;
+  for (const day of batch) {
+    if (starts) checkBreaks(day,starts);
+    days[day.date] = day;
+  }
   return {...previous, days};
 }
 

@@ -690,6 +690,28 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     });
     dialog.show();
   }
+  function reviewMove(row, input) {
+    const alias = input.alias.trim().toLowerCase();
+    const address = alias.includes('@') ? alias : alias+'@gsps.edu.sg';
+    const sameTeacher = address === row.email;
+    if (sameTeacher && input.date === row.date) return;
+    const {time, ...original} = row;
+    const current = ctx.data.absenceCalendar?.find(r=>r.id===row.id);
+    if (JSON.stringify(current) !== JSON.stringify(original))
+      throw Error('The report changed. Refresh and review it again.');
+    const effects = [];
+    if (sameTeacher) {
+      if (row.reliefRequired === false) effects.push('No relief stays selected.');
+      if (row.generalNote) effects.push('The general note moves with this teacher.');
+    } else {
+      effects.push('The new teacher will require relief. Cancel and report separately if no relief is needed.');
+      if (row.generalNote) effects.push('The old general note will be removed.');
+    }
+    if (row.plan?.length) effects.push('Lesson instructions and colleague proposals will not move.');
+    if (row.otherReason) effects.push('The previous reason details will not move.');
+    if (effects.length && !window.confirm('Move this absence to '+address+' on '+input.date+'?\n'+effects.join(' ')))
+      throw Error('Nothing saved. Review the teacher and date.');
+  }
   function edit(row) {
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
@@ -721,7 +743,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       async (values) => {
         if (selection && !selection.periods.length) throw Error(missingPeriods);
         const input = { ...values, ...choice, ...(row ? { id: row.id } : {}) };
-        if (!command.pending()) validateAbsenceType(types, input, starts);
+        if (!command.pending()) {
+          validateAbsenceType(types, input, starts);
+          if (row) reviewMove(row, input);
+        }
         const modalForm = inputs.date.form;
         try {
           if (command.pending()) await command.retry();
@@ -965,12 +990,18 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   }
   function checkReasonTarget() {
     const current = targets();
-    if (!draft.otherReason || draft.reasonTargets?.some(email => current.includes(email))) return true;
+    if (!draft.otherReason?.trim() || draft.reasonTargets?.some(email => current.includes(email))) return true;
     resetPrivateReason();
     return false;
   }
   entry.oninput = (event) => {
-    if (event.target === detail) draft.reasonTargets = targets();
+    if (event.target === detail) {
+      // Editing part of an existing reason does not give consent to share
+      // the rest. Only an empty field starts a fresh draft for the group.
+      if (!detail.value.trim()) delete draft.reasonTargets;
+      else if (!draft.reasonTargets || targets().every(address=>draft.reasonTargets.includes(address)))
+        draft.reasonTargets = targets();
+    }
     if (event.target === alias && (!event.isTrusted || !alias.value.trim())) checkReasonTarget();
     clearError();
     Object.assign(draft, { alias: alias.value, to: to.value });
@@ -1106,6 +1137,16 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if(teachers.length===1) return resolveOverlap(plan,input);
       error.textContent=person.name+' already has an overlapping absence. Check the selected teachers.';
       return;
+    }
+    if (input.otherReason) {
+      const added = teachers.filter(person=>!draft.reasonTargets?.includes(person.email));
+      if (added.length && !window.confirm('Use the existing reason details for the newly selected teachers?\n' +
+          added.map(person=>person.email).join(', ') +
+          '\nCancel to keep the draft and change the selection or enter a new reason.')) {
+        error.textContent = 'Reason details kept. Review the teachers or clear the details and enter a new reason.';
+        detail.focus();
+        return;
+      }
     }
     return reliefReview.show(input,target,dates,commit,teachers);
   };

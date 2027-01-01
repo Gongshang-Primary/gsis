@@ -21,7 +21,7 @@ export function dutyDates(from, to, { weekdays = false, exclude = '' } = {}, cur
     Number.isFinite(Date.parse(date)) && plusDays(date,0) === date;
   requireThat(iso(from) && iso(to) && from <= to && daysBetween(from,to) <= 365,
     'Choose up to 366 calendar days, starting on the selected date.');
-  requireThat(from === to || from >= current, 'Choose today or a later date for a range.');
+  requireThat(from >= current, 'Choose today or a later date. Completed duty dates are kept for reference.');
   const skipped = new Set(exclude.trim().split(/[\s,]+/).filter(Boolean));
   for (const d of skipped) requireThat(iso(d) && d >= from && d <= to,
     'Use dates within this range in YYYY-MM-DD format. Check ' + d + '.');
@@ -55,6 +55,15 @@ export function dutyRange(schedule, from, to, emails, current = today(), options
 
 export function periodDates(row) {
   return dutyDates(row.from,row.to,row,row.from);
+}
+
+// A legacy date outside the lineup grants the same access as a period.
+// Only the unchanged past can be carried into a new duty revision.
+export function guardCompletedDuty(previous, next, current=today()) {
+  for (const date of new Set([...Object.keys(previous || {}), ...Object.keys(next)])) {
+    requireThat(date >= current || same(previous?.[date],next[date]),
+      'Completed duty dates are kept for reference. Check ' + date + '.');
+  }
 }
 
 export function guardDutyPeriods(data,previous) {

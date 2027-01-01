@@ -11,11 +11,20 @@ function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_baseline_versions(
     id TEXT,revision INTEGER,name TEXT,start TEXT,finish TEXT,teachers INTEGER,pruned INTEGER,
     actor TEXT,at INTEGER,PRIMARY KEY(id,revision))`);
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_baseline_reuse(date TEXT PRIMARY KEY,id TEXT,source TEXT,batch TEXT)');
+  sql.exec('CREATE INDEX IF NOT EXISTS roster_baseline_reuse_batch ON roster_baseline_reuse(batch,date)');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_baseline_parts(id TEXT, seq INTEGER, content TEXT, PRIMARY KEY(id,seq))');
 }
 function authorise(sql,user) {
   check(user.role==='admin','Only an administrator can manage timetable versions.',403);
   setup(sql);
+}
+
+// Store only original source fields. Reuse can never import an applied
+// plan, an activation, an absence or a later operational change.
+function sourceDay(date,week,source) {
+  const {lessons,baselineRecess,formClasses}=source;
+  return {date,week,lessons,...(baselineRecess ? {baselineRecess} : {}),...(formClasses ? {formClasses} : {})};
 }
 
 // Called only after importBaseline validated all source lessons and Deploy IDs.
@@ -32,7 +41,7 @@ export function rememberBaseline(sql,user,input,days) {
   const names=new Map((days[input.date]?.staff || days[source[0].date]?.staff || []).map(p=>[p.id,p.name]));
   const text = JSON.stringify({staffIds:input.staffIds,names:input.staffIds.map(id=>names.get(id)),
     weekParity:input.weekParity,
-    days:source.map(({date,week})=>({date,week,lessons:days[date].lessons}))});
+    days:source.map(({date,week})=>sourceDay(date,week,days[date]))});
   let seq=0;
   for (let from=0;from<text.length;) {
     let end=Math.min(text.length,from+131072);
@@ -125,16 +134,64 @@ export function reuseBaseline(sql,previous,user,command) {
     check(Object.keys(link).length===2 && source?.week===week &&
       new Date(source.date).getUTCDay()===new Date(date).getUTCDay(),
       'Choose the matching weekday and timetable week for '+date+'.');
-    chosen.push({date,week,lessons:source.lessons});
+    chosen.push(sourceDay(date,week,source));
   }
   check(chosen.length===input.links.length,'Check duplicate or out of range dates.');
   const importInput = expected.length===1 ? {...chosen[0],staffIds} :
     {date:input.date,through:input.through,week:input.week,weekParity:input.weekParity,staffIds,days:chosen,skipped};
-  return importBaseline(sql,previous,user,{importBaseline:importInput,deployRevision:command.deployRevision});
+  const result=importBaseline(sql,previous,user,{importBaseline:importInput,deployRevision:command.deployRevision});
+  // The immutable source survives edits and pruning. Link only the dates
+  // actually created within this save transaction, never a skipped day.
+  const batch=crypto.randomUUID();
+  for (const {date,source} of input.links)
+    sql.exec('INSERT INTO roster_baseline_reuse VALUES(?,?,?,?)',date,item.id,source,batch);
+  return result;
+}
+
+// Keep explicit weekday choices together. Complete the two weeks from the
+// nearest original source weekdays, without creating extra operational days.
+function reusedWeeks(sql,date) {
+  const links=[...sql.exec(`SELECT date,id,source FROM roster_baseline_reuse
+    WHERE batch=(SELECT batch FROM roster_baseline_reuse WHERE date=?) ORDER BY date`,date)];
+  const anchor=links.find(row=>row.date===date);
+  if (!anchor) return null;
+  const [row]=sql.exec('SELECT sources FROM roster_baselines WHERE id=?',anchor.id);
+  check(row,'Original timetable is missing.',409);
+  const index=JSON.parse(row.sources), slots=new Set();
+  const slot=entry=>entry.week+'/'+new Date(entry.date).getUTCDay();
+  const offset=entry=>Math.abs(Date.parse(entry.date)-Date.parse(anchor.source));
+  const sources=links.map(link=>{
+    const entry=index.find(s=>s.date===link.source);
+    check(entry && link.id===anchor.id,'Original timetable day is missing.',409);
+    slots.add(slot(entry));
+    return {...entry,date:link.date};
+  });
+  for (const entry of index.sort((a,b)=>offset(a)-offset(b))) {
+    if (slots.has(slot(entry))) continue;
+    slots.add(slot(entry));
+    // Public weekly views may use only the reused dates themselves.
+    sources.push({...entry,fallbackOriginal:true});
+  }
+  const remap=new Map(links.map(link=>[link.date,link.source]));
+  return {sources,load:()=>{
+    const {staffIds,days}=pattern(sql,anchor.id);
+    // Reuse linked current Deploy staff. The caller resolves display names
+    // by stable ID on the target date, not the older saved teacher labels.
+    return {staffIds,days:sources.map(({date,week})=>{
+      const day=days.find(d=>d.date===(remap.get(date) || date));
+      check(day,'Original timetable day is missing.',409);
+      return sourceDay(date,week,day);
+    })};
+  }};
 }
 
 export function sourceWeeks(sql,date) {
-  if (![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_baselines'")].length) return null;
+  const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_baselines','roster_baseline_reuse')")].map(r=>r.name));
+  if (!tables.has('roster_baselines')) return null;
+  if (tables.has('roster_baseline_reuse')) {
+    const mapping=reusedWeeks(sql,date);
+    if (mapping) return mapping;
+  }
   for (const row of sql.exec('SELECT id,sources FROM roster_baselines WHERE start<=? AND finish>=? ORDER BY saved DESC,rowid DESC',date,date)) {
     const sources=JSON.parse(row.sources);
     if (sources.some(s=>s.date===date)) return {sources,load:()=>pattern(sql,row.id)};

@@ -10,7 +10,9 @@ import {
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
 import { classNames, validMembership } from './roster-membership.js';
+import { periods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
+export { periods };
 export const groups = [
   'EO',
   'FAJT',
@@ -38,20 +40,6 @@ export function emptyDay(date) {
 }
 export function requireThat(ok, message) {
   if (!ok) throw Error(message);
-}
-export function periods(raw, blank = true) {
-  const all = new Set();
-  const value = String(raw ?? '').trim();
-  if (!value && blank) return [];
-  for (const item of value.split(',')) {
-    const m = item.trim().match(/^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?$/);
-    requireThat(
-      m && +m[1] <= +(m[2] ?? m[1]) && +(m[2] ?? m[1]) < 40,
-      'Use periods 0 to 39, for example 1-3,6.',
-    );
-    for (let i = +m[1]; i <= +(m[2] ?? m[1]); i++) all.add(i);
-  }
-  return [...all].sort((a, b) => a - b);
 }
 const code = (v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,54}$/.test(v);
 const label = (v) => typeof v === 'string' && !!v.trim() && v.length <= 120 && !/[\x00-\x1F]/.test(v);
@@ -284,6 +272,17 @@ export function snapshot(day, runId = 'preview') {
     startedPeriods: periods(day.started),
   };
 }
+// A timetabled activity may have a subject and venue but no class name.
+// Keep V2's reserved subject families and exclude duty labels in any order.
+export function combinableLesson(lesson) {
+  return !!lesson && !lesson.suspended && !!(lesson.subject?.trim() || lesson.className?.trim()) &&
+    !/duty/i.test(lesson.subject) && !matches(lesson.subject, ['BLK*','BLOCK','PD*','IMP']);
+}
+
+export function combineBase(day,staffId,period) {
+  return day.lessons.find(l=>!l.suspended && l.teachers.includes(staffId) && periods(l.periods).includes(period));
+}
+
 export function schedule(day, runId) {
   const s = snapshot(day, runId);
   const demand = new Map(s.demands.map((d) => [d.id, d]));

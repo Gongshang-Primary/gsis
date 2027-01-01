@@ -1,4 +1,4 @@
-import { classNames, membership } from './roster-membership.js';
+import { classNames, membership, timetableGroup } from './roster-membership.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { button, el } from './ui.js';
@@ -27,20 +27,22 @@ function indexDay(day) {
   for (const lesson of day.lessons) {
     const [className, group] = membership(lesson);
     const linked = new Set(classNames(lesson));
-    const tg = group ? [group] : linked;
+    const tg = timetableGroup(lesson);
     for (const name of linked) if (!classes.has(name)) classes.set(name,new Map());
-    for (const name of tg) if (!groups.has(name)) groups.set(name,new Map());
+    if (tg && !groups.has(tg)) groups.set(tg,new Map());
     const people = lesson.teachers.map((id) => names.get(id)).sort(order.compare);
     const card = {
       subject: lesson.subject,
-      className: lesson.className,
-      group,
+      className: lesson.groupOnly ? 'TG ' + group : lesson.className,
+      group: lesson.groupOnly ? 'TG ' + group : group,
       sourceClass: group ? className : '',
+      classes: [...linked].sort(),
+      people,
       teachers: people.join(', '),
       venue: lesson.venue,
       suspended: lesson.suspended,
     };
-    const destinations = [...Array.from(linked,name=>classes.get(name)), ...Array.from(tg,name=>groups.get(name)), ...people.map(name => teachers.get(name))].filter(Boolean);
+    const destinations = [...Array.from(linked,name=>classes.get(name)), groups.get(tg), ...people.map(name => teachers.get(name))].filter(Boolean);
     for (const period of periods(lesson.periods)) {
       last = Math.max(last, period);
       for (const slots of destinations) {
@@ -111,7 +113,9 @@ function printPages(pages) {
 
 export function timetable({ ui, day, ctx, go, readOnly = false }) {
   if (!readOnly && ctx.user.role !== 'admin' && !ctx.data.onDuty?.[day.date]?.includes(ctx.user.email)) return;
-  const index = indexDay(day);
+  // Without dated lessons the directory can still supply authorised weekly
+  // names. A school staff list alone is not evidence of a daily timetable.
+  const index = indexDay(day.lessons.length ? day : {...day,staff:[]});
   const settings = preferences.get(ctx) || { type: 'teacher', chosen: {}, hidden: {} };
   preferences.set(ctx, settings);
   const nav = el('div', null, 'subnav');
@@ -141,6 +145,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   function weekCutoff(days) {
     let end=last.options.length-1;
     for (const day of days) {
+      if (day.missing) continue;
       for (const lesson of day.lessons)
         end=Math.max(end,periods(lesson.periods).at(-1) ?? 0);
     }
@@ -154,9 +159,9 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   const cutoff = el('label', 'Last period to show');
   cutoff.append(last);
   const toggles = el('div', null, 'field-toggles');
-  const hasTimetable = day.lessons.length || (ctx.teacherPattern && day.staplerDate===day.date);
+  const hasTimetable = day.lessons.length || !!ctx.teacherPattern;
   if (hasTimetable) ui.tools.append(cutoff, toggles);
-  const directory=hasTimetable && ctx.teacherPattern ?
+  const directory=ctx.teacherPattern ?
     ctx.teacherPattern(day.date,undefined,'directory').then(result=>result.names).catch(()=>null) : null;
   if (!readOnly) ui.tools.append(button('Edit lessons', () => go('Lessons')));
   const fields = (type) => [
@@ -224,6 +229,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       );
       return;
     }
+    if (!readOnly && !day.lessons.length) result.append(el('p','No lessons on the selected date.','hint'));
     if (type === 'export') {
       toggles.append(el('p', 'Uses the field selections for each view.', 'hint'));
       const box = el('section', null, 'export-panel');
@@ -266,7 +272,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       result.append(el('p','Some teachers have the same name. Check their timetable names before viewing their lessons.','ops-warning'));
     if (type !== 'teacher')
       result.append(
-        el('p', 'Imported classes and teaching groups are listed separately. Single labels appear in both views.', 'timetable-caption'),
+        el('p', 'Teaching groups are listed by class or language level. Check older single labels against the original timetable.', 'timetable-caption'),
       );
     let names = [...index[type].keys()].sort(order.compare);
     const tools = el('div', null, 'tools selection-tools');
@@ -302,7 +308,9 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     tools.append(picker, actions);
     result.append(tools, body);
     function show() {
-      const name = names.find((n) => n.toLowerCase() === search.value.trim().toLowerCase());
+      const query = search.value.trim();
+      const matches = names.filter(n=>n.toLowerCase()===query.toLowerCase());
+      const name = matches.includes(query) ? query : matches.length===1 ? matches[0] : null;
       actions.replaceChildren();
       if (!name) {
         body.replaceChildren(
@@ -334,8 +342,9 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
             weekPanel.replaceChildren(status);
             const days = await teacherWeek(ctx, day, readOnly);
             if (!status.isConnected) return;
-            const week = days.length && days.every(d => d.week === days[0].week) ? days[0].week : null;
-            status.textContent = 'Only available weekdays for this teacher are shown. Print and Excel use the selected date.';
+            const available = days.filter(day=>!day.missing);
+            const week = available.length && available.every(d => d.week === available[0].week) ? available[0].week : null;
+            status.textContent = 'Unavailable days have no verified timetable. Print and Excel use the selected date.';
             weekPanel.append(weeklyGrid(name, week, days, ctx.periodStarts));
           });
           toggle.setAttribute('aria-expanded', 'false');
@@ -382,7 +391,14 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     }
     show();
     directory?.then(entries=>{
-      if (!search.isConnected || !entries?.[type]) return;
+      if (!search.isConnected) return;
+      if (!names.length && !entries?.[type]?.length) {
+        const text=entries ? 'No '+views[type].toLowerCase()+' names in the available timetable.' :
+          'Weekly timetable unavailable. Refresh to try again.';
+        body.replaceChildren(el('p',text,'hint'));
+        return;
+      }
+      if (!entries?.[type]) return;
       const combined=new Set([...names,...entries[type]]);
       if (type==='teacher') for (const name of index.ambiguous) combined.delete(name);
       if (combined.size===names.length) return;
@@ -415,13 +431,23 @@ async function teacherWeek(ctx, current, readOnly) {
       return null;
     }
   }));
-  return days.filter(Boolean);
+  return days.map((day,i)=>day || {missing:true,weekday:i+1});
 }
 
 // These rows come from authorised dates only. A missing publication must never
 // look like a free day, including in a printed or exported timetable.
 const weekNames = { odd:'Odd week', even:'Even week', single:'Single week' };
 const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+// Compare the lessons, independently of display settings or source order.
+// Teacher reads project only the selected teacher. Class and TG reads
+// include their full teaching team, identified by name rather than dated IDs.
+function lessonKey(lessons,type) {
+  return lessons.map(card=>JSON.stringify([
+    card.subject,card.classes,card.group,card.venue || '',!!card.suspended,
+    type==='teacher' ? null : [...card.people].sort(),
+  ])).sort().join('\n');
+}
 
 function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,comparison=false}={}) {
   const parity = weekNames[week];
@@ -446,7 +472,9 @@ function weeklyPage(name, week, days, starts, {type='teacher',hidden,last,compar
     const slots=index[type].get(name) || new Map();
     end=Math.max(end,index.last);
     row.cells=new Map();
+    if (comparison) row.keys=new Map();
     for (const [p,lessons] of slots) {
+      if (comparison) row.keys.set(p,lessonKey(lessons,type));
       row.cells.set(p,lessons.map(card=>{
         const content=visible.map(([key])=>type==='teacher' && key==='className' ?
           (card.group ? card.sourceClass : card.className) : card[key]).filter(Boolean);
@@ -506,7 +534,7 @@ function renderWeekly({title,type,fields,rows,times,comparison},printOnly=false)
     for (let p=0;p<times.length;p++) {
       const cell=row.insertCell();
       if (comparison && row.sectionRowIndex===0 && rows[1]?.cells &&
-          JSON.stringify(cells.get(p))!==JSON.stringify(rows[1].cells.get(p)))
+          rows[0].keys.get(p)!==rows[1].keys.get(p))
         cell.append(el('small','Changed','weekly-change'));
       for (const card of cells.get(p)||[]) {
         const item=el('div');

@@ -1,7 +1,7 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
 import { contacts } from './wa-directory.mjs';
-import { display } from '../public/suite-roster-policy.js';
+import { display, periods, schedule } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
     date TEXT, demand TEXT, revision INTEGER, detail TEXT, PRIMARY KEY(date,demand,revision))`);
@@ -27,6 +27,31 @@ const outcome = r => [r.cover, r.origin, r.charge === 0 && 'Combined · 0 R'].fi
 const signed = (revision, now) => ' | revision ' + revision + ' | ' +
   new Date(now).toLocaleString('en-SG', {timeZone:'Asia/Singapore'}) + ' SGT';
 
+// A demand ID survives edits to class, subject, venue and shared membership.
+// Compare the effective lesson in the save transaction. Only the boundary and
+// public lesson label go into history, never the underlying staff links.
+function lessonsByDemand(day) {
+  if (!day || (!day.absences?.length && !day.recess)) return new Map();
+  const state = schedule(day);
+  const source = new Map();
+  if (state.demands.some(d => d.sharedKey)) {
+    for (const l of day.lessons) if (!l.suspended) {
+      for (const n of periods(l.periods)) for (const id of l.teachers)
+        source.set(id + ':' + n, [l.id,l.className]);
+    }
+  }
+  const rows = display(day,state);
+  return new Map(state.demands.map((d,i) => {
+    const teachers = [...(d.releaseStaffIds || d.absentStaffIds)].sort();
+    const key = JSON.stringify([
+      d.lessonId, d.period, d.subject, d.classId, !!d.groupOnly, d.venueId, d.recessGroup,
+      d.members, [...(d.staffIds || [])].sort(), [...d.absentStaffIds].sort(),
+      d.sharedKey && teachers.map(id => [id,source.get(id + ':' + d.period)]),
+    ]);
+    return [d.id,{key,label:lesson(rows[i])}];
+  }));
+}
+
 // A run may keep, reopen or replace an existing decision. Capture its actual
 // outcomes here. The immutable run already holds the ranking evidence. Use a
 // reserved non-demand prefix and bounded batches to stay within SQLite limits.
@@ -42,7 +67,7 @@ function captureRun(sql, day, run, revision, actor, previous) {
   });
   for (let i = 0; i < Math.max(rows.length,1); i += 256) {
     sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', day.date, '#' + i, revision,
-      JSON.stringify({ run:run.id, actor, rows:rows.slice(i,i+256) }));
+      JSON.stringify({ run:run.id, tracked:true, actor, rows:rows.slice(i,i+256) }));
   }
 }
 
@@ -74,43 +99,61 @@ function captureEdits(sql, before, data, actor, revision, command, email, stamp)
     if (date === auto?.date || old === day) continue;
     const prior = byDemand(old);
     const current = byDemand(day);
-    let lessons;
-    for (const id of new Set([...prior.keys(), ...current.keys()])) {
+    if (!prior.size && !current.size && !old?.absences?.length && !old?.recess) continue;
+    if (JSON.stringify(old) === JSON.stringify(day)) continue;
+    const was = lessonsByDemand(old);
+    const now = lessonsByDemand(day);
+    for (const id of new Set([...was.keys(), ...current.keys()])) {
       const a = prior.get(id);
       const b = current.get(id);
-      if (a?.staffId === b?.staffId && a?.origin === b?.origin && a?.charge === b?.charge && a?.overrideReason === b?.overrideReason)
-        continue;
-      const action = release ? 'Draft cover released' : peer ? 'Peer exchange' :
+      const reset = was.has(id) && was.get(id).key !== now.get(id)?.key;
+      const unchanged = a?.staffId === b?.staffId && a?.origin === b?.origin &&
+        a?.charge === b?.charge && a?.overrideReason === b?.overrideReason;
+      if (unchanged && !reset) continue;
+      const action = release ? 'Draft cover released' : unchanged ? 'Lesson changed' : peer ? 'Peer exchange' :
         b?.charge === 0 ? 'Combined lesson' : 'Manual override';
       const from = cover(old, a) + (a ? ' (' + a.origin + ')' : '');
       const to = cover(day, b) + (b ? ' (' + b.origin + ')' : '');
       const reason = clean(!b && clear?.date === date && clear.demandId === id ? clear.reason : b?.overrideReason).trim();
       const heading = action + ' by ' + (peer || release ? actor : editorFor(date));
-      const change = from + ' → ' + (release ? 'Removed' : to) +
-        (peer || release ? '' : ' | Reason: ' + (reason || 'not recorded'));
-      lessons ??= new Map([...(old ? display(old) : []), ...display(day)].map(r => [r.id,lesson(r)]));
-      // A release changes the draft independently of the prior publication.
-      // Never include the draft's removed cover in a staff explanation.
+      const why = peer || release || unchanged ? '' : ' | Reason: ' + (reason || 'not recorded');
+      const change = unchanged ? 'Earlier decisions no longer apply.' :
+        from + ' → ' + (release ? 'Removed' : to) + why;
+      // Only the final applicable choice belongs in a staff log. Do not carry
+      // a replaced manual choice or an old lesson's provider into that log.
+      const text = !release && !unchanged && (heading + ' | ' + to + why);
+      const replaces = !reset && a?.origin === 'automatic' && a.staffId;
       sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', date, id, revision,
-        JSON.stringify({ heading, change, lesson:lessons.get(id),
-          ...(!release && { runCount:data.runs?.length || 0, text:heading + ' | ' + change }) }));
+        JSON.stringify({ tracked:true, reset, unchanged, heading, change,
+          lesson:(now.get(id) || was.get(id))?.label, ...(text && {text}), ...(replaces && {replaces}) }));
     }
   }
 }
 
 function explain(sql, data, record) {
-  const selected = new Map();
-  for (const [i, run] of (data.runs || []).entries()) {
-    if (run.date !== record.date) continue;
-    for (const choice of run.selections || [])
-      selected.set(choice.demandId, { ...choice, run, index: i });
-  }
-  const edits = new Map();
-  for (const row of sql.exec("SELECT demand,detail FROM roster_edits WHERE date=? AND demand NOT LIKE '#%' ORDER BY revision", record.date)) {
-    const edit = JSON.parse(row.detail);
-    if (!edit.text || edit.runCount <= (selected.get(row.demand)?.index ?? -1)) continue;
-    if (!edits.has(row.demand)) edits.set(row.demand, []);
-    edits.get(row.demand).push(edit.text);
+  const selected = new Map(), edits = new Map();
+  const runs = new Map((data.runs || []).filter(run=>run.date===record.date).map(run=>
+    [run.id,new Map((run.selections || []).map(s=>[s.demandId,{...s,run}]))]));
+  for (const {demand,detail} of sql.exec('SELECT demand,detail FROM roster_edits WHERE date=? ORDER BY revision',record.date)) {
+    const edit = JSON.parse(detail);
+    if (!edit.tracked) continue; // Earlier records cannot establish continuity.
+    if (edit.run) {
+      for (const {id,status} of edit.rows) {
+        if (status !== 'selected' && status !== 'reopened') continue;
+        selected.set(id,runs.get(edit.run)?.get(id));
+        edits.delete(id);
+      }
+    } else {
+      if (edit.reset) {
+        selected.delete(demand);
+        edits.delete(demand);
+      }
+      if (edit.text) {
+        const replaces = edit.replaces && edit.replaces === selected.get(demand)?.staffId;
+        if (!replaces) selected.delete(demand);
+        edits.set(demand,replaces ? edit.heading + ' | ' + edit.change : edit.text);
+      }
+    }
   }
   return record.rows.map((row) => {
     const choice = selected.get(row.id);
@@ -119,8 +162,9 @@ function explain(sql, data, record) {
       const { run } = choice;
       lines.push('Automatic selection | ' + run.mode + ' | Run ' + run.id + ' | ' + clean(choice.why));
     }
-    lines.push(...(edits.get(row.id) || []));
-    return lines.join('\n') || (row.cover ? 'Limited evidence. No saved decision.' : 'No cover assigned.');
+    if (edits.has(row.id)) lines.push(edits.get(row.id));
+    return lines.join('\n') || (row.cover || row.origin === 'No relief'
+      ? 'Limited evidence. No verified decision for this lesson.' : 'No cover assigned.');
   });
 }
 
@@ -191,12 +235,14 @@ function reviewerTrail(sql, data, user) {
     for (const {date,demand,revision,detail} of sql.exec(query,...batch)) {
       const saved = JSON.parse(detail);
       if (saved.run) {
-        if (!runs.has(saved.run)) runs.set(saved.run,{date,revision,actor:saved.actor,rows:[]});
+        if (!runs.has(saved.run)) runs.set(saved.run,{date,revision,actor:saved.actor,tracked:saved.tracked,rows:[]});
         runs.get(saved.run).rows.push(...saved.rows);
       } else {
         trail[date].push({
           revision, heading:saved.heading || 'Saved change',
-          rows:[{id:demand, lesson:saved.lesson, text:saved.change || saved.text || 'Limited evidence.'}],
+          rows:[{id:demand, lesson:saved.lesson, text:saved.change || saved.text || 'Limited evidence.',
+            ...(saved.reset && { reset:true }), ...(saved.unchanged && { unchanged:true }),
+            ...(!saved.tracked && { unverified:true })}],
         });
       }
     }
@@ -210,7 +256,7 @@ function reviewerTrail(sql, data, user) {
       const retained = status ? status === 'retained' : !picks.has(id) && (filled || result === 'No relief');
       const text = picks.has(id) ? 'Selected ' + result + ' · ' + (picks.get(id) || 'Reason unavailable.')
         : (retained ? 'Retained ' : status === 'reopened' ? 'Reopened · ' : '') + result;
-      return { id, lesson, retained, unchanged:status === 'open', text };
+      return { id, lesson, retained, unchanged:status === 'open', text, ...(!saved.tracked && { unverified:true }) };
     }) : (run.selections || []).map(s => ({
       id:s.demandId, text:'Selected staff ID ' + clean(s.staffId) + ' · ' + (clean(s.why) || 'Reason unavailable.'),
     }));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  validateAbsenceTypes, validateAbsenceType, typePeriods, validateRecess, recessSlots,
+  validateAbsenceTypes, validateAbsenceType, typePeriods, validateRecess, recessSlots, validateBaselineRecess, reviewRecessDay,
 } from '../public/roster-rules.js';
 
 const starts = Object.fromEntries(Array.from({ length: 17 }, (_, p) =>
@@ -299,4 +299,127 @@ test('a direct save cannot add a second alias decision but historical decisions 
   assert.deepEqual(schedule(both.days[monday]).demands.filter(s=>s.period===6).map(s=>s.id),
     ['recess:p4a:6','recess:4a:6']);
   assert.deepEqual(apply(one,both,admin,starts).days[monday].manualNoCover,['recess:4a:6']);
+});
+
+const follow={id:'follow',from:monday,to:wednesday,levels:[4],followLevels:[4],periodsByLevel:{}};
+const indoor={baseName:'Indoor',activations:[follow]};
+const baseline={...formDay(monday),formClasses:[{name:'4Alpha',level:4,venue:'Room A'},{name:'4B',level:4}],
+  baselineRecess:{4:[6]}};
+const moved={...baseline,staplerDate:monday,appliedRecess:{
+  version:3,forms:baseline.formClasses,defaults:{4:[6]},
+  breaks:[{className:'Primary 4 Alpha',periods:[8],defaultPeriods:[6]}],
+}};
+
+test('recess validates ordered baseline intervals, explicit None and exactly one mode per level',()=>{
+  for(const value of [{},{4:[]},{1:[0],4:[6,7],6:[16]}]) assert.equal(validateBaselineRecess(value),value);
+  for(const value of [null,[],{0:[]},{4:null},{4:[7,7]},{4:[6,8]},{4:[7,6]},{4:[17]},{4:['6']}])
+    assert.throws(()=>validateBaselineRecess(value));
+  assert.equal(validateRecess(indoor),indoor);
+  validateRecess({...indoor,activations:[{...follow,levels:[4,5],periodsByLevel:{5:[6]}}]});
+  for(const patch of [{followLevels:[5]}, {followLevels:[4,4]}, {followLevels:null}, {followLevels:'4'},
+    {periodsByLevel:{4:[6]}}, {periodsByLevel:{4:[]}}, {levels:[4,5]}])
+    assert.throws(()=>validateRecess({...indoor,activations:[{...follow,...patch}]}));
+});
+
+test('applied breaks override only the matching form, preserve plan defaults and union independent activations',()=>{
+  const rows=day=>reviewRecessDay(indoor,day,starts);
+  const preview=rows(moved);
+  assert.deepEqual(preview.issues,[]);
+  assert.deepEqual(preview.slots.map(s=>[s.id,s.venue,s.sources]),[
+    ['recess:4alpha:8','Room A',['Applied STAPLER v3']],['recess:4b:6','',['Plan default v3']]]);
+  assert.deepEqual(rows({...moved,baselineRecess:{4:[2]}}),preview);
+  assert.deepEqual(rows(baseline).slots.map(s=>[s.period,s.sources]),[[6,['Baseline']],[6,['Baseline']]]);
+  const fixed={...follow,id:'fixed',periodsByLevel:{4:[6,7]}};
+  delete fixed.followLevels;
+  const both={...indoor,activations:[fixed,follow]};
+  const slots=recessSlots(both,moved);
+  assert.deepEqual(slots.map(s=>s.period),[6,7,8,6,7]);
+  assert.deepEqual(slots,recessSlots({...both,activations:[follow,fixed]},moved));
+  assert.deepEqual(recessSlots({...indoor,activations:[fixed]},moved).map(s=>s.period),[6,7,6,7]);
+  assert.deepEqual(recessSlots(indoor,{...moved,appliedRecess:{...moved.appliedRecess,breaks:[]}})
+    .map(s=>s.period),[6,6]);
+  assert.deepEqual(recessSlots({baseName:'Indoor',activations:[]},moved),[]);
+  assert.deepEqual(schedule({...moved,recess:indoor}).demands.map(d=>[d.period,d.classId]),[[6,'4B'],[8,'4Alpha']]);
+});
+
+test('incomplete or ambiguous recess evidence blocks following the timetable without creating partial duties',()=>{
+  const applied=patch=>({...moved,appliedRecess:{...moved.appliedRecess,...patch}});
+  const marker=moved.appliedRecess.breaks[0];
+  for (const day of [{...baseline,baselineRecess:{}},{...baseline,staplerDate:monday},applied({version:0}),
+    applied({defaults:{}}),applied({forms:[...baseline.formClasses,{name:'P4B',level:4}]}),
+    applied({breaks:[marker,{...marker,className:'4Alpha'}]}),
+    applied({breaks:[{...marker,periods:[9,8]}]}),applied({breaks:[{...marker,periods:[8,9]}]})]) {
+    assert.ok(reviewRecessDay(indoor,day,starts).issues.length);
+    assert.throws(()=>recessSlots(indoor,day));
+  }
+  const missing={...starts}; delete missing[8];
+  assert.match(reviewRecessDay(indoor,moved,missing).issues.join(' '),/P8.*start time/);
+  assert.match(reviewRecessDay(indoor,moved,{...starts,9:'11:40'}).issues.join(' '),/duration/i);
+  assert.throws(()=>apply({recess:indoor},{},admin,starts),/timetable/i);
+});
+
+test('follow and fixed levels on one plan use their own timings across dates and publish nothing',()=>{
+  const mixed={...follow,levels:[4,5],periodsByLevel:{5:[2,4]}};
+  const rules={...indoor,activations:[mixed]};
+  const mondayForms=[...moved.appliedRecess.forms,{name:'5B',level:5}];
+  const dates={days:{
+    [monday]:{...moved,appliedRecess:{...moved.appliedRecess,forms:mondayForms}},
+    [tuesday]:{...formDay(tuesday),schoolDay:false},
+    [wednesday]:{...formDay(wednesday),baselineRecess:{4:[7,8]}},
+  }};
+  const saved=apply({recess:rules},dates,admin,starts);
+  const demands=date=>schedule(saved.days[date]).demands.map(d=>d.id);
+  assert.deepEqual(demands(monday),['recess:5b:2','recess:5b:4','recess:4b:6','recess:4alpha:8']);
+  assert.deepEqual(demands(tuesday),[]);
+  assert.deepEqual(demands(wednesday),['recess:5b:2','recess:5b:4','recess:4a:7','recess:4a:8']);
+  assert.equal(saved.published,undefined);
+  assert.deepEqual(saved.days[monday].assignments,[]);
+  const remove=apply({recess:{...rules,activations:[]}},saved,admin,starts);
+  assert.deepEqual(schedule(remove.days[monday]).demands,[]);
+  assert.deepEqual(remove.days[monday].appliedRecess,dates.days[monday].appliedRecess);
+  delete dates.days[wednesday].baselineRecess;
+  assert.throws(()=>apply({recess:rules},dates,admin,starts),/2099-01-07.*4A.*timing/);
+  assert.equal(dates.days[monday].recess,undefined);
+});
+
+test('verified None, older missing defaults, class aliases and the final period remain distinct',()=>{
+  const review=baselineRecess=>reviewRecessDay(indoor,{...baseline,baselineRecess},starts);
+  assert.deepEqual(review({4:[]}),{issues:[],slots:[]});
+  assert.ok(review({}).issues.length);
+  assert.deepEqual(review({4:[16]}).slots.map(s=>s.period),[16,16]);
+  const allMarked={...moved,appliedRecess:{...moved.appliedRecess,defaults:undefined,breaks:[
+    ...moved.appliedRecess.breaks,{className:'4B',periods:[0],defaultPeriods:[6]},
+  ]}};
+  assert.deepEqual(reviewRecessDay(indoor,allMarked,starts).slots.map(s=>s.period),[8,0]);
+  const decisions={...moved,manualNoCover:['recess:p4alpha:8']};
+  assert.deepEqual(recessSlots(indoor,decisions).map(s=>s.id),['recess:p4alpha:8','recess:4b:6']);
+});
+
+test('form punctuation and prefix aliases retain one matching break without joining a group',()=>{
+  const day={...baseline,formClasses:[],lessons:[
+    {className:'Pri 4.Apple-Tree · Green',periods:'1'},{className:'4Apple Tree, 4Alpha · Red',periods:'2'},
+    {className:'4Apple',groupOnly:true},
+  ]};
+  assert.deepEqual(recessSlots(indoor,day).map(s=>s.id),['recess:4alpha:6','recess:4appletree:6']);
+});
+
+test('follow checks every class sharing a lesson on preview, activation and later schedule changes',()=>{
+  const lesson={className:'4B, Pri 4 Alpha · Green',periods:'5–6,8'};
+  const day={...baseline,lessons:[lesson]};
+  const preview=reviewRecessDay(indoor,day,starts);
+  assert.deepEqual(preview.issues,[
+    '4Alpha has a lesson during recess at P6. Check the lesson or move the break.',
+    '4B has a lesson during recess at P6. Check the lesson or move the break.',
+  ]);
+  const tomorrow={...moved,date:tuesday,staplerDate:tuesday,lessons:[lesson]};
+  assert.match(reviewRecessDay(indoor,tomorrow,starts).issues.join(' '),/4Alpha.*P8/);
+  assert.throws(()=>apply({recess:indoor},{days:{[monday]:baseline,[tuesday]:tomorrow,
+    [wednesday]:{...baseline,date:wednesday}}},admin,starts),/2099-01-06.*4Alpha.*lesson.*P8/);
+  assert.throws(()=>recessSlots(indoor,day),/lesson during recess/);
+  const fixed={...follow,id:'fixed',periodsByLevel:{4:[6]}};
+  delete fixed.followLevels;
+  assert.deepEqual(reviewRecessDay({...indoor,activations:[fixed]},day,starts).issues,[]);
+  assert.throws(()=>recessSlots({...indoor,activations:[fixed,follow]},day),/lesson during recess/);
+  for (const flag of ['groupOnly','suspended','recess','mat','pit'])
+    assert.deepEqual(reviewRecessDay(indoor,{...day,lessons:[{...lesson,[flag]:true}]},starts).issues,[]);
 });

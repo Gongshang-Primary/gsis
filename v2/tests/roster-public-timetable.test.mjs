@@ -262,7 +262,7 @@ async function sparseWeeks(t, monday='4A · Red') {
 
 test('Known classes and TGs keep empty authorised weekdays without revealing a hidden publication',async t=>{
   const {pattern}=await sparseWeeks(t);
-  for (const [type,name] of [['class','4A'],['tg','Red']]) {
+  for (const [type,name] of [['class','4A'],['tg','4A · Red']]) {
     const {days}=pattern(type,name);
     for (const week of ['odd','even']) {
       const visible=days.filter(day=>day.week===week);
@@ -274,7 +274,7 @@ test('Known classes and TGs keep empty authorised weekdays without revealing a h
     }
     assert.doesNotMatch(JSON.stringify(days),/English|Hidden|private|Name B|2099-01-07|2099-01-14/);
   }
-  for (const [type,name] of [['tg','Blue'],['class','6C'],['class','Unknown'],['tg','Unknown']])
+  for (const [type,name] of [['tg','6C · Blue'],['class','6C'],['class','Unknown'],['tg','Unknown']])
     assert.deepEqual(pattern(type,name).days,[]);
 });
 
@@ -302,8 +302,8 @@ test('Both member classes and the exact group find the same lesson through both 
     const {names}=pattern('directory',undefined,user);
     assert.ok(names.class.includes('4A') && names.class.includes('Band'));
     assert.ok(!names.class.includes('4A, Band'));
-    assert.ok(names.tg.includes('Blue Team') && !names.tg.includes('Band'));
-    for (const [type,name] of [['class','4A'],['class','Band'],['tg','Blue Team']]) {
+    assert.ok(names.tg.includes('4A/Band · Blue Team') && !names.tg.includes('Band'));
+    for (const [type,name] of [['class','4A'],['class','Band'],['tg','4A/Band · Blue Team']]) {
       const slots=pattern(type,name,user).days.filter(d=>d.lessons.length);
       assert.deepEqual(slots.map(d=>d.week),['odd','even']);
       assert.ok(slots.every(d=>d.lessons.length===1 && d.lessons[0].subject==='Science'));
@@ -319,11 +319,109 @@ test('Published TG only cards never create classes and teacher snapshots keep th
   const pattern=(type,name)=>teacherPattern(sql,{role:'user'},date,name,type);
   assert.equal(read().day.lessons[0].groupOnly,true);
   assert.deepEqual(pattern('directory').names.class,['TG 1']);
-  assert.deepEqual(pattern('directory').names.tg,['4A','TG 1']);
+  assert.deepEqual(pattern('directory').names.tg,['Unspecified level · 4A']);
   assert.deepEqual(pattern('class','4A').days,[]);
-  for (const [type,name] of [['teacher','Name A'],['tg','4A']]) {
+  for (const [type,name] of [['teacher','Name A'],['tg','Unspecified level · 4A']]) {
     const output=pattern(type,name);
     assert.equal(output.days[0].lessons[0].groupOnly,true);
     assert.doesNotMatch(JSON.stringify(output),/private/i);
   }
+});
+
+test('Published TG directory scopes interventions, joins numbered language groups by level and excludes placeholders',t=>{
+  const {sql,save}=school(t);
+  const day=draft();
+  day.assignments=[];
+  day.absences=[];
+  day.lessons=[
+    ['4A · Blue','Art'],['5B · Blue','Music'],['4A','Math'],['4A','Science',true],
+    ['4A · CL1','Chinese A'],['Pri 4B, 4C · CL1','Chinese B'],['5B · CL1','Chinese C'],
+    ['P6A/4C · ML2 support','Malay'],['P4A, 4B · TL2','Tamil'],
+    ['4A · whole class','English'],['5B · Red','Form'],['4A · SC','Science'],
+    ['5B · Hall, Class','PE'],['5B · EL','Reading'],['5B · .','Art'],
+    ['5A; 4B · Red','Art'],['4B;5A · ML1','Malay'],
+  ].map(([className,subject,groupOnly],i)=>({
+    id:'card'+i,className,subject,periods:String(i),teachers:['private_A'],...(groupOnly?{groupOnly}:{}),
+  }));
+  save({},publish({},day));
+  const pattern=(type,name)=>teacherPattern(sql,{role:'user'},date,name,type);
+  const subjects=(name,type='tg')=>pattern(type,name).days.flatMap(day=>day.lessons.map(l=>l.subject));
+  assert.deepEqual(pattern('directory').names.tg,[
+    '4A · Blue','5B · Blue','Unspecified level · 4A','P4 · CL1','P5 · CL1','P4/P6 · ML2 support','P4 · TL2',
+    '4B/5A · Red','P4/P5 · ML1',
+  ]);
+  assert.deepEqual(subjects('Blue'),[]);
+  assert.deepEqual(subjects('4A'),[]);
+  assert.deepEqual(subjects('4A · Blue'),['Art']);
+  assert.deepEqual(subjects('5B · Blue'),['Music']);
+  assert.deepEqual(subjects('P4 · CL1'),['Chinese A','Chinese B']);
+  assert.deepEqual(subjects('P5 · CL1'),['Chinese C']);
+  assert.deepEqual(subjects('Unspecified level · 4A'),['Science']);
+  assert.deepEqual(subjects('4A','class'),['Art','Math','Chinese A','English','Science']);
+});
+
+test('A published blank date opens its weekly directory without exposing hidden dates or unused staff',async t=>{
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const {sql,save}=school(t);
+  const admin={role:'admin',email:'admin@gsps.edu.sg'},reader={role:'user'};
+  const source=[];
+  let state={};
+  for (const [d,week,cls] of [[date,'odd','4A'],[other,'odd',''],['2099-01-07','odd','5B'],['2099-01-12','even','4B']]) {
+    const day=draft(d);
+    day.assignments=[];
+    day.absences=[];
+    day.lessons=cls?[{...day.lessons[0],className:cls+' · CL1',teachers:['private_A']}]:[];
+    const next=publish(state,day,cls!=='5B');
+    save(state,next);
+    state=next;
+    source.push({date:d,week});
+  }
+  rememberBaseline(sql,admin,{date,through:'2099-01-12',week:'odd',staffIds:state.days[date].staff.map(p=>p.id),
+    days:source},state.days);
+  const directory=()=>teacherPattern(sql,reader,other,undefined,'directory');
+  assert.deepEqual(directory().names,{teacher:['Name A'],class:['4A','4B'],tg:['P4 · CL1']});
+  const result=teacherPattern(sql,reader,other,'P4 · CL1','tg');
+  assert.equal(result.week,'odd');
+  assert.deepEqual(result.days.map(d=>[d.date,d.week,d.lessons.length]),[
+    [other,'odd',0],[date,'odd',1],['2099-01-12','even',1],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result),/private|Name [BCD]|5B|2099-01-07/);
+  save(state,{...state,visibility:{...state.visibility,[other]:false}});
+  assert.deepEqual(directory().names,{teacher:[],class:[],tg:[]});
+  assert.deepEqual(teacherPattern(sql,reader,other,'P4 · CL1','tg'),{days:[]});
+});
+
+test('A reused baseline grants staff only frozen target dates even if an original date is separately visible',async t=>{
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const {sql,save}=school(t);
+  const admin={role:'admin',email:'admin@gsps.edu.sg'},reader={role:'user'};
+  const original='2099-01-12',target='2099-01-19';
+  let state={};
+  for (const [d,cls,subject] of [[date,'4A · Red','Science'],[original,'5B · Blue','Archive'],[target,'4A · Red','Published lesson']]) {
+    const day=draft(d);
+    day.assignments=[];
+    day.absences=[];
+    day.lessons=[{...day.lessons[0],className:cls,subject,teachers:['private_A']}];
+    const next=publish(state,day);
+    save(state,next);
+    state=next;
+  }
+  rememberBaseline(sql,admin,{date,through:original,week:'odd',staffIds:state.days[date].staff.map(p=>p.id),
+    days:[{date,week:'odd'},{date:original,week:'even'}]},state.days);
+  const [{id}]=sql.exec('SELECT id FROM roster_baselines');
+  sql.exec('INSERT INTO roster_baseline_reuse VALUES(?,?,?,?)',target,id,date,'example');
+  const draftState=structuredClone(state);
+  draftState.days[target].lessons[0].subject='Later draft';
+  save(state,draftState);
+  const pattern=(type,name,user=reader)=>teacherPattern(sql,user,target,name,type);
+  assert.deepEqual(pattern('directory').names,{teacher:['Name A'],class:['4A'],tg:['4A · Red']});
+  for (const [type,name] of [['class','4A'],['tg','4A · Red'],['teacher','Name A']]) {
+    const result=pattern(type,name);
+    assert.deepEqual(result.days.map(day=>day.date),[target]);
+    assert.equal(result.days[0].lessons[0].subject,'Published lesson');
+    assert.doesNotMatch(JSON.stringify(result),/private|Archive|Later draft|Science/);
+  }
+  assert.deepEqual(pattern('tg','5B · Blue').days,[]);
+  assert.deepEqual(pattern('all',undefined,admin).days.map(day=>[day.week,day.lessons[0].subject]),
+    [['odd','Science'],['even','Archive']]);
 });

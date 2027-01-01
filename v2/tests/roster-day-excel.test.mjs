@@ -105,14 +105,32 @@ test('Class and TG sheets separate identical labels and repeat a shared duty wit
   assert.equal(plan.rows[0][2],'TG 5B');
   assert.deepEqual(forms.rows.map(r=>r[1]),['4A','5B']);
   assert.ok(forms.rows.every(r=>!r[3] && r[4].includes('Blue')));
-  assert.ok(groups.rows.find(r=>r[1]==='5B')[3].includes('Math'));
-  assert.ok(groups.rows.find(r=>r[1]==='Blue')[4].includes('4A, 5B'));
+  assert.ok(groups.rows.find(r=>r[1]==='Unspecified level · 5B')[3].includes('Math'));
+  assert.ok(groups.rows.find(r=>r[1]==='4A/5B · Blue')[4].includes('4A, 5B'));
   const rows=[{period:1,className:'4A · Red + 5B · Blue',subject:'English',cover:'One',origin:'manual',
     members:[{className:'4A · Red'},{className:'5B · Blue'}],instructions:'Private'}];
   const sheets=reliefSheets({date,rows});
   assert.equal(sheets[0].rows.length,1);
   assert.equal(sheets[0].rows[0].at(-1),1);
   assert.deepEqual(sheets[2].rows.map(r=>r[1]),['4A','5B']);
-  assert.deepEqual(sheets[3].rows.map(r=>r[1]),['Blue','Red']);
+  assert.deepEqual(sheets[3].rows.map(r=>r[1]),['4A · Red','5B · Blue']);
   assert.doesNotMatch(JSON.stringify(sheets),/Private/);
+});
+
+test('Saved baseline exports distinguish a missing timing from no break and preserve the original form list',()=>{
+  const item={name:'Demo',start:date,finish:date};
+  const day={date,week:'odd',lessons:[lesson],formClasses:[
+    {name:'1A',level:1,suffix:'Apple',venue:'Room A',note:'Not for export'},
+    {name:'2B',level:2},{name:'3C',level:3}],baselineRecess:{1:[5,6],2:[]}};
+  const sheets=patternSheets({item,staff,days:[day]});
+  assert.deepEqual(sheets.at(-1).rows,[
+    [date,'odd','1A',1,'Apple','Room A','P5, P6'],
+    [date,'odd','2B',2,'','','None'],
+    [date,'odd','3C',3,'','','Not recorded'],
+  ]);
+  assert.equal(sheets.at(-1).name,'Form classes');
+  assert.doesNotMatch(JSON.stringify(sheets),/Not for export/);
+  const noForm=patternSheets({item,staff,days:[{...day,formClasses:[]}]});
+  assert.deepEqual(noForm.at(-1).rows.map(r=>[r[3],r[6]]),[[1,'P5, P6'],[2,'None']]);
+  assert.equal(patternSheets({item,staff,days:[{date,week:'single',lessons:[lesson]}]}).length,3);
 });

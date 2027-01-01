@@ -5,13 +5,16 @@ import { defaultPeriodStarts } from '../server/wa-roster.mjs';
 
 const day = '2027-01-08';
 const periodStarts = { ...defaultPeriodStarts, 1: '07:45' };
-async function open(page, tab = 'Report', initial, savedDetails = {}, settings = {}, officer = false) {
+async function open(page, tab = 'Report', initial, savedDetails = {}, settings = {}, officer = false, absenceContacts = []) {
   const user = { email: 'tan@gsps.edu.sg', role: tab === 'Report' && !officer ? 'user' : 'admin' };
   const writes = [];
   let data = initial ? apply({ absenceEntry: initial }, settings, user, periodStarts) : settings;
   if (initial) Object.assign(data.absenceCalendar[0], savedDetails);
   await page.exposeFunction('saveRoster', (change) => {
-    data = apply(change, data, user, periodStarts);
+    if (change.absenceEntry.aliases) {
+      const {aliases,...base}=change.absenceEntry;
+      for (const alias of aliases) data=apply({absenceEntry:{...base,alias}},data,user,periodStarts);
+    } else data = apply(change, data, user, periodStarts);
     writes.push(change.absenceEntry);
     return view(data, user);
   });
@@ -25,17 +28,17 @@ async function open(page, tab = 'Report', initial, savedDetails = {}, settings =
     return route.fulfill({ path: fileURLToPath(new URL('../public' + path, import.meta.url)) });
   });
   await page.goto('https://roster.test/');
-  await page.evaluate(async ({ day, tab, user, data, periodStarts }) => {
+  await page.evaluate(async ({ day, tab, user, data, periodStarts, absenceContacts }) => {
     const { absenceCalendar } = await import('./suite-absence-calendar.js');
     const ctx = {
-      user, data, periodStarts,
+      user, data, periodStarts, absenceContacts,
       status() {},
       async save(change) { ctx.data = await window.saveRoster(change); },
     };
     const ui = { tools: document.querySelector('main') };
     const select = (date, draft) => absenceCalendar(ctx, ui, date, select, tab, date, draft);
     select(day);
-  }, { day, tab, user, data: view(data, user), periodStarts });
+  }, { day, tab, user, data: view(data, user), periodStarts, absenceContacts });
   return writes;
 }
 
@@ -231,4 +234,85 @@ test('report keeps private details while adding teachers and clears them on repl
   await page.getByLabel('Start date',{exact:true}).fill('2027-01-11');
   await expect(detail.last()).toHaveValue('');
   expect(writes).toHaveLength(0);
+});
+
+const contacts=['One','Two','Three'].map(name=>({name,email:name.toLowerCase()+'@gsps.edu.sg'}));
+async function expandReason(page) {
+  const writes=await open(page,'Report',undefined,{},settings,true,contacts);
+  const input=page.getByPlaceholder('Search and add teachers');
+  const add=async name=>{await input.fill(name);await input.press('Enter');};
+  await add('one');
+  await page.getByLabel('Reason',{exact:true}).selectOption('training');
+  const detail=page.getByLabel('Please specify');
+  await detail.fill('Private to One');
+  await add('two');
+  await tile(page,1).click();
+  const review=()=>click(page,"I'm not available during the above selected periods");
+  return {input,detail,review,writes};
+}
+
+test('adding a teacher retains the reason draft but requires confirmation before sharing it',async({page})=>{
+  const {detail,review,writes}=await expandReason(page);
+  const prompts=[];
+  page.once('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
+  await review();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('two@gsps.edu.sg');
+  expect(prompts[0]).not.toContain('Private to One');
+  await expect(detail).toHaveValue('Private to One');
+  await expect(page.getByRole('button',{name:'Submit absence'})).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  page.once('dialog',async d=>{prompts.push(d.message());await d.accept();});
+  await review();
+  expect(prompts).toHaveLength(2);
+  expect(writes).toHaveLength(0);
+  await click(page,'Submit absence');
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({aliases:contacts.slice(0,2).map(p=>p.email),otherReason:'Private to One'});
+});
+
+test('typed addresses require review even after a small edit, while fresh details cover the current selection',async({page})=>{
+  const {input,detail,review,writes}=await expandReason(page);
+  await input.fill('three');
+  await detail.press('End');
+  await detail.press('!');
+  const prompts=[];
+  page.on('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
+  await review();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('three@gsps.edu.sg');
+  await detail.clear();
+  await detail.fill('Whole team training');
+  await review();
+  await click(page,'Submit absence');
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(prompts).toHaveLength(1);
+  expect(writes[0]).toMatchObject({aliases:contacts.map(p=>p.email),otherReason:'Whole team training'});
+});
+
+for (const transfer of [false,true])
+test('review a saved No relief report before changing '+(transfer?'teacher':'date'),async({page})=>{
+  const writes=await open(page,'School',{date:day,alias:'one',periods:[2]},
+    {generalNote:'Private to One',reliefRequired:false,otherReason:'Original reason'});
+  await page.locator('summary').click();
+  await click(page,'Edit');
+  const dialog=page.getByRole('dialog');
+  if (transfer) await dialog.getByLabel(/School alias/).fill('two');
+  else await dialog.getByLabel('Absence date').fill('2027-01-11');
+  const prompts=[];
+  page.on('dialog',async d=>{
+    prompts.push(d.message());
+    if (prompts.length===1) await d.dismiss();
+    else await d.accept();
+  });
+  await click(dialog,'Save absence');
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain(transfer?'new teacher will require relief':'No relief stays selected');
+  expect(prompts[0]).toContain(transfer?'general note will be removed':'general note moves');
+  expect(prompts[0]).not.toMatch(/Private to One|Original reason/);
+  await expect(dialog.getByRole('alert')).toContainText('Nothing saved');
+  expect(writes).toEqual([]);
+  await click(dialog,'Save absence');
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([{id:expect.any(String),alias:transfer?'two':'one',date:transfer?day:'2027-01-11',periods:[2]}]);
 });

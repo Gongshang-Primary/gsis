@@ -1,5 +1,5 @@
-// aSc joins an explicit class and group with a middle dot. A single label
-// from the combined editor field is ambiguous, so keep it in both views.
+// aSc joins an explicit class and group with a middle dot. A standalone
+// group needs groupOnly to distinguish it from a class with the same name.
 export function membership(lesson) {
   const label = (lesson.className || '').trim();
   if (lesson.groupOnly === true) return ['', label];
@@ -13,6 +13,29 @@ export function membership(lesson) {
 export function classNames(lesson) {
   return membership(lesson)[0].split(',').map(s=>s.trim()).filter(Boolean);
 }
+
+// Use the same timetable headings as Classic. A label alone does not
+// establish group membership. Leave notice and class matching unchanged.
+const groupOrder=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+export function timetableGroup(lesson) {
+  const [source,group]=membership(lesson);
+  if (!group || /^(?:Form|PD|Duty|BLK|IMP)$/i.test(lesson.subject?.trim()) ||
+      /^(?:EL|MA|SC|whole class|all|entire class|hall,?\s*class|\.)$/i.test(group)) return '';
+  // Classic timetables also use line breaks or semicolons between classes.
+  const classes=[...new Set(source.split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean))];
+  // Numbered language groups can draw from different classes on each day.
+  if (/^(?:CL|ML|TL)\d+(?:\s|$)/i.test(group)) {
+    const levels=new Set();
+    for (const name of classes.flatMap(label=>label.split('/'))) {
+      const match=/^(?:(?:primary|pri|p)\s*)?([1-6])(?=$|[^0-9])/i.exec(name.trim());
+      if (match) levels.add('P'+match[1]);
+    }
+    if (levels.size) return [...levels].sort().join('/')+' · '+group;
+  }
+  classes.sort((a,b)=>groupOrder.compare(a,b) || a.localeCompare(b,'en'));
+  return (classes.join('/') || 'Unspecified level')+' · '+group;
+}
+
 // Whitespace after a comma is optional. Keep the source spelling in
 // recovery files but compare the actual members and group when matching.
 export function classLabel(lesson) {

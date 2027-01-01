@@ -93,13 +93,15 @@ test('weekly class and TG views use the same membership rules and only disclose 
   assert.equal(byClass.days[0].staff.length,1);
   assert.equal(byClass.days[0].lessons[0].teachers[0],byClass.days[0].staff[0].id);
   assert.doesNotMatch(JSON.stringify(byClass),/Other teacher|private|Unrelated|Hidden/);
-  assert.deepEqual(read('Red','tg').days[0].lessons.map(l=>l.subject),['Math','Art']);
-  assert.deepEqual(read('4A','tg').days[0].lessons.map(l=>l.subject),['Music']);
+  assert.deepEqual(read('4A · Red','tg').days[0].lessons.map(l=>l.subject),['Math']);
+  assert.deepEqual(read('4B · Red','tg').days[0].lessons.map(l=>l.subject),['Art']);
+  assert.deepEqual(read('Red','tg').days,[]);
+  assert.deepEqual(read('4A','tg').days,[]);
   assert.deepEqual(read('4A','class',admin).days.map(d=>d.date),[date,other]);
   assert.deepEqual(read('Red','class').days,[]);
   assert.throws(()=>read('4A','other'),{status:400});
   assert.doesNotMatch(JSON.stringify(read(undefined,'directory')), /Blue|private/);
-  assert.ok(read(undefined,'directory',admin).names.tg.includes('Blue'));
+  assert.ok(read(undefined,'directory',admin).names.tg.includes('4A · Blue'));
   assert.deepEqual(teacherPattern(sql,{role:'user'},other,undefined,'directory'),
     {names:{teacher:[],class:[],tg:[]}});
   assert.throws(()=>read(undefined,'all'),{status:403});
