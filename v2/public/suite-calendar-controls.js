@@ -114,6 +114,19 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       elapsed.textContent = '';
       progress.hidden = true;
     }
+    // The browser queues the close event. A second review or an account
+    // change can happen in the same turn, before that event removes the form.
+    function dismiss() {
+      stopWaiting();
+      dialog.close();
+      dialog.remove();
+    }
+    m.actions.firstElementChild.onclick = dismiss;
+    dialog.addEventListener('cancel', event => {
+      if (m.actions.firstElementChild.disabled) return;
+      event.preventDefault();
+      dismiss();
+    });
     dialog.addEventListener('close', stopWaiting, {once:true});
     const wrap = el('div', null, 'sheet-scroll');
     wrap.style.maxHeight = '43vh';
@@ -153,7 +166,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     const submit = m.actions;
     const send = () => submit.lastElementChild;
     check.onchange = () => {
-      if (!sameEditor()) return dialog.close();
+      if (!sameEditor()) return dismiss();
       send().disabled = !reviewId || !check.checked || !planned.length;
     };
     const selectionIndex = () => scope.value === '' ? undefined : Number(scope.value);
@@ -169,7 +182,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       refresh();
     }
     function refresh() {
-      if (!sameEditor()) return dialog.close();
+      if (!sameEditor()) return dismiss();
       const syncable = changes.filter(
         (c) => c.action === 'Update' || c.action === 'Create' || (remove.checked && c.action === 'Remove'),
       );
@@ -229,7 +242,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
     remove.onchange = options;
     scope.onchange = refresh;
     m.submit('Sync selected changes', async () => {
-      if (!sameEditor()) return;
+      if (!sameEditor()) return dismiss();
       if (!check.checked || !planned.length || !reviewId ||
           reviewedIndex !== selectionIndex() || reviewedRemoval !== remove.checked)
         throw Error('Review the changes and tick the confirmation box first.');
@@ -256,6 +269,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
         result = await ctx.helperSync(request);
       } catch (error) {
         if (!sameEditor() || error.status === 401 || error.status === 403) {
+          dismiss();
           // Close the review without repeating event or provider details.
           if (board.tools.isConnected)
             ctx.status('Calendar access changed. Check the sync outcome before trying again.');
@@ -296,6 +310,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       if (result.refreshFailed)
         throw Error((error ? error + ' ' : '') + 'The Calendar view could not refresh. Reload and review the remaining changes before syncing again.');
       if (error || completed !== count) throw Error((error || 'Incomplete batch.') + ' Review again.');
+      dismiss();
     });
     send().disabled = true;
     m.show();
@@ -304,6 +319,7 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       .then((result) => {
         stopWaiting();
         if (!dialog.open) return;
+        if (!sameEditor()) return dismiss();
         if (stale()) throw Error('The calendar changed. Close this preview and review again.');
         if (!result.reviewId || !Array.isArray(result.rows)) throw Error('Incomplete Helper preview.');
         reviewId = result.reviewId;
@@ -317,6 +333,11 @@ export function calendarControls({ board, ctx, year, draw, reviewTarget }) {
       .catch((err) => {
         stopWaiting();
         if (!dialog.open) return;
+        if (!sameEditor() || err.status === 401 || err.status === 403) {
+          dismiss();
+          if (board.tools.isConnected) ctx.status('Calendar access changed. No changes sent.');
+          return;
+        }
         reviewId = null;
         send().hidden = true;
         submit.firstElementChild.textContent = 'Close';

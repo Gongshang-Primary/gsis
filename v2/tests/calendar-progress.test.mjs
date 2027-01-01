@@ -156,8 +156,11 @@ test('Closing review ignores a late preview and a changed revision requires a ne
     window.openReview = ()=>calendarControls({board,ctx,year:'2027',draw(){},reviewTarget:'parent'});
     window.openReview();
   });
-  await page.getByRole('button',{name:'Cancel'}).click();
-  await page.getByRole('dialog').waitFor({state:'detached'});
+  const cancel = page.getByRole('button',{name:'Cancel'});
+  assert.equal(await cancel.evaluate(button=>{
+    button.click();
+    return document.querySelectorAll('dialog.cal-sync').length;
+  }),0);
   await page.evaluate(()=>window.finish());
   assert.equal(await page.getByRole('dialog').count(),0);
   await page.evaluate(()=>{window.openReview();window.finish();});
@@ -323,6 +326,34 @@ test('A Calendar access refusal clears the selected row and private comparison w
   await page.getByRole('button', { name: 'Sync selected changes' }).click();
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.attempts), 1);
+  assert.equal(await page.locator('dialog.cal-sync').count(),0);
   assert.match(await page.evaluate(() => window.message), /access changed/);
   assert.doesNotMatch(await page.locator('body').textContent(), /Private activity|Provider information/);
+});
+
+test('Access refusal during Calendar preview clears the form and suppresses provider details',async t=>{
+  const page=await phone(t);
+  await page.goto('https://calendar.test/');
+  const result=await page.evaluate(async()=>{
+    const {calendarControls}=await import('/suite-calendar-controls.js');
+    const board={tools:document.querySelector('main'),render(){}};
+    let message='',attempts=0;
+    const ctx={
+      user:{role:'power',email:'calendar@example.org'},
+      data:{calendars:{},years:{2027:{published:{events:[]}}}},
+      status(value){message=value;},
+      async helperSync(){
+        attempts++;
+        throw Object.assign(Error('Private provider information'),{status:403});
+      },
+    };
+    calendarControls({board,ctx,year:'2027',draw(){},reviewTarget:'school'});
+    await Promise.resolve();
+    await Promise.resolve();
+    return {attempts,message,found:!!document.querySelector('dialog.cal-sync'),text:document.body.textContent};
+  });
+  assert.equal(result.attempts,1);
+  assert.equal(result.found,false);
+  assert.match(result.message,/access changed.*No changes sent/);
+  assert.doesNotMatch(result.text,/Private provider information/);
 });
