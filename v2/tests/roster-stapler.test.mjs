@@ -476,7 +476,7 @@ test('Suspension list excludes ordinary days and distinguishes version zero, con
   assert.throws(()=>f.call(admin,'dates',{date:'2099-02-29'}),{status:400});
   assert.throws(()=>list({email:'outside@example.com',role:'admin'}),denied);
   const start=f.acquire();
-  const row={date,version:0,confirmedVersion:null,appliedVersion:null,initialised:true,
+  const row={date,name:'',editing:true,version:0,confirmedVersion:null,appliedVersion:null,initialised:true,
     canEdit:true,canApply:true,operational:false,requestStatus:null,pendingCount:0};
   assert.deepEqual(list(),[row]);
   assert.deepEqual(list(author),[]);
@@ -490,14 +490,14 @@ test('Suspension list excludes ordinary days and distinguishes version zero, con
   assert.deepEqual(list(),[applied]);
   assert.deepEqual(list(author),[]);
   const later=Date.parse(other+'T00:00:00+08:00');
-  assert.deepEqual(list(officer,later),[{...applied,canEdit:false,canApply:false}]);
+  assert.deepEqual(list(officer,later),[{...applied,editing:false,canEdit:false,canApply:false}]);
   assert.deepEqual(list(author,later),[]);
 });
 
 test('Suspension list shows current sponsored dates without exposing pending plan details or unrelated requests',t=>{
   const f=fixture(t), list=(user,at=now)=>f.call(user,'dates',{},at).dates;
   const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
-  const pending={date,version:0,confirmedVersion:null,appliedVersion:null,initialised:false,
+  const pending={date,name:'',editing:false,version:0,confirmedVersion:null,appliedVersion:null,initialised:false,
     canEdit:false,canApply:false,operational:false,requestStatus:'pending',pendingCount:0};
   assert.deepEqual(list(author),[pending]);
   assert.equal(list(admin)[0].pendingCount,1);
@@ -506,7 +506,7 @@ test('Suspension list shows current sponsored dates without exposing pending pla
   confirm(f);
   assert.deepEqual(list(author),[pending]);
   f.call(officer,'decide',{id,decision:'approve'});
-  assert.deepEqual(list(author),[{...pending,initialised:true,version:2,confirmedVersion:2,
+  assert.deepEqual(list(author),[{...pending,editing:true,initialised:true,version:2,confirmedVersion:2,
     requestStatus:'approved',canEdit:true}]);
   assert.equal(list(officer)[0].pendingCount,0);
   assert.deepEqual(list(author,Date.parse(other+'T00:00:00+08:00')),[]);
@@ -522,13 +522,43 @@ test('Operational suspensions are scoped by duty on each date, including older m
   writeRoster(f.sql,f.data);
   f.acquire();
   const adminDates=list(admin);
-  assert.deepEqual(adminDates.map(d=>[d.date,d.initialised,d.operational]),[[date,true,false],[other,false,true]]);
-  assert.deepEqual(list(another),adminDates.slice(0,1));
+  assert.deepEqual(adminDates.map(d=>[d.date,d.initialised,d.operational]),[[other,false,true],[date,true,false]]);
+  assert.deepEqual(list(another),adminDates.slice(1));
   assert.deepEqual(list(author),[]);
   f.sql.exec(`UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex.suspendedDates',
     '$.noticeIndex.planningStaffDates') WHERE part='index'`);
   assert.deepEqual(list(admin),adminDates);
   assert.deepEqual(list(officer),adminDates);
-  assert.deepEqual(list(another),adminDates.slice(0,1));
+  assert.deepEqual(list(another),adminDates.slice(1));
   assert.deepEqual(list(author),[]);
+});
+
+test('Plan names require an active manager lock, respect sponsorship and leave past drafts read only',t=>{
+  const f=fixture(t), start=f.acquire();
+  const rename={...command(start),name:'Sports Day',previousName:''};
+  assert.throws(()=>f.call(officer,'rename',{...rename,name:'  '}),{status:400});
+  assert.throws(()=>f.call(admin,'rename',rename),conflict);
+  const renamed=f.call(officer,'rename',rename);
+  assert.equal(renamed.name,rename.name);
+  assert.equal(renamed.version,0);
+  assert.throws(()=>f.call(officer,'rename',rename),conflict);
+  const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
+  assert.equal(f.call(author,'dates').dates[0].name,'');
+  assert.equal(f.call(author).name,undefined);
+  f.call(officer,'decide',{id,decision:'approve'});
+  f.call(officer,'release',command(start));
+  assert.equal(f.call(author,'dates').dates[0].name,rename.name);
+  const editor=f.acquire(author);
+  assert.throws(()=>f.call(author,'rename',{...rename,token:editor.token,previousName:rename.name}),denied);
+  const saved=f.call(author,'save',{...command(editor),lessons:editor.lessons});
+  const later=Date.parse(other+'T00:00:00+08:00');
+  const past=f.call(officer,'read',{},later);
+  assert.equal(past.canViewPast,true);
+  assert.equal(past.canEdit,false);
+  assert.equal(past.name,rename.name);
+  assert.deepEqual(past.lessons,saved.lessons);
+  assert.throws(()=>f.acquire(officer,saved.version,1,later),denied);
+  assert.throws(()=>f.call(officer,'rename',rename,later),denied);
+  assert.throws(()=>f.call(author,'request',{sponsor:officer.email},later),denied);
+  assert.equal(f.call(author,'read',{},later).name,undefined);
 });
