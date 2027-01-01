@@ -5,7 +5,7 @@ import { periods } from './suite-roster-policy.js';
 export function changeCards(lessons, match, period, values) {
   let count=0;
   const rows=lessons.flatMap(row=>{
-    if (row.pit || row.mat || !match(row)) return [row];
+    if (row.pit || row.mat || row.recess || !match(row)) return [row];
     const slots=periods(row.periods);
     if (period!==null && !slots.includes(period)) return [row];
     count++;
@@ -23,6 +23,7 @@ export function bulkCards(dialog,lessons,names,edit) {
   const d=dialog('Edit multiple cards');
   function select(label,items) {
     const wrapper=el('label',label), input=el('select');
+    input.setAttribute('aria-label',label);
     for (const [key,text] of items) input.add(new Option(text,key));
     wrapper.append(input);
     d.add(wrapper);
@@ -53,26 +54,32 @@ export function bulkCards(dialog,lessons,names,edit) {
   d.show();
 }
 
-export function cardPit(host,lessons,names,editCard,edit) {
+export function cardPit(host,lessons,names,editCard,edit,bind,view) {
   const cards=lessons.filter(l=>l.pit);
   const panel=el('details',null,'stapler-pit');
-  panel.open=cards.length>0;
+  panel.open=true;
   panel.append(el('summary','Card Pit ('+cards.length+')'));
   panel.append(el('p','Unplaced cards stay with the saved plan. They do not count as lessons or require cover.','hint'));
   const search=el('input'), list=el('div',null,'toolbar');
   search.type='search';
+  search.value=view.pitQuery || '';
   search.placeholder='Find an unplaced card';
   search.setAttribute('aria-label',search.placeholder);
   function draw() {
+    view.pitQuery=search.value;
     list.replaceChildren();
     for (const card of cards) {
       const label=[card.subject,card.className,card.venue,card.teachers.map(id=>names.get(id)).join(', '),
         card.periods && 'P'+card.periods].filter(Boolean).join(' · ');
-      if (label.toLowerCase().includes(search.value.toLowerCase().trim()))
-        list.append(edit ? button('Place or edit · '+label,()=>editCard(card)) : el('span',label));
+      if (label.toLowerCase().includes(search.value.toLowerCase().trim())) {
+        const control=edit ? button(label,()=>editCard(card)) : el('span',label);
+        bind(control,card);
+        list.append(control);
+      }
     }
   }
   if (cards.length) { panel.append(search,list); search.oninput=draw; draw(); }
+  if (edit) panel.append(button('Move selection here',()=>host.click(),'stapler-drop'));
   host.append(panel);
 }
 
@@ -80,7 +87,7 @@ export function suspendCards(rows,target,id,from,to,reason) {
   if (!id || from>to || !reason.trim()) throw Error('Choose a target, period range and reason.');
   const teacher=target==='teacher';
   const next=rows.flatMap(row=>{
-    if (row.pit || row.suspended || !(teacher ? row.teachers.includes(id) : row.className===id)) return [row];
+    if (row.pit || row.recess || row.suspended || !(teacher ? row.teachers.includes(id) : row.className===id)) return [row];
     const slots=periods(row.periods);
     const moved=slots.filter(n=>n>=from && n<=to);
     if (!moved.length) return [row];
@@ -88,6 +95,12 @@ export function suspendCards(rows,target,id,from,to,reason) {
     const parked={...row,pit:true,periods:moved.join(',')};
     return remaining.length ? [{...row,periods:remaining.join(',')},{...parked,id:crypto.randomUUID()}] : [parked];
   });
+  const existing=next.findIndex(row=>row.mat===target && (teacher ? row.teachers[0]===id : row.className===id) &&
+    periods(row.periods).join()===periods(from+'-'+to).join());
+  if (existing>=0) {
+    next[existing]={...next[existing],subject:reason.trim()};
+    return next;
+  }
   next.push({mat:target,id:crypto.randomUUID(),periods:from===to ? String(from) : from+'-'+to,
     teachers:teacher?[id]:[],className:teacher?'':id,subject:reason.trim(),venue:'',suspended:true});
   return next;

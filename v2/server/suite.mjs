@@ -320,7 +320,7 @@ export class Suite {
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
     if (app === 'roster' && action === 'timetable' && body)
-      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher) : publishedTimetable(this.sql,body.date);
+      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : publishedTimetable(this.sql,body.date);
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)

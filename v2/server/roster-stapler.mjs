@@ -3,7 +3,7 @@
 // promote the saved, confirmed version, through the normal audited save path.
 import { Problem, uuid } from './classes.mjs';
 import { noticeRoster, staplerIndex } from './suite-roster-storage.mjs';
-import { emptyDay, freezeStarted, schedule } from '../public/suite-roster-policy.js';
+import { emptyDay, freezeStarted, periods, schedule } from '../public/suite-roster-policy.js';
 import { preferences } from './wa-settings.mjs';
 import { openingCap, quotaInputs, rosterGroup } from '../public/roster-quota.js';
 
@@ -96,12 +96,22 @@ function initialPlan(sql,date,state) {
   }
   return null;
 }
-const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat'];
+const fields = ['id','className','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods'];
+export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
+function planPeriods(value,blank=false) {
+  check(typeof value==='string' && value.length<=240,'Check the period range.');
+  let slots;
+  try { slots=periods(value,blank); }
+  catch { throw new Problem('Use periods P0 through P16, for example 1-3,6.'); }
+  check(slots.every(p=>p<=16),'Only P0 to P16 have configured Roster timings.');
+  return slots;
+}
 function validated(date,staff,rows) {
   check(Array.isArray(rows) && rows.length<=5000,'Use at most 5000 lessons.');
+  const occupied=new Map(), recessClasses=new Set();
   const lessons=rows.map(r=>{
     check(r && typeof r==='object' && Object.keys(r).every(k=>fields.includes(k)) &&
-      typeof r.periods==='string' && r.periods.length<=240 &&
+      typeof r.className==='string' &&
       (r.venue===undefined || typeof r.venue==='string') &&
       (r.mat===undefined || (['teacher','class'].includes(r.mat) && !r.pit && r.suspended===true &&
         typeof r.subject==='string' && r.subject.trim() && r.teachers?.length===(r.mat==='teacher'?1:0) && (r.mat==='teacher' || (typeof r.className==='string' && r.className.trim())))) &&
@@ -109,15 +119,30 @@ function validated(date,staff,rows) {
       (r.suspended===undefined || typeof r.suspended==='boolean') &&
       Array.isArray(r.teachers) && r.teachers.length<=staff.length && new Set(r.teachers).size===r.teachers.length,
       'Check lesson fields, periods and teachers.');
+    const slots=planPeriods(r.periods,r.pit===true);
+    const group=r.className.normalize('NFKC').trim().toLowerCase();
+    if (r.recess!==undefined || r.defaultPeriods!==undefined) {
+      const original=planPeriods(r.defaultPeriods);
+      check(r.recess===true && !r.mat && !r.pit && !r.suspended && !r.teachers.length &&
+        group && !recessClasses.has(group) && r.subject==='Recess' && original.length===slots.length &&
+        [original,slots].every(block=>block.at(-1)-block[0]+1===block.length),'Check the recess class and periods.');
+      recessClasses.add(group);
+    }
+    if (group && !r.pit && !r.suspended) for (const p of slots) {
+      const key=group+':'+p;
+      check(!occupied.has(key) || (!occupied.get(key) && !r.recess),'Recess overlaps another card for this class at P'+p+'.');
+      occupied.set(key,!!r.recess);
+    }
     return {id:r.id,className:r.className,subject:r.subject,venue:r.venue ?? '',periods:r.periods,
-      teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {})};
+      teachers:r.teachers,suspended:r.suspended===true,...(r.pit ? {pit:true} : {}),...(r.mat ? {mat:r.mat} : {}),
+      ...(r.recess ? {recess:true,defaultPeriods:r.defaultPeriods} : {})};
   });
   // Validate the timetable alone. Planning users cannot infer availability
   // from errors about absences or operational assignments.
   const people=staff.map(p=>({...p,group:'EO',quota:'',available:''}));
   // Validate unplaced cards without reserving a teacher period.
   const grid=lessons.map(row=>row.pit ? {...row,suspended:true,periods:row.periods || '0'} :
-    row.mat==='class' ? {...row,teachers:[staff[0]?.id]} : row);
+    row.mat==='class' || row.recess ? {...row,suspended:true,teachers:[staff[0]?.id]} : row);
   try { schedule({...emptyDay(date),staff:people,lessons:grid}); }
   catch (error) { throw new Problem(error.message); }
   return lessons;
@@ -141,6 +166,14 @@ function held(sql,date,now) {
 function requireLock(lock,user,command) {
   check(lock && lock.owner===user.email && uuid(command.token) && command.token===lock.token,
     'Editing access expired or moved. Reopen the plan.',409);
+}
+// A revision replaces the complete plan, including private links. Expose
+// their change to the reviewer without exposing any Deploy identifiers.
+function previewSetup(current,selected,manager) {
+  const staffChanged=!same(current.staff,selected.staff) || !same(current.members,selected.members);
+  const timesChanged=!same(current.starts,selected.starts);
+  return {staff:selected.staff,starts:selected.starts ?? null,staffChanged,timesChanged,
+    canRestore:manager || !(staffChanged || timesChanged)};
 }
 // Retain all snapshots. No confirmation crosses a deletion, move or reset.
 const boundary = ['Deleted','Moved','Restored','Reset','Recovered'];
@@ -166,7 +199,8 @@ function lifecycle(sql,user,body,now,data) {
   if (recovering) check(state.history.some(row=>row.source===target && ['Reset','Recovered'].includes(row.kind)),
     'Choose an archived revision.',409);
   const plan=read(sql,date,target);
-  if (action==='reviewReset') return {staff:plan.staff,lessons:plan.lessons};
+  if (action==='reviewReset') return {staff:plan.staff,lessons:plan.lessons,
+    previewSetup:previewSetup(read(sql,date,version),plan,true)};
   if (action==='movePlan') {
     checkUser(user,destination);
     const dest=noticeRoster(sql,destination,destination);
@@ -229,7 +263,7 @@ function setupIssue(sql,plan) {
     if (plan.starts.some((t,i)=>t!==standard[i])) return 'Custom times differ from Roster. Use school times before applying this plan.';
   }
   const guests=new Set(plan.staff.filter(p=>p.guest).map(p=>p.id));
-  if (plan.lessons.some(l=>!l.pit && !l.mat && l.teachers.some(id=>guests.has(id))))
+  if (plan.lessons.some(l=>operationalLesson(l) && l.teachers.some(id=>guests.has(id))))
     return 'Link custom teachers to Deploy or reassign their lessons before applying.';
   return '';
 }
@@ -269,7 +303,12 @@ function independentPlan(sql,date,plan) {
   });
   const lessons=plan.lessons.map(l=>({...l,id:crypto.randomUUID(),teachers:l.teachers.map(id=>members.get(id)?.id)}));
   const snapshot=source(sql,date,{staff,lessons},false);
-  snapshot.lessons.forEach((row,i)=>{if (lessons[i].pit) row.pit=true; if (lessons[i].mat) row.mat=lessons[i].mat;});
+  snapshot.lessons.forEach((row,i)=>{
+    const {pit,mat,recess,defaultPeriods}=lessons[i];
+    if (pit) row.pit=true;
+    if (mat) row.mat=mat;
+    if (recess) Object.assign(row,{recess,defaultPeriods});
+  });
   if (plan.starts) snapshot.starts=plan.starts;
   for (const guest of plan.members.filter(m=>m.guest)) {
     const entry=snapshot.members.find(m=>m.id===guest.id);
@@ -437,7 +476,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         // Never store an operational comparison, source date or timetable link.
         initial={...plan,lessons:body.blank ? [] : plan.lessons};
         validated(date,initial.staff,initial.lessons);
-        save(sql,date,0,user.email,now,body.blank ? 'Started blank' : 'Independent copy',null,initial);
+        const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
+        save(sql,date,0,user.email,now,kind,null,initial);
         state=current(sql,date);
         plan=initial;
       }
@@ -468,12 +508,17 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         if (confirm) check(state.version && state.version!==state.confirmedVersion,
           'Save a reviewed draft before confirming.',409);
         const selected=target ? (body.targetVersion===0 ? initial : read(sql,date,body.targetVersion)) : plan;
+        if (target) {
+          const setup=previewSetup(plan,selected,rights.canApply);
+          if (action==='preview') output.previewSetup=setup;
+          else check(setup.canRestore,'Only plan managers may restore different staff or period times.',403);
+        }
         const lessons=validated(date,selected.staff,target || confirm ? selected.lessons : body.lessons);
         if (action==='preview' || action==='validate') {
           output.preview=lessons;
           output.validated=true;
         } else {
-          if (confirm) check(lessons.some(l=>!l.pit && !l.mat),'Save at least one lesson before confirming.');
+          if (confirm) check(lessons.some(operationalLesson),'Save at least one lesson before confirming.');
           plan={...selected,lessons};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
           state=current(sql,date);
@@ -523,7 +568,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   check(!issue,issue,409);
   const members=plan.members || [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
-  const lessons=validated(date,plan.staff,plan.lessons).filter(row=>!row.pit && !row.mat).map(row=>({...row,teachers:row.teachers.map(id=>{
+  const lessons=validated(date,plan.staff,plan.lessons).filter(operationalLesson).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
     return teachers.get(id);
   })}));
@@ -569,9 +614,19 @@ export function guardStapler(sql,previous,data) {
   }
 }
 
+function hasOwnBaseline(sql,date) {
+  // Older "Independent copy" records did not distinguish another date's
+  // plan from this day's timetable. Never publish an ambiguous comparison.
+  if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_versions'")) return true;
+  const start=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date);
+  return !start || start.kind==='Day timetable';
+}
 export function originalGrid(sql,date) {
   if (!first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'") ||
-      !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date)) return null;
+      !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date) || !hasOwnBaseline(sql,date)) return null;
   const plan=initialPlan(sql,date,{version:1});
-  return plan?.lessons?.length ? {date,staff:plan.staff,lessons:plan.lessons} : null;
+  const lessons=plan?.lessons?.filter(operationalLesson);
+  return lessons?.length ? {date,staff:plan.staff,lessons} : null;
 }
+
+export { validated as validatedStaplerLessons };

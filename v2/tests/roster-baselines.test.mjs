@@ -207,3 +207,9 @@ test('Legacy saved timetables retain counts and resolve display names only by st
   assert.equal(manage('export',{id,revision}).staff[0].name,'teacher');
   assert.equal(manage('prune',{id,revision}).item.pruned,true);
 });
+
+test('Reuse honours the recorded override when starting in the middle of a saved week',()=>{
+  const record={start:'2027-01-04',week:'odd',sources:[{date:'2027-01-14',week:'odd'}]};
+  assert.equal(startWeek(record,'2027-01-12'),'odd');
+  assert.equal(startWeek(record,'2027-01-22'),'odd');
+});

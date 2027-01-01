@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { register, cancelTimetableConflicts } from '../server/venue-source.mjs';
 import { writeRoster } from '../server/suite-roster-storage.mjs';
+import { preferences } from '../server/wa-settings.mjs';
 const admin = {role:'admin',email:'admin@gsps.edu.sg'};
 const staff = {role:'user',email:'ordinary@gsps.edu.sg'};
 const owner = {role:'power',email:'owner@gsps.edu.sg'};
@@ -373,6 +374,52 @@ test('Deploy publisher preserves plan and room identifiers across renames despit
   roster([{venue:'OLD-101',periods:'2'},{venue:'Fake unit',periods:'3'}]);
   assert.deepEqual(timetableRows(state(staff).occupancy,date).map(r=>[r.room,r.to]),[[lab.id,'08:30']]);
 });
+
+function mixedPeriods(t) {
+  const f = fixture(t);
+  const settings = preferences(f.sql);
+  settings.timing.periodStarts[2] = '08:10';
+  f.sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES (1,?)', JSON.stringify(settings));
+  f.roster([]);
+  const setup = f.state();
+  for (const room of setup.data.rooms) room.enabled = true;
+  f.save(admin,setup);
+  return {
+    ...f, starts:settings.timing.periodStarts,
+    lessons:[{venue:'Lab',periods:'1'}, {venue:'Indoor Hall',periods:'2'}],
+    clash:{...request(lab.id),to:'08:30'},
+    free:{...request(hall.id),from:'08:30'},
+  };
+}
+
+test('Venue availability and booking use the next configured Roster start for long and short lessons',t=>{
+  const {roster,state,save,lessons,clash,free} = mixedPeriods(t);
+  roster(lessons);
+  const draft = state(staff);
+  assert.deepEqual(timetableRows(draft.occupancy,date).map(r=>[r.room,r.from,r.to]),[
+    [lab.id,'07:30','08:10'],[hall.id,'08:10','08:30'],
+  ]);
+  draft.data.bookings.push(clash);
+  assert.throws(()=>save(staff,draft),/Roster/);
+  draft.data.bookings = [free];
+  assert.equal(save(staff,draft).data.bookings[0].id,free.id);
+});
+
+for (const source of ['baseline','suspended']) {
+  test(source + ' updates cancel only the booking inside the configured lesson boundary',t=>{
+    const {sql,state,save,starts,lessons,clash,free} = mixedPeriods(t);
+    const draft = state(staff);
+    draft.data.bookings.push(clash,free);
+    save(staff,draft);
+    const day = {date,lessons};
+    if (source === 'suspended') day.staplerDate = date;
+    const notify = t.mock.fn();
+    cancelTimetableConflicts(sql,{}, {days:{[date]:day}}, starts,admin.email,
+      Date.parse(date+'T07:00:00+08:00'),notify);
+    assert.deepEqual(state().data.bookings,[{...clash,status:'Cancelled',timetableConflict:source},free]);
+    assert.equal(notify.mock.callCount(),1);
+  });
+}
 
 test('Only new timetable conflicts cancel confirmed bookings. Respect linked spaces, buffers and Singapore end times',t=>{
   const {sql,state,save}=fixture(t);

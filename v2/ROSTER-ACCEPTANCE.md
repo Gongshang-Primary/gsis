@@ -46,3 +46,16 @@ Enter from Home. Refresh dates and compare title, saved revision, confirmed revi
 Set a custom teacher and timings. Apply must reject incompatible schedules or unlinked active teachers. Suspend a partial block, inspect the mat and Pit, reassign, undo, redo and save. Compare the teacher and class views. Verify a matched file, changed teacher, wrong date and stale version. Check the lesson count after Apply and confirm no unplaced cards or markers became duties. Check the relief publication separately. Use synthetic fixtures for changes. Record Dot's build and hosted observations separately.
 
 For explicit Class · Group, verify the two lookups and their counterpart labels. Check the focused worked formula at 200 percent text size after rotating the viewport twice.
+
+## SRC 275 to 277 · 1 January 2027
+
+[Run 53146763556](https://github.com/Gongshang-Primary/gsis/actions/runs/53146763556) at baa0de59 passed all 922 services and four regression shards. The formula check passed. The period selector in the Card Pit browser case timed out after 389 other passes. The corrected selector has an explicit accessible label. The 11 original STAPLER browser cases passed locally on the revised planner. The combined grids case passed separately with a synthetic date, including a 360 pixel check.
+
+| Path | Additional isolated evidence | Remaining acceptance |
+|---|---|---|
+| 1 | Changed selection, repeated review, period overlap, restored draft text, proposed cover and changed lesson identity. | Verify a signed in report through confirmation and recipient review in isolation. Old reports may lack a lesson snapshot. |
+| 7 | Dated approvals, expired grants, setup restore restrictions, retained setup, move, reset, copy privacy, individual and grouped recess, keyboard and drag, split blocks, mat reason, Pit and interrupted save. Test native, Classic 4.3 and V2 offline imports separately. | Compare Dot 381A with an identified build. Verify real school file compatibility with a private copy. Do not place restricted relief or absence reasons in ordinary subjects. |
+| 10 and 13 | Class and teaching group views, full weeks, separate baseline and active timetable, hidden publication protection, exports and room boundaries. | Confirm school data read only. A copied planning seed cannot substitute for a dated baseline. |
+| 12 and 21 | Filtered activity, published R charges, dated opening balances and Excel. | A publication does not establish completed relief. Check school totals and archive coverage separately. |
+
+The changes do not transfer official Roster authority. Version checks, preview, save, confirmation, application, publication and delivery remain separate. Synthetic success leaves all hosted and end to end statuses above pending.

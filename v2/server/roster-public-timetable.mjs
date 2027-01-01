@@ -1,8 +1,9 @@
 import { sourceWeeks } from './roster-baselines.mjs';
-import { originalGrid } from './roster-stapler.mjs';
+import { originalGrid, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
 import { display } from '../public/suite-roster-policy.js';
+import { membership } from '../public/roster-membership.js';
 import { Problem } from './classes.mjs';
 import { noticeRoster } from './suite-roster-storage.mjs';
 
@@ -13,7 +14,10 @@ function checkDate(date) {
 }
 
 function projection(day) {
-  const used = new Set(day.lessons.flatMap(l => l.teachers));
+  // Exclude planning records before collecting aliases. A parked card can
+  // be the only reference to a teacher in a historical plan.
+  const placed = day.lessons.filter(operationalLesson);
+  const used = new Set(placed.flatMap(l => l.teachers));
   const aliases = new Map(), staff = [];
   const prefix = 'T' + day.date.replaceAll('-','') + '_';
   let serial = 0;
@@ -24,7 +28,7 @@ function projection(day) {
     aliases.set(person.id,id);
     staff.push({id,name:person.name});
   }
-  const lessons = day.lessons.map(row => ({
+  const lessons = placed.map(row => ({
     className:row.className,
     subject:row.subject,
     venue:row.venue || '',
@@ -104,22 +108,46 @@ function visibleDay(sql,date,data) {
 }
 
 // Only administrators read the stored import. Other users see visible snapshots.
-export function teacherPattern(sql,user,date,name) {
+export function teacherPattern(sql,user,date,name,type='teacher') {
   checkDate(date);
-  if (typeof name !== 'string' || !name.trim()) throw new Problem('Choose a teacher.');
+  const directory = type==='directory', all = type==='all';
   const admin = user.role === 'admin';
+  if (all && !admin) throw new Problem('Only an administrator can export all weekly timetables.',403);
+  if (!directory && !all && (!['teacher','class','tg'].includes(type) || typeof name!=='string' || !name.trim()))
+    throw new Problem('Choose a teacher, class or TG.');
   const headers = noticeRoster(sql,date,date,true);
   const current = admin ? noticeRoster(sql,date,date).days?.[date] : visibleDay(sql,date,headers).day;
-  if (!current) return {days:[]};
+  if (!current) return directory ? {names:{teacher:[],class:[],tg:[]}} : {days:[]};
   const source = sourceWeeks(sql,date);
   const saved = admin && source ? source.load() : null;
   const people = saved?.staffIds.map((id,i)=>({id,name:saved.names?.[i] || current.staff.find(p=>p.id===id)?.name}));
   const days = [];
+  const names = {teacher:new Set(),class:new Set(),tg:new Set()};
+  function collect(day) {
+    for (const p of day.staff) if (p.name) names.teacher.add(p.name);
+    for (const lesson of day.lessons) {
+      if (!operationalLesson(lesson)) continue;
+      const [className,group] = membership(lesson);
+      if (className) names.class.add(className);
+      if (group || className) names.tg.add(group || className);
+    }
+  }
+  if (directory) collect(current);
   function add(day,week) {
+    if (directory) return collect(day);
+    if (all) return days.push({...projection(day),week});
+    if (type!=='teacher') {
+      const lessons = day.lessons.filter(lesson=>{
+        const [className,group] = membership(lesson);
+        return (type==='class' ? className : group || className)===name;
+      });
+      if (lessons.length) days.push({...projection({...day,lessons}),week});
+      return;
+    }
     const matches = day.staff.filter(p=>p.name===name);
     if (matches.length!==1) return;
-    const lessons = day.lessons.filter(l=>l.teachers.includes(matches[0].id))
-      .map(({subject,className,venue,periods})=>({subject,className,venue,periods,teachers:['teacher']}));
+    const lessons = day.lessons.filter(l=>operationalLesson(l) && l.teachers.includes(matches[0].id))
+      .map(({subject,className,venue,periods,suspended})=>({subject,className,venue,periods,suspended:suspended===true,teachers:['teacher']}));
     days.push({date:day.date,week,lessons,staff:[{id:'teacher',name}]});
   }
   const slots = new Set();
@@ -129,10 +157,13 @@ export function teacherPattern(sql,user,date,name) {
     if (slots.has(key)) continue;
     const day = row.date===date ? current : saved ? null : visibleDay(sql,row.date,headers).day;
     const imported = saved?.days.find(d=>d.date===row.date);
-    const baseline = day?.staplerDate ? day.baseline || (admin && originalGrid(sql,row.date)) :
-      day || (imported && {...imported,staff:people});
+    // A blank or copied plan's initial grid is not this date's import.
+    // Staff can only compare against the baseline frozen at publication.
+    const baseline = imported ? {...imported,staff:people} :
+      day?.staplerDate ? (admin ? originalGrid(sql,row.date) : day.baseline) : day;
     if (baseline) add(baseline,row.week);
     if (baseline || row.date===date) slots.add(key);
   }
+  if (directory) return {names:Object.fromEntries(Object.entries(names).map(([key,list])=>[key,[...list]]))};
   return {days,active:current.staplerDate===date,week:source?.sources.find(row=>row.date===date)?.week};
 }

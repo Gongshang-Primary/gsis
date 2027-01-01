@@ -106,6 +106,7 @@ async function open(page,model,user,day=date,fromHome=false) {
   };
   const edit = async value=>{
     await click('Math · 4A · Room');
+    await click('Edit selected');
     await page.getByRole('dialog').getByLabel('Subject').fill(value);
     await accept('Update draft');
   };
@@ -223,7 +224,8 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     await panel.getByLabel('Periods').fill('1,3');
     await editor.accept('Update draft');
     await page.getByLabel('Find a teacher').fill('Bernard');
-    await expect(page.locator('main')).not.toContainText('Coding');
+    await expect(page.getByRole('table',{name:'Teachers timetable'})).not.toContainText('Coding');
+    await expect(page.getByRole('table',{name:'Classes timetable'})).toContainText('Coding');
     const pending=page.waitForEvent('download');
     await editor.click('Export day to Excel');
     const xlsx=await pending;
@@ -418,6 +420,7 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await editor.click('Add new suspension date');
     await editor.click('Copy these lessons once');
     await editor.click('Math · 4A · Room');
+    await editor.click('Edit selected');
     await editor.accept('Move to Card Pit');
     await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
     await editor.click('Undo');
@@ -425,7 +428,7 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await editor.click('Edit multiple cards');
     await page.getByRole('dialog').getByLabel('Period',{exact:true}).selectOption('0');
     await editor.accept('Update draft');
-    await expect(page.getByRole('button',{name:/Math.*Suspended/})).toBeVisible();
+    await expect(page.getByRole('table',{name:'Teachers timetable'}).getByRole('button',{name:/Math.*Suspended/})).toBeVisible();
     await editor.click('Preview draft');
     await editor.click('Save draft');
     await editor.click('Back to dates');
@@ -445,4 +448,49 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     expect(model.read().days[date].lessons[0].suspended).toBeFalsy();
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
+});
+
+test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess without applying a draft',async ({page})=>{
+  const model=school();
+  try {
+    const editor=await open(page,model,admin,date,true);
+    await editor.click('Add new suspension date');
+    await editor.click('Copy these lessons once');
+    const teachers=page.getByRole('table',{name:'Teachers timetable'});
+    const classes=page.getByRole('table',{name:'Classes timetable'});
+    const cell=(table,name)=>table.getByRole('cell',{name,exact:true});
+    await expect(teachers).toBeVisible();
+    await expect(classes).toBeVisible();
+    const bar=page.getByRole('separator',{name:/Resize teacher/});
+    await bar.press('ArrowDown');
+    await expect(bar).toHaveAttribute('aria-valuenow','55');
+    await cell(teachers,'Alex P0').getByRole('button').click();
+    await cell(teachers,'Beta P1').press('Enter');
+    await expect(cell(classes,'4A P1')).toContainText('Beta');
+    await cell(classes,'4A P1').getByRole('button').dragTo(page.locator('.stapler-bin'));
+    await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
+    await page.locator('.stapler-bin [data-card]').click();
+    await cell(teachers,'Alex P0').click();
+    await expect(cell(classes,'4A P0')).toContainText('Alex');
+    await editor.click('Manage recess');
+    const dialog=page.getByRole('dialog');
+    await dialog.getByLabel('4A').check();
+    await dialog.getByLabel('From period').selectOption('1');
+    await editor.accept('Add recess');
+    await cell(classes,'4A P1').getByRole('button').click();
+    await cell(classes,'4A P0').click({position:{x:1,y:1}});
+    await expect(cell(classes,'4A P0')).toContainText('Recess');
+    await expect(cell(teachers,'Alex P1')).toContainText('Math');
+    const grids=page.locator('.stapler-pane .table-scroll');
+    await grids.first().evaluate(el=>el.scrollLeft=300);
+    await expect.poll(()=>grids.last().evaluate(el=>el.scrollLeft)).toBe(300);
+    await page.setViewportSize({width:360,height:800});
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await editor.click('Preview draft');
+    await editor.click('Save draft');
+    await editor.click('Both');
+    await expect(cell(classes,'4A P0')).toContainText('Recess');
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
 });

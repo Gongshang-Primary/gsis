@@ -1,6 +1,7 @@
 // STAPLER 4.3 has two file layouts. Legacy files hold workbook cards for
 // several days. The V2 Classic build saves just the selected weekday.
 // Never decode, execute, upload or export an embedded workbook here.
+import { classicRelief } from './roster-stapler-relief.js';
 import { nativePlan, restorePlan } from './roster-stapler-native.js';
 
 const days=['Monday','Tuesday','Wednesday','Thursday','Friday'];
@@ -105,19 +106,21 @@ export function restoreClassic(file,options) {
     mats,v2Groups:file.v2Groups},options);
   warnings.push('Classic 4.3 · '+sheet+' · '+day+'. Roster retains its own plan name. Only current card values and the original period of unplaced cards transfer. Filters and relief settings remain in the file.');
   if (groups) warnings.push('Teaching groups appear as Class · Group in V2. Check '+groups+' cards.');
+  const {relief,absent}=classicRelief(file,selected,options.staff,count);
   if (file.stateType==='relief' || file.reliefAbsences?.length || file.adHocTeachers?.length)
-    warnings.push('Only the plan transfers. Absences, relief assignments, swaps, relief settings and ad hoc relief staff stay in the file.');
+    warnings.push('Absences, relief assignments, swaps, settings and ad hoc staff stay in the file. You may convert reviewed cover to timetable lessons.');
   if (file.addedTeachers?.length || file.customClasses?.length)
     warnings.push('Custom lists stay in the file. Teachers on cards must already match this plan. Class names on cards are retained.');
   if (extra.length || unknown.size)
     warnings.push('Additional Classic fields will not transfer: '+[...extra,...unknown].slice(0,8).join(', ')+'.');
-  return {lessons:result.lessons,warnings:[...warnings,...result.warnings]};
+  return {lessons:result.lessons,warnings:[...warnings,...result.warnings],...(relief.length ? {relief,absent} : {})};
 }
 
 // Use the workbook-free dayFormat consumed by offline/classic-day.js.
 // An opaque card index allows an unchanged file to retain V2 lesson groups.
 // Classic itself writes one card per teacher and period on its next save.
 export function classicPlan(options) {
+  check(!options.lessons.some(l=>l.recess),'Classic export cannot retain class recess. Download recovery JSON instead.');
   const day=dayOf(options.date), plan=nativePlan(options);
   check(!plan.mats.length,'Classic export cannot retain suspension markers. Download recovery JSON instead.');
   const {periods,teachers,classes}=plan;

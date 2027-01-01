@@ -87,9 +87,108 @@ test('Teacher sees the applied day above the original and both weeks automatical
   await expect(comparison).toHaveCount(2);
   await expect(comparison.first()).toContainText('Tuesday class');
   await expect(comparison.last()).toContainText('Original lesson');
+  await expect(comparison.first().getByText('Changed',{exact:true})).toHaveCount(2);
+  const panes=page.locator('.roster-weekly-scroll');
+  await panes.first().evaluate(target=>target.scrollLeft=360);
+  await expect.poll(()=>panes.evaluateAll(nodes=>nodes.map(n=>n.scrollLeft))).toEqual([360,360,360]);
   await expect(tables.nth(1)).toContainText('Odd lesson');
   await expect(tables.nth(2)).toContainText('Original lesson');
   await expect(tables.nth(2)).not.toContainText('Tuesday class');
   for (const i of [1,2]) await expect(tables.nth(i).locator('tbody tr')).toHaveCount(5);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+});
+
+for (const [type,selected,counterpart] of [['Class','4A','G1'],['TG','G1','4A']]) {
+  test(type+' shows both weekly patterns, correct counterpart, and separate suspension',async ({page})=>{
+    await week(page,'pattern');
+    await page.getByRole('button',{name:type+' timetables'}).click();
+    const search=page.getByLabel(type,{exact:true});
+    await search.fill(selected.slice(-1));
+    await search.press('Enter');
+    await expect(search).toHaveValue(selected,{timeout:5000});
+    const sheets=page.locator('.roster-weekly table');
+    await expect(sheets).toHaveCount(3);
+    const compared=sheets.first().locator('tbody tr');
+    await expect(compared.first()).toContainText('Tuesday class');
+    await expect(compared.last()).toContainText('Original lesson');
+    await expect(sheets.nth(1)).toContainText('Odd lesson');
+    await expect(sheets.nth(1)).toContainText('Casey');
+    await expect(sheets.nth(1)).toContainText(counterpart);
+    await expect(sheets.nth(2)).not.toContainText('Tuesday class');
+    await page.getByLabel('Venue',{exact:true}).uncheck();
+    await expect(sheets.nth(2)).toContainText('Original lesson');
+    await expect(sheets.nth(2)).not.toContainText('Hall');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  });
+}
+
+test('Weekly PDF and Excel preserve separate parities, hidden fields, and the last period', async ({page})=>{
+  await week(page,'pattern');
+  await page.evaluate(()=>{window.print=()=>{window.printed=document.querySelector('#rosterPrint').textContent;};});
+  await page.getByLabel('Venue',{exact:true}).uncheck();
+  await page.getByLabel('Last period to show').selectOption('11');
+  await page.getByRole('button',{name:'Save baseline PDF / Print',exact:true}).click({timeout:5000});
+  const printed=await page.evaluate(()=>window.printed);
+  expect(printed).toContain('Odd lesson');
+  expect(printed).toContain('Original lesson');
+  expect(printed).not.toMatch(/Tuesday class|Hall|P12/);
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export baseline Excel',exact:true}).click();
+  const {default:ExcelJS}=await import('exceljs');
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await download).path());
+  expect(book.worksheets.map(s=>s.name)).toEqual(['Odd week','Even week']);
+  const values=book.worksheets.map(s=>JSON.stringify(s.getSheetValues()));
+  expect(values[0]).toContain('Odd lesson');
+  expect(values[1]).toContain('Original lesson');
+  expect(values.join('')).not.toMatch(/Tuesday class|Hall|P12|Private draft/);
+  expect(values[1]).toContain('Unavailable');
+});
+
+test('A baseline only class stays selectable. An admin can export all weeks in one read.',async({page})=>{
+  await week(page,'pattern');
+  await page.evaluate(async()=>{
+    const {timetable}=await import('./roster-timetable.js');
+    const {panel}=await import('./suite-calendar-ui.js');
+    const date='2027-01-05';
+    const user={role:'admin',email:'demo@gsps.edu.sg'};
+    const make=(cls,subject)=>({date,week:'single',staff:[{id:'A',name:'Alex',email:'PRIVATE'}],
+      lessons:[{teachers:['A'],periods:'0,16',subject,className:cls,venue:'Gym'}]});
+    const day={...make('1A','Science'),staplerDate:date};
+    window.reads=[];
+    const ctx={user,data:{},teacherPattern:async (when,name,type)=>{
+      window.reads.push({when,name,type});
+      if (type==='directory') return {names:{teacher:['Alex'],class:['2B'],tg:['Red']}};
+      const original=make('2B · Red','Original');
+      original.lessons[0].periods='0,19';
+      return {active:true,week:'single',days:[original]};
+    }};
+    timetable({ui:panel(document.querySelector('main'),user.email),day,ctx});
+  });
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Class timetables');
+  await expect(page.locator('#nameOptions option[value="2B"]')).toHaveCount(1);
+  await page.getByLabel('Class',{exact:true}).fill('2B');
+  const compared=page.locator('.roster-weekly table').first().locator('tbody tr');
+  await expect(compared.first()).toContainText('Suspended Tuesday');
+  await expect(compared.first()).not.toContainText('Science');
+  await expect(compared.last()).toContainText('Original');
+  await expect(page.getByRole('button',{name:'Export Excel',exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Last period to show')).toHaveValue('19');
+  await expect(compared.last().locator('td').last()).toContainText('Original');
+  await click('Export');
+  await click('Show weekly exports');
+  const exports=page.getByRole('button',{name:'Export baseline Excel',exact:true});
+  await expect(exports).toHaveCount(3);
+  const [file]=await Promise.all([page.waitForEvent('download'),exports.nth(1).click()]);
+  const {default:ExcelJS}=await import('exceljs');
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await file.path());
+  expect(book.worksheets.map(s=>s.name)).toEqual(['Single week']);
+  const values=JSON.stringify(book.worksheets[0].getSheetValues());
+  expect(values).toContain('Original');
+  expect(values).toContain('Red');
+  expect(values).toContain('P19');
+  expect(values).not.toMatch(/Science|PRIVATE/);
+  expect(await page.evaluate(()=>window.reads.map(r=>r.type))).toEqual(['directory','class','all']);
 });

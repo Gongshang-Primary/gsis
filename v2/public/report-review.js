@@ -1,6 +1,12 @@
 import { el, button } from './ui.js';
 import { periodTime } from './roster-period-time.js';
-import { arrangements } from './roster-arrangements.js';
+import { arrangements, lessonDetails, validChoice } from './roster-arrangements.js';
+
+function lessonGroup(row) {
+  const values = lessonDetails(row).map(value => value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase());
+  if (values[0] === '.') values[0] = '';
+  return JSON.stringify(values);
+}
 
 function groups(lessons, notes) {
   const result = [];
@@ -8,7 +14,7 @@ function groups(lessons, notes) {
     const previous = result.at(-1)?.at(-1);
     if (previous && row.period === previous.period + 1 &&
         (notes.get(previous.period) || '') === (notes.get(row.period) || '') &&
-        ['subject', 'className', 'venue'].every(key => previous[key] === row[key])) {
+        lessonGroup(previous) === lessonGroup(row)) {
       result.at(-1).push(row);
     } else result.push([row]);
   }
@@ -34,6 +40,7 @@ function instructionTable(draft, starts, changed) {
       if (lesson !== group[0]) continue;
       const details = row.insertCell();
       details.rowSpan = group.length;
+      if (lesson.groupName) details.append(el('strong', lesson.groupName));
       details.append(el('strong', lesson.subject || '—'), el('div', lesson.className || '—'),
         el('div', lesson.venue || '—'));
       const cell = row.insertCell();
@@ -55,30 +62,35 @@ function instructionTable(draft, starts, changed) {
   return wrap;
 }
 
-function planRows(drafts) {
+function planRows(drafts, omitNotes) {
   const result = [];
   for (const {date, email, lessons, selected, notes} of drafts.values()) {
-    for (const {id, period} of lessons) {
-      const text = notes.get(period)?.trim();
+    for (const lesson of lessons) {
+      const {id,period} = lesson;
+      const text = !omitNotes && notes.get(period)?.trim();
       const pick = selected.find(row => row.period === period);
       if (!text && !pick) continue;
-      const item = {date, email, period, lessonId:id};
+      const item = {date, email, period, lessonId:id, lessonDetails:lessonDetails(lesson)};
       if (text) item.text = text;
       if (pick) item.staffId = pick.staffId;
-      if (pick?.combine) item.combine = true;
+      if (pick?.combine) Object.assign(item,{combine:true,combineDetails:pick.combineDetails});
       result.push(item);
     }
   }
   return result;
 }
 
-export function reportReview(ctx, starts, dateText) {
+export function reportReview(ctx, starts, dateText, memory = {}) {
   const panel = el('section', null, 'report-review');
   const title = el('h3', 'Relief instructions');
   title.tabIndex = -1;
   let ticket = 0, dialog;
-  // In memory only. A general note belongs to one exact reporting group.
-  const reviews = new Map();
+  // Only this open form owns drafts. A change of teacher or date must never
+  // copy a note or proposal to another person, lesson or reporting group.
+  const notes = memory.notes ??= new Map();
+  const choices = memory.choices ??= new Map();
+  const personal = memory.personal ??= new Map();
+  const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,...lessonDetails(row)]);
 
   function reset() {
     ticket++;
@@ -90,21 +102,18 @@ export function reportReview(ctx, starts, dateText) {
     reset();
 
     const people = teachers.length ? teachers : [{name:email,email}];
-    const scope = JSON.stringify(people.map(person=>person.email).sort());
-    if (!reviews.has(scope)) reviews.set(scope,{notes:new Map(),general:''});
-    const saved = reviews.get(scope);
-    const selection = JSON.stringify([dates,input.periods,input.reliefRequired,input.start,input.end]);
-    if (saved.selection !== selection) {
-      saved.selection = selection;
-      saved.drafts = new Map();
-    }
-    const drafts = saved.drafts;
-    const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,row.subject,row.className,row.venue]);
+    const addresses = people.map(person=>person.email).sort();
+    const scope = JSON.stringify([addresses,dates]);
+    if (memory.scope !== scope) Object.assign(memory,{scope,general:'',omit:false});
+    const included = (day,address) => dates.includes(day) && addresses.includes(address);
+    const selection = JSON.stringify([scope,input.periods,input.reliefRequired,input.start,input.end]);
+    if (memory.selection !== selection) Object.assign(memory,{selection,drafts:new Map()});
+    const drafts = memory.drafts;
     function remember() {
       for (const row of active.lessons) {
         const key = lessonKey(active.date,active.email,row);
-        if (active.notes.get(row.period)?.trim()) saved.notes.set(key,active.notes.get(row.period));
-        else saved.notes.delete(key);
+        if (active.notes.get(row.period)?.trim()) notes.set(key,active.notes.get(row.period));
+        else notes.delete(key);
       }
       describe();
     }
@@ -121,18 +130,12 @@ export function reportReview(ctx, starts, dateText) {
     const teacher = people.length > 1
       ? selector('Absent teacher', people.map(person => [person.email, person.name || person.email])) : null;
     const date = selector('Absence date', dates.map(day => [day, dateText(day)]));
-    const clear = button('No relief instructions', () => {
-      for (const key of saved.notes.keys()) {
-        const [day,address,,period] = JSON.parse(key);
-        if (day===active.date && address===active.email && input.periods?.includes(period))
-          saved.notes.delete(key);
-      }
-      active.notes.clear();
-      remember();
-      draw();
+    const skip = button('No relief instructions', () => {
+      memory.omit = !memory.omit;
+      describe();
     });
     const own = button('Own arrangements', choose);
-    toolbar.append(clear, own);
+    toolbar.append(skip, own);
     const content = el('div');
     const status = el('p', null, 'hint');
     status.setAttribute('role', 'status');
@@ -143,40 +146,63 @@ export function reportReview(ctx, starts, dateText) {
     const general = el('textarea');
     general.maxLength = 1000;
     general.rows = 3;
-    general.value = saved.general;
-    general.oninput = () => { saved.general = general.value; };
+    general.value = memory.general;
+    general.oninput = () => { memory.general = general.value; };
+    general.setAttribute('aria-label','General note for this absence');
+    const multiple = people.length * dates.length > 1;
+    note.append(el('small','For duty review. Enter teaching instructions in the lesson table for the assigned relief teacher.'));
+    if (multiple) note.append(el('small','Applies to every selected teacher and date unless you enter a separate note below.'));
     note.append(general);
-    panel.replaceChildren(toolbar, status, content, summary, submit, note);
+    const override = el('label','Note for this teacher and date');
+    const individual = el('textarea');
+    individual.maxLength = 1000;
+    individual.rows = 2;
+    override.append(individual);
+    panel.replaceChildren(toolbar, status, content, note, override, summary, submit);
     let active;
-    if (saved.notes.size && !drafts.size) {
-      const reminder = el('p','Revisit each teacher and date to restore matching notes. Check own arrangements again before submitting.', 'hint');
+    if ((notes.size || choices.size) && !drafts.size) {
+      const reminder = el('p','Revisit each teacher and date to restore matching notes and arrangements.', 'hint');
       toolbar.after(reminder);
     }
     title.focus();
     return load();
 
-    function preview(day, address) {
-      return ctx.arrangementPreview({date:day, email:address, periods:input.periods});
+    async function preview(day, address) {
+      const result = await ctx.arrangementPreview({date:day, email:address, periods:input.periods});
+      if (people.length === 1 || !result.colleagues?.length) return result;
+      // A server preview knows the saved timetable. Exclude this form's own
+      // absentees and unsaved proposals as well, before offering another slot.
+      const absent = new Set((ctx.absenceContacts || []).filter(p=>addresses.includes(p.email))
+        .map(p=>p.staplerByDate?.[day] || p.id));
+      const reserved = new Set();
+      for (const draft of drafts.values()) {
+        if (draft.date !== day || draft.email === address) continue;
+        absent.add(draft.staffId);
+        for (const pick of draft.selected) reserved.add(pick.staffId+'|'+pick.period);
+      }
+      const colleagues = result.colleagues.filter(c=>!absent.has(c.id)).map(c=>{
+        const free = p=>!reserved.has(c.id+'|'+p);
+        return {...c,available:c.available.filter(free),combine:(c.combine || []).filter(free)};
+      }).filter(c=>c.available.length || c.combine.length);
+      return {...result,colleagues};
     }
 
     function describe() {
-      const names = active.selected.map(pick => {
+      const names = (active?.selected || []).map(pick => {
         const colleague = active.colleagues.find(person => person.id === pick.staffId);
         return 'P' + pick.period + ' · ' + (colleague?.name || 'Colleague') + (pick.combine ? ' (combine)' : '');
       });
-      summary.textContent = names.length ? 'Own arrangements requested: ' + names.join(', ') : '';
-      const items = planRows(drafts).length;
+      summary.textContent = names.length ? 'Proposed arrangements: ' + names.join(', ') : '';
+      const items = planRows(drafts,memory.omit).length;
       if (items) summary.append(el('div', items + (items === 1 ? ' period' : ' periods') +
         ' with instructions or arrangements across this report.'));
-      clear.setAttribute('aria-pressed', String(![...active.notes.values()].some(text => text.trim())));
+      skip.setAttribute('aria-pressed', String(memory.omit));
+      for (const text of panel.querySelectorAll('textarea')) text.readOnly = memory.omit;
+      if (memory.omit) summary.append(el('div','All instructions and general notes are excluded. Your text stays in this form. Relief choices are unchanged.'));
     }
 
     function draw() {
       own.hidden = !active.lessons.length;
-      clear.hidden = own.hidden && ![...saved.notes.keys()].some(key => {
-        const [day,address,,period] = JSON.parse(key);
-        return day===active.date && address===active.email && input.periods?.includes(period);
-      });
       submit.disabled = false;
       status.textContent = active.message || (active.lessons.length ? '' : 'No lessons need relief instructions.');
       content.replaceChildren();
@@ -189,11 +215,17 @@ export function reportReview(ctx, starts, dateText) {
       const address = teacher?.value || people[0].email;
       const day = date.value;
       const key = day + '|' + address;
-      active = drafts.get(key);
-      if (active) return draw();
+      active = undefined;
+      individual.value = personal.get(key)?.text || '';
+      individual.oninput = () => {
+        if (individual.value.trim()) personal.set(key,{date:day,email:address,text:individual.value});
+        else personal.delete(key);
+      };
+      override.style.display = multiple || personal.has(key) ? '' : 'none';
       content.replaceChildren();
       summary.textContent = '';
-      clear.hidden = own.hidden = submit.disabled = true;
+      own.hidden = submit.disabled = true;
+      describe();
       status.textContent = 'Checking lessons…';
       let result = {};
       if (input.reliefRequired === false) result.message = 'Relief is not required for this absence.';
@@ -202,6 +234,8 @@ export function reportReview(ctx, starts, dateText) {
           result = await preview(day, address);
         } catch {
           if (ticket !== current) return;
+          drafts.delete(key);
+          describe();
           status.textContent = 'Lessons unavailable. You can still submit the absence without instructions.';
           content.append(button('Try again', load));
           submit.disabled = false;
@@ -210,13 +244,15 @@ export function reportReview(ctx, starts, dateText) {
       }
       if (ticket !== current) return;
       active = {
-        email:address, date:day, name:result.name || people.find(p => p.email === address)?.name || address,
+        email:address, date:day, staffId:result.staffId, name:result.name || people.find(p => p.email === address)?.name || address,
         lessons:[...(result.lessons || [])].sort((a,b) => a.period - b.period),
         colleagues:result.colleagues || [], message:result.message, notes:new Map(), selected:[],
       };
       for (const row of active.lessons) {
-        const text = saved.notes.get(lessonKey(day,address,row));
+        const id = lessonKey(day,address,row);
+        const text = notes.get(id);
         if (text) active.notes.set(row.period,text);
+        if (choices.has(id)) active.selected.push(choices.get(id));
       }
       drafts.set(key, active);
       draw();
@@ -231,7 +267,7 @@ export function reportReview(ctx, starts, dateText) {
           if (ticket !== current || !panel.isConnected) throw Error('Review the absence again.');
           const updated = result.lessons || [];
           if (updated.length !== draft.lessons.length || draft.lessons.some(row =>
-            !updated.some(next => next.period === row.period && next.id === row.id)))
+            !updated.some(next => lessonKey(date,email,next) === lessonKey(date,email,row))))
             throw Error('The timetable has changed. Review the absence again.');
           draft.colleagues = result.colleagues || [];
           return result;
@@ -239,6 +275,12 @@ export function reportReview(ctx, starts, dateText) {
         onKeep: picks => {
           if (ticket !== current || !panel.isConnected) throw Error('Review the absence again.');
           draft.selected = picks;
+          for (const row of draft.lessons) {
+            const id = lessonKey(date,email,row);
+            const pick = picks.find(pick=>pick.period===row.period);
+            if (pick) choices.set(id,pick);
+            else choices.delete(id);
+          }
           describe();
         },
       });
@@ -248,19 +290,29 @@ export function reportReview(ctx, starts, dateText) {
       if (submit.disabled || !submit.isConnected) return;
       if (dates.length > 1 && !window.confirm('Save ' + dates.length +
           ' calendar days, including weekends, for ' + people.map(p => p.name || p.email).join(', ') + '?')) return;
-      const unreviewed = [...saved.notes.keys()].some(key => {
+      const unreviewed = key => {
         const [day,address,,period] = JSON.parse(key);
-        if (!dates.includes(day) || !input.periods?.includes(period)) return false;
+        if (!included(day,address) || !input.periods?.includes(period)) return false;
         const draft = drafts.get(day+'|'+address);
         return !draft?.lessons.some(row => lessonKey(day,address,row) === key);
-      });
-      if (input.reliefRequired !== false && unreviewed &&
+      };
+      if (input.reliefRequired !== false && !memory.omit && [...notes.keys()].some(unreviewed) &&
           !window.confirm('Some unsaved notes have no matching lesson in this review. Submit without those notes?')) return;
-      const plan = planRows(drafts);
-      const generalNote = general.value.trim();
+      if (input.reliefRequired !== false && [...choices.keys()].some(unreviewed) &&
+          !window.confirm('Some arrangements have no matching lesson in this review. Submit without those arrangements?')) return;
+      for (const draft of drafts.values()) {
+        if (draft.selected.some(pick=>!validChoice(draft,pick))) {
+          status.textContent = draft.name+' · '+dateText(draft.date)+': a colleague is no longer available. Open Own arrangements to remove or replace the choice.';
+          return;
+        }
+      }
+      const plan = planRows(drafts,memory.omit);
+      const generalNote = !memory.omit && general.value.trim();
+      const generalNotes = memory.omit ? [] : [...personal.values()].filter(row=>included(row.date,row.email));
       panel.inert = submit.disabled = true;
       try {
-        await commit({...input, ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {})});
+        await commit({...input, ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {}),
+          ...(generalNotes.length ? {generalNotes} : {})});
       } catch (error) {
         status.textContent = error.message;
       } finally {

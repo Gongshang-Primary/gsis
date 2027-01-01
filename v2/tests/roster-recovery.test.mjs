@@ -22,7 +22,7 @@ const admin={role:'admin',email:'example.admin@gsps.edu.sg'};
 const tool=fileURLToPath(new URL('../scripts/roster-recovery.mjs',import.meta.url));
 const marker='NEVER_PRINT_THIS_RECORD';
 
-function fixture(t, count=2, modify=()=>{}) {
+function fixture(t, count=2, modify=()=>{}, cards=()=>[]) {
   const dir=mkdtempSync(join(tmpdir(),'roster-recovery-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const original=join(dir,'source.sqlite'), copy=join(dir,'backup.sqlite'), witness=join(dir,'manifest.json');
@@ -50,7 +50,7 @@ function fixture(t, count=2, modify=()=>{}) {
     const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
     const opened=action('acquire',{version:0,copyLessons:true});
     const {token}=opened;
-    action('save',{version:0,token,lessons:opened.lessons});
+    action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0])]});
     action('confirm',{version:1,token});
     data=applyStapler(sql,data,admin,{date,version:2,revision:0,token},0,now);
     const applied=data.days[date];
@@ -105,6 +105,37 @@ function stopped(result) {
   assert.equal(result.stdout,'');
   assert.match(result.stderr,/Roster recovery stopped/);
 }
+
+const planningCards=lesson=>[
+  {...lesson,id:'parked',pit:true,periods:''},
+  {...lesson,id:'class',mat:'class',periods:'4',teachers:[],subject:'Assembly',suspended:true},
+  {...lesson,id:'teacher',mat:'teacher',periods:'5',subject:'Duty',suspended:true},
+  {id:'break',recess:true,defaultPeriods:'3',periods:'3',suspended:false,
+    subject:'Recess',className:'4A',venue:'',teachers:[]},
+];
+
+for (const [name,cards] of [
+  ['Pit',lesson=>planningCards(lesson).slice(0,1)],
+  ['mats',lesson=>planningCards(lesson).slice(1,3)],
+  ['recess and suspension cards',planningCards],
+]) test('STAPLER rehearsal keeps '+name+' in history and compares only applied lessons',async t=>{
+  const f=fixture(t,2,undefined,cards);
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.appliedDays,1);
+});
+
+for (const [name,index,path,value] of [
+  ['missing Pit teacher',0,'teachers[0]','missing'],
+  ['active class mat',1,'suspended',false],
+  ['teacher mat without a teacher',2,'teachers',[]],
+  ['invalid recess period',3,'periods','999'],
+]) test('STAPLER rehearsal rejects a damaged draft with '+name,async t=>{
+  const f=fixture(t,2,db=>db.prepare("UPDATE stapler_chunks SET content=json_set(content,?,json(?)) WHERE version=1")
+    .run('$.lessons[1].'+path,JSON.stringify(value)),lesson=>[planningCards(lesson)[index]]);
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/Roster recovery stopped at baseline and STAPLER/);
+});
 
 test('Offline rehearsal restores a complete dated Roster and holds all dispatch material',t=>{
   const f=fixture(t,511);

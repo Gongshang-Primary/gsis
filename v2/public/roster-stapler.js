@@ -1,5 +1,7 @@
 import { interchange } from './roster-stapler-interchange.js';
-import { bulkCards, cardPit, suspendDialog, setupControls } from './roster-stapler-cards.js';
+import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
+import {workspace,recessDialog} from './stapler-workspace.js';
+import {planPeriods,fillEmpty} from './stapler-board.js';
 import { periodTime } from './roster-period-time.js';
 import { installTableScroll } from './table.js';
 import { el, button, modal } from './ui.js';
@@ -14,7 +16,7 @@ const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
 });
 const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,
-  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat]);
+  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods]);
 function differences(before,after) {
   const previous = new Map(before.map(row=>[row.id,row]));
   const result = [];
@@ -74,6 +76,18 @@ function reviewOverlaps(host,lessons) {
   host.append(review);
 }
 
+function setupPreview(host,setup) {
+  if (!setup) return;
+  if (setup.staffChanged) {
+    host.append(el('p','Staff or links will change. Restored staff include '+
+      setup.staff.map(s=>s.name+(s.guest?' (planning only)':'')).join(', ')+'.','ops-warning'));
+  }
+  if (setup.timesChanged) host.append(el('p',setup.starts ?
+    'Restored start times · '+setup.starts.map((t,i)=>'P'+i+' '+t).join(', ') :
+    'Restore school period times.','ops-warning'));
+  if (!setup.canRestore) host.append(el('p','Only a plan manager can restore different staff or times.'));
+}
+
 function comparison(host,before,after,names,title) {
   const delta = differences(before,after);
   host.append(el('h3',title + ' · ' + delta.length));
@@ -119,6 +133,22 @@ function editLesson(dialog,lessons,names,original,apply) {
     field.required = key === 'periods';
   }
   fields.periods.placeholder = '1-3,6';
+  const mode=el('select');
+  mode.setAttribute('aria-label','Placement');
+  mode.add(new Option('Place on timetable','place'));
+  mode.add(new Option('Keep in Card Pit','pit'));
+  if (!original) mode.add(new Option('Fill empty periods only','fill'));
+  d.add(mode);
+  const quantity=!original && d.field('Copies in Card Pit','1','number');
+  if (quantity) {quantity.min=1; quantity.max=100;}
+  mode.onchange=()=>{
+    fields.periods.required=mode.value!=='pit';
+    if (quantity) {
+      quantity.disabled=mode.value!=='pit';
+      quantity.closest('label').hidden=quantity.disabled;
+    }
+  };
+  mode.onchange();
   const suspended = el('input'), label = el('label',null,'check');
   suspended.type = 'checkbox';
   suspended.checked = !!original?.suspended;
@@ -134,28 +164,42 @@ function editLesson(dialog,lessons,names,original,apply) {
     if (!selected.size) throw Error('Choose a teacher.');
     const values = Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
     if (!values.className && !values.subject && !original) throw Error('Enter a class or subject.');
-    const slots = new Set(periods(values.periods,false));
+    const template={...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
+    const submit=rows=>{
+      if (rows.length>5000) throw Error('Use at most 5000 lesson cards.');
+      if (!apply(rows)) throw Error('Refresh before editing.');
+    };
+    if (mode.value==='pit') {
+      if (values.periods) planPeriods(values.periods);
+      if (original) return submit(lessons.map(r=>r===original ? {...template,pit:true} : r));
+      if (!Number.isInteger(quantity.valueAsNumber) || quantity.valueAsNumber<1 || quantity.valueAsNumber>100)
+        throw Error('Enter 1 to 100 copies.');
+      return submit([...lessons,...Array.from({length:quantity.valueAsNumber},()=>({...template,id:crypto.randomUUID(),pit:true}))]);
+    }
+    const slots = new Set(planPeriods(values.periods));
+    if (mode.value==='fill') return submit(fillEmpty(lessons,template,[...slots]));
     if (!suspended.checked) for (const row of lessons) {
+      if (row.recess && row.className===values.className && periods(row.periods).some(p=>slots.has(p)))
+        throw Error('This class has recess at that time.');
       if (row === original || row.pit || row.suspended || !row.teachers.some(id=>selected.has(id))) continue;
       const clash = periods(row.periods).find(p=>slots.has(p));
       if (clash !== undefined) throw Error('Teacher already has '+row.subject+' in P'+clash+'.');
     }
-    const next = {...values,id:original?.id || crypto.randomUUID(),teachers:[...selected],suspended:suspended.checked};
-    apply(original ? lessons.map(row=>row === original ? next : row) : [...lessons,next]);
+    submit(original ? lessons.map(row=>row === original ? template : row) : [...lessons,template]);
   });
   d.show();
 }
 
 // One teacher or class per row. Only draw a page of timetable cards.
-function grid(host,lessons,names,view,edit,starts) {
+function grid(host,lessons,names,view,edit,starts,board) {
   const teacher = view.tab === 'Teachers';
-  const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{name,cells:new Map()}]) : []);
+  const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{key:id,name,cells:new Map()}]) : []);
   let last = 16;
   for (const item of lessons) {
     if (item.mat && item.mat!==(teacher?'teacher':'class')) continue;
     const slots = periods(item.periods);
     for (const key of teacher ? item.teachers : [item.className]) {
-      if (!groups.has(key)) groups.set(key,{name:teacher ? 'Unknown teacher' : key,cells:new Map()});
+      if (!groups.has(key)) groups.set(key,{key,name:teacher ? 'Unknown teacher' : key,cells:new Map()});
       const {cells} = groups.get(key);
       for (const n of slots) {
         if (!cells.has(n)) cells.set(n,[]);
@@ -174,7 +218,7 @@ function grid(host,lessons,names,view,edit,starts) {
   find.oninput = ()=>{ view.offset = 0; view.query = find.value; draw(); };
   const back = button('Previous',()=>{ view.offset -= 15; draw(); });
   const next = button('Next',()=>{ view.offset += 15; draw(); });
-  tools.append(find,back,label,next);
+  tools.append(el('strong',view.tab),find,back,label,next);
   host.append(tools,output);
   function draw() {
     const matches = rows.filter(row=>row.name.toLowerCase().includes(view.query.trim().toLowerCase()));
@@ -199,6 +243,8 @@ function grid(host,lessons,names,view,edit,starts) {
       line.append(el('th',row.name));
       for (let n=0; n<=last; n++) {
         const cell = line.insertCell();
+        board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
+        cell.setAttribute('aria-label',row.name+' P'+n);
         if (!row.cells.has(n)) cell.className = 'blank';
         for (const item of row.cells.get(n) || []) {
           const who = teacher ? item.className : item.teachers.map(id=>names.get(id)).join(', ');
@@ -210,12 +256,15 @@ function grid(host,lessons,names,view,edit,starts) {
           }
           const text = [item.subject,who,item.venue,item.suspended && 'Suspended'].filter(Boolean).join(' · ');
           const card = edit ? button(text,()=>edit(item),'roster-link') : el('span',text);
+          board.bind(card,item,n,teacher?row.key:null);
+          if (item.recess) card.classList.add('stapler-recess');
           card.style.whiteSpace = 'normal';
           if (item.suspended) card.classList.add('ops-warning-text');
           cell.append(card);
         }
       }
     }
+    board.scroll(sheet.closest('.table-scroll'));
   }
   draw();
 }
@@ -299,6 +348,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
         if (!live()) return d.error.closest('dialog').remove();
         const preview=el('div');
         d.add(preview);
+        setupPreview(preview,snapshot.previewSetup);
         comparison(preview,[],snapshot.lessons,new Map(snapshot.staff.map(p=>[p.id,p.name])),
           'Archived revision '+row.targetVersion);
       } catch (error) { d.error.closest('dialog').remove(); notice.textContent=error.message; return; }
@@ -408,7 +458,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
   }));
   page.append(notice,host);
   ui.tools.after(page);
-  const view = {tab:'Teachers',query:'',offset:0};
+  const view = {tab:'Both'};
   const actor = ctx.user.email;
   const key = actor+'|'+date;
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
@@ -449,7 +499,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     draw();
   }
   function edit(lessons) {
-    if (!live() || !mine()) return false;
+    if (!live() || !mine() || busy) return false;
     undo.push(current());
     if (undo.length > 30) undo.shift();
     redo = [];
@@ -555,7 +605,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         checked = result.preview;
         view.tab = 'Changes';
       } else if (action === 'preview') {
-        restore = {version:extra.targetVersion,lessons:result.preview};
+        restore = {version:extra.targetVersion,lessons:result.preview,setup:result.previewSetup};
       } else resetReview();
       const messages = {
         configure:'Plan setup saved as draft · Version '+state.version,
@@ -708,7 +758,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
     const starts=state.starts || ctx.periodStarts || Array.from({length:17},(_,p)=>periodTime(p)[0]);
     if (state.initialised) interchange(tools,{date,staff:state.staff,lessons,editing,dialog,edit,starts,
       isCurrent:()=>live() && state?.version===version && current()===lessons && mine() && !busy});
-    const editCard = item=>editLesson(dialog,lessons,names,item,edit);
+    const editCard = item=>item?.recess ? recessDialog(dialog,lessons,edit,item,starts) : editLesson(dialog,lessons,names,item,edit);
     if (editing) {
       const actions = el('div',null,'toolbar');
       const step = (name,from,to)=>{
@@ -729,7 +779,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         });
         d.show();
       }));
-      actions.append(button('Add lesson',()=>editCard()),button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,edit)),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,edit)),step('Undo',undo,redo),step('Redo',redo,undo));
+      actions.append(button('Add lesson',()=>editCard()),button('Manage recess',()=>recessDialog(dialog,lessons,edit,null,starts)),button('Suspend teacher or class',()=>suspendDialog(dialog,lessons,names,edit)),button('Edit multiple cards',()=>bulkCards(dialog,lessons,names,edit)),step('Undo',undo,redo),step('Redo',redo,undo));
       if (changed() || !version) {
         if (checked) actions.append(button('Save draft',
           ()=>call('save',{...guarded(),lessons:checked}),'primary'));
@@ -746,13 +796,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       host.append(actions);
     }
     const tabs = el('div',null,'subnav');
-    const choices = ['Teachers','Classes'];
+    const choices = ['Both','Teachers','Classes'];
     if (state.canEdit && state.initialised) choices.push('Changes','History');
     else if (state.canViewPast && state.initialised) choices.push('History');
     if (!choices.includes(view.tab)) view.tab = 'Teachers';
     for (const tab of choices) {
       const b = button(tab,()=>{
-        Object.assign(view,{tab,query:'',offset:0});
+        view.tab=tab;
         restore = null;
         draw();
       });
@@ -774,8 +824,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
       else {
         if (restore) {
           const targetVersion = restore.version;
-          comparison(host,state.lessons,restore.lessons,names,'Restore version '+targetVersion);
-          host.append(button('Restore as draft',()=>ask('Restore as draft',
+          setupPreview(host,restore.setup);
+          const restoredNames=new Map([...names,...(restore.setup?.staff || []).map(p=>[p.id,p.name])]);
+          comparison(host,state.lessons,restore.lessons,restoredNames,'Restore version '+targetVersion);
+          if (editing && restore.setup?.canRestore) host.append(button('Restore as draft',()=>ask('Restore as draft',
             'Copy version '+targetVersion+' to a new draft? The current Roster stays in place.',
             ()=>call('revert',{...guarded(),targetVersion})),'primary'));
         }
@@ -792,8 +844,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode}={}) {
         }
       }
     } else {
-      if (state.initialised) cardPit(host,lessons,names,editCard,editing ? edit : null);
-      grid(host,lessons.filter(l=>!l.pit),names,view,editing ? editCard : null,starts);
+      workspace(host,{rows:lessons,names,view,edit:editing?edit:null,editCard,starts,grid});
     }
   }
   const warn = event=>{

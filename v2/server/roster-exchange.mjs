@@ -1,6 +1,7 @@
 // Only school accounts uniquely linked to a roster staff ID can act for it.
 // Keep personal instructions out of public rows, run reports and Drive exports.
 import { schedule, requireThat } from '../public/suite-roster-policy.js';
+import { matchesReviewedLesson } from '../public/roster-arrangements.js';
 import { startFor } from './wa-roster.mjs';
 const unchanged = day => day;
 const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
@@ -385,7 +386,7 @@ export function prepareLessonRequests(data,report,staffId,contacts,starts,projec
   const list=blocks(day,staffId,starts,null,project);
   for(const item of report.plan){
     const block=list.find(b=>b.first===item.period && b.last===item.period && b.lesson===item.lessonId);
-    if(!block) continue;
+    if(!block || !matchesReviewedLesson(item,block.rows[0])) continue;
     const record={date,at:new Date(now).toISOString(),block:block.id,from:staffId,fromName:teacher.name,
       label:block.label,rows:block.rows.map(d=>d.id)};
     if(item.text) notes.push({...record,id:crypto.randomUUID(),text:item.text});

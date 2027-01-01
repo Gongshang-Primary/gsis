@@ -1,0 +1,203 @@
+import {button,el} from './ui.js';
+import {moveCard,moveRecess,placeRecess,resetRecess} from './stapler-board.js';
+import {cardPit} from './roster-stapler-cards.js';
+import {periods} from './suite-roster-policy.js';
+
+function choose(d,title,choices) {
+  const label=el('label',title), select=el('select');
+  select.setAttribute('aria-label',title);
+  for (const [key,name] of choices) select.add(new Option(name,key));
+  label.append(select);
+  d.add(label);
+  return select;
+}
+export function recessDialog(dialog,rows,edit,card,starts) {
+  const d=dialog(card ? 'Move recess' : 'Manage recess');
+  const slots=Array.from({length:17},(_,n)=>[n,'P'+n]);
+  const names=[...new Set(rows.map(r=>r.className).filter(Boolean))].sort();
+  const available=names.filter(name=>!rows.some(r=>r.recess && r.className===name));
+  const markers=rows.filter(r=>r.recess);
+  if (card) {
+    const [start]=periods(card.periods);
+    d.add(el('p',card.className+' · P'+card.periods));
+    const mode=choose(d,'Move',[['class','Only this class'],['level','Same level and recess time']]);
+    const at=choose(d,'Start at',slots);
+    at.value=start;
+    d.add(el('p','Lessons move into the vacated periods. A level move sends teacher conflicts to the Card Pit.'));
+    d.add(button('Remove recess',()=>{if (edit(rows.filter(r=>r!==card))) d.close();}));
+    d.submit('Move recess',()=>{
+      if (!edit(moveRecess(rows,card,Number(at.value),mode.value==='level',starts))) throw Error('Refresh before editing.');
+    });
+  } else {
+    d.add(el('p','Choose classes. Overlapping lessons move to the Card Pit. Recess is a planning block only.'));
+    const selected=available.map(name=>{
+      const label=el('label',null,'check'), input=el('input');
+      input.type='checkbox';
+      label.append(input,name);
+      d.add(label);
+      return {name,input};
+    });
+    if (selected.length) {
+      const from=choose(d,'From period',slots), to=choose(d,'Through period',slots);
+      from.onchange=()=>{to.value=from.value;};
+      d.submit('Add recess',()=>{
+        const classes=selected.filter(s=>s.input.checked).map(s=>s.name);
+        if (!edit(placeRecess(rows,classes,Number(from.value),Number(to.value)))) throw Error('Refresh before editing.');
+      });
+    } else if (!markers.length) d.add(el('p','Add a lesson with a class first.'));
+    if (markers.length) {
+      d.add(el('h3','Current breaks'));
+      for (const r of markers) d.add(button(r.className+' · P'+r.periods,()=>{
+        d.close();recessDialog(dialog,rows,edit,r,starts);
+      }));
+      d.add(el('p','Reset returns each class to its first recess time. Overlapping lessons move to the Card Pit.'));
+      d.add(button('Reset recesses',()=>{if (edit(resetRecess(rows))) d.close();}));
+    }
+  }
+  d.show();
+}
+
+export function workspace(host,{rows,names,view,edit,editCard,starts,grid}) {
+  const board=el('section',null,'stapler-board'), panes=el('div',null,'stapler-panes');
+  const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
+  const pit=el('div',null,'stapler-bin');
+  let selected,dragging;
+  const clear=button('Cancel move',()=>select(null));
+  const editSelection=button('Edit selected',()=>editCard(selected.card));
+  const park=button('Send to Pit',()=>place({axis:'pit'}));
+  status.setAttribute('role','status');
+  tools.append(status,editSelection,park,clear);
+  if (edit) board.append(tools);
+  board.append(panes,pit);
+  host.append(board);
+  function select(value) {
+    selected=value;
+    board.classList.toggle('placing',!!value);
+    for (const b of board.querySelectorAll('[data-card]')) {
+      b.setAttribute('aria-pressed',String(!!value && b.dataset.card===value.card.id &&
+        (value.card.recess || b.dataset.period===String(value.from))));
+    }
+    for (const cell of board.querySelectorAll('[data-target]')) cell.tabIndex=value ? 0 : -1;
+    editSelection.hidden=clear.hidden=!value;
+    park.hidden=!value || value.card.pit || value.card.recess;
+    status.textContent=value ? [value.card.subject,value.card.className,value.from!=null && 'P'+value.from,
+      'Choose a destination. Escape cancels.'].filter(Boolean).join(' · ') :
+      'Drag a card or select it and choose a cell. Double click to edit.';
+  }
+  function place(target) {
+    if (!selected) return;
+    const {card,from,teacher}=selected;
+    try {
+      if (card.recess && (target.axis!=='class' || target.key!==card.className))
+        throw Error('Move recess within its own class row.');
+      const next=card.recess ? moveRecess(rows,card,target.period,view.cohort,starts) :
+        moveCard(rows,card,from,teacher,target);
+      if (next===rows) return select(null);
+      if (!edit(next)) throw Error('Refresh before editing.');
+    } catch(error) {
+      status.textContent=error.message;
+    }
+  }
+  function destination(cell,target) {
+    if (!edit) return;
+    cell.dataset.target=target.axis;
+    cell.tabIndex=selected?0:-1;
+    cell.addEventListener('click',e=>{if (e.target===cell) place(target);});
+    cell.addEventListener('keydown',e=>{
+      if (e.target===cell && ['Enter',' '].includes(e.key)) {e.preventDefault();place(target);}
+    });
+    cell.ondragover=e=>{
+      if (!dragging) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect='move';
+      cell.classList.add('drop-here');
+    };
+    cell.ondragleave=()=>cell.classList.remove('drop-here');
+    cell.ondrop=e=>{
+      e.preventDefault();
+      cell.classList.remove('drop-here');
+      if (dragging) place(target);
+      dragging=false;
+    };
+  }
+  function bind(b,card,from=null,teacher=null) {
+    if (!edit) return;
+    const value={card,from,teacher};
+    b.dataset.card=card.id;
+    b.dataset.period=String(from);
+    b.draggable=true;
+    b.setAttribute('aria-pressed','false');
+    b.onclick=()=>select(value);
+    b.ondblclick=()=>editCard(card);
+    b.ondragstart=e=>{
+      dragging=true;
+      select(value);
+      e.dataTransfer.setData('text/plain','STAPLER');
+      e.dataTransfer.effectAllowed='move';
+    };
+    b.ondragend=()=>{
+      if (dragging) select(null);
+      dragging=false;
+      for (const cell of board.querySelectorAll('.drop-here')) cell.classList.remove('drop-here');
+    };
+  }
+  board.onkeydown=e=>{if(e.key==='Escape') select(null);};
+  if (edit && rows.some(r=>r.recess)) {
+    const mode=el('select');
+    mode.setAttribute('aria-label','Recess movement');
+    mode.add(new Option('Move one class','single'));
+    mode.add(new Option('Move level together','level'));
+    mode.value=view.cohort?'level':'single';
+    mode.onchange=()=>{view.cohort=mode.value==='level'; select(null);};
+    tools.append(mode);
+  }
+  const both=view.tab==='Both';
+  if (both) panes.classList.add('both');
+  for (const tab of both ? ['Teachers','Classes'] : [view.tab]) {
+    const pane=el('div',null,'stapler-pane');
+    panes.append(pane);
+    const filter=view[tab]??={tab,query:'',offset:0,top:0};
+    grid(pane,rows.filter(r=>!r.pit),names,filter,edit?editCard:null,starts,{bind,destination,scroll(box){
+      box.scrollLeft=view.left || 0;
+      box.scrollTop=filter.top;
+      box.addEventListener('scroll',()=>{
+        filter.top=box.scrollTop;
+        if (box.scrollLeft===view.left) return;
+        view.left=box.scrollLeft;
+        for (const other of panes.querySelectorAll('.table-scroll')) if (other!==box) other.scrollLeft=view.left;
+      });
+    }});
+    if (both && tab==='Teachers') divider(panes,view);
+  }
+  cardPit(pit,rows,names,editCard,edit,bind,view);
+  destination(pit,{axis:'pit'});
+  pit.setAttribute('aria-label','Card Pit');
+  select(null);
+}
+function divider(panes,view) {
+  const bar=el('div',null,'stapler-divider');
+  bar.tabIndex=0;
+  bar.setAttribute('role','separator');
+  bar.setAttribute('aria-label','Resize teacher and class grids');
+  bar.setAttribute('aria-valuemin','25');
+  bar.setAttribute('aria-valuemax','75');
+  panes.append(bar);
+  function resize(value) {
+    view.ratio=Math.round(Math.max(25,Math.min(75,value)));
+    bar.setAttribute('aria-valuenow',view.ratio);
+    panes.style.gridTemplateRows='minmax(0,'+view.ratio+'fr) 18px minmax(0,'+(100-view.ratio)+'fr)';
+  }
+  resize(view.ratio??50);
+  bar.onpointerdown=e=>{if(e.button===0) bar.setPointerCapture(e.pointerId);};
+  bar.onpointermove=e=>{
+    if (!bar.hasPointerCapture(e.pointerId)) return;
+    const rect=panes.getBoundingClientRect();
+    resize((e.clientY-rect.top)*100/rect.height);
+  };
+  bar.onkeydown=e=>{
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    if (['ArrowUp','ArrowDown'].includes(e.key)) resize(view.ratio+(e.key==='ArrowUp'?-5:5));
+    else panes.querySelector('.table-scroll').scrollLeft+=e.key==='ArrowLeft'?-110:110;
+  };
+}
