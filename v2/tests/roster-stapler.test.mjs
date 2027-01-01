@@ -808,7 +808,12 @@ test('STAPLER lifecycle retains revisions, invalidates confirmations and respect
   assert.equal(preview.lessons[0].venue,'Room B');
   assert.deepEqual(preview.current,{staff:f.call(admin).staff,lessons:[]});
   assert.doesNotMatch(JSON.stringify(preview),/permanent_|88888888|do-not-show|private_|members/);
-  f.call(admin,'recoverPlan',review);
+  assert.equal(preview.date,date);
+  assert.equal(preview.targetVersion,restored.version);
+  assert.equal(preview.version,reset.version);
+  assert.throws(()=>f.call(admin,'recoverPlan',review),conflict);
+  assert.equal(f.call(admin).version,reset.version);
+  f.call(admin,'recoverPlan',{...review,reviewedArchive:true});
   assert.equal(f.call(admin).lessons[0].venue,'Room B');
   assert.equal(f.call(admin,'dates').resets.length,2);
   assert.equal(readRoster(f.sql).days[date].lessons[0].venue,'Hall');
@@ -922,8 +927,8 @@ test('Reset recovery previews custom staff and hours and refuses a stale or unau
   }
   const review=f.call(officer,'reviewReset',commandBody);
   assert.deepEqual(review.previewSetup,{staff:guest.staff,starts:customStarts,staffChanged:false,timesChanged:true,canRestore:true});
-  f.call(officer,'recoverPlan',commandBody);
-  assert.throws(()=>f.call(officer,'recoverPlan',commandBody),conflict);
+  f.call(officer,'recoverPlan',{...commandBody,reviewedArchive:true});
+  assert.throws(()=>f.call(officer,'recoverPlan',{...commandBody,reviewedArchive:true}),conflict);
   const restored=f.call(officer);
   assert.deepEqual(restored.starts,customStarts);
   assert.deepEqual(restored.staff,guest.staff);
@@ -1833,7 +1838,7 @@ test('A lost date action can be verified only against its own revision, actor an
   assert.ok(!JSON.stringify(f.call(admin,'read',{date:other})).includes(change.requestId));
   assert.throws(()=>f.call(admin,'movePlan',change),conflict);
   const reset=f.call(admin,'resetPlan',{...restore,requestId:crypto.randomUUID(),version:4});
-  const recover={...restore,version:reset.version,targetVersion:4,requestId:crypto.randomUUID(),operation:'recoverPlan'};
+  const recover={...restore,version:reset.version,targetVersion:4,reviewedArchive:true,requestId:crypto.randomUUID(),operation:'recoverPlan'};
   const receipt=f.call(admin,'recoverPlan',recover);
   assert.deepEqual(review(recover),{recorded:true,...receipt});
   assert.deepEqual(review({...recover,targetVersion:3}),{recorded:false});

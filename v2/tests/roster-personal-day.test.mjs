@@ -89,6 +89,22 @@ for (const original of [true,false]) test('A STAPLER day never promotes the modi
   else assert.ok(blank(daily.baseline));
 });
 
+test('Daily classes and teaching groups stay in separate fields for lessons, absences and relief',()=>{
+  const lesson={subject:'Chinese',className:'4A, 4B · CL2',venue:'Hall',periods:'1-2'};
+  const day={date:monday,baseline:[lesson],lessons:[lesson],absent:[2]};
+  const {baseline,modified}=personalDay({date:monday,day,duties:[
+    {period:3,subject:'English',className:'4B, 4C · CL3',venue:'Hall'},
+    {period:4,subject:'Reading',members:[{className:'4A · East'},{className:'4B · West'}],venue:'Lab'},
+    {period:5,subject:'Writing',className:'4B',venue:'Studio',groupName:'Blue'},
+  ]});
+  assert.deepEqual(baseline.cells[1],['Chinese','4A, 4B','Hall','CL2']);
+  assert.deepEqual(modified.cells[1],baseline.cells[1]);
+  assert.deepEqual(modified.cells[2],['Absent','','','']);
+  assert.deepEqual(modified.cells[3],['English','4B, 4C','Hall','CL3']);
+  assert.deepEqual(modified.cells[4],['Reading','4A + 4B','Lab','East + West']);
+  assert.deepEqual(modified.cells[5],['Writing','4B','Studio','Blue']);
+});
+
 test('An earlier application may have released lessons beyond P16. Combine fields and never guess late hours',()=>{
   const day={date:monday,absent:[2],baseline:[],lessons:[
     {subject:'Math',className:'4C',venue:'Hall',periods:'0,3'},
@@ -98,7 +114,7 @@ test('An earlier application may have released lessons beyond P16. Combine field
     {period:0,subject:'English',className:'Blue',groupOnly:true,combined:true},
     {period:3,subject:'Science',className:'4B'},{period:39,subject:'Late',className:'5A'},
   ]});
-  assert.deepEqual(result.modified.cells[0],['Math + English','4C + TG Blue','Hall','']);
+  assert.deepEqual(result.modified.cells[0],['Math + English','4C','Hall','Blue']);
   assert.deepEqual(result.modified.cells[3],['Science','4B','','']);
   assert.equal(result.modified.cells[4][0],'');
   assert.equal(result.modified.cells[39][0],'Late');

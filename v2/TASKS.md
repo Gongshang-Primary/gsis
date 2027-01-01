@@ -1,4 +1,9 @@
 # GSiS V2 task register
+## SRC 280 and 281 · Archive review and timetable fields · 2 January 2027 SGT
+
+Model: Codex. Hold PRs 403 through 406. Reproduced an unintended recovery in a synthetic school. Enter in the archive filter submitted the restore form and created revision 3. The same form is present in version 154. There is no evidence here about staff actions. [Review](public/stapler-revision.js) now keeps the grids and markers together. Search cannot submit. [The service](server/roster-stapler.mjs) requires explicit archive review and returns the date and both versions to check. Recovery backs up the current revision, preserves the baseline and produces an unconfirmed draft. Receipt checking stays separate. Deleted dates link to retained plans.
+
+[Personal comparison](public/roster-personal-day.js) preserves the original four fields for both timetable rows. Four earlier checks failed and all 54 focused cases passed after correction. STAPLER and recovery passed 202 service cases. The browser reproduced the original restore before the fix and then recorded zero writes on Enter and one on explicit restoration. The earlier colleague work passed 88 browser checks. No configuration or school record changes. Keep the explicit archive review guard in a rollback. No live restore or authority change.
 ## Report Absence · Comparing colleagues · 2 January 2027 SGT
 
 Model: Codex. The [original matrix](../roster-update/public/roster-operations-ui.js) keeps the absent teacher in view while the officer compares the final rows. The [V2 matrix](public/roster-arrangements.js) now pins the lesson below its actual period header when space permits. It labels cover and class combination choices, keeps earlier selections visible and returns keyboard focus on removal. Keep arrangements changes a draft. Saved proposals still require a separate review. No request or assignment is sent by this view.
